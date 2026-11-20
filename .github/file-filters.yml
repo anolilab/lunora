@@ -86,6 +86,9 @@ frontend_lintable:
     # The real-clock test guard runs in the eslint job; its baseline matches no glob above.
     - "scripts/check-test-real-clock.js"
     - "scripts/test-real-clock.baseline.json"
+    # The file-level eslint-disable guard runs in the eslint job; its baseline matches no glob above.
+    - "scripts/check-file-level-eslint-disable.js"
+    - "scripts/file-level-eslint-disable.baseline.json"
     - ".github/workflows/lint.yml"
     - ".github/file-filters.yml"
     - "pnpm-lock.yaml"
