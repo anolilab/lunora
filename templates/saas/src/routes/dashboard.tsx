@@ -17,6 +17,9 @@ export const Route = createFileRoute("/dashboard")({
 /** Roles the server lets create and archive projects (`WRITER_ROLES` in `lunora/saas/index.ts`). */
 const WRITER_ROLES = new Set(["admin", "owner"]);
 
+/** Retries of a failed member lookup before it waits for the feed to change (1 s, 2 s, 4 s). */
+const MEMBER_LOOKUP_RETRIES = 3;
+
 /**
  * Actor id → display name for the activity feed. Activity rows carry only the
  * user id, and members live in better-auth's tables, so the names come from the
@@ -25,18 +28,21 @@ const WRITER_ROLES = new Set(["admin", "owner"]);
  *
  * The list is fetched only for actor ids no earlier fetch covered, so a member who
  * just joined is named on their first activity while known actors cost nothing. A
- * failed fetch covers nothing and is tried again when the feed next changes.
+ * failed fetch covers nothing: it is retried a few times, then again on the next
+ * feed change.
+ *
  * The lookup is kept with the organization it was fetched for: after a switch,
  * the previous organization's names never apply.
  */
 const useMemberNames = (organizationId: string, actorIds: ReadonlyArray<string> | undefined): ((actorId: string) => string) => {
     const [lookup, setLookup] = useState<{ asked: ReadonlySet<string>; names: ReadonlyMap<string, string>; organizationId: string } | undefined>(undefined);
+    const [attempt, setAttempt] = useState(0);
     const current = lookup?.organizationId === organizationId ? lookup : undefined;
     const unasked = [...new Set(actorIds)]
         .filter((id) => !current?.asked.has(id))
         .sort()
         .join(",");
-    // Part of the effect's key so a fetch that failed (left ids unasked) is retried on the next
+    // Part of the effect's key so a lookup that ran out of retries is tried again on the next
     // feed change; once every id is asked, `unasked` is empty and a feed change costs nothing.
     const feed = actorIds?.join(",");
 
@@ -46,26 +52,48 @@ const useMemberNames = (organizationId: string, actorIds: ReadonlyArray<string> 
         }
 
         let cancelled = false;
+        let retry: ReturnType<typeof setTimeout> | undefined;
+
+        // A failed lookup leaves the ids unasked and is retried a few times, backing off; the feed
+        // meanwhile shows "Someone" for them.
+        const failed = (): void => {
+            if (!cancelled && attempt < MEMBER_LOOKUP_RETRIES) {
+                retry = setTimeout(
+                    () => {
+                        setAttempt((count) => count + 1);
+                    },
+                    1000 * 2 ** attempt,
+                );
+            }
+        };
 
         void authClient.organization
             .getFullOrganization({ query: { organizationId } })
             .then(({ data }) => {
-                if (!cancelled && data) {
-                    setLookup((previous) => ({
-                        asked: new Set([...(previous?.organizationId === organizationId ? previous.asked : []), ...unasked.split(",")]),
-                        names: new Map(data.members.map((member) => [member.userId, member.user.name || member.user.email])),
-                        organizationId,
-                    }));
+                if (cancelled) {
+                    return;
                 }
+
+                if (!data) {
+                    failed();
+
+                    return;
+                }
+
+                setAttempt(0);
+                setLookup((previous) => ({
+                    asked: new Set([...(previous?.organizationId === organizationId ? previous.asked : []), ...unasked.split(",")]),
+                    names: new Map(data.members.map((member) => [member.userId, member.user.name || member.user.email])),
+                    organizationId,
+                }));
             })
-            // A failed lookup leaves the ids unasked, so the next feed change retries it; the feed
-            // meanwhile shows "Someone", which is what this catch keeps from becoming an error.
-            .catch(() => undefined);
+            .catch(failed);
 
         return () => {
             cancelled = true;
+            clearTimeout(retry);
         };
-    }, [organizationId, unasked, feed]);
+    }, [organizationId, unasked, feed, attempt]);
 
     return (actorId) => current?.names.get(actorId) ?? "Someone";
 };
