@@ -59,3 +59,46 @@ describe("check-file-level-eslint-disable — CSS", () => {
         expect(hasFileLevelDisable("app.css", "a { background: url(data:x/* eslint-disable */); }\n")).toBe(false);
     });
 });
+
+describe("check-file-level-eslint-disable — component templates", () => {
+    it("flags a disable left open in a template", () => {
+        expect.assertions(1);
+
+        expect(hasFileLevelDisable("Card.vue", "<template>\n    <!-- eslint-disable -->\n    <div>{{ title }}</div>\n</template>\n")).toBe(true);
+    });
+
+    it("accepts a pair around part of the template", () => {
+        expect.assertions(2);
+
+        expect(
+            hasFileLevelDisable(
+                "Card.vue",
+                "<template>\n    <!-- eslint-disable -->\n    <div>{{ title }}</div>\n    <!-- eslint-enable -->\n    <p>{{ title }}</p>\n</template>\n",
+            ),
+        ).toBe(false);
+        expect(hasFileLevelDisable("Card.svelte", "<!-- eslint-disable -->\n<div>{title}</div>\n<!-- eslint-enable -->\n<p>{title}</p>\n")).toBe(false);
+    });
+
+    it("ignores directive-looking text in scripts, styles, attributes and expressions", () => {
+        expect.assertions(5);
+
+        expect(
+            hasFileLevelDisable("Card.vue", '<script setup lang="ts">\nconst marker = "<!-- eslint-disable -->";\n</script>\n<template><div /></template>\n'),
+        ).toBe(false);
+        expect(
+            hasFileLevelDisable("Card.vue", '<template>\n    <div title="<!-- eslint-disable -->">{{ "<!-- eslint-disable -->" }}</div>\n</template>\n'),
+        ).toBe(false);
+        expect(hasFileLevelDisable("Card.vue", "<template><div /></template>\n<style>\n/* <!-- eslint-disable --> */\n</style>\n")).toBe(false);
+        expect(hasFileLevelDisable("Card.svelte", '<div title="<!-- eslint-disable -->">{"<!-- eslint-disable -->"}</div>\n')).toBe(false);
+        expect(hasFileLevelDisable("Card.svelte", '<p>{@html `<!-- eslint-disable ${"x"} -->`}</p>\n')).toBe(false);
+    });
+
+    it("does not let an enable inside an expression close a real disable", () => {
+        expect.assertions(2);
+
+        expect(hasFileLevelDisable("Card.vue", '<template>\n    <!-- eslint-disable -->\n    <div>{{ "<!-- eslint-enable -->" }}</div>\n</template>\n')).toBe(
+            true,
+        );
+        expect(hasFileLevelDisable("Card.svelte", '<!-- eslint-disable -->\n<div>{"<!-- eslint-enable -->"}</div>\n')).toBe(true);
+    });
+});

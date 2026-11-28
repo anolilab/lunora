@@ -12,7 +12,7 @@
  * are read from real comments, so one quoted in a string or template is ignored.
  * A disable/enable pair that encloses every statement counts as file-level too.
  * In a Vue or Svelte component each `<script>` block is read the same way, and
- * an `<!-- eslint-disable -->` comment left open counts as file-level.
+ * an `<!-- eslint-disable -->` template comment left open counts as file-level.
  * Stylesheets are read from their real comments too, and a pair around every
  * rule counts as file-level.
  *
@@ -200,16 +200,173 @@ const isStylesheetFileLevel = (text) => {
 // Tag names match in any case, a closing tag may carry whitespace (`</script >`), and a block with no
 // closing tag runs to the end of the file: a lenient parser still reads each of those as script.
 const SCRIPT_BLOCK = /<script\b[^>]*>([\s\S]*?)(?:<\/script\b[^>]*>|$)/gi;
-// `--!>` closes a comment too.
-const HTML_DIRECTIVE = /<!--\s*eslint-(disable|enable)(?!-line|-next-line)(?:\s+([\s\S]*?))?\s*(?:--\s[\s\S]*?)?--!?>/g;
+/** The end of a `{ }` expression starting at `start`: braces inside strings, template literals and comments do not count. */
+const braceEnd = (text, start) => {
+    let depth = 0;
+    let index = start;
 
-/** A Vue or Svelte component: each `<script>` block is read like a module, and an `<!-- eslint-disable -->` left open covers the rest of the template. */
-const isComponentFileLevel = (fileName, text) =>
-    [...text.matchAll(SCRIPT_BLOCK)].some(([, body]) => isFileLevel(`${fileName}.ts`, body)) ||
-    leavesRuleDisabled(
-        [...text.matchAll(HTML_DIRECTIVE)].map((match) => ({ list: match[2] ?? "", pos: match.index, verb: match[1] })),
+    while (index < text.length) {
+        const char = text[index];
+
+        if (char === "{") {
+            depth += 1;
+            index += 1;
+        } else if (char === "}") {
+            depth -= 1;
+            index += 1;
+
+            if (depth === 0) {
+                return index;
+            }
+        } else if (char === '"' || char === "'") {
+            index = stringEnd(text, index);
+        } else if (char === "`") {
+            index += 1;
+
+            while (index < text.length && text[index] !== "`") {
+                if (text[index] === "\\") {
+                    index += 2;
+                } else if (text.startsWith("${", index)) {
+                    index = braceEnd(text, index + 1);
+                } else {
+                    index += 1;
+                }
+            }
+
+            index += 1;
+        } else if (text.startsWith("//", index)) {
+            const newline = text.indexOf("\n", index);
+
+            index = newline === -1 ? text.length : newline;
+        } else if (text.startsWith("/*", index)) {
+            const close = text.indexOf("*/", index + 2);
+
+            index = close === -1 ? text.length : close + 2;
+        } else {
+            index += 1;
+        }
+    }
+
+    return text.length;
+};
+
+/** The end of the tag at `start`: a `>` inside a quoted attribute value or a Svelte `{ }` expression does not close it. */
+const tagEnd = (text, start, svelte) => {
+    let index = start + 1;
+
+    while (index < text.length && text[index] !== ">") {
+        const char = text[index];
+
+        if (svelte && char === "{") {
+            index = braceEnd(text, index);
+        } else if (char === '"' || char === "'") {
+            index += 1;
+
+            while (index < text.length && text[index] !== char) {
+                index = svelte && text[index] === "{" ? braceEnd(text, index) : index + 1;
+            }
+
+            index += 1;
+        } else {
+            index += 1;
+        }
+    }
+
+    return Math.min(index + 1, text.length);
+};
+
+const TAG = /<(\/?)([a-z][^\s/>]*)/iy;
+// `--!>` closes a comment too.
+const COMMENT_CLOSE = /--!?>/g;
+
+/**
+ * A component's HTML comments, and where the first and last piece of its template content sit: the
+ * children of a Vue SFC's top-level `<template>`, or a Svelte component's markup. Script and style
+ * blocks are raw text, and attribute values and `{{ }}` / `{ }` expressions are code, so a comment
+ * quoted in any of them is not read.
+ */
+const scanMarkup = (text, svelte) => {
+    const comments = [];
+    let first;
+    let last;
+    // Vue only: how many `<template>` elements enclose the current position.
+    let depth = 0;
+    let index = 0;
+
+    const content = (end) => {
+        if (svelte || depth > 0) {
+            first ??= index;
+            last = end;
+        }
+
+        index = end;
+    };
+
+    while (index < text.length) {
+        TAG.lastIndex = index;
+
+        const tag = TAG.exec(text);
+
+        if (text.startsWith("<!--", index)) {
+            COMMENT_CLOSE.lastIndex = index + 4;
+
+            const close = COMMENT_CLOSE.exec(text);
+
+            comments.push({ body: text.slice(index + 4, close === null ? text.length : close.index), pos: index });
+            index = close === null ? text.length : COMMENT_CLOSE.lastIndex;
+        } else if (tag !== null) {
+            const [, closing, name] = tag;
+            const end = tagEnd(text, index, svelte);
+            const lowerName = name.toLowerCase();
+
+            if (closing === "" && (lowerName === "script" || lowerName === "style")) {
+                const rawClose = new RegExp(`</${lowerName}\\b[^>]*>`, "gi");
+
+                rawClose.lastIndex = end;
+                index = rawClose.exec(text) === null ? text.length : rawClose.lastIndex;
+            } else if (!svelte && lowerName === "template" && (closing === "" ? depth === 0 : depth === 1)) {
+                // The top-level `<template>` tags bound the content; they are not part of it.
+                depth = closing === "" ? 1 : 0;
+                index = end;
+            } else {
+                if (!svelte && lowerName === "template" && !text.slice(index, end).endsWith("/>")) {
+                    depth += closing === "" ? 1 : -1;
+                }
+
+                content(end);
+            }
+        } else if (svelte && text[index] === "{") {
+            content(braceEnd(text, index));
+        } else if (!svelte && depth > 0 && text.startsWith("{{", index)) {
+            const close = text.indexOf("}}", index + 2);
+
+            content(close === -1 ? text.length : close + 2);
+        } else if (/\s/.test(text[index])) {
+            index += 1;
+        } else {
+            content(index + 1);
+        }
+    }
+
+    return { comments, first, last };
+};
+
+/**
+ * A Vue or Svelte component: each `<script>` block is read like a module, and an
+ * `<!-- eslint-disable -->` left open covers the rest of the template.
+ */
+const isComponentFileLevel = (fileName, text) => {
+    if ([...text.matchAll(SCRIPT_BLOCK)].some(([, body]) => isFileLevel(`${fileName}.ts`, body))) {
+        return true;
+    }
+
+    const { comments } = scanMarkup(text, fileName.endsWith(".svelte"));
+
+    return leavesRuleDisabled(
+        comments.flatMap(({ body, pos }) => directiveIn(body, pos)),
         () => false,
     );
+};
 
 /** Whether a scanned file disables a rule for the whole of it. */
 const hasFileLevelDisable = (fileName, text) => {
