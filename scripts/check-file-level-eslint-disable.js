@@ -12,7 +12,8 @@
  * are read from real comments, so one quoted in a string or template is ignored.
  * A disable/enable pair that encloses every statement counts as file-level too.
  * In a Vue or Svelte component each `<script>` block is read the same way, and
- * an `<!-- eslint-disable -->` template comment left open counts as file-level.
+ * an `<!-- eslint-disable -->` template comment left open, or paired with an
+ * enable around the whole template, counts as file-level.
  * Stylesheets are read from their real comments too, and a pair around every
  * rule counts as file-level.
  *
@@ -353,18 +354,19 @@ const scanMarkup = (text, svelte) => {
 
 /**
  * A Vue or Svelte component: each `<script>` block is read like a module, and an
- * `<!-- eslint-disable -->` left open covers the rest of the template.
+ * `<!-- eslint-disable -->` covers the rest of the template when left open, or all of it when its
+ * enable comes after the last of the template's content.
  */
 const isComponentFileLevel = (fileName, text) => {
     if ([...text.matchAll(SCRIPT_BLOCK)].some(([, body]) => isFileLevel(`${fileName}.ts`, body))) {
         return true;
     }
 
-    const { comments } = scanMarkup(text, fileName.endsWith(".svelte"));
+    const { comments, first, last } = scanMarkup(text, fileName.endsWith(".svelte"));
 
     return leavesRuleDisabled(
         comments.flatMap(({ body, pos }) => directiveIn(body, pos)),
-        () => false,
+        (disabledAt, enabledAt) => first !== undefined && disabledAt <= first && enabledAt >= last,
     );
 };
 

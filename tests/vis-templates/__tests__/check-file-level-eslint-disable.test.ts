@@ -67,6 +67,23 @@ describe("check-file-level-eslint-disable — component templates", () => {
         expect(hasFileLevelDisable("Card.vue", "<template>\n    <!-- eslint-disable -->\n    <div>{{ title }}</div>\n</template>\n")).toBe(true);
     });
 
+    it("flags a pair that spans the whole template", () => {
+        expect.assertions(2);
+
+        expect(
+            hasFileLevelDisable(
+                "Card.vue",
+                '<script setup lang="ts">\nconst title = "a";\n</script>\n<template>\n    <!-- eslint-disable -->\n    <div>{{ title }}</div>\n    <template v-if="title"><span /></template>\n    <!-- eslint-enable -->\n</template>\n',
+            ),
+        ).toBe(true);
+        expect(
+            hasFileLevelDisable(
+                "Card.svelte",
+                "<script>\n    let title = 'a';\n</script>\n\n<!-- eslint-disable -->\n<div>{title}</div>\n<p>{title}</p>\n<!-- eslint-enable -->\n",
+            ),
+        ).toBe(true);
+    });
+
     it("accepts a pair around part of the template", () => {
         expect.assertions(2);
 
