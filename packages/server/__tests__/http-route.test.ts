@@ -620,6 +620,47 @@ describe("httpRoute QUERY", () => {
         await expect(response.json()).resolves.toStrictEqual({ done: false, limit: 5 });
     });
 
+    it.each([
+        ["no Content-Type", undefined, 400, undefined],
+        ["a non-JSON Content-Type", "text/plain", 415, "application/json"],
+    ])("refuses a QUERY body with %s before parsing it", async (_label, contentType, status, acceptQuery) => {
+        expect.assertions(3);
+
+        const handler = vi.fn<() => unknown[]>(() => []);
+        const search = httpRoute.query("/api/todos/search").body({ done: v.boolean() }).handler(handler);
+        // A string body makes fetch default the type to text/plain, so the missing case passes a Blob without one.
+        const body = contentType === undefined ? new Blob(['{"done":false}']) : '{"done":false}';
+        const headers: Record<string, string> = contentType === undefined ? {} : { "content-type": contentType };
+
+        const response = await dispatch(search, "QUERY", "/api/todos/search", new Request("https://x/api/todos/search", { body, headers, method: "QUERY" }));
+
+        expect(response.status).toBe(status);
+        expect(response.headers.get("accept-query") ?? undefined).toBe(acceptQuery);
+        expect(handler).not.toHaveBeenCalled();
+    });
+
+    it("accepts a JSON Content-Type with parameters on a QUERY body", async () => {
+        expect.assertions(1);
+
+        const search = httpRoute
+            .query("/api/todos/search")
+            .body({ done: v.boolean() })
+            .handler(({ body }) => body);
+
+        const response = await dispatch(
+            search,
+            "QUERY",
+            "/api/todos/search",
+            new Request("https://x/api/todos/search", {
+                body: '{"done":true}',
+                headers: { "content-type": "Application/JSON; charset=utf-8" },
+                method: "QUERY",
+            }),
+        );
+
+        expect(response.status).toBe(200);
+    });
+
     it("answers 405 naming QUERY when the route is mounted on POST", async () => {
         expect.assertions(2);
 

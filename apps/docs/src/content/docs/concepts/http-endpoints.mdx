@@ -147,6 +147,10 @@ export const searchTodos = httpRoute
 app.on("QUERY", "/api/todos/search", searchTodos);
 ```
 
+A QUERY route that declares `.body()` requires a JSON `Content-Type`, as
+RFC 10008 asks: a request without one gets a `400`, and any other type gets a
+`415` with `Accept-Query: application/json`. The body is never sniffed.
+
 Both hosts accept the method: workerd and the Node host (Node 22.15 and later)
 parse `QUERY` with its body. `client.httpStream` sends no request body, so a
 `.query(path).stream()` route can only read `.searchParams()` and `.params()`.

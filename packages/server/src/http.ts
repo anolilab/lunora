@@ -684,6 +684,39 @@ const methodNotAllowed = (state: RouteState, c: Context<LunoraHttpEnv>): Respons
     );
 };
 
+/** `application/json`, or any structured-syntax `+json` type, ignoring parameters such as `charset`. */
+const isJsonMediaType = (contentType: string): boolean => {
+    const mediaType = contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+
+    return mediaType === "application/json" || (mediaType.startsWith("application/") && mediaType.endsWith("+json"));
+};
+
+/**
+ * RFC 10008 §2 requires a QUERY server to fail a request whose `Content-Type` is missing or does not
+ * describe its content, and never to sniff the type from the bytes. A route body is JSON, so a missing type
+ * is a 400 and any other type a 415 that names what the route accepts.
+ */
+const queryMediaTypeError = (state: RouteState, c: Context<LunoraHttpEnv>): Response | undefined => {
+    if (state.method !== "QUERY" || Object.keys(state.body).length === 0) {
+        return undefined;
+    }
+
+    const contentType = c.req.header("content-type");
+
+    if (contentType === undefined || contentType.trim() === "") {
+        return Response.json({ code: "BAD_REQUEST", error: "A QUERY request must declare its Content-Type" }, { status: 400 });
+    }
+
+    if (!isJsonMediaType(contentType)) {
+        return Response.json(
+            { code: "UNSUPPORTED_MEDIA_TYPE", error: `${contentType} is not supported on this route; send application/json` },
+            { headers: { "accept-query": "application/json" }, status: 415 },
+        );
+    }
+
+    return undefined;
+};
+
 /**
  * Compile the accumulated route state into a {@link LunoraRouteHandler}. Reads
  * `ctx` from `c.var.lunora` (set by {@link httpRouter}'s middleware). Input
@@ -693,10 +726,10 @@ const methodNotAllowed = (state: RouteState, c: Context<LunoraHttpEnv>): Respons
 const buildRouteHandler =
     (state: RouteState, userHandler: LooseHandler): LunoraRouteHandler =>
     async (c) => {
-        const wrongMethod = methodNotAllowed(state, c);
+        const rejected = methodNotAllowed(state, c) ?? queryMediaTypeError(state, c);
 
-        if (wrongMethod) {
-            return wrongMethod;
+        if (rejected) {
+            return rejected;
         }
 
         try {
