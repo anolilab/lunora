@@ -21,7 +21,7 @@
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import ts from "typescript";
 
@@ -31,40 +31,23 @@ const baselinePath = join(rootDir, "scripts", "file-level-eslint-disable.baselin
 // Build output and codegen's emitted files, which carry their own generated headers.
 const SKIPPED_DIRS = new Set(["_generated", "coverage", "dist", "node_modules"]);
 
+const SCANNED = /\.(?:[cm]?[jt]s|[jt]sx|vue|svelte)$/;
+// Generator output (route trees, generated components) whatever its extension; a hand-written fix would be overwritten.
+const GENERATED = /\.gen\.[^.]+$/;
+
+const isScanned = (name) => SCANNED.test(name) && !GENERATED.test(name);
+
 const walk = (dir, out) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
         if (entry.isDirectory()) {
             if (!SKIPPED_DIRS.has(entry.name)) {
                 walk(join(dir, entry.name), out);
             }
-        } else if (/\.(?:[cm]?[jt]s|[jt]sx|vue|svelte)$/.test(entry.name) && !/\.gen\.[cm]?[jt]sx?$/.test(entry.name)) {
+        } else if (isScanned(entry.name)) {
             out.push(join(dir, entry.name));
         }
     }
 };
-
-// Every linted tree: a package's tests and smoke apps are linted as well as its `src/`.
-const roots = [join(rootDir, "shared")];
-
-for (const parent of ["apps", "examples", "packages"]) {
-    for (const entry of readdirSync(join(rootDir, parent), { withFileTypes: true })) {
-        if (entry.isDirectory()) {
-            roots.push(join(rootDir, parent, entry.name));
-        }
-    }
-}
-
-const files = [];
-
-for (const root of roots) {
-    try {
-        walk(root, files);
-    } catch (error) {
-        if (error.code !== "ENOENT") {
-            throw error;
-        }
-    }
-}
 
 const MAYBE_DIRECTIVE = /eslint-(?:disable|enable)(?!-line|-next-line)/;
 const DIRECTIVE = /^\/\*\s*eslint-(disable|enable)(?!-line|-next-line)(?:\s+([\s\S]*?))?\s*(?:--[\s\S]*)?\*\/$/;
@@ -159,72 +142,113 @@ const isComponentFileLevel = (fileName, text) =>
         () => false,
     );
 
-const violating = [];
-
-for (const file of files) {
-    const text = readFileSync(file, "utf8");
-
+/** Whether a scanned file disables a rule for the whole of it. */
+const hasFileLevelDisable = (fileName, text) => {
     // Parsing is the expensive part, and almost no file mentions a block directive at all.
-    if (MAYBE_DIRECTIVE.test(text) && (/\.(?:vue|svelte)$/.test(file) ? isComponentFileLevel(file, text) : isFileLevel(file, text))) {
-        violating.push(relative(rootDir, file).split("\\").join("/"));
+    if (!MAYBE_DIRECTIVE.test(text)) {
+        return false;
     }
+
+    return /\.(?:vue|svelte)$/.test(fileName) ? isComponentFileLevel(fileName, text) : isFileLevel(fileName, text);
+};
+
+// Imported by its tests, which must not walk the repository or exit.
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    // Every linted tree: a package's tests and smoke apps are linted as well as its `src/`.
+    const roots = [join(rootDir, "shared")];
+
+    for (const parent of ["apps", "examples", "packages"]) {
+        for (const entry of readdirSync(join(rootDir, parent), { withFileTypes: true })) {
+            if (entry.isDirectory()) {
+                roots.push(join(rootDir, parent, entry.name));
+            }
+        }
+    }
+
+    const files = [];
+
+    for (const root of roots) {
+        try {
+            walk(root, files);
+        } catch (error) {
+            if (error.code !== "ENOENT") {
+                throw error;
+            }
+        }
+    }
+
+    const violating = [];
+
+    for (const file of files) {
+        const text = readFileSync(file, "utf8");
+
+        if (hasFileLevelDisable(file, text)) {
+            violating.push(relative(rootDir, file).split("\\").join("/"));
+        }
+    }
+
+    violating.sort();
+
+    const baseline = new Set(JSON.parse(readFileSync(baselinePath, "utf8")));
+    const found = new Set(violating);
+    const added = violating.filter((file) => !baseline.has(file));
+    const stale = [...baseline].filter((file) => !found.has(file)).sort();
+
+    if (added.length > 0) {
+        console.error("File-level eslint-disable is not accepted (use a line-scoped disable with a reason after `--`):");
+
+        for (const file of added) {
+            console.error(`  ${file}`);
+        }
+    }
+
+    if (stale.length > 0) {
+        console.error("Baseline entries that no longer violate (remove them from scripts/file-level-eslint-disable.baseline.json):");
+
+        for (const file of stale) {
+            console.error(`  ${file}`);
+        }
+    }
+
+    // In a pull request the baseline may only shrink against the base branch's: a PR that adds a file-level
+    // disable and its own baseline entry together would otherwise pass. Skipped when the base ref or its
+    // baseline is not available (a first run, or a base that predates this guard).
+    const baseRef = process.env.GITHUB_BASE_REF;
+    let approvedHere = [];
+
+    if (baseRef) {
+        let baseBaseline;
+
+        try {
+            const baselineInRepo = relative(rootDir, baselinePath).split("\\").join("/");
+
+            baseBaseline = new Set(
+                JSON.parse(
+                    execFileSync("git", ["show", `origin/${baseRef}:${baselineInRepo}`], {
+                        cwd: rootDir,
+                        encoding: "utf8",
+                        stdio: ["ignore", "pipe", "ignore"],
+                    }),
+                ),
+            );
+        } catch {
+            baseBaseline = undefined;
+        }
+
+        if (baseBaseline !== undefined) {
+            approvedHere = [...baseline].filter((file) => !baseBaseline.has(file)).sort();
+        }
+    }
+
+    if (approvedHere.length > 0) {
+        console.error(`Baseline entries this change adds that origin/${String(baseRef)}'s baseline does not have (fix the disable instead):`);
+
+        for (const file of approvedHere) {
+            console.error(`  ${file}`);
+        }
+    }
+
+    process.exit(added.length > 0 || stale.length > 0 || approvedHere.length > 0 ? 1 : 0);
 }
 
-violating.sort();
-
-const baseline = new Set(JSON.parse(readFileSync(baselinePath, "utf8")));
-const found = new Set(violating);
-const added = violating.filter((file) => !baseline.has(file));
-const stale = [...baseline].filter((file) => !found.has(file)).sort();
-
-if (added.length > 0) {
-    console.error("File-level eslint-disable is not accepted (use a line-scoped disable with a reason after `--`):");
-
-    for (const file of added) {
-        console.error(`  ${file}`);
-    }
-}
-
-if (stale.length > 0) {
-    console.error("Baseline entries that no longer violate (remove them from scripts/file-level-eslint-disable.baseline.json):");
-
-    for (const file of stale) {
-        console.error(`  ${file}`);
-    }
-}
-
-// In a pull request the baseline may only shrink against the base branch's: a PR that adds a file-level
-// disable and its own baseline entry together would otherwise pass. Skipped when the base ref or its
-// baseline is not available (a first run, or a base that predates this guard).
-const baseRef = process.env.GITHUB_BASE_REF;
-let approvedHere = [];
-
-if (baseRef) {
-    let baseBaseline;
-
-    try {
-        const baselineInRepo = relative(rootDir, baselinePath).split("\\").join("/");
-
-        baseBaseline = new Set(
-            JSON.parse(
-                execFileSync("git", ["show", `origin/${baseRef}:${baselineInRepo}`], { cwd: rootDir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }),
-            ),
-        );
-    } catch {
-        baseBaseline = undefined;
-    }
-
-    if (baseBaseline !== undefined) {
-        approvedHere = [...baseline].filter((file) => !baseBaseline.has(file)).sort();
-    }
-}
-
-if (approvedHere.length > 0) {
-    console.error(`Baseline entries this change adds that origin/${String(baseRef)}'s baseline does not have (fix the disable instead):`);
-
-    for (const file of approvedHere) {
-        console.error(`  ${file}`);
-    }
-}
-
-process.exit(added.length > 0 || stale.length > 0 || approvedHere.length > 0 ? 1 : 0);
+export { hasFileLevelDisable, isScanned };
