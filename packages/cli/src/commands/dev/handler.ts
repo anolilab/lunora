@@ -26,6 +26,7 @@ import {
     inferLunoraBindings,
     isInteractive,
     readProjectRemotePreference,
+    releaseBindingScan,
     resolveLazyFunctions,
     resolveSchemaDirectory,
     secretSourcesFromBindings,
@@ -795,6 +796,10 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
         noteIpv4LoopbackFallback(plan, logger);
 
         const nodeReload = createNodeReloadLatch();
+
+        // Binding inference is done for this session (provisioning and the scaffold above), and its parse is gigabytes on a
+        // large backend: kept, it shares this process with the watcher's codegen program and the two exceed the default heap.
+        releaseBindingScan();
 
         if (plan.runsCodegenWatch) {
             handles.codegen = (options.startCodegen ?? startCodegenWatch)({

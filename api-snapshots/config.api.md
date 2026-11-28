@@ -1951,6 +1951,12 @@ const readProjectRemotePreference: (projectRoot: string) => RemotePreference;
 const readProjectTarget: (projectRoot: string) => string | undefined;
 ```
 
+### `releaseBindingScan` (const)
+
+```ts
+const releaseBindingScan: () => void;
+```
+
 ### `removeDevVariableLine` (const)
 
 ```ts
