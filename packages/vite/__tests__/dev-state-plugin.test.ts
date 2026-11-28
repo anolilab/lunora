@@ -9,9 +9,32 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import devStatePlugin from "../src/dev-state-plugin";
 import type { ResolvedLunoraPluginOptions } from "../src/types";
 
+/** When set, the next claim reports that other starts kept claiming the record. */
+let contendNextClaim: true | undefined;
+
+vi.mock(import("@lunora/config"), async (importOriginal) => {
+    const actual = await importOriginal();
+
+    return {
+        ...actual,
+        claimDevServerState: (...arguments_: Parameters<typeof actual.claimDevServerState>) => {
+            if (contendNextClaim === true) {
+                contendNextClaim = undefined;
+
+                return { contended: true, ok: false };
+            }
+
+            return actual.claimDevServerState(...arguments_);
+        },
+    };
+});
+
 /** A controllable mock of the ViteDevServer subset the plugin touches. */
 interface MockServer {
     close: () => void;
+    /** How often the plugin closed the dev server itself. */
+    closedByPlugin: () => number;
+    errors: string[];
     listen: () => void;
     server: ViteDevServer;
     warnings: string[];
@@ -20,6 +43,8 @@ interface MockServer {
 const createMockServer = (url = "http://localhost:5173/"): MockServer => {
     const listeners = new Map<string, (() => void)[]>();
     const warnings: string[] = [];
+    const errors: string[] = [];
+    let closedByPlugin = 0;
 
     const httpServer = {
         address: () => {
@@ -31,8 +56,14 @@ const createMockServer = (url = "http://localhost:5173/"): MockServer => {
     };
 
     const server = {
+        close: async () => {
+            closedByPlugin += 1;
+        },
         config: {
             logger: {
+                error: (message: string) => {
+                    errors.push(message);
+                },
                 warn: (message: string) => {
                     warnings.push(message);
                 },
@@ -49,6 +80,8 @@ const createMockServer = (url = "http://localhost:5173/"): MockServer => {
                 callback();
             }
         },
+        closedByPlugin: () => closedByPlugin,
+        errors,
         listen: () => {
             for (const callback of listeners.get("listening") ?? []) {
                 callback();
@@ -220,6 +253,22 @@ describe("devStatePlugin", () => {
 
         (plugin.buildEnd as (this: { environment: unknown }) => void).call({ environment: clientEnvironment });
 
+        expect(readDevServerState(workdir)).toBeUndefined();
+    });
+
+    it("closes a background server it could not record, so the launcher sees the start fail", () => {
+        expect.assertions(3);
+
+        vi.stubEnv("LUNORA_DEV_DAEMON", "1");
+        contendNextClaim = true;
+
+        const mock = createMockServer();
+
+        configure(devStatePlugin(options(workdir)), mock.server);
+        mock.server.printUrls();
+
+        expect(mock.errors.some((line) => line.includes("could not record this dev server"))).toBe(true);
+        expect(mock.closedByPlugin()).toBe(1);
         expect(readDevServerState(workdir)).toBeUndefined();
     });
 

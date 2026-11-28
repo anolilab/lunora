@@ -130,6 +130,18 @@ const devStatePlugin = (options: ResolvedLunoraPluginOptions): Plugin => {
                                 `another dev server is already recorded at ${claim.existing.url} (pid ${String(claim.existing.pid)}) — leaving .lunora/dev.json untouched`,
                             ),
                         );
+                    } else if (claim.contended === true) {
+                        server.config.logger.error(
+                            lunoraLine(
+                                "could not record this dev server in .lunora/dev.json: other starts kept claiming it, so `lunora dev status` and `stop` cannot see it",
+                            ),
+                        );
+
+                        // A background server nobody can find or stop would outlive its launcher; closing it makes the
+                        // start fail visibly there instead.
+                        if (process.env[DEV_DAEMON_ENV] === "1") {
+                            server.close().catch(() => undefined);
+                        }
                     }
 
                     return;

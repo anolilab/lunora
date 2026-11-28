@@ -1,5 +1,5 @@
 import { runCodegen } from "@lunora/codegen";
-import type { ContainerLogStreamHandle, DevServerState, DiscoveryCache } from "@lunora/config";
+import type { ClaimDevServerStateResult, ContainerLogStreamHandle, DiscoveryCache } from "@lunora/config";
 import {
     AGENT_RULES_HINT,
     checkDevEnv,
@@ -42,6 +42,7 @@ import { startCodegenWatch } from "../../util/codegen-watch";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { resolveDevTargetOrError, servesDevInProcess } from "../../util/deploy-target-resolve";
+import type { ReadinessProbe } from "../../util/dev-probe";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import { forceJsonLogging } from "../../util/logger";
@@ -299,10 +300,10 @@ const afterWorkerSpawn = (
  * CLI's PID — and `@lunora/vite`'s dev-state plugin supersedes it with the
  * authoritative URL + Vite's PID (see {@link DEV_HANDOFF_ENV}). A daemon
  * re-invocation likewise supersedes the provisional record its background
- * parent claimed before spawning it. Returns the live incumbent on a lost
- * claim.
+ * parent claimed before spawning it. A lost claim carries the live incumbent,
+ * or `contended` when other starts kept claiming the file.
  */
-const claimStartRecord = (plan: DevCommandPlan, cwd: string): DevServerState | undefined => {
+const claimStartRecord = (plan: DevCommandPlan, cwd: string): ClaimDevServerStateResult => {
     const handoffPid = Number(process.env[DEV_HANDOFF_ENV]);
     // Under a framework's Vite server `workerOrigin` is a guess made before anything
     // listens, so the record is a placeholder until the dev-state plugin replaces it:
@@ -330,7 +331,27 @@ const claimStartRecord = (plan: DevCommandPlan, cwd: string): DevServerState | u
         Number.isInteger(handoffPid) && handoffPid > 0 ? { supersedePid: handoffPid } : undefined,
     );
 
-    return claim.ok ? undefined : claim.existing;
+    return claim;
+};
+
+/**
+ * The exit code for a start that lost its claim, or `undefined` to go on. An
+ * unwritable record still lets the server start, unrecorded; a contended one means
+ * other starts are racing for this checkout, and starting anyway could open a
+ * second database on the same data directory.
+ */
+const answerLostClaim = async (claim: ClaimDevServerStateResult, logger: Logger, probe: ReadinessProbe | undefined): Promise<number | undefined> => {
+    if (claim.existing !== undefined) {
+        return answerExistingServer(logger, claim.existing, probe);
+    }
+
+    if (claim.contended === true) {
+        logger.error(`Could not record the dev server in ${DEV_STATE_FILE}: other starts kept claiming it, so nothing was started.`);
+
+        return EXIT_CODE.FAILURE;
+    }
+
+    return undefined;
 };
 
 /**
@@ -738,10 +759,10 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
 
         // Atomically claim the record before ANY sibling starts (see
         // claimStartRecord); a lost claim means another start won the race.
-        const incumbent = claimStartRecord(plan, cwd);
+        const lostClaim = await answerLostClaim(claimStartRecord(plan, cwd), logger, options.probeReady);
 
-        if (incumbent !== undefined) {
-            return { code: await answerExistingServer(logger, incumbent, options.probeReady), plan };
+        if (lostClaim !== undefined) {
+            return { code: lostClaim, plan };
         }
 
         if (plan.flavor === "vite" || plan.flavor === "framework-worker") {

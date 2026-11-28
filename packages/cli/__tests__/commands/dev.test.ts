@@ -16,6 +16,26 @@ import type { CodegenGeneration } from "../../src/util/codegen-watch";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
 
+/** When set, the next record claim reports that other starts kept claiming the file. */
+let contendNextClaim: true | undefined;
+
+vi.mock(import("@lunora/config"), async (importOriginal) => {
+    const actual = await importOriginal();
+
+    return {
+        ...actual,
+        claimDevServerState: (...arguments_: Parameters<typeof actual.claimDevServerState>) => {
+            if (contendNextClaim === true) {
+                contendNextClaim = undefined;
+
+                return { contended: true, ok: false };
+            }
+
+            return actual.claimDevServerState(...arguments_);
+        },
+    };
+});
+
 /** What a fake codegen watcher reports: nothing running, nothing failed. */
 const idleGeneration = (): CodegenGeneration => {
     return { busy: false, idle: Promise.resolve(), sequence: 0, usable: true };
@@ -1747,6 +1767,32 @@ describe("lunora dev", () => {
 
             expect(warns.some((line) => line.includes("(pid 2147483646) is no longer running"))).toBe(true);
             expect(warns.some((line) => line.includes("NODE_OPTIONS=--max-old-space-size"))).toBe(true);
+        });
+
+        it("starts nothing when other starts keep claiming the record", async () => {
+            expect.assertions(3);
+
+            contendNextClaim = true;
+
+            let spawned = false;
+            const errors: string[] = [];
+            const logger: Logger = { error: (message) => errors.push(message), info: () => {}, success: () => {}, warn: () => {} };
+
+            const result = await runDevCommand({
+                codegen: false,
+                cwd: workdir,
+                logger,
+                startWorker: () => {
+                    spawned = true;
+
+                    return { exited: Promise.resolve(0), kill: () => {} };
+                },
+                studio: false,
+            });
+
+            expect(result.code).toBe(EXIT_CODE.FAILURE);
+            expect(spawned).toBe(false);
+            expect(errors.some((line) => line.includes("other starts kept claiming it"))).toBe(true);
         });
 
         it("supersedes the background parent's provisional record (does not self-detect as already-running)", async () => {

@@ -249,6 +249,7 @@ interface CelldToolchainProbeOptions {
 
 ```ts
 interface ClaimDevServerStateResult {
+    contended?: boolean;
     existing?: DevServerState;
     ok: boolean;
 }

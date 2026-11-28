@@ -425,6 +425,12 @@ const readLiveDevServerState = (projectRoot: string): DevServerState | undefined
 
 /** Result of {@link claimDevServerState}: claimed, or lost to the live server already recorded. */
 interface ClaimDevServerStateResult {
+    /**
+     * `true` when both exclusive creates lost to records that died as fast as they
+     * appeared: other starts are racing for the file. Absent when the file merely
+     * could not be written, which a read-only checkout must be able to live with.
+     */
+    contended?: boolean;
     /** The live record that won the race, when `ok` is `false`; absent when the file could not be claimed at all. */
     existing?: DevServerState;
     /** Whether this process now owns the record. */
@@ -515,7 +521,7 @@ const claimDevServerState = (projectRoot: string, state: DevServerState, options
 
     // Both exclusive creates lost to records that died as fast as they appeared. An
     // unguarded write now could replace a server that claimed in the meantime.
-    return { ok: false };
+    return { contended: true, ok: false };
 };
 
 export type { ClaimDevServerStateResult, DevServerMode, DevServerPhase, DevServerState };

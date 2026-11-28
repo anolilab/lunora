@@ -238,7 +238,10 @@ describe("dev-server-state", () => {
         contendExclusiveCreates = true;
 
         try {
-            expect(claimDevServerState(workdir, { mode: "vite", pid: process.pid, url: "http://localhost:5173" })).toStrictEqual({ ok: false });
+            expect(claimDevServerState(workdir, { mode: "vite", pid: process.pid, url: "http://localhost:5173" })).toStrictEqual({
+                contended: true,
+                ok: false,
+            });
             // Nothing was written over the record on this claim's behalf.
             expect(readDevServerState(workdir)?.pid).not.toBe(process.pid);
         } finally {
