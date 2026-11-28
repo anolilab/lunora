@@ -68,6 +68,7 @@ export {
     DEV_BINDINGS_FILE,
     DEV_DAEMON_ENV,
     DEV_HANDOFF_ENV,
+    DEV_LAUNCHER_ENV,
     DEV_LOG_FILE,
     DEV_LOG_FILE_ENV,
     DEV_STATE_DIR,
@@ -108,6 +109,8 @@ export {
     targetRunsOwnDevServer,
 } from "./driver-registry";
 export { default as ensureGitignoreEntries } from "./ensure-gitignore";
+export type { GitIgnoreStatus } from "./git-check-ignore";
+export { gitCheckIgnore } from "./git-check-ignore";
 export type { InferOptions, InferredAgent, InferredBindings, InferredContainer, InferredWorkflow } from "./infer-bindings";
 export { inferLunoraBindings, secretSourcesFromBindings } from "./infer-bindings";
 export type { LinkedProject } from "./linked-project";

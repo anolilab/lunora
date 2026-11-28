@@ -9,9 +9,32 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import devStatePlugin from "../src/dev-state-plugin";
 import type { ResolvedLunoraPluginOptions } from "../src/types";
 
+/** When set, the next claim reports that other starts kept claiming the record. */
+let contendNextClaim: true | undefined;
+
+vi.mock(import("@lunora/config"), async (importOriginal) => {
+    const actual = await importOriginal();
+
+    return {
+        ...actual,
+        claimDevServerState: (...arguments_: Parameters<typeof actual.claimDevServerState>) => {
+            if (contendNextClaim === true) {
+                contendNextClaim = undefined;
+
+                return { contended: true, ok: false };
+            }
+
+            return actual.claimDevServerState(...arguments_);
+        },
+    };
+});
+
 /** A controllable mock of the ViteDevServer subset the plugin touches. */
 interface MockServer {
     close: () => void;
+    /** How often the plugin closed the dev server itself. */
+    closedByPlugin: () => number;
+    errors: string[];
     listen: () => void;
     server: ViteDevServer;
     warnings: string[];
@@ -20,6 +43,8 @@ interface MockServer {
 const createMockServer = (url = "http://localhost:5173/"): MockServer => {
     const listeners = new Map<string, (() => void)[]>();
     const warnings: string[] = [];
+    const errors: string[] = [];
+    let closedByPlugin = 0;
 
     const httpServer = {
         address: () => {
@@ -31,8 +56,14 @@ const createMockServer = (url = "http://localhost:5173/"): MockServer => {
     };
 
     const server = {
+        close: async () => {
+            closedByPlugin += 1;
+        },
         config: {
             logger: {
+                error: (message: string) => {
+                    errors.push(message);
+                },
                 warn: (message: string) => {
                     warnings.push(message);
                 },
@@ -49,6 +80,8 @@ const createMockServer = (url = "http://localhost:5173/"): MockServer => {
                 callback();
             }
         },
+        closedByPlugin: () => closedByPlugin,
+        errors,
         listen: () => {
             for (const callback of listeners.get("listening") ?? []) {
                 callback();
@@ -223,24 +256,42 @@ describe("devStatePlugin", () => {
         expect(readDevServerState(workdir)).toBeUndefined();
     });
 
-    it("supersedes the parent CLI's provisional record named via LUNORA_DEV_HANDOFF_PID", () => {
+    it("closes a background server it could not record, so the launcher sees the start fail", () => {
         expect.assertions(3);
 
-        // The parent CLI (posed by the test runner's live parent) claimed a
-        // provisional record before spawning Vite and handed its PID down.
-        writeDevServerState(workdir, { mode: "cli", pid: process.ppid, url: "http://localhost:5173" });
-        vi.stubEnv("LUNORA_DEV_HANDOFF_PID", String(process.ppid));
+        vi.stubEnv("LUNORA_DEV_DAEMON", "1");
+        contendNextClaim = true;
 
         const mock = createMockServer();
 
         configure(devStatePlugin(options(workdir)), mock.server);
         mock.server.printUrls();
 
-        // The provisional record is replaced with the authoritative one.
+        expect(mock.errors.some((line) => line.includes("could not record this dev server"))).toBe(true);
+        expect(mock.closedByPlugin()).toBe(1);
+        expect(readDevServerState(workdir)).toBeUndefined();
+    });
+
+    it("supersedes the parent CLI's provisional record named via LUNORA_DEV_HANDOFF_PID", () => {
+        expect.assertions(4);
+
+        // The parent CLI (posed by the test runner's live parent) claimed a
+        // provisional record before spawning Vite and handed its PID down.
+        writeDevServerState(workdir, { mode: "cli", pid: process.ppid, url: "http://localhost:5173" });
+        vi.stubEnv("LUNORA_DEV_HANDOFF_PID", String(process.ppid));
+        vi.stubEnv("LUNORA_DEV_LAUNCHER_PID", "4242");
+
+        const mock = createMockServer();
+
+        configure(devStatePlugin(options(workdir)), mock.server);
+        mock.server.printUrls();
+
+        // The provisional record is replaced with the authoritative one, which names its launcher.
         const state = readDevServerState(workdir);
 
         expect(state?.pid).toBe(process.pid);
         expect(state?.mode).toBe("vite");
+        expect(state?.launcherPid).toBe(4242);
         expect(mock.warnings).toHaveLength(0);
     });
 });

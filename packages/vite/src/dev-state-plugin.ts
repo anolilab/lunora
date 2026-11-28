@@ -18,7 +18,16 @@
  * claims `.lunora/dev.json` before spawning Vite (closing the duplicate-start
  * race) and this plugin replaces that record with the authoritative URL + PID.
  */
-import { claimDevServerState, clearDevServerState, DEV_DAEMON_ENV, DEV_HANDOFF_ENV, DEV_LOG_FILE_ENV, lunoraLine, readDevServerState } from "@lunora/config";
+import {
+    claimDevServerState,
+    clearDevServerState,
+    DEV_DAEMON_ENV,
+    DEV_HANDOFF_ENV,
+    DEV_LAUNCHER_ENV,
+    DEV_LOG_FILE_ENV,
+    lunoraLine,
+    readDevServerState,
+} from "@lunora/config";
 import type { Plugin, ViteDevServer } from "vite";
 
 import type { PendingCloseMap } from "./server-close";
@@ -92,10 +101,13 @@ const devStatePlugin = (options: ResolvedLunoraPluginOptions): Plugin => {
                 // exception is the parent CLI's provisional record named via
                 // LUNORA_DEV_HANDOFF_PID, which exists to be superseded here.
                 const handoffPid = Number(process.env[DEV_HANDOFF_ENV]);
+                const launcherPid = Number(process.env[DEV_LAUNCHER_ENV]);
                 const claim = claimDevServerState(
                     root,
                     {
                         background: process.env[DEV_DAEMON_ENV] === "1",
+                        // Lets the background launcher recognise this record as its own server's.
+                        ...(Number.isInteger(launcherPid) && launcherPid > 0 ? { launcherPid } : {}),
                         logFile: process.env[DEV_LOG_FILE_ENV],
                         mode: "vite",
                         pid: process.pid,
@@ -118,6 +130,18 @@ const devStatePlugin = (options: ResolvedLunoraPluginOptions): Plugin => {
                                 `another dev server is already recorded at ${claim.existing.url} (pid ${String(claim.existing.pid)}) — leaving .lunora/dev.json untouched`,
                             ),
                         );
+                    } else if (claim.contended === true) {
+                        server.config.logger.error(
+                            lunoraLine(
+                                "could not record this dev server in .lunora/dev.json: other starts kept claiming it, so `lunora dev status` and `stop` cannot see it",
+                            ),
+                        );
+
+                        // A background server nobody can find or stop would outlive its launcher; closing it makes the
+                        // start fail visibly there instead.
+                        if (process.env[DEV_DAEMON_ENV] === "1") {
+                            server.close().catch(() => undefined);
+                        }
                     }
 
                     return;
