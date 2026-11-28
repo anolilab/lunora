@@ -126,6 +126,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "draws:composed",
@@ -276,6 +283,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "draws:twice",

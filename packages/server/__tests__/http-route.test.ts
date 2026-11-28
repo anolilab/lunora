@@ -621,10 +621,10 @@ describe("httpRoute QUERY", () => {
     });
 
     it.each([
-        ["no Content-Type", undefined, 400, undefined],
-        ["a non-JSON Content-Type", "text/plain", 415, "application/json"],
-    ])("refuses a QUERY body with %s before parsing it", async (_label, contentType, status, acceptQuery) => {
-        expect.assertions(3);
+        ["no Content-Type", undefined, 400, "BAD_REQUEST", undefined],
+        ["a non-JSON Content-Type", "text/plain", 415, "UNSUPPORTED_MEDIA_TYPE", "application/json"],
+    ])("refuses a QUERY body with %s before parsing it", async (_label, contentType, status, code, acceptQuery) => {
+        expect.assertions(4);
 
         const handler = vi.fn<() => unknown[]>(() => []);
         const search = httpRoute.query("/api/todos/search").body({ done: v.boolean() }).handler(handler);
@@ -635,6 +635,7 @@ describe("httpRoute QUERY", () => {
         const response = await dispatch(search, "QUERY", "/api/todos/search", new Request("https://x/api/todos/search", { body, headers, method: "QUERY" }));
 
         expect(response.status).toBe(status);
+        await expect(response.json()).resolves.toMatchObject({ code });
         expect(response.headers.get("accept-query") ?? undefined).toBe(acceptQuery);
         expect(handler).not.toHaveBeenCalled();
     });

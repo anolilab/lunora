@@ -126,6 +126,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "messages:list",
@@ -287,6 +294,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "messages:send",

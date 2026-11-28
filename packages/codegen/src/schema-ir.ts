@@ -165,6 +165,7 @@ const LUNORA_ERROR_CODES: ReadonlyArray<string> = [
     "VALIDATION_ERROR",
     "UNIQUE_INDEX_DUPLICATES",
     "INVALID_CURSOR",
+    "UNSUPPORTED_MEDIA_TYPE",
 ];
 
 export { acceptsAbsentIr, literalConst, LUNORA_ERROR_CODES, objectSchema, validatorIrToJsonSchema };

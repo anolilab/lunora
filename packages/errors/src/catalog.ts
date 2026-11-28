@@ -75,6 +75,7 @@ const ERROR_CATALOG = {
     FUNCTION_NOT_FOUND: { status: 404, title: "Function not found" },
     METHOD_NOT_ALLOWED: { status: 405, title: "Method not allowed" },
     PAYLOAD_TOO_LARGE: { status: 413, title: "Payload too large" },
+    UNSUPPORTED_MEDIA_TYPE: { status: 415, title: "Unsupported media type" },
 
     /** Free-form internal failure — redacted to a generic message on the wire. */
     INTERNAL: { internal: true, status: 500, title: "Internal error" },
