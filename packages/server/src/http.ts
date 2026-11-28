@@ -884,10 +884,10 @@ const buildStreamHandler =
     (state: RouteState, userHandler: LooseStreamHandler): LunoraRouteHandler =>
     // eslint-disable-next-line @typescript-eslint/require-await -- LunoraRouteHandler is contractually `(c) => Promise<Response>`; this handler returns synchronously (all awaits live inside the ReadableStream pump), so `async` is required by the type, not the body.
     async (c) => {
-        const wrongMethod = methodNotAllowed(state, c);
+        const rejected = methodNotAllowed(state, c) ?? queryMediaTypeError(state, c);
 
-        if (wrongMethod) {
-            return wrongMethod;
+        if (rejected) {
+            return rejected;
         }
 
         let searchParams: Record<string, unknown>;

@@ -639,6 +639,25 @@ describe("httpRoute QUERY", () => {
         expect(handler).not.toHaveBeenCalled();
     });
 
+    it("refuses a non-JSON QUERY body on a stream route before the stream starts", async () => {
+        expect.assertions(2);
+
+        const handler = vi.fn<() => AsyncGenerator<string, void, void>>(async function* chunks() {
+            yield "chunk";
+        });
+        const search = httpRoute.query("/api/todos/stream").body({ done: v.boolean() }).stream(handler);
+
+        const response = await dispatch(
+            search,
+            "QUERY",
+            "/api/todos/stream",
+            new Request("https://x/api/todos/stream", { body: '{"done":false}', headers: { "content-type": "text/plain" }, method: "QUERY" }),
+        );
+
+        expect(response.status).toBe(415);
+        expect(handler).not.toHaveBeenCalled();
+    });
+
     it("accepts a JSON Content-Type with parameters on a QUERY body", async () => {
         expect.assertions(1);
 
