@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.284](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.283...@lunora/server@1.0.0-alpha.284) (2026-11-28)
+
+- fix(server): refuse masked columns in malformed where groups (#1747)
+
 ## @lunora/server [1.0.0-alpha.283](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.282...@lunora/server@1.0.0-alpha.283) (2026-11-27)
 
 - fix(scheduler)!: scope a fixed dedupKey by user and function (#1722)
