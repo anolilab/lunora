@@ -339,6 +339,14 @@ const writeRefusal = async (response: Response, socket: Duplex): Promise<void> =
     socket.end(Buffer.concat([Buffer.from(`${lines.join("\r\n")}\r\n\r\n`), body]));
 };
 
+/**
+ * The largest inbound WebSocket frame `ws` buffers, in bytes. Mirrors `MAX_WS_FRAME_UNITS` in
+ * `@lunora/do`'s `shard-do.ts` (1Mi UTF-16 code units, not exported): a code unit is at most 4 bytes of
+ * UTF-8, so every frame the engine accepts fits and anything larger is closed with 1009 before it is
+ * buffered whole. Without it `ws` keeps its 100 MiB default.
+ */
+const MAX_INBOUND_FRAME_BYTES = 4 * 1024 * 1024;
+
 /** Serve `options.fetch` over `node:http`. Resolves once the server is listening. */
 export const createNodeHttpServer = async (options: NodeHttpServerOptions): Promise<NodeHttpServer> => {
     const host = options.host ?? "127.0.0.1";
@@ -355,7 +363,7 @@ export const createNodeHttpServer = async (options: NodeHttpServerOptions): Prom
     }
 
     // `noServer`: the HTTP listener owns the upgrade, so the worker's own checks run before any handshake is written.
-    const webSockets = new WebSocketServer({ noServer: true });
+    const webSockets = new WebSocketServer({ maxPayload: MAX_INBOUND_FRAME_BYTES, noServer: true });
     // Raw sockets whose upgrade is still awaiting the worker. They are not in `webSockets.clients` yet, so `close` reaches them here.
     const pendingUpgrades = new Set<Duplex>();
     const server = createServer();

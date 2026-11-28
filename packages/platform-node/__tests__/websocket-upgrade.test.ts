@@ -171,6 +171,34 @@ describe("node websocket upgrades", () => {
         expect(client.readyState).toBe(WebSocket.CLOSED);
     });
 
+    it("closes a frame over the transport cap with 1009 before it reaches the shard", async () => {
+        expect.assertions(2);
+
+        const { server, shardDo } = await start();
+        const messageHook = vi.spyOn(shardDo, "webSocketMessage");
+        const client = new WebSocket(socketUrl(server, "/chat"));
+
+        await new Promise<void>((resolve, reject) => {
+            client.addEventListener("open", () => {
+                resolve();
+            });
+            client.addEventListener("error", () => {
+                reject(new Error("the handshake failed"));
+            });
+        });
+
+        const closed = new Promise<number>((resolve) => {
+            client.addEventListener("close", (event) => {
+                resolve(event.code);
+            });
+        });
+
+        client.send("x".repeat(4 * 1024 * 1024 + 1));
+
+        await expect(closed).resolves.toBe(1009);
+        expect(messageHook).not.toHaveBeenCalled();
+    });
+
     it("disposes a shard only after a route's close handler settles on shutdown", async () => {
         expect.assertions(2);
 
