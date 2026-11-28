@@ -118,6 +118,13 @@ describe("check-file-level-eslint-disable — component templates", () => {
         );
         expect(hasFileLevelDisable("Card.svelte", '<!-- eslint-disable -->\n<div>{"<!-- eslint-enable -->"}</div>\n')).toBe(true);
     });
+
+    it("ignores directive-looking text inside textarea and title", () => {
+        expect.assertions(2);
+
+        expect(hasFileLevelDisable("Card.vue", "<template>\n    <textarea><!-- eslint-disable --></textarea>\n</template>\n")).toBe(false);
+        expect(hasFileLevelDisable("Card.svelte", "<svelte:head><title><!-- eslint-disable --></title></svelte:head>\n<p>{title}</p>\n")).toBe(false);
+    });
 });
 
 describe("check-file-level-eslint-disable — component scripts", () => {

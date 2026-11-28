@@ -336,8 +336,8 @@ const tagEnd = (text, start, svelte) => {
 };
 
 const TAG = /<(\/?)([a-z][^\s/>]*)/iy;
-// Raw text: nothing inside a script or style is a tag or a comment.
-const RAW_TEXT = new Set(["script", "style"]);
+// Raw text and RCDATA: nothing inside them is a tag or a comment.
+const RAW_TEXT = new Set(["script", "style", "textarea", "title"]);
 // `--!>` closes a comment too.
 const COMMENT_CLOSE = /--!?>/g;
 
@@ -401,7 +401,11 @@ const scanMarkup = (text, svelte) => {
                     scripts.push(text.slice(end, close === null ? text.length : close.index));
                 }
 
-                index = rawEnd;
+                if (lowerName === "textarea" || lowerName === "title") {
+                    content(rawEnd);
+                } else {
+                    index = rawEnd;
+                }
             } else if (!svelte && lowerName === "template" && (closing === "" ? depth === 0 : depth === 1)) {
                 // The top-level `<template>` tags bound the content; they are not part of it.
                 depth = closing === "" ? 1 : 0;
