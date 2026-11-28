@@ -395,6 +395,15 @@ const assertIndexFieldsAllowed = <Context>(
 };
 
 /**
+ * How deep `assertWhereScope` walks before refusing. The guard recurses
+ * once per array, group and relation level, so an unbounded caller-supplied
+ * filter (a `v.any()` arg forwarded to a read) would otherwise overflow the
+ * stack as an unmapped `RangeError`. 64 mirrors `@lunora/wire`'s own nesting
+ * cap, which every wire-decoded `where` already sits under.
+ */
+const MAX_WHERE_DEPTH = 64;
+
+/**
  * Build a writer that masks row-returning reads against the underlying
  * `MaskDatabase`. Fresh closure per request so each `MaskFn` sees the live ctx.
  */
@@ -690,16 +699,24 @@ const wrapDatabase = <Context>(
      * whatever their shape, nested arrays and object-valued groups included, so
      * the guard does not depend on how an engine compiles a malformed group; a
      * relation node (`{ author: { is: {…} } }`) descends one. `__`-prefixed structural markers are engine internals, not
-     * columns, so they're skipped.
+     * columns, so they're skipped. A clause nested past {@link MAX_WHERE_DEPTH}
+     * is refused rather than walked: the guard cannot clear what it has not read.
      */
-    const assertWhereScope = (where: unknown, scope: ReadonlySet<string>, label: string, method: string): void => {
+    const assertWhereScope = (where: unknown, scope: ReadonlySet<string>, label: string, method: string, depth = 0): void => {
         if (!where || typeof where !== "object") {
             return;
         }
 
+        if (depth >= MAX_WHERE_DEPTH) {
+            throw new LunoraError(
+                "MASK_UNSUPPORTED",
+                `${method}() filtering "${label}" with a where nested deeper than ${String(MAX_WHERE_DEPTH)} levels is not supported`,
+            );
+        }
+
         if (Array.isArray(where)) {
             for (const clause of where) {
-                assertWhereScope(clause, scope, label, method);
+                assertWhereScope(clause, scope, label, method, depth + 1);
             }
 
             return;
@@ -707,14 +724,14 @@ const wrapDatabase = <Context>(
 
         for (const [key, value] of Object.entries(where as Record<string, unknown>)) {
             // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutually recursive closure pair; neither is called until both are bound
-            assertWhereEntry(key, value, scope, label, method);
+            assertWhereEntry(key, value, scope, label, method, depth + 1);
         }
     };
 
     /** One `where` entry: a logical connector, a structural marker, a column, or a relation node. */
-    const assertWhereEntry = (key: string, value: unknown, scope: ReadonlySet<string>, label: string, method: string): void => {
+    const assertWhereEntry = (key: string, value: unknown, scope: ReadonlySet<string>, label: string, method: string, depth: number): void => {
         if (key === "AND" || key === "OR" || key === "NOT") {
-            assertWhereScope(value, scope, label, method);
+            assertWhereScope(value, scope, label, method, depth);
 
             return;
         }
@@ -735,7 +752,7 @@ const wrapDatabase = <Context>(
         // the union scope.
         if (isRelationPredicate(value)) {
             for (const body of Object.values(value)) {
-                assertWhereScope(body, maskedAnywhere, `${label}.${key}`, method);
+                assertWhereScope(body, maskedAnywhere, `${label}.${key}`, method, depth);
             }
         }
     };

@@ -1349,6 +1349,73 @@ describe("mask — value oracle via filter/sort fails closed (regression)", () =
         expect(database.calls).toHaveLength(0);
     });
 
+    const nest = (levels: number, wrap: (inner: unknown) => unknown, leaf: unknown): unknown => {
+        let where = leaf;
+
+        for (let level = 0; level < levels; level += 1) {
+            where = wrap(where);
+        }
+
+        return where;
+    };
+
+    it.each([
+        ["arrays", nest(20_000, (inner) => [inner], { name: "a" })],
+        [
+            "NOT groups",
+            nest(
+                20_000,
+                (inner) => {
+                    return { NOT: inner };
+                },
+                { name: "a" },
+            ),
+        ],
+        [
+            "OR groups",
+            nest(
+                20_000,
+                (inner) => {
+                    return { OR: [inner] };
+                },
+                { name: "a" },
+            ),
+        ],
+    ])("a where of deeply nested %s is refused before the database is called", async (_label, nested) => {
+        expect.assertions(2);
+
+        const database = createFakeDatabase([{ _id: "u1", name: "a", ssn: "123-45-6789", table: "users" }]);
+
+        const handler = lunora.query
+            .use(maskForTest({ users: { ssn: "redact" } }))
+            .query(async ({ ctx }) => (ctx as unknown as TestContext).db.findMany("users", { where: { OR: [nested] } as never }));
+
+        // Deep enough to overflow an unbounded walk: the refusal must be the guard's own error, not a RangeError.
+        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "MASK_UNSUPPORTED", name: "LunoraError" });
+        expect(database.calls).toHaveLength(0);
+    });
+
+    it("a where nested within the depth bound still reaches the database", async () => {
+        expect.assertions(1);
+
+        const database = createFakeDatabase([{ _id: "u1", name: "a", ssn: "123-45-6789", table: "users" }]);
+        const where = nest(
+            10,
+            (inner) => {
+                return { AND: [{ NOT: { name: "b" } }, inner] };
+            },
+            { name: "a" },
+        );
+
+        const handler = lunora.query
+            .use(maskForTest({ users: { ssn: "redact" } }))
+            .query(async ({ ctx }) => (ctx as unknown as TestContext).db.findMany("users", { where: where as never }));
+
+        await handler.handler(makeContext(database, "u1"), {});
+
+        expect(database.calls.some((call) => call.method === "findMany")).toBe(true);
+    });
+
     it("count with a where on a masked column throws MASK_UNSUPPORTED", async () => {
         expect.assertions(2);
 
