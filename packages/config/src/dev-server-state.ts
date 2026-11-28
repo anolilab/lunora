@@ -15,11 +15,14 @@
  *
  * Every read is best-effort: a missing file, malformed JSON, or unexpected
  * shape collapses to `undefined`. A record whose PID is no longer alive is
- * stale* — `readLiveDevServerState` clears it and reports "not running", so a
- * crashed or SIGKILLed server never wedges the next start.
+ * stale: `readLiveDevServerState` reports "not running" for it, so a crashed or
+ * SIGKILLed server never wedges the next start. A dead background server's
+ * record is kept, stamped {@link DevServerState.exitedAt}, until a command that
+ * can report the crash reads it; any other record is removed.
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
+import { atomicWrite } from "./atomic-write";
 import join from "./path";
 
 /** Directory holding per-checkout Lunora state (gitignored by convention). */
@@ -63,6 +66,15 @@ const DEV_LOG_FILE_ENV = "LUNORA_DEV_LOG_FILE";
  */
 const DEV_HANDOFF_ENV = "LUNORA_DEV_HANDOFF_PID";
 
+/**
+ * Env carrying the PID of the background launcher (`lunora dev --background`) down
+ * to every server process it starts, through a daemon if there is one, unlike
+ * {@link DEV_HANDOFF_ENV}, which names only the direct parent. A server records it
+ * as {@link DevServerState.launcherPid}, so the launcher can tell its own server's
+ * record from another launch's when it cleans up after a failed start.
+ */
+const DEV_LAUNCHER_ENV = "LUNORA_DEV_LAUNCHER_PID";
+
 /** How the recorded dev server runs. */
 type DevServerMode = "cli" | "vite";
 
@@ -70,12 +82,40 @@ type DevServerMode = "cli" | "vite";
 interface DevServerState {
     /** Whether the server was detached into the background (`lunora dev --background`). */
     background?: boolean;
+
+    /**
+     * ISO-8601 stamp set when a reader found this background server's process gone.
+     * Its crash and log are only reported by `lunora dev status`, a start, `stop` and
+     * the MCP status tool, so a reader that cannot report it (`view`, `logs`, the
+     * MCP server's URL lookup) keeps the record for them instead of deleting it. A
+     * stamped record never reads as live again, even once its pid is recycled.
+     */
+    exitedAt?: string;
+
+    /**
+     * PID of the background launcher behind this record: the one that wrote a
+     * provisional record, kept when it re-points `pid` at its child, so only that
+     * launcher's handoff (see {@link DEV_HANDOFF_ENV}) replaces the record, never
+     * another launch's child. A server that launcher started records it too (see
+     * {@link DEV_LAUNCHER_ENV}), so a failed start removes only its own server's record.
+     */
+    launcherPid?: number;
     /** Absolute path of the log file capturing the server's output, when captured. */
     logFile?: string;
     /** `"cli"` for the `lunora dev` wrangler orchestration, `"vite"` for a Vite dev server. */
     mode: DevServerMode;
     /** PID of the process to signal for shutdown (the orchestrating CLI or the Vite process). */
     pid: number;
+
+    /**
+     * `true` while the record is the background launcher's placeholder: `pid` is
+     * the launcher (or, after the launcher stopped waiting, the detached child it
+     * spawned) and `url` is the origin it guessed before anything listened. The
+     * server replaces the whole record with its own pid and resolved URL once it
+     * starts, which drops this flag. A provisional record never means a server
+     * is serving.
+     */
+    provisional?: boolean;
 
     /**
      * ISO-8601 stamp marking when the server at {@link DevServerState.url} was
@@ -197,9 +237,10 @@ const processStartTimeMs = (pid: number): number | undefined => {
  * record is written, so a process that started after `startedAt` (+ skew) is
  * a recycled PID wearing the corpse's number. The start-time check runs only
  * where the platform exposes it (Linux); elsewhere liveness alone decides.
+ * A record stamped {@link DevServerState.exitedAt} is never current.
  */
 const isRecordedProcessCurrent = (state: DevServerState): boolean => {
-    if (!isProcessAlive(state.pid)) {
+    if (state.exitedAt !== undefined || !isProcessAlive(state.pid)) {
         return false;
     }
 
@@ -246,9 +287,12 @@ const readDevServerState = (projectRoot: string): DevServerState | undefined => 
 
     return {
         background: parsed["background"] === true,
+        exitedAt: stringField(parsed, "exitedAt"),
+        launcherPid: typeof parsed["launcherPid"] === "number" ? parsed["launcherPid"] : undefined,
         logFile: stringField(parsed, "logFile"),
         mode: parsed["mode"] === "vite" ? "vite" : "cli",
         pid: parsed["pid"],
+        provisional: parsed["provisional"] === true ? true : undefined,
         readyAt: stringField(parsed, "readyAt"),
         startedAt: stringField(parsed, "startedAt"),
         studioUrl: stringField(parsed, "studioUrl"),
@@ -261,7 +305,9 @@ const readDevServerState = (projectRoot: string): DevServerState | undefined => 
  * Write the state record to `.lunora/dev.json`, creating the `.lunora/`
  * directory when absent. Returns the absolute path written, or `undefined`
  * when the write failed (state is convenience metadata — a read-only checkout
- * must never crash dev startup).
+ * must never crash dev startup). The write goes through a temp file and a
+ * rename: `status` polls this file while servers write it, and an in-place
+ * write could be read half-done or, interrupted, lose a crash record.
  */
 const writeDevServerState = (projectRoot: string, state: DevServerState): string | undefined => {
     try {
@@ -269,7 +315,7 @@ const writeDevServerState = (projectRoot: string, state: DevServerState): string
 
         const path = join(projectRoot, DEV_STATE_FILE);
 
-        writeFileSync(path, `${JSON.stringify(state, undefined, 2)}\n`, "utf8");
+        atomicWrite(path, `${JSON.stringify(state, undefined, 2)}\n`);
 
         return path;
     } catch {
@@ -313,6 +359,22 @@ const updateDevServerState = (projectRoot: string, patch: Partial<DevServerState
  */
 const isDevServerReady = (state: Pick<DevServerState, "readyAt"> | undefined): boolean => state?.readyAt !== undefined;
 
+/** Where a recorded dev server is in its start, as {@link devServerPhase} names it. */
+type DevServerPhase = "launching" | "ready" | "starting";
+
+/**
+ * `launching` while the record is still the background launcher's placeholder
+ * (its pid and URL change once the server starts), `starting` once the server
+ * recorded itself but has not answered, `ready` once it has.
+ */
+const devServerPhase = (state: Pick<DevServerState, "provisional" | "readyAt">): DevServerPhase => {
+    if (state.provisional === true) {
+        return "launching";
+    }
+
+    return isDevServerReady(state) ? "ready" : "starting";
+};
+
 /**
  * Remove `.lunora/dev.json`. Idempotent and never throws. When `expectedPid`
  * is given, the file is only removed while it still records that PID — so a
@@ -336,9 +398,10 @@ const clearDevServerState = (projectRoot: string, expectedPid?: number): void =>
 
 /**
  * The state record of a dev server that is verifiably running right now, or
- * `undefined`. A record whose PID is dead — or recycled onto a different
- * process (see {@link isRecordedProcessCurrent}) — is stale: it is cleared on
- * the spot so subsequent starts don't keep re-reading a corpse.
+ * `undefined`. A record whose PID is dead, or recycled onto a different process
+ * (see {@link isRecordedProcessCurrent}), is stale. A stale background record is
+ * stamped {@link DevServerState.exitedAt} and kept, so the crash still reaches the
+ * next `status` or start; any other stale record is removed.
  */
 const readLiveDevServerState = (projectRoot: string): DevServerState | undefined => {
     const state = readDevServerState(projectRoot);
@@ -351,14 +414,24 @@ const readLiveDevServerState = (projectRoot: string): DevServerState | undefined
         return state;
     }
 
-    clearDevServerState(projectRoot, state.pid);
+    if (state.background !== true) {
+        clearDevServerState(projectRoot, state.pid);
+    } else if (state.exitedAt === undefined) {
+        updateDevServerState(projectRoot, { exitedAt: new Date().toISOString() }, { expectedPid: state.pid });
+    }
 
     return undefined;
 };
 
 /** Result of {@link claimDevServerState}: claimed, or lost to the live server already recorded. */
 interface ClaimDevServerStateResult {
-    /** The live record that won the race, when `ok` is `false`. */
+    /**
+     * `true` when both exclusive creates lost to records that died as fast as they
+     * appeared: other starts are racing for the file. Absent when the file merely
+     * could not be written, which a read-only checkout must be able to live with.
+     */
+    contended?: boolean;
+    /** The live record that won the race, when `ok` is `false`; absent when the file could not be claimed at all. */
     existing?: DevServerState;
     /** Whether this process now owns the record. */
     ok: boolean;
@@ -376,25 +449,37 @@ interface ClaimDevServerStateResult {
  *
  * `supersedePid` names ONE live record this claim may replace instead of
  * losing to: the provisional record a parent CLI wrote before spawning this
- * server (handed down via {@link DEV_HANDOFF_ENV}). Any other live record
- * still wins.
+ * server (handed down via {@link DEV_HANDOFF_ENV}). A provisional record whose
+ * `launcherPid` is that parent is replaced too, whichever pid it carries now.
+ * Any other live record still wins.
  */
 
 /**
  * Resolve an exclusive-create conflict for {@link claimDevServerState}:
  * someone holds the file. Live (and not us) → they won — unless it is the
  * provisional record this claim was spawned to supersede. `undefined` means
- * the incumbent was stale (readLive cleared it) and the exclusive create
+ * the incumbent was gone or dead (and is now removed), so the exclusive create
  * should be retried.
  */
 const resolveClaimConflict = (projectRoot: string, state: DevServerState, supersedePid: number | undefined): ClaimDevServerStateResult | undefined => {
-    const existing = readLiveDevServerState(projectRoot);
+    const existing = readDevServerState(projectRoot);
 
     if (existing === undefined) {
         return undefined;
     }
 
-    if (supersedePid !== undefined && existing.pid === supersedePid) {
+    // A dead record, kept or not, loses to a new server; removing it lets the retried exclusive create win.
+    if (!isRecordedProcessCurrent(existing)) {
+        clearDevServerState(projectRoot, existing.pid);
+
+        return undefined;
+    }
+
+    // The handed-down placeholder is matched by its launcher, not its pid: when the
+    // launcher stops waiting it re-points the placeholder at the child it spawned,
+    // which for a Vite project is the package-manager wrapper, not the server that
+    // claims here. Losing that race left the placeholder in place for good.
+    if (supersedePid !== undefined && (existing.pid === supersedePid || (existing.provisional === true && existing.launcherPid === supersedePid))) {
         return { ok: writeDevServerState(projectRoot, state) !== undefined };
     }
 
@@ -434,20 +519,24 @@ const claimDevServerState = (projectRoot: string, state: DevServerState, options
         }
     }
 
-    return { ok: writeDevServerState(projectRoot, state) !== undefined };
+    // Both exclusive creates lost to records that died as fast as they appeared. An
+    // unguarded write now could replace a server that claimed in the meantime.
+    return { contended: true, ok: false };
 };
 
-export type { ClaimDevServerStateResult, DevServerMode, DevServerState };
+export type { ClaimDevServerStateResult, DevServerMode, DevServerPhase, DevServerState };
 export {
     claimDevServerState,
     clearDevServerState,
     DEV_BINDINGS_FILE,
     DEV_DAEMON_ENV,
     DEV_HANDOFF_ENV,
+    DEV_LAUNCHER_ENV,
     DEV_LOG_FILE,
     DEV_LOG_FILE_ENV,
     DEV_STATE_DIR,
     DEV_STATE_FILE,
+    devServerPhase,
     isDevServerReady,
     isProcessAlive,
     isRecordedProcessCurrent,

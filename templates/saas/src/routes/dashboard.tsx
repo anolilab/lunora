@@ -1,10 +1,12 @@
 import { useMutation, usePresence, useQuery } from "@lunora/react";
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { api } from "../../lunora/_generated/api";
 import type { Id } from "../../lunora/_generated/dataModel";
 import { ActivityFeed, OverviewStats, PresenceBar, ProjectsCard } from "../../lunora/saas-ui/react";
+
+import { authClient } from "../auth-client";
 
 import "../../lunora/saas-ui/styles.css";
 
@@ -14,6 +16,87 @@ export const Route = createFileRoute("/dashboard")({
 
 /** Roles the server lets create and archive projects (`WRITER_ROLES` in `lunora/saas/index.ts`). */
 const WRITER_ROLES = new Set(["admin", "owner"]);
+
+/** Retries of a failed member lookup before it waits for the feed to change (1 s, 2 s, 4 s). */
+const MEMBER_LOOKUP_RETRIES = 3;
+
+/**
+ * Actor id → display name for the activity feed. Activity rows carry only the
+ * user id, and members live in better-auth's tables, so the names come from the
+ * organization's member list; a user who is not in it (removed, or the list has
+ * not loaded) reads as "Someone" rather than as a raw id.
+ *
+ * The list is fetched only for actor ids no earlier fetch covered, so a member who
+ * just joined is named on their first activity while known actors cost nothing. A
+ * failed fetch covers nothing: it is retried a few times, then again on the next
+ * feed change.
+ *
+ * The lookup is kept with the organization it was fetched for: after a switch,
+ * the previous organization's names never apply.
+ */
+const useMemberNames = (organizationId: string, actorIds: ReadonlyArray<string> | undefined): ((actorId: string) => string) => {
+    const [lookup, setLookup] = useState<{ asked: ReadonlySet<string>; names: ReadonlyMap<string, string>; organizationId: string } | undefined>(undefined);
+    const [attempt, setAttempt] = useState(0);
+    const current = lookup?.organizationId === organizationId ? lookup : undefined;
+    const unasked = [...new Set(actorIds)]
+        .filter((id) => !current?.asked.has(id))
+        .sort()
+        .join(",");
+    // Part of the effect's key so a lookup that ran out of retries is tried again on the next
+    // feed change; once every id is asked, `unasked` is empty and a feed change costs nothing.
+    const feed = actorIds?.join(",");
+
+    useEffect(() => {
+        if (unasked === "") {
+            return undefined;
+        }
+
+        let cancelled = false;
+        let retry: ReturnType<typeof setTimeout> | undefined;
+
+        // A failed lookup leaves the ids unasked and is retried a few times, backing off; the feed
+        // meanwhile shows "Someone" for them.
+        const failed = (): void => {
+            if (!cancelled && attempt < MEMBER_LOOKUP_RETRIES) {
+                retry = setTimeout(
+                    () => {
+                        setAttempt((count) => count + 1);
+                    },
+                    1000 * 2 ** attempt,
+                );
+            }
+        };
+
+        void authClient.organization
+            .getFullOrganization({ query: { organizationId } })
+            .then(({ data }) => {
+                if (cancelled) {
+                    return;
+                }
+
+                if (!data) {
+                    failed();
+
+                    return;
+                }
+
+                setAttempt(0);
+                setLookup((previous) => ({
+                    asked: new Set([...(previous?.organizationId === organizationId ? previous.asked : []), ...unasked.split(",")]),
+                    names: new Map(data.members.map((member) => [member.userId, member.user.name || member.user.email])),
+                    organizationId,
+                }));
+            })
+            .catch(failed);
+
+        return () => {
+            cancelled = true;
+            clearTimeout(retry);
+        };
+    }, [organizationId, unasked, feed, attempt]);
+
+    return (actorId) => current?.names.get(actorId) ?? "Someone";
+};
 
 /**
  * Who the caller is and which organisation they are in — read on the root
@@ -82,6 +165,10 @@ interface OrganizationDashboardProps {
 function OrganizationDashboard({ name, organizationId, orgRole, userId }: OrganizationDashboardProps) {
     const shard = { shardKey: organizationId };
     const payload = useQuery(api.saas.overview, {}, shard);
+    const resolveActor = useMemberNames(
+        organizationId,
+        payload?.activity.map((entry) => entry.actorId),
+    );
 
     /*
      * Who else has this page open. `usePresence` heartbeats on an interval and
@@ -137,7 +224,7 @@ function OrganizationDashboard({ name, organizationId, orgRole, userId }: Organi
                 onCreate={create}
                 rows={payload?.projects}
             />
-            <ActivityFeed now={now} rows={payload?.activity} timeZone={timeZone} />
+            <ActivityFeed now={now} resolveActor={resolveActor} rows={payload?.activity} timeZone={timeZone} />
         </main>
     );
 }

@@ -54,7 +54,7 @@
  * not reliable for proration. Every key the facade forwards is hashed and namespaced to the object it acts on, a
  * caller-supplied one included, so one tenant's key never claims another's.
  */
-import type { Money, ProviderId } from "./types";
+import type { ProviderId } from "./types";
 
 const encoder = new TextEncoder();
 
@@ -99,27 +99,53 @@ export const derivedIdempotencyKey = async (operation: string, provider: string,
 };
 
 /**
- * Marker recording that the facade already folded ONE specific refund into `sessionId`'s row.
- *
- * Claimed (in the same store as inbound event ids) by `refundPayment` and consumed by the provider's
- * confirming `payment.refunded` webhook, so a DELTA provider's event — Polar, Creem, Dodo, which
- * report one refund each rather than a running total — does not add the same money a second time.
- * Absolute providers (Stripe) are idempotent without it, and an unconsumed marker is inert.
- *
- * The key is the provider's own `refundId` whenever there is one, because that is the only per-refund
- * identity: two in-flight refunds of the same amount on one session are two distinct refunds, and
- * keying on the amount would give them one shared marker, so one confirming event would be counted
- * twice. `amount` is the fallback for a provider that reports no refund id, and carries that
- * collision.
+ * The events-table key that recorded a booked refund before the payment row named its refunds (`bookedRefunds`). Nothing
+ * writes it any more; it is read only to recognise a refund booked back then, so its redelivery adds nothing. Delete it
+ * with its two readers once no such refund can be redelivered.
  */
-export const localRefundKey = (sessionId: string, refundId: string | undefined, amount: Money): string =>
-    refundId === undefined ? `local-refund:${sessionId}:${amount.currency}:${String(amount.minorUnits)}` : `local-refund:${sessionId}:id:${refundId}`;
+export const localRefundKey = (sessionId: string, refundId: string): string => `local-refund:${sessionId}:id:${refundId}`;
 
 /**
- * Claim `type` recorded for a {@link localRefundKey} marker. Internal bookkeeping, not a provider
- * delivery — the `marker.` prefix is what separates the two in the `events` audit log.
+ * Marker for a refund on `sessionId` the provider may have issued and the ledger may not hold yet.
+ *
+ * Claimed by `refundPayment` before it calls a provider that can list its refunds, and lifted only once no
+ * refund of that call is left off the ledger: the provider refused it, answered `pending` (the pending hold
+ * carries it from there), or the row write took it. Every other way out — a failed ledger write, a lost
+ * answer, a stopped isolate — leaves it standing, so nothing has to succeed for the session to stay blocked.
+ * Once its holder has ended (see {@link unbookedRefundDoneKey}) or its lease has run out, the next `refundPayment` or
+ * `settlePendingRefund` takes it over and books the provider's settled refunds before any further refund is issued. A
+ * refund its confirming webhook booked meanwhile is named on the row, so the list adds nothing for it.
  */
-export const LOCAL_REFUND_CLAIM_TYPE = "marker.local_refund";
+export const unbookedRefundKey = (sessionId: string): string => `unbooked-refund:${sessionId}`;
+
+/** Claim `type` prefix for an {@link unbookedRefundKey} marker. */
+export const UNBOOKED_REFUND_CLAIM_TYPE = "marker.unbooked_refund";
+
+/**
+ * How long an {@link unbookedRefundKey} record protects the call that claimed it. Far longer than a refund call waits
+ * on its provider, so a holder this old has stopped; until then a later call cannot tell it from one still running,
+ * whose refund a takeover could book before the provider lists it.
+ */
+export const UNBOOKED_REFUND_LEASE_MS: number = 15 * 60_000;
+
+/** The claim for an {@link unbookedRefundKey} record: the holder's token and when its lease started. */
+export const unbookedRefundClaim = (token: string, startedAt: number): string => `${UNBOOKED_REFUND_CLAIM_TYPE}:${token}:${String(startedAt)}`;
+
+/** The token and lease start an {@link unbookedRefundClaim} carries. */
+export const unbookedRefundClaimParts = (claim: string): { startedAt: number; token: string } => {
+    const [token = "", startedAt = "0"] = claim.slice(UNBOOKED_REFUND_CLAIM_TYPE.length + 1).split(":");
+
+    return { startedAt: Number(startedAt), token };
+};
+
+/**
+ * Set by the holder of an {@link unbookedRefundKey} record that ends with a refund possibly left off the ledger, so the
+ * next call can take the record over without waiting out the lease.
+ */
+export const unbookedRefundDoneKey = (sessionId: string, token: string): string => `unbooked-refund-done:${sessionId}:${token}`;
+
+/** Claim `type` recorded for an {@link unbookedRefundDoneKey} marker. */
+export const UNBOOKED_REFUND_DONE_CLAIM_TYPE = "marker.unbooked_refund_done";
 
 /**
  * Whether re-forwarding a recorded usage event to `provider` is safe, i.e. whether the key travels.

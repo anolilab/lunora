@@ -249,6 +249,7 @@ interface CelldToolchainProbeOptions {
 
 ```ts
 interface ClaimDevServerStateResult {
+    contended?: boolean;
     existing?: DevServerState;
     ok: boolean;
 }
@@ -337,6 +338,12 @@ const DEV_DAEMON_ENV = "LUNORA_DEV_DAEMON";
 
 ```ts
 const DEV_HANDOFF_ENV = "LUNORA_DEV_HANDOFF_PID";
+```
+
+### `DEV_LAUNCHER_ENV` (const)
+
+```ts
+const DEV_LAUNCHER_ENV = "LUNORA_DEV_LAUNCHER_PID";
 ```
 
 ### `DEV_LOG_FILE` (const)
@@ -555,14 +562,23 @@ interface DevSecretsFillPlan {
 type DevServerMode = "cli" | "vite";
 ```
 
+### `DevServerPhase` (type)
+
+```ts
+type DevServerPhase = "launching" | "ready" | "starting";
+```
+
 ### `DevServerState` (interface)
 
 ```ts
 interface DevServerState {
     background?: boolean;
+    exitedAt?: string;
+    launcherPid?: number;
     logFile?: string;
     mode: DevServerMode;
     pid: number;
+    provisional?: boolean;
     readyAt?: string;
     startedAt?: string;
     studioUrl?: string;
@@ -780,6 +796,12 @@ const GENERATED_MODULE_DURABLE_OBJECTS: Partial<Record<GeneratedClassModule, Dur
 
 ```ts
 type GeneratedClassModule = (typeof GENERATED_CLASS_MODULES)[number];
+```
+
+### `GitIgnoreStatus` (type)
+
+```ts
+type GitIgnoreStatus = "ignored" | "not-ignored" | "timed-out" | "unknown";
 ```
 
 ### `HookLogger` (interface)
@@ -1542,6 +1564,12 @@ const detectLintTools: (projectRoot: string) => LintTool[];
 const detectPackageManager: (startDirectory: string) => PackageManager;
 ```
 
+### `devServerPhase` (const)
+
+```ts
+const devServerPhase: (state: Pick<DevServerState, "provisional" | "readyAt">) => DevServerPhase;
+```
+
 ### `devTriggerHints` (const)
 
 ```ts
@@ -1641,6 +1669,14 @@ const formatLunoraEvent: (line: string) => LunoraFormattedLine | undefined;
 
 ```ts
 const generateSecretValue: (randomHex?: (bytes: number) => string) => string;
+```
+
+### `gitCheckIgnore` (const)
+
+```ts
+const gitCheckIgnore: (path: string, options: {
+    noIndex: boolean;
+}) => GitIgnoreStatus;
 ```
 
 ### `inferLunoraBindings` (const)

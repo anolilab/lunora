@@ -16,6 +16,26 @@ import type { CodegenGeneration } from "../../src/util/codegen-watch";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
 
+/** When set, the next record claim reports that other starts kept claiming the file. */
+let contendNextClaim: true | undefined;
+
+vi.mock(import("@lunora/config"), async (importOriginal) => {
+    const actual = await importOriginal();
+
+    return {
+        ...actual,
+        claimDevServerState: (...arguments_: Parameters<typeof actual.claimDevServerState>) => {
+            if (contendNextClaim === true) {
+                contendNextClaim = undefined;
+
+                return { contended: true, ok: false };
+            }
+
+            return actual.claimDevServerState(...arguments_);
+        },
+    };
+});
+
 /** What a fake codegen watcher reports: nothing running, nothing failed. */
 const idleGeneration = (): CodegenGeneration => {
     return { busy: false, idle: Promise.resolve(), sequence: 0, usable: true };
@@ -1632,7 +1652,7 @@ describe("lunora dev", () => {
         });
 
         it("claims a provisional record for the vite flavor and hands off via env", async () => {
-            expect.assertions(4);
+            expect.assertions(5);
 
             writeFileSync(join(workdir, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "workspace:*" }, name: "app" }), "utf8");
 
@@ -1663,6 +1683,8 @@ describe("lunora dev", () => {
 
             expect(state?.pid).toBe(process.pid);
             expect(state?.url).toBe("http://localhost:5173");
+            // The URL is a guess until Vite listens, so a probe there must not count as "already running".
+            expect(state?.provisional).toBe(true);
             // The handoff env names the record the plugin may supersede.
             expect(childEnvironment?.LUNORA_DEV_HANDOFF_PID).toBe(String(process.pid));
 
@@ -1671,6 +1693,26 @@ describe("lunora dev", () => {
 
             // The provisional record is cleared on shutdown.
             expect(readDevServerState(workdir)).toBeUndefined();
+        });
+
+        it("writes no placeholder in front of an Rsbuild dev server, whose plugin never replaces the record", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, "package.json"), JSON.stringify({ devDependencies: { "@lunora/rspack": "workspace:*" }, name: "app" }), "utf8");
+
+            let provisional: boolean | undefined;
+
+            await runDevCommand({
+                cwd: workdir,
+                logger: silentLogger(),
+                startWorker: () => {
+                    provisional = readDevServerState(workdir)?.provisional;
+
+                    return { exited: Promise.resolve(0), kill: () => {} };
+                },
+            });
+
+            expect(provisional).toBeUndefined();
         });
 
         it("reports an already-running dev server instead of double-starting (lockfile)", async () => {
@@ -1691,6 +1733,7 @@ describe("lunora dev", () => {
             const result = await runDevCommand({
                 cwd: workdir,
                 logger,
+                probeReady: async () => true,
                 startWorker: () => {
                     spawned = true;
 
@@ -1703,8 +1746,57 @@ describe("lunora dev", () => {
             expect(warns.some((line) => line.includes("already running"))).toBe(true);
         });
 
-        it("supersedes the background parent's provisional record (does not self-detect as already-running)", async () => {
+        it("reports a dead background server before a foreground start replaces it", async () => {
+            expect.assertions(2);
+
+            mkdirSync(join(workdir, ".lunora"), { recursive: true });
+            writeFileSync(join(workdir, ".lunora", "dev.log"), "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n", "utf8");
+            // pid 2147483646 is above the platform's pid ceiling, so it can't be running.
+            writeDevServerState(workdir, { background: true, mode: "cli", pid: 2_147_483_646, url: "http://localhost:8787" });
+
+            const warns: string[] = [];
+            const logger: Logger = { error: () => {}, info: () => {}, success: () => {}, warn: (message) => warns.push(message) };
+
+            await runDevCommand({
+                cwd: workdir,
+                logger,
+                startWorker: () => {
+                    return { exited: Promise.resolve(0), kill: () => {} };
+                },
+            });
+
+            expect(warns.some((line) => line.includes("(pid 2147483646) is no longer running"))).toBe(true);
+            expect(warns.some((line) => line.includes("NODE_OPTIONS=--max-old-space-size"))).toBe(true);
+        });
+
+        it("starts nothing when other starts keep claiming the record", async () => {
             expect.assertions(3);
+
+            contendNextClaim = true;
+
+            let spawned = false;
+            const errors: string[] = [];
+            const logger: Logger = { error: (message) => errors.push(message), info: () => {}, success: () => {}, warn: () => {} };
+
+            const result = await runDevCommand({
+                codegen: false,
+                cwd: workdir,
+                logger,
+                startWorker: () => {
+                    spawned = true;
+
+                    return { exited: Promise.resolve(0), kill: () => {} };
+                },
+                studio: false,
+            });
+
+            expect(result.code).toBe(EXIT_CODE.FAILURE);
+            expect(spawned).toBe(false);
+            expect(errors.some((line) => line.includes("other starts kept claiming it"))).toBe(true);
+        });
+
+        it("supersedes the background parent's provisional record (does not self-detect as already-running)", async () => {
+            expect.assertions(4);
 
             // The auto-background daemon inherits DEV_HANDOFF_PID = its parent's
             // PID, and that parent wrote a provisional record (its own, live PID)
@@ -1715,8 +1807,10 @@ describe("lunora dev", () => {
             writeDevServerState(workdir, { mode: "cli", pid: process.ppid, url: "http://localhost:5173" });
             const previous = process.env.LUNORA_DEV_HANDOFF_PID;
             process.env.LUNORA_DEV_HANDOFF_PID = String(process.ppid);
+            vi.stubEnv("LUNORA_DEV_LAUNCHER_PID", "4242");
 
             let spawned = false;
+            let recordedLauncherPid: number | undefined;
             const warns: string[] = [];
             const logger: Logger = { error: () => {}, info: () => {}, success: () => {}, warn: (message) => warns.push(message) };
 
@@ -1727,6 +1821,7 @@ describe("lunora dev", () => {
                     logger,
                     startWorker: () => {
                         spawned = true;
+                        recordedLauncherPid = readDevServerState(workdir)?.launcherPid;
 
                         return { exited: Promise.resolve(0), kill: () => {} };
                     },
@@ -1736,6 +1831,8 @@ describe("lunora dev", () => {
                 expect(result.code).toBe(0);
                 expect(spawned).toBe(true); // claimed over the parent's provisional record and started
                 expect(warns.some((line) => line.includes("already running"))).toBe(false);
+                // The record names the background launcher, so a failed start can tell it is its own.
+                expect(recordedLauncherPid).toBe(4242);
             } finally {
                 if (previous === undefined) {
                     delete process.env.LUNORA_DEV_HANDOFF_PID;

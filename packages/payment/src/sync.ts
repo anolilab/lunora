@@ -7,13 +7,15 @@
  * that reports `"orphaned"`, which the HTTP layer answers with a 500 for ONE bounded redelivery.
  */
 import { LunoraPaymentError } from "./errors";
-import { heldRefundIdOf, LOCAL_REFUND_CLAIM_TYPE, localRefundKey, pendingRefundHeldKey, pendingRefundKey, refundNeedsPendingGuard } from "./idempotency";
-import { addMoney, compareMoney, disputedAmountOf, maxMoney, zeroMoney } from "./money";
+import { heldRefundIdOf, localRefundKey, pendingRefundHeldKey, pendingRefundKey, refundNeedsPendingGuard } from "./idempotency";
+import { compareMoney, zeroMoney } from "./money";
 import type { PaymentObserver } from "./observability";
 import { notifyObserver } from "./observability";
+import type { RefundDeltaOutcome, RefundTotalOutcome } from "./refund-ledger";
+import { bookedChanges, bookRefundDelta, bookRefundTotal, isRefundBooked } from "./refund-ledger";
 import type { PaymentAction, SubscriptionAction } from "./state-machine";
 import { nextPaymentState, nextSubscriptionState } from "./state-machine";
-import type { PaymentStore } from "./store";
+import type { PaymentStore, RevisionGuard } from "./store";
 import { ownerOf } from "./store";
 import { ENTITLING_STATES, storeSubscription, swapPrimaryPrice } from "./subscription-policy";
 import type { ApplyResult, Money, PaymentSession, PaymentState, Subscription, SubscriptionState, WebhookAction, WebhookActionType } from "./types";
@@ -48,84 +50,14 @@ const SUBSCRIPTION_ACTION_BY_TYPE: Partial<Record<WebhookActionType, Subscriptio
     "subscription.paused": "pause",
 };
 
+/** How often a payment event re-reads its row and recomputes after a concurrent write beat its guarded write. */
+const SESSION_WRITE_ATTEMPTS = 3;
+
 /**
  * States in which the money has not been captured yet. A refund that lands on one of them is
  * out-of-order delivery, not an illegal transition — see the `orphaned` branch in `applyPayment`.
  */
 const PRE_CAPTURE_STATES: ReadonlySet<PaymentState> = new Set<PaymentState>(["authorized", "initiated"]);
-
-/** What {@link foldRefundOnce} resolved, plus the undo for the claim it minted. */
-interface RefundFold {
-    /**
-     * Another writer already claimed this refund — a concurrent restatement, or the facade's own
-     * `refundPayment`. Its write carries the money; this one must not write at all, because the row
-     * it read predates that claim and upserting it would put the refunded total back.
-     */
-    readonly booked: boolean;
-
-    /**
-     * Undo the claim this fold minted. Call it on any path that does NOT write the refund into the
-     * row, or the claim outlives the fold it stands for and the provider's retry books nothing.
-     */
-    readonly release: () => Promise<void>;
-}
-
-const noRelease = async (): Promise<void> => {};
-
-const UNCLAIMED: RefundFold = { booked: false, release: noRelease };
-
-/**
- * Book a DELTA provider's refund at most once, whoever reports it first.
- *
- * A delta event carries one refund's own amount, so the sync layer ADDS it — which is only correct
- * if each refund reaches this fold once. Two things break that.
- *
- * `refundPayment` folds the refund it issued into the row immediately (that ledger is what stops a
- * retry from issuing it twice) and leaves a marker; the confirming webhook is that same money coming
- * back.
- *
- * And a provider can report ONE refund under more than one event id. Polar maps both
- * `refund.created` and `refund.updated` to a refund event, so a refund that reaches `succeeded` and
- * is then touched again (a dispute attaching to it, say) restates the same money under a fresh event
- * id — which the `markEventProcessed` dedupe cannot catch, because the event ids genuinely differ.
- *
- * Both are the same shape, so one marker answers both: claim `local-refund:<session>:id:<refundId>`
- * and KEEP it. Whoever claims it first books the money, and every later restatement of that refund
- * id is `booked` and writes nothing — the refunded total is the whole of its state, so the winner's
- * write already carries the transition it implies. An ABSOLUTE provider (Stripe's
- * cumulative `amount_refunded`) resolves to `max(...)` and is idempotent without any of this, so it
- * is skipped.
- *
- * Without a provider refund id the key falls back to `(session, amount)`, which two genuinely
- * distinct same-amount refunds SHARE — keeping that claim would swallow the second one. So that case
- * keeps the old test-and-release behaviour: it still cancels the facade's own marker, and carries
- * the collision documented on `localRefundKey` rather than dropping real money.
- */
-const foldRefundOnce = async (store: PaymentStore, action: WebhookAction, existing: PaymentSession | undefined): Promise<RefundFold> => {
-    if (!existing || !action.sessionId || !action.amount || action.amountKind === "absolute") {
-        return UNCLAIMED;
-    }
-
-    const key = localRefundKey(action.sessionId, action.refundId, action.amount);
-    const unclaimed = await store.markEventProcessed(action.provider, key, LOCAL_REFUND_CLAIM_TYPE);
-
-    if (action.refundId === undefined) {
-        await store.releaseEvent(action.provider, key);
-
-        return { booked: !unclaimed, release: noRelease };
-    }
-
-    if (!unclaimed) {
-        return { booked: true, release: noRelease };
-    }
-
-    return {
-        booked: false,
-        release: async () => {
-            await store.releaseEvent(action.provider, key);
-        },
-    };
-};
 
 /**
  * Settle the facade's pending-refund marker for the action's session. A hold that names its refund (the
@@ -167,77 +99,44 @@ const applyRefundFailed = async (store: PaymentStore, action: WebhookAction): Pr
 };
 
 /**
- * Compute the new refunded total a refund action implies, honoring its `amountKind`.
- *
- * `"delta"` (the default, Polar `refund.created`) adds `amount` to the current refunded total, so
- * events accumulate. `"absolute"` (Stripe `charge.refunded`'s `amount_refunded`) is the provider's
- * cumulative refunded-to-date, so the total becomes `max(current, amount)` — a re-delivered or stale
- * cumulative total never moves the running total backward, and multiple partials never over-count.
- *
- * Returns `undefined` when the action is malformed for refund math — the currency disagrees with the
- * running totals, or the resulting total exceeds the captured amount — so the caller can no-op cleanly
- * instead of letting `addMoney`/`compareMoney` throw CURRENCY_MISMATCH past the claimed event id
- * (which would turn the retry into a lost event).
+ * What a refund action does to the row's refund ledger. `"delta"` (the default, Polar `refund.created`) is one refund's
+ * own amount, counted once by its id; `"absolute"` (Stripe `charge.refunded`'s `amount_refunded`) is the provider's
+ * cumulative total, which the row is raised to. Every refusal (a currency other than the row's, a total past the capture)
+ * is an outcome rather than a throw, which would escape past the claimed event id and turn the retry into a lost event.
  */
-const refundedTotalFor = (base: PaymentSession, action: WebhookAction): Money | undefined => {
+const refundLedgerFor = (existing: PaymentSession, action: WebhookAction): RefundDeltaOutcome | RefundTotalOutcome => {
     if (!action.amount) {
-        return undefined;
+        return { kind: "refused" };
     }
 
-    if (base.refundedAmount.currency !== action.amount.currency || base.capturedAmount.currency !== action.amount.currency) {
-        return undefined;
-    }
-
-    // `max` rather than `+` because an absolute total already includes every earlier refund, so a
-    // re-delivered or stale one adds nothing. It counts refunds only, though, while the stored total
-    // also holds every lost dispute: the disputes are added back before the two are compared, or a
-    // dispute of 30 then a refund total of 20 would resolve to 30 instead of 50.
     if (action.amountKind === "absolute") {
-        if (compareMoney(action.amount, base.capturedAmount) > 0) {
-            return undefined;
-        }
-
-        // A provider total within the capture is booked even when the stored disputes push the sum past
-        // it, capped at the capture as `mergePaymentTruth` and `refundPayment` cap the same sum, rather
-        // than refused, which would acknowledge the webhook and lose the refund.
-        const total = maxMoney(addMoney(action.amount, disputedAmountOf(base)), base.refundedAmount);
-
-        return compareMoney(total, base.capturedAmount) > 0 ? base.capturedAmount : total;
+        return bookRefundTotal(existing, { total: action.amount });
     }
 
-    const prospective = addMoney(base.refundedAmount, action.amount);
-
-    if (compareMoney(prospective, base.capturedAmount) > 0) {
-        return undefined;
-    }
-
-    return prospective;
+    return action.refundId === undefined
+        ? { kind: "refused" }
+        : bookRefundDelta(existing, { amount: action.amount, id: action.refundId, ...(action.reversal === undefined ? {} : { reversal: action.reversal }) });
 };
 
 /**
- * The refund transition `action` implies on `existing`: "partial" while the resulting refunded total
- * stays below the captured total, a full "refund" otherwise. `refundedTotalFor` resolves the
- * absolute-vs-delta semantics, so the partial/full decision and the stored amount always agree.
+ * The refund transition a ledger outcome implies on `existing`: "partial" while the resulting refunded total stays below
+ * the captured total, a full "refund" otherwise, so the state and the stored amount always agree.
  */
-const resolveRefundAction = (existing: PaymentSession | undefined, action: WebhookAction): PaymentAction => {
-    if (!existing) {
+const resolveRefundAction = (existing: PaymentSession | undefined, ledger: RefundDeltaOutcome | RefundTotalOutcome | undefined): PaymentAction => {
+    if (!existing || ledger === undefined) {
         return "refund";
     }
 
-    const prospective = refundedTotalFor(existing, action);
+    let prospective: Money | undefined;
+
+    if (ledger.kind === "booked") {
+        prospective = ledger.refundedAmount;
+    } else if (ledger.kind === "unchanged") {
+        prospective = existing.refundedAmount;
+    }
 
     return prospective && compareMoney(prospective, existing.capturedAmount) < 0 ? "partial_refund" : "refund";
 };
-
-/** The refunded total once `resolvedAction` applies, or `undefined` when its amount cannot be booked. */
-const refundedAfter = (base: PaymentSession, action: WebhookAction, resolvedAction: PaymentAction): Money | undefined =>
-    (resolvedAction === "partial_refund" || resolvedAction === "refund") && action.amount ? refundedTotalFor(base, action) : base.refundedAmount;
-
-/** A lost dispute books its amount into the row's dispute total as well as the refunded total. */
-const disputedAfter = (base: PaymentSession, action: WebhookAction, resolvedAction: PaymentAction): Pick<PaymentSession, "disputedAmount"> =>
-    action.reversal === "dispute" && action.amount && (resolvedAction === "partial_refund" || resolvedAction === "refund")
-        ? { disputedAmount: addMoney(disputedAmountOf(base), action.amount) }
-        : {};
 
 /**
  * A capture names the owner a subscription event may lack. Adopt it into an EXISTING blank row (the
@@ -262,51 +161,48 @@ const adoptOrphanSubscription = async (store: PaymentStore, action: WebhookActio
 
 /**
  * Fill what a stored session is missing — a blank owner, the subscription link — from any later
- * event, even one whose own transition is a no-op. Never moves an established owner.
+ * event, even one whose own transition is a no-op. Never moves an established owner. Answers the row
+ * as stored afterwards, or `undefined` when a concurrent write moved it since `existing` was read.
  */
 const adoptOrphanSession = async (
     store: PaymentStore,
     existing: PaymentSession | undefined,
     action: WebhookAction,
     now: number,
-): Promise<PaymentSession | undefined> => {
+): Promise<{ readonly session: PaymentSession | undefined } | undefined> => {
     if (!existing) {
-        return existing;
+        return { session: existing };
     }
 
     const referenceId = ownerOf(existing.referenceId, action.referenceId);
     const subscriptionId = existing.subscriptionId ?? action.subscriptionId;
 
     if (referenceId === existing.referenceId && subscriptionId === existing.subscriptionId) {
-        return existing;
+        return { session: existing };
     }
 
-    const adopted = { ...existing, referenceId, subscriptionId, updatedAt: now };
+    // Guarded like the event's own write: an unguarded snapshot would undo a write that landed since the read.
+    if (!(await store.upsertPaymentSession({ ...existing, referenceId, subscriptionId, updatedAt: now }, { ifRevision: existing.revision }))) {
+        return undefined;
+    }
 
-    await store.upsertPaymentSession(adopted);
-
-    return adopted;
+    // Re-read rather than predict the revision the store gave this write: the event's own write is guarded on it.
+    return { session: await store.getPaymentSession(action.provider, existing.id) };
 };
 
 /**
- * Write a payment session row. A failed write releases the refund claim first: the claim is taken
- * before the row, because a concurrent restatement of the same refund must not double-count while
- * this write is in flight. There is no transaction across the two, so a failed write would otherwise
- * leave the claim standing, and the provider's retry — which the caller's rethrow triggers — would
- * zero the amount and lose the refund entirely.
+ * Write a payment session row, guarded on the revision it was derived from. `undefined` means a
+ * concurrent write moved the row first: nothing was written, and the caller recomputes from a re-read.
  *
  * A value the store cannot hold (a money amount beyond 2^53 minor units) fails the same way on every
  * retry, so retrying only keeps the event undelivered. Nothing was written: that case answers
- * `unstorable`, so the provider stops and the observer records the reason. Any other failure rethrows.
+ * `unstorable`, so the provider stops and the observer records the reason. Any other failure rethrows,
+ * and `applyWebhookAction` gives the event claim back.
  */
-const writeSession = async (store: PaymentStore, session: PaymentSession, refund: RefundFold | undefined): Promise<ApplyResult | undefined> => {
+const writeSession = async (store: PaymentStore, session: PaymentSession, guard: RevisionGuard): Promise<ApplyResult | undefined> => {
     try {
-        await store.upsertPaymentSession(session);
-
-        return undefined;
+        return (await store.upsertPaymentSession(session, guard)) ? { applied: true, reason: "ok" } : undefined;
     } catch (error) {
-        await refund?.release();
-
         if (error instanceof LunoraPaymentError && error.code === "VALIDATION_ERROR") {
             return { applied: false, reason: "unstorable" };
         }
@@ -315,46 +211,64 @@ const writeSession = async (store: PaymentStore, session: PaymentSession, refund
     }
 };
 
-const applyPayment = async (
-    store: PaymentStore,
-    action: WebhookAction,
-    paymentAction: PaymentAction,
-    observer: PaymentObserver | undefined,
-    singleSubscriptionPerReference: boolean,
-): Promise<ApplyResult> => {
-    if (!action.sessionId) {
-        return { applied: false, reason: "unhandled" };
-    }
+/** Whether `action` reports one refund by itself, counted once by its id (see {@link refundLedgerFor}). */
+const isRefundDelta = (action: WebhookAction, paymentAction: PaymentAction): boolean => paymentAction === "refund" && action.amountKind !== "absolute";
 
-    // No amount means no way to book it: resolving one as a FULL refund flipped the row to
-    // `refunded` with nothing in `refundedAmount`, and the next `refundPayment` then issued the whole
-    // captured amount again. Acknowledged (200) rather than orphaned — a retry carries no amount either.
-    if (!action.amount && paymentAction === "refund") {
+/** Whether `existing` already names the delta refund `action` reports. */
+const isListedRefund = (existing: PaymentSession | undefined, action: WebhookAction, paymentAction: PaymentAction): boolean =>
+    existing !== undefined && action.refundId !== undefined && isRefundDelta(action, paymentAction) && isRefundBooked(existing, action.refundId);
+
+/** The id of the delta refund `action` reports, when `existing` does not name it yet. */
+const unlistedRefundId = (existing: PaymentSession | undefined, action: WebhookAction, paymentAction: PaymentAction): string | undefined =>
+    existing && action.refundId !== undefined && isRefundDelta(action, paymentAction) && !isRefundBooked(existing, action.refundId)
+        ? action.refundId
+        : undefined;
+
+/**
+ * A refund the ledger cannot book. No amount means no way to book it: resolving one as a FULL refund flipped the row to
+ * `refunded` with nothing in `refundedAmount`, and the next `refundPayment` then issued the whole captured amount again.
+ * And a delta is counted once by its refund id, so one without an id, or with a blank one (only a malformed payload:
+ * every adapter sets one), could be counted by every restatement.
+ */
+const unbookableRefund = (action: WebhookAction, paymentAction: PaymentAction): boolean =>
+    paymentAction === "refund" && (!action.amount || (isRefundDelta(action, paymentAction) && (action.refundId ?? "").trim() === ""));
+
+/** The row fields a refund's ledger outcome sets, or the answer when it books nothing. */
+const refundChanges = (ledger: RefundDeltaOutcome | RefundTotalOutcome | undefined): ApplyResult | Partial<PaymentSession> => {
+    if (ledger === undefined || ledger.kind === "refused") {
         return { applied: false, reason: "invalid_refund_amount" };
     }
 
-    let existing = await store.getPaymentSession(action.provider, action.sessionId);
-    const fromState: PaymentState = existing?.state ?? "initiated";
-    const now = Date.now();
-
-    // Before the FSM gate: ownership does not depend on whether this event's transition is legal.
-    existing = await adoptOrphanSession(store, existing, action, now);
-    const adopted = await adoptOrphanSubscription(store, action, now, singleSubscriptionPerReference);
-
-    if (!adopted) {
-        // The capture still books. Only the owner is not adopted, and the operator is told which subscription to cancel.
-        notifyObserver(observer, { provider: action.provider, subscriptionId: action.subscriptionId ?? "", type: "subscription.duplicate" });
-    }
-
-    const currency = action.amount?.currency ?? existing?.amount.currency ?? "USD";
-
-    const refund = paymentAction === "refund" ? await foldRefundOnce(store, action, existing) : undefined;
-
-    if (refund?.booked) {
+    if (ledger.kind === "duplicate") {
         return { applied: false, reason: "duplicate" };
     }
 
-    const resolvedAction = paymentAction === "refund" ? resolveRefundAction(existing, action) : paymentAction;
+    return ledger.kind === "booked" ? bookedChanges(ledger) : {};
+};
+
+/**
+ * One pass of {@link applyPayment} over the row as read. `undefined` means a concurrent write beat this
+ * pass's guarded write, and the caller re-reads; every other path returns its result.
+ */
+const applyPaymentTo = async (
+    store: PaymentStore,
+    action: WebhookAction & { readonly sessionId: string },
+    paymentAction: PaymentAction,
+    existing: PaymentSession | undefined,
+    now: number,
+): Promise<ApplyResult | undefined> => {
+    const isRefund = paymentAction === "refund";
+
+    // Before the transition: a refund the row already counts is a restatement (Polar reports one refund under
+    // `refund.created` and `refund.updated`), and its transition is already in the row.
+    if (isListedRefund(existing, action, paymentAction)) {
+        return { applied: false, reason: "duplicate" };
+    }
+
+    const fromState: PaymentState = existing?.state ?? "initiated";
+    const currency = action.amount?.currency ?? existing?.amount.currency ?? "USD";
+    const ledger = isRefund && existing ? refundLedgerFor(existing, action) : undefined;
+    const resolvedAction = isRefund ? resolveRefundAction(existing, ledger) : paymentAction;
 
     const toState = nextPaymentState(fromState, resolvedAction);
 
@@ -364,12 +278,7 @@ const applyPayment = async (
         // report it as `orphaned` so the claim is released and the provider's ONE bounded retry
         // applies it once the capture lands. Dropping it would burn the event id and lose the refund
         // permanently — leaving a refunded customer entitled.
-        const outOfOrder = paymentAction === "refund" && PRE_CAPTURE_STATES.has(fromState);
-
-        // Nothing is written, so the claim must not stand: an `orphaned` refund is retried once and
-        // has to book its money then, and an `illegal_transition` would leave a claim no event ever
-        // consumes. Same reason on the two paths below.
-        await refund?.release();
+        const outOfOrder = isRefund && PRE_CAPTURE_STATES.has(fromState);
 
         return { applied: false, reason: outOfOrder ? "orphaned" : "illegal_transition" };
     }
@@ -393,27 +302,89 @@ const applyPayment = async (
         capturedAmount = action.amount;
     }
 
-    const refundedAmount = refundedAfter(base, action, resolvedAction);
+    const refund = isRefund ? refundChanges(ledger) : {};
 
-    if (!refundedAmount) {
-        await refund?.release();
+    if ("applied" in refund) {
+        return refund;
+    }
 
+    // `existing?.revision` is `undefined` for a missing row and for one written before the counter
+    // existed; either guard still fails once another write lands, because every write bumps it. The
+    // refund's id is written in this same guarded write as its money, so it is counted once by construction.
+    return writeSession(
+        store,
+        { ...base, capturedAmount, ...refund, referenceId: ownerOf(base.referenceId, action.referenceId), state: toState, updatedAt: now },
+        { ifRevision: existing?.revision },
+    );
+};
+
+/**
+ * Whether a delta refund absent from the row was booked before rows named their refunds: every booked delta refund
+ * then left a `localRefundKey` marker. Read once per event; nothing claims or releases that key any more. Delete this
+ * read, and `localRefundKey` with it, once no refund booked before `bookedRefunds` existed can be redelivered.
+ */
+const bookedBeforeLedger = async (store: PaymentStore, action: WebhookAction, sessionId: string, refundId: string): Promise<boolean> =>
+    (await store.getEventClaim(action.provider, localRefundKey(sessionId, refundId))) !== undefined;
+
+const applyPayment = async (
+    store: PaymentStore,
+    action: WebhookAction,
+    paymentAction: PaymentAction,
+    observer: PaymentObserver | undefined,
+    singleSubscriptionPerReference: boolean,
+): Promise<ApplyResult> => {
+    const { sessionId } = action;
+
+    if (!sessionId) {
+        return { applied: false, reason: "unhandled" };
+    }
+
+    // Acknowledged (200) rather than orphaned — a retry carries no more than this delivery did.
+    if (unbookableRefund(action, paymentAction)) {
         return { applied: false, reason: "invalid_refund_amount" };
     }
 
-    const disputed = disputedAfter(base, action, resolvedAction);
+    const now = Date.now();
+    const adopted = await adoptOrphanSubscription(store, action, now, singleSubscriptionPerReference);
 
-    const unstorable = await writeSession(
-        store,
-        { ...base, capturedAmount, ...disputed, referenceId: ownerOf(base.referenceId, action.referenceId), refundedAmount, state: toState, updatedAt: now },
-        refund,
-    );
-
-    if (unstorable) {
-        return unstorable;
+    if (!adopted) {
+        // The capture still books. Only the owner is not adopted, and the operator is told which subscription to cancel.
+        notifyObserver(observer, { provider: action.provider, subscriptionId: action.subscriptionId ?? "", type: "subscription.duplicate" });
     }
 
-    return { applied: true, reason: "ok" };
+    let bookedBefore: boolean | undefined;
+
+    for (let attempt = 0; attempt < SESSION_WRITE_ATTEMPTS; attempt += 1) {
+        // Before the FSM gate: ownership does not depend on whether this event's transition is legal.
+        // eslint-disable-next-line no-await-in-loop -- each pass re-reads the row the last one lost to
+        const adoption = await adoptOrphanSession(store, await store.getPaymentSession(action.provider, sessionId), action, now);
+
+        if (adoption === undefined) {
+            continue;
+        }
+
+        const existing = adoption.session;
+        const unlisted = unlistedRefundId(existing, action, paymentAction);
+
+        if (unlisted !== undefined) {
+            // eslint-disable-next-line no-await-in-loop -- read once per event: the marker is never written any more
+            bookedBefore ??= await bookedBeforeLedger(store, action, sessionId, unlisted);
+
+            if (bookedBefore) {
+                return { applied: false, reason: "duplicate" };
+            }
+        }
+
+        // eslint-disable-next-line no-await-in-loop -- see the read above
+        const result = await applyPaymentTo(store, { ...action, sessionId }, paymentAction, existing, now);
+
+        if (result !== undefined) {
+            return result;
+        }
+    }
+
+    // Never written unguarded: that would undo whatever beat it. The provider redelivers instead.
+    throw new LunoraPaymentError("INVALID_TRANSITION", `payment session "${sessionId}" kept changing while a webhook applied; the provider will redeliver it`);
 };
 
 /**
@@ -674,7 +645,7 @@ const applyClaimedAction = async (
 
     const result = await applyPayment(store, action, paymentAction, observer, singleSubscriptionPerReference);
 
-    // Booked here, or already booked by another writer (`duplicate` from the fold): the refund settled.
+    // Booked here, or already counted (`duplicate`: named on the row, or booked before rows named their refunds): the refund settled.
     if (paymentAction === "refund" && (result.applied || result.reason === "duplicate")) {
         await releasePendingRefund(store, action);
     }

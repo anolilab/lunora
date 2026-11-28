@@ -17,17 +17,23 @@ import {
     heldClaimFor,
     heldClaimWithRefund,
     isHeldClaim,
-    LOCAL_REFUND_CLAIM_TYPE,
     localRefundKey,
     PENDING_REFUND_CLAIM_TYPE,
     pendingRefundHeldKey,
     pendingRefundKey,
     refundNeedsPendingGuard,
+    UNBOOKED_REFUND_DONE_CLAIM_TYPE,
+    UNBOOKED_REFUND_LEASE_MS,
+    unbookedRefundClaim,
+    unbookedRefundClaimParts,
+    unbookedRefundDoneKey,
+    unbookedRefundKey,
 } from "./idempotency";
-import { addMoney, compareMoney, disputedAmountOf, isZeroMoney, maxMoney, subtractMoney, zeroMoney } from "./money";
+import { addMoney, compareMoney, isZeroMoney, subtractMoney, zeroMoney } from "./money";
 import type { PaymentObserver } from "./observability";
 import { notifyObserver } from "./observability";
-import { SUBSCRIPTION_TERMINAL_STATES } from "./state-machine";
+import { bookedChanges, bookRefundDelta, bookRefundTotal, isRefundBooked } from "./refund-ledger";
+import { refundRungKept, SUBSCRIPTION_TERMINAL_STATES } from "./state-machine";
 import type { PaymentStore } from "./store";
 import { overlayProviderSubscription, ownerOf } from "./store";
 import type { SubscriptionWrite } from "./subscription-policy";
@@ -49,6 +55,7 @@ import type {
     ProviderId,
     ProviderRefund,
     RefundInput,
+    RefundResult,
     Subscription,
     SubscriptionPatch,
     TrackInput,
@@ -365,9 +372,9 @@ export interface LunoraPayment {
      * never arrives. Authorized like `refundPayment` (unknown and not-owner both raise NOT_FOUND).
      *
      * While the provider still reports a refund pending, the hold stays. Otherwise the ledger is raised to the
-     * provider's succeeded refund total, never past the captured amount: money the ledger already holds
-     * (reconcile writes the provider's total without per-refund markers) is not added again. Every succeeded
-     * refund's marker is claimed first, so a late webhook adds nothing, and the hold is released with a
+     * provider's succeeded refund total, never past the captured amount: money the ledger already holds is not
+     * added again. Every succeeded refund is named on the row in the same write, so a late webhook for it adds
+     * nothing, and the hold is released with a
      * `refund.hold_released` observer event; a refund that failed, or none at all, releases it with nothing booked. A session holding nothing is returned as
      * it stands, without asking the provider; so is a session on any other provider, and one whose
      * `refundPayment` call is still waiting on the provider. Returns the stored row.
@@ -730,14 +737,28 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
     // Merge an adapter result onto the stored row. An adapter returns a PROVIDER-shaped session (Polar
     // pins the amounts to the refund, Stripe blanks `referenceId`), so the stored row owns identity and
     // money and each operation patches only the fields it establishes. The patch applies to the row
-    // RE-READ after the provider call, so a webhook that landed meanwhile is not undone.
-    const persistSession = async (existing: PaymentSession, patch: (fresh: PaymentSession) => Partial<PaymentSession>): Promise<PaymentSession> => {
-        const fresh = (await store.getPaymentSession(adapter.identifier, existing.id)) ?? existing;
-        const merged: PaymentSession = { ...fresh, ...patch(fresh), updatedAt: Date.now() };
+    // RE-READ after the provider call, so a webhook that landed meanwhile is not undone, and written guarded on the
+    // revision of that read: a webhook landing between the read and the write makes the patch recompute on its row.
+    // A patch of `undefined` means the row already holds what the operation establishes, and it is returned unwritten.
+    const persistSession = async (existing: PaymentSession, patch: (fresh: PaymentSession) => Partial<PaymentSession> | undefined): Promise<PaymentSession> => {
+        for (let attempt = 0; attempt < SETTLE_WRITE_ATTEMPTS; attempt += 1) {
+            // eslint-disable-next-line no-await-in-loop -- each attempt re-reads the row the last one lost to
+            const fresh = (await store.getPaymentSession(adapter.identifier, existing.id)) ?? existing;
+            const changes = patch(fresh);
 
-        await store.upsertPaymentSession(merged);
+            if (changes === undefined) {
+                return fresh;
+            }
 
-        return merged;
+            const merged: PaymentSession = { ...fresh, ...changes, updatedAt: Date.now() };
+
+            // eslint-disable-next-line no-await-in-loop -- see the read above
+            if (await store.upsertPaymentSession(merged, { ifRevision: fresh.revision })) {
+                return merged;
+            }
+        }
+
+        throw new LunoraPaymentError("INVALID_TRANSITION", `payment session "${existing.id}" kept changing while it was being written; retry`);
     };
 
     // Brings the ledger up to the provider's settled refund total. `unrecorded` means money the provider moved
@@ -753,16 +774,9 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
             providerTotal = addMoney(providerTotal, refund.amount);
         }
 
-        // Claimed before the ledger moves, so a late webhook for any of them adds nothing even if this call dies
-        // between the two; a write that then fails keeps the hold, and the next settlement books the total again.
-        for (const refund of succeeded) {
-            // eslint-disable-next-line no-await-in-loop -- one marker per refund; nothing to gain from racing them
-            await store.markEventProcessed(adapter.identifier, localRefundKey(sessionId, refund.refundId, refund.amount), LOCAL_REFUND_CLAIM_TYPE);
-        }
-
-        // The provider's total is absolute, so the ledger becomes the larger of the two rather than gaining a delta:
-        // a reconcile that already wrote that total (it books no per-refund markers) is not counted twice. It counts
-        // refunds only, so the row's lost disputes are added to it first. The write is guarded on the revision it
+        // The provider's total is absolute, so the ledger becomes the larger of the two rather than gaining a delta, and
+        // the refunds it lists are named on the row in the same write: a webhook for any of them later adds nothing, and
+        // one that already booked a refund leaves this write nothing to add. The write is guarded on the revision it
         // read, and re-read when a reconcile or a webhook landed in between.
         for (let attempt = 0; attempt < SETTLE_WRITE_ATTEMPTS; attempt += 1) {
             // eslint-disable-next-line no-await-in-loop -- each attempt re-reads the row the last one lost to
@@ -772,42 +786,171 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
                 return { booked: 0, unrecorded: true };
             }
 
-            const reversed = addMoney(providerTotal, disputedAmountOf(fresh));
+            // The money has moved, so a total past the capture is recorded as the capture, as the facade's other writes do.
+            const outcome = bookRefundTotal(fresh, { capAtCapture: true, refunds: succeeded, total: providerTotal });
 
-            if (compareMoney(reversed, fresh.refundedAmount) <= 0) {
+            if (outcome.kind === "unchanged") {
                 return { booked: 0, unrecorded: false };
             }
 
-            const total = compareMoney(reversed, fresh.capturedAmount) > 0 ? fresh.capturedAmount : reversed;
+            if (outcome.kind === "refused") {
+                return { booked: 0, unrecorded: true };
+            }
+
             const next: PaymentSession = {
                 ...fresh,
-                refundedAmount: total,
-                state: compareMoney(total, fresh.capturedAmount) < 0 ? "partially_refunded" : "refunded",
+                ...bookedChanges(outcome),
+                state: compareMoney(outcome.refundedAmount, fresh.capturedAmount) < 0 ? "partially_refunded" : "refunded",
                 updatedAt: Date.now(),
             };
 
             // eslint-disable-next-line no-await-in-loop -- see the read above
             if (await store.upsertPaymentSession(next, { ifRevision: fresh.revision })) {
-                return { booked: refundsCovering(succeeded, subtractMoney(total, fresh.refundedAmount)), unrecorded: false };
+                return { booked: refundsCovering(succeeded, subtractMoney(outcome.refundedAmount, fresh.refundedAmount)), unrecorded: false };
             }
         }
 
         return { booked: 0, unrecorded: true };
     };
 
+    // Books what the provider reports settled on `sessionId`. `unrecorded` while that cannot be recorded yet: a refund
+    // still pending (booking a settled sibling would lift a hold while that one can still move money), one in another
+    // currency (it cannot be measured against the ledger), or a ledger write that lost every attempt.
+    const bookRefundList = async (sessionId: string, currency: string): Promise<{ booked: number; unrecorded: boolean }> => {
+        const refunds = (await adapter.listRefunds?.(sessionId)) ?? [];
+        const succeeded = refunds.filter((refund) => refund.status === "succeeded");
+
+        if (refunds.some((refund) => refund.status === "pending") || succeeded.some((refund) => refund.amount.currency !== currency)) {
+            return { booked: 0, unrecorded: true };
+        }
+
+        return bookSettledRefunds(sessionId, succeeded, currency);
+    };
+
+    // Whether the call holding `claim` can no longer be writing its refund: it said so on its way out, or its lease ran out.
+    const unbookedHolderGone = async (sessionId: string, claim: string): Promise<boolean> => {
+        const { startedAt, token } = unbookedRefundClaimParts(claim);
+
+        return (
+            Date.now() - startedAt >= UNBOOKED_REFUND_LEASE_MS ||
+            (await store.getEventClaim(adapter.identifier, unbookedRefundDoneKey(sessionId, token))) !== undefined
+        );
+    };
+
+    // Books the refund of an earlier unbooked-refund record from the provider's list and lifts the record. True when no
+    // record is left; false while its holder may still be writing, or the refund cannot be booked yet. The record is
+    // taken over under a lease that has already run out, so if anything below fails, the next call takes it at once;
+    // two takeovers at the same time are harmless, as the list books an absolute total.
+    const takeUnbookedRefund = async (sessionId: string, token: string, currency: string): Promise<boolean> => {
+        const key = unbookedRefundKey(sessionId);
+        const earlier = await store.getEventClaim(adapter.identifier, key);
+
+        if (earlier === undefined) {
+            return true;
+        }
+
+        if (!(await unbookedHolderGone(sessionId, earlier))) {
+            return false;
+        }
+
+        const takeover = unbookedRefundClaim(token, 0);
+
+        await store.releaseEvent(adapter.identifier, key, earlier);
+
+        if (!(await store.markEventProcessed(adapter.identifier, key, takeover))) {
+            return false;
+        }
+
+        const { unrecorded } = await bookRefundList(sessionId, currency);
+
+        if (unrecorded) {
+            return false;
+        }
+
+        await store.releaseEvent(adapter.identifier, key, takeover);
+
+        return true;
+    };
+
+    // Books an unbooked-refund record's refund from the provider's list once its holder has ended.
+    const settleUnbookedRefund = async (existing: PaymentSession): Promise<PaymentSession> => {
+        await takeUnbookedRefund(existing.id, crypto.randomUUID(), existing.refundedAmount.currency);
+
+        return (await store.getPaymentSession(adapter.identifier, existing.id)) ?? existing;
+    };
+
+    // Clears an earlier unbooked refund and claims this call's record. False when either cannot be done yet.
+    const claimUnbookedRecord = async (sessionId: string, unbookedClaim: string, currency: string): Promise<boolean> =>
+        (await takeUnbookedRefund(sessionId, unbookedRefundClaimParts(unbookedClaim).token, currency)) &&
+        store.markEventProcessed(adapter.identifier, unbookedRefundKey(sessionId), unbookedClaim);
+
+    // A pending claim left by a call that stopped before settling it, with no hold for settlePendingRefund to read: the
+    // session's unbooked-refund record names the same call, and that call is gone. Its refund is booked from the
+    // provider's list before the claim goes, so the claim is never cleared only because time passed.
+    const recoverAbandonedPending = async (sessionId: string, currency: string): Promise<boolean> => {
+        const pendingClaim = await store.getEventClaim(adapter.identifier, pendingRefundKey(sessionId));
+        const record = await store.getEventClaim(adapter.identifier, unbookedRefundKey(sessionId));
+
+        if (
+            pendingClaim === undefined ||
+            record === undefined ||
+            unbookedRefundClaimParts(record).token !== pendingClaim.slice(PENDING_REFUND_CLAIM_TYPE.length + 1) ||
+            (await store.getEventClaim(adapter.identifier, pendingRefundHeldKey(sessionId))) !== undefined ||
+            !(await takeUnbookedRefund(sessionId, crypto.randomUUID(), currency))
+        ) {
+            return false;
+        }
+
+        await store.releaseEvent(adapter.identifier, pendingRefundKey(sessionId), pendingClaim);
+
+        return true;
+    };
+
     // Claims refundPayment's pending-refund marker, or refuses while another call holds it, and returns the row as it
     // stands once claimed. The over-refund check read the row before the claim: a refund booked, and its marker released,
     // in between is on the ledger now, and an unkeyed refund must not be issued on top of it, so an explicit amount is
     // checked again once claimed and the claim given back on refusal. A full refund is resized by the caller instead.
-    const claimPendingRefund = async (existing: PaymentSession, pendingClaim: string, requested: Money | undefined): Promise<PaymentSession> => {
-        if (!(await store.markEventProcessed(adapter.identifier, pendingRefundKey(existing.id), pendingClaim))) {
+    const claimPendingRefund = async (
+        existing: PaymentSession,
+        pendingClaim: string,
+        requested: Money | undefined,
+        unbookedClaim: string | undefined,
+    ): Promise<PaymentSession> => {
+        const claim = async (): Promise<boolean> => store.markEventProcessed(adapter.identifier, pendingRefundKey(existing.id), pendingClaim);
+        const claimed =
+            (await claim()) ||
+            (unbookedClaim !== undefined && (await recoverAbandonedPending(existing.id, existing.refundedAmount.currency)) && (await claim()));
+
+        if (!claimed) {
             throw new LunoraPaymentError("INVALID_TRANSITION", "a refund on this session is still pending; retry once it settles");
+        }
+
+        // An earlier refund the provider may have issued and no ledger write took is booked first, or blocks this one. This
+        // call's own claim goes back on every way out, a throw included, or nothing would ever release it.
+        let clear: boolean;
+
+        try {
+            clear = unbookedClaim === undefined || (await claimUnbookedRecord(existing.id, unbookedClaim, existing.refundedAmount.currency));
+        } catch (error) {
+            await store.releaseEvent(adapter.identifier, pendingRefundKey(existing.id), pendingClaim);
+
+            throw error;
+        }
+
+        if (!clear) {
+            await store.releaseEvent(adapter.identifier, pendingRefundKey(existing.id), pendingClaim);
+
+            throw new LunoraPaymentError("INVALID_TRANSITION", "an earlier refund on this session is not on the ledger yet; retry once it settles");
         }
 
         const current = (await store.getPaymentSession(adapter.identifier, existing.id)) ?? existing;
 
         if (requested !== undefined && compareMoney(addMoney(current.refundedAmount, requested), current.capturedAmount) > 0) {
             await store.releaseEvent(adapter.identifier, pendingRefundKey(existing.id), pendingClaim);
+
+            if (unbookedClaim !== undefined) {
+                await store.releaseEvent(adapter.identifier, unbookedRefundKey(existing.id), unbookedClaim);
+            }
 
             throw new LunoraPaymentError(
                 "VALIDATION_ERROR",
@@ -846,6 +989,99 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
         }
     };
 
+    const releaseUnbookedRefund = async (sessionId: string, unbookedClaim: string | undefined): Promise<void> => {
+        if (unbookedClaim !== undefined) {
+            await store.releaseEvent(adapter.identifier, unbookedRefundKey(sessionId), unbookedClaim);
+        }
+    };
+
+    // Says a refund call that may have left its refund off the ledger has ended, so the next call need not wait out the
+    // lease. Best effort: should it fail, the lease frees the record, and the call's own error is the one its caller sees.
+    const markUnbookedRefundEnded = async (sessionId: string, unbookedClaim: string | undefined): Promise<void> => {
+        if (unbookedClaim !== undefined) {
+            const { token } = unbookedRefundClaimParts(unbookedClaim);
+
+            await store.markEventProcessed(adapter.identifier, unbookedRefundDoneKey(sessionId, token), UNBOOKED_REFUND_DONE_CLAIM_TYPE).catch(() => false);
+        }
+    };
+
+    // Books a refund the provider settled onto the row, and answers the row as it then stands. `onLedger` is whether the
+    // refund is on the row (this call's write, or another writer's that named the same refund id), or never moved money
+    // (a replay): only then may the call lift its unbooked-refund record.
+    const bookIssuedRefund = async (
+        input: RefundInput,
+        existing: PaymentSession,
+        issued: Money,
+        issuedRefund: RefundResult,
+        pendingClaim: string,
+        unbookedClaim: string | undefined,
+    ): Promise<{ onLedger: boolean; row: PaymentSession }> => {
+        // What the provider says this refund moved (Polar caps at the refundable amount and adds
+        // tax), else what was asked for. A zero report is "unknown", never "nothing moved".
+        const reported = issuedRefund.refundedAmount;
+        const booked = reported.currency === issued.currency && reported.minorUnits > 0n ? reported : issued;
+        const { refundId } = issuedRefund;
+
+        // A refund id the row already named before the provider was called: the provider replayed an earlier refund
+        // under a colliding key, so no money moved. The caller asked for a refund that never happened, so the observer
+        // is told; the return value stays the row as it stands. A refund booked before rows named their refunds left
+        // a `localRefundKey` marker instead: delete that read with the one in `sync.ts`. That marker proves no booking,
+        // though (a webhook claimed it before a row write that could fail), so it leaves the unbooked-refund record
+        // standing, and the next call or `settlePendingRefund` books the refund from the provider's list.
+        const named = isRefundBooked(existing, refundId);
+
+        if (named || (await store.getEventClaim(adapter.identifier, localRefundKey(input.sessionId, refundId))) !== undefined) {
+            notifyObserver(options.observability, {
+                provider: adapter.identifier,
+                referenceId: existing.referenceId,
+                refundId,
+                sessionId: input.sessionId,
+                type: "refund.replayed",
+            });
+
+            return { onLedger: named, row: existing };
+        }
+
+        try {
+            // Against the re-read row, so the confirming webhook that booked this refund during the call (its id is on
+            // the row then) makes this a no-op. The money has already moved, so a total past the capture (two racing
+            // refunds the provider settled between them) is recorded as fully refunded, not refused.
+            const row = await persistSession(existing, (fresh) => {
+                const outcome =
+                    issuedRefund.refundedTotal === undefined
+                        ? bookRefundDelta(fresh, { amount: booked, capAtCapture: true, id: refundId })
+                        : bookRefundTotal(fresh, { capAtCapture: true, refunds: [{ amount: booked, refundId }], total: issuedRefund.refundedTotal });
+
+                if (outcome.kind === "refused") {
+                    throw new LunoraPaymentError(
+                        "CURRENCY_MISMATCH",
+                        `refundPayment(): the provider reported refund "${refundId}" in a currency other than session "${input.sessionId}"'s`,
+                    );
+                }
+
+                if (outcome.kind !== "booked") {
+                    return undefined;
+                }
+
+                return {
+                    ...bookedChanges(outcome),
+                    state: compareMoney(outcome.refundedAmount, fresh.capturedAmount) < 0 ? "partially_refunded" : "refunded",
+                };
+            });
+
+            return { onLedger: true, row };
+        } catch (error) {
+            // With an unbooked-refund record the record stays standing and the provider's list books this refund later.
+            // Without one, the confirming webhook carries the money; an unkeyed provider would issue a retry again, so
+            // the session stays held as for a pending refund until that webhook books it.
+            if (unbookedClaim === undefined && refundNeedsPendingGuard(adapter.identifier)) {
+                await holdPendingRefund(input.sessionId, pendingClaim, refundId);
+            }
+
+            throw error;
+        }
+    };
+
     // Copies, not the adapter's own objects: nothing reachable from `provider` can call an operation or change
     // what the facade reads from the adapter.
     const provider = Object.freeze({
@@ -869,9 +1105,10 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
             const key = await outboundKey("cancel_payment", [sessionId], cancelOptions?.idempotencyKey, () => []);
             const updated = await adapter.cancelPayment(sessionId, { ...cancelOptions, idempotencyKey: key });
 
-            // A cancel establishes the state and nothing else — the amounts on the row stand.
-            return persistSession(existing, () => {
-                return { state: updated.state };
+            // A cancel establishes the state and nothing else — the amounts on the row stand, and so does a
+            // refund rung a webhook booked since the call.
+            return persistSession(existing, (fresh) => {
+                return { state: refundRungKept(fresh.state, updated.state) };
             });
         },
 
@@ -933,8 +1170,9 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
 
             // The provider's captured total is authoritative here, and its own `payment.captured`
             // webhook later ASSIGNS the same value (never accumulates), so both paths agree.
-            return persistSession(existing, () => {
-                return { capturedAmount: updated.capturedAmount, state: updated.state };
+            // A refund booked since the call keeps its rung: the capture does not undo it.
+            return persistSession(existing, (fresh) => {
+                return { capturedAmount: updated.capturedAmount, state: refundRungKept(fresh.state, updated.state) };
             });
         },
 
@@ -1163,13 +1401,20 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
             const pendingMarker = pendingRefundKey(input.sessionId);
             // The claim names this call: a webhook can release the marker while the call is in flight and a
             // newer call re-claim it, and only the newer call may then release it.
-            const pendingClaim = `${PENDING_REFUND_CLAIM_TYPE}:${crypto.randomUUID()}`;
+            const callToken = crypto.randomUUID();
+            const pendingClaim = `${PENDING_REFUND_CLAIM_TYPE}:${callToken}`;
+            // Only a provider that can list its refunds can book one from that list later; see `unbookedRefundKey`.
+            const unbookedClaim = pendingGuarded && adapter.listRefunds !== undefined ? unbookedRefundClaim(callToken, Date.now()) : undefined;
             // A full refund is the remainder of the row as claimed: a refund booked since the first read shrinks it.
-            const existing = pendingGuarded ? await claimPendingRefund(read, pendingClaim, input.amount) : read;
+            const existing = pendingGuarded ? await claimPendingRefund(read, pendingClaim, input.amount, unbookedClaim) : read;
             const issued = remainderOf(existing);
+            // Set while a refund of this call may be off the ledger: from the provider call until its answer is refused,
+            // pending, or booked. The record is lifted on every other way out.
+            let mayBeUnbooked = false;
 
             if (isZeroMoney(issued)) {
                 await store.releaseEvent(adapter.identifier, pendingMarker, pendingClaim);
+                await releaseUnbookedRefund(input.sessionId, unbookedClaim);
 
                 return existing;
             }
@@ -1178,13 +1423,20 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
             // none is given. Omitted only when the remainder IS the captured total (full-only providers).
             const providerAmount = input.amount ?? (compareMoney(issued, existing.capturedAmount) === 0 ? undefined : issued);
 
-            // Keyed on the amount sent and the reason, so partial refunds don't collide. Two intentional
-            // same-amount refunds need distinct caller keys (see `LunoraPayment.refundPayment`).
-            const key = await outboundKey("refund_payment", [input.sessionId], input.idempotencyKey, () => [amountPart(providerAmount), input.reason ?? ""]);
-
             try {
+                // Keyed on the amount sent and the reason, so partial refunds don't collide. Two intentional
+                // same-amount refunds need distinct caller keys (see `LunoraPayment.refundPayment`).
+                const key = await outboundKey("refund_payment", [input.sessionId], input.idempotencyKey, () => [
+                    amountPart(providerAmount),
+                    input.reason ?? "",
+                ]);
+
+                mayBeUnbooked = true;
+
                 const issuedRefund = await adapter.refundPayment({ ...input, amount: providerAmount, idempotencyKey: key }).catch(async (error: unknown) => {
                     if (!pendingGuarded || refundDefinitelyRejected(error)) {
+                        mayBeUnbooked = false;
+
                         throw error;
                     }
 
@@ -1199,74 +1451,21 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
                     );
                 });
 
-                // An unsettled (pending) refund moves no money yet: leave the row and add no refund marker, so
+                // An unsettled (pending) refund moves no money yet: leave the row and record nothing, so
                 // the confirming `payment.refunded` webhook books it (or `payment.refund_failed` leaves
                 // nothing to undo). The pending marker stays until one of those two, or settlePendingRefund, settles it.
                 if (issuedRefund.pending) {
                     await holdPendingRefund(input.sessionId, pendingClaim, issuedRefund.refundId);
+                    mayBeUnbooked = false;
 
                     return existing;
                 }
 
-                // What the provider says this refund moved (Polar caps at the refundable amount and adds
-                // tax), else what was asked for. A zero report is "unknown", never "nothing moved": booking it
-                // would claim the refund's marker for 0, and the confirming webhook would then add nothing.
-                const reported = issuedRefund.refundedAmount;
-                const booked = reported.currency === issued.currency && reported.minorUnits > 0n ? reported : issued;
-                const marker = localRefundKey(input.sessionId, issuedRefund.refundId, booked);
+                const { onLedger, row } = await bookIssuedRefund(input, existing, issued, issuedRefund, pendingClaim, unbookedClaim);
 
-                // Book the refund on the row now: this ledger is what makes the over-refund guard reject a
-                // retry on providers whose refund endpoint takes no key (Polar, Dodo). The marker, keyed on
-                // the provider's refund id, stops the confirming delta webhook from counting it twice.
-                const freshRefund = await store.markEventProcessed(adapter.identifier, marker, LOCAL_REFUND_CLAIM_TYPE);
+                mayBeUnbooked = !onLedger;
 
-                // The marker for this refund id is already claimed: the provider replayed an earlier refund
-                // under a colliding key, so no money moved. (An amount-keyed marker proves nothing, so only
-                // a provider `refundId` short-circuits.) The caller asked for a refund that never happened,
-                // so the observer is told; the return value stays the row as it stands.
-                if (!freshRefund && issuedRefund.refundId !== undefined) {
-                    // The confirming webhook claims the same marker, and can land while the refund call is in
-                    // flight. Its booking shows as a refunded total that grew since the read above; an earlier
-                    // facade call's booking is already in that read, so only a replay leaves the total unchanged.
-                    const current = (await store.getPaymentSession(adapter.identifier, existing.id)) ?? existing;
-
-                    if (compareMoney(current.refundedAmount, existing.refundedAmount) > 0) {
-                        return current;
-                    }
-
-                    notifyObserver(options.observability, {
-                        provider: adapter.identifier,
-                        referenceId: existing.referenceId,
-                        refundId: issuedRefund.refundId,
-                        sessionId: input.sessionId,
-                        type: "refund.replayed",
-                    });
-
-                    return existing;
-                }
-
-                try {
-                    // Against the re-read row; an absolute provider's cumulative total may already include this refund,
-                    // and counts no lost dispute, so the row's are added to it.
-                    return await persistSession(existing, (fresh) => {
-                        const prospective =
-                            issuedRefund.refundedTotal === undefined
-                                ? addMoney(fresh.refundedAmount, booked)
-                                : maxMoney(fresh.refundedAmount, addMoney(issuedRefund.refundedTotal, disputedAmountOf(fresh)));
-                        // The money has already moved, so a total past the capture (two racing refunds
-                        // the provider settled between them) is recorded as fully refunded, not thrown.
-                        const total = compareMoney(prospective, fresh.capturedAmount) > 0 ? fresh.capturedAmount : prospective;
-
-                        return { refundedAmount: total, state: compareMoney(total, fresh.capturedAmount) < 0 ? "partially_refunded" : "refunded" };
-                    });
-                } catch (error) {
-                    // The marker is claimed before the row (the webhook may land mid-write) with no transaction
-                    // across the two, so release it on failure and let the webhook carry the money. A hard
-                    // isolate kill between the writes still strands it until that webhook consumes it.
-                    await store.releaseEvent(adapter.identifier, marker);
-
-                    throw error;
-                }
+                return row;
             } finally {
                 // A settled refund is on the ledger by now, and a rejected call is retried as before; a held one
                 // stays held. Only this call's own claim is released: the marker may be a newer call's by now.
@@ -1276,6 +1475,8 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
                 ) {
                     await store.releaseEvent(adapter.identifier, pendingMarker, pendingClaim);
                 }
+
+                await (mayBeUnbooked ? markUnbookedRefundEnded(input.sessionId, unbookedClaim) : releaseUnbookedRefund(input.sessionId, unbookedClaim));
             }
         },
 
@@ -1286,9 +1487,7 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
                 return existing;
             }
 
-            const { listRefunds } = adapter;
-
-            if (listRefunds === undefined) {
+            if (adapter.listRefunds === undefined) {
                 throw new LunoraPaymentError("CONFIG_INVALID", `settlePendingRefund(): the ${adapter.identifier} adapter cannot list a payment's refunds`);
             }
 
@@ -1296,8 +1495,10 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
             const heldMarker = pendingRefundHeldKey(sessionId);
             const pendingClaim = await store.getEventClaim(adapter.identifier, marker);
 
+            // No call in flight: an earlier refund the provider may have issued and no ledger write took is booked from
+            // the provider's list. While a call holds the marker, its own record is that call's to settle.
             if (pendingClaim === undefined) {
-                return existing;
+                return settleUnbookedRefund(existing);
             }
 
             const heldClaim = await store.getEventClaim(adapter.identifier, heldMarker);
@@ -1306,25 +1507,12 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
             // provider reports now says nothing about that call's refund, and releasing it would let a second
             // refund start beside it.
             if (heldClaim === undefined || !isHeldClaim(heldClaim, heldClaimFor(pendingClaim))) {
-                return existing;
+                await recoverAbandonedPending(sessionId, existing.refundedAmount.currency);
+
+                return (await store.getPaymentSession(adapter.identifier, sessionId)) ?? existing;
             }
 
-            const refunds = await listRefunds(sessionId);
-
-            // Booking a settled sibling would release the hold (the webhook path does) while this refund can still move money.
-            if (refunds.some((refund) => refund.status === "pending")) {
-                return existing;
-            }
-
-            const succeeded = refunds.filter((refund) => refund.status === "succeeded");
-            const { currency } = existing.refundedAmount;
-
-            // A refund in another currency cannot be measured against the ledger, nor booked on it.
-            if (succeeded.some((refund) => refund.amount.currency !== currency)) {
-                return existing;
-            }
-
-            const { booked, unrecorded } = await bookSettledRefunds(sessionId, succeeded, currency);
+            const { booked, unrecorded } = await bookRefundList(sessionId, existing.refundedAmount.currency);
 
             // Money the provider moved and the ledger could not take keeps the hold, so the next refund
             // cannot be issued against a total that is short.
