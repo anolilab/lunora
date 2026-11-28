@@ -290,8 +290,27 @@ const programSeeds = (lunoraDirectory: string, tsconfig: TsconfigInfo | undefine
  * tsconfig path alias such as `"@/router"` match when they reach the same file. A name
  * that does not resolve (a package not installed) is matched as written.
  */
-const moduleKey = (specifier: string, fromPath: string, options: ts.CompilerOptions): string =>
-    ts.resolveModuleName(specifier, fromPath, options, ts.sys).resolvedModule?.resolvedFileName ?? specifier;
+const moduleKey = (specifier: string, fromPath: string, options: ts.CompilerOptions, cache: ts.ModuleResolutionCache): string =>
+    ts.resolveModuleName(specifier, fromPath, options, ts.sys, cache).resolvedModule?.resolvedFileName ?? specifier;
+
+/**
+ * One module-resolution cache per Project, shared by every lookup of one create or refresh. It
+ * holds misses as well as hits, so it must not outlive the call that filled it: a file created or
+ * deleted between saves (`./x.ts` beside the `./x/index.ts` an import of `./x` resolved to) has to
+ * change the resolution on the next refresh. `refreshCodegenProject` therefore drops it first.
+ */
+const resolutionCaches = new WeakMap<Project, ts.ModuleResolutionCache>();
+
+const resolutionCacheOf = (project: Project): ts.ModuleResolutionCache => {
+    let cache = resolutionCaches.get(project);
+
+    if (cache === undefined) {
+        cache = ts.createModuleResolutionCache(ts.sys.getCurrentDirectory(), (fileName) => fileName, project.getCompilerOptions());
+        resolutionCaches.set(project, cache);
+    }
+
+    return cache;
+};
 
 /**
  * The module keys the reached files import, read from each file's text by the scanner.
@@ -300,6 +319,7 @@ const moduleKey = (specifier: string, fromPath: string, options: ts.CompilerOpti
  */
 const importedModuleKeys = (project: Project, reached: ReadonlySet<string>): Set<string> => {
     const options = project.getCompilerOptions();
+    const cache = resolutionCacheOf(project);
     const keys = new Set<string>();
 
     for (const path of reached) {
@@ -310,7 +330,7 @@ const importedModuleKeys = (project: Project, reached: ReadonlySet<string>): Set
         }
 
         for (const { fileName } of ts.preProcessFile(sourceFile.getFullText(), true, false).importedFiles) {
-            keys.add(moduleKey(fileName, sourceFile.getFilePath(), options));
+            keys.add(moduleKey(fileName, sourceFile.getFilePath(), options, cache));
         }
     }
 
@@ -328,6 +348,7 @@ const PRE_PROCESSED = new WeakMap<ts.SourceFile, ts.PreProcessedFileInfo>();
  */
 const reachedFiles = (project: Project, roots: string[]): Set<string> => {
     const options = project.getCompilerOptions();
+    const cache = resolutionCacheOf(project);
     const resolvedImports = new Map<string, string | undefined>();
     const reached = new Set<string>();
     const pending = [...roots];
@@ -348,7 +369,7 @@ const reachedFiles = (project: Project, roots: string[]): Set<string> => {
             const key = `${directory}\0${fileName}`;
 
             if (!resolvedImports.has(key)) {
-                resolvedImports.set(key, ts.resolveModuleName(fileName, filePath, options, ts.sys).resolvedModule?.resolvedFileName);
+                resolvedImports.set(key, ts.resolveModuleName(fileName, filePath, options, ts.sys, cache).resolvedModule?.resolvedFileName);
             }
 
             const resolved = resolvedImports.get(key);
@@ -390,6 +411,7 @@ const reachedFiles = (project: Project, roots: string[]): Set<string> => {
  */
 const settleProgram = (project: Project, roots: string[], candidates: AugmentationCandidate[]): void => {
     const options = project.getCompilerOptions();
+    const cache = resolutionCacheOf(project);
     const chosen: string[] = [];
     let reached: Set<string>;
 
@@ -404,7 +426,7 @@ const settleProgram = (project: Project, roots: string[], candidates: Augmentati
         }
 
         const keys = importedModuleKeys(project, reached);
-        const matching = pending.filter((candidate) => candidate.augments.some((name) => keys.has(moduleKey(name, candidate.path, options))));
+        const matching = pending.filter((candidate) => candidate.augments.some((name) => keys.has(moduleKey(name, candidate.path, options, cache))));
 
         if (matching.length === 0) {
             break;
@@ -530,6 +552,8 @@ export const createCodegenProject = (lunoraDirectory: string): Project => {
  * changes mid dev-loop.
  */
 export const refreshCodegenProject = (project: Project, lunoraDirectory: string): void => {
+    resolutionCaches.delete(project);
+
     const tsconfigPath = findTsconfig(lunoraDirectory);
     const seeds = programSeeds(lunoraDirectory, tsconfigInfos.get(project) ?? (tsconfigPath === undefined ? undefined : readTsconfig(tsconfigPath)));
 

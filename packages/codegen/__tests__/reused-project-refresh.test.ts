@@ -388,3 +388,65 @@ describe("reused Project — tsconfig source stamps", () => {
         expect(loaded(project, sharedPath)).toBe(true);
     });
 });
+
+describe("reused Project — module resolution across refreshes", () => {
+    beforeEach(() => {
+        workdir = mkdtempSync(join(tmpdir(), "lunora-codegen-reuse-"));
+        lunoraDirectory = join(workdir, "lunora");
+
+        cpSync(join(fixtureRoot, "lunora"), lunoraDirectory, { recursive: true });
+        writeFileSync(
+            join(workdir, "tsconfig.json"),
+            JSON.stringify({ compilerOptions: { module: "esnext", moduleResolution: "bundler", strict: true, target: "es2022" } }),
+            "utf8",
+        );
+        writeFileSync(join(lunoraDirectory, "usesHelper.ts"), 'import "../src/helper";\n\nexport const used = 1;\n', "utf8");
+    });
+
+    afterEach(() => {
+        rmSync(workdir, { force: true, recursive: true });
+    });
+
+    it("stops following the directory an import resolved to once a file the import prefers is created", () => {
+        expect.assertions(2);
+
+        const indexPath = join(workdir, "src", "helper", "index.ts");
+
+        mkdirSync(dirname(indexPath), { recursive: true });
+        writeFileSync(indexPath, "export const helper = 1;\n", "utf8");
+
+        const project = createCodegenProject(lunoraDirectory);
+
+        refreshCodegenProject(project, lunoraDirectory);
+
+        expect(project.getSourceFile(indexPath)).toBeDefined();
+
+        // `../src/helper` now resolves to `src/helper.ts` before `src/helper/index.ts`.
+        writeFileSync(join(workdir, "src", "helper.ts"), "export const helper = 2;\n", "utf8");
+        refreshCodegenProject(project, lunoraDirectory);
+
+        expect(project.getSourceFile(indexPath)).toBeUndefined();
+    });
+
+    it("follows an import to its next candidate once the module it resolved to is deleted", () => {
+        expect.assertions(2);
+
+        const helperPath = join(workdir, "src", "helper", "index.ts");
+        const fallbackPath = join(workdir, "src", "helper.ts");
+
+        mkdirSync(dirname(helperPath), { recursive: true });
+        writeFileSync(fallbackPath, "export const helper = 2;\n", "utf8");
+        writeFileSync(helperPath, "export const helper = 1;\n", "utf8");
+
+        const project = createCodegenProject(lunoraDirectory);
+
+        refreshCodegenProject(project, lunoraDirectory);
+
+        expect(project.getSourceFile(fallbackPath)).toBeDefined();
+
+        rmSync(fallbackPath);
+        refreshCodegenProject(project, lunoraDirectory);
+
+        expect(project.getSourceFile(helperPath)).toBeDefined();
+    });
+});
