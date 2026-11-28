@@ -686,13 +686,22 @@ const wrapDatabase = <Context>(
      *
      * `scope` is the masked-column set the CURRENT nesting level is checked
      * against — the root table's columns at the top, {@link maskedAnywhere} once
-     * a relation node has been crossed. `AND`/`OR` (arrays) and `NOT` (object)
-     * stay at the same level; a relation node (`{ author: { is: {…} } }`)
-     * descends one. `__`-prefixed structural markers are engine internals, not
+     * a relation node has been crossed. `AND`/`OR`/`NOT` stay at the same level
+     * whatever their shape, nested arrays and object-valued groups included, so
+     * the guard does not depend on how an engine compiles a malformed group; a
+     * relation node (`{ author: { is: {…} } }`) descends one. `__`-prefixed structural markers are engine internals, not
      * columns, so they're skipped.
      */
     const assertWhereScope = (where: unknown, scope: ReadonlySet<string>, label: string, method: string): void => {
-        if (!where || typeof where !== "object" || Array.isArray(where)) {
+        if (!where || typeof where !== "object") {
+            return;
+        }
+
+        if (Array.isArray(where)) {
+            for (const clause of where) {
+                assertWhereScope(clause, scope, label, method);
+            }
+
             return;
         }
 
@@ -704,15 +713,7 @@ const wrapDatabase = <Context>(
 
     /** One `where` entry: a logical connector, a structural marker, a column, or a relation node. */
     const assertWhereEntry = (key: string, value: unknown, scope: ReadonlySet<string>, label: string, method: string): void => {
-        if (key === "AND" || key === "OR") {
-            for (const clause of Array.isArray(value) ? value : []) {
-                assertWhereScope(clause, scope, label, method);
-            }
-
-            return;
-        }
-
-        if (key === "NOT") {
+        if (key === "AND" || key === "OR" || key === "NOT") {
             assertWhereScope(value, scope, label, method);
 
             return;
