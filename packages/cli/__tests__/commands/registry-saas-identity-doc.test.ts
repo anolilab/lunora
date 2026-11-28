@@ -36,7 +36,7 @@ describe("saas identity contract docs", () => {
         expect.assertions(2);
 
         const documented = membershipClaims(readFileSync(join(repoRoot(), "registry", "saas", "identity.ts"), "utf8"), String.raw`\s*\*\s+`);
-        const real = membershipClaims(readFileSync(join(repoRoot(), "templates", "saas", "lunora", "server.ts"), "utf8"), String.raw`\s+`);
+        const real = membershipClaims(readFileSync(join(repoRoot(), "templates", "saas", "lunora", "authorize-shard.ts"), "utf8"), String.raw`\s+`);
 
         expect(real).toContain("orgId");
         expect(documented).toStrictEqual(real);
