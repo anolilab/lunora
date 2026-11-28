@@ -25,7 +25,9 @@ import {
     detectFramework,
     DEV_DAEMON_ENV,
     DEV_HANDOFF_ENV,
+    DEV_LAUNCHER_ENV,
     DEV_LOG_FILE_ENV,
+    DEV_STATE_FILE,
     devServerPhase,
     isCodegenDisabled,
     isDevServerReady,
@@ -351,14 +353,15 @@ const waitUntilReady = async (parameters: {
  *
  * A Vite server records its own pid, not the package-manager wrapper's this launcher
  * spawned, so the guarded clear misses it. Its crash was just printed; left behind,
- * the next `status` would print it again.
+ * the next `status` would print it again. Only a record naming this launcher goes:
+ * a dead record from another launch is that launch's crash, still unreported.
  */
 const clearFailedStartRecord = (cwd: string, childPid: number | undefined): void => {
     clearDevServerState(cwd, childPid ?? process.pid);
 
     const leftover = readDevServerState(cwd);
 
-    if (leftover !== undefined && !isRecordedProcessCurrent(leftover)) {
+    if (leftover?.launcherPid === process.pid && !isRecordedProcessCurrent(leftover)) {
         clearDevServerState(cwd, leftover.pid);
     }
 };
@@ -540,10 +543,19 @@ const startBackground = async (context: {
     });
 
     if (!claim.ok) {
-        return { code: claim.existing === undefined ? 0 : await answerExistingServer(logger, claim.existing, context.probe) };
+        if (claim.existing === undefined) {
+            // Without a record `status`, `stop` and `logs` could not find the server, so it is not started.
+            logger.error(
+                `Could not record the dev server in ${DEV_STATE_FILE} (the file cannot be written, or other starts kept claiming it), so nothing was started.`,
+            );
+
+            return { code: EXIT_CODE.FAILURE };
+        }
+
+        return { code: await answerExistingServer(logger, claim.existing, context.probe) };
     }
 
-    const handoff = { [DEV_HANDOFF_ENV]: String(process.pid) };
+    const handoff = { [DEV_HANDOFF_ENV]: String(process.pid), [DEV_LAUNCHER_ENV]: String(process.pid) };
 
     // In THIS terminal, before the detached child exists: its output goes to the
     // log file, and the inherited claim keeps it from repeating the warning there.

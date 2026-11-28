@@ -66,6 +66,15 @@ const DEV_LOG_FILE_ENV = "LUNORA_DEV_LOG_FILE";
  */
 const DEV_HANDOFF_ENV = "LUNORA_DEV_HANDOFF_PID";
 
+/**
+ * Env carrying the PID of the background launcher (`lunora dev --background`) down
+ * to every server process it starts, through a daemon if there is one, unlike
+ * {@link DEV_HANDOFF_ENV}, which names only the direct parent. A server records it
+ * as {@link DevServerState.launcherPid}, so the launcher can tell its own server's
+ * record from another launch's when it cleans up after a failed start.
+ */
+const DEV_LAUNCHER_ENV = "LUNORA_DEV_LAUNCHER_PID";
+
 /** How the recorded dev server runs. */
 type DevServerMode = "cli" | "vite";
 
@@ -84,9 +93,11 @@ interface DevServerState {
     exitedAt?: string;
 
     /**
-     * PID of the background launcher that wrote a provisional record. It stays when
-     * the launcher re-points `pid` at its child, so only that launcher's handoff
-     * (see {@link DEV_HANDOFF_ENV}) replaces the record, never another launch's child.
+     * PID of the background launcher behind this record: the one that wrote a
+     * provisional record, kept when it re-points `pid` at its child, so only that
+     * launcher's handoff (see {@link DEV_HANDOFF_ENV}) replaces the record, never
+     * another launch's child. A server that launcher started records it too (see
+     * {@link DEV_LAUNCHER_ENV}), so a failed start removes only its own server's record.
      */
     launcherPid?: number;
     /** Absolute path of the log file capturing the server's output, when captured. */
@@ -414,7 +425,7 @@ const readLiveDevServerState = (projectRoot: string): DevServerState | undefined
 
 /** Result of {@link claimDevServerState}: claimed, or lost to the live server already recorded. */
 interface ClaimDevServerStateResult {
-    /** The live record that won the race, when `ok` is `false`. */
+    /** The live record that won the race, when `ok` is `false`; absent when the file could not be claimed at all. */
     existing?: DevServerState;
     /** Whether this process now owns the record. */
     ok: boolean;
@@ -502,7 +513,9 @@ const claimDevServerState = (projectRoot: string, state: DevServerState, options
         }
     }
 
-    return { ok: writeDevServerState(projectRoot, state) !== undefined };
+    // Both exclusive creates lost to records that died as fast as they appeared. An
+    // unguarded write now could replace a server that claimed in the meantime.
+    return { ok: false };
 };
 
 export type { ClaimDevServerStateResult, DevServerMode, DevServerPhase, DevServerState };
@@ -512,6 +525,7 @@ export {
     DEV_BINDINGS_FILE,
     DEV_DAEMON_ENV,
     DEV_HANDOFF_ENV,
+    DEV_LAUNCHER_ENV,
     DEV_LOG_FILE,
     DEV_LOG_FILE_ENV,
     DEV_STATE_DIR,

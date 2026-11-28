@@ -23,6 +23,9 @@ const fileWrites: { flag: string | undefined; path: string }[] = [];
 /** When set, the next write lands half its content and then fails, as an interrupted process would leave it. */
 let tearNextWrite: true | undefined;
 
+/** When set, every exclusive create first finds a record of a server that has already died, as racing starts would leave it. */
+let contendExclusiveCreates: true | undefined;
+
 vi.mock(import("node:fs"), async (importOriginal) => {
     const actual = await importOriginal();
 
@@ -32,6 +35,17 @@ vi.mock(import("node:fs"), async (importOriginal) => {
             const options = arguments_[2];
 
             fileWrites.push({ flag: typeof options === "object" && options !== null ? options.flag?.toString() : undefined, path: String(arguments_[0]) });
+
+            if (
+                contendExclusiveCreates === true &&
+                String(arguments_[0]).endsWith("dev.json") &&
+                options !== null &&
+                typeof options === "object" &&
+                options.flag === "wx"
+            ) {
+                // A pid above every platform's pid_max, so the record reads as dead.
+                actual.writeFileSync(arguments_[0], `${JSON.stringify({ background: true, mode: "cli", pid: 2 ** 30, url: "http://localhost:8790" })}\n`);
+            }
 
             if (tearNextWrite === true) {
                 tearNextWrite = undefined;
@@ -216,6 +230,20 @@ describe("dev-server-state", () => {
         expect(isRecordedProcessCurrent(recycled)).toBe(false);
         expect(readLiveDevServerState(workdir)).toBeUndefined();
         expect(readDevServerState(workdir)?.exitedAt).toBe(recycled.exitedAt);
+    });
+
+    it("claimDevServerState gives up rather than overwrite when every exclusive create loses", () => {
+        expect.assertions(2);
+
+        contendExclusiveCreates = true;
+
+        try {
+            expect(claimDevServerState(workdir, { mode: "vite", pid: process.pid, url: "http://localhost:5173" })).toStrictEqual({ ok: false });
+            // Nothing was written over the record on this claim's behalf.
+            expect(readDevServerState(workdir)?.pid).not.toBe(process.pid);
+        } finally {
+            contendExclusiveCreates = undefined;
+        }
     });
 
     it("claimDevServerState replaces a record kept for a dead background server", () => {

@@ -412,6 +412,33 @@ describe("lunora dev lifecycle", () => {
     });
 
     describe("startBackground", () => {
+        it("fails, starting nothing, when it cannot record the server", async () => {
+            expect.assertions(3);
+
+            // A file where the `.lunora` directory belongs: no record can be written under it.
+            writeFileSync(join(workdir, ".lunora"), "");
+
+            let spawned = false;
+            const { lines, logger } = recordingLogger();
+
+            const result = await startBackground({
+                cwd: workdir,
+                jsonLogs: false,
+                logger,
+                options: {} as DevOptions,
+                remote: false,
+                run: () => {
+                    spawned = true;
+
+                    return Promise.resolve({ code: 0 });
+                },
+            });
+
+            expect(result.code).toBe(EXIT_CODE.FAILURE);
+            expect(spawned).toBe(false);
+            expect(lines.some((line) => line.level === "error" && line.message.includes("Could not record the dev server"))).toBe(true);
+        });
+
         it("claims a provisional record, hands its pid to the child, and clears after", async () => {
             expect.assertions(4);
 
@@ -1041,7 +1068,13 @@ describe("lunora dev lifecycle", () => {
                 readyTimeoutMs: 2000,
                 spawnDetached: () => {
                     // A Vite server records its own pid, not the package-manager wrapper's the launcher spawned.
-                    writeDevServerState(workdir, { background: true, mode: "vite", pid: 2_147_483_646, url: "http://localhost:5173" });
+                    writeDevServerState(workdir, {
+                        background: true,
+                        launcherPid: process.pid,
+                        mode: "vite",
+                        pid: 2_147_483_646,
+                        url: "http://localhost:5173",
+                    });
 
                     return { exited: Promise.resolve(1), pid: 999_999 };
                 },
@@ -1050,6 +1083,29 @@ describe("lunora dev lifecycle", () => {
             expect(result.code).toBe(1);
             // The launcher printed this crash; a record left behind would make the next `status` print it again.
             expect(readDevServerState(workdir)).toBeUndefined();
+        });
+
+        it("keeps a dead record another launch left, whose crash it has not reported", async () => {
+            expect.assertions(1);
+
+            const { logger } = recordingLogger();
+
+            await runDevBackground({
+                command: { args: ["dev"], command: "lunora" },
+                cwd: workdir,
+                json: false,
+                logger,
+                pollIntervalMs: 1,
+                probe: async () => false,
+                readyTimeoutMs: 2000,
+                spawnDetached: () => {
+                    writeDevServerState(workdir, { background: true, launcherPid: 12_345, mode: "vite", pid: 2_147_483_646, url: "http://localhost:5173" });
+
+                    return { exited: Promise.resolve(1), pid: 999_999 };
+                },
+            });
+
+            expect(readDevServerState(workdir)?.launcherPid).toBe(12_345);
         });
 
         it("times out with an actionable hint when readiness is never confirmed", async () => {
