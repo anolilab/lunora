@@ -1,0 +1,156 @@
+"name": "Preview Docs Cleanup"
+
+# Destroys the `pr-<number>` docs preview that preview-docs.yml deployed, when the pull
+# request closes or loses the `preview-docs` label. It is a workflow of its own because
+# GitHub does not start `pull_request` workflows for a pull request with a merge conflict,
+# so a conflicted pull request that closed or lost the label would keep its preview;
+# `pull_request_target` runs regardless.
+#
+# `pull_request_target` runs with the base repository's secrets, so nothing here checks
+# out, installs or runs the pull request's code: the destroy runs the default branch.
+"on": # yamllint disable-line rule:truthy
+    "pull_request_target":
+        "types":
+            - "unlabeled"
+            - "closed"
+
+# The same group as preview-docs.yml (concurrency groups span workflows), so a destroy and
+# a deploy of one pull request never overlap. `queue: max` keeps every waiting run, as
+# there.
+"concurrency":
+    "group": "preview-docs-${{ github.event.pull_request.number }}"
+    "cancel-in-progress": false
+    "queue": "max"
+
+"permissions": {}
+
+"jobs":
+    # Queued runs of one pull request do not start in event order, so the destroy goes by
+    # the live state, not the payload: a relabel or reopen queued after this event wins.
+    "label":
+        "name": "Check the pull request"
+        "if": >-
+            github.repository == 'anolilab/lunora'
+            && github.event.pull_request.head.repo.full_name == github.repository
+        "runs-on": "ubuntu-latest"
+        "timeout-minutes": 5
+        "permissions":
+            "pull-requests": "read"
+        "outputs":
+            "preview": "${{ steps.live.outputs.preview }}"
+        "steps":
+            - "name": "Read the pull request's current state and labels"
+              "id": "live"
+              "env":
+                  "GH_TOKEN": "${{ github.token }}"
+                  "PR": "${{ github.event.pull_request.number }}"
+              "run": |
+                  set -euo pipefail
+
+                  # Labels of an open pull request only: a closed one keeps its labels.
+                  labels="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq 'select(.state == "open") | .labels[].name')"
+
+                  if grep -qx 'preview-docs' <<< "${labels}"; then
+                      echo "preview=true" >> "$GITHUB_OUTPUT"
+                  else
+                      echo "preview=false" >> "$GITHUB_OUTPUT"
+                  fi
+
+    "destroy":
+        "name": "Destroy the preview"
+        "needs": "label"
+        "if": >-
+            needs.label.outputs.preview != 'true'
+            && (github.event.action == 'closed' || github.event.label.name == 'preview-docs')
+        "runs-on": "ubuntu-latest"
+        "timeout-minutes": 30
+        "environment": "docs-preview"
+        "permissions":
+            "contents": "read"
+            "pull-requests": "write"
+        "env":
+            "STAGE": "pr-${{ github.event.pull_request.number }}"
+        "steps":
+            - "name": "Harden Runner"
+              "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
+              "with":
+                  "egress-policy": "audit"
+
+            # No ref: under pull_request_target that is the default branch, never the pull
+            # request. The job holds the preview account's token, so it runs reviewed code
+            # only, and the default branch's alchemy.run.ts has the persistent state store
+            # that alchemy refuses to run without under CI, which a pull request that
+            # branched before the store existed lacks. Destroy deletes what the state lists.
+            - "name": "Git checkout"
+              "uses": "anolilab/workflows/step/checkout-with-retry@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "with":
+                  "persist-credentials": "false"
+
+            - "name": "Setup resources and environment"
+              "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
+              "with":
+                  "node-version": "22.22"
+                  "cache-prefix": "deploy-docs"
+                  "install-node-gyp": "true"
+                  "skip-playwright": "true"
+                  "npm-version": "11"
+                  "run-npm-audit": "false"
+                  "run-signatures-audit": "false"
+
+            # A destroy reads the stage's state and deletes what it lists: it builds
+            # nothing and the deploy-only checks in alchemy.run.ts stand down. The
+            # secret is read at module load either way, so it is bound to the test
+            # value a preview deployed with.
+            - "name": "Destroy the stage"
+              "working-directory": "apps/docs"
+              "env":
+                  "CI": "true"
+                  "CLOUDFLARE_API_TOKEN": "${{ secrets.CLOUDFLARE_API_TOKEN }}"
+                  "CLOUDFLARE_ACCOUNT_ID": "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}"
+                  "ALCHEMY_PASSWORD": "${{ secrets.ALCHEMY_PASSWORD }}"
+                  "ALCHEMY_STATE_TOKEN": "${{ secrets.ALCHEMY_STATE_TOKEN }}"
+                  "TURNSTILE_SECRET_KEY": "1x0000000000000000000000000000000AA"
+              "run": |
+                  pnpm exec alchemy destroy --stage "$STAGE"
+
+            # `alchemy destroy` exits 0 even when the deletion failed (it catches the error
+            # and calls process.exit(0)), so the exit status proves nothing. Ask the state
+            # store what is left: a failure here keeps the "destroyed" comment from being
+            # posted, and unlabelling and relabelling or reopening retries the deletion.
+            - "name": "Check that the stage is empty"
+              "working-directory": "apps/docs"
+              "env":
+                  "CI": "true"
+                  "CLOUDFLARE_API_TOKEN": "${{ secrets.CLOUDFLARE_API_TOKEN }}"
+                  "CLOUDFLARE_ACCOUNT_ID": "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}"
+                  "ALCHEMY_PASSWORD": "${{ secrets.ALCHEMY_PASSWORD }}"
+                  "ALCHEMY_STATE_TOKEN": "${{ secrets.ALCHEMY_STATE_TOKEN }}"
+                  "TURNSTILE_SECRET_KEY": "1x0000000000000000000000000000000AA"
+              "run": |
+                  set -euo pipefail
+
+                  # Its own command, so a failed listing fails the step. Only the grep may
+                  # find nothing, which is the success case.
+                  listing="$(pnpm exec alchemy state list --stage "${STAGE}")"
+                  remaining="$(grep -F "/${STAGE}/" <<< "${listing}" || true)"
+
+                  if [ -n "${remaining}" ]; then
+                      echo "::error::The destroy left resources in stage ${STAGE}:"
+                      echo "${remaining}"
+                      exit 1
+                  fi
+
+            - "name": "Update the comment"
+              "uses": "actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3" # v9.0.0
+              "with":
+                  "script": |
+                      const marker = "<!-- docs-preview -->";
+                      const { owner, repo } = context.repo;
+                      const issue_number = context.payload.pull_request.number;
+
+                      const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+                      const existing = comments.find((comment) => comment.body?.startsWith(marker));
+
+                      if (existing) {
+                          await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body: `${marker}\nThe preview was destroyed.` });
+                      }

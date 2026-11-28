@@ -5,12 +5,16 @@ rules:
         # dangerous when the workflow also checks out or runs the pull request's code.
         # These read the event payload and the API through shared workflows or
         # actions (labeler, semantic PR title, sticky comment) and check nothing out.
+        # preview-docs-cleanup.yml does check out and install, but only the default
+        # branch (no ref), never the pull request's code; it needs this trigger because
+        # `pull_request` workflows do not start for a pull request with a merge conflict.
         ignore:
             - "allo-allo.yaml"
             - "cla.yml"
             - "labeler.yml"
             - "pr-size.yml"
             - "pr-vouch.yml"
+            - "preview-docs-cleanup.yml"
             - "semantic-pull-request.yml"
     # Vendored agent-skill templates under .agents/ are third-party and not ours
     # to change; they are never run as this repository's workflows.
