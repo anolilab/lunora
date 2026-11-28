@@ -184,33 +184,34 @@ customer memo), #1222 (top-k fan-out selection), #1224 (CLI lazy modules, config
 Design docs and spike findings that gate unbuilt follow-on work. Delete one when the
 follow-on ships or is rejected.
 
-| Doc                                                 | Subject                                                                 |
-| --------------------------------------------------- | ----------------------------------------------------------------------- |
-| [052](./052-streaming-hook-design.md)               | Typed HTTP-SSE stream consumer (adapter parity, reconnect, POST bodies) |
-| [137](./137-release-train-rehearsal.md)             | Release-train rehearsal, feeds 135 Phase 3                              |
-| [162](./162-phase0-crosstabsync-design.md)          | crossTabSync subscribe relay (CLIENT-01)                                |
-| [234](./234-node-host-findings.md)                  | Node host findings                                                      |
-| [237](./237-admin-auth-hooks-design.md)             | Reactive admin/organization auth hooks; remaining adapters open         |
-| [238](./238-vector-reader-design.md)                | `.withVectorIndex()` reader; codegen wiring + `define-rag` open         |
-| [241](./241-inapp-inbox-design.md)                  | In-app inbox read half; D1 backend open                                 |
-| [247](./247-event-store-design.md)                  | `defineEventStore`; not ratified                                        |
-| [333](./333-query-snapshot-coherence.md)            | Snapshot coherence for query subscriptions                              |
-| [334](./334-mutation-determinism.md)                | Determinism: ctx.random, ctx.fetch refusal shipped; research open       |
-| [386](./386-queue-workpool-observability-design.md) | Observability for the Queues-backed workpool                            |
+| Doc                                                 | Subject                                                                                                                                             |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [052](./052-streaming-hook-design.md)               | Typed HTTP-SSE stream consumer (adapter parity, reconnect, POST bodies)                                                                             |
+| [137](./137-release-train-rehearsal.md)             | Release-train rehearsal, feeds 135 Phase 3                                                                                                          |
+| [162](./162-phase0-crosstabsync-design.md)          | crossTabSync subscribe relay (CLIENT-01)                                                                                                            |
+| [234](./234-node-host-findings.md)                  | Node host findings                                                                                                                                  |
+| [237](./237-admin-auth-hooks-design.md)             | Reactive admin/organization auth hooks; remaining adapters open                                                                                     |
+| [238](./238-vector-reader-design.md)                | `.withVectorIndex()` reader; codegen wiring + `define-rag` open                                                                                     |
+| [241](./241-inapp-inbox-design.md)                  | In-app inbox read half; D1 backend open                                                                                                             |
+| [247](./247-event-store-design.md)                  | `defineEventStore`; not ratified                                                                                                                    |
+| [333](./333-query-snapshot-coherence.md)            | Snapshot coherence for query subscriptions                                                                                                          |
+| [334](./334-mutation-determinism.md)                | Determinism: ctx.random, ctx.fetch refusal shipped; research open                                                                                   |
+| [386](./386-queue-workpool-observability-design.md) | Observability for the Queues-backed workpool                                                                                                        |
+| [622](./622-create-worker-split-spike.md)           | Split `createWorker` into context-taking modules: spike and one extraction shipped (#1646); §4 keeps the order and risks for the remaining clusters |
 
 ## Lunora Cloud hardening wave (baseline `origin/feat/cloud-platform-dx` @ `1d8f444fe`, 2026-10-11)
 
 Findings from a read-only review of `apps/cloud` against the tenant-facing runtime surface. Each plan states its
 own evidence and gate. Open questions are decided in each plan's §9.
 
-| Plan | Title                                                                                                  | Status                                                                                                                             |
-| ---- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| 475  | [Dispatcher fails closed without a control plane](475-dispatcher-fail-closed-without-control-plane.md) | PARTIAL — fail-closed shipped (#1122); workstream C (drill) and the staging/prod control-plane hosts open (H)                      |
-| 476  | [Plan survives a control-plane outage](476-dispatcher-plan-survives-control-plane-outage.md)           | PARTIAL — staleness bound shipped (#1122); no KV namespace bound, workstream E not run (H)                                         |
-| 477  | [Per-project egress allowlist](477-tenant-egress-allowlist.md)                                         | BLOCKED — Workers for Platforms not enabled on the Lunora account; probe cannot run (M–L)                                          |
-| 478  | [Cookie scope and platform response headers](478-platform-hostname-cookie-and-response-headers.md)     | PARTIAL — `__Host-` cookies and response headers shipped (#1125); staging rerun, Safari check, PSL submission open (M)             |
-| 479  | [Rollback boundary and release invariants](479-rollback-boundary-and-release-invariants.md)            | PARTIAL — workstream A shipped (#1122); B, C, D open (S–M)                                                                         |
-| 480  | [Service bindings and org connectors on WfP](480-cloud-service-bindings-and-org-connectors.md)         | PARTIAL — BYO service binding verified; WfP blocked on account access (L)                                                          |
-| 481  | [Tenant Workflows on every target](481-tenant-workflows-on-every-target.md)                            | PARTIAL — BYO workflows shipped (#1126); WfP blocked (M / L)                                                                       |
-| 457  | [Services: typed service bindings to sibling Workers](457-service-bindings.md)                         | SHIPPED except §12 — restored; declaration snapshot landed in #1024; Studio card, celld fleet deploy and neore-v2 migration remain |
-| 482  | [Production app access gate (decision)](482-production-app-access-gate-decision.md)                    | DECIDED — option A now; SSO and groups with plan 166                                                                               |
+| Plan | Title                                                                                                  | Status                                                                                                                                                       |
+| ---- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 475  | [Dispatcher fails closed without a control plane](475-dispatcher-fail-closed-without-control-plane.md) | PARTIAL — fail-closed shipped (#1122); workstream C (drill) and the staging/prod control-plane hosts open (H)                                                |
+| 476  | [Plan survives a control-plane outage](476-dispatcher-plan-survives-control-plane-outage.md)           | PARTIAL — staleness bound shipped (#1122); no KV namespace bound, workstream E not run (H)                                                                   |
+| 477  | [Per-project egress allowlist](477-tenant-egress-allowlist.md)                                         | BLOCKED — Workers for Platforms not enabled on the Lunora account; probe cannot run (M–L)                                                                    |
+| 478  | [Cookie scope and platform response headers](478-platform-hostname-cookie-and-response-headers.md)     | PARTIAL — `__Host-` cookies and response headers shipped (#1125); sign-in migration notice, opt-in CSP, staging rerun, Safari check, PSL submission open (M) |
+| 479  | [Rollback boundary and release invariants](479-rollback-boundary-and-release-invariants.md)            | PARTIAL — workstream A shipped (#1122); B, C, D open (S–M)                                                                                                   |
+| 480  | [Service bindings and org connectors on WfP](480-cloud-service-bindings-and-org-connectors.md)         | PARTIAL — BYO service binding verified; WfP blocked on account access (L)                                                                                    |
+| 481  | [Tenant Workflows on every target](481-tenant-workflows-on-every-target.md)                            | PARTIAL — BYO workflows shipped (#1126); celld probe not run, workstreams D (capability tests) and E (cloud docs) not started; WfP blocked (M / L)           |
+| 457  | [Services: typed service bindings to sibling Workers](457-service-bindings.md)                         | SHIPPED except §12 — restored; declaration snapshot landed in #1024; Studio card, celld fleet deploy and neore-v2 migration remain                           |
+| 482  | [Production app access gate (decision)](482-production-app-access-gate-decision.md)                    | DECIDED — option A now; SSO and groups with plan 166                                                                                                         |
