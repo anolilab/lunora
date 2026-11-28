@@ -13,6 +13,8 @@
  * A disable/enable pair that encloses every statement counts as file-level too.
  * In a Vue or Svelte component each `<script>` block is read the same way, and
  * an `<!-- eslint-disable -->` comment left open counts as file-level.
+ * Stylesheets are read from their real comments too, and a pair around every
+ * rule counts as file-level.
  *
  * With GITHUB_BASE_REF set (a pull request), a baseline entry the base
  * branch's baseline lacks fails the check as well.
@@ -31,7 +33,8 @@ const baselinePath = join(rootDir, "scripts", "file-level-eslint-disable.baselin
 // Build output and codegen's emitted files, which carry their own generated headers.
 const SKIPPED_DIRS = new Set(["_generated", "coverage", "dist", "node_modules"]);
 
-const SCANNED = /\.(?:[cm]?[jt]s|[jt]sx|vue|svelte)$/;
+// CSS too: a project whose config enables `@eslint/css` (apps/docs) honours directives in its stylesheets.
+const SCANNED = /\.(?:[cm]?[jt]s|[jt]sx|vue|svelte|css)$/;
 // Generator output (route trees, generated components) whatever its extension; a hand-written fix would be overwritten.
 const GENERATED = /\.gen\.[^.]+$/;
 
@@ -50,7 +53,15 @@ const walk = (dir, out) => {
 };
 
 const MAYBE_DIRECTIVE = /eslint-(?:disable|enable)(?!-line|-next-line)/;
-const DIRECTIVE = /^\/\*\s*eslint-(disable|enable)(?!-line|-next-line)(?:\s+([\s\S]*?))?\s*(?:--[\s\S]*)?\*\/$/;
+// Matched against a comment's text without its delimiters.
+const DIRECTIVE = /^\s*eslint-(disable|enable)(?:\s+([\s\S]*?))?\s*(?:--[\s\S]*)?$/;
+
+/** The block directive a comment holds, if any, as `leavesRuleDisabled` reads it. */
+const directiveIn = (body, pos) => {
+    const match = DIRECTIVE.exec(body);
+
+    return match === null ? [] : [{ list: match[2] ?? "", pos, verb: match[1] }];
+};
 
 /** The parsed file, and every comment in it in order: the leading and trailing trivia of each token. */
 const parse = (fileName, text) => {
@@ -119,13 +130,71 @@ const isFileLevel = (fileName, text) => {
     const { statements } = source;
     const firstStart = statements.length === 0 ? undefined : statements[0].getStart(source);
     const lastEnd = statements.length === 0 ? undefined : statements.at(-1).end;
-    const directives = comments.flatMap((range) => {
-        const match = DIRECTIVE.exec(text.slice(range.pos, range.end));
-
-        return match === null ? [] : [{ list: match[2] ?? "", pos: range.pos, verb: match[1] }];
-    });
+    // Line comments never carry a block directive.
+    const directives = comments.flatMap((range) =>
+        range.kind === ts.SyntaxKind.MultiLineCommentTrivia ? directiveIn(text.slice(range.pos + 2, range.end - 2), range.pos) : [],
+    );
 
     return leavesRuleDisabled(directives, (disabledAt, enabledAt) => firstStart !== undefined && disabledAt <= firstStart && enabledAt >= lastEnd);
+};
+
+const stringEnd = (text, start) => {
+    for (let index = start + 1; index < text.length; index += 1) {
+        if (text[index] === "\\") {
+            index += 1;
+        } else if (text[index] === text[start] || text[index] === "\n") {
+            return index + 1;
+        }
+    }
+
+    return text.length;
+};
+
+// An unquoted `url(` runs to its `)` as one token: a `/*` inside it opens no comment.
+const CSS_URL = /url\(\s*(?!["'])[^)]*\)?/iy;
+
+/**
+ * A stylesheet's comments, and where its first and last non-comment token sit. A `/*` inside a
+ * string or an unquoted `url()` is text, not a comment.
+ */
+const scanCss = (text) => {
+    const comments = [];
+    let first;
+    let last;
+    let index = 0;
+
+    while (index < text.length) {
+        if (text.startsWith("/*", index)) {
+            const close = text.indexOf("*/", index + 2);
+
+            comments.push({ body: text.slice(index + 2, close === -1 ? text.length : close), pos: index });
+            index = close === -1 ? text.length : close + 2;
+        } else if (/\s/.test(text[index])) {
+            index += 1;
+        } else {
+            first ??= index;
+            CSS_URL.lastIndex = index;
+
+            if (text[index] === '"' || text[index] === "'") {
+                index = stringEnd(text, index);
+            } else {
+                index = CSS_URL.test(text) ? CSS_URL.lastIndex : index + 1;
+            }
+
+            last = index;
+        }
+    }
+
+    return { comments, first, last };
+};
+
+const isStylesheetFileLevel = (text) => {
+    const { comments, first, last } = scanCss(text);
+
+    return leavesRuleDisabled(
+        comments.flatMap(({ body, pos }) => directiveIn(body, pos)),
+        (disabledAt, enabledAt) => first !== undefined && disabledAt <= first && enabledAt >= last,
+    );
 };
 
 // Tag names match in any case, a closing tag may carry whitespace (`</script >`), and a block with no
@@ -147,6 +216,10 @@ const hasFileLevelDisable = (fileName, text) => {
     // Parsing is the expensive part, and almost no file mentions a block directive at all.
     if (!MAYBE_DIRECTIVE.test(text)) {
         return false;
+    }
+
+    if (fileName.endsWith(".css")) {
+        return isStylesheetFileLevel(text);
     }
 
     return /\.(?:vue|svelte)$/.test(fileName) ? isComponentFileLevel(fileName, text) : isFileLevel(fileName, text);
