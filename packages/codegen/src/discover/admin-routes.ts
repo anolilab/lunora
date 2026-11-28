@@ -1,10 +1,10 @@
-import type { CallExpression, Node as TsNode, Project, SourceFile, VariableDeclaration } from "ts-morph";
+import type { Node as TsNode, Project, SourceFile, VariableDeclaration } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { AdminRouteIR } from "../ir";
 import { declarationLineOf, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
-import { HTTP_ROUTE_TERMINAL_STEPS, HTTP_ROUTE_VERBS } from "./http-route-grammar";
+import { httpRouteChainOf } from "./http-route-grammar";
 
 /** A path is admin/privileged-looking when a segment names an administrative surface. */
 const ADMIN_PATH_RE = /\/(?:_|admin|internal|superuser|sudo|root|debug)/iu;
@@ -31,60 +31,6 @@ const GUARD_NAMES = new Set([
     "requireRole",
     "verifyAdmin",
 ]);
-
-/** Resolve a builder chain's root `httpRoute.<verb>("/path")`, returning `{ method, path }` or `undefined`. */
-const readRootVerb = (node: TsNode): { method: string; path: string } | undefined => {
-    if (!Node.isCallExpression(node)) {
-        return undefined;
-    }
-
-    const callee = node.getExpression();
-
-    if (!Node.isPropertyAccessExpression(callee) || !HTTP_ROUTE_VERBS.has(callee.getName())) {
-        return undefined;
-    }
-
-    const receiver = callee.getExpression();
-
-    if (!Node.isIdentifier(receiver) || receiver.getText() !== "httpRoute") {
-        return undefined;
-    }
-
-    const first = node.getArguments()[0];
-
-    if (!first || !Node.isStringLiteral(first)) {
-        return undefined;
-    }
-
-    return { method: callee.getName().toUpperCase(), path: first.getLiteralValue() };
-};
-
-/** Walk a route chain leftward from the terminal call to its `httpRoute.<verb>(path)` root. */
-const rootOfChain = (terminalCall: CallExpression): { method: string; path: string } | undefined => {
-    const terminalCallee = terminalCall.getExpression();
-
-    if (!Node.isPropertyAccessExpression(terminalCallee)) {
-        return undefined;
-    }
-
-    let node: TsNode = terminalCallee.getExpression();
-
-    while (Node.isCallExpression(node)) {
-        const callee = node.getExpression();
-
-        if (!Node.isPropertyAccessExpression(callee)) {
-            break;
-        }
-
-        if (HTTP_ROUTE_VERBS.has(callee.getName())) {
-            break;
-        }
-
-        node = callee.getExpression();
-    }
-
-    return readRootVerb(node);
-};
 
 /**
  * True when a guard reference is unambiguously present in `handlerBody` — a
@@ -119,15 +65,9 @@ const adminRouteFromDeclaration = (declaration: VariableDeclaration, relativePat
         return undefined;
     }
 
-    const callee = initializer.getExpression();
+    const chain = httpRouteChainOf(initializer);
 
-    if (!Node.isPropertyAccessExpression(callee) || !HTTP_ROUTE_TERMINAL_STEPS.has(callee.getName())) {
-        return undefined;
-    }
-
-    const root = rootOfChain(initializer);
-
-    if (!root || !ADMIN_PATH_RE.test(root.path)) {
+    if (chain?.path === undefined || !ADMIN_PATH_RE.test(chain.path)) {
         return undefined;
     }
 
@@ -146,8 +86,8 @@ const adminRouteFromDeclaration = (declaration: VariableDeclaration, relativePat
         exportName: exportedNameOf(declaration) ?? declaration.getName(),
         file: relativePath,
         line: declarationLineOf(declaration),
-        method: root.method,
-        path: root.path,
+        method: chain.method,
+        path: chain.path,
         usesGuard,
     };
 };

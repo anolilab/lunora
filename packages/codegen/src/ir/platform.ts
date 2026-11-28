@@ -1,6 +1,8 @@
 /**
  * Deployment surfaces: crons, containers, workflows, agents, queues, topics, modules, services, flags, and the wrangler and project facts.
  */
+import type { HttpMethod } from "@lunora/server";
+
 import type { CallSiteScope } from "./call-sites";
 import type { FunctionIR, HandlerSiteIR, HttpRouteIR } from "./functions";
 import type { MigrationIR, SchemaIR } from "./schema";
@@ -554,7 +556,7 @@ export interface AdminRouteIR {
     /** 1-based start line of the declaring statement (the `export const`), without leading comments. */
     line?: number;
     /** HTTP verb the route binds to (uppercased), e.g. `"POST"`. */
-    method: string;
+    method: HttpMethod;
     /** The route path, e.g. `/admin/users`. */
     path: string;
     /** `true` when the handler body references an auth/session/admin guard (`ctx.auth`, `getSession`, `requireAdmin`, …). */

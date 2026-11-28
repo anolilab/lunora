@@ -2,6 +2,7 @@
  * Evidence the feeders read from function bodies: calls, reads, writes, and the keys and URLs they touch.
  */
 import type { AdvisorCallSiteScope } from "@lunora/advisor";
+import type { HttpMethod } from "@lunora/server";
 
 import type { FunctionIR } from "./functions";
 import type { WorkflowIR } from "./platform";
@@ -657,7 +658,7 @@ export interface HttpActionGuardIR {
     /** 1-based line of the handler call, or `0` when unknown. */
     line: number;
     /** For an `httpRoute`, the uppercased verb (`"POST"`); absent for a raw `httpAction`. */
-    method?: string;
+    method?: HttpMethod;
     /** `true` when the handler reads `ctx.auth` (a direct member access or a `const { auth } = ctx` destructure). */
     readsAuth: boolean;
     /** Who the site runs on behalf of — see {@link CallSiteScope}. */

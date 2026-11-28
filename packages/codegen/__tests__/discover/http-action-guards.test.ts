@@ -127,6 +127,21 @@ describe("discoverHttpActionGuards", () => {
         });
     });
 
+    it("records a writing httpRoute whose path is computed, which the route and admin passes skip", () => {
+        expect.assertions(1);
+
+        write(
+            "computed.ts",
+            `const SUBMIT_PATH = "/submit";
+
+            export const submit = httpRoute
+                .post(SUBMIT_PATH)
+                .handler(async ({ ctx }) => { await ctx.runMutation(api.messages.add, {}); return Response.json({ ok: true }); });`,
+        );
+
+        expect(discoverHttpActionGuards(project, join(workdir, "lunora"))).toMatchObject([{ kind: "httpRoute", method: "POST", sideEffect: "runMutation" }]);
+    });
+
     it("records a QUERY route that writes, since a safe method must not have side effects either", () => {
         expect.assertions(1);
 

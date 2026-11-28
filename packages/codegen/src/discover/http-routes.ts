@@ -1,4 +1,4 @@
-import type { CallExpression, Node as TsNode, Project, PropertyAccessExpression, SourceFile } from "ts-morph";
+import type { CallExpression, Project, PropertyAccessExpression, SourceFile } from "ts-morph";
 import { Node } from "ts-morph";
 
 import type { HttpRouteIR, ValidatorIR } from "../ir";
@@ -6,7 +6,7 @@ import { parseObjectShape, parseValidator } from "../parse-validator";
 import { listLunoraSourceFiles, lunoraRelativePath } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { unwrapHandlerReturn } from "./functions/unwrap-handler-return";
-import { HTTP_ROUTE_TERMINAL_STEPS, HTTP_ROUTE_VERBS } from "./http-route-grammar";
+import { HTTP_ROUTE_TERMINAL_STEPS, httpRouteChainOf } from "./http-route-grammar";
 
 /** The builder steps that accumulate a validator map keyed by field name. */
 const MAP_STEPS = new Set(["body", "params", "searchParams"]);
@@ -14,28 +14,13 @@ const MAP_STEPS = new Set(["body", "params", "searchParams"]);
 /** Accumulated state walked out of a `httpRoute` builder chain (terminal → root). */
 interface RouteChainState {
     body: Record<string, ValidatorIR>;
-    method?: string;
+    method: HttpRouteIR["method"];
     output?: ValidatorIR;
     params: Record<string, ValidatorIR>;
-    path?: string;
+    path: string;
     searchParams: Record<string, ValidatorIR>;
     stream: boolean;
 }
-
-/**
- * Read the first string-literal argument of a `httpRoute.<verb>(path)` call.
- * A non-literal path (a computed expression) can't be rendered into the OpenAPI
- * document, so it returns `undefined` and the route is skipped.
- */
-const readPathLiteral = (call: CallExpression): string | undefined => {
-    const first = call.getArguments()[0];
-
-    if (first && Node.isStringLiteral(first)) {
-        return first.getLiteralValue();
-    }
-
-    return undefined;
-};
 
 /** Read the validator-map argument of a `.searchParams({...})` / `.body({...})` / `.params({...})` step. */
 const readMapArgument = (call: CallExpression): Record<string, ValidatorIR> => {
@@ -45,78 +30,24 @@ const readMapArgument = (call: CallExpression): Record<string, ValidatorIR> => {
 };
 
 /**
- * Resolve the receiver chain's root `httpRoute.<verb>(path)` segment, returning
- * the method + path, or `undefined` when the chain doesn't bottom out in a
- * `httpRoute` verb factory (so it isn't a Lunora REST route).
- */
-const readRootVerb = (node: TsNode): { method: string; path: string } | undefined => {
-    if (!Node.isCallExpression(node)) {
-        return undefined;
-    }
-
-    const callee = node.getExpression();
-
-    if (!Node.isPropertyAccessExpression(callee)) {
-        return undefined;
-    }
-
-    const verb = callee.getName();
-
-    if (!HTTP_ROUTE_VERBS.has(verb)) {
-        return undefined;
-    }
-
-    // The receiver of the verb access must be the `httpRoute` identifier (the
-    // brand that distinguishes `httpRoute.get(...)` from an unrelated `.get`).
-    const receiver = callee.getExpression();
-
-    if (!Node.isIdentifier(receiver) || receiver.getText() !== "httpRoute") {
-        return undefined;
-    }
-
-    const path = readPathLiteral(node);
-
-    return path === undefined ? undefined : { method: verb.toUpperCase(), path };
-};
-
-/**
- * Walk a `httpRoute.<verb>("/p").searchParams({...}).body({...}).output(v).handler(fn)`
- * chain leftward from the terminal call, merging the input maps and recording
- * `.output()`, until it reaches the `httpRoute.<verb>(path)` root. Mirrors
- * `discover/functions`' `argsFromBuilderChain`: chains read terminal → root, so a
- * key set by a later (encountered-first) `.body()` wins over an earlier one —
- * matching the runtime's `{ ...state.body, ...validators }` spread.
+ * Read a `httpRoute.<verb>("/p").searchParams({...}).body({...}).output(v).handler(fn)` chain, merging the input
+ * maps and recording `.output()`. Mirrors `discover/functions`' `argsFromBuilderChain`: steps arrive terminal →
+ * root, so a key set by a later (encountered-first) `.body()` wins over an earlier one — matching the runtime's
+ * `{ ...state.body, ...validators }` spread.
  *
- * Returns `undefined` when the chain isn't a Lunora REST route (no `httpRoute`
- * root or no string-literal path).
+ * Returns `undefined` when the chain isn't a Lunora REST route, or when its path is not a string literal: a
+ * computed path can't be rendered into the OpenAPI document, so the route is skipped.
  */
 const walkRouteChain = (terminalCall: CallExpression, terminalStep: string): RouteChainState | undefined => {
-    const state: RouteChainState = { body: {}, params: {}, searchParams: {}, stream: terminalStep === "stream" };
+    const chain = httpRouteChainOf(terminalCall);
 
-    // Start from the receiver of the terminal call's property access.
-    const terminalCallee = terminalCall.getExpression();
-
-    if (!Node.isPropertyAccessExpression(terminalCallee)) {
+    if (chain?.path === undefined) {
         return undefined;
     }
 
-    let node: TsNode = terminalCallee.getExpression();
+    const state: RouteChainState = { body: {}, method: chain.method, params: {}, path: chain.path, searchParams: {}, stream: terminalStep === "stream" };
 
-    while (Node.isCallExpression(node)) {
-        const callee = node.getExpression();
-
-        if (!Node.isPropertyAccessExpression(callee)) {
-            break;
-        }
-
-        const step = callee.getName();
-
-        // The verb factory (`.get("/p")`) is the chain root, not an
-        // intermediate step — stop so `readRootVerb` reads it (and its path).
-        if (HTTP_ROUTE_VERBS.has(step)) {
-            break;
-        }
-
+    for (const { call: node, name: step } of chain.steps) {
         if (MAP_STEPS.has(step)) {
             const map = readMapArgument(node);
 
@@ -133,18 +64,7 @@ const walkRouteChain = (terminalCall: CallExpression, terminalStep: string): Rou
                 state.output = parseValidator(argument);
             }
         }
-
-        node = callee.getExpression();
     }
-
-    const root = readRootVerb(node);
-
-    if (!root) {
-        return undefined;
-    }
-
-    state.method = root.method;
-    state.path = root.path;
 
     return state;
 };
@@ -183,7 +103,7 @@ const routeFromTerminal = (call: CallExpression, callee: PropertyAccessExpressio
 
     const state = walkRouteChain(call, step);
 
-    if (state?.method === undefined || state.path === undefined) {
+    if (!state) {
         return undefined;
     }
 

@@ -461,7 +461,7 @@ interface HttpRouteIR {
     chunkType?: string;
     exportName: string;
     filePath: string;
-    method: string;
+    method: HttpMethod;
     output?: ValidatorIR;
     params: Record<string, ValidatorIR>;
     path: string;
@@ -2049,7 +2049,7 @@ interface AdminRouteIR {
     exportName: string;
     file: string;
     line?: number;
-    method: string;
+    method: HttpMethod;
     path: string;
     usesGuard: boolean;
 }
@@ -2926,7 +2926,7 @@ interface HttpActionGuardIR {
     file: string;
     kind: "httpAction" | "httpRoute";
     line: number;
-    method?: string;
+    method?: HttpMethod;
     readsAuth: boolean;
     scope: CallSiteScope;
     sideEffect: string;

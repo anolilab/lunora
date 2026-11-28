@@ -6,7 +6,7 @@ import { bindingKeyName, collectCallRows } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import type { InspectableHandler } from "./functions/handler";
 import { inlineHandler } from "./functions/handler";
-import { HTTP_ROUTE_TERMINAL_STEPS, HTTP_ROUTE_VERBS } from "./http-route-grammar";
+import { httpRouteChainOf } from "./http-route-grammar";
 
 /** `ctx.run*` forwarders that perform a write through the owning shard — a side effect from the HTTP edge. */
 const RUN_SIDE_EFFECTS = new Set(["runAction", "runMutation"]);
@@ -298,37 +298,6 @@ const verifiesWebhookSignature = (handler: InspectableHandler, requestName: stri
     return calls.some((call) => isRequestHeaderRead(call, requestName) && headerNamesRead(call).some((name) => SIGNATURE_HEADER_NAME.test(name)));
 };
 
-/** The uppercased `httpRoute.<verb>` this `.handler(...)` / `.stream(...)` terminal roots at, or `undefined` when it isn't a Lunora REST route. */
-const httpRouteVerbOfTerminal = (terminalCall: CallExpression): string | undefined => {
-    const terminalCallee = terminalCall.getExpression();
-
-    if (!Node.isPropertyAccessExpression(terminalCallee) || !HTTP_ROUTE_TERMINAL_STEPS.has(terminalCallee.getName())) {
-        return undefined;
-    }
-
-    let node: TsNode = terminalCallee.getExpression();
-
-    while (Node.isCallExpression(node)) {
-        const callee = node.getExpression();
-
-        if (!Node.isPropertyAccessExpression(callee)) {
-            return undefined;
-        }
-
-        const step = callee.getName();
-
-        if (HTTP_ROUTE_VERBS.has(step)) {
-            const receiver = callee.getExpression();
-
-            return Node.isIdentifier(receiver) && receiver.getText() === "httpRoute" ? step.toUpperCase() : undefined;
-        }
-
-        node = callee.getExpression();
-    }
-
-    return undefined;
-};
-
 /**
  * The evidence row for one HTTP handler that performs a side effect, or
  * `undefined` when the call isn't a side-effecting `httpAction` / `httpRoute`
@@ -361,7 +330,7 @@ const guardRowFromCall = (call: CallExpression, relativePath: string): HttpActio
     }
 
     // Typed `httpRoute.<verb>(…).handler(({ ctx, body }) => …)` / `.stream(…)`.
-    const method = httpRouteVerbOfTerminal(call);
+    const method = httpRouteChainOf(call)?.method;
 
     if (method === undefined) {
         return undefined;

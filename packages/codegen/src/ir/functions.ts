@@ -1,6 +1,8 @@
 /**
  * Functions, procedures, shapes, identity, and the mutators and middleware they use.
  */
+import type { HttpMethod } from "@lunora/server";
+
 import type { CallSiteScope } from "./call-sites";
 import type { ExposeCacheIR, ValidatorIR } from "./schema";
 
@@ -291,7 +293,7 @@ export interface HttpRouteIR {
     /** Path relative to `<projectRoot>/lunora/` without extension, e.g. "http". */
     filePath: string;
     /** HTTP verb the route binds to (uppercased), e.g. `"GET"`. */
-    method: string;
+    method: HttpMethod;
     /** The `.output(validator)` return schema when declared; absent ⇒ TS-inferred / best-effort. */
     output?: ValidatorIR;
     /** `v.*` validators decoding the hono path params (`.params({...})`), keyed by `:name`. */
