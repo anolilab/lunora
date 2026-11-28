@@ -98,6 +98,14 @@ describe("replica export graph", () => {
             expect(constructsClient(`import * as r from "@lunora/replica";\nlet c: r.EventLogDOClient;\n`)).toBe(false);
         });
 
+        it("matches a namespace by its name, however the binding or the read spells it", () => {
+            expect.assertions(2);
+
+            // `\u0072` is the binding `r`: the escaped declaration and the escaped read name the same namespace.
+            expect(constructsClient(`import * as \\u0072 from "@lunora/replica";\nnew r.EventLogDOClient();\n`)).toBe(true);
+            expect(constructsClient(`import * as r from "@lunora/replica";\nnew \\u0072.EventLogDOClient();\n`)).toBe(true);
+        });
+
         it("does not count a namespace a doc comment names", () => {
             expect.assertions(1);
 
