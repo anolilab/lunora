@@ -30,6 +30,11 @@ const MAX_QUEUED_FRAMES = 256;
 const KEEPALIVE_PING = "lunora-ping";
 const KEEPALIVE_PONG = "lunora-pong";
 
+// Stateless between calls (no `stream` option), so one instance serves every connection.
+const textDecoder = new TextDecoder();
+
+const frameBytes = (frame: string | ArrayBuffer): number => (typeof frame === "string" ? Buffer.byteLength(frame, "utf8") : frame.byteLength);
+
 /** The inbound events a socket host forwards to the shard that owns the connection. */
 interface NodeSocketHub {
     close: (socket: NodeServerEnd, code: number, reason: string, wasClean: boolean) => void;
@@ -38,6 +43,12 @@ interface NodeSocketHub {
 
 /** The end a shard accepts. Its `send` and `close` are what the socket host calls through its handle. */
 interface NodeServerEnd {
+    /**
+     * Outbound bytes not yet on the wire: the attached transport's own buffer, or before the handshake
+     * the frames still queued. A getter, so the socket host's adopted handle (this very object) stays
+     * live; the engine's drain wait reads it before each frame it streams.
+     */
+    readonly bufferedAmount: number;
     close: (code?: number, reason?: string) => void;
     send: (data: string | ArrayBuffer) => void;
 }
@@ -68,11 +79,12 @@ class NodeClientEnd {
 
 /** Build a connected pair whose inbound frames and close are delivered to `hub`. */
 const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; server: NodeServerEnd } => {
-    let network: undefined | { close: (code?: number, reason?: string) => void; send: (data: string | ArrayBuffer) => void };
+    let network: WebSocket | undefined;
     // Once the server end is closed nothing more is sent. The shard is still told the close exactly once, below.
     let closed = false;
     let notified = false;
     const queued: (string | ArrayBuffer)[] = [];
+    let queuedBytes = 0;
 
     // Exactly one close reaches the shard, whichever side closed first.
     const notifyClosed = (socket: NodeServerEnd, code: number, reason: string, wasClean: boolean): void => {
@@ -85,6 +97,9 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
     };
 
     const server: NodeServerEnd = {
+        get bufferedAmount(): number {
+            return network === undefined ? queuedBytes : network.bufferedAmount;
+        },
         close: (code, reason) => {
             if (closed) {
                 return;
@@ -119,6 +134,7 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
             }
 
             queued.push(data);
+            queuedBytes += frameBytes(data);
         },
     };
 
@@ -135,18 +151,13 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
                 throw new LunoraError("INTERNAL", "a Node socket pair attaches to exactly one live transport");
             }
 
-            network = {
-                close: (code, reason) => {
-                    ws.close(code, reason);
-                },
-                send: (data) => {
-                    ws.send(data);
-                },
-            };
+            network = ws;
 
             for (const frame of queued.splice(0)) {
                 ws.send(frame);
             }
+
+            queuedBytes = 0;
 
             ws.on("message", (data: Buffer | ArrayBuffer | Buffer[], isBinary: boolean) => {
                 // `ws` reassembles fragments before emitting, so an array never reaches here with the default binary type.
@@ -154,7 +165,7 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
                     return;
                 }
 
-                const text = isBinary ? undefined : new TextDecoder().decode(data);
+                const text = isBinary ? undefined : textDecoder.decode(data);
 
                 if (text === KEEPALIVE_PING) {
                     ws.send(KEEPALIVE_PONG);
