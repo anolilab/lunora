@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.445](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.444...@lunora/codegen@1.0.0-alpha.445) (2026-11-28)
+
+- Updated dependency @lunora/container@1.0.0-alpha.109
+
 ## @lunora/codegen [1.0.0-alpha.444](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.443...@lunora/codegen@1.0.0-alpha.444) (2026-11-27)
 
 - fix(scheduler)!: scope a fixed dedupKey by user and function (#1722)

@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.513](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.512...@lunora/cli@1.0.0-alpha.513) (2026-11-28)
+
+- fix(cli)!: keep dev crash reports, append to .gitignore, share check-ignore (#1743)
+
 ## @lunora/cli [1.0.0-alpha.512](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.511...@lunora/cli@1.0.0-alpha.512) (2026-11-28)
 
 - fix(cli): make background lunora dev startup reliable and honest (#1733)

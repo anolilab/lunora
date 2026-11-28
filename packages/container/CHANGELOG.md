@@ -1,3 +1,7 @@
+## @lunora/container [1.0.0-alpha.109](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.108...@lunora/container@1.0.0-alpha.109) (2026-11-28)
+
+- fix(container): document test-double retries and egress to private addresses (#1744)
+
 ## @lunora/container [1.0.0-alpha.108](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.107...@lunora/container@1.0.0-alpha.108) (2026-11-02)
 
 

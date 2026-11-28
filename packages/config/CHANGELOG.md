@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.472](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.471...@lunora/config@1.0.0-alpha.472) (2026-11-28)
+
+- fix(cli)!: keep dev crash reports, append to .gitignore, share check-ignore (#1743)
+
 ## @lunora/config [1.0.0-alpha.471](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.470...@lunora/config@1.0.0-alpha.471) (2026-11-28)
 
 - fix(cli): make background lunora dev startup reliable and honest (#1733)
