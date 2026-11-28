@@ -117,8 +117,27 @@ interface SourceAnalysis {
     isModule: boolean;
 }
 
-/** Each file's analysis, keyed on a hash of its text so an unchanged file is not parsed again. */
-const analysisCache = new Map<string, { analysis: SourceAnalysis; key: string }>();
+/** The stat fields that move when a file is written. `ctimeMs` also moves on `utimes`, so a write that restores the old mtime still shows. */
+interface FileStamp {
+    ctimeMs: number;
+    mtimeMs: number;
+    size: number;
+}
+
+/**
+ * How long after its last change a file's stamp is trusted. A filesystem with coarse timestamps can
+ * give a second write in the same tick the same ctime and mtime, so a stamp read that soon after a
+ * change is not trusted to say the file is unchanged.
+ */
+const STAMP_SETTLE_MS = 2000;
+
+/**
+ * Each file's analysis. The stamp answers an unchanged file without reading it; a hash of its text
+ * answers a file whose stamp moved but whose text did not, so it is not parsed again.
+ */
+const analysisCache = new Map<string, { analysis: SourceAnalysis; hash: string; mode: string; stamp: FileStamp | undefined }>();
+
+const sameStamp = (a: FileStamp, b: FileStamp): boolean => a.ctimeMs === b.ctimeMs && a.mtimeMs === b.mtimeMs && a.size === b.size;
 
 /** Classifies one file. The text-only fast paths answer most files without a parse. */
 const computeAnalysis = (path: string, text: string, forceModules: boolean): SourceAnalysis => {
@@ -143,17 +162,31 @@ const computeAnalysis = (path: string, text: string, forceModules: boolean): Sou
 };
 
 /** The analysis of one tsconfig source file, reused while its text is unchanged. */
-const analyzeSource = (path: string, text: string, forceModules: boolean): SourceAnalysis => {
-    const key = `${forceModules ? "force" : "auto"}:${createHash("sha256").update(text).digest("hex")}`;
+const analyzeSource = (path: string, forceModules: boolean): SourceAnalysis => {
+    const mode = forceModules ? "force" : "auto";
+    // Stat before reading: a write between the two then leaves an old stamp beside the new text,
+    // which only costs a re-read, where the reverse order would pin the old text to a new stamp.
+    const { ctimeMs, mtimeMs, size } = statSync(path);
+    const stamp: FileStamp = { ctimeMs, mtimeMs, size };
     const cached = analysisCache.get(path);
 
-    if (cached?.key === key) {
+    if (cached?.mode === mode && cached.stamp !== undefined && sameStamp(cached.stamp, stamp)) {
+        return cached.analysis;
+    }
+
+    const text = readFileSync(path, "utf8");
+    const hash = createHash("sha256").update(text).digest("hex");
+    const settled = Date.now() - Math.max(ctimeMs, mtimeMs) >= STAMP_SETTLE_MS ? stamp : undefined;
+
+    if (cached?.mode === mode && cached.hash === hash) {
+        cached.stamp = settled;
+
         return cached.analysis;
     }
 
     const analysis = computeAnalysis(path, text, forceModules);
 
-    analysisCache.set(path, { analysis, key });
+    analysisCache.set(path, { analysis, hash, mode, stamp: settled });
 
     return analysis;
 };
@@ -227,7 +260,7 @@ const programSeeds = (lunoraDirectory: string, tsconfig: TsconfigInfo | undefine
             continue;
         }
 
-        const analysis = analyzeSource(path, readFileSync(path, "utf8"), forceModules);
+        const analysis = analyzeSource(path, forceModules);
 
         if (!analysis.isModule || analysis.hasGlobal) {
             globals.push(path);

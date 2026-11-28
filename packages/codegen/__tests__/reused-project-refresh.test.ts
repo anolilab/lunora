@@ -1,11 +1,21 @@
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Project } from "ts-morph";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createCodegenProject, refreshCodegenProject, runCodegen } from "../src/index";
+
+// A pass-through spy, so a test can tell which files codegen itself read during a refresh.
+vi.mock(import("node:fs"), async (importOriginal) => {
+    const fs = { ...(await importOriginal()) };
+
+    vi.spyOn(fs, "readFileSync");
+
+    return fs;
+});
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixtureRoot = join(here, "fixtures", "simple");
@@ -267,5 +277,114 @@ describe("reused Project — per-pass caches see edits", () => {
 
         expect(after.advisorContext?.nondeterministicCalls).toHaveLength(1);
         expect(readGenerated(workdir)).toStrictEqual(freshGenerated());
+    });
+});
+
+/**
+ * A refresh classifies every tsconfig source outside `lunora/` (module, script, augmentation). It
+ * answers an unchanged file from its stat stamp, without reading it, once the stamp has settled; any
+ * write that moves the size, mtime or ctime is read again.
+ */
+describe("reused Project — tsconfig source stamps", () => {
+    let sharedPath: string;
+
+    const moduleText = "export const marker = 1; // padded to the length of the script that replaces it\n";
+    const scriptText = `${"declare var __MARKER__: string;".padEnd(moduleText.length - 1)}\n`;
+    const loaded = (project: Project, path: string): boolean => project.getSourceFile(path) !== undefined;
+    const codegenReads = (): string[] =>
+        vi
+            .mocked(readFileSync)
+            .mock.calls.map(([path]) => String(path))
+            .filter((path) => path.startsWith(join(workdir, "src")));
+
+    /** A clock far enough past every fixture write that their stamps count as settled. */
+    const settleStamps = (): void => {
+        const settled = Date.now() + 10_000;
+
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(settled);
+    };
+
+    beforeEach(() => {
+        workdir = mkdtempSync(join(tmpdir(), "lunora-codegen-reuse-"));
+        lunoraDirectory = join(workdir, "lunora");
+        sharedPath = join(workdir, "src", "shared.ts");
+
+        cpSync(join(fixtureRoot, "lunora"), lunoraDirectory, { recursive: true });
+        writeFileSync(
+            join(workdir, "tsconfig.json"),
+            JSON.stringify({ compilerOptions: { module: "esnext", moduleResolution: "bundler", strict: true, target: "es2022" } }),
+            "utf8",
+        );
+        mkdirSync(join(workdir, "src"), { recursive: true });
+        writeFileSync(sharedPath, moduleText, "utf8");
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        rmSync(workdir, { force: true, recursive: true });
+    });
+
+    it("reads no tsconfig source on a refresh where nothing changed", () => {
+        expect.assertions(1);
+
+        settleStamps();
+
+        const project = createCodegenProject(lunoraDirectory);
+
+        vi.mocked(readFileSync).mockClear();
+        refreshCodegenProject(project, lunoraDirectory);
+
+        expect(codegenReads()).toStrictEqual([]);
+    });
+
+    it("reads a tsconfig source again while its last write is too recent for its stamp to be trusted", () => {
+        expect.assertions(1);
+
+        const project = createCodegenProject(lunoraDirectory);
+
+        vi.mocked(readFileSync).mockClear();
+        refreshCodegenProject(project, lunoraDirectory);
+
+        expect(codegenReads()).toStrictEqual([sharedPath]);
+    });
+
+    it("picks up an edit that changes a tsconfig source's size", () => {
+        expect.assertions(2);
+
+        settleStamps();
+
+        const project = createCodegenProject(lunoraDirectory);
+
+        expect(loaded(project, sharedPath)).toBe(false);
+
+        writeFileSync(sharedPath, "declare var __MARKER__: string;\n", "utf8");
+        refreshCodegenProject(project, lunoraDirectory);
+
+        expect(loaded(project, sharedPath)).toBe(true);
+    });
+
+    it.each([
+        ["keeps", 0],
+        ["moves", 1000],
+    ])("picks up a same-size edit to a tsconfig source that %s its mtime", (_label, mtimeShift) => {
+        expect.assertions(2);
+
+        const fixedMtime = new Date("2020-01-01T00:00:00.000Z");
+
+        utimesSync(sharedPath, fixedMtime, fixedMtime);
+        settleStamps();
+
+        const project = createCodegenProject(lunoraDirectory);
+
+        expect(loaded(project, sharedPath)).toBe(false);
+
+        const nextMtime = new Date(fixedMtime.getTime() + mtimeShift);
+
+        writeFileSync(sharedPath, scriptText, "utf8");
+        utimesSync(sharedPath, nextMtime, nextMtime);
+        refreshCodegenProject(project, lunoraDirectory);
+
+        expect(loaded(project, sharedPath)).toBe(true);
     });
 });
