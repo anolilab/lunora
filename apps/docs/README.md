@@ -24,9 +24,11 @@ the site and deploys the Worker with its bindings. Two workflows run it:
 
 - `deploy-docs.yml` deploys stage `prod` on a merge to `alpha`.
 - `preview-docs.yml` deploys stage `pr-<number>` for a same-repository pull request
-  labelled `preview-docs`, comments the URL, and destroys the stage when the pull
-  request closes or loses the label. A preview uses Cloudflare's test Turnstile keys
-  and a KV namespace of its own; only `prod` keeps `lunora-docs-waitlist`.
+  labelled `preview-docs` and comments the URL. `preview-docs-cleanup.yml` destroys the
+  stage when the pull request closes or loses the label; it runs on
+  `pull_request_target`, which GitHub still starts for a pull request with a merge
+  conflict, and runs the default branch's code only. A preview uses Cloudflare's test
+  Turnstile keys and a KV namespace of its own; only `prod` keeps `lunora-docs-waitlist`.
 
 By hand, `pnpm --filter "@lunora/docs" run deploy` deploys `prod`. The script pins
 the stage: without it alchemy derives the stage from `$USER`, so every person or CI
