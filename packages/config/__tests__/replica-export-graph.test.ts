@@ -98,6 +98,13 @@ describe("replica export graph", () => {
             expect(constructsClient(`import * as r from "@lunora/replica";\nlet c: r.EventLogDOClient;\n`)).toBe(false);
         });
 
+        it("does not count a namespace a doc comment names", () => {
+            expect.assertions(1);
+
+            // A JSDoc link builds nothing, so only the code decides: here the namespace reads another export.
+            expect(constructsClient(`import * as r from "@lunora/replica";\n/** Built from {@link r}. */\nexport const Log = r.EventLogDO;\n`)).toBe(false);
+        });
+
         it("reads an awaited dynamic import by what it destructures", () => {
             expect.assertions(2);
 
