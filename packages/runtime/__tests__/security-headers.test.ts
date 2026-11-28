@@ -430,6 +430,7 @@ describe("handleCorsPreflight", () => {
         // The REST edge-cache hit indicator: documented as readable, so a browser
         // client has to actually be able to read it.
         expect(exposed).toContain("x-lunora-edge-cache");
+        expect(exposed).toContain("accept-query");
     });
 
     it("admits `x-lunora-shard-key` at preflight, the REST surface's documented header form of `?shardKey=`", () => {
