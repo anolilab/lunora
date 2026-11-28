@@ -18,7 +18,16 @@
  * claims `.lunora/dev.json` before spawning Vite (closing the duplicate-start
  * race) and this plugin replaces that record with the authoritative URL + PID.
  */
-import { claimDevServerState, clearDevServerState, DEV_DAEMON_ENV, DEV_HANDOFF_ENV, DEV_LOG_FILE_ENV, lunoraLine, readDevServerState } from "@lunora/config";
+import {
+    claimDevServerState,
+    clearDevServerState,
+    DEV_DAEMON_ENV,
+    DEV_HANDOFF_ENV,
+    DEV_LAUNCHER_ENV,
+    DEV_LOG_FILE_ENV,
+    lunoraLine,
+    readDevServerState,
+} from "@lunora/config";
 import type { Plugin, ViteDevServer } from "vite";
 
 import type { PendingCloseMap } from "./server-close";
@@ -92,10 +101,13 @@ const devStatePlugin = (options: ResolvedLunoraPluginOptions): Plugin => {
                 // exception is the parent CLI's provisional record named via
                 // LUNORA_DEV_HANDOFF_PID, which exists to be superseded here.
                 const handoffPid = Number(process.env[DEV_HANDOFF_ENV]);
+                const launcherPid = Number(process.env[DEV_LAUNCHER_ENV]);
                 const claim = claimDevServerState(
                     root,
                     {
                         background: process.env[DEV_DAEMON_ENV] === "1",
+                        // Lets the background launcher recognise this record as its own server's.
+                        ...(Number.isInteger(launcherPid) && launcherPid > 0 ? { launcherPid } : {}),
                         logFile: process.env[DEV_LOG_FILE_ENV],
                         mode: "vite",
                         pid: process.pid,

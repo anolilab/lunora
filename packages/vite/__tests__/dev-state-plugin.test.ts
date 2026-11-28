@@ -224,23 +224,25 @@ describe("devStatePlugin", () => {
     });
 
     it("supersedes the parent CLI's provisional record named via LUNORA_DEV_HANDOFF_PID", () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         // The parent CLI (posed by the test runner's live parent) claimed a
         // provisional record before spawning Vite and handed its PID down.
         writeDevServerState(workdir, { mode: "cli", pid: process.ppid, url: "http://localhost:5173" });
         vi.stubEnv("LUNORA_DEV_HANDOFF_PID", String(process.ppid));
+        vi.stubEnv("LUNORA_DEV_LAUNCHER_PID", "4242");
 
         const mock = createMockServer();
 
         configure(devStatePlugin(options(workdir)), mock.server);
         mock.server.printUrls();
 
-        // The provisional record is replaced with the authoritative one.
+        // The provisional record is replaced with the authoritative one, which names its launcher.
         const state = readDevServerState(workdir);
 
         expect(state?.pid).toBe(process.pid);
         expect(state?.mode).toBe("vite");
+        expect(state?.launcherPid).toBe(4242);
         expect(mock.warnings).toHaveLength(0);
     });
 });

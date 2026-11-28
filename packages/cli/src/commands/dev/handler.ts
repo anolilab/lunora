@@ -13,6 +13,7 @@ import {
     DEV_BINDINGS_FILE,
     DEV_DAEMON_ENV,
     DEV_HANDOFF_ENV,
+    DEV_LAUNCHER_ENV,
     DEV_LOG_FILE_ENV,
     DEV_STATE_FILE,
     DEV_VARS_EXAMPLE_FILE,
@@ -307,6 +308,13 @@ const claimStartRecord = (plan: DevCommandPlan, cwd: string): DevServerState | u
     // listens, so the record is a placeholder until the dev-state plugin replaces it:
     // an answer at the guessed URL could come from anything.
     const placeholder = plan.flavor !== "wrangler" && serverReplacesRecord(plan.flavor, cwd);
+    const inheritedLauncher = Number(process.env[DEV_LAUNCHER_ENV]);
+    // A background launcher's pid travels down through any daemon; a foreground placeholder is its own launcher.
+    let launcher: number | undefined = placeholder ? process.pid : undefined;
+
+    if (Number.isInteger(inheritedLauncher) && inheritedLauncher > 0) {
+        launcher = inheritedLauncher;
+    }
     const claim = claimDevServerState(
         cwd,
         {
@@ -314,7 +322,8 @@ const claimStartRecord = (plan: DevCommandPlan, cwd: string): DevServerState | u
             logFile: process.env[DEV_LOG_FILE_ENV],
             mode: "cli",
             pid: process.pid,
-            ...(placeholder ? { launcherPid: process.pid, provisional: true } : {}),
+            ...(launcher === undefined ? {} : { launcherPid: launcher }),
+            ...(placeholder ? { provisional: true } : {}),
             startedAt: new Date().toISOString(),
             url: plan.workerOrigin,
         },

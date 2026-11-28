@@ -1750,7 +1750,7 @@ describe("lunora dev", () => {
         });
 
         it("supersedes the background parent's provisional record (does not self-detect as already-running)", async () => {
-            expect.assertions(3);
+            expect.assertions(4);
 
             // The auto-background daemon inherits DEV_HANDOFF_PID = its parent's
             // PID, and that parent wrote a provisional record (its own, live PID)
@@ -1761,8 +1761,10 @@ describe("lunora dev", () => {
             writeDevServerState(workdir, { mode: "cli", pid: process.ppid, url: "http://localhost:5173" });
             const previous = process.env.LUNORA_DEV_HANDOFF_PID;
             process.env.LUNORA_DEV_HANDOFF_PID = String(process.ppid);
+            vi.stubEnv("LUNORA_DEV_LAUNCHER_PID", "4242");
 
             let spawned = false;
+            let recordedLauncherPid: number | undefined;
             const warns: string[] = [];
             const logger: Logger = { error: () => {}, info: () => {}, success: () => {}, warn: (message) => warns.push(message) };
 
@@ -1773,6 +1775,7 @@ describe("lunora dev", () => {
                     logger,
                     startWorker: () => {
                         spawned = true;
+                        recordedLauncherPid = readDevServerState(workdir)?.launcherPid;
 
                         return { exited: Promise.resolve(0), kill: () => {} };
                     },
@@ -1782,6 +1785,8 @@ describe("lunora dev", () => {
                 expect(result.code).toBe(0);
                 expect(spawned).toBe(true); // claimed over the parent's provisional record and started
                 expect(warns.some((line) => line.includes("already running"))).toBe(false);
+                // The record names the background launcher, so a failed start can tell it is its own.
+                expect(recordedLauncherPid).toBe(4242);
             } finally {
                 if (previous === undefined) {
                     delete process.env.LUNORA_DEV_HANDOFF_PID;

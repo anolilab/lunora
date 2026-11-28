@@ -339,6 +339,12 @@ const DEV_DAEMON_ENV = "LUNORA_DEV_DAEMON";
 const DEV_HANDOFF_ENV = "LUNORA_DEV_HANDOFF_PID";
 ```
 
+### `DEV_LAUNCHER_ENV` (const)
+
+```ts
+const DEV_LAUNCHER_ENV = "LUNORA_DEV_LAUNCHER_PID";
+```
+
 ### `DEV_LOG_FILE` (const)
 
 ```ts
