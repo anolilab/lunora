@@ -423,7 +423,7 @@ interface NodeSecretBinding {
 ```ts
 interface NodeShard {
     inbound: Pick<NodeSocketHost, "onClose" | "onMessage">;
-    kv: ShardKvStore;
+    kv: NodeShardKvStore;
     shard: ShardHost;
     shardKey: string;
     sockets: SocketHost;
@@ -437,6 +437,22 @@ interface NodeShardHostOptions {
     onAlarm?: () => Promise<void> | void;
     path?: string;
     shardKey?: string;
+}
+```
+
+### `NodeShardKvListOptions` (interface)
+
+```ts
+interface NodeShardKvListOptions extends ShardKvListOptions {
+    limit?: number;
+}
+```
+
+### `NodeShardKvStore` (interface)
+
+```ts
+interface NodeShardKvStore extends ShardKvStore {
+    list: <T = unknown>(options?: NodeShardKvListOptions) => Promise<Map<string, T>>;
 }
 ```
 
@@ -487,9 +503,7 @@ interface NodeShardState {
         deleteAlarm: () => Promise<void>;
         get: <T = unknown>(key: string) => Promise<T | undefined>;
         getAlarm: () => Promise<number | null>;
-        list: <T = unknown>(options?: {
-            prefix?: string;
-        }) => Promise<Map<string, T>>;
+        list: <T = unknown>(options?: NodeShardKvListOptions) => Promise<Map<string, T>>;
         put: (key: string, value: unknown) => Promise<void>;
         setAlarm: (scheduledTime: Date | number) => Promise<void>;
         sql: {
@@ -658,7 +672,7 @@ const createNodeShardHost: (options?: NodeShardHostOptions) => NodeShardHostPart
 ### `createNodeShardKvStore` (const)
 
 ```ts
-const createNodeShardKvStore: (database: Database.Database) => ShardKvStore;
+const createNodeShardKvStore: (database: Database.Database) => NodeShardKvStore;
 ```
 
 ### `createNodeShardNamespace` (const)
@@ -729,6 +743,7 @@ public API and is gated as one. Listed once per package, sorted by name.
 
 ```ts
 interface NodeServerEnd {
+    readonly bufferedAmount: number;
     close: (code?: number, reason?: string) => void;
     send: (data: string | ArrayBuffer) => void;
 }

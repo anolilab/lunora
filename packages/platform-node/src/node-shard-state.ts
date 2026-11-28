@@ -34,6 +34,7 @@
  * appear to succeed while doing nothing.
  */
 
+import type { NodeShardKvListOptions } from "./node-kv-store";
 import type { NodeShard } from "./node-shard-registry";
 
 /**
@@ -57,7 +58,7 @@ export interface NodeShardState {
         deleteAlarm: () => Promise<void>;
         get: <T = unknown>(key: string) => Promise<T | undefined>;
         getAlarm: () => Promise<number | null>;
-        list: <T = unknown>(options?: { prefix?: string }) => Promise<Map<string, T>>;
+        list: <T = unknown>(options?: NodeShardKvListOptions) => Promise<Map<string, T>>;
         put: (key: string, value: unknown) => Promise<void>;
         setAlarm: (scheduledTime: Date | number) => Promise<void>;
         sql: {

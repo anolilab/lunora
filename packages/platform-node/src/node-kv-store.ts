@@ -34,8 +34,46 @@ import { deserialize, serialize } from "node:v8";
 import type { ShardKvListOptions, ShardKvStore } from "@lunora/platform";
 import type Database from "better-sqlite3";
 
+/**
+ * `ShardKvListOptions` plus the page `limit` `DurableObjectStorage.list` has. The contract leaves
+ * `limit` out on purpose (Cloudflare's `ShardKvStore` would spend it on hidden secret records); the
+ * Node storage bridge emulates `state.storage`, whose callers pass it, so this store serves it.
+ */
+interface NodeShardKvListOptions extends ShardKvListOptions {
+    /** At most this many keys, the lowest first. A positive integer. */
+    limit?: number;
+}
+
+/** A `ShardKvStore` whose `list` also takes a page `limit`. Keys always come back in key order. */
+interface NodeShardKvStore extends ShardKvStore {
+    list: <T = unknown>(options?: NodeShardKvListOptions) => Promise<Map<string, T>>;
+}
+
+interface KvRow {
+    key: string;
+    value: Buffer;
+}
+
+/** A lone surrogate: a key read back from SQLite never holds one, so such a prefix cannot bound a range. */
+const LONE_SURROGATE = /\p{Cs}/u;
+
+/**
+ * The least string greater than every string starting with `prefix`, in SQLite's BINARY (UTF-8 byte)
+ * order: the prefix with its last code unit incremented. `undefined` when that unit cannot be bumped
+ * without leaving well-formed UTF-16 (a surrogate, U+D7FF, U+FFFF) or the prefix is empty.
+ */
+const prefixUpperBound = (prefix: string): string | undefined => {
+    const last = prefix.codePointAt(prefix.length - 1);
+
+    if (last === undefined || last === 0xff_ff || (last >= 0xd7_ff && last <= 0xdf_ff)) {
+        return undefined;
+    }
+
+    return prefix.slice(0, -1) + String.fromCodePoint(last + 1);
+};
+
 /** Build a `ShardKvStore` over a `better-sqlite3` table in the shard's database. */
-export const createNodeShardKvStore = (database: Database.Database): ShardKvStore => {
+const createNodeShardKvStore = (database: Database.Database): NodeShardKvStore => {
     database.exec("CREATE TABLE IF NOT EXISTS _lunora_kv (key TEXT PRIMARY KEY, value BLOB NOT NULL)");
 
     const getStatement = database.prepare<[string], { value: Buffer }>("SELECT value FROM _lunora_kv WHERE key = ?");
@@ -43,7 +81,44 @@ export const createNodeShardKvStore = (database: Database.Database): ShardKvStor
         "INSERT INTO _lunora_kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
     );
     const deleteStatement = database.prepare<[string]>("DELETE FROM _lunora_kv WHERE key = ?");
-    const scanStatement = database.prepare<[], { key: string; value: Buffer }>("SELECT key, value FROM _lunora_kv");
+    // `key` is a TEXT PRIMARY KEY with the default BINARY collation, so both statements walk the primary-key
+    // index in UTF-8 byte order, which is code-point order and the order Cloudflare lists in. A LIMIT of -1 is none.
+    const rangeStatement = database.prepare<[string, string, number], KvRow>(
+        "SELECT key, value FROM _lunora_kv WHERE key >= ? AND key < ? ORDER BY key LIMIT ?",
+    );
+    const fromStatement = database.prepare<[string, number], KvRow>("SELECT key, value FROM _lunora_kv WHERE key >= ? ORDER BY key LIMIT ?");
+    const scanStatement = database.prepare<[], KvRow>("SELECT key, value FROM _lunora_kv ORDER BY key");
+
+    // Every key under a well-formed prefix sorts in one contiguous run starting at the prefix itself, so
+    // rows from `key >= prefix` stop matching once and never match again.
+    const rowsUnder = (prefix: string, limit: number): Iterable<KvRow> => {
+        if (prefix === "") {
+            return fromStatement.all("", limit);
+        }
+
+        if (LONE_SURROGATE.test(prefix)) {
+            // Only a key completing a trailing high surrogate can match. Rare enough to scan for.
+            return scanStatement.all().filter((row) => row.key.startsWith(prefix));
+        }
+
+        const upper = prefixUpperBound(prefix);
+
+        if (upper !== undefined) {
+            return rangeStatement.all(prefix, upper, limit);
+        }
+
+        const run: KvRow[] = [];
+
+        for (const row of fromStatement.iterate(prefix, limit)) {
+            if (!row.key.startsWith(prefix)) {
+                break;
+            }
+
+            run.push(row);
+        }
+
+        return run;
+    };
 
     return {
         // eslint-disable-next-line @typescript-eslint/require-await -- the contract's delete is async so a real host can await I/O; this one is synchronous SQLite
@@ -59,19 +134,21 @@ export const createNodeShardKvStore = (database: Database.Database): ShardKvStor
             return row === undefined ? undefined : (deserialize(row.value) as T);
         },
         // eslint-disable-next-line @typescript-eslint/require-await -- see `delete`
-        list: async <T = unknown>(options?: ShardKvListOptions): Promise<Map<string, T>> => {
-            const prefix = options?.prefix ?? "";
-            // A LIKE-with-escaped-wildcards prefix scan would be the production
-            // move; for a spike, filter in JS the way the reference host's `Map`
-            // scan does — it keeps the query trivially correct while `%`/`_` in a
-            // real key would need escaping either way.
-            const rows = scanStatement.all();
+        list: async <T = unknown>(options?: NodeShardKvListOptions): Promise<Map<string, T>> => {
+            const limit = options?.limit;
+
+            if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) {
+                throw new RangeError(`@lunora/platform-node: list limit must be a positive integer, got ${String(limit)}`);
+            }
+
             const result = new Map<string, T>();
 
-            for (const row of rows) {
-                if (row.key.startsWith(prefix)) {
-                    result.set(row.key, deserialize(row.value) as T);
+            for (const row of rowsUnder(options?.prefix ?? "", limit ?? -1)) {
+                if (result.size === limit) {
+                    break;
                 }
+
+                result.set(row.key, deserialize(row.value) as T);
             }
 
             return result;
@@ -82,3 +159,6 @@ export const createNodeShardKvStore = (database: Database.Database): ShardKvStor
         },
     };
 };
+
+export type { NodeShardKvListOptions, NodeShardKvStore };
+export { createNodeShardKvStore };

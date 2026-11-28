@@ -50,11 +50,12 @@ import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
-import type { DirectShardDirectory, ShardHost, ShardKvStore, ShardStub, SocketHost } from "@lunora/platform";
+import type { DirectShardDirectory, ShardHost, ShardStub, SocketHost } from "@lunora/platform";
 import Database from "better-sqlite3";
 
 import type { DrainOptions, DrainResult } from "./drain-deadline";
 import { settlesBefore, startDrainDeadline } from "./drain-deadline";
+import type { NodeShardKvStore } from "./node-kv-store";
 import { createNodeShardKvStore } from "./node-kv-store";
 import { createNodeShardHost } from "./node-shard-host";
 import type { NodeSocketHost } from "./node-socket-host";
@@ -223,7 +224,7 @@ export interface NodeShard {
      */
     inbound: Pick<NodeSocketHost, "onClose" | "onMessage">;
     /** Durable key-value storage on this shard's database. */
-    kv: ShardKvStore;
+    kv: NodeShardKvStore;
     /** Single-writer execution, local SQL, transactions, durable alarms. */
     shard: ShardHost;
     /** The key this shard serves. */
