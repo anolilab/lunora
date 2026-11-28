@@ -1,7 +1,7 @@
 import { dirname, relative, sep } from "node:path";
 
 import type { Finding } from "@lunora/advisor";
-import type { ExportDeclaration, Project, SourceFile, Type, VariableDeclaration } from "ts-morph";
+import type { ExportDeclaration, ExportedDeclarations, Project, SourceFile, Type, VariableDeclaration } from "ts-morph";
 import { Node } from "ts-morph";
 
 import { isBindingName } from "../reserved-words";
@@ -376,6 +376,28 @@ const defaultExportFindings = (source: SourceFile, relativePath: string, registr
     return findings;
 };
 
+/**
+ * A module's export map, computed once per module per pass: `getExportedDeclarations()` rebuilds the
+ * whole map on every call, and the re-export check asks it once per exported name, which made a wide
+ * barrel quadratic. Scoped to one pass because a reused Project is refreshed between runs.
+ */
+type ExportsOf = (source: SourceFile) => ReadonlyMap<string, ExportedDeclarations[]>;
+
+const memoizedExportsOf = (): ExportsOf => {
+    const memo = new Map<SourceFile, ReadonlyMap<string, ExportedDeclarations[]>>();
+
+    return (source) => {
+        let exports = memo.get(source);
+
+        if (exports === undefined) {
+            exports = source.getExportedDeclarations();
+            memo.set(source, exports);
+        }
+
+        return exports;
+    };
+};
+
 /** The value an export specifier's name node spells: `kebab-name` for `"kebab-name"`. */
 const exportNameText = (node: Node): string => (Node.isStringLiteral(node) ? node.getLiteralValue() : node.getText());
 
@@ -383,7 +405,7 @@ const exportNameText = (node: Node): string => (Node.isStringLiteral(node) ? nod
 const isPlainStarExport = (statement: ExportDeclaration): boolean => statement.isNamespaceExport() && statement.getNamespaceExport() === undefined;
 
 /** The line of the statement that exports `exportName` from `source`: its specifier, else an `export *` or `export default`. */
-const exportSiteLine = (source: SourceFile, exportName: string): number => {
+const exportSiteLine = (source: SourceFile, exportName: string, exportsOf: ExportsOf): number => {
     for (const statement of source.getExportDeclarations()) {
         const named = statement.getNamedExports();
 
@@ -398,7 +420,12 @@ const exportSiteLine = (source: SourceFile, exportName: string): number => {
 
     // The `export *` whose module supplies the name, not merely the first one.
     const stars = source.getExportDeclarations().filter((statement) => isPlainStarExport(statement));
-    const supplier = stars.find((statement) => statement.getModuleSpecifierSourceFile()?.getExportedDeclarations().has(exportName) === true) ?? stars[0];
+    const supplier =
+        stars.find((statement) => {
+            const target = statement.getModuleSpecifierSourceFile();
+
+            return target !== undefined && exportsOf(target).has(exportName);
+        }) ?? stars[0];
 
     return supplier?.getStartLineNumber() ?? 1;
 };
@@ -419,8 +446,8 @@ const isTypeOnlyImport = (source: SourceFile, name: string): boolean =>
         );
 
 /** A declaration in the module itself shadows every `export *`; anything but a type ships a value. */
-const localValueSites = (source: SourceFile, exportName: string): boolean[] =>
-    (source.getExportedDeclarations().get(exportName) ?? [])
+const localValueSites = (source: SourceFile, exportName: string, exportsOf: ExportsOf): boolean[] =>
+    (exportsOf(source).get(exportName) ?? [])
         .filter(
             (declaration) => declaration.getSourceFile() === source && !Node.isInterfaceDeclaration(declaration) && !Node.isTypeAliasDeclaration(declaration),
         )
@@ -447,10 +474,10 @@ const namedExportSites = (source: SourceFile, exportName: string): boolean[] =>
  *
  * Fails closed: a module with no site that settles the question counts as exporting a value.
  */
-const isTypeOnlyExport = (source: SourceFile, exportName: string, visiting: Set<SourceFile> = new Set()): boolean => {
+const isTypeOnlyExport = (source: SourceFile, exportName: string, exportsOf: ExportsOf, visiting: Set<SourceFile> = new Set()): boolean => {
     visiting.add(source);
 
-    const sites = [...localValueSites(source, exportName), ...namedExportSites(source, exportName)];
+    const sites = [...localValueSites(source, exportName, exportsOf), ...namedExportSites(source, exportName)];
 
     // An `export *` counts even beside a named site: TypeScript lets `export type { gate }` shadow
     // it, but the type export is erased and the star still ships the value at runtime. It ships a
@@ -461,8 +488,8 @@ const isTypeOnlyExport = (source: SourceFile, exportName: string, visiting: Set<
         for (const statement of source.getExportDeclarations()) {
             const target = isPlainStarExport(statement) ? statement.getModuleSpecifierSourceFile() : undefined;
 
-            if (target !== undefined && !visiting.has(target) && target.getExportedDeclarations().has(exportName)) {
-                sites.push(statement.isTypeOnly() || isTypeOnlyExport(target, exportName, visiting));
+            if (target !== undefined && !visiting.has(target) && exportsOf(target).has(exportName)) {
+                sites.push(statement.isTypeOnly() || isTypeOnlyExport(target, exportName, exportsOf, visiting));
             }
         }
     }
@@ -494,10 +521,11 @@ const reExportFindings = (
     registrations: Registrations,
     walked: ReadonlySet<SourceFile>,
     lunoraDirectory: string,
+    exportsOf: ExportsOf,
 ): Finding[] => {
     const findings: Finding[] = [];
 
-    for (const [exportName, declarations] of source.getExportedDeclarations()) {
+    for (const [exportName, declarations] of exportsOf(source)) {
         // `export default onWhisper(…)` resolves to the exported expression, not a declaration.
         const declaration = declarations.find(
             (candidate) => Node.isVariableDeclaration(candidate) || Node.isBindingElement(candidate) || Node.isExportAssignment(candidate.getParent()),
@@ -510,7 +538,7 @@ const reExportFindings = (
             home === source ||
             walked.has(home) ||
             isGeneratedOutput(lunoraDirectory, home.getFilePath()) ||
-            isTypeOnlyExport(source, exportName)
+            isTypeOnlyExport(source, exportName, exportsOf)
         ) {
             continue;
         }
@@ -528,7 +556,7 @@ const reExportFindings = (
                     relativePath,
                     exportName,
                     registration,
-                    exportSiteLine(source, exportName),
+                    exportSiteLine(source, exportName, exportsOf),
                     reExportedFrom(relative(dirname(lunoraDirectory), home.getFilePath())),
                 ),
             );
@@ -544,10 +572,11 @@ const fileFindings = (
     registrations: Registrations,
     walked: ReadonlySet<SourceFile>,
     lunoraDirectory: string,
+    exportsOf: ExportsOf,
 ): Finding[] => [
     ...namedExportFindings(source, relativePath, registrations),
     ...defaultExportFindings(source, relativePath, registrations),
-    ...reExportFindings(source, relativePath, registrations, walked, lunoraDirectory),
+    ...reExportFindings(source, relativePath, registrations, walked, lunoraDirectory, exportsOf),
 ];
 
 /**
@@ -625,9 +654,10 @@ const discoverUnregisteredProcedures = (project: Project, lunoraDirectory: strin
         return source === undefined ? [] : [{ relativePath: lunoraRelativePath(lunoraDirectory, filePath), source }];
     });
     const walked = new Set(sources.map(({ source }) => source));
+    const exportsOf = memoizedExportsOf();
 
     for (const { relativePath, source } of sources) {
-        findings.push(...fileFindings(source, relativePath, registrations, walked, lunoraDirectory));
+        findings.push(...fileFindings(source, relativePath, registrations, walked, lunoraDirectory, exportsOf));
         witnesses.push(...registeredDeclarations(source, relativePath, registrations));
     }
 
