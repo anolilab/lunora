@@ -6,18 +6,10 @@ import { parseObjectShape, parseValidator } from "../parse-validator";
 import { listLunoraSourceFiles, lunoraRelativePath } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { unwrapHandlerReturn } from "./functions/unwrap-handler-return";
-
-/**
- * The `httpRoute.<verb>(...)` factory verbs. Each opens a fresh typed-route
- * builder; the verb is the HTTP method (uppercased) the route binds to.
- */
-const HTTP_VERBS = new Set(["delete", "get", "head", "options", "patch", "post", "put"]);
+import { HTTP_ROUTE_TERMINAL_STEPS, HTTP_ROUTE_VERBS } from "./http-route-grammar";
 
 /** The builder steps that accumulate a validator map keyed by field name. */
 const MAP_STEPS = new Set(["body", "params", "searchParams"]);
-
-/** The terminal steps that close a route builder chain into a mountable handler. */
-const TERMINAL_STEPS = new Set(["handler", "stream"]);
 
 /** Accumulated state walked out of a `httpRoute` builder chain (terminal → root). */
 interface RouteChainState {
@@ -70,7 +62,7 @@ const readRootVerb = (node: TsNode): { method: string; path: string } | undefine
 
     const verb = callee.getName();
 
-    if (!HTTP_VERBS.has(verb)) {
+    if (!HTTP_ROUTE_VERBS.has(verb)) {
         return undefined;
     }
 
@@ -121,7 +113,7 @@ const walkRouteChain = (terminalCall: CallExpression, terminalStep: string): Rou
 
         // The verb factory (`.get("/p")`) is the chain root, not an
         // intermediate step — stop so `readRootVerb` reads it (and its path).
-        if (HTTP_VERBS.has(step)) {
+        if (HTTP_ROUTE_VERBS.has(step)) {
             break;
         }
 
@@ -185,7 +177,7 @@ const chunkTypeFromStreamTerminal = (call: CallExpression): string => {
 const routeFromTerminal = (call: CallExpression, callee: PropertyAccessExpression, exportName: string, filePath: string): HttpRouteIR | undefined => {
     const step = callee.getName();
 
-    if (!TERMINAL_STEPS.has(step)) {
+    if (!HTTP_ROUTE_TERMINAL_STEPS.has(step)) {
         return undefined;
     }
 

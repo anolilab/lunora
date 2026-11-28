@@ -4,12 +4,7 @@ import { Node, SyntaxKind } from "ts-morph";
 import type { AdminRouteIR } from "../ir";
 import { declarationLineOf, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
-
-/** The `httpRoute.<verb>(...)` factory verbs. */
-const HTTP_VERBS = new Set(["delete", "get", "head", "options", "patch", "post", "put"]);
-
-/** The terminal steps that close a route builder chain into a mountable handler. */
-const TERMINAL_STEPS = new Set(["handler", "stream"]);
+import { HTTP_ROUTE_TERMINAL_STEPS, HTTP_ROUTE_VERBS } from "./http-route-grammar";
 
 /** A path is admin/privileged-looking when a segment names an administrative surface. */
 const ADMIN_PATH_RE = /\/(?:_|admin|internal|superuser|sudo|root|debug)/iu;
@@ -45,7 +40,7 @@ const readRootVerb = (node: TsNode): { method: string; path: string } | undefine
 
     const callee = node.getExpression();
 
-    if (!Node.isPropertyAccessExpression(callee) || !HTTP_VERBS.has(callee.getName())) {
+    if (!Node.isPropertyAccessExpression(callee) || !HTTP_ROUTE_VERBS.has(callee.getName())) {
         return undefined;
     }
 
@@ -81,7 +76,7 @@ const rootOfChain = (terminalCall: CallExpression): { method: string; path: stri
             break;
         }
 
-        if (HTTP_VERBS.has(callee.getName())) {
+        if (HTTP_ROUTE_VERBS.has(callee.getName())) {
             break;
         }
 
@@ -126,7 +121,7 @@ const adminRouteFromDeclaration = (declaration: VariableDeclaration, relativePat
 
     const callee = initializer.getExpression();
 
-    if (!Node.isPropertyAccessExpression(callee) || !TERMINAL_STEPS.has(callee.getName())) {
+    if (!Node.isPropertyAccessExpression(callee) || !HTTP_ROUTE_TERMINAL_STEPS.has(callee.getName())) {
         return undefined;
     }
 

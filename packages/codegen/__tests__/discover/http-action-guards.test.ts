@@ -127,6 +127,19 @@ describe("discoverHttpActionGuards", () => {
         });
     });
 
+    it("records a QUERY route that writes, since a safe method must not have side effects either", () => {
+        expect.assertions(1);
+
+        write(
+            "search.ts",
+            `export const search = httpRoute
+                .query("/search")
+                .handler(async ({ ctx, body }) => { await ctx.runMutation(api.searches.log, body); return Response.json([]); });`,
+        );
+
+        expect(discoverHttpActionGuards(project, join(workdir, "lunora"))).toMatchObject([{ kind: "httpRoute", method: "QUERY", sideEffect: "runMutation" }]);
+    });
+
     it("detects the side effect of a concise-body arrow handler (call as the body)", () => {
         expect.assertions(2);
 

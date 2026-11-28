@@ -142,9 +142,12 @@ const DEFAULT_CORS_HEADERS = [
     "X-Lunora-Shard-Key",
 ];
 
-const DEFAULT_CORS_METHODS = ["DELETE", "GET", "HEAD", "PATCH", "POST", "PUT"];
+const DEFAULT_CORS_METHODS = ["DELETE", "GET", "HEAD", "PATCH", "POST", "PUT", "QUERY"];
 
-/** Methods that never mutate state and so are exempt from the CSRF/origin guard. */
+/**
+ * Methods that never mutate state and so are exempt from the CSRF/origin guard. `QUERY` is safe too, but it
+ * carries a body a handler may act on, and keeping it guarded costs a same-origin caller nothing.
+ */
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 const resolveCors = (input: CorsOptions | false | undefined): ResolvedCors => {

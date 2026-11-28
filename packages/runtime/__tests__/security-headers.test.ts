@@ -340,6 +340,17 @@ describe("handleCorsPreflight", () => {
         expect(response?.headers.get("access-control-allow-methods")).toContain("POST");
     });
 
+    it("allows QUERY by default, since it is not a CORS-safelisted method and always preflights", () => {
+        expect.hasAssertions();
+
+        const response = handleCorsPreflight(
+            httpsRequest({ method: "OPTIONS", headers: { origin: "https://app.example.com", "access-control-request-method": "QUERY" } }),
+            cors,
+        );
+
+        expect(response?.headers.get("access-control-allow-methods")?.split(/,\s*/u)).toContain("QUERY");
+    });
+
     it("ignores a preflight from a disallowed origin", () => {
         expect.hasAssertions();
 

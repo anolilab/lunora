@@ -15,7 +15,7 @@ import { parseValidatorMap } from "./functions";
 import type { ActionCtx as ActionContext, ArgsValidator, InferArgs } from "./types";
 
 /** HTTP verbs the typed {@link httpRoute} builder can bind to. */
-type HttpMethod = "DELETE" | "GET" | "HEAD" | "OPTIONS" | "PATCH" | "POST" | "PUT";
+type HttpMethod = "DELETE" | "GET" | "HEAD" | "OPTIONS" | "PATCH" | "POST" | "PUT" | "QUERY";
 
 /** The `run*` trio, shared between {@link HttpActionCtx} itself and its `forShard(key)` view. */
 type HttpRunners = Pick<ActionContext, "runAction" | "runMutation" | "runQuery">;
@@ -510,6 +510,7 @@ interface HttpRoute {
     patch: HttpRouteFactory;
     post: HttpRouteFactory;
     put: HttpRouteFactory;
+    query: HttpRouteFactory;
 }
 
 /** Accumulated route state threaded through the chain. */
@@ -1036,9 +1037,17 @@ const makeRouteFactory =
  *     .params({ id: v.string() })
  *     .handler(async ({ ctx, params }) => ctx.runQuery(api.todos.get, params));
  *
+ * // QUERY (RFC 10008) is a safe, idempotent read whose filter travels as a typed
+ * // JSON body instead of strings in the URL. Hono has no `app.query`, so mount it with `on`.
+ * export const searchTodos = httpRoute
+ *     .query("/api/todos/search")
+ *     .body({ done: v.boolean(), limit: v.number() })
+ *     .handler(async ({ ctx, body }) => ctx.runQuery(api.todos.search, body));
+ *
  * const app = httpRouter();
  * app.get("/api/todos", listTodos);
  * app.get("/api/todos/:id", getTodo);
+ * app.on("QUERY", "/api/todos/search", searchTodos);
  * ```
  */
 const httpRoute: HttpRoute = {
@@ -1049,6 +1058,7 @@ const httpRoute: HttpRoute = {
     patch: makeRouteFactory("PATCH"),
     post: makeRouteFactory("POST"),
     put: makeRouteFactory("PUT"),
+    query: makeRouteFactory("QUERY"),
 };
 
 /**

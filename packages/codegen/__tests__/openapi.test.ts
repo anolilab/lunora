@@ -147,6 +147,20 @@ describe("emitOpenApi", () => {
         expect(operation.requestBody.content["application/json"].schema.properties.text.type).toBe("string");
     });
 
+    it("leaves a QUERY route out, because OpenAPI 3.1 has no query operation", () => {
+        expect.assertions(2);
+
+        const document = JSON.parse(
+            emitOpenApi({
+                functions: [],
+                httpRoutes: [makeRoute({ method: "GET", path: "/api/todos" }), makeRoute({ exportName: "searchTodos", method: "QUERY", path: "/api/todos" })],
+            }),
+        );
+
+        expect(document.paths["/api/todos"].get).toBeDefined();
+        expect(Object.keys(document.paths["/api/todos"])).toStrictEqual(["get"]);
+    });
+
     it("merges multiple verbs on one path into a single path item", () => {
         expect.assertions(2);
 

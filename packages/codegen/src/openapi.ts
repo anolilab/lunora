@@ -343,6 +343,11 @@ const buildOpenApiDocument = (input: OpenApiEmitInput): Record<string, unknown> 
     // HTTP routes: real REST paths. Multiple verbs on one path merge into the
     // same path-item object.
     for (const route of input.httpRoutes) {
+        // OpenAPI 3.1 has no `query` operation (3.2 adds one); writing the key would make the spec invalid.
+        if (route.method === "QUERY") {
+            continue;
+        }
+
         const openApiPath = toOpenApiPath(route.path);
         const pathItem = pathItemFor(openApiPath);
 

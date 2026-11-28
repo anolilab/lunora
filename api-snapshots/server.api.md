@@ -771,7 +771,7 @@ type HttpActionHandler = (context: HttpActionCtx, request: Request) => Promise<R
 ### `HttpMethod` (type)
 
 ```ts
-type HttpMethod = "DELETE" | "GET" | "HEAD" | "OPTIONS" | "PATCH" | "POST" | "PUT";
+type HttpMethod = "DELETE" | "GET" | "HEAD" | "OPTIONS" | "PATCH" | "POST" | "PUT" | "QUERY";
 ```
 
 ### `HttpRoute` (interface)
@@ -785,6 +785,7 @@ interface HttpRoute {
     patch: HttpRouteFactory;
     post: HttpRouteFactory;
     put: HttpRouteFactory;
+    query: HttpRouteFactory;
 }
 ```
 

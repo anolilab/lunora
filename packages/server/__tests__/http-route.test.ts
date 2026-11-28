@@ -596,6 +596,42 @@ describe("httpRoute error mapping is structural, not instanceof", () => {
     });
 });
 
+describe("httpRoute QUERY", () => {
+    it("reads a typed JSON body on a QUERY request, so a boolean stays a boolean", async () => {
+        expect.assertions(2);
+
+        const search = httpRoute
+            .query("/api/todos/search")
+            .body({ done: v.boolean(), limit: v.number() })
+            .handler(({ body }) => body);
+
+        const response = await dispatch(
+            search,
+            "QUERY",
+            "/api/todos/search",
+            new Request("https://x/api/todos/search", {
+                body: JSON.stringify({ done: false, limit: 5 }),
+                headers: { "content-type": "application/json" },
+                method: "QUERY",
+            }),
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ done: false, limit: 5 });
+    });
+
+    it("answers 405 naming QUERY when the route is mounted on POST", async () => {
+        expect.assertions(2);
+
+        const search = httpRoute.query("/api/todos/search").handler(() => []);
+
+        const response = await dispatch(search, "POST", "/api/todos/search", new Request("https://x/api/todos/search", { method: "POST" }));
+
+        expect(response.status).toBe(405);
+        expect(response.headers.get("allow")).toBe("QUERY");
+    });
+});
+
 describe("httpRoute method assertion", () => {
     // `httpRoute.post(...)` mounted as `app.get(...)` is a typo hono cannot
     // catch. Without the assertion the GET ran the POST handler and died in
