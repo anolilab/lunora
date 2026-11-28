@@ -39,8 +39,16 @@ const SCANNED = /\.(?:[cm]?[jt]s|[jt]sx|vue|svelte|css)$/;
 // Generator output (route trees, generated components) whatever its extension; a hand-written fix would be overwritten.
 const GENERATED = /\.gen\.[^.]+$/;
 
+/**
+ * @param {string} name
+ * @returns {boolean}
+ */
 const isScanned = (name) => SCANNED.test(name) && !GENERATED.test(name);
 
+/**
+ * @param {string} dir
+ * @param {string[]} out
+ */
 const walk = (dir, out) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
         if (entry.isDirectory()) {
@@ -57,19 +65,31 @@ const MAYBE_DIRECTIVE = /eslint-(?:disable|enable)(?!-line|-next-line)/;
 // Matched against a comment's text without its delimiters.
 const DIRECTIVE = /^\s*eslint-(disable|enable)(?:\s+([\s\S]*?))?\s*(?:--[\s\S]*)?$/;
 
-/** The block directive a comment holds, if any, as `leavesRuleDisabled` reads it. */
+/**
+ * The block directive a comment holds, if any, as `leavesRuleDisabled` reads it.
+ *
+ * @param {string} body
+ * @param {number} pos
+ * @returns {Directive[]}
+ */
 const directiveIn = (body, pos) => {
     const match = DIRECTIVE.exec(body);
 
-    return match === null ? [] : [{ list: match[2] ?? "", pos, verb: match[1] }];
+    return match === null ? [] : [{ list: match[2] ?? "", pos, verb: String(match[1]) }];
 };
 
-/** The parsed file, and every comment in it in order: the leading and trailing trivia of each token. */
+/**
+ * The parsed file, and every comment in it in order: the leading and trailing trivia of each token.
+ *
+ * @param {string} fileName
+ * @param {string} text
+ */
 const parse = (fileName, text) => {
     const kind = fileName.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
     const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, kind);
     const seen = new Map();
 
+    /** @param {ts.Node} node */
     const visit = (node) => {
         for (const range of [...(ts.getLeadingCommentRanges(text, node.pos) ?? []), ...(ts.getTrailingCommentRanges(text, node.end) ?? [])]) {
             seen.set(range.pos, range);
@@ -87,10 +107,17 @@ const parse = (fileName, text) => {
 
 const ALL_RULES = "*";
 
+/** @typedef {{ list: string, pos: number, verb: string }} Directive */
+/** @typedef {{ comments: { body: string, pos: number }[], first: number | undefined, last: number | undefined }} Scan */
+
 /**
  * Whether a block directive disables a rule for the whole file: one still disabled at the end of it,
  * or a disable/enable pair that encloses every statement (an enable after the last line excuses
  * nothing). Each disabled rule remembers where its disable sits; a bare enable closes them all.
+ *
+ * @param {Directive[]} directives
+ * @param {(disabledAt: number, enabledAt: number) => boolean} enclosesFile
+ * @returns {boolean}
  */
 const leavesRuleDisabled = (directives, enclosesFile) => {
     const open = new Map();
@@ -126,19 +153,33 @@ const leavesRuleDisabled = (directives, enclosesFile) => {
     return open.size > 0;
 };
 
+/**
+ * @param {string} fileName
+ * @param {string} text
+ * @returns {boolean}
+ */
 const isFileLevel = (fileName, text) => {
     const { comments, source } = parse(fileName, text);
     const { statements } = source;
-    const firstStart = statements.length === 0 ? undefined : statements[0].getStart(source);
-    const lastEnd = statements.length === 0 ? undefined : statements.at(-1).end;
+    const [firstStatement] = statements;
+    const lastStatement = statements.at(-1);
     // Line comments never carry a block directive.
     const directives = comments.flatMap((range) =>
         range.kind === ts.SyntaxKind.MultiLineCommentTrivia ? directiveIn(text.slice(range.pos + 2, range.end - 2), range.pos) : [],
     );
 
-    return leavesRuleDisabled(directives, (disabledAt, enabledAt) => firstStart !== undefined && disabledAt <= firstStart && enabledAt >= lastEnd);
+    return leavesRuleDisabled(
+        directives,
+        (disabledAt, enabledAt) =>
+            firstStatement !== undefined && lastStatement !== undefined && disabledAt <= firstStatement.getStart(source) && enabledAt >= lastStatement.end,
+    );
 };
 
+/**
+ * @param {string} text
+ * @param {number} start
+ * @returns {number}
+ */
 const stringEnd = (text, start) => {
     for (let index = start + 1; index < text.length; index += 1) {
         if (text[index] === "\\") {
@@ -157,6 +198,9 @@ const CSS_URL = /url\(\s*(?!["'])[^)]*\)?/iy;
 /**
  * A stylesheet's comments, and where its first and last non-comment token sit. A `/*` inside a
  * string or an unquoted `url()` is text, not a comment.
+ *
+ * @param {string} text
+ * @returns {Scan}
  */
 const scanCss = (text) => {
     const comments = [];
@@ -170,7 +214,7 @@ const scanCss = (text) => {
 
             comments.push({ body: text.slice(index + 2, close === -1 ? text.length : close), pos: index });
             index = close === -1 ? text.length : close + 2;
-        } else if (/\s/.test(text[index])) {
+        } else if (/\s/.test(text.charAt(index))) {
             index += 1;
         } else {
             first ??= index;
@@ -189,19 +233,29 @@ const scanCss = (text) => {
     return { comments, first, last };
 };
 
+/**
+ * @param {string} text
+ * @returns {boolean}
+ */
 const isStylesheetFileLevel = (text) => {
     const { comments, first, last } = scanCss(text);
 
     return leavesRuleDisabled(
         comments.flatMap(({ body, pos }) => directiveIn(body, pos)),
-        (disabledAt, enabledAt) => first !== undefined && disabledAt <= first && enabledAt >= last,
+        (disabledAt, enabledAt) => first !== undefined && last !== undefined && disabledAt <= first && enabledAt >= last,
     );
 };
 
 // Tag names match in any case, a closing tag may carry whitespace (`</script >`), and a block with no
 // closing tag runs to the end of the file: a lenient parser still reads each of those as script.
 const SCRIPT_BLOCK = /<script\b[^>]*>([\s\S]*?)(?:<\/script\b[^>]*>|$)/gi;
-/** The end of a `{ }` expression starting at `start`: braces inside strings, template literals and comments do not count. */
+/**
+ * The end of a `{ }` expression starting at `start`: braces inside strings, template literals and comments do not count.
+ *
+ * @param {string} text
+ * @param {number} start
+ * @returns {number}
+ */
 const braceEnd = (text, start) => {
     let depth = 0;
     let index = start;
@@ -251,7 +305,14 @@ const braceEnd = (text, start) => {
     return text.length;
 };
 
-/** The end of the tag at `start`: a `>` inside a quoted attribute value or a Svelte `{ }` expression does not close it. */
+/**
+ * The end of the tag at `start`: a `>` inside a quoted attribute value or a Svelte `{ }` expression does not close it.
+ *
+ * @param {string} text
+ * @param {number} start
+ * @param {boolean} svelte
+ * @returns {number}
+ */
 const tagEnd = (text, start, svelte) => {
     let index = start + 1;
 
@@ -285,6 +346,10 @@ const COMMENT_CLOSE = /--!?>/g;
  * children of a Vue SFC's top-level `<template>`, or a Svelte component's markup. Script and style
  * blocks are raw text, and attribute values and `{{ }}` / `{ }` expressions are code, so a comment
  * quoted in any of them is not read.
+ *
+ * @param {string} text
+ * @param {boolean} svelte
+ * @returns {Scan}
  */
 const scanMarkup = (text, svelte) => {
     const comments = [];
@@ -294,6 +359,7 @@ const scanMarkup = (text, svelte) => {
     let depth = 0;
     let index = 0;
 
+    /** @param {number} end */
     const content = (end) => {
         if (svelte || depth > 0) {
             first ??= index;
@@ -318,7 +384,7 @@ const scanMarkup = (text, svelte) => {
         } else if (tag !== null) {
             const [, closing, name] = tag;
             const end = tagEnd(text, index, svelte);
-            const lowerName = name.toLowerCase();
+            const lowerName = String(name).toLowerCase();
 
             if (closing === "" && (lowerName === "script" || lowerName === "style")) {
                 const rawClose = new RegExp(`</${lowerName}\\b[^>]*>`, "gi");
@@ -342,7 +408,7 @@ const scanMarkup = (text, svelte) => {
             const close = text.indexOf("}}", index + 2);
 
             content(close === -1 ? text.length : close + 2);
-        } else if (/\s/.test(text[index])) {
+        } else if (/\s/.test(text.charAt(index))) {
             index += 1;
         } else {
             content(index + 1);
@@ -356,9 +422,13 @@ const scanMarkup = (text, svelte) => {
  * A Vue or Svelte component: each `<script>` block is read like a module, and an
  * `<!-- eslint-disable -->` covers the rest of the template when left open, or all of it when its
  * enable comes after the last of the template's content.
+ *
+ * @param {string} fileName
+ * @param {string} text
+ * @returns {boolean}
  */
 const isComponentFileLevel = (fileName, text) => {
-    if ([...text.matchAll(SCRIPT_BLOCK)].some(([, body]) => isFileLevel(`${fileName}.ts`, body))) {
+    if ([...text.matchAll(SCRIPT_BLOCK)].some(([, body = ""]) => isFileLevel(`${fileName}.ts`, body))) {
         return true;
     }
 
@@ -366,11 +436,17 @@ const isComponentFileLevel = (fileName, text) => {
 
     return leavesRuleDisabled(
         comments.flatMap(({ body, pos }) => directiveIn(body, pos)),
-        (disabledAt, enabledAt) => first !== undefined && disabledAt <= first && enabledAt >= last,
+        (disabledAt, enabledAt) => first !== undefined && last !== undefined && disabledAt <= first && enabledAt >= last,
     );
 };
 
-/** Whether a scanned file disables a rule for the whole of it. */
+/**
+ * Whether a scanned file disables a rule for the whole of it.
+ *
+ * @param {string} fileName
+ * @param {string} text
+ * @returns {boolean}
+ */
 const hasFileLevelDisable = (fileName, text) => {
     // Parsing is the expensive part, and almost no file mentions a block directive at all.
     if (!MAYBE_DIRECTIVE.test(text)) {
@@ -397,13 +473,14 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
         }
     }
 
+    /** @type {string[]} */
     const files = [];
 
     for (const root of roots) {
         try {
             walk(root, files);
         } catch (error) {
-            if (error.code !== "ENOENT") {
+            if (/** @type {NodeJS.ErrnoException} */ (error).code !== "ENOENT") {
                 throw error;
             }
         }
