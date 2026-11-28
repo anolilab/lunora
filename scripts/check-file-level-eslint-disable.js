@@ -193,6 +193,7 @@ const stringEnd = (text, start) => {
 };
 
 // An unquoted `url(` runs to its `)` as one token: a `/*` inside it opens no comment.
+// An unquoted `url(` runs to its `)` as one token: a `/*` inside it opens no comment.
 const CSS_URL = /url\(\s*(?!["'])[^)]*\)?/iy;
 
 /**
@@ -246,9 +247,6 @@ const isStylesheetFileLevel = (text) => {
     );
 };
 
-// Tag names match in any case, a closing tag may carry whitespace (`</script >`), and a block with no
-// closing tag runs to the end of the file: a lenient parser still reads each of those as script.
-const SCRIPT_BLOCK = /<script\b[^>]*>([\s\S]*?)(?:<\/script\b[^>]*>|$)/gi;
 /**
  * The end of a `{ }` expression starting at `start`: braces inside strings, template literals and comments do not count.
  *
@@ -338,21 +336,26 @@ const tagEnd = (text, start, svelte) => {
 };
 
 const TAG = /<(\/?)([a-z][^\s/>]*)/iy;
+// Raw text: nothing inside a script or style is a tag or a comment.
+const RAW_TEXT = new Set(["script", "style"]);
 // `--!>` closes a comment too.
 const COMMENT_CLOSE = /--!?>/g;
 
 /**
  * A component's HTML comments, and where the first and last piece of its template content sit: the
- * children of a Vue SFC's top-level `<template>`, or a Svelte component's markup. Script and style
- * blocks are raw text, and attribute values and `{{ }}` / `{ }` expressions are code, so a comment
- * quoted in any of them is not read.
+ * children of a Vue SFC's top-level `<template>`, or a Svelte component's markup; and the body of
+ * each top-level `<script>`. Script, style, textarea and title contents are raw text, and attribute
+ * values and `{{ }}` / `{ }` expressions are code, so a comment or tag quoted in any of them is not
+ * read. Tag names match in any case, and a raw element with no closing tag runs to the end of the file.
  *
  * @param {string} text
  * @param {boolean} svelte
- * @returns {Scan}
+ * @returns {Scan & { scripts: string[] }}
  */
 const scanMarkup = (text, svelte) => {
     const comments = [];
+    /** @type {string[]} */
+    const scripts = [];
     let first;
     let last;
     // Vue only: how many `<template>` elements enclose the current position.
@@ -386,11 +389,19 @@ const scanMarkup = (text, svelte) => {
             const end = tagEnd(text, index, svelte);
             const lowerName = String(name).toLowerCase();
 
-            if (closing === "" && (lowerName === "script" || lowerName === "style")) {
+            if (closing === "" && RAW_TEXT.has(lowerName)) {
                 const rawClose = new RegExp(`</${lowerName}\\b[^>]*>`, "gi");
 
                 rawClose.lastIndex = end;
-                index = rawClose.exec(text) === null ? text.length : rawClose.lastIndex;
+
+                const close = rawClose.exec(text);
+                const rawEnd = close === null ? text.length : rawClose.lastIndex;
+
+                if (lowerName === "script" && depth === 0) {
+                    scripts.push(text.slice(end, close === null ? text.length : close.index));
+                }
+
+                index = rawEnd;
             } else if (!svelte && lowerName === "template" && (closing === "" ? depth === 0 : depth === 1)) {
                 // The top-level `<template>` tags bound the content; they are not part of it.
                 depth = closing === "" ? 1 : 0;
@@ -415,7 +426,7 @@ const scanMarkup = (text, svelte) => {
         }
     }
 
-    return { comments, first, last };
+    return { comments, first, last, scripts };
 };
 
 /**
@@ -428,15 +439,14 @@ const scanMarkup = (text, svelte) => {
  * @returns {boolean}
  */
 const isComponentFileLevel = (fileName, text) => {
-    if ([...text.matchAll(SCRIPT_BLOCK)].some(([, body = ""]) => isFileLevel(`${fileName}.ts`, body))) {
-        return true;
-    }
+    const { comments, first, last, scripts = [] } = scanMarkup(text, fileName.endsWith(".svelte"));
 
-    const { comments, first, last } = scanMarkup(text, fileName.endsWith(".svelte"));
-
-    return leavesRuleDisabled(
-        comments.flatMap(({ body, pos }) => directiveIn(body, pos)),
-        (disabledAt, enabledAt) => first !== undefined && last !== undefined && disabledAt <= first && enabledAt >= last,
+    return (
+        scripts.some((body) => isFileLevel(`${fileName}.ts`, body)) ||
+        leavesRuleDisabled(
+            comments.flatMap(({ body, pos }) => directiveIn(body, pos)),
+            (disabledAt, enabledAt) => first !== undefined && last !== undefined && disabledAt <= first && enabledAt >= last,
+        )
     );
 };
 

@@ -119,3 +119,30 @@ describe("check-file-level-eslint-disable — component templates", () => {
         expect(hasFileLevelDisable("Card.svelte", '<!-- eslint-disable -->\n<div>{"<!-- eslint-enable -->"}</div>\n')).toBe(true);
     });
 });
+
+describe("check-file-level-eslint-disable — component scripts", () => {
+    it("reads a script whose opening tag has a > inside a quoted attribute", () => {
+        expect.assertions(1);
+
+        expect(
+            hasFileLevelDisable(
+                "List.vue",
+                '<script setup lang="ts" generic="T extends Record<string, unknown>">/* eslint-disable */const value = 1;</script>\n<template><div /></template>\n',
+            ),
+        ).toBe(true);
+    });
+
+    it("ignores a script tag quoted in an attribute or inside an HTML comment", () => {
+        expect.assertions(2);
+
+        expect(hasFileLevelDisable("Card.vue", '<template>\n    <div title="<script>/* eslint-disable */</script>" />\n</template>\n')).toBe(false);
+        expect(hasFileLevelDisable("Card.vue", "<!-- <script>/* eslint-disable */</script> -->\n<template><div /></template>\n")).toBe(false);
+    });
+
+    it("still reads a script block in any case and one left unclosed", () => {
+        expect.assertions(2);
+
+        expect(hasFileLevelDisable("Card.vue", "<SCRIPT>\n/* eslint-disable */\nconst value = 1;\n</script >\n<template><div /></template>\n")).toBe(true);
+        expect(hasFileLevelDisable("Card.svelte", "<script>\n/* eslint-disable */\nlet value = 1;\n")).toBe(true);
+    });
+});
