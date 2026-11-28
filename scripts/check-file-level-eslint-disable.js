@@ -193,8 +193,9 @@ const stringEnd = (text, start) => {
 };
 
 // An unquoted `url(` runs to its `)` as one token: a `/*` inside it opens no comment.
-// An unquoted `url(` runs to its `)` as one token: a `/*` inside it opens no comment.
-const CSS_URL = /url\(\s*(?!["'])[^)]*\)?/iy;
+// An unquoted `url(` runs to its `)` as one token, so a `/*` inside it opens no comment; only as a whole
+// function name, though: in `noturl(` the comments are real.
+const CSS_URL = /(?<![-\w\u0080-\uFFFF])url\(\s*(?!["'])[^)]*\)?/iy;
 
 /**
  * A stylesheet's comments, and where its first and last non-comment token sit. A `/*` inside a

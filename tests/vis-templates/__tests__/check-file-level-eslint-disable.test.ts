@@ -58,6 +58,12 @@ describe("check-file-level-eslint-disable — CSS", () => {
         expect(hasFileLevelDisable("app.css", 'a::before { content: "/* eslint-disable */"; }\n')).toBe(false);
         expect(hasFileLevelDisable("app.css", "a { background: url(data:x/* eslint-disable */); }\n")).toBe(false);
     });
+
+    it("reads a comment inside a function whose name only ends in url", () => {
+        expect.assertions(1);
+
+        expect(hasFileLevelDisable("app.css", "a { b: noturl(foo/* eslint-disable css/use-baseline */); }\n")).toBe(true);
+    });
 });
 
 describe("check-file-level-eslint-disable — component templates", () => {
