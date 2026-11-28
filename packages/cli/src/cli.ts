@@ -472,17 +472,7 @@ const runCli = async (options: RunCliOptions = {}): Promise<number> => {
     // Best-effort "update available" notice. A no-op for the unpublished dev
     // version (`0.0.0`), in CI, when stdout isn't a TTY, or when opted out — so
     // it never fires in tests or dev, and never blocks the resolved exit code.
-    // The manager detection is itself best-effort — undetectable just means the
-    // notice falls back to naming no specific install command.
-    let manager: ReturnType<typeof detectPackageManager> | undefined;
-
-    try {
-        manager = detectPackageManager(process.cwd());
-    } catch {
-        // best-effort — leave `manager` undefined
-    }
-
-    await maybeNotifyUpdate({ current: VERSION, logger: createLogger(), manager });
+    await maybeNotifyUpdate({ current: VERSION, logger: createLogger(), manager: () => detectPackageManager(process.cwd()) });
 
     return exitCode.value;
 };

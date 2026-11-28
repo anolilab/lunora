@@ -2,8 +2,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { PackageManager } from "../../src/util/detect-package-manager";
 import type { Logger } from "../../src/util/logger";
 import { compareVersions, distTagFor, formatUpdateNotice, isCacheFresh, isNewer, maybeNotifyUpdate } from "../../src/util/update-notifier";
 
@@ -143,6 +144,66 @@ describe("maybeNotifyUpdate", () => {
         await maybeNotifyUpdate({ cacheDir, current: "1.0.0", env: baseEnv, fetchImpl: okFetch("2.0.0"), isTTY: false, logger: ttyLogger });
 
         expect(ttyWarns).toHaveLength(0);
+    });
+
+    it("resolves the package manager only when a notice prints", async () => {
+        expect.assertions(4);
+
+        // Detection can spawn every package manager's `--version`: a skipped
+        // notice must not make every command pay for it.
+        const manager = vi.fn<() => PackageManager | undefined>(() => "yarn");
+
+        await maybeNotifyUpdate({
+            cacheDir,
+            current: "1.0.0",
+            env: { CI: "1" },
+            fetchImpl: okFetch("2.0.0"),
+            isTTY: true,
+            logger: recordingLogger().logger,
+            manager,
+        });
+        await maybeNotifyUpdate({
+            cacheDir,
+            current: "1.0.0",
+            env: baseEnv,
+            fetchImpl: okFetch("2.0.0"),
+            isTTY: false,
+            logger: recordingLogger().logger,
+            manager,
+        });
+        await maybeNotifyUpdate({
+            cacheDir,
+            current: "2.0.0",
+            env: baseEnv,
+            fetchImpl: okFetch("2.0.0"),
+            isTTY: true,
+            logger: recordingLogger().logger,
+            manager,
+        });
+
+        expect(manager).not.toHaveBeenCalled();
+
+        const { logger, warns } = recordingLogger();
+
+        await maybeNotifyUpdate({ cacheDir, current: "1.0.0", env: baseEnv, fetchImpl: okFetch("2.0.0"), isTTY: true, logger, manager, now: () => 1000 });
+
+        expect(manager).toHaveBeenCalledTimes(1);
+        expect(warns).toHaveLength(1);
+        expect(warns[0]).toContain("yarn add -D @lunora/cli@latest");
+    });
+
+    it("stays manager-neutral when the manager resolver throws", async () => {
+        expect.assertions(2);
+
+        const { logger, warns } = recordingLogger();
+        const manager = (): never => {
+            throw new Error("no package manager");
+        };
+
+        await maybeNotifyUpdate({ cacheDir, current: "1.0.0", env: baseEnv, fetchImpl: okFetch("2.0.0"), isTTY: true, logger, manager, now: () => 1000 });
+
+        expect(warns).toHaveLength(1);
+        expect(warns[0]).not.toMatch(/\b(?:pnpm|npm|yarn|bun)\b/u);
     });
 
     it("does not warn when already on the latest version", async () => {
