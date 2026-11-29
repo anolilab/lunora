@@ -1,3 +1,7 @@
+## @lunora/vite [1.0.0-alpha.432](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.431...@lunora/vite@1.0.0-alpha.432) (2026-11-29)
+
+- perf(vite): keep the codegen project after a failed run (#1762)
+
 ## @lunora/vite [1.0.0-alpha.431](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.430...@lunora/vite@1.0.0-alpha.431) (2026-11-28)
 
 - fix(cli)!: keep dev crash reports, append to .gitignore, share check-ignore (#1743)

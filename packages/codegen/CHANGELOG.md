@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.449](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.448...@lunora/codegen@1.0.0-alpha.449) (2026-11-29)
+
+- perf(vite): keep the codegen project after a failed run (#1762)
+
 ## @lunora/codegen [1.0.0-alpha.448](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.447...@lunora/codegen@1.0.0-alpha.448) (2026-11-29)
 
 - perf(codegen): converge the inference fixpoint on the first pass (#1759)
