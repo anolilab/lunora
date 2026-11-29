@@ -15,7 +15,7 @@ import { Node, SyntaxKind } from "ts-morph";
 import { isArgumentDerived, isScopedByIdentity } from "../argument-taint";
 import type { VectorNamespaceAccessIR } from "../ir";
 import { startLineOf } from "../line-number";
-import { collectCallRows } from "./ast";
+import { collectCallRows, descendantsOfKind } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { isContextSurface } from "./context-root";
 
@@ -292,8 +292,7 @@ const mapCallbackReturns = (callback: TsNode | undefined): TsNode[] => {
         return [body];
     }
 
-    return body
-        .getDescendantsOfKind(SyntaxKind.ReturnStatement)
+    return descendantsOfKind(body, SyntaxKind.ReturnStatement)
         .filter((statement) => statement.getFirstAncestor((ancestor) => Node.isFunctionLikeDeclaration(ancestor)) === callback)
         .flatMap((statement) => statement.getExpression() ?? []);
 };
@@ -310,7 +309,7 @@ const parameterSymbolsOf = (callback: TsNode | undefined): ParameterSymbols => {
         return NO_PARAMETERS;
     }
 
-    const identifiers = Node.isIdentifier(name) ? [name] : name.getDescendantsOfKind(SyntaxKind.BindingElement).map((element) => element.getNameNode());
+    const identifiers = Node.isIdentifier(name) ? [name] : descendantsOfKind(name, SyntaxKind.BindingElement).map((element) => element.getNameNode());
 
     return new Set(identifiers.flatMap((identifier) => (Node.isIdentifier(identifier) ? (identifier.getSymbol()?.compilerSymbol ?? []) : [])));
 };

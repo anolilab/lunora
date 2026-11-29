@@ -3,7 +3,7 @@ import { Node, SyntaxKind } from "ts-morph";
 
 import type { HttpActionGuardIR } from "../ir";
 import { startLineOf } from "../line-number";
-import { bindingKeyName, collectCallRows } from "./ast";
+import { bindingKeyName, collectCallRows, descendantsOfKind } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import type { InspectableHandler } from "./functions/handler";
 import { inlineHandler } from "./functions/handler";
@@ -91,7 +91,8 @@ const requestBinding = (handler: InspectableHandler, isHttpAction: boolean): str
  */
 const firstSideEffect = (handler: InspectableHandler, contextName: string): string | undefined => {
     const body = handler.getBody();
-    const calls = body.getDescendantsOfKind(SyntaxKind.CallExpression);
+    // A copy: the descendant list is shared, and the body itself is prepended below.
+    const calls = [...descendantsOfKind(body, SyntaxKind.CallExpression)];
 
     // A concise-body arrow (`(ctx) => ctx.runMutation(...)`) has the call *as* its
     // body, which `getDescendantsOfKind` excludes — inspect the body node itself too.
@@ -136,13 +137,13 @@ const firstSideEffect = (handler: InspectableHandler, contextName: string): stri
 const readsContextAuth = (handler: InspectableHandler, contextName: string): boolean => {
     const body = handler.getBody();
 
-    for (const access of body.getDescendantsOfKind(SyntaxKind.PropertyAccessExpression)) {
+    for (const access of descendantsOfKind(body, SyntaxKind.PropertyAccessExpression)) {
         if (access.getName() === "auth" && isIdentifierNamed(access.getExpression(), contextName)) {
             return true;
         }
     }
 
-    for (const declaration of body.getDescendantsOfKind(SyntaxKind.VariableDeclaration)) {
+    for (const declaration of descendantsOfKind(body, SyntaxKind.VariableDeclaration)) {
         const nameNode = declaration.getNameNode();
 
         if (!Node.isObjectBindingPattern(nameNode) || !isIdentifierNamed(declaration.getInitializer(), contextName)) {
@@ -290,7 +291,8 @@ const verifiesWebhookSignature = (handler: InspectableHandler, requestName: stri
     }
 
     const body = handler.getBody();
-    const calls = body.getDescendantsOfKind(SyntaxKind.CallExpression);
+    // A copy: the descendant list is shared, and the body itself is prepended below.
+    const calls = [...descendantsOfKind(body, SyntaxKind.CallExpression)];
 
     if (Node.isCallExpression(body)) {
         calls.unshift(body);

@@ -1,7 +1,7 @@
 import type { BreakStatement, ContinueStatement, Node as TsNode } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
-import { isFunctionLike, isSameNode } from "./ast";
+import { descendantsOfKind, isFunctionLike, isSameNode } from "./ast";
 
 /** Loops — what an unlabeled `continue` binds to. */
 const isLoop = (node: TsNode): boolean =>
@@ -76,10 +76,10 @@ const escapes = (jump: TsNode, container: TsNode): boolean => {
 /** Every `break`/`continue`/`return`/`throw` — statements that can carry control past the end of what holds them — at or below `node`. */
 const jumpsIn = (node: TsNode): TsNode[] => [
     ...(Node.isBreakStatement(node) || Node.isContinueStatement(node) || Node.isReturnStatement(node) || Node.isThrowStatement(node) ? [node] : []),
-    ...node.getDescendantsOfKind(SyntaxKind.BreakStatement),
-    ...node.getDescendantsOfKind(SyntaxKind.ContinueStatement),
-    ...node.getDescendantsOfKind(SyntaxKind.ReturnStatement),
-    ...node.getDescendantsOfKind(SyntaxKind.ThrowStatement),
+    ...descendantsOfKind(node, SyntaxKind.BreakStatement),
+    ...descendantsOfKind(node, SyntaxKind.ContinueStatement),
+    ...descendantsOfKind(node, SyntaxKind.ReturnStatement),
+    ...descendantsOfKind(node, SyntaxKind.ThrowStatement),
 ];
 
 /**

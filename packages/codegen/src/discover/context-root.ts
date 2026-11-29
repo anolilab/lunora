@@ -104,8 +104,7 @@ const positionalHandlersOf = (node: TsNode): ReadonlySet<ts.Node> => {
     }
 
     const handlers = new Set(
-        sourceFile
-            .getDescendantsOfKind(SyntaxKind.CallExpression)
+        descendantsOfKind(sourceFile, SyntaxKind.CallExpression)
             .flatMap((call) => positionalHandlersOfCall(call))
             .map((target) => target.compilerNode),
     );
@@ -151,10 +150,9 @@ type ContextPath = ReadonlyArray<string>;
  * surface.
  */
 const isOptionsPattern = (parameter: ParameterDeclaration): boolean =>
-    parameter
-        .getNameNode()
-        .getDescendantsOfKind(SyntaxKind.BindingElement)
-        .some((element) => element.getParent().getParent() === parameter && ["args", "ctx"].includes(bindingKeyName(element)));
+    descendantsOfKind(parameter.getNameNode(), SyntaxKind.BindingElement).some(
+        (element) => element.getParent().getParent() === parameter && ["args", "ctx"].includes(bindingKeyName(element)),
+    );
 
 /** How a binding is resolved: `discover` follows a reassigned `let`, `trust` does not. */
 type Policy = "discover" | "trust";
@@ -378,8 +376,7 @@ const contextSurfacesIn = (scope: TsNode): ReadonlyMap<string, ReadonlyArray<TsN
 
 /** The `[member, access]` pairs of every `<ctx>.<member>` access in `scope`. */
 const contextMemberAccessesIn = (scope: TsNode): [string, TsNode][] =>
-    scope
-        .getDescendantsOfKind(SyntaxKind.PropertyAccessExpression)
+    descendantsOfKind(scope, SyntaxKind.PropertyAccessExpression)
         // eslint-disable-next-line @typescript-eslint/no-use-before-define -- declared just below, beside its siblings
         .flatMap((access): [string, TsNode][] => (isContextIdentifier(access.getExpression()) ? [[access.getName(), access]] : []));
 

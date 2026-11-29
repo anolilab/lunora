@@ -123,11 +123,11 @@ const enclosingFunction = (node: TsNode): TsNode | undefined =>
 
 /** `return` statements belonging to `predicate` itself, not to a nested callback. */
 const ownReturnStatements = (predicate: PredicateFunction): TsNode[] =>
-    predicate.getDescendantsOfKind(SyntaxKind.ReturnStatement).filter((statement) => enclosingFunction(statement) === predicate);
+    descendantsOfKind(predicate, SyntaxKind.ReturnStatement).filter((statement) => enclosingFunction(statement) === predicate);
 
 /** Ternaries belonging to `predicate` itself, not to a nested callback. */
 const ownConditionals = (predicate: PredicateFunction) =>
-    predicate.getDescendantsOfKind(SyntaxKind.ConditionalExpression).filter((conditional) => enclosingFunction(conditional) === predicate);
+    descendantsOfKind(predicate, SyntaxKind.ConditionalExpression).filter((conditional) => enclosingFunction(conditional) === predicate);
 
 /**
  * Whether the predicate has more than one exit — i.e. it *branches*.
@@ -152,7 +152,7 @@ const hasBranchingExits = (predicate: PredicateFunction): boolean => {
 
 /** `if`-statements belonging to `predicate` itself, not to a nested callback. */
 const ownIfStatements = (predicate: PredicateFunction): IfStatement[] =>
-    predicate.getDescendantsOfKind(SyntaxKind.IfStatement).filter((ifStatement) => enclosingFunction(ifStatement) === predicate);
+    descendantsOfKind(predicate, SyntaxKind.IfStatement).filter((ifStatement) => enclosingFunction(ifStatement) === predicate);
 
 /**
  * `true` for the operands that make an equality comparison read as an ABSENCE test:

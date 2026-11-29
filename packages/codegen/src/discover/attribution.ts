@@ -88,9 +88,9 @@ const keywordExportedNames = (statement: TsNode): [local: string, exported: stri
             return [[nameNode.getText(), nameNode.getText()]];
         }
 
-        return nameNode
-            .getDescendantsOfKind(SyntaxKind.BindingElement)
-            .flatMap((element): [string, string][] => (Node.isIdentifier(element.getNameNode()) ? [[element.getName(), element.getName()]] : []));
+        return descendantsOfKind(nameNode, SyntaxKind.BindingElement).flatMap((element): [string, string][] =>
+            Node.isIdentifier(element.getNameNode()) ? [[element.getName(), element.getName()]] : [],
+        );
     });
 };
 

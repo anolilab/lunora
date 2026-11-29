@@ -6,7 +6,7 @@
 import type { BindingElement, Node as TsNode, ParameterDeclaration, Type, VariableDeclaration } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
-import { isConstDeclaration, isSameNode, outermostValueWrapper, returningFunctionOf, unwrapExpression } from "../ast";
+import { descendantsOfKind, isConstDeclaration, isSameNode, outermostValueWrapper, returningFunctionOf, unwrapExpression } from "../ast";
 import { CALLBACK_RESULT_METHODS } from "../context-root";
 import { isLibraryGlobal } from "./read-only-use";
 
@@ -50,10 +50,7 @@ const RECEIVER_ITERATING_METHODS = new Set<string>([
 
 /** The identifier-named elements of a destructuring pattern, nested ones included. */
 const bindingIdentifiersOf = (binding: ObjectBinding): BindingElement[] =>
-    binding
-        .getNameNode()
-        .getDescendantsOfKind(SyntaxKind.BindingElement)
-        .filter((element) => Node.isIdentifier(element.getNameNode()));
+    descendantsOfKind(binding.getNameNode(), SyntaxKind.BindingElement).filter((element) => Node.isIdentifier(element.getNameNode()));
 
 /** The variable declaration `node` (through wrappers) is the whole initializer of, or the loop variable of a `for…of` over it. */
 const receivingDeclarationOf = (node: TsNode): VariableDeclaration | undefined => {
@@ -133,8 +130,7 @@ const callbackResults = (node: TsNode): (TsNode | undefined)[] | undefined => {
         return [body];
     }
 
-    return body
-        .getDescendantsOfKind(SyntaxKind.ReturnStatement)
+    return descendantsOfKind(body, SyntaxKind.ReturnStatement)
         .filter((statement) => statement.getFirstAncestor((ancestor) => Node.isFunctionLikeDeclaration(ancestor)) === callback)
         .map((statement) => statement.getExpression());
 };

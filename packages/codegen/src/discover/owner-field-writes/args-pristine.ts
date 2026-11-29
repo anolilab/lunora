@@ -5,7 +5,7 @@
 import type { CallExpression, Identifier, ParameterDeclaration, SourceFile, ts, VariableDeclaration } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
-import { isWriteTarget } from "../ast";
+import { descendantsOfKind, isWriteTarget } from "../ast";
 import { declarationOf, exportedNameOf } from "../attribution";
 import type { MutatorServerImpl } from "../mutators";
 import { mutatorServerImplOf } from "../mutators";
@@ -92,7 +92,7 @@ const isPristineArgsParameter = (scope: ImplScopeBase, parameter: ParameterDecla
     const nameNode = parameter.getNameNode();
     const bindings = Node.isIdentifier(nameNode)
         ? [nameNode]
-        : nameNode.getDescendantsOfKind(SyntaxKind.BindingElement).flatMap((element) => {
+        : descendantsOfKind(nameNode, SyntaxKind.BindingElement).flatMap((element) => {
               const name = element.getNameNode();
 
               return Node.isIdentifier(name) ? [name] : [];

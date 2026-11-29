@@ -43,7 +43,7 @@ const parameterBindingFor = (identifier: Identifier): BindingElement | undefined
         }
 
         for (const parameter of ancestor.getParameters()) {
-            const element = parameter.getDescendantsOfKind(SyntaxKind.BindingElement).find((candidate) => declares(candidate));
+            const element = descendantsOfKind(parameter, SyntaxKind.BindingElement).find((candidate) => declares(candidate));
 
             if (element !== undefined) {
                 return element;
@@ -102,7 +102,7 @@ const isPositionalArgsReference = (identifier: Identifier): boolean => {
             parameter !== undefined &&
             (Node.isIdentifier(nameNode)
                 ? nameNode.getText() === name
-                : parameter.getDescendantsOfKind(SyntaxKind.BindingElement).some((element) => element.getName() === name)) &&
+                : descendantsOfKind(parameter, SyntaxKind.BindingElement).some((element) => element.getName() === name)) &&
             isHandlerArgsParameter(parameter)
         );
     });
@@ -223,7 +223,7 @@ const declaresName = (variable: VariableDeclaration, name: string): boolean => {
         return nameNode.getText() === name;
     }
 
-    return nameNode.getDescendantsOfKind(SyntaxKind.BindingElement).some((element) => {
+    return descendantsOfKind(nameNode, SyntaxKind.BindingElement).some((element) => {
         const elementName = element.getNameNode();
 
         return Node.isIdentifier(elementName) && elementName.getText() === name;
@@ -609,7 +609,7 @@ const isSoleReturn = (statement: TsNode): boolean => {
         return false;
     }
 
-    return owner.getDescendantsOfKind(SyntaxKind.ReturnStatement).every((exit) => exit === statement || enclosingFunctionOf(exit) !== owner);
+    return descendantsOfKind(owner, SyntaxKind.ReturnStatement).every((exit) => exit === statement || enclosingFunctionOf(exit) !== owner);
 };
 
 /** Whether `comparison` is the predicate a callback returns as a whole, alone or in a `&&` chain. */
@@ -2029,9 +2029,9 @@ const enforcedReadOf = (helper: FunctionNode, parameter: ParameterDeclaration, t
         // A `return` before the check is enforced lets a call complete without it.
         return (
             enforcing !== undefined &&
-            !helper
-                .getDescendantsOfKind(SyntaxKind.ReturnStatement)
-                .some((exit) => enclosingFunctionOf(exit)?.compilerNode === helper.compilerNode && exit.getStart() < enforcing.getEnd())
+            !descendantsOfKind(helper, SyntaxKind.ReturnStatement).some(
+                (exit) => enclosingFunctionOf(exit)?.compilerNode === helper.compilerNode && exit.getStart() < enforcing.getEnd(),
+            )
         );
     });
 };
@@ -2297,10 +2297,12 @@ const reachesArgsWithinOneHop = (node: TsNode): boolean =>
  * (`const { network: { url } = args.network } = config`), each of which can supply the value.
  */
 const bindingDefaultsOf = (variable: VariableDeclaration | undefined, name: string): TsNode[] => {
-    const element = variable
-        ?.getNameNode()
-        .getDescendantsOfKind(SyntaxKind.BindingElement)
-        .find((candidate) => Node.isIdentifier(candidate.getNameNode()) && candidate.getNameNode().getText() === name);
+    const element =
+        variable === undefined
+            ? undefined
+            : descendantsOfKind(variable.getNameNode(), SyntaxKind.BindingElement).find(
+                  (candidate) => Node.isIdentifier(candidate.getNameNode()) && candidate.getNameNode().getText() === name,
+              );
 
     if (element === undefined) {
         return [];

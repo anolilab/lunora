@@ -10,7 +10,7 @@ import { Node, SyntaxKind, VariableDeclarationKind } from "ts-morph";
 import { diagnosticAt } from "../diagnostics";
 import type { HandlerSiteIR, WorkflowIR, WorkflowStepIR } from "../ir";
 import { startLineOf } from "../line-number";
-import { declarationLineOf, findObjectProperty, lunoraRelativePath, stringPropertyFor, unwrapToCallExpression } from "./ast";
+import { declarationLineOf, descendantsOfKind, findObjectProperty, lunoraRelativePath, stringPropertyFor, unwrapToCallExpression } from "./ast";
 import { addressableExportNameOf } from "./attribution";
 import { resolveHandlerReference } from "./handler-reference";
 
@@ -191,7 +191,7 @@ const stepsFromHandler = (body: Node | undefined): WorkflowStepIR[] => {
 
     const steps: WorkflowStepIR[] = [];
 
-    for (const call of body.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+    for (const call of descendantsOfKind(body, SyntaxKind.CallExpression)) {
         if (!isStepCall(call)) {
             continue;
         }

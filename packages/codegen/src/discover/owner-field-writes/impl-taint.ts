@@ -2,7 +2,7 @@
 import type { CallExpression, Identifier, Node as TsNode, ParameterDeclaration, ts, VariableDeclaration } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
-import { chainRootOf, isConstDeclaration, outermostValueWrapper, unwrapExpression, walkChain } from "../ast";
+import { chainRootOf, descendantsOfKind, isConstDeclaration, outermostValueWrapper, unwrapExpression, walkChain } from "../ast";
 import { declarationOf, isReassignedBinding, isValueIdentifier } from "../attribution";
 import { CALLBACK_RESULT_METHODS, ECHOING_CONTEXT_METHODS } from "../context-root";
 import type { MutatorImplScope } from "./args-pristine";
@@ -199,7 +199,7 @@ class ImplTaint implements TaintOracle {
     }
 
     private flowsIntoTainted(parameter: ParameterDeclaration): boolean {
-        const defaults = [parameter.getInitializer(), ...parameter.getDescendantsOfKind(SyntaxKind.BindingElement).map((element) => element.getInitializer())];
+        const defaults = [parameter.getInitializer(), ...descendantsOfKind(parameter, SyntaxKind.BindingElement).map((element) => element.getInitializer())];
 
         if (defaults.some((value) => value !== undefined && this.isTaintedValue(value, false))) {
             return true;

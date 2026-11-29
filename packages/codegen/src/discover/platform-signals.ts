@@ -74,8 +74,7 @@ const resolveObjectLiteral = (sourceFile: SourceFile, node: Node | undefined): N
     const name = expression.getText();
 
     return unwrapExpression(
-        sourceFile
-            .getDescendantsOfKind(SyntaxKind.VariableDeclaration)
+        descendantsOfKind(sourceFile, SyntaxKind.VariableDeclaration)
             .find((declaration) => declaration.getName() === name)
             ?.getInitializer(),
     );
@@ -127,11 +126,11 @@ const APP_HOOK_KEY = "app";
 
 /** True when the config hands the binding `name` to its `app` key: `app: name`, or the shorthand `{ app }`. */
 const isNamedAppHook = (configFile: SourceFile, name: string): boolean =>
-    configFile
-        .getDescendantsOfKind(SyntaxKind.PropertyAssignment)
-        .some((property) => propertyKeyName(property) === APP_HOOK_KEY && property.getInitializer()?.getText() === name) ||
+    descendantsOfKind(configFile, SyntaxKind.PropertyAssignment).some(
+        (property) => propertyKeyName(property) === APP_HOOK_KEY && property.getInitializer()?.getText() === name,
+    ) ||
     (name === APP_HOOK_KEY &&
-        configFile.getDescendantsOfKind(SyntaxKind.ShorthandPropertyAssignment).some((property) => propertyKeyName(property) === APP_HOOK_KEY));
+        descendantsOfKind(configFile, SyntaxKind.ShorthandPropertyAssignment).some((property) => propertyKeyName(property) === APP_HOOK_KEY));
 
 /**
  * True when `node` is a `lunora.config` `app` hook function, `app: (app) => …`.
@@ -375,9 +374,7 @@ const discoverPlatformSignals = (project: Project, lunoraDirectory: string, proj
                 useInMemoryFileSystem: true,
             }).createSourceFile(projectConfigFile, readFileSync(projectConfigFile, "utf8"), { overwrite: true });
 
-        signals.deliveryAuthorization = configFile
-            .getDescendantsOfKind(SyntaxKind.CallExpression)
-            .some((call) => isDeliveryAuthorizationCall(configFile, call));
+        signals.deliveryAuthorization = descendantsOfKind(configFile, SyntaxKind.CallExpression).some((call) => isDeliveryAuthorizationCall(configFile, call));
     }
 
     return signals;

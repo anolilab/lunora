@@ -551,9 +551,9 @@ const readsNamespaceMember = (file: SourceFile, namespace: string, names: Readon
         return expression.startsWith(`${namespace}.`) && names.has(`${expression.slice(namespace.length + 1)}.${name}`);
     };
 
-    const viaAccess = file
-        .getDescendantsOfKind(SyntaxKind.PropertyAccessExpression)
-        .some((access) => readsMember(access.getExpression().getText(), access.getName()));
+    const viaAccess = descendantsOfKind(file, SyntaxKind.PropertyAccessExpression).some((access) =>
+        readsMember(access.getExpression().getText(), access.getName()),
+    );
 
     // `ns["name"]` reads the same member as `ns.name`; a computed key that is not a literal cannot be resolved.
     const viaElement = descendantsOfKind(file, SyntaxKind.ElementAccessExpression).some((access) => {

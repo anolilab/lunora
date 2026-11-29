@@ -6,7 +6,7 @@ import { Node, SyntaxKind } from "ts-morph";
 
 import type { MutatorWriteIR } from "../ir";
 import { startLineOf } from "../line-number";
-import { findObjectProperty } from "./ast";
+import { descendantsOfKind, findObjectProperty } from "./ast";
 import { exportedNameOf } from "./attribution";
 import { isDatabaseAccessor } from "./database-calls";
 import { isDefineMutatorCallee, MUTATORS_FILENAME } from "./mutators";
@@ -89,8 +89,7 @@ const writesFromDeclaration = (declaration: VariableDeclaration): MutatorWriteIR
     // The name callers use: `export { createPost as makePost }` is `makePost`.
     const exportName = Node.isIdentifier(nameNode) ? (exportedNameOf(declaration) ?? nameNode.getText()) : "";
 
-    return serverImpl
-        .getDescendantsOfKind(SyntaxKind.CallExpression)
+    return descendantsOfKind(serverImpl, SyntaxKind.CallExpression)
         .filter((replaceCall) => isDatabaseReplaceCall(replaceCall))
         .map((replaceCall) => {
             return { exportName, file: "lunora/mutators.ts", line: startLineOf(replaceCall) };

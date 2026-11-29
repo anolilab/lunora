@@ -523,20 +523,17 @@ const isGuardHelperArgument = (call: CallExpression): boolean => {
         return false;
     }
 
-    return helper.getDescendantsOfKind(SyntaxKind.TryStatement).some((tryStatement) => {
+    return descendantsOfKind(helper, SyntaxKind.TryStatement).some((tryStatement) => {
         // Only an awaited call is a guard: an unawaited one returns its promise past
         // the try, so its rejection is never caught there.
-        const invokesParameter = tryStatement
-            .getTryBlock()
-            .getDescendantsOfKind(SyntaxKind.CallExpression)
-            .some((inner) => {
-                const invoked = inner.getExpression();
+        const invokesParameter = descendantsOfKind(tryStatement.getTryBlock(), SyntaxKind.CallExpression).some((inner) => {
+            const invoked = inner.getExpression();
 
-                return Node.isIdentifier(invoked) && invoked.getText() === boundName && Node.isAwaitExpression(inner.getParent());
-            });
+            return Node.isIdentifier(invoked) && invoked.getText() === boundName && Node.isAwaitExpression(inner.getParent());
+        });
         const catchClause = tryStatement.getCatchClause();
 
-        return invokesParameter && catchClause !== undefined && catchClause.getDescendantsOfKind(SyntaxKind.ThrowStatement).length > 0;
+        return invokesParameter && catchClause !== undefined && descendantsOfKind(catchClause, SyntaxKind.ThrowStatement).length > 0;
     });
 };
 

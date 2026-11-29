@@ -112,8 +112,8 @@ const conditionReferences = (condition: TsNode, name: string): boolean =>
 const exitsControlFlow = (node: TsNode): boolean =>
     Node.isThrowStatement(node) ||
     Node.isReturnStatement(node) ||
-    node.getDescendantsOfKind(SyntaxKind.ThrowStatement).length > 0 ||
-    node.getDescendantsOfKind(SyntaxKind.ReturnStatement).length > 0;
+    descendantsOfKind(node, SyntaxKind.ThrowStatement).length > 0 ||
+    descendantsOfKind(node, SyntaxKind.ReturnStatement).length > 0;
 
 /**
  * True when the handler gates control flow on `name` — an `if` whose condition reads
@@ -121,9 +121,9 @@ const exitsControlFlow = (node: TsNode): boolean =>
  * tell: the developer treats a non-null `normalizeId` result as permission to proceed.
  */
 const hasNullGate = (handler: InspectableHandler, name: string): boolean =>
-    handler
-        .getDescendantsOfKind(SyntaxKind.IfStatement)
-        .some((ifStatement) => conditionReferences(ifStatement.getExpression(), name) && exitsControlFlow(ifStatement.getThenStatement()));
+    descendantsOfKind(handler, SyntaxKind.IfStatement).some(
+        (ifStatement) => conditionReferences(ifStatement.getExpression(), name) && exitsControlFlow(ifStatement.getThenStatement()),
+    );
 
 /**
  * The id-first `ctx.db` sink method (`get`/`patch`/`delete`) the handler applies to
@@ -176,9 +176,9 @@ const idSinkMethod = (handler: InspectableHandler, name: string): NormalizeIdAut
  * method call does NOT match: there `ctx` is the receiver, not an argument.
  */
 const delegatesContextToHelper = (handler: InspectableHandler): boolean =>
-    handler
-        .getDescendantsOfKind(SyntaxKind.CallExpression)
-        .some((call) => call.getArguments().some((argument) => contextSurfacePathOf(chainRootOf(argument)) !== undefined));
+    descendantsOfKind(handler, SyntaxKind.CallExpression).some((call) =>
+        call.getArguments().some((argument) => contextSurfacePathOf(chainRootOf(argument)) !== undefined),
+    );
 
 /**
  * True when the handler contains an equality comparison with a property-access
@@ -190,7 +190,7 @@ const delegatesContextToHelper = (handler: InspectableHandler): boolean =>
  * IDOR-shaped handler (validate, gate, use, with no field comparison) still fires.
  */
 const comparesRowProperty = (handler: InspectableHandler): boolean =>
-    handler.getDescendantsOfKind(SyntaxKind.BinaryExpression).some((binary) => {
+    descendantsOfKind(handler, SyntaxKind.BinaryExpression).some((binary) => {
         if (!EQUALITY_OPERATORS.has(binary.getOperatorToken().getKind())) {
             return false;
         }

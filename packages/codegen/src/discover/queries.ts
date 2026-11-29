@@ -3,7 +3,7 @@ import { Node, SyntaxKind } from "ts-morph";
 
 import type { FunctionIR, QueryReadIR } from "../ir";
 import { startLineOf } from "../line-number";
-import { collectCallRows } from "./ast";
+import { collectCallRows, descendantsOfKind } from "./ast";
 import { callSiteScopeOf, withCallerVisibility } from "./attribution";
 import { isDatabaseAccessor } from "./database-calls";
 
@@ -116,7 +116,7 @@ const comparatorsIn = (expression: TsNode, parameter: string): Set<string> => {
     const comparators = new Set<string>();
 
     // The expression itself can be the call (`(q) => q.gt(…)`), which its descendants never include.
-    const calls = [expression, ...expression.getDescendantsOfKind(SyntaxKind.CallExpression)].filter((node) => Node.isCallExpression(node));
+    const calls = [expression, ...descendantsOfKind(expression, SyntaxKind.CallExpression)].filter((node) => Node.isCallExpression(node));
 
     for (const call of calls) {
         const callee = call.getExpression();
@@ -168,8 +168,7 @@ const returnedExpressionsOf = (callback: TsNode): Expression[] | undefined => {
         return Node.isExpression(body) ? [body] : undefined;
     }
 
-    const returned = body
-        .getDescendantsOfKind(SyntaxKind.ReturnStatement)
+    const returned = descendantsOfKind(body, SyntaxKind.ReturnStatement)
         .filter(
             (statement) =>
                 statement.getFirstAncestor((ancestor) => Node.isArrowFunction(ancestor) || Node.isFunctionExpression(ancestor))?.compilerNode ===
@@ -203,7 +202,7 @@ const indexBoundsOf = (callback: TsNode, parameter: string): string[] | undefine
 const filterFieldsOf = (predicate: TsNode, parameter: string): string[] => {
     const fields = new Set<string>();
 
-    for (const access of predicate.getDescendantsOfKind(SyntaxKind.PropertyAccessExpression)) {
+    for (const access of descendantsOfKind(predicate, SyntaxKind.PropertyAccessExpression)) {
         const receiver = access.getExpression();
 
         if (Node.isIdentifier(receiver) && receiver.getText() === parameter) {
@@ -212,7 +211,7 @@ const filterFieldsOf = (predicate: TsNode, parameter: string): string[] => {
     }
 
     // `row["status"]` reads the same field as `row.status`, when the key is a literal.
-    for (const access of predicate.getDescendantsOfKind(SyntaxKind.ElementAccessExpression)) {
+    for (const access of descendantsOfKind(predicate, SyntaxKind.ElementAccessExpression)) {
         const receiver = access.getExpression();
         const key = access.getArgumentExpression();
 

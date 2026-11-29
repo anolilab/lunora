@@ -5,7 +5,7 @@ import type { ArgumentValidatorIR } from "../ir";
 import { startLineOf } from "../line-number";
 import { isServerSurfaceModule } from "../module-specifiers";
 import { procedureArgumentObjects } from "../procedure-argument-objects";
-import { listLunoraSourceFiles, lunoraRelativePath, propertyKeyName } from "./ast";
+import { descendantsOfKind, listLunoraSourceFiles, lunoraRelativePath, propertyKeyName } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { importAliases } from "./callee";
 import { classifyProcedureCall } from "./functions/classify-procedure-call";
@@ -227,8 +227,7 @@ const returnedExpressions = (body: Node): Node[] => {
         return [body.getBody()];
     }
 
-    return body
-        .getDescendantsOfKind(SyntaxKind.ReturnStatement)
+    return descendantsOfKind(body, SyntaxKind.ReturnStatement)
         .filter((statement) => enclosingFunction(statement)?.compilerNode === body.compilerNode)
         .flatMap((statement) => {
             const operand = returnOperand(statement);

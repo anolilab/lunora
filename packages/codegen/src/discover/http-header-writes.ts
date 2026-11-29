@@ -43,8 +43,8 @@ const staticHeaderName = (node: TsNode | undefined): string => {
  */
 const sanitizesRequestInput = (root: TsNode, requestName: string): boolean => {
     const calls = Node.isCallExpression(root)
-        ? [root, ...root.getDescendantsOfKind(SyntaxKind.CallExpression)]
-        : root.getDescendantsOfKind(SyntaxKind.CallExpression);
+        ? [root, ...descendantsOfKind(root, SyntaxKind.CallExpression)]
+        : descendantsOfKind(root, SyntaxKind.CallExpression);
 
     return calls.some((call) => SANITIZER_CALLEES.has(calleeName(call.getExpression()) ?? "") && referencesRequestInput(call, requestName));
 };
@@ -214,11 +214,11 @@ const collectFromCallExpression = (call: CallExpression, context: CollectContext
 /** Collect every request-tainted header write inside one `httpAction` handler. */
 const headerWritesInHandler = (handler: InspectableHandler, context: CollectContext): void => {
     // Scan from the handler node (not its body) so a concise-body arrow — `httpAction((ctx, req) => new Response(...))` — is covered too.
-    for (const newExpression of handler.getDescendantsOfKind(SyntaxKind.NewExpression)) {
+    for (const newExpression of descendantsOfKind(handler, SyntaxKind.NewExpression)) {
         collectFromNewExpression(newExpression, context);
     }
 
-    for (const call of handler.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+    for (const call of descendantsOfKind(handler, SyntaxKind.CallExpression)) {
         collectFromCallExpression(call, context);
     }
 };

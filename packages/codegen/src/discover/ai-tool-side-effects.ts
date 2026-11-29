@@ -65,7 +65,7 @@ const sideEffectLabel = (call: CallExpression): string | undefined => {
 
 /** The first privileged side-effect label reached inside a `tool({ execute })` construction, or `undefined` when the tool performs none. */
 const toolSideEffect = (toolCall: CallExpression): string | undefined => {
-    for (const call of toolCall.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+    for (const call of descendantsOfKind(toolCall, SyntaxKind.CallExpression)) {
         const label = sideEffectLabel(call);
 
         if (label !== undefined) {
@@ -160,7 +160,7 @@ const generationsInSourceFile = (sourceFile: SourceFile, relativePath: string): 
 
         let sideEffect: string | undefined;
 
-        for (const toolCall of optionsArgument.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+        for (const toolCall of descendantsOfKind(optionsArgument, SyntaxKind.CallExpression)) {
             if (calleeName(toolCall.getExpression()) !== "tool") {
                 continue;
             }

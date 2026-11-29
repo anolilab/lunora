@@ -8,7 +8,7 @@ import { Node, SyntaxKind } from "ts-morph";
 import { CodegenDiagnosticError, diagnosticAt } from "../diagnostics";
 import type { AgentIR, CronJobIR, WorkflowIR } from "../ir";
 import { isCronSourceModule } from "../module-specifiers";
-import { declarationLineOf, functionKeyOf, listLunoraSourceFiles, lunoraRelativePath, propertyKeyName } from "./ast";
+import { declarationLineOf, descendantsOfKind, functionKeyOf, listLunoraSourceFiles, lunoraRelativePath, propertyKeyName } from "./ast";
 
 /** All builder method names — the structured schedules plus the raw `.cron`. */
 const CRON_METHODS = new Set<string>([...CRON_SCHEDULE_KINDS, "cron"]);
@@ -489,7 +489,7 @@ const discoverCrons = (
             continue;
         }
 
-        for (const call of source.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+        for (const call of descendantsOfKind(source, SyntaxKind.CallExpression)) {
             const callee = call.getExpression();
 
             if (!Node.isPropertyAccessExpression(callee)) {

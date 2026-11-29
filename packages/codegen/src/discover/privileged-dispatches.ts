@@ -95,7 +95,8 @@ const isUnderPath = (text: string, prefix: string): boolean => text === prefix |
  * would otherwise be missed.
  */
 const propertyAccessesIn = (node: TsNode): TsNode[] => {
-    const accesses: TsNode[] = node.getDescendantsOfKind(SyntaxKind.PropertyAccessExpression);
+    // A copy: the descendant list is shared, and the node itself may be added below.
+    const accesses: TsNode[] = [...descendantsOfKind(node, SyntaxKind.PropertyAccessExpression)];
 
     if (Node.isPropertyAccessExpression(node)) {
         accesses.push(node);
@@ -153,7 +154,7 @@ const declaredNames = (declaration: TsNode): string[] => {
     }
 
     // `const { a, b } = payload` / `const [a] = payload` — every bound element name.
-    return nameNode.getDescendantsOfKind(SyntaxKind.BindingElement).map((element) => element.getName());
+    return descendantsOfKind(nameNode, SyntaxKind.BindingElement).map((element) => element.getName());
 };
 
 /** Array iterators whose first callback parameter is each element — each message, on a batch's `messages`. */
@@ -211,7 +212,7 @@ const queuePayloadPrefixes = (handler: HandlerFunction): string[] => {
 
     const prefixes = [messages];
 
-    for (const loop of handler.getDescendantsOfKind(SyntaxKind.ForOfStatement)) {
+    for (const loop of descendantsOfKind(handler, SyntaxKind.ForOfStatement)) {
         if (loop.getExpression().getText() !== messages) {
             continue;
         }
@@ -225,7 +226,7 @@ const queuePayloadPrefixes = (handler: HandlerFunction): string[] => {
     }
 
     // A callback is the other way a message reaches the handler body (`batch.messages.forEach(m => …)`).
-    for (const call of handler.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+    for (const call of descendantsOfKind(handler, SyntaxKind.CallExpression)) {
         const message = messageParameterOf(call, messages);
 
         if (message !== undefined) {
@@ -291,7 +292,7 @@ const collectPayload = (handler: HandlerFunction, kind: "queue" | "workflow", co
         return identifiersIn(node).some((identifier) => names.has(identifier.getText()));
     };
 
-    for (const declaration of handler.getDescendantsOfKind(SyntaxKind.VariableDeclaration)) {
+    for (const declaration of descendantsOfKind(handler, SyntaxKind.VariableDeclaration)) {
         const initializer = declaration.getInitializer();
 
         if (initializer && referencesPayload(initializer)) {
@@ -339,7 +340,7 @@ const dispatchesInHandler = (handler: HandlerFunction, kind: "queue" | "workflow
     const runCallees = new Set(context.runCallees);
     const found: PrivilegedDispatchIR[] = [];
 
-    for (const call of handler.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+    for (const call of descendantsOfKind(handler, SyntaxKind.CallExpression)) {
         const callee = call.getExpression();
         const isReceiverDispatch =
             Node.isPropertyAccessExpression(callee) && RUN_METHODS.has(callee.getName()) && receivers.has(callee.getExpression().getText());

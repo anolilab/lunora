@@ -6,7 +6,7 @@ import { Node, SyntaxKind } from "ts-morph";
 
 import type { IdentityClaimReadIR } from "../ir";
 import { startLineOf } from "../line-number";
-import { collectNodeRows, isConstDeclaration, isWriteTarget, outermostValueWrapper, propertyKeyName, unwrapExpression } from "./ast";
+import { collectNodeRows, descendantsOfKind, isConstDeclaration, isWriteTarget, outermostValueWrapper, propertyKeyName, unwrapExpression } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import discoverAuthClaims from "./auth-claims";
 import { calleeName } from "./callee";
@@ -65,7 +65,7 @@ const resolveDeclaredClaims = (project: Project, lunoraDirectory: string): Set<s
 
     const source = project.getSourceFile(identityPath) ?? project.addSourceFileAtPath(identityPath);
 
-    for (const call of source.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+    for (const call of descendantsOfKind(source, SyntaxKind.CallExpression)) {
         if (calleeName(call.getExpression()) !== "defineIdentity") {
             continue;
         }

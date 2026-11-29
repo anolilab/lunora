@@ -3,6 +3,8 @@ import { posix } from "node:path";
 import type { ImportDeclaration, SourceFile, Symbol as TsSymbol, Type } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
+import { descendantsOfKind } from "../../ast";
+
 /**
  * The one user-land module a generated file DOES import from. `emitApi` /
  * `emitFunctions` emit `import type { Doc, Id } from "./dataModel.js"` for
@@ -625,7 +627,7 @@ const annotationRendering = (declaration: Node, node: Node, handlerFilePath: str
 
     let needsRenaming = false;
 
-    for (const reference of [annotation, ...annotation.getDescendantsOfKind(SyntaxKind.TypeReference)].filter((candidate) => Node.isTypeReference(candidate))) {
+    for (const reference of [annotation, ...descendantsOfKind(annotation, SyntaxKind.TypeReference)].filter((candidate) => Node.isTypeReference(candidate))) {
         // Resolved through `getAliasedSymbol()` for an `import type { X }`,
         // exactly as `resolveValidatorAlias` does — otherwise the symbol is the
         // `ImportSpecifier`, which is neither an interface nor a type alias, so

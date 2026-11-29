@@ -2,7 +2,7 @@ import type { Node as TsNode, Project, SourceFile, VariableDeclaration } from "t
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { AdminRouteIR } from "../ir";
-import { declarationLineOf, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
+import { declarationLineOf, descendantsOfKind, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { httpRouteChainOf } from "./http-route-grammar";
 
@@ -40,13 +40,13 @@ const GUARD_NAMES = new Set([
  * nor comments can spuriously clear the route.
  */
 const handlerReferencesGuard = (handlerBody: TsNode): boolean => {
-    for (const access of handlerBody.getDescendantsOfKind(SyntaxKind.PropertyAccessExpression)) {
+    for (const access of descendantsOfKind(handlerBody, SyntaxKind.PropertyAccessExpression)) {
         if (GUARD_NAMES.has(access.getName())) {
             return true;
         }
     }
 
-    for (const call of handlerBody.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+    for (const call of descendantsOfKind(handlerBody, SyntaxKind.CallExpression)) {
         const callee = call.getExpression();
 
         if (Node.isIdentifier(callee) && GUARD_NAMES.has(callee.getText())) {

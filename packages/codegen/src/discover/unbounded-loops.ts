@@ -3,7 +3,7 @@ import { Node, SyntaxKind } from "ts-morph";
 
 import type { UnboundedLoopIR } from "../ir";
 import { startLineOf } from "../line-number";
-import { collectNodeRows, isFunctionLike, isSameNode, unwrapExpression } from "./ast";
+import { collectNodeRows, descendantsOfKind, isFunctionLike, isSameNode, unwrapExpression } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { escapes, jumpsIn, jumpTargetOf, sharesFunctionWith } from "./jumps";
 
@@ -26,15 +26,14 @@ const isAbortCheck = (node: TsNode): boolean => {
  */
 const hasExit = (loop: Loop): boolean =>
     jumpsIn(loop).some((jump) => escapes(jump, loop) || (Node.isBreakStatement(jump) && isSameNode(jumpTargetOf(jump), loop))) ||
-    loop.getDescendantsOfKind(SyntaxKind.CallExpression).some((call) => isAbortCheck(call) && sharesFunctionWith(call, loop));
+    descendantsOfKind(loop, SyntaxKind.CallExpression).some((call) => isAbortCheck(call) && sharesFunctionWith(call, loop));
 
 /**
  * `true` when the loop `yield`s from its own generator — `while (true) yield
  * next++` is a lazy infinite sequence, paused at every `yield` and pulled only
  * as far as its consumer asks, not a hang.
  */
-const yieldsFromLoop = (loop: Loop): boolean =>
-    loop.getDescendantsOfKind(SyntaxKind.YieldExpression).some((expression) => sharesFunctionWith(expression, loop));
+const yieldsFromLoop = (loop: Loop): boolean => descendantsOfKind(loop, SyntaxKind.YieldExpression).some((expression) => sharesFunctionWith(expression, loop));
 
 /**
  * The loop's condition expression: while/do are `ExpressionedNode`s
