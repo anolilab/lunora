@@ -2,6 +2,7 @@ import { readRequestLog, REQUEST_LOG_TABLE } from "@lunora/observability";
 import { ADMIN_FUNCTIONS } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { encodeIdentityHeader } from "../../../shared/identity-header";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import createSqliteExec from "./_helpers/node-sqlite";
@@ -30,6 +31,9 @@ class BufferShard extends ShardDO {
     /** Subscription-refresh passes: the post-response drain runs `dispatchReactors` once per pass. */
     public refreshPasses = 0;
 
+    /** The args and identity objects the last handler saw, kept so a test can mutate them after the dispatch. */
+    public retained: { args?: Record<string, unknown>; identity?: Record<string, unknown> } = {};
+
     public constructor(
         state: ShardDOState,
         env: Record<string, unknown>,
@@ -38,11 +42,12 @@ class BufferShard extends ShardDO {
         super(state, env);
     }
 
-    // eslint-disable-next-line class-methods-use-this -- test double: the dispatch result is fixed, no shard state is needed
-    public override async handleRpc(functionPath: string): Promise<unknown> {
+    public override async handleRpc(functionPath: string, args: Record<string, unknown> = {}): Promise<unknown> {
         if (functionPath.startsWith("boom:")) {
             throw new Error("boom");
         }
+
+        this.retained = { args, identity: this.getCurrentIdentity() };
 
         return { ok: true };
     }
@@ -102,10 +107,10 @@ const stateFor = (database: ReturnType<typeof createSqliteExec>, probe: Probe): 
     };
 };
 
-const rpc = (functionPath: string): Request =>
+const rpc = (functionPath: string, args: Record<string, unknown> = {}, headers: Record<string, string> = {}): Request =>
     new Request("https://shard.internal/rpc", {
-        body: JSON.stringify({ args: {}, functionPath }),
-        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ args, functionPath }),
+        headers: { "content-type": "application/json", ...headers },
         method: "POST",
     });
 
@@ -386,6 +391,28 @@ describe("shardDO request-log batching", () => {
             await shard.fetch(rpc("q:63"));
 
             expect(rowCount(database)).toBe(64);
+        });
+    });
+
+    it("stores the args and identity as they were at dispatch, not as a handler later mutates them", async () => {
+        expect.assertions(3);
+
+        await withShard({}, async (shard, database) => {
+            await shard.fetch(rpc("q:keep", { filter: { plan: "free" } }, { "x-lunora-identity": encodeIdentityHeader({ plan: "free" }) }));
+
+            const { args, identity } = shard.retained;
+
+            expect(identity).toStrictEqual({ plan: "free" });
+
+            (args!["filter"] as { plan: string }).plan = "enterprise";
+            identity!["plan"] = "enterprise";
+
+            shard.flushRequestLog();
+
+            const [row] = readRequestLog(database.sql);
+
+            expect(row?.redactedArgs).toStrictEqual({ filter: { plan: "free" } });
+            expect(row?.identity).toStrictEqual({ plan: "free" });
         });
     });
 });

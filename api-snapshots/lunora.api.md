@@ -3801,6 +3801,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
+### `RequestLogRowValues` (type)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
 ### `RequestLogWriteOptions` (interface)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
@@ -3897,11 +3901,15 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
-### `appendRequestLogEntries` (const)
+### `appendRequestLogRows` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `applyHostRootSpan` (const)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `buildRequestLogRow` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 

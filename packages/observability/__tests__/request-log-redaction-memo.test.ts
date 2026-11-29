@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { maskCredentials } from "../../../shared/credential-redaction";
 import type { AppendRequestLogEntry, RequestLogWriteOptions } from "../src/request-log";
-import { appendRequestLogEntries, readRequestLog, redactArgs } from "../src/request-log";
+import { appendRequestLogRows, buildRequestLogRow, readRequestLog, redactArgs } from "../src/request-log";
 import createSqliteExec from "./_helpers/node-sqlite";
 
 vi.mock(import("../../../shared/credential-redaction"), async (importOriginal) => {
@@ -21,7 +21,7 @@ const logAll = (values: ReadonlyArray<unknown>, options?: RequestLogWriteOptions
 
     try {
         for (const value of values) {
-            appendRequestLogEntries(database.sql, [entry(value)], options);
+            appendRequestLogRows(database.sql, [buildRequestLogRow(entry(value), options?.captureRaw)], options);
         }
 
         return readRequestLog(database.sql)

@@ -18,6 +18,7 @@ import type {
     LogEventInput,
     MetricHistoryOptions,
     QueryStatEntry,
+    RequestLogRowValues,
     RequestLogWriteOptions,
     SpanCollection,
     SpanCollector,
@@ -26,8 +27,9 @@ import type {
     TraceAnchor,
 } from "@lunora/observability";
 import {
-    appendRequestLogEntries,
+    appendRequestLogRows,
     applyHostRootSpan,
+    buildRequestLogRow,
     buildSecurityAudit,
     createDatabaseTally,
     createMetrics,
@@ -3250,7 +3252,7 @@ abstract class ShardDO {
      * memos that match every table, so finding one is a scan over every socket
      * per dispatch.
      */
-    private readonly pendingRequestLog: AppendRequestLogEntry[] = [];
+    private readonly pendingRequestLog: RequestLogRowValues[] = [];
 
     /** Armed when the first entry enters an empty {@link ShardDO.pendingRequestLog}; any write of the buffer clears it. */
     private requestLogTimer: ReturnType<typeof setTimeout> | undefined;
@@ -9038,7 +9040,7 @@ abstract class ShardDO {
     protected flushRequestLog(): void {
         const config = this.requestLogConfig();
 
-        this.writePendingRequestLog({ captureRaw: config.captureRaw, retention: config.retention });
+        this.writePendingRequestLog(config.retention);
     }
 
     /** The `connect` control frame: verify a pending socket, send its identity, and fire `onConnect` once. */
@@ -12665,7 +12667,7 @@ abstract class ShardDO {
      * Best-effort, exactly like `recordFunctionCall`'s durable upsert: a SQL
      * failure (e.g. a test double without a `sql` handle) must NEVER turn a
      * served request into a failed one, so it is swallowed. Args are redacted
-     * inside `appendRequestLogEntries` so a raw value never reaches the table.
+     * inside `buildRequestLogRow` so a raw value never reaches the table.
      *
      * The correlated fields all come from data the dispatch already holds, with
      * no extra hot-path bookkeeping. `tablesWritten` is snapshotted from
@@ -12769,7 +12771,15 @@ abstract class ShardDO {
         // rows that ran on the previous version.
         const attributed = this.attributeToDeploy(entry);
 
-        this.pendingRequestLog.push(attributed);
+        // The row is built here, at dispatch, into primitives (redacted JSON, encoded
+        // table lists, fingerprint). Buffering the entry instead held the dispatch's
+        // args and identity objects by reference, and a handler's later mutation of
+        // them reached the stored row. `captureRaw` applies here; retention at the write.
+        try {
+            this.pendingRequestLog.push(buildRequestLogRow(attributed, config.captureRaw));
+        } catch {
+            // Best-effort: an unserialisable entry is skipped, never fails the caller.
+        }
 
         // An unbuffered row carries the buffered ones ahead of it, so `seq` keeps
         // dispatch order. A batch of successes is not marked changed, exactly as a
@@ -12777,8 +12787,8 @@ abstract class ShardDO {
         // subscription-refresh passes. The error and container callers mark after
         // their own write, which carries the batch with it.
         if (!buffered || this.pendingRequestLog.length >= Math.min(this.functionMetrics.metricsFlushEvery(), REQUEST_LOG_MAX_BATCH)) {
-            this.writePendingRequestLog(writeOptions);
-        } else {
+            this.writePendingRequestLog(config.retention);
+        } else if (this.pendingRequestLog.length > 0) {
             this.armRequestLogTimer();
         }
 
@@ -12796,7 +12806,7 @@ abstract class ShardDO {
      * buffer is emptied before the write, so a failing SQL handle drops the batch
      * instead of failing the request or growing the buffer forever.
      */
-    private writePendingRequestLog(writeOptions: RequestLogWriteOptions): void {
+    private writePendingRequestLog(retention: number | undefined): void {
         if (this.requestLogTimer !== undefined) {
             clearTimeout(this.requestLogTimer);
             this.requestLogTimer = undefined;
@@ -12809,7 +12819,7 @@ abstract class ShardDO {
         const batch = this.pendingRequestLog.splice(0);
 
         try {
-            appendRequestLogEntries(this.shardHost.sql, batch, writeOptions);
+            appendRequestLogRows(this.shardHost.sql, batch, { retention });
         } catch {
             // Best-effort: never let request-log persistence fail the caller.
         }

@@ -92,12 +92,14 @@ export type {
     ReadRequestLogOptions,
     RequestLogEntry,
     RequestLogResult,
+    RequestLogRowValues,
     RequestLogWriteOptions,
     RequestOutcome,
     SensitiveScope,
 } from "./request-log";
 export {
-    appendRequestLogEntries,
+    appendRequestLogRows,
+    buildRequestLogRow,
     createSensitiveScope,
     emitLogEvent,
     emitRequestLogEvent,

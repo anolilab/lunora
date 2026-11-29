@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { appendRequestLogEntries, emitRequestLogEvent, redactArgs } from "../src/request-log";
+import { appendRequestLogRows, buildRequestLogRow, emitRequestLogEvent, redactArgs } from "../src/request-log";
 import createSqliteExec from "./_helpers/node-sqlite";
 
 const { maskCalls } = vi.hoisted(() => {
@@ -58,7 +58,7 @@ describe("emitRequestLogEvent sharing the append-path redaction", () => {
 
             maskCalls.count = 0;
 
-            appendRequestLogEntries(database.sql, [entry]);
+            appendRequestLogRows(database.sql, [buildRequestLogRow(entry)]);
             emitRequestLogEvent(entry);
 
             expect(maskCalls.count).toBe(2);
@@ -78,7 +78,7 @@ describe("emitRequestLogEvent sharing the append-path redaction", () => {
             for (const captureRaw of [false, true]) {
                 const entry = dispatch();
 
-                appendRequestLogEntries(database.sql, [entry], { captureRaw });
+                appendRequestLogRows(database.sql, [buildRequestLogRow(entry, captureRaw)]);
                 emitRequestLogEvent(entry, { captureRaw });
 
                 const event = JSON.parse(emittedLine(log)) as { args: unknown; identity: unknown };
