@@ -89,23 +89,16 @@ Record an auth attempt or failure and read the failure rate. Attempts are kept i
 60-second buckets (`AUTH_METRICS_BUCKET_MS`), and the table keeps 1440 buckets
 (`AUTH_METRICS_BUCKET_RETENTION`).
 
-### `appendRequestLogEntry(sql, entry, options?)` and `readRequestLog(sql, options?)`
-
-**Type:** `(sql: SqlExec, entry: AppendRequestLogEntry, options?: RequestLogWriteOptions) => void`
-and `(sql: SqlExec, options?: ReadRequestLogOptions) => RequestLogEntry[]`
-
-Append one row per function dispatch to the durable request log and read the rows
-back.
-
-### `appendRequestLogEntries(sql, entries, options?)`
+### `appendRequestLogEntries(sql, entries, options?)` and `readRequestLog(sql, options?)`
 
 **Type:** `(sql: SqlExec, entries: ReadonlyArray<AppendRequestLogEntry>, options?: RequestLogWriteOptions) => void`
+and `(sql: SqlExec, options?: ReadRequestLogOptions) => RequestLogEntry[]`
 
-Append several dispatches in order, each keeping its own `ts` and redacted exactly as
-`appendRequestLogEntry` redacts one, then trim to the newest `retention` rows. The
-single-entry form trims once per minute; this one trims on every call, so the table
-never holds more than `retention` rows after it returns. The Durable Object uses it
-to write successful dispatches in batches.
+Append function dispatches to the durable request log, one row each in the order
+given, and read the rows back. Each row keeps its own `ts`, and args, identity and
+error messages are redacted on the way in. Every append trims the log to the newest
+`retention` rows (default 1000). The Durable Object writes successful dispatches in
+batches and errors at once.
 
 ### `readMetricHistory(sql, options?)`
 

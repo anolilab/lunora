@@ -10,7 +10,7 @@
  * write re-ran. The error-grouping fingerprint hash is captured from the RAW
  * message at write time (before redaction) and stored alongside the row, so
  * masking PII in the message can't change which Issue a row groups into — see
- * {@link appendRequestLogEntry} and {@link readErrorIssues}.
+ * {@link appendRequestLogEntries} and {@link readErrorIssues}.
  *
  * Each row also carries the dispatch's `trace_id`. Note the deliberate
  * retention asymmetry: this table is DURABLE and bounded by row count, while
@@ -47,18 +47,10 @@ import { normalizeLogFields, stringifyFieldValue } from "../../../shared/log-fie
 import type { IssueSeverity, IssueStatus } from "./issue-state";
 import { readIssueStates } from "./issue-state";
 import { isSmallJsonData } from "./json-data";
-import { pruneOncePerWindow } from "./prune-marker";
 import { runSql } from "./run-sql";
 
 /** Reserved append-only table backing the studio Logs tab. Auto-hidden from the data browser by the `__lunora` prefix. */
 const REQUEST_LOG_TABLE = "__lunora_reqlog__";
-
-/**
- * Window for the retention trim: it runs on the first append per minute per
- * storage handle (the metrics recorders' {@link pruneOncePerWindow} gate), not on
- * every dispatch, so the table can overshoot `retention` by one minute of appends.
- */
-const REQUEST_LOG_PRUNE_WINDOW_MS = 60_000;
 
 /** Most recent entries kept; older rows are trimmed after each append so the log stays bounded. */
 const REQUEST_LOG_RETENTION = 1000;
@@ -199,7 +191,7 @@ interface ErrorIssue {
     /**
      * Stable 16-char grouping hash over `functionPath :: bucket(message)`,
      * computed from the RAW (pre-redaction) message at write time and stored on
-     * the row — see {@link appendRequestLogEntry} — so redacting `sampleMessage`
+     * the row — see {@link appendRequestLogEntries} — so redacting `sampleMessage`
      * below can't change the grouping.
      */
     hash: string;
@@ -858,8 +850,8 @@ const NO_SENSITIVE_SCOPE: SensitiveScope = { ...createSensitiveScope([]), add: (
 /**
  * SQL handles whose request-log table (and its back-filled columns) have already
  * been ensured in this isolate. Every read and write path calls
- * {@link ensureRequestLogTable} defensively and `appendRequestLogEntry` runs once
- * per RPC dispatch, so without memoizing, every dispatch re-ran `CREATE TABLE IF
+ * {@link ensureRequestLogTable} defensively and `appendRequestLogEntries` runs on
+ * every write, so without memoizing, every write re-ran `CREATE TABLE IF
  * NOT EXISTS` plus the two back-fill `ALTER TABLE`s below — and an `ALTER` for a
  * column that already exists THROWS, so two SQLite errors were being constructed
  * and swallowed per dispatch forever. `getRequestLog`/`getIssues` pay it twice
@@ -879,7 +871,7 @@ const ensuredHandles = new WeakSet<SqlExec>();
  * call it defensively.
  *
  * `error_fingerprint` is the {@link fingerprintError} grouping hash captured
- * from the RAW `error_message` at write time, before {@link appendRequestLogEntry}
+ * from the RAW `error_message` at write time, before {@link appendRequestLogEntries}
  * redacts it — see that function's docstring. `trace_id` is the dispatch's W3C
  * trace id, the correlation key to the span ring and to whatever collector
  * `otlpSink` ships to.
@@ -1025,101 +1017,27 @@ const redactedValue = (value: unknown, captureRaw: boolean): unknown => {
     return remembered === undefined ? redactArgs(value, captureRaw) : remembered.value;
 };
 
-/** The one 17-column row both append paths write, so the batched path cannot drift from the single one. */
-const insertRequestLogRow = (sql: SqlExec, entry: AppendRequestLogEntry, captureRaw: boolean): void => {
-    // Fingerprint the RAW message — `fingerprintError` is pure/synchronous and
-    // cheap, so this costs nothing on the (rare) error path. `undefined` on a
-    // success row: `readErrorIssues` only ever reads `outcome = 'error'` rows.
-    const errorFingerprint =
-        entry.outcome === "error" && entry.errorMessage !== undefined
-            ? fingerprintError({ functionPath: entry.functionPath, message: entry.errorMessage }).hash
-            : undefined;
-
-    runSql(
-        sql,
-        `INSERT INTO "${REQUEST_LOG_TABLE}"
-            (ts, function_path, shard_key, user_id, identity, args, outcome, error_message, error_fingerprint, trace_id, deployment_id, version_tag, duration_ms, tables_read, tables_written, cache_hit, subscriptions_rerun)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        entry.ts,
-        entry.functionPath,
-        // eslint-disable-next-line unicorn/no-null -- SQL NULL is the correct value for a request with no shard key / anonymous caller / absent field.
-        entry.shardKey ?? null,
-        // eslint-disable-next-line unicorn/no-null -- anonymous request: no acting user.
-        entry.userId ?? null,
-        // Identity claims (email/name/roles) are PII, so they're redacted by
-        // default exactly like args — keeping the envelope's shape for the
-        // studio while keeping raw PII out of the durable log. The opaque
-        // `user_id` column above stays raw; it's the non-PII correlation key the
-        // `getRequestLog` filters key on.
-        // eslint-disable-next-line unicorn/no-null -- anonymous request or no claims attached.
-        entry.identity === undefined ? null : redactedJson(entry.identity, captureRaw),
-        // eslint-disable-next-line unicorn/no-null -- no args were sent on this dispatch.
-        entry.redactedArgs === undefined ? null : redactedJson(entry.redactedArgs, captureRaw),
-        entry.outcome,
-        // eslint-disable-next-line unicorn/no-null -- success path: no error message. Redacted like args/identity — see the module docstring on `redactArgs`.
-        entry.errorMessage === undefined ? null : redactArgs(entry.errorMessage, captureRaw),
-        // eslint-disable-next-line unicorn/no-null -- success path, or a legacy row appended before this column existed.
-        errorFingerprint ?? null,
-        // Never redacted: a trace id is a random 32-hex identifier, not user
-        // data, and redacting it would destroy the only thing it is for.
-        // eslint-disable-next-line unicorn/no-null -- dispatch with no ambient trace, or a legacy row appended before this column existed.
-        entry.traceId ?? null,
-        // Deploy attribution, never redacted for the same reason as `trace_id`:
-        // an opaque deployment id / version tag is Cloudflare's own identifier,
-        // not user data, and it is the whole point of the column — grouping the
-        // log by it is what answers "did this start with a deploy?".
-        // eslint-disable-next-line unicorn/no-null -- `version_metadata` binding not declared, or a legacy row appended before this column existed.
-        entry.deploymentId ?? null,
-        // eslint-disable-next-line unicorn/no-null -- binding absent, or the deploy carried no version tag.
-        entry.versionTag ?? null,
-        entry.durationMs,
-        encodeTables(entry.tablesRead),
-        encodeTables(entry.tablesWritten),
-        cacheHitColumn(entry.cacheHit),
-        entry.subscriptionsReRun ?? 0,
-    );
-};
-
 /**
- * Append one dispatch to the request log, then — once per
- * {@link REQUEST_LOG_PRUNE_WINDOW_MS} window — trim the log back to the most
- * recent `retention` rows (default {@link REQUEST_LOG_RETENTION}). Creates the
- * table first so callers needn't. Args/identity/error message are redacted here
- * so a raw value never reaches the durable table — callers pass the unredacted
- * entry and rely on this, unless `captureRaw` (dev only) is set. `retention` is
- * the operator's `LUNORA_REQUEST_LOG_RETENTION` override, threaded in by the
- * dispatch site.
+ * Append dispatches to the request log in `entries` order (so `seq` follows it),
+ * each keeping its own `ts`, then trim the log to the most recent `retention`
+ * rows (default {@link REQUEST_LOG_RETENTION}). Creates the table first so callers
+ * needn't. Args/identity/error message are redacted here so a raw value never
+ * reaches the durable table — callers pass the unredacted entries and rely on
+ * this, unless `captureRaw` (dev only) is set. `retention` is the operator's
+ * `LUNORA_REQUEST_LOG_RETENTION` override, threaded in by the dispatch site.
+ *
+ * The trim runs on every call rather than once per minute: the Durable Object
+ * batches successful dispatches, so calls are rare, and a windowed trim let a
+ * burst inside one minute grow the table far past `retention`. The table never
+ * holds more than `retention` rows after a call returns.
  *
  * The error-grouping fingerprint is computed from `entry.errorMessage` BEFORE
- * it's redacted below, and the resulting hash is persisted in
- * `error_fingerprint`. `readErrorIssues` groups off that stored hash instead of
- * recomputing `fingerprintError` from the (redacted) `error_message` column, so
- * masking a PII-bearing value — e.g. two different `<n>`-bucketed IDs that
- * redact to two different tag lengths (`<DL>` vs `<BANKACC>`) — can't split an
- * existing Issue or change its identity.
- */
-const appendRequestLogEntry = (sql: SqlExec, entry: AppendRequestLogEntry, options: RequestLogWriteOptions = {}): void => {
-    ensureRequestLogTable(sql);
-
-    const retention = options.retention ?? REQUEST_LOG_RETENTION;
-
-    insertRequestLogRow(sql, entry, options.captureRaw ?? false);
-
-    // Bounded retention: drop every row older than the most recent `retention`
-    // by `seq`, mirroring `trimCdcChanges`/audit trim. Windowed, so the bound
-    // holds up to one window's worth of appends past `retention`.
-    pruneOncePerWindow(sql, Math.floor(entry.ts / REQUEST_LOG_PRUNE_WINDOW_MS), "request-log", () => {
-        runSql(sql, `DELETE FROM "${REQUEST_LOG_TABLE}" WHERE seq <= (SELECT MAX(seq) - ? FROM "${REQUEST_LOG_TABLE}")`, retention);
-    });
-};
-
-/**
- * Append several dispatches in `entries` order (so `seq` follows it), each with
- * its own `ts`, redacted exactly as {@link appendRequestLogEntry} redacts one,
- * then trim to the most recent `retention` rows. The trim runs on every call,
- * not once per window: a batching caller writes rarely, and a windowed trim let
- * a burst inside one minute grow the table far past `retention`. The table
- * therefore never holds more than `retention` rows after a call returns.
+ * it's redacted, and the resulting hash is persisted in `error_fingerprint`.
+ * `readErrorIssues` groups off that stored hash instead of recomputing
+ * `fingerprintError` from the (redacted) `error_message` column, so masking a
+ * PII-bearing value — e.g. two different `<n>`-bucketed IDs that redact to two
+ * different tag lengths (`<DL>` vs `<BANKACC>`) — can't split an existing Issue
+ * or change its identity.
  *
  * One statement per row rather than one multi-row `INSERT`: 17 bound
  * parameters per row would cross workerd's 100-parameter ceiling at six rows.
@@ -1136,7 +1054,57 @@ const appendRequestLogEntries = (sql: SqlExec, entries: ReadonlyArray<AppendRequ
     const captureRaw = options.captureRaw ?? false;
 
     for (const entry of entries) {
-        insertRequestLogRow(sql, entry, captureRaw);
+        // Fingerprint the RAW message — `fingerprintError` is pure/synchronous and
+        // cheap, so this costs nothing on the (rare) error path. `undefined` on a
+        // success row: `readErrorIssues` only ever reads `outcome = 'error'` rows.
+        const errorFingerprint =
+            entry.outcome === "error" && entry.errorMessage !== undefined
+                ? fingerprintError({ functionPath: entry.functionPath, message: entry.errorMessage }).hash
+                : undefined;
+
+        runSql(
+            sql,
+            `INSERT INTO "${REQUEST_LOG_TABLE}"
+                (ts, function_path, shard_key, user_id, identity, args, outcome, error_message, error_fingerprint, trace_id, deployment_id, version_tag, duration_ms, tables_read, tables_written, cache_hit, subscriptions_rerun)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            entry.ts,
+            entry.functionPath,
+            // eslint-disable-next-line unicorn/no-null -- SQL NULL is the correct value for a request with no shard key / anonymous caller / absent field.
+            entry.shardKey ?? null,
+            // eslint-disable-next-line unicorn/no-null -- anonymous request: no acting user.
+            entry.userId ?? null,
+            // Identity claims (email/name/roles) are PII, so they're redacted by
+            // default exactly like args — keeping the envelope's shape for the
+            // studio while keeping raw PII out of the durable log. The opaque
+            // `user_id` column above stays raw; it's the non-PII correlation key the
+            // `getRequestLog` filters key on.
+            // eslint-disable-next-line unicorn/no-null -- anonymous request or no claims attached.
+            entry.identity === undefined ? null : redactedJson(entry.identity, captureRaw),
+            // eslint-disable-next-line unicorn/no-null -- no args were sent on this dispatch.
+            entry.redactedArgs === undefined ? null : redactedJson(entry.redactedArgs, captureRaw),
+            entry.outcome,
+            // eslint-disable-next-line unicorn/no-null -- success path: no error message. Redacted like args/identity — see the module docstring on `redactArgs`.
+            entry.errorMessage === undefined ? null : redactArgs(entry.errorMessage, captureRaw),
+            // eslint-disable-next-line unicorn/no-null -- success path, or a legacy row appended before this column existed.
+            errorFingerprint ?? null,
+            // Never redacted: a trace id is a random 32-hex identifier, not user
+            // data, and redacting it would destroy the only thing it is for.
+            // eslint-disable-next-line unicorn/no-null -- dispatch with no ambient trace, or a legacy row appended before this column existed.
+            entry.traceId ?? null,
+            // Deploy attribution, never redacted for the same reason as `trace_id`:
+            // an opaque deployment id / version tag is Cloudflare's own identifier,
+            // not user data, and it is the whole point of the column — grouping the
+            // log by it is what answers "did this start with a deploy?".
+            // eslint-disable-next-line unicorn/no-null -- `version_metadata` binding not declared, or a legacy row appended before this column existed.
+            entry.deploymentId ?? null,
+            // eslint-disable-next-line unicorn/no-null -- binding absent, or the deploy carried no version tag.
+            entry.versionTag ?? null,
+            entry.durationMs,
+            encodeTables(entry.tablesRead),
+            encodeTables(entry.tablesWritten),
+            cacheHitColumn(entry.cacheHit),
+            entry.subscriptionsReRun ?? 0,
+        );
     }
 
     runSql(
@@ -1561,7 +1529,7 @@ const readRequestLog = (sql: SqlExec, options: ReadRequestLogOptions = {}): Requ
  * `functionPath: "container:<name>"`.
  *
  * The grouping hash used per row is `row.error_fingerprint` when present —
- * computed by {@link appendRequestLogEntry} from the RAW message, before
+ * computed by {@link appendRequestLogEntries} from the RAW message, before
  * redaction, at write time — falling back to recomputing `fingerprintError`
  * from the stored (redacted) `error_message` only for a row written before that
  * column existed. `title`/`culprit` are always (re)computed from the stored
@@ -1688,7 +1656,6 @@ const readErrorIssues = (sql: SqlExec, options: ReadIssuesOptions = {}): ErrorIs
 
 export {
     appendRequestLogEntries,
-    appendRequestLogEntry,
     createSensitiveScope,
     emitLogEvent,
     emitRequestLogEvent,

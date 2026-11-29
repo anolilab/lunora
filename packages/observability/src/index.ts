@@ -98,7 +98,6 @@ export type {
 } from "./request-log";
 export {
     appendRequestLogEntries,
-    appendRequestLogEntry,
     createSensitiveScope,
     emitLogEvent,
     emitRequestLogEvent,

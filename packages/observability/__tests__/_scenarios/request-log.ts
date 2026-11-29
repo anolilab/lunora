@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { recordFunctionMetric } from "../../src/function-metrics";
 import { upsertIssueState } from "../../src/issue-state";
+import type { AppendRequestLogEntry } from "../../src/request-log";
 import {
     appendRequestLogEntries,
-    appendRequestLogEntry,
     emitLogEvent,
     emitRequestLogEvent,
     ensureRequestLogTable,
@@ -30,7 +29,7 @@ const TRACE_ID = "ab".repeat(16);
 const OTHER_TRACE_ID = "cd".repeat(16);
 
 /** One minimal `ok` entry, overridable per case. */
-const entry = (overrides: Partial<Parameters<typeof appendRequestLogEntry>[1]> = {}): Parameters<typeof appendRequestLogEntry>[1] => {
+const entry = (overrides: Partial<AppendRequestLogEntry> = {}): AppendRequestLogEntry => {
     return {
         durationMs: 5,
         functionPath: "messages:list",
@@ -55,7 +54,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry({ shardKey: "room-9", tablesRead: ["messages"], userId: "u1" }));
+                appendRequestLogEntries(database.sql, [entry({ shardKey: "room-9", tablesRead: ["messages"], userId: "u1" })]);
 
                 const rows = readRequestLog(database.sql);
 
@@ -88,7 +87,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry({ redactedArgs: { message: "hello world", password: "hunter2", nested: { token: "abc-123" } } }));
+                appendRequestLogEntries(database.sql, [entry({ redactedArgs: { message: "hello world", password: "hunter2", nested: { token: "abc-123" } } })]);
 
                 const [row] = readRequestLog(database.sql);
                 const args = row!.redactedArgs as Record<string, unknown>;
@@ -123,14 +122,14 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
                     return JSON.parse(text) as unknown;
                 };
 
-                appendRequestLogEntry(database.sql, entry({ identity, redactedArgs: args }));
-                appendRequestLogEntry(database.sql, entry({ identity: { ...identity }, redactedArgs: { ...args } }));
-                appendRequestLogEntry(database.sql, entry({ redactedArgs: args }), { captureRaw: true });
+                appendRequestLogEntries(database.sql, [entry({ identity, redactedArgs: args })]);
+                appendRequestLogEntries(database.sql, [entry({ identity: { ...identity }, redactedArgs: { ...args } })]);
+                appendRequestLogEntries(database.sql, [entry({ redactedArgs: args })], { captureRaw: true });
                 // Past the memo's size cap: redacted on the uncached path, the same way.
-                appendRequestLogEntry(database.sql, entry({ redactedArgs: large }));
+                appendRequestLogEntries(database.sql, [entry({ redactedArgs: large })]);
 
                 for (const lookAlike of lookAlikes) {
-                    appendRequestLogEntry(database.sql, entry({ redactedArgs: lookAlike }));
+                    appendRequestLogEntries(database.sql, [entry({ redactedArgs: lookAlike })]);
                 }
 
                 const rows = readRequestLog(database.sql).toSorted((a, b) => a.seq - b.seq);
@@ -156,8 +155,8 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry({ traceId: TRACE_ID }));
-                appendRequestLogEntry(database.sql, entry({ functionPath: "cron:sweep" }));
+                appendRequestLogEntries(database.sql, [entry({ traceId: TRACE_ID })]);
+                appendRequestLogEntries(database.sql, [entry({ functionPath: "cron:sweep" })]);
 
                 const rows = readRequestLog(database.sql);
 
@@ -175,8 +174,8 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry({ deploymentId: "dep-abc123", versionTag: "v42" }));
-                appendRequestLogEntry(database.sql, entry({ functionPath: "cron:sweep" }));
+                appendRequestLogEntries(database.sql, [entry({ deploymentId: "dep-abc123", versionTag: "v42" })]);
+                appendRequestLogEntries(database.sql, [entry({ functionPath: "cron:sweep" })]);
 
                 const rows = readRequestLog(database.sql);
 
@@ -196,7 +195,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry({ redactedArgs: { password: "hunter2" }, traceId: TRACE_ID }));
+                appendRequestLogEntries(database.sql, [entry({ redactedArgs: { password: "hunter2" }, traceId: TRACE_ID })]);
 
                 const [row] = readRequestLog(database.sql);
 
@@ -242,7 +241,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
                 database.raw(`INSERT INTO "${REQUEST_LOG_TABLE}" (ts, function_path, outcome, duration_ms) VALUES (?, ?, ?, ?)`, 900, "legacy:call", "ok", 3);
 
                 ensureRequestLogTable(database.sql);
-                appendRequestLogEntry(database.sql, entry({ traceId: OTHER_TRACE_ID }));
+                appendRequestLogEntries(database.sql, [entry({ traceId: OTHER_TRACE_ID })]);
 
                 const rows = readRequestLog(database.sql);
 
@@ -263,7 +262,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "boom", outcome: "error" }));
+                appendRequestLogEntries(database.sql, [entry({ errorMessage: "boom", outcome: "error" })]);
 
                 const [row] = readRequestLog(database.sql);
 
@@ -280,8 +279,8 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry({ cacheHit: true, functionPath: "messages:get" }));
-                appendRequestLogEntry(database.sql, entry({ cacheHit: false, functionPath: "messages:send", outcome: "ok", tablesWritten: ["messages"] }));
+                appendRequestLogEntries(database.sql, [entry({ cacheHit: true, functionPath: "messages:get" })]);
+                appendRequestLogEntries(database.sql, [entry({ cacheHit: false, functionPath: "messages:send", outcome: "ok", tablesWritten: ["messages"] })]);
 
                 const rows = readRequestLog(database.sql);
 
@@ -304,9 +303,8 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             try {
                 const total = REQUEST_LOG_RETENTION + 25;
 
-                // The trim is windowed per minute, so land the last append in the next window to trigger it.
                 for (let index = 0; index < total; index += 1) {
-                    appendRequestLogEntry(database.sql, entry({ functionPath: `fn:${String(index)}`, ts: index === total - 1 ? 61_000 : 1000 + index }));
+                    appendRequestLogEntries(database.sql, [entry({ functionPath: `fn:${String(index)}`, ts: 1000 + index })]);
                 }
 
                 const rows = readRequestLog(database.sql, { limit: REQUEST_LOG_RETENTION + 100 });
@@ -328,11 +326,8 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                // The last append lands in the next one-minute trim window, which triggers the trim.
                 for (let index = 0; index < 5; index += 1) {
-                    appendRequestLogEntry(database.sql, entry({ functionPath: `fn:${String(index)}`, ts: index === 4 ? 61_000 : 1000 + index }), {
-                        retention: 2,
-                    });
+                    appendRequestLogEntries(database.sql, [entry({ functionPath: `fn:${String(index)}`, ts: 1000 + index })], { retention: 2 });
                 }
 
                 const rows = readRequestLog(database.sql, { limit: 100 });
@@ -345,47 +340,17 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
-        it("trims once per minute window rather than on every append", () => {
-            expect.assertions(2);
+        it("trims on every append, even within one minute", () => {
+            expect.assertions(3);
 
             const database = createHarness();
 
             try {
-                // Same minute: only the first append trims (over a one-row table), so all three stay.
                 for (let index = 0; index < 3; index += 1) {
-                    appendRequestLogEntry(database.sql, entry({ functionPath: `fn:${String(index)}`, ts: 1000 + index }), { retention: 1 });
+                    appendRequestLogEntries(database.sql, [entry({ functionPath: `fn:${String(index)}`, ts: 1000 + index })], { retention: 1 });
+
+                    expect(readRequestLog(database.sql, { limit: 100 }).map((row) => row.functionPath)).toStrictEqual([`fn:${String(index)}`]);
                 }
-
-                expect(readRequestLog(database.sql, { limit: 100 })).toHaveLength(3);
-
-                // First append of the next minute runs the trim back to `retention`.
-                appendRequestLogEntry(database.sql, entry({ functionPath: "fn:3", ts: 61_000 }), { retention: 1 });
-
-                expect(readRequestLog(database.sql, { limit: 100 }).map((row) => row.functionPath)).toEqual(["fn:3"]);
-            } finally {
-                database.close();
-            }
-        });
-
-        it("a function path named request-log does not skip the request-log trim", () => {
-            expect.assertions(1);
-
-            const database = createHarness();
-
-            try {
-                // Seed through a second handle so the window's once-per-window claim is still free on `database.sql`.
-                const seeder = freshHandleOver(database);
-
-                for (let index = 0; index < 3; index += 1) {
-                    appendRequestLogEntry(seeder, entry({ functionPath: `fn:${String(index)}`, ts: 1000 + index }));
-                }
-
-                // The function recorder claims the window first. Both recorders' buckets are 0 here, so a shared key would make the request-log trim skip.
-                recordFunctionMetric(database.sql, { durationMs: 10, errored: false, path: "request-log", ts: 1000 });
-
-                appendRequestLogEntry(database.sql, entry({ functionPath: "fn:3", ts: 1003 }), { retention: 1 });
-
-                expect(readRequestLog(database.sql, { limit: 100 })).toHaveLength(1);
             } finally {
                 database.close();
             }
@@ -397,9 +362,8 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry({ functionPath: "messages:list", shardKey: "room-9", tablesRead: ["messages"], userId: "u1" }));
-                appendRequestLogEntry(
-                    database.sql,
+                appendRequestLogEntries(database.sql, [entry({ functionPath: "messages:list", shardKey: "room-9", tablesRead: ["messages"], userId: "u1" })]);
+                appendRequestLogEntries(database.sql, [
                     entry({
                         errorMessage: "nope",
                         functionPath: "messages:send",
@@ -408,8 +372,8 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
                         tablesWritten: ["messages"],
                         userId: "u2",
                     }),
-                );
-                appendRequestLogEntry(database.sql, entry({ functionPath: "posts:list", shardKey: "room-1", tablesRead: ["posts"], userId: "u1" }));
+                ]);
+                appendRequestLogEntries(database.sql, [entry({ functionPath: "posts:list", shardKey: "room-1", tablesRead: ["posts"], userId: "u1" })]);
 
                 // Prefix correlation.
                 expect(
@@ -518,7 +482,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
 
     describe("appendRequestLogEntries (batched append)", () => {
         /** A mixed burst: identity and secret-bearing args, an error with a fingerprinted message, per-entry timestamps. */
-        const burst = (): Parameters<typeof appendRequestLogEntry>[1][] => [
+        const burst = (): AppendRequestLogEntry[] => [
             entry({
                 functionPath: "a:one",
                 identity: { email: "alice@example.com", roles: ["admin"] },
@@ -533,7 +497,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
 
         const allColumns = (database: SqlHarness): Record<string, unknown>[] => database.raw(`SELECT * FROM "${REQUEST_LOG_TABLE}" ORDER BY seq`);
 
-        it("writes every column, redaction and fingerprint exactly as one append per entry would, each row keeping its own ts", () => {
+        it("writes every column, redaction and fingerprint exactly as one-entry batches would, each row keeping its own ts", () => {
             expect.assertions(4);
 
             const single = createHarness();
@@ -541,7 +505,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
 
             try {
                 for (const item of burst()) {
-                    appendRequestLogEntry(single.sql, item);
+                    appendRequestLogEntries(single.sql, [item]);
                 }
 
                 appendRequestLogEntries(batched.sql, burst());
@@ -626,9 +590,9 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry({ functionPath: "messages:list", identity: { email: "alice@example.com" }, userId: "u1" }));
+                appendRequestLogEntries(database.sql, [entry({ functionPath: "messages:list", identity: { email: "alice@example.com" }, userId: "u1" })]);
 
-                // appendRequestLogEntry always writes valid JSON, so corrupt the column
+                // appendRequestLogEntries always writes valid JSON, so corrupt the column
                 // directly to reproduce a row that got malformed some other way.
                 database.raw(`UPDATE "${REQUEST_LOG_TABLE}" SET identity = ? WHERE function_path = ?`, "{not valid json", "messages:list");
 
@@ -649,7 +613,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry({ functionPath: "messages:send", redactedArgs: { message: "hi" }, userId: "u2" }));
+                appendRequestLogEntries(database.sql, [entry({ functionPath: "messages:send", redactedArgs: { message: "hi" }, userId: "u2" })]);
 
                 database.raw(`UPDATE "${REQUEST_LOG_TABLE}" SET args = ? WHERE function_path = ?`, "{not valid json", "messages:send");
 
@@ -670,9 +634,9 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry({ functionPath: "a:one", identity: { email: "a@example.com" }, ts: 1000 }));
-                appendRequestLogEntry(database.sql, entry({ functionPath: "b:two", identity: { email: "b@example.com" }, ts: 2000 }));
-                appendRequestLogEntry(database.sql, entry({ functionPath: "c:three", identity: { email: "c@example.com" }, ts: 3000 }));
+                appendRequestLogEntries(database.sql, [entry({ functionPath: "a:one", identity: { email: "a@example.com" }, ts: 1000 })]);
+                appendRequestLogEntries(database.sql, [entry({ functionPath: "b:two", identity: { email: "b@example.com" }, ts: 2000 })]);
+                appendRequestLogEntries(database.sql, [entry({ functionPath: "c:three", identity: { email: "c@example.com" }, ts: 3000 })]);
 
                 database.raw(`UPDATE "${REQUEST_LOG_TABLE}" SET identity = ? WHERE function_path = ?`, "{not valid json", "b:two");
 
@@ -694,7 +658,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry({ identity: { email: "alice@example.com", roles: ["admin"] }, redactedArgs: { count: 3 } }));
+                appendRequestLogEntries(database.sql, [entry({ identity: { email: "alice@example.com", roles: ["admin"] }, redactedArgs: { count: 3 } })]);
 
                 const [row] = readRequestLog(database.sql);
 
@@ -715,8 +679,12 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
 
             try {
                 // Same function + same normalized bucket ("user <n> not found") → one Issue.
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "User 12345 not found", functionPath: "messages:list", outcome: "error", ts: 1000 }));
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "User 67890 not found", functionPath: "messages:list", outcome: "error", ts: 2000 }));
+                appendRequestLogEntries(database.sql, [
+                    entry({ errorMessage: "User 12345 not found", functionPath: "messages:list", outcome: "error", ts: 1000 }),
+                ]);
+                appendRequestLogEntries(database.sql, [
+                    entry({ errorMessage: "User 67890 not found", functionPath: "messages:list", outcome: "error", ts: 2000 }),
+                ]);
 
                 const issues = readErrorIssues(database.sql);
 
@@ -749,12 +717,13 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
                 // is left alone at 1 digit — so if grouping recomputed the hash from
                 // the (redacted) stored message instead of using the write-time
                 // fingerprint, this Issue would split into three. It must not.
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "User 5 not found", functionPath: "messages:list", outcome: "error", ts: 1000 }));
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "User 55555 not found", functionPath: "messages:list", outcome: "error", ts: 2000 }));
-                appendRequestLogEntry(
-                    database.sql,
+                appendRequestLogEntries(database.sql, [entry({ errorMessage: "User 5 not found", functionPath: "messages:list", outcome: "error", ts: 1000 })]);
+                appendRequestLogEntries(database.sql, [
+                    entry({ errorMessage: "User 55555 not found", functionPath: "messages:list", outcome: "error", ts: 2000 }),
+                ]);
+                appendRequestLogEntries(database.sql, [
                     entry({ errorMessage: "User 5555555555 not found", functionPath: "messages:list", outcome: "error", ts: 3000 }),
-                );
+                ]);
 
                 const issues = readErrorIssues(database.sql);
 
@@ -778,8 +747,12 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
                 // lifecycle row — so an out-of-order / clock-skewed push can write an
                 // OLDER-`ts` row at a HIGHER `seq`. Here the second append is the older
                 // occurrence, so the sample must still come from the first (newer `ts`).
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "boom at 9000", functionPath: "container:transcoder", outcome: "error", ts: 9000 }));
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "boom at 1000", functionPath: "container:transcoder", outcome: "error", ts: 1000 }));
+                appendRequestLogEntries(database.sql, [
+                    entry({ errorMessage: "boom at 9000", functionPath: "container:transcoder", outcome: "error", ts: 9000 }),
+                ]);
+                appendRequestLogEntries(database.sql, [
+                    entry({ errorMessage: "boom at 1000", functionPath: "container:transcoder", outcome: "error", ts: 1000 }),
+                ]);
 
                 const issues = readErrorIssues(database.sql);
 
@@ -799,13 +772,14 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(
-                    database.sql,
+                appendRequestLogEntries(database.sql, [
                     entry({ errorMessage: "no route for GET /wp-admin/install.php", functionPath: "http:router", outcome: "error", ts: 1 }),
-                );
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "no route for GET /.env", functionPath: "http:router", outcome: "error", ts: 2 }));
+                ]);
+                appendRequestLogEntries(database.sql, [
+                    entry({ errorMessage: "no route for GET /.env", functionPath: "http:router", outcome: "error", ts: 2 }),
+                ]);
                 // An `ok` dispatch must never surface as an Issue.
-                appendRequestLogEntry(database.sql, entry({ functionPath: "http:router", outcome: "ok", ts: 3 }));
+                appendRequestLogEntries(database.sql, [entry({ functionPath: "http:router", outcome: "ok", ts: 3 })]);
 
                 const issues = readErrorIssues(database.sql);
 
@@ -823,8 +797,8 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "boom", functionPath: "a:b", outcome: "error", ts: 1000 }));
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "boom", functionPath: "c:d", outcome: "error", ts: 2000 }));
+                appendRequestLogEntries(database.sql, [entry({ errorMessage: "boom", functionPath: "a:b", outcome: "error", ts: 1000 })]);
+                appendRequestLogEntries(database.sql, [entry({ errorMessage: "boom", functionPath: "c:d", outcome: "error", ts: 2000 })]);
 
                 const issues = readErrorIssues(database.sql);
 
@@ -844,14 +818,12 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(
-                    database.sql,
+                appendRequestLogEntries(database.sql, [
                     entry({ errorMessage: "exited with code 137", functionPath: "container:transcoder", outcome: "error", ts: 1 }),
-                );
-                appendRequestLogEntry(
-                    database.sql,
+                ]);
+                appendRequestLogEntries(database.sql, [
                     entry({ errorMessage: "exited with code 137", functionPath: "container:transcoder", outcome: "error", ts: 2 }),
-                );
+                ]);
 
                 const issues = readErrorIssues(database.sql);
 
@@ -868,8 +840,8 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "boom", functionPath: "messages:list", outcome: "error", ts: 1 }));
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "boom", functionPath: "posts:list", outcome: "error", ts: 2 }));
+                appendRequestLogEntries(database.sql, [entry({ errorMessage: "boom", functionPath: "messages:list", outcome: "error", ts: 1 })]);
+                appendRequestLogEntries(database.sql, [entry({ errorMessage: "boom", functionPath: "posts:list", outcome: "error", ts: 2 })]);
 
                 const issues = readErrorIssues(database.sql, { functionPathPrefix: "messages:" });
 
@@ -885,7 +857,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "boom", functionPath: "a:b", outcome: "error", ts: 1 }));
+                appendRequestLogEntries(database.sql, [entry({ errorMessage: "boom", functionPath: "a:b", outcome: "error", ts: 1 })]);
 
                 const [issue] = readErrorIssues(database.sql);
 
@@ -903,7 +875,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "boom", functionPath: "a:b", outcome: "error", ts: 1000 }));
+                appendRequestLogEntries(database.sql, [entry({ errorMessage: "boom", functionPath: "a:b", outcome: "error", ts: 1000 })]);
                 const [before] = readErrorIssues(database.sql);
                 // Resolve at a time AFTER the last occurrence, so it stays resolved.
                 upsertIssueState(database.sql, before!.hash, { assignee: "alice", severity: "high", status: "resolved" }, 5000, "alice");
@@ -924,12 +896,12 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "boom", functionPath: "a:b", outcome: "error", ts: 1000 }));
+                appendRequestLogEntries(database.sql, [entry({ errorMessage: "boom", functionPath: "a:b", outcome: "error", ts: 1000 })]);
                 const [issue] = readErrorIssues(database.sql);
                 // Resolve at ts 2000...
                 upsertIssueState(database.sql, issue!.hash, { status: "resolved" }, 2000);
                 // ...then a NEW occurrence lands at ts 3000 (a regression).
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "boom", functionPath: "a:b", outcome: "error", ts: 3000 }));
+                appendRequestLogEntries(database.sql, [entry({ errorMessage: "boom", functionPath: "a:b", outcome: "error", ts: 3000 })]);
 
                 const [reopened] = readErrorIssues(database.sql);
 
@@ -947,10 +919,10 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "boom", functionPath: "a:b", outcome: "error", ts: 1000 }));
+                appendRequestLogEntries(database.sql, [entry({ errorMessage: "boom", functionPath: "a:b", outcome: "error", ts: 1000 })]);
                 const [issue] = readErrorIssues(database.sql);
                 upsertIssueState(database.sql, issue!.hash, { status: "ignored" }, 2000);
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "boom", functionPath: "a:b", outcome: "error", ts: 3000 }));
+                appendRequestLogEntries(database.sql, [entry({ errorMessage: "boom", functionPath: "a:b", outcome: "error", ts: 3000 })]);
 
                 const [still] = readErrorIssues(database.sql);
 
@@ -966,8 +938,8 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "boom", functionPath: "a:b", outcome: "error", ts: 1000 }));
-                appendRequestLogEntry(database.sql, entry({ errorMessage: "boom", functionPath: "c:d", outcome: "error", ts: 1000 }));
+                appendRequestLogEntries(database.sql, [entry({ errorMessage: "boom", functionPath: "a:b", outcome: "error", ts: 1000 })]);
+                appendRequestLogEntries(database.sql, [entry({ errorMessage: "boom", functionPath: "c:d", outcome: "error", ts: 1000 })]);
                 const issues = readErrorIssues(database.sql);
                 const ab = issues.find((issue) => issue.culprit === "a:b")!;
                 const cd = issues.find((issue) => issue.culprit === "c:d")!;
@@ -1001,7 +973,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
                     ts: 1000,
                 });
 
-                appendRequestLogEntry(database.sql, raw);
+                appendRequestLogEntries(database.sql, [raw]);
                 emitRequestLogEvent(raw);
 
                 // Sink 1: the durable `__lunora_reqlog__` row.
@@ -1268,7 +1240,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
 
             try {
                 for (let index = 0; index < 10; index += 1) {
-                    appendRequestLogEntry(database.sql, entry({ ts: 1000 + index }));
+                    appendRequestLogEntries(database.sql, [entry({ ts: 1000 + index })]);
                 }
 
                 // A consumer polling with a limit SMALLER than what accumulated
@@ -1299,7 +1271,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
 
             try {
                 // Warm the handle.
-                appendRequestLogEntry(database.sql, entry());
+                appendRequestLogEntries(database.sql, [entry()]);
 
                 const original = database.sql.exec.bind(database.sql);
                 const seen: string[] = [];
@@ -1310,7 +1282,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
                     return (original as (q: string, ...p: unknown[]) => ReturnType<typeof original>)(query, ...parameters);
                 });
 
-                appendRequestLogEntry(database.sql, entry());
+                appendRequestLogEntries(database.sql, [entry()]);
 
                 // Every one of these ran on every single dispatch, and each ALTER
                 // threw `duplicate column` and was swallowed — two SQLite errors
@@ -1329,13 +1301,13 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             const database = createHarness();
 
             try {
-                appendRequestLogEntry(database.sql, entry());
+                appendRequestLogEntries(database.sql, [entry()]);
 
                 // A new isolate's handle has a cold WeakSet; the memo must not be
                 // global, or a genuinely new handle would skip a needed CREATE.
                 const fresh = freshHandleOver(database);
 
-                appendRequestLogEntry(fresh, entry());
+                appendRequestLogEntries(fresh, [entry()]);
 
                 expect(readRequestLog(fresh)).toHaveLength(2);
             } finally {
