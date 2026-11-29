@@ -30,19 +30,23 @@
 import { createHash } from "node:crypto";
 import type { FSWatcher } from "node:fs";
 import { existsSync, readFileSync, statSync, watch } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
-import type { CodegenOptions } from "@lunora/codegen";
+import type { CodegenFindings, CodegenInputRecord, CodegenOptions } from "@lunora/codegen";
 import {
+    clearCodegenInputRecord,
     createCodegenProject,
     findTsconfig,
     PROJECT_CONFIG_FILENAMES,
     projectConfigCandidatePaths,
     readServiceBindings,
+    recordCodegenReads,
     refreshCodegenProject,
     runCodegen,
+    unchangedCodegenInputs,
+    writeCodegenInputRecord,
 } from "@lunora/codegen";
-import { resolveLazyFunctions } from "@lunora/config";
+import { hasPostCodegenScript, resolveLazyFunctions } from "@lunora/config";
 import { reconcileStudioAssets, WRANGLER_FILES, wranglerCodegenInputs } from "@lunora/config/cloudflare";
 import { consumeStudioWrite, STUDIO_WRITE_TEMP_SUFFIX } from "@lunora/config/studio-host";
 import { LunoraError } from "@lunora/errors";
@@ -197,6 +201,17 @@ const createReusableProject = (projectRoot: string, absoluteLunoraDirectory: str
     };
 };
 
+/** The options a codegen run's output depends on that are not files it reads: the key its input record is read against. */
+const codegenKeyOptions = (
+    options: Pick<CodegenWatcherOptions, "apiSpec" | "lazyFunctions" | "target">,
+    lunoraDirectory: string,
+): Readonly<Record<string, unknown>> => {
+    return { apiSpec: options.apiSpec, lazyFunctions: resolveLazyFunctions(options.lazyFunctions), lunoraDirectory, target: options.target };
+};
+
+/** A finished run: its outcome, and for a successful one what the input record needs. */
+type RunOutcome = { outcome: "failed" | "failed-after-write" } | { findings: CodegenFindings; outcome: "ok"; project: Project; reads: ReadonlySet<string> };
+
 /**
  * Run codegen once, logging success or surfacing a parse/emit error without
  * throwing.
@@ -220,7 +235,7 @@ const runOnce = (
     lunoraDirectory: string,
     reason: string,
     project: ReusableProject,
-): "failed" | "failed-after-write" | "ok" => {
+): RunOutcome => {
     const { apiSpec, lazyFunctions, logger, projectRoot, target } = options;
     let wrote = false;
 
@@ -232,14 +247,22 @@ const runOnce = (
             throw new LunoraError("INTERNAL", `schema.ts not found at ${schemaPath}`);
         }
 
-        const result = runCodegen({
-            apiSpec,
-            lazyFunctions: resolveLazyFunctions(lazyFunctions),
-            lunoraDirectory,
-            project: project.get(),
-            projectRoot,
-            target,
-            ...wranglerCodegenInputs(projectRoot, target),
+        // Recorded from the project's build onward, wrangler config included: everything the output was made from.
+        const { paths, result } = recordCodegenReads(() => {
+            const runProject = project.get();
+
+            return {
+                codegen: runCodegen({
+                    apiSpec,
+                    lazyFunctions: resolveLazyFunctions(lazyFunctions),
+                    lunoraDirectory,
+                    project: runProject,
+                    projectRoot,
+                    target,
+                    ...wranglerCodegenInputs(projectRoot, target),
+                }),
+                runProject,
+            };
         });
 
         wrote = true;
@@ -249,15 +272,48 @@ const runOnce = (
 
         // The watcher is a codegen path like any other: without this the dev
         // loop emits a gated surface and says nothing about it.
-        reportPlatformDiagnostics(result.platformDiagnostics, logger);
+        reportPlatformDiagnostics(result.codegen.platformDiagnostics, logger);
+
+        return { findings: result.codegen, outcome: "ok", project: result.runProject, reads: paths };
     } catch (error: unknown) {
         project.drop();
         logger.error(renderCodegenFailure(error, reason));
 
-        return wrote ? "failed-after-write" : "failed";
+        return { outcome: wrote ? "failed-after-write" : "failed" };
+    }
+};
+
+/**
+ * Reuse `_generated/` at startup when the run that wrote it recorded its inputs and none has changed: on a large backend
+ * that run is most of a dev start. Never with a `postcodegen` script, whose own inputs nothing records.
+ * @returns The inputs the reused run recorded, for this session's later records to extend; `undefined` to run codegen.
+ */
+const reuseUnchangedOutput = (
+    options: Pick<CodegenWatcherOptions, "apiSpec" | "lazyFunctions" | "logger" | "projectRoot" | "target">,
+    lunoraDirectory: string,
+): Set<string> | undefined => {
+    if (hasPostCodegenScript(options.projectRoot)) {
+        return undefined;
     }
 
-    return "ok";
+    let record: CodegenInputRecord | undefined;
+
+    try {
+        record = unchangedCodegenInputs(options.projectRoot, lunoraDirectory, codegenKeyOptions(options, lunoraDirectory));
+    } catch {
+        // A file that vanished mid-check: run codegen, as for any other change.
+        return undefined;
+    }
+
+    if (record === undefined) {
+        return undefined;
+    }
+
+    reconcileStudioAssets(options.projectRoot, options.target, options.logger);
+    options.logger.success(`codegen: inputs unchanged, reused ${lunoraDirectory}/_generated (startup) — \`lunora codegen\` regenerates it`);
+    reportPlatformDiagnostics(record.findings.platformDiagnostics, options.logger);
+
+    return new Set(record.entries.map(([path]) => (isAbsolute(path) ? path : join(options.projectRoot, path))));
 };
 
 /**
@@ -371,11 +427,58 @@ export const startCodegenWatch = (options: CodegenWatcherOptions): CodegenWatche
     let sequence = 0;
     let usable = true;
     const project = createReusableProject(options.projectRoot, watchDirectory);
+    // Every input this session's runs read. A run after the first reuses the parsed program, so what it reads anew can be
+    // less than the program; the union keeps the record from failing its completeness check over a file read earlier.
+    // The config files are named, not left to the recorder: a read through an `fs` reference taken before the patch goes
+    // unseen, and unlike a program file nothing would notice it missing.
+    const sessionReads = new Set<string>(configPaths);
+    const keyOptions = codegenKeyOptions(options, lunoraDirectory);
     // A run that wrote and then failed leaves output nothing finished; one that failed before writing leaves the last good one.
     const recordFailedRun = (outcome: "failed" | "failed-after-write"): void => {
+        clearCodegenInputRecord(options.projectRoot);
+
         if (outcome === "failed-after-write") {
             usable = false;
         }
+    };
+    // Codegen for one queued run, or at startup the output a recorded earlier run left when nothing it read has changed.
+    // Returns whether the output is current; a failed run has already been reported and recorded.
+    const regenerate = (reason: string): boolean => {
+        const reused = reason === "startup" ? reuseUnchangedOutput(options, lunoraDirectory) : undefined;
+
+        if (reused !== undefined) {
+            for (const path of reused) {
+                sessionReads.add(path);
+            }
+
+            return true;
+        }
+
+        const run = runOnce(options, lunoraDirectory, reason, project);
+
+        if (run.outcome !== "ok") {
+            recordFailedRun(run.outcome);
+
+            return false;
+        }
+
+        for (const path of run.reads) {
+            sessionReads.add(path);
+        }
+
+        try {
+            // A `postcodegen` script finishes the output from inputs nothing records, so its project never reuses it.
+            if (hasPostCodegenScript(options.projectRoot)) {
+                clearCodegenInputRecord(options.projectRoot);
+            } else {
+                writeCodegenInputRecord(options.projectRoot, lunoraDirectory, keyOptions, sessionReads, run);
+            }
+        } catch (error: unknown) {
+            // Only the next start's shortcut depends on the record; this session's output is already written.
+            options.logger.warn(`codegen: could not record its inputs (${error instanceof Error ? error.message : String(error)})`);
+        }
+
+        return true;
     };
     const generation = (): CodegenGeneration => {
         return { busy: running || pending !== undefined, idle, sequence, usable };
@@ -422,11 +525,7 @@ export const startCodegenWatch = (options: CodegenWatcherOptions): CodegenWatche
                     if (next.codegen) {
                         codegenDigest = configDigest(configPaths);
                     }
-                    const outcome = next.codegen ? runOnce(options, lunoraDirectory, next.reason, project) : "ok";
-
-                    if (outcome !== "ok") {
-                        recordFailedRun(outcome);
-
+                    if (next.codegen && !regenerate(next.reason)) {
                         continue;
                     }
 

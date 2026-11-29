@@ -21,6 +21,8 @@ export { describeErrorLevelFindings, errorAdvisoryNames, errorPlatformDiagnostic
 // The capability table's usage-probe facets, read by `@lunora/config` (see below).
 export type { CapabilityKey, CapabilityProbe } from "./capabilities";
 export { CAPABILITY_PROBES } from "./capabilities";
+export type { CodegenFindings, CodegenInputRecord } from "./codegen-inputs";
+export { clearCodegenInputRecord, recordCodegenReads, unchangedCodegenInputs, writeCodegenInputRecord } from "./codegen-inputs";
 export { COMPANION_BINDING, COMPANION_SERVICE_NAME } from "./companion";
 export { CodegenDiagnosticError, diagnosticAt } from "./diagnostics";
 export { AGENTS_FILENAME, discoverAgents } from "./discover/agents";

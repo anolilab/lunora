@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
+import type { CodegenFindings, CodegenInputRecord } from "@lunora/codegen";
 import {
+    clearCodegenInputRecord,
     CodegenDiagnosticError,
     createCodegenProject,
     findTsconfig,
@@ -11,14 +13,18 @@ import {
     projectConfigCandidatePaths,
     readProjectLazyFunctions,
     readServiceBindings,
+    recordCodegenReads,
     refreshCodegenProject,
     runCodegen,
+    unchangedCodegenInputs,
+    writeCodegenInputRecord,
 } from "@lunora/codegen";
 import type { DiscoveryCache } from "@lunora/config";
 import {
     blockingFindingsMessage,
     CODEGEN_ENV,
     createDiscoveryCache,
+    hasPostCodegenScript,
     isCodegenDisabled,
     LUNORA_TAG,
     reportCodegenFindings,
@@ -140,6 +146,117 @@ const reportMissingSchema = (schemaPath: string, logger: { warn: (message: strin
     }
 };
 
+type CodegenRunOptions = Pick<ResolvedLunoraPluginOptions, "apiSpec" | "lazyFunctions" | "projectRoot" | "schemaDir" | "target">;
+
+/** A dev server's record of what its codegen runs read, and whether this run may reuse output that record vouches for. */
+interface CodegenInputSession {
+    /** Every input this server's runs read; a run on the reused Project reads only part of the program anew. */
+    reads: Set<string>;
+    reuse: boolean;
+}
+
+/** The options a run's output depends on that are not files it reads. */
+const codegenKeyOptions = (options: CodegenRunOptions): Readonly<Record<string, unknown>> => {
+    return { apiSpec: options.apiSpec, lazyFunctions: options.lazyFunctions, lunoraDirectory: options.schemaDir, target: options.target };
+};
+
+/**
+ * Everything a finished run reports and decides from its findings, shared by a run and a reused start so the two
+ * cannot drift apart.
+ */
+const settleCodegenRun = (
+    options: CodegenRunOptions,
+    findings: CodegenFindings,
+    logger: { error: (message: string) => void; info?: (message: string) => void; warn: (message: string) => void },
+): Pick<CodegenSafelyResult, "blockingMessage" | "markerFailure"> => {
+    reconcileWranglerExtras(options.projectRoot, findings.cronTriggers, logger);
+
+    // Outside the codegen failure path: the output is already on disk, so a marker that cannot be written must not
+    // hide it from dev's post-codegen and invalidation steps.
+    let markerFailure: string | undefined;
+
+    try {
+        writeApiSpecMarker(options.projectRoot, options.apiSpec);
+    } catch (error: unknown) {
+        markerFailure = `${LUNORA_TAG} could not write the API spec marker: ${error instanceof Error ? error.message : String(error)}`;
+
+        logger.error(markerFailure);
+    }
+
+    // Surface static schema advisories (unindexed FKs, …) and
+    // platform-portability diagnostics (a `ctx.*` surface the target cannot
+    // provide) in the dev/build log. Without this a `vite build` against a
+    // mis-declared target emits the default surface, prints nothing, and
+    // exits 0 — the Vite-first path around the guard the CLI already has.
+    // Shared with `@lunora/rspack` so the two agree on the presentation.
+    reportCodegenFindings(findings, logger);
+
+    // Every level above is already logged; this only decides whether the
+    // caller escalates. `vite build` gates on it (same reason `lunora
+    // deploy` does: an ERROR advisory says a call throws at runtime, and a
+    // platform diagnostic says the emitted surface doesn't match the
+    // target) — `vite dev` never does, matching `lunora codegen`'s own
+    // advisory-outside-CI default.
+    return { blockingMessage: blockingFindingsMessage(findings, { strictAdvisories: process.env[STRICT_ADVISORIES_ENV] !== "0" }), markerFailure };
+};
+
+/**
+ * The output the last recorded run left, when nothing it read has changed: on a large backend that run is most of a dev
+ * start. Never with a `postcodegen` script, whose own inputs nothing records.
+ */
+const reuseUnchangedOutput = (
+    options: CodegenRunOptions,
+    logger: { error: (message: string) => void; info?: (message: string) => void; warn: (message: string) => void },
+    session: CodegenInputSession,
+): CodegenSafelyResult | undefined => {
+    if (hasPostCodegenScript(options.projectRoot)) {
+        return undefined;
+    }
+
+    let record: CodegenInputRecord | undefined;
+
+    try {
+        record = unchangedCodegenInputs(options.projectRoot, options.schemaDir, codegenKeyOptions(options));
+    } catch {
+        // A file that vanished mid-check: run codegen, as for any other change.
+        return undefined;
+    }
+
+    if (record === undefined) {
+        return undefined;
+    }
+
+    for (const [path] of record.entries) {
+        session.reads.add(resolve(options.projectRoot, path));
+    }
+
+    logger.info?.(`${LUNORA_TAG} codegen inputs unchanged, reused ${options.schemaDir}/_generated — \`lunora codegen\` regenerates it`);
+
+    return { ...settleCodegenRun(options, record.findings, logger), outputDirectory: resolve(options.projectRoot, options.schemaDir, "_generated") };
+};
+
+/** Record what a successful run read, for the next start to reuse; a failure to record costs only that shortcut. */
+const recordCodegenInputs = (
+    options: CodegenRunOptions,
+    logger: { warn: (message: string) => void },
+    session: CodegenInputSession,
+    run: { findings: CodegenFindings; project: Project; reads: ReadonlySet<string> },
+): void => {
+    for (const path of run.reads) {
+        session.reads.add(path);
+    }
+
+    try {
+        if (hasPostCodegenScript(options.projectRoot)) {
+            clearCodegenInputRecord(options.projectRoot);
+        } else {
+            writeCodegenInputRecord(options.projectRoot, options.schemaDir, codegenKeyOptions(options), session.reads, run);
+        }
+    } catch (error: unknown) {
+        logger.warn(`${LUNORA_TAG} codegen could not record its inputs (${error instanceof Error ? error.message : String(error)})`);
+    }
+};
+
 /**
  * Log a codegen failure and return its line. In dev mode (`overlay` passed) it is
  * also pushed to the browser error overlay, so the user sees it without leaving
@@ -165,10 +282,11 @@ const reportCodegenFailure = (error: unknown, logger: { error: (message: string)
  * dev. Omit it (build mode) to keep the current log-and-return behaviour.
  */
 const runCodegenSafely = (
-    options: Pick<ResolvedLunoraPluginOptions, "apiSpec" | "lazyFunctions" | "projectRoot" | "schemaDir" | "target">,
+    options: CodegenRunOptions,
     logger: { error: (message: string) => void; info?: (message: string) => void; warn: (message: string) => void },
     overlay?: OverlayCallbacks,
     project?: Project,
+    session?: CodegenInputSession,
 ): CodegenSafelyResult => {
     const schemaPath = join(options.projectRoot, options.schemaDir, "schema.ts");
 
@@ -179,59 +297,53 @@ const runCodegenSafely = (
     }
 
     try {
-        // Built here rather than by `runCodegen` so a dev server can hand it to the
-        // watcher: the first save then refreshes it instead of parsing the program again.
-        const runProject = project ?? createCodegenProject(join(options.projectRoot, options.schemaDir));
-        const result = runCodegen({
-            apiSpec: options.apiSpec,
-            lazyFunctions: options.lazyFunctions,
-            lunoraDirectory: options.schemaDir,
-            project: runProject,
-            projectRoot: options.projectRoot,
-            target: options.target,
-            ...wranglerCodegenInputs(options.projectRoot),
-        });
+        const reused = session?.reuse === true ? reuseUnchangedOutput(options, logger, session) : undefined;
 
-        reconcileWranglerExtras(options.projectRoot, result.cronTriggers, logger);
-
-        // Outside the codegen failure path: the output is already on disk, so a marker that cannot be written must not
-        // hide it from dev's post-codegen and invalidation steps.
-        let markerFailure: string | undefined;
-
-        try {
-            writeApiSpecMarker(options.projectRoot, options.apiSpec);
-        } catch (error: unknown) {
-            markerFailure = `${LUNORA_TAG} could not write the API spec marker: ${error instanceof Error ? error.message : String(error)}`;
-
-            logger.error(markerFailure);
+        if (reused !== undefined) {
+            return reused;
         }
 
-        // Surface static schema advisories (unindexed FKs, …) and
-        // platform-portability diagnostics (a `ctx.*` surface the target cannot
-        // provide) in the dev/build log. Without this a `vite build` against a
-        // mis-declared target emits the default surface, prints nothing, and
-        // exits 0 — the Vite-first path around the guard the CLI already has.
-        // Shared with `@lunora/rspack` so the two agree on the presentation.
-        reportCodegenFindings(result, logger);
+        // Recorded from the Project's build onward, wrangler config included: everything the output was made from. Only a dev
+        // run has a session to record for; a build reads `node:fs` unpatched.
+        const generate = () => {
+            // Built here rather than by `runCodegen` so a dev server can hand it to the
+            // watcher: the first save then refreshes it instead of parsing the program again.
+            const runProject = project ?? createCodegenProject(join(options.projectRoot, options.schemaDir));
+
+            return {
+                result: runCodegen({
+                    apiSpec: options.apiSpec,
+                    lazyFunctions: options.lazyFunctions,
+                    lunoraDirectory: options.schemaDir,
+                    project: runProject,
+                    projectRoot: options.projectRoot,
+                    target: options.target,
+                    ...wranglerCodegenInputs(options.projectRoot),
+                }),
+                runProject,
+            };
+        };
+        const { paths, result: run } = session === undefined ? { paths: new Set<string>(), result: generate() } : recordCodegenReads(generate);
+
+        // Before the cron reconcile below rewrites wrangler.jsonc: the record vouches for the config this run read, so a
+        // reconcile that changes it costs the next start one more run rather than reusing output made from the old one.
+        if (session !== undefined) {
+            recordCodegenInputs(options, logger, session, { findings: run.result, project: run.runProject, reads: paths });
+        }
+
+        const settled = settleCodegenRun(options, run.result, logger);
 
         // Codegen succeeded. The browser error overlay (if any was shown) is
         // cleared by the single `full-reload` the change handler sends after a
         // successful run — so there is nothing to do here. (Build mode passes no
         // overlay at all.)
-
-        // Every level above is already logged; this only decides whether the
-        // caller escalates. `vite build` gates on it (same reason `lunora
-        // deploy` does: an ERROR advisory says a call throws at runtime, and a
-        // platform diagnostic says the emitted surface doesn't match the
-        // target) — `vite dev` never does, matching `lunora codegen`'s own
-        // advisory-outside-CI default.
-        return {
-            blockingMessage: blockingFindingsMessage(result, { strictAdvisories: process.env[STRICT_ADVISORIES_ENV] !== "0" }),
-            markerFailure,
-            outputDirectory: resolve(result.outputDirectory),
-            project: runProject,
-        };
+        return { ...settled, outputDirectory: resolve(run.result.outputDirectory), project: run.runProject };
     } catch (error: unknown) {
+        // The output a failed run leaves is not one the next start may trust.
+        if (session !== undefined) {
+            clearCodegenInputRecord(options.projectRoot);
+        }
+
         return { failure: reportCodegenFailure(error, logger, overlay) };
     }
 };
@@ -428,6 +540,14 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
     // run moved earlier.
     let primedCodegen: CodegenSafelyResult | undefined;
 
+    // What this plugin's dev runs read, for the record that lets the next start skip codegen. See `CodegenInputSession`.
+    // The config files are named, not left to the recorder: a read through an `fs` reference taken before the patch goes
+    // unseen, and unlike a program file nothing would notice it missing.
+    const inputReads = new Set<string>([
+        ...projectConfigCandidatePaths(absoluteSchemaDirectory),
+        ...WRANGLER_FILES.map((name) => join(options.projectRoot, name)),
+    ]);
+
     // The environments whose `buildStart` already took `primedCodegen`. One
     // instance serves every environment of a build when the plugins are passed
     // inline, so each must get the primed run; a second start in the SAME
@@ -525,7 +645,7 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
             }
 
             if (!codegenDisabled) {
-                primedCodegen = runCodegenSafely(options, consoleLogger);
+                primedCodegen = runCodegenSafely(options, consoleLogger, undefined, undefined, { reads: inputReads, reuse: true });
             }
 
             return undefined;
@@ -762,7 +882,7 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
                 // diagnostic) is intentionally ignored here: dev stays
                 // log-only (already logged inside runCodegenSafely) —
                 // only `vite build`, in buildStart above, escalates it.
-                const { outputDirectory } = runCodegenSafely(options, serverLogger, overlay, cachedProject);
+                const { outputDirectory } = runCodegenSafely(options, serverLogger, overlay, cachedProject, { reads: inputReads, reuse: false });
 
                 if (outputDirectory === undefined) {
                     // Codegen was skipped or threw. The Project is kept: the only

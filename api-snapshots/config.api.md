@@ -1679,6 +1679,12 @@ const gitCheckIgnore: (path: string, options: {
 }) => GitIgnoreStatus;
 ```
 
+### `hasPostCodegenScript` (const)
+
+```ts
+const hasPostCodegenScript: (projectRoot: string) => boolean;
+```
+
 ### `inferLunoraBindings` (const)
 
 ```ts

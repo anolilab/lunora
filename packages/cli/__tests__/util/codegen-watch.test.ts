@@ -1,6 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, watch, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { runCodegen } from "@lunora/codegen";
 import { consumeStudioWrite, STUDIO_WRITE_TEMP_SUFFIX } from "@lunora/config/studio-host";
@@ -1055,6 +1056,211 @@ describe("startCodegenWatch", () => {
                 expect(typeof handle.watchAvailable).toBe("boolean");
 
                 await handle.close();
+            } finally {
+                rmSync(workdir, { force: true, recursive: true });
+            }
+        });
+    });
+
+    describe("reusing startup output", () => {
+        // A real Lunora folder: the record is only as good as the reads of a real codegen run.
+        const fixture = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "codegen", "__tests__", "fixtures", "simple", "lunora");
+
+        // The add-ons the fixture's schema needs; codegen refuses to run without them declared.
+        const manifest = (scripts: Record<string, string> = {}): Record<string, unknown> => {
+            return { dependencies: { "@lunora/d1": "*", "@lunora/storage": "*" }, name: "app", packageManager: "pnpm@9.0.0", scripts };
+        };
+
+        const project = (): string => {
+            const workdir = mkdtempSync(join(tmpdir(), "lunora-cw-reuse-"));
+
+            cpSync(fixture, join(workdir, "lunora"), { recursive: true });
+            writeFileSync(join(workdir, "package.json"), JSON.stringify(manifest()));
+
+            return workdir;
+        };
+
+        /** One dev session: start, wait for the startup run, optionally edit while it runs, stop. */
+        const session = async (workdir: string, during?: () => Promise<void>, warnings: string[] = []): Promise<string[]> => {
+            const successes: string[] = [];
+            const { logger } = silentLogger();
+            const handle = startCodegenWatch({
+                debounceMs: 0,
+                logger: { ...logger, success: (message) => successes.push(message), warn: (message) => warnings.push(message) },
+                lunoraDirectory: "lunora",
+                projectRoot: workdir,
+            });
+
+            try {
+                await handle.ready;
+                await during?.();
+            } finally {
+                await handle.close();
+            }
+
+            return successes;
+        };
+
+        it("does not run codegen at a start whose inputs are unchanged since the last run, and says so", async () => {
+            expect.assertions(3);
+
+            const workdir = project();
+
+            try {
+                await session(workdir);
+
+                expect(runCodegen).toHaveBeenCalledTimes(1);
+
+                const successes = await session(workdir);
+
+                expect(runCodegen).toHaveBeenCalledTimes(1);
+                expect(successes.join("\n")).toContain("inputs unchanged");
+            } finally {
+                rmSync(workdir, { force: true, recursive: true });
+            }
+        });
+
+        it("runs codegen at a start after a function file changed while it was stopped", async () => {
+            expect.assertions(1);
+
+            const workdir = project();
+
+            try {
+                await session(workdir);
+                appendFileSync(join(workdir, "lunora", "messages.ts"), "\nexport const marker = 1;\n");
+                await session(workdir);
+
+                expect(runCodegen).toHaveBeenCalledTimes(2);
+            } finally {
+                rmSync(workdir, { force: true, recursive: true });
+            }
+        });
+
+        it("reuses the output at the start after a session whose edits regenerated it", async () => {
+            expect.assertions(2);
+
+            const workdir = project();
+            const runs = runCounter();
+            const actual = vi.mocked(runCodegen).getMockImplementation() as typeof runCodegen;
+
+            vi.mocked(runCodegen).mockImplementation((options) => {
+                const result = actual(options);
+
+                runs.report();
+
+                return result;
+            });
+
+            try {
+                await session(workdir, async () => {
+                    appendFileSync(join(workdir, "lunora", "messages.ts"), "\nexport const marker = 1;\n");
+                    await runs.reached(2);
+                });
+
+                expect(runCodegen).toHaveBeenCalledTimes(2);
+
+                await session(workdir);
+
+                // The record the edit's run left, not the startup one its edit made stale, is what this start reads.
+                expect(runCodegen).toHaveBeenCalledTimes(2);
+            } finally {
+                rmSync(workdir, { force: true, recursive: true });
+            }
+        });
+
+        it.each([
+            ["wrangler.jsonc", '{ "name": "app" }\n', '{ "name": "app", "triggers": { "crons": [] } }\n'],
+            ["lunora.config.ts", "export default {};\n", "export default {}; // edited\n"],
+        ])("runs codegen at a start after %s changed while it was stopped, since codegen reads it", async (file, before, after) => {
+            expect.assertions(2);
+
+            const workdir = project();
+
+            writeFileSync(join(workdir, file), before, "utf8");
+
+            try {
+                await session(workdir);
+                await session(workdir);
+
+                expect(runCodegen).toHaveBeenCalledTimes(1);
+
+                writeFileSync(join(workdir, file), after, "utf8");
+                await session(workdir);
+
+                expect(runCodegen).toHaveBeenCalledTimes(2);
+            } finally {
+                rmSync(workdir, { force: true, recursive: true });
+            }
+        });
+
+        it("reports the platform diagnostics of the run it skipped", async () => {
+            expect.assertions(2);
+
+            const workdir = project();
+            const actual = vi.mocked(runCodegen).getMockImplementation() as typeof runCodegen;
+            const diagnostic = { level: "warning", message: "vectors are emulated", name: "platform_emulated_feature", remediation: "none" };
+
+            vi.mocked(runCodegen).mockImplementation(
+                (options) => ({ ...actual(options), platformDiagnostics: [diagnostic] }) as unknown as ReturnType<typeof runCodegen>,
+            );
+
+            try {
+                const first: string[] = [];
+                const second: string[] = [];
+
+                await session(workdir, undefined, first);
+                await session(workdir, undefined, second);
+
+                expect(runCodegen).toHaveBeenCalledTimes(1);
+                expect(second.filter((line) => line.includes("platform_emulated_feature"))).toStrictEqual(
+                    first.filter((line) => line.includes("platform_emulated_feature")),
+                );
+            } finally {
+                rmSync(workdir, { force: true, recursive: true });
+            }
+        });
+
+        it("runs codegen at the start after a failed run, even once the inputs are back as they were", async () => {
+            expect.assertions(1);
+
+            const workdir = project();
+            const messages = join(workdir, "lunora", "messages.ts");
+            const original = readFileSync(messages, "utf8");
+
+            try {
+                await session(workdir);
+                appendFileSync(messages, "\nexport const marker = 1;\n");
+                vi.mocked(runCodegen).mockImplementationOnce(() => {
+                    throw new Error("messages.ts does not parse");
+                });
+                await session(workdir);
+                writeFileSync(messages, original);
+                await session(workdir);
+
+                expect(runCodegen).toHaveBeenCalledTimes(3);
+            } finally {
+                rmSync(workdir, { force: true, recursive: true });
+            }
+        });
+
+        it("always runs codegen, and keeps no record, for a project with a postcodegen script", async () => {
+            expect.assertions(2);
+
+            const workdir = project();
+
+            writeFileSync(join(workdir, "package.json"), JSON.stringify(manifest({ postcodegen: "echo done" })));
+
+            const { spawner } = createRecordingSpawner();
+            const start = async (): Promise<void> => {
+                await startCodegenWatch({ logger: silentLogger().logger, lunoraDirectory: "lunora", projectRoot: workdir, spawner }).ready;
+            };
+
+            try {
+                await start();
+                await start();
+
+                expect(vi.mocked(runCodegen).mock.results.map((result) => result.type)).toStrictEqual(["return", "return"]);
+                expect(existsSync(join(workdir, ".lunora", "codegen-inputs.json"))).toBe(false);
             } finally {
                 rmSync(workdir, { force: true, recursive: true });
             }

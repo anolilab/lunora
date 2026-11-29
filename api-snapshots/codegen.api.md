@@ -110,6 +110,24 @@ class CodegenDiagnosticError extends LunoraError {
 }
 ```
 
+### `CodegenFindings` (type)
+
+```ts
+type CodegenFindings = Pick<CodegenResult, "advisories" | "cronTriggers" | "platformDiagnostics">;
+```
+
+### `CodegenInputRecord` (interface)
+
+```ts
+interface CodegenInputRecord {
+    entries: InputEntry[];
+    findings: CodegenFindings;
+    format: number;
+    key: string;
+    output: string;
+}
+```
+
 ### `CodegenOptions` (interface)
 
 ```ts
@@ -1292,6 +1310,12 @@ const buildSchemaSnapshot: (schema: SchemaIR, migrationIds: ReadonlyArray<string
 const capabilitiesUsedBy: (signals: Pick<SourceCapabilitySignals, "contextReads" | "valueImports">) => ReadonlySet<CapabilityKey>;
 ```
 
+### `clearCodegenInputRecord` (const)
+
+```ts
+const clearCodegenInputRecord: (projectRoot: string) => void;
+```
+
 ### `companionServiceBinding` (const)
 
 ```ts
@@ -1817,6 +1841,15 @@ const readServiceBindings: (projectRoot: string) => {
 };
 ```
 
+### `recordCodegenReads` (const)
+
+```ts
+const recordCodegenReads: <T>(run: () => T) => {
+    paths: Set<string>;
+    result: T;
+};
+```
+
 ### `redact` (const)
 
 ```ts
@@ -1889,10 +1922,25 @@ const toAdvisorContext: (options: LintSchemaOptions) => LintContext;
 const tsconfigFingerprint: (tsconfigPath: string) => string;
 ```
 
+### `unchangedCodegenInputs` (const)
+
+```ts
+const unchangedCodegenInputs: (projectRoot: string, lunoraDirectory: string, options: Readonly<Record<string, unknown>>) => CodegenInputRecord | undefined;
+```
+
 ### `validatorIrToJsonSchema` (const)
 
 ```ts
 const validatorIrToJsonSchema: (validator: ValidatorIR) => JsonSchema;
+```
+
+### `writeCodegenInputRecord` (const)
+
+```ts
+const writeCodegenInputRecord: (projectRoot: string, lunoraDirectory: string, options: Readonly<Record<string, unknown>>, paths: ReadonlySet<string>, run: {
+    findings: CodegenFindings;
+    project: Project;
+}) => boolean;
 ```
 
 ## `@lunora/codegen/sdk`
@@ -2973,6 +3021,15 @@ interface ImageDeliveryUrlAccessIR {
     line: number;
     scope: CallSiteScope;
 }
+```
+
+### `InputEntry` (type)
+
+```ts
+type InputEntry = [
+    path: string,
+    digest: string
+];
 ```
 
 ### `JurisdictionIR` (type)

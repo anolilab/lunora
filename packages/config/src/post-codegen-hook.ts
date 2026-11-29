@@ -192,4 +192,4 @@ const runPostCodegenHook = async (options: {
 };
 
 export type { HookLogger, HookSpawnDescriptor, HookSpawner, PostCodegenHookResult };
-export { runPostCodegenHook };
+export { hasPostCodegenScript, runPostCodegenHook };

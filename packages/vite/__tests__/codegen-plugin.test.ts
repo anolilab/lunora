@@ -2262,4 +2262,181 @@ export const archive = mutation({
             expect(runPostCodegenHook).toHaveBeenCalledTimes(2);
         });
     });
+
+    describe("reusing startup output (configResolved)", () => {
+        /** One dev start on a fresh plugin instance, as a restarted `vite dev` makes: what it logged, and how often it ran codegen. */
+        const devStart = (): { infos: string[]; runs: number; warnings: string[] } => {
+            const infos: string[] = [];
+            const warnings: string[] = [];
+            const before = vi.mocked(runCodegen).mock.calls.length;
+            const info = vi.spyOn(console, "info").mockImplementation((message: string) => infos.push(message));
+            const warn = vi.spyOn(console, "warn").mockImplementation((message: string) => warnings.push(message));
+            const plugin = codegenPlugin(makeOptions(workdir));
+
+            try {
+                (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command: "serve" });
+                (plugin.configResolved as (this: unknown) => void).call(undefined);
+            } finally {
+                info.mockRestore();
+                warn.mockRestore();
+            }
+
+            return { infos, runs: vi.mocked(runCodegen).mock.calls.length - before, warnings };
+        };
+
+        it("does not run codegen at a start whose inputs are unchanged since the last run, and says so", () => {
+            expect.assertions(4);
+
+            writeFixture(workdir);
+
+            expect(devStart().runs).toBe(1);
+
+            const second = devStart();
+
+            expect(second.runs).toBe(0);
+            expect(second.infos.join("\n")).toContain("inputs unchanged");
+            expect(existsSync(join(workdir, "lunora", "_generated", "api.ts"))).toBe(true);
+        });
+
+        it("logs the advisories of the run it skipped", () => {
+            expect.assertions(2);
+
+            writeFixture(workdir);
+            // A foreign key with no index behind it: an advisory on every run.
+            writeFileSync(
+                join(workdir, "lunora", "schema.ts"),
+                SCHEMA_SOURCE.replace(
+                    "export const schema = defineSchema({",
+                    'export const schema = defineSchema({\n    posts: defineTable({ authorId: v.id("users") }),',
+                ),
+                "utf8",
+            );
+
+            const first = devStart();
+            const second = devStart();
+
+            expect(first.warnings.length).toBeGreaterThan(0);
+            expect(second.warnings).toStrictEqual(first.warnings);
+        });
+
+        it("runs codegen at a start after a function file changed while it was stopped", () => {
+            expect.assertions(1);
+
+            writeFixture(workdir);
+            devStart();
+            writeFileSync(join(workdir, "lunora", "messages.ts"), `${MESSAGES_SOURCE}\nexport const marker = 1;\n`, "utf8");
+
+            expect(devStart().runs).toBe(1);
+        });
+
+        it("runs codegen at a start after wrangler.jsonc changed while it was stopped, since codegen reads it", () => {
+            expect.assertions(2);
+
+            writeFixture(workdir);
+            writeFileSync(join(workdir, "wrangler.jsonc"), '{ "name": "app" }\n', "utf8");
+            devStart();
+
+            expect(devStart().runs).toBe(0);
+
+            writeFileSync(join(workdir, "wrangler.jsonc"), '{ "name": "app", "observability": { "enabled": true } }\n', "utf8");
+
+            expect(devStart().runs).toBe(1);
+        });
+
+        it("runs codegen at the start after a failed run, even once the inputs are back as they were", () => {
+            expect.assertions(1);
+
+            writeFixture(workdir);
+            devStart();
+            writeFileSync(join(workdir, "lunora", "messages.ts"), `${MESSAGES_SOURCE}\nexport const marker = 1;\n`, "utf8");
+            vi.mocked(runCodegen).mockImplementationOnce(() => {
+                throw new Error("messages.ts does not parse");
+            });
+            const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+            try {
+                devStart();
+            } finally {
+                error.mockRestore();
+            }
+
+            writeFileSync(join(workdir, "lunora", "messages.ts"), MESSAGES_SOURCE, "utf8");
+
+            expect(devStart().runs).toBe(1);
+        });
+
+        it("always runs codegen, and keeps no record, for a project with a postcodegen script", () => {
+            expect.assertions(2);
+
+            writeFixture(workdir);
+            // The add-ons the fixture's schema needs: with a manifest present, codegen refuses to run without them declared.
+            writeFileSync(
+                join(workdir, "package.json"),
+                JSON.stringify({ dependencies: { "@lunora/d1": "*" }, name: "app", scripts: { postcodegen: "echo done" } }),
+                "utf8",
+            );
+            devStart();
+            devStart();
+
+            expect(
+                vi
+                    .mocked(runCodegen)
+                    .mock.results.slice(-2)
+                    .map((result) => result.type),
+            ).toStrictEqual(["return", "return"]);
+            expect(existsSync(join(workdir, ".lunora", "codegen-inputs.json"))).toBe(false);
+        });
+
+        it("never reuses the output for a build", async () => {
+            expect.assertions(1);
+
+            writeFixture(workdir);
+            devStart();
+
+            const before = vi.mocked(runCodegen).mock.calls.length;
+            const plugin = codegenPlugin(makeOptions(workdir));
+
+            (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command: "build" });
+            await (plugin.configResolved as (this: unknown) => Promise<void>).call(undefined);
+
+            expect(vi.mocked(runCodegen).mock.calls.length - before).toBe(1);
+        });
+
+        it("reuses the output at the start after a session whose save regenerated it", async () => {
+            expect.assertions(2);
+
+            vi.useFakeTimers();
+            writeFixture(workdir);
+
+            try {
+                const plugin = codegenPlugin(makeOptions(workdir));
+                const { server } = makeStubServer();
+
+                (plugin.config as (this: unknown, config: object, env: object) => void).call(undefined, {}, { command: "serve", mode: "development" });
+                (plugin.configResolved as (this: unknown) => void).call(undefined);
+                wireServer(plugin, server);
+
+                const changeListener = (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls.find((args) => args[0] === "change")?.[1] as (
+                    file: string,
+                ) => void;
+                const before = vi.mocked(runCodegen).mock.calls.length;
+
+                // A new file, which the startup record has never seen.
+                writeFileSync(
+                    join(workdir, "lunora", "extra.ts"),
+                    `import { query } from "@lunora/server";\n\nexport const extra = query({ handler: async () => 1 });\n`,
+                    "utf8",
+                );
+                changeListener(join(workdir, "lunora", "extra.ts"));
+                await vi.runAllTimersAsync();
+
+                expect(vi.mocked(runCodegen).mock.calls.length - before).toBe(1);
+            } finally {
+                vi.useRealTimers();
+            }
+
+            // The record the save's run left, not the startup one its edit made stale, is what this start reads.
+            expect(devStart().runs).toBe(0);
+        });
+    });
 });
