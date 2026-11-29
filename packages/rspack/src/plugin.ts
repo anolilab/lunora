@@ -572,10 +572,10 @@ class LunoraRspackPlugin {
             // A codegen crash, a wrangler config that cannot satisfy the schema, or
             // a `.dev.vars` that could not be prepared. Reported, not rethrown, so a
             // watch session survives a half-typed schema and regenerates on the next
-            // save. The Project is dropped because a run that threw may have left it
-            // partially mutated, and the fingerprint stays unset so the next
-            // compilation retries rather than replaying this finding forever.
-            this.#project.drop();
+            // save. The Project is kept (a refresh that threw has already dropped it,
+            // see `createReusableProject`), so the save that fixes this stays a warm
+            // run. The fingerprint stays unset so the next compilation retries
+            // rather than replaying this finding forever.
             this.#lastFingerprint = undefined;
             this.#findings.push(error instanceof Error ? error : new Error(String(error)));
             this.#recordFailure(fingerprint);

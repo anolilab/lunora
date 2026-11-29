@@ -84,12 +84,12 @@ const runCodegenPass = (options: ResolvedLunoraRspackOptions, logger: CodegenLog
  * between a sub-second and a multi-second rebuild, which is the entire reason
  * codegen exposes `createCodegenProject` / `refreshCodegenProject`.
  *
- * `drop()` discards the cached program. Two callers need it, both borrowed from
- * `@lunora/vite`, which learned them the hard way: a run that THREW leaves the
- * Project partially mutated, so reusing it risks emitting wrong code off a
- * corrupted program; and a `tsconfig.json` change (a new path alias, a changed
- * `include`) is invisible to `refreshCodegenProject`, which only re-reads files
- * the program already knows about.
+ * A codegen run that threw does not drop it: the only files codegen writes into
+ * the Project are generated ones, and the next refresh re-reads every file the
+ * Project holds from disk. A refresh that throws does, since it may have left
+ * the Project half-synced. `drop()` is for a `tsconfig.json` change (a new path
+ * alias, a changed `include`), which `refreshCodegenProject` cannot see because
+ * it only re-reads files the program already knows about.
  */
 const createReusableProject = (lunoraDirectory: string): { drop: () => void; get: () => Project } => {
     let project: Project | undefined;
@@ -102,7 +102,13 @@ const createReusableProject = (lunoraDirectory: string): { drop: () => void; get
             if (project === undefined) {
                 project = createCodegenProject(lunoraDirectory);
             } else {
-                refreshCodegenProject(project, lunoraDirectory);
+                try {
+                    refreshCodegenProject(project, lunoraDirectory);
+                } catch (error: unknown) {
+                    project = undefined;
+
+                    throw error;
+                }
             }
 
             return project;

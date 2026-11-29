@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createCodegenProject, findTsconfig, PROJECT_CONFIG_FILENAMES, runCodegen } from "@lunora/codegen";
+import { createCodegenProject, findTsconfig, PROJECT_CONFIG_FILENAMES, refreshCodegenProject, runCodegen } from "@lunora/codegen";
 import type { DiscoveryCache } from "@lunora/config";
 import { createDiscoveryCache, runPostCodegenHook } from "@lunora/config";
 import { pendingBindingChanges } from "@lunora/config/cloudflare";
@@ -25,6 +25,7 @@ vi.mock(import("@lunora/codegen"), async (importOriginal) => {
         ...actual,
         createCodegenProject: vi.fn<typeof actual.createCodegenProject>(actual.createCodegenProject),
         findTsconfig: vi.fn<typeof actual.findTsconfig>(actual.findTsconfig),
+        refreshCodegenProject: vi.fn<typeof actual.refreshCodegenProject>(actual.refreshCodegenProject),
         runCodegen: vi.fn<typeof actual.runCodegen>(actual.runCodegen),
     };
 });
@@ -231,9 +232,8 @@ describe("codegen-plugin", () => {
             expect(existsSync(join(workdir, "lunora", "_generated"))).toBe(false);
 
             // No watcher registration: gating the RUN would still build or refresh
-            // the whole ts-morph program on every save, then read the skipped result
-            // as "codegen threw" and drop the cached Project — disabling codegen
-            // would cost more than leaving it on.
+            // the whole ts-morph program on every save — disabling codegen would
+            // cost more than leaving it on.
             const handlers: string[] = [];
             const logged: string[] = [];
             const server = {
@@ -1492,6 +1492,91 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
         });
     });
 
+    describe("cached Project across a failed codegen run (configureServer)", () => {
+        beforeEach(() => {
+            vi.useFakeTimers();
+        });
+
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        /** The watcher's `change` listener, which schedules the debounced regeneration. */
+        const changeListenerOf = (server: import("vite").ViteDevServer): ((file: string) => void) =>
+            (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls.find((args) => args[0] === "change")?.[1] as (file: string) => void;
+
+        /** `SCHEMA_SOURCE` with one more table declared ahead of `users`. */
+        const schemaWithTable = (table: string): string => SCHEMA_SOURCE.replace("    users: defineTable(", `    ${table}\n\n    users: defineTable(`);
+
+        it("a save that makes codegen throw keeps the Project, so the fixing save refreshes it and emits", async () => {
+            expect.assertions(4);
+
+            writeFixture(workdir);
+
+            const plugin = codegenPlugin(makeOptions(workdir));
+            const { server } = makeStubServer();
+
+            wireServer(plugin, server);
+
+            const changeListener = changeListenerOf(server);
+            const createCalls = createCodegenProject as ReturnType<typeof vi.fn>;
+            const before = createCalls.mock.calls.length;
+            const schemaPath = join(workdir, "lunora", "schema.ts");
+
+            changeListener(join(workdir, "lunora", "messages.ts"));
+            await vi.runAllTimersAsync();
+
+            expect(createCalls).toHaveBeenCalledTimes(before + 1);
+
+            // A real discovery error: the same table declared twice.
+            writeFileSync(schemaPath, schemaWithTable("messages: defineTable({ text: v.string() }),"), "utf8");
+            changeListener(schemaPath);
+            await vi.runAllTimersAsync();
+
+            expect((server.config.logger.error as ReturnType<typeof vi.fn>).mock.calls.flat().join("\n")).toContain("declared more than once");
+
+            writeFileSync(schemaPath, schemaWithTable("notes: defineTable({ body: v.string() }),"), "utf8");
+            changeListener(schemaPath);
+            await vi.runAllTimersAsync();
+
+            expect(createCalls).toHaveBeenCalledTimes(before + 1);
+            expect(readFileSync(join(workdir, "lunora", "_generated", "dataModel.ts"), "utf8")).toContain("notes");
+        });
+
+        it("a refresh that throws drops the Project, so the next save builds a fresh one", async () => {
+            expect.assertions(3);
+
+            writeFixture(workdir);
+
+            const plugin = codegenPlugin(makeOptions(workdir));
+            const { server } = makeStubServer();
+
+            wireServer(plugin, server);
+
+            const changeListener = changeListenerOf(server);
+            const createCalls = createCodegenProject as ReturnType<typeof vi.fn>;
+            const before = createCalls.mock.calls.length;
+
+            changeListener(join(workdir, "lunora", "messages.ts"));
+            await vi.runAllTimersAsync();
+
+            (refreshCodegenProject as ReturnType<typeof vi.fn>).mockImplementationOnce(() => {
+                throw new Error("refresh failed mid-sync");
+            });
+
+            changeListener(join(workdir, "lunora", "messages.ts"));
+            await vi.runAllTimersAsync();
+
+            expect((server.config.logger.error as ReturnType<typeof vi.fn>).mock.calls.flat().join("\n")).toContain("refresh failed mid-sync");
+            expect(createCalls).toHaveBeenCalledTimes(before + 1);
+
+            changeListener(join(workdir, "lunora", "messages.ts"));
+            await vi.runAllTimersAsync();
+
+            expect(createCalls).toHaveBeenCalledTimes(before + 2);
+        });
+    });
+
     describe("tsconfig invalidation (configureServer)", () => {
         beforeEach(() => {
             vi.useFakeTimers();
@@ -1608,9 +1693,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
         it("a web/lunora.config.ts save above a nested schema directory drops the cached Project too", async () => {
             expect.assertions(3);
 
-            // Schema under `web/lunora`, with its config one level up in `web/`. A missing
-            // `schema.ts` makes codegen skip, and a skipped pass drops the cache by itself,
-            // which would hide the save this test is about.
+            // Schema under `web/lunora`, with its config one level up in `web/`.
             mkdirSync(join(workdir, "web", "lunora"), { recursive: true });
             writeFileSync(join(workdir, "web", "lunora", "schema.ts"), SCHEMA_SOURCE, "utf8");
             writeFileSync(join(workdir, "web", "lunora", "messages.ts"), MESSAGES_SOURCE, "utf8");

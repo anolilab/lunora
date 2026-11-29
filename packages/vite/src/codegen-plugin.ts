@@ -141,6 +141,21 @@ const reportMissingSchema = (schemaPath: string, logger: { warn: (message: strin
 };
 
 /**
+ * Log a codegen failure and return its line. In dev mode (`overlay` passed) it is
+ * also pushed to the browser error overlay, so the user sees it without leaving
+ * the browser.
+ */
+const reportCodegenFailure = (error: unknown, logger: { error: (message: string) => void }, overlay: OverlayCallbacks | undefined): string => {
+    const message = error instanceof Error ? error.message : String(error);
+    const failure = `${LUNORA_TAG} codegen failed: ${message}`;
+
+    logger.error(failure);
+    overlay?.onError(error, message);
+
+    return failure;
+};
+
+/**
  * Run codegen, returning the absolute directory codegen actually wrote to
  * (so callers can invalidate the *real* output, not an independently-guessed
  * path) and — when any advisory/platform diagnostic is ERROR-level — an
@@ -217,15 +232,7 @@ const runCodegenSafely = (
             project: runProject,
         };
     } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : String(error);
-
-        logger.error(`${LUNORA_TAG} codegen failed: ${message}`);
-
-        // In dev mode, surface the failure in the browser error overlay so the
-        // user sees it immediately without leaving the browser.
-        overlay?.onError(error, message);
-
-        return { failure: `${LUNORA_TAG} codegen failed: ${message}` };
+        return { failure: reportCodegenFailure(error, logger, overlay) };
     }
 };
 
@@ -703,9 +710,9 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
             // The reused ts-morph Project, refreshed from disk on each run so the
             // dev-loop never re-parses the user's whole TS program per save. Seeded
             // from `configResolved`'s cold run, so even the first save only
-            // refreshes it. Dropped (rebuilt next run) whenever a tsconfig changes,
-            // on ANY codegen error (so a corrupted cache can't wedge the loop), and
-            // on server close.
+            // refreshes it. Kept after a codegen run that threw: see
+            // `runWatchCodegen`. Dropped (rebuilt next run) when a refresh throws,
+            // whenever a tsconfig changes, and on server close.
             let cachedProject: Project | undefined = primedCodegen?.project;
 
             // Invalidate generated modules across every environment's module graph
@@ -739,7 +746,16 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
                 if (cachedProject === undefined) {
                     cachedProject = createCodegenProject(absoluteSchemaDirectory);
                 } else {
-                    refreshCodegenProject(cachedProject, absoluteSchemaDirectory);
+                    try {
+                        refreshCodegenProject(cachedProject, absoluteSchemaDirectory);
+                    } catch (error: unknown) {
+                        // A refresh that threw may have left the Project half-synced
+                        // with the disk, and only a fresh one is known to match it.
+                        cachedProject = undefined;
+                        reportCodegenFailure(error, serverLogger, overlay);
+
+                        return false;
+                    }
                 }
 
                 // `blockingMessage` (an ERROR-level advisory/platform
@@ -749,11 +765,10 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
                 const { outputDirectory } = runCodegenSafely(options, serverLogger, overlay, cachedProject);
 
                 if (outputDirectory === undefined) {
-                    // Codegen was skipped or threw — drop the (possibly partially
-                    // mutated) cache so the next run rebuilds from scratch rather
-                    // than risk emitting wrong code off a corrupted Project.
-                    cachedProject = undefined;
-
+                    // Codegen was skipped or threw. The Project is kept: the only
+                    // files codegen writes into it are generated ones, and the next
+                    // refresh re-reads every file it holds from disk, so a save that
+                    // fixes the error stays a warm run instead of a cold start.
                     return false;
                 }
 
