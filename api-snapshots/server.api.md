@@ -3708,12 +3708,6 @@ const defineIdentity: <A extends ValidatorMap>(claims: InferValidatorMap<A> exte
 const defineIdentityGuard: <Guard extends (...args: never[]) => void>(guard: Guard) => Guard;
 ```
 
-### `defineLazyFacade` (const)
-
-```ts
-const defineLazyFacade: (target: FacadeWriterLike, tableName: string) => void;
-```
-
 ### `defineListArgs` (const)
 
 ```ts
@@ -3901,6 +3895,12 @@ const initLunora: {
 const installPlugins: <T extends Record<string, TableDefinition>, const Plugins extends ReadonlyArray<Plugin<any, any, any>>>(base: Schema<T>, plugins: Plugins) => Schema<InstalledTables<T, Plugins>>;
 ```
 
+### `installTableFacades` (const)
+
+```ts
+const installTableFacades: (database: FacadeWriterLike, descriptors: PropertyDescriptorMap) => void;
+```
+
 ### `isDeny` (const)
 
 ```ts
@@ -4032,6 +4032,12 @@ const sseEvent: <R>(frame: {
 
 ```ts
 const storageRules: <Context extends StorageContextIn = StorageContextIn>(rules: ReadonlyArray<StorageRule<Context>>, options?: StorageRulesOptions) => Middleware<Context, Context>;
+```
+
+### `tableFacadeDescriptors` (const)
+
+```ts
+const tableFacadeDescriptors: (tableNames: ReadonlyArray<string>) => PropertyDescriptorMap;
 ```
 
 ### `tagPerDispatchMiddleware` (const)
