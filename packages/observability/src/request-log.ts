@@ -1041,8 +1041,12 @@ const redactedValue = (value: unknown, captureRaw: boolean): unknown => {
  *
  * One statement per row rather than one multi-row `INSERT`: 17 bound
  * parameters per row would cross workerd's 100-parameter ceiling at six rows.
- * The rows still commit together, because a Durable Object coalesces the
- * writes of one synchronous turn into a single storage commit.
+ *
+ * Not atomic: no synchronous transaction works on every host (`ShardHost.transaction`
+ * is async, and a Durable Object rejects raw `BEGIN`/`COMMIT`). So a failing insert
+ * does not stop the rest: every row is attempted, an error row behind a failed
+ * success still lands, the trim always runs, and the first failure is rethrown
+ * afterwards. A failed row is simply missing; the rest keep dispatch order in `seq`.
  */
 const appendRequestLogEntries = (sql: SqlExec, entries: ReadonlyArray<AppendRequestLogEntry>, options: RequestLogWriteOptions = {}): void => {
     if (entries.length === 0) {
@@ -1052,6 +1056,7 @@ const appendRequestLogEntries = (sql: SqlExec, entries: ReadonlyArray<AppendRequ
     ensureRequestLogTable(sql);
 
     const captureRaw = options.captureRaw ?? false;
+    let failure: { error: unknown } | undefined;
 
     for (const entry of entries) {
         // Fingerprint the RAW message — `fingerprintError` is pure/synchronous and
@@ -1062,49 +1067,53 @@ const appendRequestLogEntries = (sql: SqlExec, entries: ReadonlyArray<AppendRequ
                 ? fingerprintError({ functionPath: entry.functionPath, message: entry.errorMessage }).hash
                 : undefined;
 
-        runSql(
-            sql,
-            `INSERT INTO "${REQUEST_LOG_TABLE}"
-                (ts, function_path, shard_key, user_id, identity, args, outcome, error_message, error_fingerprint, trace_id, deployment_id, version_tag, duration_ms, tables_read, tables_written, cache_hit, subscriptions_rerun)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            entry.ts,
-            entry.functionPath,
-            // eslint-disable-next-line unicorn/no-null -- SQL NULL is the correct value for a request with no shard key / anonymous caller / absent field.
-            entry.shardKey ?? null,
-            // eslint-disable-next-line unicorn/no-null -- anonymous request: no acting user.
-            entry.userId ?? null,
-            // Identity claims (email/name/roles) are PII, so they're redacted by
-            // default exactly like args — keeping the envelope's shape for the
-            // studio while keeping raw PII out of the durable log. The opaque
-            // `user_id` column above stays raw; it's the non-PII correlation key the
-            // `getRequestLog` filters key on.
-            // eslint-disable-next-line unicorn/no-null -- anonymous request or no claims attached.
-            entry.identity === undefined ? null : redactedJson(entry.identity, captureRaw),
-            // eslint-disable-next-line unicorn/no-null -- no args were sent on this dispatch.
-            entry.redactedArgs === undefined ? null : redactedJson(entry.redactedArgs, captureRaw),
-            entry.outcome,
-            // eslint-disable-next-line unicorn/no-null -- success path: no error message. Redacted like args/identity — see the module docstring on `redactArgs`.
-            entry.errorMessage === undefined ? null : redactArgs(entry.errorMessage, captureRaw),
-            // eslint-disable-next-line unicorn/no-null -- success path, or a legacy row appended before this column existed.
-            errorFingerprint ?? null,
-            // Never redacted: a trace id is a random 32-hex identifier, not user
-            // data, and redacting it would destroy the only thing it is for.
-            // eslint-disable-next-line unicorn/no-null -- dispatch with no ambient trace, or a legacy row appended before this column existed.
-            entry.traceId ?? null,
-            // Deploy attribution, never redacted for the same reason as `trace_id`:
-            // an opaque deployment id / version tag is Cloudflare's own identifier,
-            // not user data, and it is the whole point of the column — grouping the
-            // log by it is what answers "did this start with a deploy?".
-            // eslint-disable-next-line unicorn/no-null -- `version_metadata` binding not declared, or a legacy row appended before this column existed.
-            entry.deploymentId ?? null,
-            // eslint-disable-next-line unicorn/no-null -- binding absent, or the deploy carried no version tag.
-            entry.versionTag ?? null,
-            entry.durationMs,
-            encodeTables(entry.tablesRead),
-            encodeTables(entry.tablesWritten),
-            cacheHitColumn(entry.cacheHit),
-            entry.subscriptionsReRun ?? 0,
-        );
+        try {
+            runSql(
+                sql,
+                `INSERT INTO "${REQUEST_LOG_TABLE}"
+                    (ts, function_path, shard_key, user_id, identity, args, outcome, error_message, error_fingerprint, trace_id, deployment_id, version_tag, duration_ms, tables_read, tables_written, cache_hit, subscriptions_rerun)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                entry.ts,
+                entry.functionPath,
+                // eslint-disable-next-line unicorn/no-null -- SQL NULL is the correct value for a request with no shard key / anonymous caller / absent field.
+                entry.shardKey ?? null,
+                // eslint-disable-next-line unicorn/no-null -- anonymous request: no acting user.
+                entry.userId ?? null,
+                // Identity claims (email/name/roles) are PII, so they're redacted by
+                // default exactly like args — keeping the envelope's shape for the
+                // studio while keeping raw PII out of the durable log. The opaque
+                // `user_id` column above stays raw; it's the non-PII correlation key the
+                // `getRequestLog` filters key on.
+                // eslint-disable-next-line unicorn/no-null -- anonymous request or no claims attached.
+                entry.identity === undefined ? null : redactedJson(entry.identity, captureRaw),
+                // eslint-disable-next-line unicorn/no-null -- no args were sent on this dispatch.
+                entry.redactedArgs === undefined ? null : redactedJson(entry.redactedArgs, captureRaw),
+                entry.outcome,
+                // eslint-disable-next-line unicorn/no-null -- success path: no error message. Redacted like args/identity — see the module docstring on `redactArgs`.
+                entry.errorMessage === undefined ? null : redactArgs(entry.errorMessage, captureRaw),
+                // eslint-disable-next-line unicorn/no-null -- success path, or a legacy row appended before this column existed.
+                errorFingerprint ?? null,
+                // Never redacted: a trace id is a random 32-hex identifier, not user
+                // data, and redacting it would destroy the only thing it is for.
+                // eslint-disable-next-line unicorn/no-null -- dispatch with no ambient trace, or a legacy row appended before this column existed.
+                entry.traceId ?? null,
+                // Deploy attribution, never redacted for the same reason as `trace_id`:
+                // an opaque deployment id / version tag is Cloudflare's own identifier,
+                // not user data, and it is the whole point of the column — grouping the
+                // log by it is what answers "did this start with a deploy?".
+                // eslint-disable-next-line unicorn/no-null -- `version_metadata` binding not declared, or a legacy row appended before this column existed.
+                entry.deploymentId ?? null,
+                // eslint-disable-next-line unicorn/no-null -- binding absent, or the deploy carried no version tag.
+                entry.versionTag ?? null,
+                entry.durationMs,
+                encodeTables(entry.tablesRead),
+                encodeTables(entry.tablesWritten),
+                cacheHitColumn(entry.cacheHit),
+                entry.subscriptionsReRun ?? 0,
+            );
+        } catch (error) {
+            failure ??= { error };
+        }
     }
 
     runSql(
@@ -1112,6 +1121,10 @@ const appendRequestLogEntries = (sql: SqlExec, entries: ReadonlyArray<AppendRequ
         `DELETE FROM "${REQUEST_LOG_TABLE}" WHERE seq <= (SELECT MAX(seq) - ? FROM "${REQUEST_LOG_TABLE}")`,
         options.retention ?? REQUEST_LOG_RETENTION,
     );
+
+    if (failure !== undefined) {
+        throw failure.error;
+    }
 };
 
 /**

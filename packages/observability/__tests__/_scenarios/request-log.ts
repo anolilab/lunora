@@ -566,6 +566,45 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
+        it("still writes the rows after a failing insert, error row included, trims, and rethrows", () => {
+            expect.assertions(2);
+
+            const database = createHarness();
+            let inserts = 0;
+            const flaky: SqlHarness["sql"] = {
+                exec: <Row = Record<string, unknown>>(query: string, ...params: unknown[]) => {
+                    if (query.trimStart().startsWith("INSERT")) {
+                        inserts += 1;
+
+                        if (inserts === 3) {
+                            throw new Error("disk full");
+                        }
+                    }
+
+                    return database.sql.exec<Row>(query, ...params);
+                },
+            };
+
+            try {
+                expect(() => {
+                    appendRequestLogEntries(
+                        flaky,
+                        [
+                            entry({ functionPath: "a:one" }),
+                            entry({ functionPath: "b:two" }),
+                            entry({ functionPath: "c:lost" }),
+                            entry({ errorMessage: "boom", functionPath: "d:error", outcome: "error" }),
+                        ],
+                        { retention: 2 },
+                    );
+                }).toThrow("disk full");
+
+                expect(readRequestLog(database.sql, { limit: 100 }).map((row) => row.functionPath)).toStrictEqual(["d:error", "b:two"]);
+            } finally {
+                database.close();
+            }
+        });
+
         it("honours a retention override and writes nothing for an empty batch", () => {
             expect.assertions(2);
 
