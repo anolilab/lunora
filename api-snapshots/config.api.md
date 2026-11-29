@@ -2333,11 +2333,55 @@ const releaseResourceName: (alias: string, binding: string) => string;
 
 ## `@lunora/config/cli`
 
+### `ACCENT` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `AGENT_RULES_DIR` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
 ### `AGENT_RULES_HINT` (const)
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
+### `BADGE_COLUMN_WIDTH` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
 ### `DEFAULT_DEPLOY_TARGET` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `DEV_VARS_EXAMPLE_FILE` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `DEV_VARS_FILE` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `DEV_VARS_KEY_PATTERN` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `LINKED_PROJECT_FILE` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `LUNA_ART` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `LUNA_NAME` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `LUNA_SIGNOFF` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `LUNORA_SKILL_NAMES` (const)
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
@@ -2369,6 +2413,14 @@ Re-exported from `@lunora/config` — signature tracked in that section.
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
+### `badgeLead` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `badgeWidth` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
 ### `claimAgentRulesHint` (const)
 
 Re-exported from `@lunora/config` — signature tracked in that section.
@@ -2393,7 +2445,19 @@ Re-exported from `@lunora/config` — signature tracked in that section.
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
+### `generateSecretValue` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
 ### `installArgsFor` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `isInteractive` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `isPlaceholderValue` (const)
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
@@ -2405,7 +2469,43 @@ Re-exported from `@lunora/config` — signature tracked in that section.
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
+### `mintableSecretKeysFor` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `padBadge` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `parseDevVariableEntries` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `readLinkedProject` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `readLiveDevServerState` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
 ### `readProjectManifest` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `removeDevVariableLine` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `requiredSecrets` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `resolveDeployDriver` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `resolveLazyFunctions` (const)
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
@@ -2418,6 +2518,18 @@ Re-exported from `@lunora/config` — signature tracked in that section.
 Re-exported from `@lunora/config` — signature tracked in that section.
 
 ### `toolchainExecArgs` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `upsertDevVariableLine` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `writeDevVariablesFileAtomically` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `writeLinkedProject` (const)
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
