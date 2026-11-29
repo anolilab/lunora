@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { recordFunctionMetric } from "../../src/function-metrics";
 import { upsertIssueState } from "../../src/issue-state";
 import {
+    appendRequestLogEntries,
     appendRequestLogEntry,
     emitLogEvent,
     emitRequestLogEvent,
@@ -512,6 +513,109 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
                 "failed: new_password=<REDACTED> api_key=<REDACTED> user=alice",
             );
             expect(redactArgs("GET /callback?code=1&access_token=abc&x=1")).not.toContain("abc");
+        });
+    });
+
+    describe("appendRequestLogEntries (batched append)", () => {
+        /** A mixed burst: identity and secret-bearing args, an error with a fingerprinted message, per-entry timestamps. */
+        const burst = (): Parameters<typeof appendRequestLogEntry>[1][] => [
+            entry({
+                functionPath: "a:one",
+                identity: { email: "alice@example.com", roles: ["admin"] },
+                redactedArgs: { password: "hunter2" },
+                ts: 1000,
+                userId: "u1",
+            }),
+            entry({ cacheHit: true, functionPath: "b:two", shardKey: "room-9", tablesRead: ["messages"], tablesWritten: ["posts", "messages"], ts: 1500 }),
+            entry({ errorMessage: "user alice@example.com not found", functionPath: "c:three", outcome: "error", traceId: TRACE_ID, ts: 2000 }),
+            entry({ deploymentId: "dep-1", durationMs: 42, functionPath: "d:four", subscriptionsReRun: 3, ts: 2500, versionTag: "v1" }),
+        ];
+
+        const allColumns = (database: SqlHarness): Record<string, unknown>[] => database.raw(`SELECT * FROM "${REQUEST_LOG_TABLE}" ORDER BY seq`);
+
+        it("writes every column, redaction and fingerprint exactly as one append per entry would, each row keeping its own ts", () => {
+            expect.assertions(4);
+
+            const single = createHarness();
+            const batched = createHarness();
+
+            try {
+                for (const item of burst()) {
+                    appendRequestLogEntry(single.sql, item);
+                }
+
+                appendRequestLogEntries(batched.sql, burst());
+
+                const singleRows = allColumns(single);
+                const batchedRows = allColumns(batched);
+
+                expect(batchedRows).toHaveLength(4);
+                expect(batchedRows).toStrictEqual(singleRows);
+                expect(batchedRows.map((row) => Number(row["ts"]))).toStrictEqual([1000, 1500, 2000, 2500]);
+                expect(JSON.stringify(batchedRows)).not.toContain("hunter2");
+            } finally {
+                single.close();
+                batched.close();
+            }
+        });
+
+        it("captures raw under captureRaw on the batched path too", () => {
+            expect.assertions(1);
+
+            const database = createHarness();
+
+            try {
+                appendRequestLogEntries(database.sql, [entry({ redactedArgs: { password: "hunter2" } })], { captureRaw: true });
+
+                expect(readRequestLog(database.sql)[0]!.redactedArgs).toStrictEqual({ password: "hunter2" });
+            } finally {
+                database.close();
+            }
+        });
+
+        it("holds the retention bound after every batch of a burst inside one trim window", () => {
+            expect.assertions(2);
+
+            const database = createHarness();
+
+            try {
+                let maxRows = 0;
+
+                // 5,000 rows on one fixed clock value: a once-per-minute trim would let all of them pile up.
+                for (let batch = 0; batch < 625; batch += 1) {
+                    appendRequestLogEntries(
+                        database.sql,
+                        Array.from({ length: 8 }, (_, index) => entry({ functionPath: `fn:${String(batch * 8 + index)}`, ts: 1000 })),
+                    );
+
+                    maxRows = Math.max(maxRows, Number(database.raw(`SELECT COUNT(*) AS n FROM "${REQUEST_LOG_TABLE}"`)[0]!["n"]));
+                }
+
+                expect(maxRows).toBeLessThanOrEqual(REQUEST_LOG_RETENTION);
+                expect(readRequestLog(database.sql, { limit: 1 })[0]!.functionPath).toBe("fn:4999");
+            } finally {
+                database.close();
+            }
+        });
+
+        it("honours a retention override and writes nothing for an empty batch", () => {
+            expect.assertions(2);
+
+            const database = createHarness();
+
+            try {
+                appendRequestLogEntries(database.sql, [entry({ functionPath: "fn:0" }), entry({ functionPath: "fn:1" }), entry({ functionPath: "fn:2" })], {
+                    retention: 2,
+                });
+
+                expect(readRequestLog(database.sql, { limit: 100 }).map((row) => row.functionPath)).toStrictEqual(["fn:2", "fn:1"]);
+
+                appendRequestLogEntries(database.sql, [], { retention: 2 });
+
+                expect(readRequestLog(database.sql, { limit: 100 })).toHaveLength(2);
+            } finally {
+                database.close();
+            }
         });
     });
 

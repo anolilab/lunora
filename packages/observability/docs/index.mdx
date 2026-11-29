@@ -97,6 +97,16 @@ and `(sql: SqlExec, options?: ReadRequestLogOptions) => RequestLogEntry[]`
 Append one row per function dispatch to the durable request log and read the rows
 back.
 
+### `appendRequestLogEntries(sql, entries, options?)`
+
+**Type:** `(sql: SqlExec, entries: ReadonlyArray<AppendRequestLogEntry>, options?: RequestLogWriteOptions) => void`
+
+Append several dispatches in order, each keeping its own `ts` and redacted exactly as
+`appendRequestLogEntry` redacts one, then trim to the newest `retention` rows. The
+single-entry form trims once per minute; this one trims on every call, so the table
+never holds more than `retention` rows after it returns. The Durable Object uses it
+to write successful dispatches in batches.
+
 ### `readMetricHistory(sql, options?)`
 
 **Type:** `(sql: SqlExec, options?: { maxSeries?: number; sinceMs?: number }) => MetricHistoryResult`

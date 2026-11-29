@@ -1025,30 +1025,8 @@ const redactedValue = (value: unknown, captureRaw: boolean): unknown => {
     return remembered === undefined ? redactArgs(value, captureRaw) : remembered.value;
 };
 
-/**
- * Append one dispatch to the request log, then — once per
- * {@link REQUEST_LOG_PRUNE_WINDOW_MS} window — trim the log back to the most
- * recent `retention` rows (default {@link REQUEST_LOG_RETENTION}). Creates the
- * table first so callers needn't. Args/identity/error message are redacted here
- * so a raw value never reaches the durable table — callers pass the unredacted
- * entry and rely on this, unless `captureRaw` (dev only) is set. `retention` is
- * the operator's `LUNORA_REQUEST_LOG_RETENTION` override, threaded in by the
- * dispatch site.
- *
- * The error-grouping fingerprint is computed from `entry.errorMessage` BEFORE
- * it's redacted below, and the resulting hash is persisted in
- * `error_fingerprint`. `readErrorIssues` groups off that stored hash instead of
- * recomputing `fingerprintError` from the (redacted) `error_message` column, so
- * masking a PII-bearing value — e.g. two different `<n>`-bucketed IDs that
- * redact to two different tag lengths (`<DL>` vs `<BANKACC>`) — can't split an
- * existing Issue or change its identity.
- */
-const appendRequestLogEntry = (sql: SqlExec, entry: AppendRequestLogEntry, options: RequestLogWriteOptions = {}): void => {
-    ensureRequestLogTable(sql);
-
-    const captureRaw = options.captureRaw ?? false;
-    const retention = options.retention ?? REQUEST_LOG_RETENTION;
-
+/** The one 17-column row both append paths write, so the batched path cannot drift from the single one. */
+const insertRequestLogRow = (sql: SqlExec, entry: AppendRequestLogEntry, captureRaw: boolean): void => {
     // Fingerprint the RAW message — `fingerprintError` is pure/synchronous and
     // cheap, so this costs nothing on the (rare) error path. `undefined` on a
     // success row: `readErrorIssues` only ever reads `outcome = 'error'` rows.
@@ -1100,6 +1078,32 @@ const appendRequestLogEntry = (sql: SqlExec, entry: AppendRequestLogEntry, optio
         cacheHitColumn(entry.cacheHit),
         entry.subscriptionsReRun ?? 0,
     );
+};
+
+/**
+ * Append one dispatch to the request log, then — once per
+ * {@link REQUEST_LOG_PRUNE_WINDOW_MS} window — trim the log back to the most
+ * recent `retention` rows (default {@link REQUEST_LOG_RETENTION}). Creates the
+ * table first so callers needn't. Args/identity/error message are redacted here
+ * so a raw value never reaches the durable table — callers pass the unredacted
+ * entry and rely on this, unless `captureRaw` (dev only) is set. `retention` is
+ * the operator's `LUNORA_REQUEST_LOG_RETENTION` override, threaded in by the
+ * dispatch site.
+ *
+ * The error-grouping fingerprint is computed from `entry.errorMessage` BEFORE
+ * it's redacted below, and the resulting hash is persisted in
+ * `error_fingerprint`. `readErrorIssues` groups off that stored hash instead of
+ * recomputing `fingerprintError` from the (redacted) `error_message` column, so
+ * masking a PII-bearing value — e.g. two different `<n>`-bucketed IDs that
+ * redact to two different tag lengths (`<DL>` vs `<BANKACC>`) — can't split an
+ * existing Issue or change its identity.
+ */
+const appendRequestLogEntry = (sql: SqlExec, entry: AppendRequestLogEntry, options: RequestLogWriteOptions = {}): void => {
+    ensureRequestLogTable(sql);
+
+    const retention = options.retention ?? REQUEST_LOG_RETENTION;
+
+    insertRequestLogRow(sql, entry, options.captureRaw ?? false);
 
     // Bounded retention: drop every row older than the most recent `retention`
     // by `seq`, mirroring `trimCdcChanges`/audit trim. Windowed, so the bound
@@ -1107,6 +1111,39 @@ const appendRequestLogEntry = (sql: SqlExec, entry: AppendRequestLogEntry, optio
     pruneOncePerWindow(sql, Math.floor(entry.ts / REQUEST_LOG_PRUNE_WINDOW_MS), "request-log", () => {
         runSql(sql, `DELETE FROM "${REQUEST_LOG_TABLE}" WHERE seq <= (SELECT MAX(seq) - ? FROM "${REQUEST_LOG_TABLE}")`, retention);
     });
+};
+
+/**
+ * Append several dispatches in `entries` order (so `seq` follows it), each with
+ * its own `ts`, redacted exactly as {@link appendRequestLogEntry} redacts one,
+ * then trim to the most recent `retention` rows. The trim runs on every call,
+ * not once per window: a batching caller writes rarely, and a windowed trim let
+ * a burst inside one minute grow the table far past `retention`. The table
+ * therefore never holds more than `retention` rows after a call returns.
+ *
+ * One statement per row rather than one multi-row `INSERT`: 17 bound
+ * parameters per row would cross workerd's 100-parameter ceiling at six rows.
+ * The rows still commit together, because a Durable Object coalesces the
+ * writes of one synchronous turn into a single storage commit.
+ */
+const appendRequestLogEntries = (sql: SqlExec, entries: ReadonlyArray<AppendRequestLogEntry>, options: RequestLogWriteOptions = {}): void => {
+    if (entries.length === 0) {
+        return;
+    }
+
+    ensureRequestLogTable(sql);
+
+    const captureRaw = options.captureRaw ?? false;
+
+    for (const entry of entries) {
+        insertRequestLogRow(sql, entry, captureRaw);
+    }
+
+    runSql(
+        sql,
+        `DELETE FROM "${REQUEST_LOG_TABLE}" WHERE seq <= (SELECT MAX(seq) - ? FROM "${REQUEST_LOG_TABLE}")`,
+        options.retention ?? REQUEST_LOG_RETENTION,
+    );
 };
 
 /**
@@ -1650,6 +1687,7 @@ const readErrorIssues = (sql: SqlExec, options: ReadIssuesOptions = {}): ErrorIs
 };
 
 export {
+    appendRequestLogEntries,
     appendRequestLogEntry,
     createSensitiveScope,
     emitLogEvent,
