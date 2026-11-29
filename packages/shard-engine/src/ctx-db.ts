@@ -109,7 +109,8 @@ import {
     relationPredicateTables,
     resolveRelationPredicates,
 } from "./relation-predicates";
-import { describeRelationWrites } from "./relation-writes";
+import type { SchemaRelationWrites } from "./relation-writes";
+import { bindRelationWrites, describeSchemaRelationWrites } from "./relation-writes";
 import {
     applyInsertDefaults,
     applyOnDelete,
@@ -1956,7 +1957,7 @@ const countRankBefore = (
  * Conservative: `set null` is followed further than it acts, and a cycle back to the table covers the direct
  * self-relation.
  */
-const deriveDeleteRereadTables = (schema: SchemaLike): Set<string> => {
+const deriveDeleteRereadTables = (schema: SchemaLike): ReadonlySet<string> => {
     const holdersOf = new Map<string, { holder: string; op: "delete" | "update" }[]>();
 
     for (const [holder, definition] of Object.entries(schema.tables)) {
@@ -2014,6 +2015,61 @@ const deriveSoftDeleteFields = (schema: SchemaLike): ReadonlyMap<string, string>
     }
 
     return fields;
+};
+
+/**
+ * The facts that depend on nothing but the schema. Every dispatch and live-query re-run builds a fresh writer from
+ * the same module-level schema object, so they are derived on first use and shared; every value is read-only, and
+ * anything that depends on the request (identity, transaction state, options) stays per writer.
+ */
+interface SchemaDerivations {
+    /**
+     * The scalar `v.id` foreign keys of each table whose parent can be looked up in THIS database: both tables live
+     * on the same shard. A `.shardBy()` table has one database per key, so a parent that is sharded (or a child whose
+     * shard may differ) is somewhere this lookup cannot see, and a `.global()` parent is in D1. An array of ids is not
+     * checked either — that is one lookup per element, not per key.
+     */
+    readonly checkedForeignKeys: ReadonlyMap<string, ReadonlyArray<RelationEdge>>;
+    readonly deleteRereadTables: ReadonlySet<string>;
+    readonly relationEdges: ReadonlyArray<RelationEdge>;
+    readonly relationWrites: SchemaRelationWrites;
+    readonly softDeleteFields: ReadonlyMap<string, string>;
+}
+
+const schemaDerivationCache = new WeakMap<SchemaLike, SchemaDerivations>();
+
+const schemaDerivations = (schema: SchemaLike): SchemaDerivations => {
+    const cached = schemaDerivationCache.get(schema);
+
+    if (cached !== undefined) {
+        return cached;
+    }
+
+    const relationEdges = Object.freeze(deriveRelationEdges(schema));
+    const checkedForeignKeys = new Map<string, RelationEdge[]>();
+    const sameShard = (table: string): boolean => (schema.tables[table]?.shardMode?.kind ?? "root") === "root";
+
+    for (const edge of relationEdges) {
+        if (!edge.array && sameShard(edge.sourceTable) && sameShard(edge.targetTable)) {
+            checkedForeignKeys.set(edge.sourceTable, [...(checkedForeignKeys.get(edge.sourceTable) ?? []), edge]);
+        }
+    }
+
+    for (const edges of checkedForeignKeys.values()) {
+        Object.freeze(edges);
+    }
+
+    const derived: SchemaDerivations = {
+        checkedForeignKeys,
+        deleteRereadTables: deriveDeleteRereadTables(schema),
+        relationEdges,
+        relationWrites: describeSchemaRelationWrites(schema),
+        softDeleteFields: deriveSoftDeleteFields(schema),
+    };
+
+    schemaDerivationCache.set(schema, derived);
+
+    return derived;
 };
 
 const tablePatterns = new WeakMap<object, RegExp | undefined>();
@@ -2477,30 +2533,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         }
     };
 
-    /**
-     * The schema's foreign-key edge set, derived once per writer rather than per
-     * `related()` call: a dispatch builds a fresh writer, and the walk is
-     * already the expensive part.
-     */
-    const relationEdges = deriveRelationEdges(schema);
-
-    /**
-     * The scalar `v.id` foreign keys of each table whose parent can be looked up
-     * in THIS database: both tables live on the same shard. A `.shardBy()` table
-     * has one database per key, so a parent that is sharded (or a child whose
-     * shard may differ) is somewhere this lookup cannot see, and a `.global()`
-     * parent is in D1. An array of ids is not checked either — that is one lookup
-     * per element, not per key.
-     */
-    const checkedForeignKeys = new Map<string, RelationEdge[]>();
-
-    for (const edge of relationEdges) {
-        const sameShard = (table: string): boolean => (schema.tables[table]?.shardMode?.kind ?? "root") === "root";
-
-        if (!edge.array && sameShard(edge.sourceTable) && sameShard(edge.targetTable)) {
-            checkedForeignKeys.set(edge.sourceTable, [...(checkedForeignKeys.get(edge.sourceTable) ?? []), edge]);
-        }
-    }
+    const { checkedForeignKeys, deleteRereadTables, relationEdges, relationWrites: schemaRelationWrites, softDeleteFields } = schemaDerivations(schema);
 
     /**
      * Throw `VALIDATION_ERROR` when a foreign-key column in `document` names a row
@@ -2527,9 +2560,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             }
         }
     };
-    const relationWrites = describeRelationWrites(schema, options.inTransaction);
-    const deleteRereadTables = deriveDeleteRereadTables(schema);
-    const softDeleteFields = deriveSoftDeleteFields(schema);
+    const relationWrites = bindRelationWrites(schemaRelationWrites, options.inTransaction);
 
     /**
      * This mutation's `_commitSeq`, allocated on first use and reused for every
@@ -5113,7 +5144,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         },
 
         async related(start, relatedOptions) {
-            // The edge set is derived ONCE per writer (see `relationEdges`) and
+            // The edge set is derived ONCE per schema (see `schemaDerivations`) and
             // every hop routes back through this same `writer`, so a traversal
             // inherits read-dependency stamping, soft-delete scoping, global
             // routing, and the RLS/mask filters its caller injected — the same

@@ -154,5 +154,60 @@ const describeRelationWrites = (schema: SchemaLike, inTransaction?: () => boolea
     return described;
 };
 
-export type { KeyedRelationWriteInfo, RelationWriteInfo, RelationWriteMap, ThroughRelationWriteInfo };
-export { describeRelationWrites };
+/** A schema's relation-write map with no writer bound into it, plus the tables whose entries need one. */
+interface SchemaRelationWrites {
+    readonly map: RelationWriteMap;
+
+    /** Tables with at least one many-to-many relation: their `refusalNow` asks the writer's own transaction state. */
+    readonly throughTables: ReadonlyArray<string>;
+}
+
+/**
+ * The writer-independent part of {@link describeRelationWrites}, frozen so every writer built from one schema
+ * can share it. Its many-to-many entries refuse unconditionally until {@link bindRelationWrites} gives them a
+ * writer's transaction state.
+ */
+const describeSchemaRelationWrites = (schema: SchemaLike): SchemaRelationWrites => {
+    const map = describeRelationWrites(schema);
+    const throughTables: string[] = [];
+
+    for (const [tableName, forTable] of Object.entries(map)) {
+        Object.freeze(forTable);
+
+        if (Object.values(forTable).some((info) => info.through !== undefined)) {
+            throughTables.push(tableName);
+        }
+    }
+
+    return { map: Object.freeze(map), throughTables: Object.freeze(throughTables) };
+};
+
+/**
+ * One writer's relation-write map. Only the tables holding a many-to-many relation are copied, because their
+ * `refusalNow` answers for this writer's transaction; every other table's record is the shared one.
+ */
+const bindRelationWrites = (described: SchemaRelationWrites, inTransaction?: () => boolean): RelationWriteMap => {
+    if (described.throughTables.length === 0) {
+        return described.map;
+    }
+
+    const refusalNow = (): string | undefined => (inTransaction?.() === true ? undefined : NOT_IN_TRANSACTION);
+    const bound: Record<string, Readonly<Record<string, RelationWriteInfo>>> = { ...described.map };
+
+    for (const tableName of described.throughTables) {
+        const forTable: Record<string, RelationWriteInfo> = { ...described.map[tableName] };
+
+        for (const [name, info] of Object.entries(forTable)) {
+            if (info.through !== undefined) {
+                forTable[name] = { ...info, refusalNow };
+            }
+        }
+
+        bound[tableName] = Object.freeze(forTable);
+    }
+
+    return Object.freeze(bound);
+};
+
+export type { KeyedRelationWriteInfo, RelationWriteInfo, RelationWriteMap, SchemaRelationWrites, ThroughRelationWriteInfo };
+export { bindRelationWrites, describeRelationWrites, describeSchemaRelationWrites };
