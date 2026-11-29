@@ -1,0 +1,436 @@
+/**
+ * A Durable Object drops its in-memory subscription memos when it hibernates. These cases rebuild
+ * the shard over the same socket objects, so only what the first instance persisted in each
+ * socket's attachment carries over, and count the runs and frames the first write after the wake
+ * costs.
+ */
+import type { SocketAttachment, SubscriptionEnvelope } from "@lunora/shard-engine";
+import { describe, expect, it, vi } from "vitest";
+
+import { ADMIN_WILDCARD } from "../src/admin-readers";
+import type { ShardDOState, SubscriptionOutcome } from "../src/shard-do";
+import { ShardDO } from "../src/shard-do";
+
+interface FakeWebSocket {
+    attachment: SocketAttachment | undefined;
+    close: (code?: number, reason?: string) => void;
+    closed: boolean;
+    deserializeAttachment: () => unknown;
+    /** The runtime refuses an attachment whose JSON is longer than this many characters. */
+    limit: number;
+    send: (data: string) => void;
+    sent: string[];
+    serializeAttachment: (value: unknown) => void;
+}
+
+const createFakeWebSocket = (): FakeWebSocket => {
+    return {
+        attachment: undefined,
+        close() {
+            this.closed = true;
+        },
+        closed: false,
+        deserializeAttachment() {
+            return this.attachment;
+        },
+        limit: Number.POSITIVE_INFINITY,
+        send(data: string) {
+            this.sent.push(data);
+        },
+        sent: [],
+        serializeAttachment(value: unknown) {
+            if (value !== undefined && JSON.stringify(value).length > this.limit) {
+                throw new RangeError("attachment too large");
+            }
+
+            this.attachment = structuredClone(value) as SocketAttachment | undefined;
+        },
+    };
+};
+
+const createFakeState = (): ShardDOState & { sockets: FakeWebSocket[] } => {
+    const sockets: FakeWebSocket[] = [];
+
+    return {
+        acceptWebSocket(ws) {
+            sockets.push(ws as unknown as FakeWebSocket);
+        },
+        getWebSockets() {
+            return sockets as unknown as WebSocket[];
+        },
+        sockets,
+        storage: {
+            sql: {
+                exec() {
+                    return { one: () => undefined, toArray: () => [], [Symbol.iterator]: Array.prototype[Symbol.iterator].bind([]) };
+                },
+            },
+        },
+    };
+};
+
+class WakeShard extends ShardDO {
+    public readonly outcomes = new Map<string, SubscriptionOutcome>();
+
+    public readonly execCounts = new Map<string, number>();
+
+    public changedTableOnRpc: string | undefined;
+
+    /** Functions turned paid after they were subscribed, which may no longer be held live. */
+    public readonly paid = new Set<string>();
+
+    public override async handleRpc(_functionPath: string, _args: Record<string, unknown>): Promise<unknown> {
+        if (this.changedTableOnRpc !== undefined) {
+            this.recordChangedTable(this.changedTableOnRpc);
+        }
+
+        return { ok: true };
+    }
+
+    public registerSocket(ws: FakeWebSocket, attachment?: SocketAttachment): void {
+        this.state.acceptWebSocket(ws as unknown as WebSocket);
+        ws.serializeAttachment(attachment ?? { subs: {} });
+    }
+
+    public driveMessage(ws: FakeWebSocket, envelope: SubscriptionEnvelope | Record<string, unknown>): Promise<void> {
+        return this.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(envelope));
+    }
+
+    public async write(table: string): Promise<void> {
+        this.changedTableOnRpc = table;
+
+        const response = await this.fetch(
+            new Request("https://shard.internal/rpc", {
+                body: JSON.stringify({ args: {}, functionPath: "mutation:write" }),
+                headers: { "content-type": "application/json" },
+                method: "POST",
+            }),
+        );
+
+        if (response.status !== 200) {
+            throw new Error(`write failed with ${String(response.status)}`);
+        }
+    }
+
+    public runs(functionPath?: string): number {
+        return functionPath === undefined ? [...this.execCounts.values()].reduce((sum, count) => sum + count, 0) : (this.execCounts.get(functionPath) ?? 0);
+    }
+
+    protected override isPaidFunction(functionPath: string): boolean {
+        return this.paid.has(functionPath);
+    }
+
+    protected override executeSubscription(functionPath: string, _args: Record<string, unknown>): Promise<SubscriptionOutcome | null> {
+        this.execCounts.set(functionPath, (this.execCounts.get(functionPath) ?? 0) + 1);
+
+        const outcome = this.outcomes.get(functionPath);
+
+        if (!outcome) {
+            return Promise.resolve(null);
+        }
+
+        return Promise.resolve({ result: outcome.result, tables: new Set(outcome.tables) });
+    }
+}
+
+/** A second instance over the same state and sockets: what a Durable Object is after a hibernation wake. */
+const wake = (state: ReturnType<typeof createFakeState>, outcomes: Map<string, SubscriptionOutcome>, env: Record<string, unknown> = {}): WakeShard => {
+    const woken = new WakeShard(state, env);
+
+    for (const [path, outcome] of outcomes) {
+        woken.outcomes.set(path, outcome);
+    }
+
+    return woken;
+};
+
+const subFrames = (ws: FakeWebSocket, subId: string): { id: string; type: string }[] =>
+    ws.sent
+        .map((line) => JSON.parse(line) as { id: string; type: string })
+        .filter((frame) => (frame.type === "data" || frame.type === "delta") && frame.id === subId);
+
+const subscribe = (shard: WakeShard, ws: FakeWebSocket, subId: string, functionPath: string): Promise<void> =>
+    shard.driveMessage(ws, { id: subId, query: { args: {}, functionPath }, type: "subscribe" });
+
+const outcome = (result: unknown, ...tables: string[]): SubscriptionOutcome => {
+    return { result, tables: new Set(tables) };
+};
+
+describe("subscription refresh after a hibernation wake", () => {
+    it("re-runs only the subscription whose table the first write after a wake touched", async () => {
+        expect.assertions(6);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+        const tables = ["a", "b", "c", "d", "e"];
+
+        shard.registerSocket(ws);
+
+        for (const table of tables) {
+            shard.outcomes.set(`${table}:get`, outcome({ table, version: 1 }, table));
+            // eslint-disable-next-line no-await-in-loop -- subscriptions are seeded in order on one socket
+            await subscribe(shard, ws, `sub-${table}`, `${table}:get`);
+        }
+
+        const woken = wake(state, shard.outcomes);
+
+        woken.outcomes.set("a:get", outcome({ table: "a", version: 2 }, "a"));
+        await woken.write("a");
+
+        expect(woken.runs()).toBe(1);
+        expect(woken.runs("a:get")).toBe(1);
+        expect(subFrames(ws, "sub-a")).toHaveLength(2);
+        expect(tables.slice(1).map((table) => subFrames(ws, `sub-${table}`).length)).toEqual([1, 1, 1, 1]);
+        expect(ws.attachment?.subTables).toEqual({ "sub-a": ["a"], "sub-b": ["b"], "sub-c": ["c"], "sub-d": ["d"], "sub-e": ["e"] });
+        expect(Object.keys(ws.attachment?.subs ?? {})).toHaveLength(5);
+    });
+
+    it("re-runs a subscription after a wake on a write to a table only a later run read", async () => {
+        expect.assertions(3);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
+        await subscribe(shard, ws, "sub-feed", "feed:list");
+        shard.outcomes.set("feed:list", outcome({ version: 2 }, "a", "b"));
+        await shard.write("a");
+
+        expect(ws.attachment?.subTables).toEqual({ "sub-feed": ["a", "b"] });
+
+        const woken = wake(state, shard.outcomes);
+
+        woken.outcomes.set("feed:list", outcome({ version: 3 }, "a", "b"));
+        await woken.write("b");
+
+        expect(woken.runs("feed:list")).toBe(1);
+        expect(subFrames(ws, "sub-feed")).toHaveLength(3);
+    });
+
+    it("drops the persisted set, not keeps the smaller one, when the runtime refuses the widened set", async () => {
+        expect.assertions(4);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+        const wideTable = "t".repeat(64);
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
+        await subscribe(shard, ws, "sub-feed", "feed:list");
+
+        expect(ws.attachment?.subTables).toEqual({ "sub-feed": ["a"] });
+
+        // Room for the accepted attachment, not for one that also names the wide table.
+        ws.limit = JSON.stringify(ws.attachment).length + 8;
+        shard.outcomes.set("feed:list", outcome({ version: 2 }, "a", wideTable));
+        await shard.write("a");
+
+        expect(ws.attachment?.subTables).toEqual({});
+
+        const woken = wake(state, shard.outcomes);
+
+        await woken.write(wideTable);
+
+        expect(woken.runs("feed:list")).toBe(1);
+        expect(Object.keys(ws.attachment?.subs ?? {})).toEqual(["sub-feed"]);
+    });
+
+    it("never takes a table set from a subscribe envelope", async () => {
+        expect.assertions(3);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        // No seed result: the shard records no table set of its own, so only a forged one could stand.
+        await shard.driveMessage(ws, {
+            id: "sub-feed",
+            query: { args: {}, functionPath: "feed:list", subTables: { "sub-feed": [] } },
+            subTables: { "sub-feed": [] },
+            type: "subscribe",
+        });
+
+        expect(ws.attachment?.subTables).toBeUndefined();
+
+        const woken = wake(state, new Map([["feed:list", outcome({ version: 1 }, "a")]]));
+
+        await woken.write("a");
+
+        expect(woken.runs("feed:list")).toBe(1);
+        expect(subFrames(ws, "sub-feed")).toHaveLength(1);
+    });
+
+    it("forgets the replaced query's tables when a subscription id is re-subscribed", async () => {
+        expect.assertions(4);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("old:list", outcome({ version: 1 }, "a"));
+        await subscribe(shard, ws, "sub-x", "old:list");
+
+        expect(ws.attachment?.subTables).toEqual({ "sub-x": ["a"] });
+
+        // The new query's seed records nothing, so whatever the entry still says came from the old query.
+        await subscribe(shard, ws, "sub-x", "new:list");
+
+        expect(ws.attachment?.subTables).toEqual({});
+
+        const woken = wake(state, new Map([["new:list", outcome({ version: 1 }, "b")]]));
+
+        await woken.write("b");
+
+        expect(woken.runs("new:list")).toBe(1);
+        expect(subFrames(ws, "sub-x")).toHaveLength(2);
+    });
+
+    it("removes the persisted set on unsubscribe", async () => {
+        expect.assertions(2);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
+        await subscribe(shard, ws, "sub-feed", "feed:list");
+
+        expect(ws.attachment?.subTables).toEqual({ "sub-feed": ["a"] });
+
+        await shard.driveMessage(ws, { id: "sub-feed", type: "unsubscribe" });
+
+        expect(ws.attachment?.subTables).toEqual({});
+    });
+
+    it("keeps no set for a run that read the admin wildcard, so any write after a wake re-runs it", async () => {
+        expect.assertions(2);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
+        await subscribe(shard, ws, "sub-feed", "feed:list");
+        shard.outcomes.set("feed:list", outcome({ version: 2 }, ADMIN_WILDCARD));
+        await shard.write("a");
+
+        expect(ws.attachment?.subTables).toEqual({});
+
+        const woken = wake(state, shard.outcomes);
+
+        await woken.write("unrelated");
+
+        expect(woken.runs("feed:list")).toBe(1);
+    });
+
+    it("skips a subscription that read no table after a wake, and re-runs one whose tables are unknown", async () => {
+        expect.assertions(3);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("constant:get", outcome({ answer: 42 }));
+        await subscribe(shard, ws, "sub-empty", "constant:get");
+        // Seeds to nothing, so no run recorded which tables it reads.
+        await subscribe(shard, ws, "sub-unknown", "unknown:get");
+
+        expect(ws.attachment?.subTables).toEqual({ "sub-empty": [] });
+
+        const woken = wake(state, shard.outcomes);
+
+        await woken.write("a");
+
+        expect(woken.runs("constant:get")).toBe(0);
+        expect(woken.runs("unknown:get")).toBe(1);
+    });
+
+    it("still drops a lapsed socket after a wake rather than skipping its subscriptions", async () => {
+        expect.assertions(3);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+        const now = Date.now();
+
+        shard.registerSocket(ws, { expiresAt: now + 60_000, subs: {} });
+        shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
+        await subscribe(shard, ws, "sub-feed", "feed:list");
+
+        const woken = wake(state, shard.outcomes);
+        const lapsed = vi.spyOn(Date, "now").mockReturnValue(now + 120_000);
+
+        try {
+            await woken.write("a");
+        } finally {
+            lapsed.mockRestore();
+        }
+
+        expect(ws.closed).toBe(true);
+        expect(woken.runs("feed:list")).toBe(0);
+        expect(subFrames(ws, "sub-feed")).toHaveLength(1);
+    });
+
+    it("still drops a subscription that may no longer be held live after a wake, even on an unrelated write", async () => {
+        expect.assertions(4);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
+        await subscribe(shard, ws, "sub-feed", "feed:list");
+
+        const woken = wake(state, shard.outcomes);
+
+        woken.paid.add("feed:list");
+        await woken.write("unrelated");
+
+        const errors = ws.sent
+            .map((line) => JSON.parse(line) as { id: string; type: string })
+            .filter((frame) => frame.type === "error" && frame.id === "sub-feed");
+
+        expect(errors).toHaveLength(1);
+        expect(ws.attachment?.subs).toEqual({});
+        expect(ws.attachment?.subTables).toEqual({});
+        expect(woken.runs("feed:list")).toBe(0);
+    });
+
+    it("delivers the snapshot of a subscription seeded after a wake on a socket whose memos went cold", async () => {
+        expect.assertions(4);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
+        await subscribe(shard, ws, "sub-feed", "feed:list");
+
+        const woken = wake(state, shard.outcomes);
+
+        // Restores the cold memo from the persisted set and skips the run.
+        await woken.write("unrelated");
+
+        expect(woken.runs("feed:list")).toBe(0);
+
+        woken.outcomes.set("other:list", outcome({ version: 1 }, "b"));
+        await subscribe(woken, ws, "sub-other", "other:list");
+        // A re-subscribe asks for the current value even though it equals the one delivered before the wake.
+        await subscribe(woken, ws, "sub-feed", "feed:list");
+
+        expect(subFrames(ws, "sub-other")).toHaveLength(1);
+        expect(subFrames(ws, "sub-feed")).toHaveLength(2);
+        expect(ws.attachment?.subTables).toEqual({ "sub-feed": ["a"], "sub-other": ["b"] });
+    });
+});

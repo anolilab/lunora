@@ -56,8 +56,14 @@ interface SocketTables {
  * Also records the sockets a shape poke found holding no shapes, the shape
  * fan-out's counterpart filter.
  *
- * In memory only: nothing here survives hibernation, which is safe — a cold memo
- * forces one re-run and at most one redundant push, and a cold socket is visited.
+ * Memos, the index and the shape-free marks live in memory and are lost to
+ * hibernation. A subscription's table set also survives in its socket's
+ * attachment (`subTables`), and {@link SocketTableIndex.restoreMemo} rebuilds a
+ * memo from it, so a write after a wake still skips the subscriptions it cannot
+ * affect. Baselines and index ranges are not persisted: a restored memo re-runs on
+ * any write to one of its tables and answers it with a full snapshot, and a
+ * subscription without a persisted set is re-run on every write until a run
+ * records one.
  */
 class SocketTableIndex {
     private readonly memos = new WeakMap<object, Map<string, SubscriptionMemo>>();
@@ -95,6 +101,19 @@ class SocketTableIndex {
         }
 
         this.widen(socket, tables);
+    }
+
+    /**
+     * Give a subscription whose memo was lost to hibernation one built from its persisted
+     * `tables`. It carries no ranges, so any write to one of those tables re-runs it, and
+     * `baseline` marks that no diff baseline survived. A held memo is left as it is.
+     */
+    public restoreMemo(socket: object, subId: string, tables: ReadonlyArray<string>, baseline: string): void {
+        if (this.memo(socket, subId) !== undefined) {
+            return;
+        }
+
+        this.setMemo(socket, subId, { generation: -1, lastJson: baseline, tables: new Set(tables) });
     }
 
     /** Drop one memo. The index keeps the memo's tables: over-covering is safe. */

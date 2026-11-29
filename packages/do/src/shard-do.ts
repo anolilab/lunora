@@ -6226,6 +6226,8 @@ abstract class ShardDO {
         attachment.subs[subId] = query;
         // A replaced subscription is re-seeded, and that seed decides afresh whether it is left to broadcast.
         const previousBroadcast = takeEntry(attachment.broadcastSubs, subId);
+        // The replaced query's tables say nothing about the new one, which is unknown until its seed records them.
+        const previousTables = takeEntry(attachment.subTables, subId);
         const previousPermit = attachment.deliveryPermits?.[subId];
         if (this.deliveryAuthorization && attachment.deliveryPermits !== undefined) {
             Reflect.deleteProperty(attachment.deliveryPermits, subId);
@@ -6246,6 +6248,7 @@ abstract class ShardDO {
             }
 
             restoreEntry(attachment.broadcastSubs, subId, previousBroadcast);
+            restoreEntry(attachment.subTables, subId, previousTables);
 
             if (previousPermit !== undefined && attachment.deliveryPermits !== undefined) {
                 attachment.deliveryPermits[subId] = previousPermit;
@@ -6277,6 +6280,7 @@ abstract class ShardDO {
             Reflect.deleteProperty(attachment.deliveryPermits, subId);
         }
         const capturedBroadcast = takeEntry(attachment.broadcastSubs, subId);
+        const capturedTables = takeEntry(attachment.subTables, subId);
 
         // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- `subs` is a Record keyed by dynamic subscription id; removal is the intended unsubscribe
         delete attachment.subs[subId];
@@ -6292,6 +6296,7 @@ abstract class ShardDO {
                 attachment.subs[subId] = captured;
             }
             restoreEntry(attachment.broadcastSubs, subId, capturedBroadcast);
+            restoreEntry(attachment.subTables, subId, capturedTables);
             if (capturedPermit !== undefined && attachment.deliveryPermits !== undefined) {
                 attachment.deliveryPermits[subId] = capturedPermit;
             }
@@ -14386,6 +14391,15 @@ abstract class ShardDO {
 
                 const isAdmin = functionPath.startsWith(ADMIN_FUNCTION_PREFIX);
 
+                // Read live, not from `subs`' snapshot: a `subscribe` replacing `subId` meanwhile took the entry out.
+                const persistedTables = this.readAttachment(ws).subTables?.[subId];
+
+                // A memo lost to hibernation comes back from the persisted table set, so a write to none of
+                // those tables skips the run here and the socket is indexed again at the end of this visit.
+                if (persistedTables !== undefined) {
+                    this.socketIndex.restoreMemo(ws, subId, persistedTables, UNDELIVERED_BASELINE);
+                }
+
                 const memo = this.socketIndex.memo(ws, subId);
 
                 if (!this.deliveryAuthorization && memoProvesUnchanged(memo, changed, changedKeys)) {
@@ -16953,6 +16967,64 @@ abstract class ShardDO {
             ranges: outcome.ranges,
             tables: outcome.tables,
         });
+        this.persistSubscriptionTables(ws, subId);
+    }
+
+    /**
+     * Fold the tables `subId`'s memo just recorded into the attachment's `subTables`, the
+     * copy of its dependency set that outlives hibernation. Every memo table write goes
+     * through here: the persisted set may over-cover a cold memo, never under-cover it.
+     * Writes only when the set grows, so a steady subscription costs no attachment write.
+     *
+     * A memo that re-runs on every write (admin wildcard, `retryData`) leaves no entry, and
+     * so does a widened set the runtime refuses to store: keeping the older, smaller set
+     * would let a write to the newly read table skip the subscription after a wake. The
+     * attachment without the entry is smaller than the one the runtime already holds, so
+     * it fits. Never throws: a lost entry only costs a re-run after the next wake.
+     */
+    private persistSubscriptionTables(ws: ShardSocketLike, subId: string): void {
+        const attachment = this.readAttachment(ws);
+
+        // An unsubscribed (or closed) socket must not regain an entry for a query it no longer holds.
+        if (!Object.hasOwn(attachment.subs, subId)) {
+            return;
+        }
+
+        const persisted = attachment.subTables?.[subId];
+        const memo = this.socketIndex.memo(ws, subId);
+        const drop = (): void => {
+            const next = this.readAttachmentCopy(ws);
+
+            takeEntry(next.subTables, subId);
+
+            try {
+                this.writeAttachment(ws, next);
+            } catch {
+                /* the socket is gone; nothing will wake it */
+            }
+        };
+
+        if (memo === undefined || memo.retryData === true || memo.tables.has(ADMIN_WILDCARD)) {
+            if (persisted !== undefined) {
+                drop();
+            }
+
+            return;
+        }
+
+        if (persisted !== undefined && [...memo.tables].every((table) => persisted.includes(table))) {
+            return;
+        }
+
+        const next = this.readAttachmentCopy(ws);
+
+        next.subTables = { ...next.subTables, [subId]: [...new Set([...(persisted ?? []), ...memo.tables])] };
+
+        try {
+            this.writeAttachment(ws, next);
+        } catch {
+            drop();
+        }
     }
 
     /**
@@ -17019,6 +17091,7 @@ abstract class ShardDO {
             existing.generation = generation;
             existing.retryData = false;
             this.socketIndex.retable(ws, subId, outcome.tables);
+            this.persistSubscriptionTables(ws, subId);
             // `ranges` legitimately shifts run-to-run even when the result is
             // byte-identical (a recency-windowed query is the obvious case) — it's
             // recomputed per execution from the index slices actually touched, not
@@ -17074,6 +17147,7 @@ abstract class ShardDO {
         const guardedFailure = this.deliveryAuthorization !== undefined && !delivered;
         if (guardedFailure && existing !== undefined && this.socketIndex.memo(ws, subId) === existing) {
             existing.retryData = true;
+            this.persistSubscriptionTables(ws, subId);
         }
         if (guardedFailure) {
             return;
@@ -17089,6 +17163,7 @@ abstract class ShardDO {
             ranges: outcome.ranges,
             tables: outcome.tables,
         });
+        this.persistSubscriptionTables(ws, subId);
     }
 
     private sendSubscriptionSettlement(

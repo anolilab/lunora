@@ -397,6 +397,16 @@ export interface SocketAttachment {
     subs: Record<string, SubscriptionQuery>;
 
     /**
+     * Every table each subscription's runs have read since it was subscribed,
+     * keyed by subscription id, so a write after a hibernation wake re-runs only
+     * the subscriptions it can affect. A missing entry means unknown (always
+     * re-run); an empty list means the runs read no table. Written only by the
+     * shard, never from a client envelope; persisted so the set survives
+     * hibernation.
+     */
+    subTables?: Record<string, string[]>;
+
+    /**
      * Verified user id resolved at upgrade (from `x-lunora-userid`), or absent
      * for an anonymous socket. Replayed to lifecycle hooks as `event.userId`.
      */

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { cleanupDatabases, dataFrames, setup, TestShard } from "./_helpers/delivery-authorization";
 
@@ -57,5 +57,69 @@ describe("delivery-authorized subscription refresh skipping", () => {
         expect(test.socket.frames.length).toBeGreaterThan(seedFrames);
         expect(dataFrames(test.socket).map((frame) => frame.type)).toEqual(["data", "data"]);
         expect(dataFrames(test.socket).at(-1)?.data).toEqual(["new-policy"]);
+    });
+
+    it("re-runs and delivers the first write after a hibernation wake instead of settling from a restored memo", async () => {
+        expect.hasAssertions();
+
+        const test = setup();
+        const shard = new UnrelatedWriteShard(test.state, {}, { deliveryAuthorization: test.authority });
+
+        await test.send(shard);
+
+        expect(test.socket.attachment.subTables).toEqual({ view: ["messages"] });
+
+        // The same socket under a fresh instance: only the attachment survived.
+        const woken = new UnrelatedWriteShard(test.state, {}, { deliveryAuthorization: test.authority });
+
+        woken.rows = ["after-wake"];
+        await woken.fetch(
+            new Request("https://shard.internal/rpc", {
+                method: "POST",
+                body: JSON.stringify({ functionPath: "messages:write", args: {} }),
+                headers: { "x-lunora-userid": "alice" },
+            }),
+        );
+
+        expect(woken.queryCalls).toBe(1);
+        expect(dataFrames(test.socket).map((frame) => frame.type)).toEqual(["data", "data"]);
+        expect(dataFrames(test.socket).at(-1)?.data).toEqual(["after-wake"]);
+    });
+
+    it("keeps no persisted table set for a subscription whose guarded delivery failed", async () => {
+        expect.hasAssertions();
+
+        const test = setup();
+
+        await test.send();
+
+        expect(test.socket.attachment.subTables).toEqual({ view: ["messages"] });
+
+        const send = vi.spyOn(test.socket, "send").mockImplementation(() => {
+            throw new Error("socket buffer gone");
+        });
+
+        test.shard.rows = ["undelivered"];
+
+        await test.write();
+
+        send.mockRestore();
+
+        expect(test.shard.queryCalls).toBe(2);
+        expect(test.socket.attachment.subTables).toEqual({});
+
+        const woken = new UnrelatedWriteShard(test.state, {}, { deliveryAuthorization: test.authority });
+
+        woken.rows = ["undelivered"];
+        await woken.fetch(
+            new Request("https://shard.internal/rpc", {
+                method: "POST",
+                body: JSON.stringify({ functionPath: "messages:write", args: {} }),
+                headers: { "x-lunora-userid": "alice" },
+            }),
+        );
+
+        expect(woken.queryCalls).toBe(1);
+        expect(dataFrames(test.socket).at(-1)?.data).toEqual(["undelivered"]);
     });
 });
