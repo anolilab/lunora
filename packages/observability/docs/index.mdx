@@ -107,7 +107,8 @@ rest are written. A host's retryable `SHARD_UNAVAILABLE` refusal instead stops t
 append at the refused row without writing it or trimming, and the return value says
 how many rows were consumed, so a caller can retry exactly the rest. The Durable Object builds each row when its dispatch completes and
 writes successful dispatches in batches of up to 64, at most one second after the
-first, and errors at once.
+first, and errors at once. An eviction, or a graceful shutdown on the Node host, loses at
+most that window of successful rows.
 
 ### `readMetricHistory(sql, options?)`
 

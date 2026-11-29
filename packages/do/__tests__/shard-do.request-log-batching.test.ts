@@ -580,4 +580,36 @@ describe("shardDO request-log batching", () => {
             expect(merges).toStrictEqual([]);
         });
     });
+
+    it("does not let the pending flush timer hold a Node process open", async () => {
+        expect.assertions(2);
+
+        // Real timers: the fake ones have no ref count to inspect.
+        vi.useRealTimers();
+
+        const handles: { hasRef: () => boolean }[] = [];
+        const realSetTimeout = globalThis.setTimeout;
+        const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((...args: Parameters<typeof setTimeout>) => {
+            const handle = realSetTimeout(...args);
+
+            handles.push(handle);
+
+            return handle;
+        }) as typeof setTimeout);
+
+        try {
+            await withShard({}, async (shard) => {
+                await shard.fetch(rpc("q:pending"));
+                spy.mockRestore();
+
+                expect(handles.length).toBeGreaterThan(0);
+                expect(handles.every((handle) => !handle.hasRef())).toBe(true);
+
+                // Written now, so the timer is cleared before the database closes.
+                shard.flushRequestLog();
+            });
+        } finally {
+            spy.mockRestore();
+        }
+    });
 });

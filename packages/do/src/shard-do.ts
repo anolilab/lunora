@@ -12930,6 +12930,16 @@ abstract class ShardDO {
                 // Best-effort: a background flush has no caller to fail.
             }
         }, REQUEST_LOG_FLUSH_DELAY_MS);
+
+        // On Node, do not hold a shutting-down process open for a write whose database
+        // the host is about to close: nothing gives the instance a hook to flush first,
+        // so a graceful Node shutdown loses the window an eviction does. workerd
+        // returns a number, which has no `unref`.
+        const timer = this.requestLogTimer as { unref?: () => void } | number | undefined;
+
+        if (typeof timer === "object") {
+            timer.unref?.();
+        }
     }
 
     /**

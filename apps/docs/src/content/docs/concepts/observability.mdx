@@ -577,7 +577,9 @@ with the successes waiting before it, and every read of the log (the Requests an
 Issues views, the SQL console) writes the waiting rows first. A live Requests view
 in production catches up on the next data write or error, as it always has, and
 shows every waiting row when it does; a reload shows them at once. A shard that
-stops inside that one-second window loses those successful requests; errors are
+stops inside that one-second window loses those successful requests, and on the
+Node host that includes a graceful shutdown, which gives the shard no chance to write
+first (the coalesced metric counters share that window); errors are
 never held back. If the host refuses the write for a moment (the Node host does while
 a mutation's transaction is open), the waiting rows are kept and retried a second
 later, at most 64 of them, dropping the oldest successes first; a retried error reaches
