@@ -500,26 +500,30 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
         it("writes every column, redaction and fingerprint exactly as one-entry batches would, each row keeping its own ts", () => {
             expect.assertions(4);
 
-            const single = createHarness();
-            const batched = createHarness();
+            // One harness, not two: under workerd every harness in a test is the same
+            // Durable Object's storage. Dropping the table between the halves also drops
+            // its AUTOINCREMENT counter, so `seq` restarts at 1, and the fresh handle
+            // re-creates the table its ensure-memo already saw on `database.sql`.
+            const database = createHarness();
 
             try {
                 for (const item of burst()) {
-                    appendRequestLogEntries(single.sql, [item]);
+                    appendRequestLogEntries(database.sql, [item]);
                 }
 
-                appendRequestLogEntries(batched.sql, burst());
+                const singleRows = allColumns(database);
 
-                const singleRows = allColumns(single);
-                const batchedRows = allColumns(batched);
+                database.raw(`DROP TABLE "${REQUEST_LOG_TABLE}"`);
+                appendRequestLogEntries(freshHandleOver(database), burst());
+
+                const batchedRows = allColumns(database);
 
                 expect(batchedRows).toHaveLength(4);
                 expect(batchedRows).toStrictEqual(singleRows);
                 expect(batchedRows.map((row) => Number(row["ts"]))).toStrictEqual([1000, 1500, 2000, 2500]);
                 expect(JSON.stringify(batchedRows)).not.toContain("hunter2");
             } finally {
-                single.close();
-                batched.close();
+                database.close();
             }
         });
 
