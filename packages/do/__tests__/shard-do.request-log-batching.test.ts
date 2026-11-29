@@ -1,5 +1,5 @@
 import { LunoraError } from "@lunora/errors";
-import { readRequestLog, REQUEST_LOG_TABLE } from "@lunora/observability";
+import { readFunctionMetricsTotals, readRequestLog, REQUEST_LOG_TABLE } from "@lunora/observability";
 import { ADMIN_FUNCTIONS } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -217,6 +217,33 @@ describe("shardDO request-log batching", () => {
             await shard.fetch(rpc("q:7"));
 
             expect(paths(database)).toStrictEqual(["q:0", "q:1", "q:2", "q:3", "q:4", "q:5", "q:6", "q:7"]);
+        });
+    });
+
+    it("writes buffered successes and the coalesced metric delta when a host flushes before close", async () => {
+        expect.assertions(4);
+
+        await withShard({}, async (shard, database) => {
+            for (let index = 0; index < 3; index += 1) {
+                // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
+                await shard.fetch(rpc(`q:${String(index)}`));
+            }
+
+            const metricRequests = (): number => {
+                try {
+                    return readFunctionMetricsTotals(database.sql).requests;
+                } catch {
+                    return 0;
+                }
+            };
+
+            expect(rowCount(database)).toBe(0);
+            expect(metricRequests()).toBe(0);
+
+            shard.flushBeforeClose();
+
+            expect(paths(database)).toStrictEqual(["q:0", "q:1", "q:2"]);
+            expect(metricRequests()).toBe(3);
         });
     });
 

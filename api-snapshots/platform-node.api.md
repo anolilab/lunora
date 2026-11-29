@@ -159,6 +159,7 @@ type NodeDurableObjectClass = new (state: never, env: Record<string, unknown>) =
 interface NodeDurableObjectInstance {
     alarm?: () => Promise<void> | void;
     fetch: (request: Request) => Promise<Response> | Response;
+    flushBeforeClose?: () => void;
     webSocketClose?: (socket: unknown, code: number, reason: string, wasClean: boolean) => Promise<void> | void;
     webSocketMessage?: (socket: unknown, data: ArrayBuffer | string) => Promise<void> | void;
 }
@@ -422,6 +423,7 @@ interface NodeSecretBinding {
 
 ```ts
 interface NodeShard {
+    beforeClose: (flush: () => void) => void;
     inbound: Pick<NodeSocketHost, "onClose" | "onMessage">;
     kv: NodeShardKvStore;
     shard: ShardHost;
