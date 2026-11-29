@@ -568,6 +568,17 @@ traces are retained; it is also emitted on the `Logpush` console event, so a SIE
 can join a request to its spans.
 :::
 
+:::note[Successful requests are written in batches]
+In production the shard keeps successful dispatches in memory and writes them to
+the durable request log eight at a time (the same interval as the metric tables,
+`LUNORA_METRICS_FLUSH_EVERY`). An error is written at once, together with the
+successes waiting before it, and every read of the log (the Requests and Issues
+views, the SQL console) writes the waiting rows first. So a live Requests view
+updates per batch, or at once on any error or reload, and a shard evicted with
+rows waiting loses at most one batch of successful requests. Errors are never
+held back. In development every request is written as it completes.
+:::
+
 ### Attributing a spike to a deploy
 
 Bind Cloudflare's version metadata and the runtime stamps `deploymentId` /
