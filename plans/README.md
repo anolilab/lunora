@@ -172,10 +172,9 @@ and data layer, and the Node host. Plans 690 to 693 shipped (#1755, #1754, #1757
 [`audit-2026-11-28-perf-findings.md`](./audit-2026-11-28-perf-findings.md); rows without a plan there are
 the backlog. Several CLI rows wait for PR #1752, which edits the same files. celld is out of scope.
 
-| Plan                                             | Title                                                        | Priority | Status                               |
-| ------------------------------------------------ | ------------------------------------------------------------ | -------- | ------------------------------------ |
-| [694](./694-request-log-batched-success-rows.md) | Stop writing a request-log row on every successful dispatch  | P1       | PR #1758, held for an owner decision |
-| [698](./698-ctx-db-schema-derivations-once.md)   | Derive a schema's relation facts once, not on every dispatch | P1       | PR #1765                             |
+| Plan                                             | Title                                                       | Priority | Status                               |
+| ------------------------------------------------ | ----------------------------------------------------------- | -------- | ------------------------------------ |
+| [694](./694-request-log-batched-success-rows.md) | Stop writing a request-log row on every successful dispatch | P1       | PR #1758, held for an owner decision |
 
 ## Perf audit 2026-10-16 — measured and rejected
 
