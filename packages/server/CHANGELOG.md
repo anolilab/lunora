@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.285](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.284...@lunora/server@1.0.0-alpha.285) (2026-11-29)
+
+- feat(server): add typed routes for the HTTP QUERY method (#1748)
+
 ## @lunora/server [1.0.0-alpha.284](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.283...@lunora/server@1.0.0-alpha.284) (2026-11-28)
 
 - fix(server): refuse masked columns in malformed where groups (#1747)

@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.306](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.305...@lunora/runtime@1.0.0-alpha.306) (2026-11-29)
+
+- feat(server): add typed routes for the HTTP QUERY method (#1748)
+
 ## @lunora/runtime [1.0.0-alpha.305](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.304...@lunora/runtime@1.0.0-alpha.305) (2026-11-27)
 
 - fix(scheduler)!: scope a fixed dedupKey by user and function (#1722)

@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.446](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.445...@lunora/codegen@1.0.0-alpha.446) (2026-11-29)
+
+- feat(server): add typed routes for the HTTP QUERY method (#1748)
+
 ## @lunora/codegen [1.0.0-alpha.445](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.444...@lunora/codegen@1.0.0-alpha.445) (2026-11-28)
 
 - Updated dependency @lunora/container@1.0.0-alpha.109

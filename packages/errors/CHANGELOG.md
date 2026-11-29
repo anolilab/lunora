@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.95](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.94...@lunora/errors@1.0.0-alpha.95) (2026-11-29)
+
+- feat(server): add typed routes for the HTTP QUERY method (#1748)
+
 ## @lunora/errors [1.0.0-alpha.94](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.93...@lunora/errors@1.0.0-alpha.94) (2026-11-26)
 
 - fix(auth)!: never drop an account column the app's schema declares (#1714)
