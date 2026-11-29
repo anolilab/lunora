@@ -12,7 +12,7 @@ class StubTransport {
 
     public readonly closes: number[] = [];
 
-    public readonly sent: (string | ArrayBuffer)[] = [];
+    public readonly sent: unknown[] = [];
 
     #onClose: ((code: number, reason: Buffer) => void) | undefined;
 
@@ -29,7 +29,7 @@ class StubTransport {
         return this;
     }
 
-    public send(data: string | ArrayBuffer): void {
+    public send(data: unknown): void {
         this.sent.push(data);
     }
 }
@@ -65,6 +65,33 @@ describe("node socket backpressure", () => {
 
         transport.bufferedAmount = 0;
 
+        expect(server.bufferedAmount).toBe(0);
+    });
+
+    it("counts every frame type a handle accepts, so the queued byte count stays finite", () => {
+        expect.assertions(3);
+
+        const { client, server } = createNodeSocketPair(hub);
+        const frames = [
+            "héllo",
+            new ArrayBuffer(4),
+            new SharedArrayBuffer(3),
+            new Uint8Array(new ArrayBuffer(16), 2, 5),
+            new DataView(new ArrayBuffer(8), 1, 6),
+            new Blob(["blob", "s"]),
+        ];
+
+        for (const frame of frames) {
+            server.send(frame);
+        }
+
+        expect(server.bufferedAmount).toBe(6 + 4 + 3 + 5 + 6 + 5);
+
+        const transport = new StubTransport();
+
+        client.attach(transport as unknown as WebSocket);
+
+        expect(transport.sent).toStrictEqual(frames);
         expect(server.bufferedAmount).toBe(0);
     });
 

@@ -15,6 +15,7 @@
  */
 
 import { LunoraError } from "@lunora/errors";
+import type { SocketHandle } from "@lunora/platform";
 import type { WebSocket } from "ws";
 
 import { toArrayBuffer } from "./to-array-buffer";
@@ -41,7 +42,16 @@ const KEEPALIVE_PONG = "lunora-pong";
 // Stateless between calls (no `stream` option), so one instance serves every connection.
 const textDecoder = new TextDecoder();
 
-const frameBytes = (frame: string | ArrayBuffer): number => (typeof frame === "string" ? Buffer.byteLength(frame, "utf8") : frame.byteLength);
+/** Every frame type a `SocketHandle` may be handed. `ws` sends each of them, a Blob by its `size`. */
+type OutboundFrame = Parameters<SocketHandle["send"]>[0];
+
+const frameBytes = (frame: OutboundFrame): number => {
+    if (typeof frame === "string") {
+        return Buffer.byteLength(frame, "utf8");
+    }
+
+    return frame instanceof Blob ? frame.size : frame.byteLength;
+};
 
 /** The inbound events a socket host forwards to the shard that owns the connection. */
 interface NodeSocketHub {
@@ -58,7 +68,7 @@ interface NodeServerEnd {
      */
     readonly bufferedAmount: number;
     close: (code?: number, reason?: string) => void;
-    send: (data: string | ArrayBuffer) => void;
+    send: (data: OutboundFrame) => void;
 }
 
 /** The end the upgrade response carries. Only the HTTP listener attaches to it. */
@@ -91,7 +101,7 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
     // Once the server end is closed nothing more is sent. The shard is still told the close exactly once, below.
     let closed = false;
     let notified = false;
-    const queued: (string | ArrayBuffer)[] = [];
+    const queued: OutboundFrame[] = [];
     let queuedBytes = 0;
 
     // Exactly one close reaches the shard, whichever side closed first.
