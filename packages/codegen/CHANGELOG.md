@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.447](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.446...@lunora/codegen@1.0.0-alpha.447) (2026-11-29)
+
+- perf(codegen): cut the export scan and the per-save re-read and re-resolve (#1754)
+
 ## @lunora/codegen [1.0.0-alpha.446](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.445...@lunora/codegen@1.0.0-alpha.446) (2026-11-29)
 
 - feat(server): add typed routes for the HTTP QUERY method (#1748)

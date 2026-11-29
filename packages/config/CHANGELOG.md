@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.473](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.472...@lunora/config@1.0.0-alpha.473) (2026-11-29)
+
+- perf(cli): stop probing for package managers on every run (#1755)
+
 ## @lunora/config [1.0.0-alpha.472](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.471...@lunora/config@1.0.0-alpha.472) (2026-11-28)
 
 - fix(cli)!: keep dev crash reports, append to .gitignore, share check-ignore (#1743)
