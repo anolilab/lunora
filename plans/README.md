@@ -172,9 +172,12 @@ and data layer, and the Node host. Plans 690 to 693 shipped (#1755, #1754, #1757
 [`audit-2026-11-28-perf-findings.md`](./audit-2026-11-28-perf-findings.md); rows without a plan there are
 the backlog. Several CLI rows wait for PR #1752, which edits the same files. celld is out of scope.
 
-| Plan                                             | Title                                                       | Priority | Status                               |
-| ------------------------------------------------ | ----------------------------------------------------------- | -------- | ------------------------------------ |
-| [694](./694-request-log-batched-success-rows.md) | Stop writing a request-log row on every successful dispatch | P1       | PR #1758, held for an owner decision |
+| Plan                                                    | Title                                                                        | Priority | Status                               |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------- | -------- | ------------------------------------ |
+| [694](./694-request-log-batched-success-rows.md)        | Stop writing a request-log row on every successful dispatch                  | P1       | PR #1758, held for an owner decision |
+| [695](./695-rls-mask-lazy-table-entries.md)             | `rls()` and `mask()` stop building every table facade on each guarded call   | P1       | PR #1761                             |
+| [696](./696-subscription-tables-survive-hibernation.md) | A write after a hibernation wake re-runs only the live queries it can affect | P1       | PR #1763                             |
+| [697](./697-watch-keeps-project-after-codegen-throw.md) | A codegen error in watch mode no longer makes the fixing save a cold start   | P2       | PR #1762                             |
 
 ## Perf audit 2026-10-16 — measured and rejected
 
