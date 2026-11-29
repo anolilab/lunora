@@ -641,6 +641,7 @@ abstract class ShardDO {
         relationExistsPushDown?: "always" | "auto" | "never";
     };
     protected invalidateCompanionMemo(): void;
+    protected migrationPassRan(): void;
     protected isCacheableQuery(_functionPath: string): boolean;
     protected transactionLimits(): Partial<TransactionLimits>;
     protected transactionHeadroom(functionPath?: string): TransactionHeadroomTracker;
