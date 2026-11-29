@@ -1441,10 +1441,6 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
-### `defineLazyFacade` (const)
-
-Re-exported from `@lunora/server` — signature tracked at its source.
-
 ### `defineListArgs` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -1565,6 +1561,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `installTableFacades` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `isDeny` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -1646,6 +1646,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `storageRules` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `tableFacadeDescriptors` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -7109,10 +7113,6 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
-### `defineLazyFacade` (const)
-
-Re-exported from `@lunora/server` — signature tracked at its source.
-
 ### `defineListArgs` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -7233,6 +7233,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `installTableFacades` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `isDeny` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -7314,6 +7318,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `storageRules` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `tableFacadeDescriptors` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 

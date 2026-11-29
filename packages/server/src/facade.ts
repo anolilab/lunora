@@ -63,8 +63,32 @@ const dataProperty = (value: unknown): PropertyDescriptor => {
 };
 
 /**
- * The getters {@link defineLazyEntry} installs, so a wrapper can tell an unread
- * table entry from any other accessor by its descriptor, without calling it.
+ * The db the shared table accessors bind over, stored on the object that holds
+ * them. A shared getter cannot close over its db, and its `this` is not enough:
+ * the telemetry proxy hands a getter the raw writer as receiver, and a facade
+ * bound over that would bypass the proxy and drop out of the telemetry tally.
+ */
+const FACADE_OWNER = Symbol("lunora.facadeOwner");
+
+/** The first object on `start`'s prototype chain that holds the table accessors, or `start` when none does. */
+const facadeHolder = (start: object): object => {
+    let candidate: object | null = start;
+
+    while (candidate !== null) {
+        if (Object.hasOwn(candidate, FACADE_OWNER)) {
+            return candidate;
+        }
+
+        candidate = Reflect.getPrototypeOf(candidate);
+    }
+
+    return start;
+};
+
+/**
+ * The getters {@link defineLazyEntry} and {@link tableFacadeDescriptors} install,
+ * so a wrapper can tell an unread table entry from any other accessor by its
+ * descriptor, without calling it.
  */
 const lazyEntryGetters = new WeakSet<object>();
 
@@ -482,6 +506,53 @@ export interface OrmLike {
  */
 export const defineLazyFacade = (target: FacadeWriterLike, tableName: string): void => {
     defineLazyEntry(target, tableName, () => bindTableFacade(target, tableName));
+};
+
+/**
+ * One lazy accessor descriptor per table, built once per isolate and installed
+ * on every `ctx.db` by {@link installTableFacades}. Each getter behaves as a
+ * {@link defineLazyFacade} entry: on first read it binds the facade over the db
+ * the accessors were installed on and swaps itself for the bound value.
+ *
+ * Null-prototype, so a table named `constructor` or `__proto__` is an ordinary key.
+ */
+export const tableFacadeDescriptors = (tableNames: ReadonlyArray<string>): PropertyDescriptorMap => {
+    const descriptors = Object.create(null) as PropertyDescriptorMap;
+
+    for (const key of tableNames) {
+        const get = function (this: object): unknown {
+            const holder = facadeHolder(this);
+            const owner = (Object.hasOwn(holder, FACADE_OWNER) ? (holder as Record<symbol, unknown>)[FACADE_OWNER] : holder) as FacadeWriterLike;
+            const value = bindTableFacade(owner, key);
+
+            Object.defineProperty(holder, key, dataProperty(value));
+
+            return value;
+        };
+
+        lazyEntryGetters.add(get);
+        descriptors[key] = {
+            configurable: true,
+            enumerable: true,
+            get,
+            set(this: object, value: unknown) {
+                Object.defineProperty(this, key, dataProperty(value));
+            },
+        };
+    }
+
+    return descriptors;
+};
+
+/**
+ * Install the shared table accessors from {@link tableFacadeDescriptors} on `db`.
+ * The owner is non-enumerable so spreads, `Object.keys` and
+ * `copyDatabaseEntries` leave it behind. Through the telemetry proxy both
+ * definitions land on the raw writer while the stored owner is the proxy.
+ */
+export const installTableFacades = (database: FacadeWriterLike, descriptors: PropertyDescriptorMap): void => {
+    Object.defineProperty(database, FACADE_OWNER, { configurable: true, enumerable: false, value: database, writable: true });
+    Object.defineProperties(database, descriptors);
 };
 
 /**
