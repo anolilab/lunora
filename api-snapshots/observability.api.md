@@ -1004,10 +1004,10 @@ interface TracerDeps {
 }
 ```
 
-### `appendRequestLogEntry` (const)
+### `appendRequestLogEntries` (const)
 
 ```ts
-const appendRequestLogEntry: (sql: SqlExec, entry: AppendRequestLogEntry, options?: RequestLogWriteOptions) => void;
+const appendRequestLogEntries: (sql: SqlExec, entries: ReadonlyArray<AppendRequestLogEntry>, options?: RequestLogWriteOptions) => void;
 ```
 
 ### `applyHostRootSpan` (const)

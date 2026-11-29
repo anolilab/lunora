@@ -3897,7 +3897,7 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
-### `appendRequestLogEntry` (const)
+### `appendRequestLogEntries` (const)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
