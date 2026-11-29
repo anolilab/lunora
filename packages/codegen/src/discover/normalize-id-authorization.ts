@@ -2,6 +2,7 @@ import type { CallExpression, Node as TsNode, Project } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { NormalizeIdAuthorizationIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { chainRootOf, descendantsOfKind, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { chainUsesWrappedCall } from "./builder-chain";
@@ -280,7 +281,7 @@ const normalizeIdAuthorizationsInDeclaration = (declaration: TsNode, relativePat
         rows.push({
             exportName: exportedNameOf(declaration) ?? declaration.getName(),
             file: relativePath,
-            line: call.getStartLineNumber(),
+            line: startLineOf(call),
             mentionsOwnership,
             sinkMethod,
             table,

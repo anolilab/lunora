@@ -3,6 +3,7 @@ import { Node } from "ts-morph";
 
 import { isArgumentDerived, isGuardedByIdentityCheck, isScopedByContext, isScopedByIdentity, isUnmodifiedArgumentPassthrough } from "../argument-taint";
 import type { CallSiteScope } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectCallRows } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { matchesContextReceiver } from "./context-root";
@@ -60,7 +61,7 @@ const accessInCall = (call: CallExpression, relativePath: string, config: Argume
         return undefined;
     }
 
-    return { scope: callSiteScopeOf(call), file: relativePath, line: call.getStartLineNumber(), method };
+    return { scope: callSiteScopeOf(call), file: relativePath, line: startLineOf(call), method };
 };
 
 /**

@@ -3,6 +3,7 @@ import { Node, SyntaxKind } from "ts-morph";
 
 import { isArgumentDerived } from "../argument-taint";
 import type { SoftDeleteReadIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { descendantsOfKind, findObjectProperty, listLunoraSourceFiles, lunoraRelativePath, propertyInitializer } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { readTargetOf } from "./database-calls";
@@ -74,7 +75,7 @@ const softDeleteReadsInDeclaration = (declaration: TsNode, relativePath: string)
             file: relativePath,
             fromArgs,
             hardcodedTrue,
-            line: call.getStartLineNumber(),
+            line: startLineOf(call),
             table: target.table,
             visibility: classified.visibility,
         });

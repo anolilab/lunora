@@ -2,6 +2,7 @@ import type { BindingName, CallExpression, NewExpression, Node as TsNode, Projec
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { NondeterministicCallIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { descendantsOfKind, handlerOf, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { classifyProcedureCall } from "./functions/classify-procedure-call";
@@ -237,7 +238,7 @@ const callsInHandler = (procedure: ResolvedProcedure, file: string): Nondetermin
             procedure.kind === "query" && isContextRandom(callNode, contextNames, procedure.handler) ? "ctx.random" : nondeterministicCalleeOf(callNode);
 
         if (callee !== undefined) {
-            found.push({ callee, exportName: procedure.exportName, file, kind: procedure.kind, line: callNode.getStartLineNumber() });
+            found.push({ callee, exportName: procedure.exportName, file, kind: procedure.kind, line: startLineOf(callNode) });
         }
     }
 
@@ -247,7 +248,7 @@ const callsInHandler = (procedure: ResolvedProcedure, file: string): Nondetermin
         const callee = nondeterministicNewOf(newNode);
 
         if (callee !== undefined) {
-            found.push({ callee, exportName: procedure.exportName, file, kind: procedure.kind, line: newNode.getStartLineNumber() });
+            found.push({ callee, exportName: procedure.exportName, file, kind: procedure.kind, line: startLineOf(newNode) });
         }
     }
 

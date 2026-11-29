@@ -3,6 +3,7 @@ import { isAbsolute, relative, sep } from "node:path";
 import type { Node } from "ts-morph";
 
 import type { DeclarationSiteIR } from "../../../ir";
+import { startLineOf } from "../../../line-number";
 import { lunoraRelativePath } from "../../ast";
 
 /**
@@ -26,7 +27,7 @@ const siteLocatorFor =
             return undefined;
         }
 
-        return { file: lunoraRelativePath(lunoraDirectory, filePath), line: node.getStartLineNumber() };
+        return { file: lunoraRelativePath(lunoraDirectory, filePath), line: startLineOf(node) };
     };
 
 export type { SiteLocator };

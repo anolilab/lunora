@@ -9,6 +9,7 @@ import { Node, SyntaxKind, VariableDeclarationKind } from "ts-morph";
 
 import { diagnosticAt } from "../diagnostics";
 import type { HandlerSiteIR, WorkflowIR, WorkflowStepIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { declarationLineOf, findObjectProperty, lunoraRelativePath, stringPropertyFor, unwrapToCallExpression } from "./ast";
 import { addressableExportNameOf } from "./attribution";
 import { resolveHandlerReference } from "./handler-reference";
@@ -202,7 +203,7 @@ const stepsFromHandler = (body: Node | undefined): WorkflowStepIR[] => {
         }
 
         steps.push({
-            line: call.getStartLineNumber(),
+            line: startLineOf(call),
             // `isStepCall` already proved the callee is a `.<method>` property access.
             method: (call.getExpression() as PropertyAccessExpression).getName(),
             name: nameArgument.getLiteralValue(),

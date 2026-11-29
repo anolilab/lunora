@@ -2,6 +2,7 @@ import type { CallExpression, Node as TsNode, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
 import type { MaskStrategyIR } from "../../ir";
+import { startLineOf } from "../../line-number";
 import { listLunoraSourceFiles, lunoraRelativePath } from "../ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "../attribution";
 import { classifyProcedureCall } from "../functions/classify-procedure-call";
@@ -51,7 +52,7 @@ const extractMaskStrategyRows = (maskCall: CallExpression, exportName: string, r
                 continue;
             }
 
-            rows.push({ column, exportName, file: relativePath, line: columnProperty.getStartLineNumber(), strategy, table });
+            rows.push({ column, exportName, file: relativePath, line: startLineOf(columnProperty), strategy, table });
         }
     }
 

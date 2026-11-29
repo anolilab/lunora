@@ -3,6 +3,7 @@ import { Node, SyntaxKind } from "ts-morph";
 
 import { isArgumentDerived } from "../argument-taint";
 import type { SqlInterpolationIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { bindingKeyName, collectCallRows, isConstDeclaration, unwrapExpression } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { isContextSurface } from "./context-root";
@@ -216,7 +217,7 @@ const interpolationInCall = (call: CallExpression, relativePath: string): SqlInt
         return undefined;
     }
 
-    return { file: relativePath, line: text.getStartLineNumber(), scope: callSiteScopeOf(call) };
+    return { file: relativePath, line: startLineOf(text), scope: callSiteScopeOf(call) };
 };
 
 /**

@@ -4,6 +4,7 @@ import type { Node as TsNode, SourceFile } from "ts-morph";
 import { Node, Project, SyntaxKind } from "ts-morph";
 
 import type { SecretLiteralIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { isHeuristicSecretKind, isSecretishName, redact, secretKindOf } from "../secret-rules";
 import { descendantsOfKind, isTestPath, listLunoraSourceFiles, lunoraRelativePath, propertyKeyName } from "./ast";
 
@@ -126,7 +127,7 @@ const secretsInSourceFile = (sourceFile: SourceFile, relativePath: string): Secr
             continue;
         }
 
-        const line = node.getStartLineNumber();
+        const line = startLineOf(node);
         const dedupeKey = `${String(line)}:${kind}`;
 
         if (seen.has(dedupeKey)) {

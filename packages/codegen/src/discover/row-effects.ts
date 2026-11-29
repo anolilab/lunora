@@ -2,6 +2,7 @@ import type { CallExpression, Node as TsNode, Project } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { CallEdgeIR, RowEffectIR, TableWriteIR } from "../ir";
+import { endLineOf, startLineOf } from "../line-number";
 import { sanitizeNamespace } from "../paths";
 import { collectNodeRows, descendantsOfKind, lunoraRelativePath } from "./ast";
 
@@ -37,7 +38,7 @@ const unitId = (file: string, name: string): string => `${file}:${name}`;
 
 /** A top-level declaration as a unit, or `undefined` for a nested, anonymous, or default declaration. */
 const topLevelUnit = (node: TsNode, file: string, name: string | undefined, exported: boolean): Unit | undefined =>
-    name === undefined ? undefined : { endLine: node.getEndLineNumber(), exported, file, name, node, startLine: node.getStartLineNumber() };
+    name === undefined ? undefined : { endLine: endLineOf(node), exported, file, name, node, startLine: startLineOf(node) };
 
 /** Every top-level function and variable declaration under `lunora/`, as units. */
 const unitsOf = (project: Project, lunoraDirectory: string): Unit[] => [

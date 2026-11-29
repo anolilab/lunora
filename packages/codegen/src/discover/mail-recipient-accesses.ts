@@ -3,6 +3,7 @@ import { Node } from "ts-morph";
 
 import { isArgumentDerived, isScopedByContext } from "../argument-taint";
 import type { MailRecipientAccessIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectCallRows, propertyKeyName } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { isContextSurface } from "./context-root";
@@ -81,7 +82,7 @@ const mailAccessInCall = (call: CallExpression, relativePath: string): MailRecip
         return undefined;
     }
 
-    return { scope: callSiteScopeOf(call), file: relativePath, line: call.getStartLineNumber(), method };
+    return { scope: callSiteScopeOf(call), file: relativePath, line: startLineOf(call), method };
 };
 
 /**

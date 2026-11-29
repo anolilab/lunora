@@ -3,6 +3,7 @@ import { Node, SyntaxKind } from "ts-morph";
 
 import { singleHopDeclaration } from "../argument-taint";
 import type { RawRowReturnIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { descendantsOfKind, listLunoraSourceFiles, lunoraRelativePath, unwrapExpression } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { chainHasStep, chainUsesWrappedCall } from "./builder-chain";
@@ -196,7 +197,7 @@ const rawRowReturnsInDeclaration = (declaration: TsNode, relativePath: string): 
         rows.push({
             exportName: exportedNameOf(declaration) ?? declaration.getName(),
             file: relativePath,
-            line: expression.getStartLineNumber(),
+            line: startLineOf(expression),
             table,
             usesMask,
             usesOutput,

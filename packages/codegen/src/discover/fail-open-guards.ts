@@ -2,6 +2,7 @@ import type { CallExpression, Node as TsNode, Project } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { FailOpenGuardIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectCallRows, findObjectProperty, limitNameOf, optionsObjectLiteral } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { calleeName } from "./callee";
@@ -65,7 +66,7 @@ const failOpenGuardInCall = (call: CallExpression, relativePath: string): FailOp
         failOpen: setsFailOpenTrue(call.getArguments()[optionsIndex]),
         file: relativePath,
         limitName: RATE_LIMIT_CALLEES.has(callee) ? limitNameOf(call) : "",
-        line: call.getStartLineNumber(),
+        line: startLineOf(call),
     };
 };
 

@@ -2,6 +2,7 @@ import type { CallExpression, ObjectLiteralExpression, Project } from "ts-morph"
 import { Node } from "ts-morph";
 
 import type { PaymentWebhookIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectCallRows, findObjectProperty, staticNumberValue } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { calleeName } from "./callee";
@@ -38,7 +39,7 @@ const paymentWebhookInCall = (call: CallExpression, relativePath: string): Payme
         callee: callee as PaymentWebhookIR["callee"],
         scope: callSiteScopeOf(call),
         file: relativePath,
-        line: call.getStartLineNumber(),
+        line: startLineOf(call),
         ...(toleranceSeconds === undefined ? {} : { toleranceSeconds }),
     };
 };

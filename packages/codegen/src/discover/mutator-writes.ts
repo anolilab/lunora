@@ -5,6 +5,7 @@ import type { CallExpression, Project, SourceFile, VariableDeclaration } from "t
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { MutatorWriteIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { findObjectProperty } from "./ast";
 import { exportedNameOf } from "./attribution";
 import { isDatabaseAccessor } from "./database-calls";
@@ -92,7 +93,7 @@ const writesFromDeclaration = (declaration: VariableDeclaration): MutatorWriteIR
         .getDescendantsOfKind(SyntaxKind.CallExpression)
         .filter((replaceCall) => isDatabaseReplaceCall(replaceCall))
         .map((replaceCall) => {
-            return { exportName, file: "lunora/mutators.ts", line: replaceCall.getStartLineNumber() };
+            return { exportName, file: "lunora/mutators.ts", line: startLineOf(replaceCall) };
         });
 };
 

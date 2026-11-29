@@ -3,6 +3,7 @@ import { Node, SyntaxKind } from "ts-morph";
 
 import { isArgumentDerived, isScopedByContext } from "../argument-taint";
 import type { RatelimitKeySelectorIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectCallRows, limitNameOf, optionsObjectLiteral, propertyInitializer } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { calleeName } from "./callee";
@@ -140,7 +141,7 @@ const ratelimitKeySelectorInCall = (call: CallExpression, relativePath: string):
         return undefined;
     }
 
-    return { callee, scope: callSiteScopeOf(call), file: relativePath, limitName: limitNameOf(call), line: call.getStartLineNumber() };
+    return { callee, scope: callSiteScopeOf(call), file: relativePath, limitName: limitNameOf(call), line: startLineOf(call) };
 };
 
 /**

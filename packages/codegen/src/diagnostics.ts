@@ -1,6 +1,8 @@
 import { LunoraError } from "@lunora/errors";
 import type { Node } from "ts-morph";
 
+import { startLineOf } from "./line-number";
+
 /**
  * An error thrown by codegen discovery when the user's schema or function
  * source has a structural problem that can be pinpointed to a specific source
@@ -38,7 +40,7 @@ export class CodegenDiagnosticError extends LunoraError {
 export const diagnosticAt = (node: Node, detail: string, meta?: Record<string, unknown>): CodegenDiagnosticError => {
     const sourceFile = node.getSourceFile();
     const file = sourceFile.getFilePath();
-    const line = node.getStartLineNumber();
+    const line = startLineOf(node);
     const { column } = sourceFile.getLineAndColumnAtPos(node.getStart());
     const message = `@lunora/codegen: ${detail} (${file}:${line.toString()}:${column.toString()})`;
     const error = new CodegenDiagnosticError(message, file, line, column);

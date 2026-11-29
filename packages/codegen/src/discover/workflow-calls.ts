@@ -2,6 +2,7 @@ import type { CallExpression, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
 import type { WorkflowCallIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectCallRows } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 
@@ -43,7 +44,7 @@ const workflowOf = (call: CallExpression): string => {
  */
 const discoverWorkflowCalls = (project: Project, lunoraDirectory: string): WorkflowCallIR[] =>
     collectCallRows(project, lunoraDirectory, (call, file): WorkflowCallIR | undefined =>
-        isWorkflowGetCall(call) ? { file, line: call.getStartLineNumber(), scope: callSiteScopeOf(call), workflow: workflowOf(call) } : undefined,
+        isWorkflowGetCall(call) ? { file, line: startLineOf(call), scope: callSiteScopeOf(call), workflow: workflowOf(call) } : undefined,
     );
 
 export default discoverWorkflowCalls;

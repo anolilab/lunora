@@ -2,6 +2,7 @@ import type { CallExpression, Node as TsNode, Project } from "ts-morph";
 
 import { isArgumentDerived } from "../argument-taint";
 import type { ArgumentDerivedFetchIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectCallRows } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { isContextSurface } from "./context-root";
@@ -25,7 +26,7 @@ const fetchInCall = (call: CallExpression, relativePath: string): ArgumentDerive
         return undefined;
     }
 
-    return { scope: callSiteScopeOf(call), file: relativePath, line: call.getStartLineNumber() };
+    return { scope: callSiteScopeOf(call), file: relativePath, line: startLineOf(call) };
 };
 
 /**

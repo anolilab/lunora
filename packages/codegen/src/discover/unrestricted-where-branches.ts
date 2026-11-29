@@ -2,6 +2,7 @@ import type { ArrowFunction, FunctionExpression, IfStatement, Node as TsNode, Pr
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { UnrestrictedWhereBranchIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { descendantsOfKind, listLunoraSourceFiles, lunoraRelativePath, propertyKeyName } from "./ast";
 
 /**
@@ -422,7 +423,7 @@ const branchesInCall = (call: TsNode, owner: string, relativePath: string): Unre
                     file: relativePath,
                     form,
                     key: propertyKeyName(property),
-                    line: candidate.getStartLineNumber(),
+                    line: startLineOf(candidate),
                     owner,
                 });
             }

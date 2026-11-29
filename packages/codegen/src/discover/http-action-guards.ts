@@ -2,6 +2,7 @@ import type { CallExpression, Identifier, Node as TsNode, Project, SourceFile } 
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { HttpActionGuardIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { bindingKeyName, collectCallRows } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import type { InspectableHandler } from "./functions/handler";
@@ -323,7 +324,7 @@ const guardRowFromCall = (call: CallExpression, relativePath: string): HttpActio
                   scope: callSiteScopeOf(call),
                   file: relativePath,
                   kind: "httpAction",
-                  line: call.getStartLineNumber(),
+                  line: startLineOf(call),
                   readsAuth: readsContextAuth(handler, contextName),
                   sideEffect,
               };
@@ -351,7 +352,7 @@ const guardRowFromCall = (call: CallExpression, relativePath: string): HttpActio
               scope: callSiteScopeOf(call),
               file: relativePath,
               kind: "httpRoute",
-              line: call.getStartLineNumber(),
+              line: startLineOf(call),
               method,
               readsAuth: readsContextAuth(handler, contextName),
               sideEffect,

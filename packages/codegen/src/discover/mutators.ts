@@ -19,6 +19,7 @@ import { Node, SyntaxKind } from "ts-morph";
 
 import { diagnosticAt } from "../diagnostics";
 import type { MutatorIR, ValidatorIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { isServerSurfaceModule } from "../module-specifiers";
 import { parseObjectShape } from "../parse-validator";
 import { findObjectProperty, isConstDeclaration, unwrapExpression } from "./ast";
@@ -305,7 +306,7 @@ const mutatorsFromSource = (source: SourceFile): MutatorIR[] => {
                 args: argsFromMutator(literal),
                 exportName,
                 filePath: "mutators",
-                line: call.getStartLineNumber(),
+                line: startLineOf(call),
                 owner: ownerFromMutator(literal),
                 returnType: returnTypeFromMutator(literal),
             });

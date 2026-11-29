@@ -2,6 +2,7 @@ import type { CallExpression, Identifier, Node as TsNode, Project } from "ts-mor
 import { Node, VariableDeclarationKind } from "ts-morph";
 
 import type { TableWriteIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectCallRows } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { isDatabaseAccessor } from "./database-calls";
@@ -181,7 +182,7 @@ const discoverTableWrites = (project: Project, lunoraDirectory: string): TableWr
         }
 
         const scope = callSiteScopeOf(call);
-        const line = call.getStartLineNumber();
+        const line = startLineOf(call);
 
         return write.tables.map((table) => {
             return { ...(write.fields === undefined ? {} : { fields: write.fields }), file, line, method: write.method, scope, table };

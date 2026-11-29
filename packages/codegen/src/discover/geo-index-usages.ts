@@ -2,6 +2,7 @@ import type { AdvisorGeoIndexUsage } from "@lunora/advisor";
 import type { CallExpression, Project } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
+import { startLineOf } from "../line-number";
 import { descendantsOfKind, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
 
 /**
@@ -43,7 +44,7 @@ const discoverGeoIndexUsages = (project: Project, lunoraDirectory: string): Advi
                 continue;
             }
 
-            usages.push({ file: relativePath, indexName: indexNameOf(call), line: call.getStartLineNumber() });
+            usages.push({ file: relativePath, indexName: indexNameOf(call), line: startLineOf(call) });
         }
     }
 

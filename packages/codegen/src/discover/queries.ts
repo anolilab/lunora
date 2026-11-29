@@ -2,6 +2,7 @@ import type { CallExpression, Expression, Node as TsNode, Project } from "ts-mor
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { FunctionIR, QueryReadIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectCallRows } from "./ast";
 import { callSiteScopeOf, withCallerVisibility } from "./attribution";
 import { isDatabaseAccessor } from "./database-calls";
@@ -324,7 +325,7 @@ const discoverQueries = (project: Project, lunoraDirectory: string, functions: R
             hasFilter,
             hasIndex: methods.some((method) => INDEX_METHODS.has(method)),
             index: indexOf(calls.find((chained) => methodNameOf(chained) === "withIndex")),
-            line: call.getStartLineNumber(),
+            line: startLineOf(call),
             scope: callSiteScopeOf(call),
             table: tableOf(call),
             terminal: methods.findLast((method) => TERMINAL_METHODS.has(method)),

@@ -4,6 +4,7 @@ import type { Finding } from "@lunora/advisor";
 import type { ExportDeclaration, ExportedDeclarations, Project, SourceFile, Type, VariableDeclaration } from "ts-morph";
 import { Node } from "ts-morph";
 
+import { startLineOf } from "../line-number";
 import { isBindingName } from "../reserved-words";
 import { listLunoraSourceFiles, lunoraRelativePath } from "./ast";
 import { exportedVariableDeclarationsOf, exportNamesOfDeclaration, isAddressableExportName } from "./attribution";
@@ -344,7 +345,7 @@ const namedExportFindings = (source: SourceFile, relativePath: string, registrat
         const [shown = declaration.getName()] = names;
 
         if (registration !== undefined) {
-            findings.push(findingFor(relativePath, shown, registration, declaration.getStartLineNumber(), missedCauseOf(declaration, names, registration)));
+            findings.push(findingFor(relativePath, shown, registration, startLineOf(declaration), missedCauseOf(declaration, names, registration)));
         }
     }
 
@@ -369,7 +370,7 @@ const defaultExportFindings = (source: SourceFile, relativePath: string, registr
         const registration = registrationOf(assignment.getExpression());
 
         if (registration !== undefined) {
-            findings.push(findingFor(relativePath, "default", registration, assignment.getStartLineNumber(), INDIRECT_INITIALIZER));
+            findings.push(findingFor(relativePath, "default", registration, startLineOf(assignment), INDIRECT_INITIALIZER));
         }
     }
 
@@ -410,12 +411,14 @@ const exportSiteLine = (source: SourceFile, exportName: string, exportsOf: Expor
         const named = statement.getNamedExports();
 
         if (named.some((specifier) => exportNameText(specifier.getAliasNode() ?? specifier.getNameNode()) === exportName)) {
-            return statement.getStartLineNumber();
+            return startLineOf(statement);
         }
     }
 
     if (exportName === "default") {
-        return source.getExportAssignments()[0]?.getStartLineNumber() ?? 1;
+        const assignment = source.getExportAssignments()[0];
+
+        return assignment === undefined ? 1 : startLineOf(assignment);
     }
 
     // The `export *` whose module supplies the name, not merely the first one.
@@ -427,7 +430,7 @@ const exportSiteLine = (source: SourceFile, exportName: string, exportsOf: Expor
             return target !== undefined && exportsOf(target).has(exportName);
         }) ?? stars[0];
 
-    return supplier?.getStartLineNumber() ?? 1;
+    return supplier === undefined ? 1 : startLineOf(supplier);
 };
 
 /** Whether the local binding `name` in `source` comes from an `import type` / `import { type … }`. */

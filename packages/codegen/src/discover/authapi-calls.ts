@@ -2,6 +2,7 @@ import type { CallExpression, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
 import type { AuthApiCallIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectCallRows, propertyKeyName } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 
@@ -88,7 +89,7 @@ const discoverAuthApiCalls = (project: Project, lunoraDirectory: string): AuthAp
         return {
             file,
             hasHeaders: hasHeadersProp(call),
-            line: call.getStartLineNumber(),
+            line: startLineOf(call),
             method: Node.isPropertyAccessExpression(callee) ? callee.getName() : "",
             scope: callSiteScopeOf(call),
         };

@@ -17,6 +17,7 @@ import type {
 } from "ts-morph";
 import { Node, SyntaxKind, VariableDeclarationKind } from "ts-morph";
 
+import { startLineOf } from "../line-number";
 import {
     defaultExportExpression,
     descendantsOfKind,
@@ -159,7 +160,7 @@ const discoverNotifyCalls = (project: Project, lunoraDirectory: string): Advisor
                 const callee = notifyCalleeOf(access);
 
                 if (callee !== undefined) {
-                    calls.push({ callee, exportName: procedure.exportName, file: relativePath, kind: procedure.kind, line: access.getStartLineNumber() });
+                    calls.push({ callee, exportName: procedure.exportName, file: relativePath, kind: procedure.kind, line: startLineOf(access) });
                 }
             }
         }

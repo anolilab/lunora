@@ -2,6 +2,7 @@ import type { CallExpression, Node as TsNode, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
 import type { CountReadIR, TableIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectCallRows } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { isDatabaseAccessor } from "./database-calls";
@@ -90,7 +91,7 @@ const discoverCountReads = (project: Project, lunoraDirectory: string, tables: R
             file,
             indexed: indexed.get(table) !== false,
             ...(filterFields === undefined ? {} : { filterFields }),
-            line: call.getStartLineNumber(),
+            line: startLineOf(call),
             scope: callSiteScopeOf(call),
             table,
         };

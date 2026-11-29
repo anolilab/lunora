@@ -5,6 +5,7 @@ import type { ElementAccessExpression, Node as TsNode, ObjectLiteralExpression, 
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { IdentityClaimReadIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectNodeRows, isConstDeclaration, isWriteTarget, outermostValueWrapper, propertyKeyName, unwrapExpression } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import discoverAuthClaims from "./auth-claims";
@@ -175,7 +176,7 @@ const readRow = (node: TsNode, key: string, file: string, declared: ReadonlySet<
         declared: key === ALWAYS_DECLARED_CLAIM || declared.has(key),
         file,
         key,
-        line: node.getStartLineNumber(),
+        line: startLineOf(node),
         scope: callSiteScopeOf(node),
     };
 };

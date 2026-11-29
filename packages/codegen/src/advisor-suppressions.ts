@@ -20,6 +20,8 @@ import { RUNTIME_LINTS, STATIC_LINTS } from "@lunora/advisor";
 import type { Project, SourceFile } from "ts-morph";
 import { Node, ts } from "ts-morph";
 
+import { endLineOf, startLineOf } from "./line-number";
+
 /** A directive line: the word starts a comment line and is not a prefix of a longer token. */
 const DIRECTIVE_LINE = /^\s*\/\/\s*lunora-advisor-exempt(?![\w-])(.*)$/u;
 
@@ -104,7 +106,7 @@ const tsSpanOf = (token: Node): ParsedDirective["span"] => {
         node = parent;
     }
 
-    return { first: token.getStartLineNumber(), last: node.getEndLineNumber() };
+    return { first: startLineOf(token), last: endLineOf(node) };
 };
 
 const isCommentNode = (node: Node): boolean =>

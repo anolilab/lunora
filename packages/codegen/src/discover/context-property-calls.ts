@@ -2,6 +2,7 @@ import type { Node as TsNode, Project, SourceFile, VariableDeclaration } from "t
 import { Node } from "ts-morph";
 
 import type { ContextPropertyCallIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { handlerOf, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { contextSurfaceNodesIn } from "./context-root";
@@ -63,7 +64,7 @@ const accessesInHandler = (procedure: ResolvedProcedure, file: string, property:
 
     // Renamed (`c.sql`) and destructured (`const { sql } = ctx`) surfaces resolve by symbol.
     for (const access of contextSurfaceNodesIn(procedure.handler, property)) {
-        found.push({ callee: calleeOf(access, property), exportName: procedure.exportName, file, kind: procedure.kind, line: access.getStartLineNumber() });
+        found.push({ callee: calleeOf(access, property), exportName: procedure.exportName, file, kind: procedure.kind, line: startLineOf(access) });
     }
 
     return found;

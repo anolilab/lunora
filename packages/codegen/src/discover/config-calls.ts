@@ -5,6 +5,7 @@ import type { ArrowFunction, FunctionExpression, Node as TsNode, ObjectLiteralEx
 import { Node, Project, SyntaxKind } from "ts-morph";
 
 import type { ConfigCallIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { descendantsOfKind, listSecurityScanFiles, objectLiteralFromCallbackBody, propertyKeyName } from "./ast";
 import { calleeName } from "./callee";
 
@@ -123,9 +124,9 @@ const configCallsInSourceFile = (sourceFile: SourceFile, relativePath: string): 
         }
 
         if (FUNCTION_CALLEES.has(name)) {
-            found.push({ callee: name, file: relativePath, line: call.getStartLineNumber(), ...readConfigArgument(call.getArguments()[0]) });
+            found.push({ callee: name, file: relativePath, line: startLineOf(call), ...readConfigArgument(call.getArguments()[0]) });
         } else if (CALLBACK_CALLEES.has(name)) {
-            found.push({ callee: name, file: relativePath, line: call.getStartLineNumber(), ...readCallbackArgument(call.getArguments()[0]) });
+            found.push({ callee: name, file: relativePath, line: startLineOf(call), ...readCallbackArgument(call.getArguments()[0]) });
         }
     }
 
@@ -139,7 +140,7 @@ const configCallsInSourceFile = (sourceFile: SourceFile, relativePath: string): 
         found.push({
             callee: name,
             file: relativePath,
-            line: construction.getStartLineNumber(),
+            line: startLineOf(construction),
             ...readConfigArgument(construction.getArguments()[0]),
         });
     }
@@ -182,7 +183,7 @@ const viteConfigCalls = (projectRoot: string): ConfigCallIR[] => {
                 continue;
             }
 
-            rows.push({ callee: VITE_PLUGIN_CALLEE, file: name, line: call.getStartLineNumber(), ...readConfigArgument(call.getArguments()[0]) });
+            rows.push({ callee: VITE_PLUGIN_CALLEE, file: name, line: startLineOf(call), ...readConfigArgument(call.getArguments()[0]) });
         }
 
         return rows;

@@ -2,6 +2,7 @@ import type { CallExpression, Node as TsNode, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
 import type { StorageUploadIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectCallRows, propertyKeyName, staticNumberValue } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { matchesContextReceiver } from "./context-root";
@@ -113,7 +114,7 @@ const storageUploadInCall = (call: CallExpression, relativePath: string): Storag
     return {
         scope: callSiteScopeOf(call),
         file: relativePath,
-        line: call.getStartLineNumber(),
+        line: startLineOf(call),
         method: matched.method as StorageUploadIR["method"],
         ...readOptionsArgument(call.getArguments()[matched.optionsIndex]),
     };

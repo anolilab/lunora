@@ -3,6 +3,7 @@ import { Node, SyntaxKind } from "ts-morph";
 
 import { referencesArgs } from "../argument-taint";
 import type { AiToolSideEffectIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { bindingKeyName, descendantsOfKind, listLunoraSourceFiles, lunoraRelativePath, propertyKeyName } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { calleeName } from "./callee";
@@ -178,7 +179,7 @@ const generationsInSourceFile = (sourceFile: SourceFile, relativePath: string): 
         rows.push({
             scope: callSiteScopeOf(call),
             file: relativePath,
-            line: call.getStartLineNumber(),
+            line: startLineOf(call),
             method: callee as AiToolSideEffectIR["method"],
             sideEffect,
             userInputDerived: hasUserDerivedInput(optionsArgument),

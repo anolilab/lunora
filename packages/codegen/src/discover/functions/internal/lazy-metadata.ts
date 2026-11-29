@@ -3,13 +3,14 @@ import type { CallExpression, Node as AstNode, ObjectLiteralExpression } from "t
 import { Node } from "ts-morph";
 
 import type { ExposeCacheIR, FunctionIR } from "../../../ir";
+import { startLineOf } from "../../../line-number";
 import { literalOf, NOT_LITERAL } from "../../../static-literal";
 import staticBuilderChain from "./static-builder-chain";
 
 const unreadable = (node: AstNode, detail: string): never => {
     throw new LunoraError(
         "INTERNAL",
-        `@lunora/codegen: lazy function registry needs literal ${detail} in ${node.getSourceFile().getFilePath()}:${String(node.getStartLineNumber())}`,
+        `@lunora/codegen: lazy function registry needs literal ${detail} in ${node.getSourceFile().getFilePath()}:${String(startLineOf(node))}`,
     );
 };
 

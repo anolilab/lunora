@@ -2,6 +2,7 @@ import type { Finding } from "@lunora/advisor";
 import type { CallExpression, Node as TsNode, Project, SourceFile, VariableDeclaration } from "ts-morph";
 import { Node } from "ts-morph";
 
+import { startLineOf } from "../line-number";
 import { procedureArgumentObjects } from "../procedure-argument-objects";
 import { findObjectProperty, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
 import { classifyProcedureCall } from "./functions/classify-procedure-call";
@@ -76,7 +77,7 @@ const fileFindings = (source: SourceFile, relativePath: string): Finding[] => {
         const classified = classifyProcedureCall(initializer);
 
         if (classified !== undefined && declaresUnreadableArguments(initializer, classified.receiver)) {
-            findings.push(findingFor(relativePath, exportName, initializer.getStartLineNumber()));
+            findings.push(findingFor(relativePath, exportName, startLineOf(initializer)));
         }
     };
 

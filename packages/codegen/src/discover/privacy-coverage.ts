@@ -18,6 +18,7 @@ import { Node, SyntaxKind } from "ts-morph";
 import type { CoverageProblem, TableClassification } from "../../../../shared/privacy-coverage";
 import { AUTH_DEFAULT_TABLES, checkCoverage, classifyTables } from "../../../../shared/privacy-coverage";
 import type { TableIR, ValidatorIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { descendantsOfKind, listLunoraSourceFiles } from "./ast";
 
 /** The package whose declaration turns the lint on. Read from the same manifest signal `studio-features` uses. */
@@ -357,7 +358,7 @@ const scanFile = (file: SourceFile, state: CoverageState): FileFacts => {
             const config = privacyConfigOf(call);
 
             readPrivacyConfig(config, state);
-            privacyCalls.push({ location: `${file.getFilePath()}:${String(call.getStartLineNumber())}`, passed: passedDatasetsOf(config) });
+            privacyCalls.push({ location: `${file.getFilePath()}:${String(startLineOf(call))}`, passed: passedDatasetsOf(config) });
         }
     }
 

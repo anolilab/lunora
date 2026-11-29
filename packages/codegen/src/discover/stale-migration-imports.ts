@@ -1,6 +1,7 @@
 import type { Project } from "ts-morph";
 
 import type { StaleMigrationImportIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { listLunoraSourceFiles, lunoraRelativePath } from "./ast";
 
 /**
@@ -54,7 +55,7 @@ const discoverStaleMigrationImports = (project: Project, lunoraDirectory: string
             if (platform !== undefined) {
                 found.push({
                     file: lunoraRelativePath(lunoraDirectory, filePath),
-                    line: declaration.getStartLineNumber(),
+                    line: startLineOf(declaration),
                     moduleSpecifier,
                     platform,
                 });

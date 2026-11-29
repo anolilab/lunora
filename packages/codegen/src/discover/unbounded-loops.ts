@@ -2,6 +2,7 @@ import type { DoStatement, Expression, ForStatement, Node as TsNode, Project, Wh
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { UnboundedLoopIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectNodeRows, isFunctionLike, isSameNode, unwrapExpression } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { escapes, jumpsIn, jumpTargetOf, sharesFunctionWith } from "./jumps";
@@ -75,7 +76,7 @@ const rowOf = (loop: Loop, file: string): UnboundedLoopIR | undefined => {
         return undefined;
     }
 
-    return { file, kind: kindOf(loop), line: loop.getStartLineNumber(), scope };
+    return { file, kind: kindOf(loop), line: startLineOf(loop), scope };
 };
 
 /**

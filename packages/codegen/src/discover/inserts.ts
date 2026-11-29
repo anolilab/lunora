@@ -2,6 +2,7 @@ import type { CallExpression, Node as TsNode, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
 import type { InsertWriteIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectCallRows } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { isDatabaseAccessor } from "./database-calls";
@@ -75,7 +76,7 @@ const tableOf = (call: CallExpression): string => {
  */
 const discoverInserts = (project: Project, lunoraDirectory: string): InsertWriteIR[] =>
     collectCallRows(project, lunoraDirectory, (call, file): InsertWriteIR | undefined =>
-        isDatabaseInsertCall(call) ? { file, line: call.getStartLineNumber(), scope: callSiteScopeOf(call), table: tableOf(call) } : undefined,
+        isDatabaseInsertCall(call) ? { file, line: startLineOf(call), scope: callSiteScopeOf(call), table: tableOf(call) } : undefined,
     );
 
 export default discoverInserts;

@@ -2,6 +2,7 @@ import type { CallExpression, Node as TsNode, ObjectLiteralExpression, Project }
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { AuthConfigIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectSecurityCallRows, propertyInitializer } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { calleeName } from "./callee";
@@ -95,7 +96,7 @@ const authConfigInCall = (call: CallExpression, relativePath: string): AuthConfi
 
     const facts = argument !== undefined && Node.isObjectLiteralExpression(argument) && !hasSpread ? readAuthConfig(argument) : unanalyzableAuthConfig();
 
-    return { scope: callSiteScopeOf(call), file: relativePath, line: call.getStartLineNumber(), ...facts };
+    return { scope: callSiteScopeOf(call), file: relativePath, line: startLineOf(call), ...facts };
 };
 
 /**

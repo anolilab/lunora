@@ -2,6 +2,7 @@ import type { CallExpression, Identifier, ObjectLiteralExpression, Project, Sour
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { ArgumentValidatorIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { isServerSurfaceModule } from "../module-specifiers";
 import { procedureArgumentObjects } from "../procedure-argument-objects";
 import { listLunoraSourceFiles, lunoraRelativePath, propertyKeyName } from "./ast";
@@ -354,7 +355,7 @@ const argumentValidatorIrFromDeclaration = (declaration: VariableDeclaration, re
         anyArgs,
         exportName: exportedNameOf(declaration) ?? declaration.getName(),
         file: relativePath,
-        line: initializer.getStartLineNumber(),
+        line: startLineOf(initializer),
         unboundedStringArgs,
     };
 };

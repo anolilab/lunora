@@ -2,6 +2,7 @@ import type { CallExpression, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
 import type { ContainerOverrideIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectCallRows, findObjectProperty } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 
@@ -34,7 +35,7 @@ const enableInternetOverrideInCall = (call: CallExpression, relativePath: string
         scope: callSiteScopeOf(call),
         file: relativePath,
         kind: "enable_internet",
-        line: call.getStartLineNumber(),
+        line: startLineOf(call),
     };
 };
 
@@ -57,7 +58,7 @@ const egressRelaxationInCall = (call: CallExpression, relativePath: string): Con
         scope: callSiteScopeOf(call),
         file: relativePath,
         kind: "egress_relaxation",
-        line: call.getStartLineNumber(),
+        line: startLineOf(call),
     };
 };
 

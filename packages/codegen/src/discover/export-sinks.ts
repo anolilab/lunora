@@ -2,6 +2,7 @@ import type { AdvisorExportSink } from "@lunora/advisor";
 import type { CallExpression, ObjectLiteralExpression, Project } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
+import { startLineOf } from "../line-number";
 import { descendantsOfKind, listSecurityScanFiles, propertyKeyName } from "./ast";
 
 /** The three CDC export-sink factories the runtime ships (plan 170). */
@@ -96,7 +97,7 @@ const discoverExportSinks = (project: Project, lunoraDirectory: string): Advisor
                 emptyKeys: facts.emptyKeys,
                 factory,
                 file: displayPath,
-                line: call.getStartLineNumber(),
+                line: startLineOf(call),
                 presentKeys: facts.presentKeys,
             });
         }

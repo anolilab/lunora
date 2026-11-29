@@ -2,6 +2,7 @@ import type { CallExpression, Node as TsNode, Project } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { FlagSecurityDefaultIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectCallRows } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { isContextSurface } from "./context-root";
@@ -59,7 +60,7 @@ const flagSecurityDefaultInCall = (call: CallExpression, relativePath: string): 
         return undefined;
     }
 
-    return { defaultValue, scope: callSiteScopeOf(call), file: relativePath, key, line: call.getStartLineNumber() };
+    return { defaultValue, scope: callSiteScopeOf(call), file: relativePath, key, line: startLineOf(call) };
 };
 
 /**

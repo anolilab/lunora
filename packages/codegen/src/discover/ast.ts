@@ -20,6 +20,7 @@ import type {
 import { Node, SyntaxKind, ts, VariableDeclarationKind } from "ts-morph";
 
 import { diagnosticAt } from "../diagnostics";
+import { startLineOf } from "../line-number";
 import { readProjectConfigLiterals } from "../project-config-file";
 import { findCodegenConfigFile, findProjectConfigFile } from "../project-config-path";
 import { propertyKeyName, propertyNameText } from "./property-name";
@@ -52,7 +53,7 @@ const declarationLineOf = (node: Node): number => {
                   Node.isFunctionExpression(ancestor),
           );
 
-    return (statement === undefined || Node.isArrowFunction(statement) || Node.isFunctionExpression(statement) ? node : statement).getStartLineNumber();
+    return startLineOf(statement === undefined || Node.isArrowFunction(statement) || Node.isFunctionExpression(statement) ? node : statement);
 };
 
 /** Directories under `lunora/` that are never source: codegen's own output, and installed packages. */

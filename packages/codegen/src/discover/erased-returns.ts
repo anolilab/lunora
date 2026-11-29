@@ -2,6 +2,7 @@ import type { Finding } from "@lunora/advisor";
 import type { Node as TsNode } from "ts-morph";
 import { Node } from "ts-morph";
 
+import { startLineOf } from "../line-number";
 import { lunoraRelativePath } from "./ast";
 
 /** One return/output type that could not be rendered into `_generated/` and became `unknown`. */
@@ -96,7 +97,7 @@ const recordErasedReturn = (node: TsNode, rendered: string): void => {
     collector?.push({
         exportName: enclosingBindingName(node),
         filePath: node.getSourceFile().getFilePath(),
-        line: node.getStartLineNumber(),
+        line: startLineOf(node),
         rendered,
     });
 };

@@ -14,6 +14,7 @@ import type {
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { PrivilegedDispatchIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { descendantsOfKind, findObjectProperty, functionReferenceSegments, listLunoraSourceFiles, lunoraRelativePath, RUN_METHODS } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { memberFunctionOf } from "./context-root";
@@ -365,7 +366,7 @@ const dispatchesInHandler = (handler: HandlerFunction, kind: "queue" | "workflow
             dispatchKind: kind,
             file: relativePath,
             scope: callSiteScopeOf(call),
-            line: call.getStartLineNumber(),
+            line: startLineOf(call),
             targetExport: target.exportName,
             targetFile: target.file,
         });

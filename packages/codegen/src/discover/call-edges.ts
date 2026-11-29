@@ -2,6 +2,7 @@ import type { CallExpression, Node as TsNode, ObjectLiteralExpression, Project }
 import { Node, SyntaxKind, ts, VariableDeclarationKind } from "ts-morph";
 
 import type { CallEdgeIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectCallRows, collectNodeRows, functionKeyOf, isFunctionLike, isSameNode, RUN_METHODS } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { mayLeave } from "./jumps";
@@ -302,7 +303,7 @@ const edgeRecord = (site: TsNode, file: string, edge: CallSiteEdge | undefined):
         ...(condition === undefined ? {} : { conditional: true as const }),
         ...(condition === "loop" ? { loopOnly: true as const } : {}),
         file,
-        line: site.getStartLineNumber(),
+        line: startLineOf(site),
         scope: callSiteScopeOf(site),
     };
 };

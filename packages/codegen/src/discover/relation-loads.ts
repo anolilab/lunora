@@ -2,6 +2,7 @@ import type { Node as TsNode, Project } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { RelationLoadIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { descendantsOfKind, listLunoraSourceFiles, lunoraRelativePath, propertyInitializer, propertyKeyName } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { readTargetOf } from "./database-calls";
@@ -68,7 +69,7 @@ const relationLoadsInDeclaration = (declaration: TsNode, relativePath: string): 
         rows.push({
             exportName: exportedNameOf(declaration) ?? declaration.getName(),
             file: relativePath,
-            line: call.getStartLineNumber(),
+            line: startLineOf(call),
             parentTable: target.table,
             relations,
             visibility: classified.visibility,

@@ -3,6 +3,7 @@ import { Node, SyntaxKind } from "ts-morph";
 
 import { isRequestInputDerived, referencesRequestInput, singleHopInitializer } from "../argument-taint";
 import type { CallSiteScope, HttpHeaderWriteIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { descendantsOfKind, findObjectProperty, listLunoraSourceFiles, lunoraRelativePath, propertyKeyName } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { calleeName } from "./callee";
@@ -115,7 +116,7 @@ const collectFromHeadersObject = (headersObject: ObjectLiteralExpression, via: H
                     scope: context.scope,
                     file: context.relativePath,
                     headerName: staticHeaderName(property.getNameNode()),
-                    line: valueNode.getStartLineNumber(),
+                    line: startLineOf(valueNode),
                     via,
                 });
             }
@@ -127,7 +128,7 @@ const collectFromHeadersObject = (headersObject: ObjectLiteralExpression, via: H
                     scope: context.scope,
                     file: context.relativePath,
                     headerName: propertyKeyName(property),
-                    line: valueNode.getStartLineNumber(),
+                    line: startLineOf(valueNode),
                     via,
                 });
             }
@@ -202,7 +203,7 @@ const collectFromCallExpression = (call: CallExpression, context: CollectContext
                 scope: context.scope,
                 file: context.relativePath,
                 headerName: staticHeaderName(call.getArguments()[0]),
-                line: valueNode.getStartLineNumber(),
+                line: startLineOf(valueNode),
                 // `method` is guarded to the two `HEADER_MUTATORS` above, so this covers every case.
                 via: method === "set" ? "headers-set" : "headers-append",
             });

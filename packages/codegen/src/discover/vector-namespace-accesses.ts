@@ -14,6 +14,7 @@ import { Node, SyntaxKind } from "ts-morph";
 
 import { isArgumentDerived, isScopedByIdentity } from "../argument-taint";
 import type { VectorNamespaceAccessIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectCallRows } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { isContextSurface } from "./context-root";
@@ -393,7 +394,7 @@ const vectorNamespaceAccessInCall = (call: CallExpression, relativePath: string)
         return undefined;
     }
 
-    return { scope: callSiteScopeOf(call), file: relativePath, line: call.getStartLineNumber(), method };
+    return { scope: callSiteScopeOf(call), file: relativePath, line: startLineOf(call), method };
 };
 
 /**

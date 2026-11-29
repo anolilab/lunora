@@ -2,6 +2,7 @@ import type { Node as TsNode, Project, PropertyAccessExpression, SourceFile, Var
 import { Node } from "ts-morph";
 
 import type { FlagReadIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { handlerOf, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { contextSurfaceNodesIn } from "./context-root";
@@ -96,7 +97,7 @@ const readsInHandler = (procedure: ResolvedQuery, file: string): FlagReadIR[] =>
 
     // Renamed (`c.flags`) and destructured (`const { flags } = ctx`) surfaces resolve by symbol.
     for (const access of contextSurfaceNodesIn(procedure.handler, "flags")) {
-        found.push({ callee: flagReadCalleeOf(access), exportName: procedure.exportName, file, line: access.getStartLineNumber() });
+        found.push({ callee: flagReadCalleeOf(access), exportName: procedure.exportName, file, line: startLineOf(access) });
     }
 
     return found;

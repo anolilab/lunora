@@ -2,6 +2,7 @@ import type { CallExpression, Project } from "ts-morph";
 
 import { isArgumentDerived, isScopedByContext } from "../argument-taint";
 import type { ImageDeliveryUrlAccessIR } from "../ir";
+import { startLineOf } from "../line-number";
 import { collectCallRows, propertyInitializer } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { calleeName } from "./callee";
@@ -30,7 +31,7 @@ const imageDeliveryUrlAccessInCall = (call: CallExpression, relativePath: string
         return undefined;
     }
 
-    return { scope: callSiteScopeOf(call), file: relativePath, line: call.getStartLineNumber() };
+    return { scope: callSiteScopeOf(call), file: relativePath, line: startLineOf(call) };
 };
 
 /**

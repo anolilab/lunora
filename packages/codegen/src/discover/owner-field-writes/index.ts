@@ -3,6 +3,7 @@ import { Node } from "ts-morph";
 
 import { isArgumentDerived } from "../../argument-taint";
 import type { CallSiteScope, FunctionIR, MutatorIR, OwnerFieldWriteIR } from "../../ir";
+import { startLineOf } from "../../line-number";
 import { bindingKeyName, collectCallRows, findObjectProperty, isConstDeclaration, memberAccessOf, propertyKeyName, unwrapExpression } from "../ast";
 import { callSiteScopeOf, completeCallersOf, declarationOf, withCallerVisibility } from "../attribution";
 import { denotesContextDatabase, isContextRooted } from "../context-root";
@@ -293,7 +294,7 @@ const identityWritesInObjectLiteral = (
             rows.push({
                 field: name,
                 file: write.relativePath,
-                line: write.call.getStartLineNumber(),
+                line: startLineOf(write.call),
                 method: write.method,
                 scope: write.scope,
                 ...(ownerScoped && { ownerScoped: true }),
