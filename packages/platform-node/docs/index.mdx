@@ -426,7 +426,10 @@ one. The rejection is never left unhandled. `createNodeAppHost` and the server
 Serves an app worker's `fetch` over `node:http` and resolves once the server is
 listening. `fetch` is required. `host` defaults to the loopback interface. A
 handler that throws is answered with 500 and logged with its error, its method
-and its path (never the query string, which can carry a token). `drain()` stops
+and its path (never the query string, which can carry a token). An inbound
+WebSocket frame over 4 MiB closes its connection with 1009, and a client that
+leaves more than 16 MiB of sent frames unread is disconnected with 1013 on the
+next send to it. `drain()` stops
 the listener, then waits until every response that was in progress when it
 began is written or its client is gone; a request still arriving on an open
 connection is answered with `Connection: close` and not waited for. Event

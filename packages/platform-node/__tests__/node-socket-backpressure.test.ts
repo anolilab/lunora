@@ -6,17 +6,26 @@ import type { WebSocket } from "ws";
 import { createNodeSocketHost } from "../src/node-socket-host";
 import { createNodeSocketPair } from "../src/node-socket-pair";
 
-/** A `ws` socket stand-in whose outbound buffer the test sets directly. Inbound events are never raised. */
+/** A `ws` socket stand-in whose outbound buffer the test sets directly. Only its close event is raised. */
 class StubTransport {
     public bufferedAmount = 0;
 
+    public readonly closes: number[] = [];
+
     public readonly sent: (string | ArrayBuffer)[] = [];
 
-    public close(): void {
-        this.bufferedAmount = 0;
+    #onClose: ((code: number, reason: Buffer) => void) | undefined;
+
+    public close(code = 1000, reason = ""): void {
+        this.closes.push(code);
+        this.#onClose?.(code, Buffer.from(reason));
     }
 
-    public on(): this {
+    public on(event: string, listener: (code: number, reason: Buffer) => void): this {
+        if (event === "close") {
+            this.#onClose = listener;
+        }
+
         return this;
     }
 
@@ -77,6 +86,39 @@ describe("node socket backpressure", () => {
         transport.bufferedAmount = 0;
 
         expect(handle.bufferedAmount).toBe(0);
+
+        database.close();
+    });
+
+    it("sends below the 16 MiB ceiling and closes a client left above it with 1013, telling the shard once", () => {
+        expect.assertions(5);
+
+        const database = new Database(":memory:");
+        const host = createNodeSocketHost(database);
+        const shardCloses: number[] = [];
+
+        host.onClose((_socket, code) => {
+            shardCloses.push(code);
+        });
+
+        const { client, server } = host.socket.newPair() as ReturnType<typeof createNodeSocketPair>;
+        const handle = host.socket.accept(server, undefined, []);
+        const transport = new StubTransport();
+
+        client.attach(transport as unknown as WebSocket);
+        transport.bufferedAmount = 16 * 1024 * 1024;
+        handle.send("at the ceiling");
+
+        expect(transport.sent).toStrictEqual(["at the ceiling"]);
+
+        transport.bufferedAmount = 16 * 1024 * 1024 + 1;
+        handle.send("over the ceiling");
+        handle.send("after the close");
+
+        expect(transport.sent).toStrictEqual(["at the ceiling"]);
+        expect(transport.closes).toStrictEqual([1013]);
+        expect(shardCloses).toStrictEqual([1013]);
+        expect(host.socket.getSockets()).toStrictEqual([]);
 
         database.close();
     });

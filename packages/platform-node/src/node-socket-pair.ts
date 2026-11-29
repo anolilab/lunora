@@ -19,6 +19,14 @@ import type { WebSocket } from "ws";
 
 import { toArrayBuffer } from "./to-array-buffer";
 
+/**
+ * Outbound bytes a connected client may leave unread before the next send closes it with 1013. Four
+ * maximum-size frames, far above the engine's 1 MiB drain threshold, so a momentarily slow client is
+ * not cut off. The engine waits for a backed-up socket only so long and then sends anyway, so without
+ * this a client that stops reading grows the process without bound.
+ */
+const MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
+
 /** Frames a shard may queue on one connection before its handshake completes. Past this the connection is closed. */
 const MAX_QUEUED_FRAMES = 256;
 
@@ -120,6 +128,13 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
             }
 
             if (network !== undefined) {
+                if (network.bufferedAmount > MAX_BUFFERED_BYTES) {
+                    // Through `server.close`, so the socket host's own close runs and the shard hears it once.
+                    server.close(1013, "client is not reading");
+
+                    return;
+                }
+
                 network.send(data);
 
                 return;
