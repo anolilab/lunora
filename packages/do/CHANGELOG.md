@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.298](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.297...@lunora/do@1.0.0-alpha.298) (2026-11-29)
+
+- perf(do): keep live-query table sets across hibernation (#1763)
+
 ## @lunora/do [1.0.0-alpha.297](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.296...@lunora/do@1.0.0-alpha.297) (2026-11-27)
 
 - fix(scheduler)!: scope a fixed dedupKey by user and function (#1722)

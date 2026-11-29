@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.212](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.211...@lunora/shard-engine@1.0.0-alpha.212) (2026-11-29)
+
+- perf(do): keep live-query table sets across hibernation (#1763)
+
 ## @lunora/shard-engine [1.0.0-alpha.211](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.210...@lunora/shard-engine@1.0.0-alpha.211) (2026-11-26)
 
 - fix(shard-engine): name the table and column in a row validation error (#1713)
