@@ -5,7 +5,7 @@
  * costs.
  */
 import type { SocketAttachment, SubscriptionEnvelope } from "@lunora/shard-engine";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ADMIN_WILDCARD } from "../src/admin-readers";
 import type { ShardDOState, SubscriptionOutcome } from "../src/shard-do";
@@ -162,6 +162,10 @@ const outcome = (result: unknown, ...tables: string[]): SubscriptionOutcome => {
 };
 
 describe("subscription refresh after a hibernation wake", () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
     it("re-runs only the subscription whose table the first write after a wake touched", async () => {
         expect.assertions(6);
 
@@ -874,5 +878,42 @@ describe("subscription refresh after a hibernation wake", () => {
         await woken.write("unrelated");
 
         expect(woken.runs("feed:list")).toBe(2);
+    });
+
+    it("warns once per shard when sockets cannot hold their table sets", async () => {
+        expect.assertions(4);
+
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const refusing = createFakeWebSocket();
+        const shedding = createFakeWebSocket();
+        const wideTable = "t".repeat(200);
+
+        // A refused widening, twice over on one socket.
+        shard.registerSocket(refusing);
+        shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
+        await subscribe(shard, refusing, "sub-feed", "feed:list");
+        refusing.limit = JSON.stringify(refusing.attachment).length + 8;
+        shard.outcomes.set("feed:list", outcome({ version: 2 }, "a", "u".repeat(64)));
+        await shard.write("a");
+        await shard.driveMessage(refusing, { id: "sub-other", type: "unsubscribe" });
+        shard.outcomes.set("feed:list", outcome({ version: 3 }, "a", "v".repeat(64)));
+        await shard.write("a");
+
+        // Sets shed for a registration on another socket.
+        shard.registerSocket(shedding);
+        shard.outcomes.set("a:get", outcome({ version: 1 }, wideTable));
+        await subscribe(shard, shedding, "sub-a", "a:get");
+
+        const withB = { ...shedding.attachment, subs: { ...shedding.attachment?.subs, "sub-b": { args: {}, functionPath: "b:get" } } };
+
+        shedding.limit = JSON.stringify(withB).length - 50;
+        await subscribe(shard, shedding, "sub-b", "b:get");
+
+        expect(refusing.refused + shedding.refused).toBe(3);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(String(warn.mock.calls[0]?.[0])).toContain("16384");
+        expect(String(warn.mock.calls[0]?.[0])).not.toMatch(/sub-|feed|a:get/u);
     });
 });

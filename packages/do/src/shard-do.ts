@@ -2886,6 +2886,9 @@ abstract class ShardDO {
      */
     private readonly tableSetsRefused = new WeakSet<ShardSocketLike>();
 
+    /** One-shot warning for the first socket that could not hold its table sets. */
+    private tableSetsRefusedWarned = false;
+
     /**
      * Subscriptions whose refresh keeps throwing, so a deterministic failure is
      * not re-run (and re-announced) on every write flush. In memory only, like
@@ -17037,6 +17040,18 @@ abstract class ShardDO {
         };
     }
 
+    private markTableSetsRefused(ws: ShardSocketLike): void {
+        this.tableSetsRefused.add(ws);
+
+        if (!this.tableSetsRefusedWarned) {
+            this.tableSetsRefusedWarned = true;
+            // eslint-disable-next-line no-console -- losing the wake-time skip is otherwise silent; one notice per shard instance is enough
+            console.warn(
+                `[@lunora/do] a socket's attachment is at the ${String(ShardDO.MAX_ATTACHMENT_BYTES)}-byte limit and cannot hold its live queries' table sets; they will re-run after each hibernation wake until it holds fewer or smaller subscriptions.`,
+            );
+        }
+    }
+
     /**
      * Remove `subId`'s persisted table set, if it has one, so after a wake it counts as unknown and
      * re-runs. The attachment without the entry is smaller than the one the runtime holds, so it fits.
@@ -17108,7 +17123,7 @@ abstract class ShardDO {
             // near the limit the next widening would shed them again.
             this.writeAttachment(ws, next, { shedTableSets: false });
         } catch {
-            this.tableSetsRefused.add(ws);
+            this.markTableSetsRefused(ws);
 
             this.dropSubscriptionTables(ws, subId);
         }
@@ -19777,7 +19792,7 @@ abstract class ShardDO {
                 throw retryError;
             }
 
-            this.tableSetsRefused.add(ws);
+            this.markTableSetsRefused(ws);
         }
 
         if (stored === undefined) {
