@@ -146,6 +146,11 @@ class SensitiveNodeShardDO extends ShardDO {
         return Promise.resolve({ functionPath, label: args["label"] });
     }
 
+    // Widened so the test reads `__lunora_reqlog__` directly through the same flush every reader takes.
+    public override flushRequestLog(): void {
+        super.flushRequestLog();
+    }
+
     // eslint-disable-next-line class-methods-use-this -- test double: the marked names are fixed per path
     protected override sensitiveArgNames(functionPath: string): ReadonlySet<string> {
         return functionPath.startsWith("vault:") ? new Set(["value"]) : new Set();
@@ -169,6 +174,8 @@ describe("a v.sensitive argument on a Node-backed shard", () => {
                     method: "POST",
                 }),
             );
+
+            shardDo.flushRequestLog();
 
             const rows = (state.storage.sql as unknown as { exec: (query: string) => { toArray: () => { args: string | null }[] } })
                 .exec("SELECT args FROM __lunora_reqlog__")
