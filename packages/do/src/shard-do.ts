@@ -6248,6 +6248,7 @@ abstract class ShardDO {
         const previousBroadcast = takeEntry(attachment.broadcastSubs, subId);
         // The replaced query's tables say nothing about the new one, which is unknown until its seed records them.
         const previousTables = takeEntry(attachment.subTables, subId);
+        const restoreRefusedMark = this.liftRefusedMark(ws, previous !== undefined);
         const previousPermit = attachment.deliveryPermits?.[subId];
         if (this.deliveryAuthorization && attachment.deliveryPermits !== undefined) {
             Reflect.deleteProperty(attachment.deliveryPermits, subId);
@@ -6269,6 +6270,8 @@ abstract class ShardDO {
 
             restoreEntry(attachment.broadcastSubs, subId, previousBroadcast);
             restoreEntry(attachment.subTables, subId, previousTables);
+
+            restoreRefusedMark();
 
             if (previousPermit !== undefined && attachment.deliveryPermits !== undefined) {
                 attachment.deliveryPermits[subId] = previousPermit;
@@ -17013,6 +17016,21 @@ abstract class ShardDO {
             tables: outcome.tables,
         });
         this.persistSubscriptionTables(ws, subId);
+    }
+
+    /**
+     * Lift `ws`'s `tableSetsRefused` mark ahead of a subscribe that replaces an id, which can shrink the
+     * attachment enough to fit table sets again. Lifted before the write, so a write that has to shed the
+     * sets marks the socket again; the returned call puts the mark back when that write fails and rolls back.
+     */
+    private liftRefusedMark(ws: ShardSocketLike, replacing: boolean): () => void {
+        if (!replacing || !this.tableSetsRefused.delete(ws)) {
+            return () => undefined;
+        }
+
+        return () => {
+            this.tableSetsRefused.add(ws);
+        };
     }
 
     /**

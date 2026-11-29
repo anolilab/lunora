@@ -780,4 +780,53 @@ describe("subscription refresh after a hibernation wake", () => {
         expect(subFrames(ws, "sub-feed")).toHaveLength(2);
         expect(ws.attachment?.subTables).toEqual({ "sub-feed": ["a"] });
     });
+
+    it("tries table sets again once a replacement has made a refused socket's attachment smaller", async () => {
+        expect.assertions(2);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("a:get", outcome({ version: 1 }, "a"));
+        shard.outcomes.set("big:get", outcome({ version: 1 }, "b"));
+        await subscribe(shard, ws, "sub-a", "a:get");
+        await shard.driveMessage(ws, { id: "sub-big", query: { args: { pad: "x".repeat(200) }, functionPath: "big:get" }, type: "subscribe" });
+        ws.limit = JSON.stringify(ws.attachment).length + 8;
+        shard.outcomes.set("a:get", outcome({ version: 2 }, "a", "t".repeat(30)));
+        await shard.write("a");
+
+        expect(ws.attachment?.subTables).toEqual({ "sub-big": ["b"] });
+
+        await shard.driveMessage(ws, { id: "sub-big", query: { args: {}, functionPath: "big:get" }, type: "subscribe" });
+
+        expect(ws.attachment?.subTables).toEqual({ "sub-big": ["b"] });
+    });
+
+    it("leaves a socket marked when a replacement on it only fits by shedding the table sets", async () => {
+        expect.assertions(4);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("a:get", outcome({ version: 1 }, "t".repeat(200)));
+        shard.outcomes.set("x:get", outcome({ version: 1 }, "b"));
+        await subscribe(shard, ws, "sub-a", "a:get");
+        await subscribe(shard, ws, "sub-x", "x:get");
+        ws.limit = JSON.stringify(ws.attachment).length + 8;
+        shard.outcomes.set("x:get", outcome({ version: 2 }, "b", "u".repeat(30)));
+        await shard.write("b");
+
+        expect(ws.attachment?.subTables).toEqual({ "sub-a": ["t".repeat(200)] });
+
+        // Larger than before: it fits only once the sets are shed, which must leave the socket marked.
+        await shard.driveMessage(ws, { id: "sub-x", query: { args: { pad: "p".repeat(100) }, functionPath: "x:get" }, type: "subscribe" });
+
+        expect(ws.attachment?.subs["sub-x"]?.args).toEqual({ pad: "p".repeat(100) });
+        expect(ws.refused).toBe(2);
+        expect(ws.attachment?.subTables).toBeUndefined();
+    });
 });
