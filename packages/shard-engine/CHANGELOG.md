@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.213](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.212...@lunora/shard-engine@1.0.0-alpha.213) (2026-11-29)
+
+- perf(shard-engine): derive a schema's relation facts once (#1765)
+
 ## @lunora/shard-engine [1.0.0-alpha.212](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.211...@lunora/shard-engine@1.0.0-alpha.212) (2026-11-29)
 
 - perf(do): keep live-query table sets across hibernation (#1763)
