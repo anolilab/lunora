@@ -444,7 +444,11 @@ interface NodeShardHostOptions {
 
 ```ts
 interface NodeShardKvListOptions extends ShardKvListOptions {
+    end?: string;
     limit?: number;
+    reverse?: boolean;
+    start?: string;
+    startAfter?: string;
 }
 ```
 
@@ -745,7 +749,7 @@ public API and is gated as one. Listed once per package, sorted by name.
 interface NodeServerEnd {
     readonly bufferedAmount: number;
     close: (code?: number, reason?: string) => void;
-    send: (data: string | ArrayBuffer) => void;
+    send: (data: OutboundFrame) => void;
 }
 ```
 
@@ -763,4 +767,10 @@ interface NodeShardHostParts {
     suspendAlarms: () => void;
     takeFailures: () => string[];
 }
+```
+
+### `OutboundFrame` (type)
+
+```ts
+type OutboundFrame = Parameters<SocketHandle["send"]>[0];
 ```

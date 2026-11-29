@@ -35,16 +35,25 @@ import type { ShardKvListOptions, ShardKvStore } from "@lunora/platform";
 import type Database from "better-sqlite3";
 
 /**
- * `ShardKvListOptions` plus the page `limit` `DurableObjectStorage.list` has. The contract leaves
- * `limit` out on purpose (Cloudflare's `ShardKvStore` would spend it on hidden secret records); the
- * Node storage bridge emulates `state.storage`, whose callers pass it, so this store serves it.
+ * `ShardKvListOptions` plus the paging options `DurableObjectStorage.list` has. The contract leaves
+ * them out on purpose (Cloudflare's `ShardKvStore` would spend a `limit` on hidden secret records);
+ * the Node storage bridge emulates `state.storage`, whose callers pass them, so this store serves them
+ * with Cloudflare's meanings. A key it does not know throws rather than being ignored.
  */
 interface NodeShardKvListOptions extends ShardKvListOptions {
-    /** At most this many keys, the lowest first. A positive integer. */
+    /** Only keys below this one. Exclusive, in either direction. */
+    end?: string;
+    /** At most this many keys, counted from the end the listing starts at. A positive integer. */
     limit?: number;
+    /** List in descending key order. `start`, `startAfter` and `end` keep their meaning. */
+    reverse?: boolean;
+    /** Only keys at or above this one. Not together with `startAfter`. */
+    start?: string;
+    /** Only keys above this one. Not together with `start`. */
+    startAfter?: string;
 }
 
-/** A `ShardKvStore` whose `list` also takes a page `limit`. Keys always come back in key order. */
+/** A `ShardKvStore` whose `list` also takes the paging options. Keys always come back in key order. */
 interface NodeShardKvStore extends ShardKvStore {
     list: <T = unknown>(options?: NodeShardKvListOptions) => Promise<Map<string, T>>;
 }
@@ -54,25 +63,93 @@ interface KvRow {
     value: Buffer;
 }
 
+const LIST_OPTION_KEYS = new Set(["end", "limit", "prefix", "reverse", "start", "startAfter"]);
+
 /**
  * A lone surrogate. better-sqlite3 writes one as U+FFFD, so a stored key never holds one: a prefix with
  * a lone surrogate matches only by ending in a high surrogate that a stored astral character completes.
  */
 const LONE_SURROGATE = /\p{Cs}/u;
 
+const MAX_CODE_POINT = 0x10_ff_ff;
+
 /**
- * The least string greater than every string starting with `prefix`, in SQLite's BINARY (UTF-8 byte)
- * order: the prefix with its last code unit incremented. `undefined` when that unit cannot be bumped
- * without leaving well-formed UTF-16 (a surrogate, U+D7FF, U+FFFF) or the prefix is empty.
+ * The least string greater than every string starting with well-formed `prefix`, in SQLite's BINARY
+ * (UTF-8 byte, so code-point) order: its last code point bumped to the next one. A trailing U+10FFFF
+ * cannot be bumped, so it is dropped first; `undefined` when nothing is left, every key from
+ * `prefix` on then starting with it.
  */
 const prefixUpperBound = (prefix: string): string | undefined => {
-    const last = prefix.codePointAt(prefix.length - 1);
+    let rest = prefix;
 
-    if (last === undefined || last === 0xff_ff || (last >= 0xd7_ff && last <= 0xdf_ff)) {
+    while (rest.length > 0 && rest.codePointAt(rest.length - 2) === MAX_CODE_POINT) {
+        rest = rest.slice(0, -2);
+    }
+
+    const last = rest.length >= 2 && (rest.codePointAt(rest.length - 2) ?? 0) > 0xff_ff ? rest.codePointAt(rest.length - 2) : rest.codePointAt(rest.length - 1);
+
+    if (last === undefined) {
         return undefined;
     }
 
-    return prefix.slice(0, -1) + String.fromCodePoint(last + 1);
+    const width = last > 0xff_ff ? 2 : 1;
+
+    // Code-point order steps over the surrogate block, which no well-formed string holds.
+    return rest.slice(0, -width) + String.fromCodePoint(last === 0xd7_ff ? 0xe0_00 : last + 1);
+};
+
+/**
+ * The key range a prefix covers: `lower` inclusive, `upper` exclusive or open. `undefined` when no
+ * stored key can start with the prefix (a lone surrogate anywhere but a trailing high one).
+ */
+const prefixRange = (prefix: string): { lower?: string; upper?: string } | undefined => {
+    if (prefix === "") {
+        return {};
+    }
+
+    if (!LONE_SURROGATE.test(prefix)) {
+        return { lower: prefix, upper: prefixUpperBound(prefix) };
+    }
+
+    const lead = prefix.slice(0, -1);
+    const high = prefix.codePointAt(prefix.length - 1) ?? 0;
+
+    if (high < 0xd8_00 || high > 0xdb_ff || LONE_SURROGATE.test(lead)) {
+        return undefined;
+    }
+
+    // The astral characters this high surrogate leads, low surrogates U+DC00 to U+DFFF.
+    const lastLed = (high - 0xd8_00) * 0x4_00 + 0x1_00_00 + 0x3_ff;
+
+    return { lower: `${prefix}\uDC00`, upper: prefixUpperBound(`${lead}${String.fromCodePoint(lastLed)}`) };
+};
+
+const validateListOptions = (options: NodeShardKvListOptions): void => {
+    const unknown = Object.keys(options).filter((key) => !LIST_OPTION_KEYS.has(key));
+
+    if (unknown.length > 0) {
+        throw new TypeError(`@lunora/platform-node: list does not support the option(s) ${unknown.join(", ")}`);
+    }
+
+    if (options.start !== undefined && options.startAfter !== undefined) {
+        throw new TypeError("@lunora/platform-node: list takes start or startAfter, not both");
+    }
+
+    const { limit } = options;
+
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) {
+        throw new RangeError(`@lunora/platform-node: list limit must be a positive integer, got ${String(limit)}`);
+    }
+
+    for (const key of ["end", "prefix", "start", "startAfter"] as const) {
+        if (options[key] !== undefined && typeof options[key] !== "string") {
+            throw new TypeError(`@lunora/platform-node: list ${key} must be a string`);
+        }
+    }
+
+    if (options.reverse !== undefined && typeof options.reverse !== "boolean") {
+        throw new TypeError("@lunora/platform-node: list reverse must be a boolean");
+    }
 };
 
 /** Build a `ShardKvStore` over a `better-sqlite3` table in the shard's database. */
@@ -84,55 +161,50 @@ const createNodeShardKvStore = (database: Database.Database): NodeShardKvStore =
         "INSERT INTO _lunora_kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
     );
     const deleteStatement = database.prepare<[string]>("DELETE FROM _lunora_kv WHERE key = ?");
-    // `key` is a TEXT PRIMARY KEY with the default BINARY collation, so both statements walk the primary-key
-    // index in UTF-8 byte order, which is code-point order and the order Cloudflare lists in. A LIMIT of -1 is none.
-    const rangeStatement = database.prepare<[string, string, number], KvRow>(
-        "SELECT key, value FROM _lunora_kv WHERE key >= ? AND key < ? ORDER BY key LIMIT ?",
-    );
-    const fromStatement = database.prepare<[string, number], KvRow>("SELECT key, value FROM _lunora_kv WHERE key >= ? ORDER BY key LIMIT ?");
-    // Every key under a prefix sorts in one contiguous run starting at `from`, so rows from
-    // `key >= from` stop matching once and never match again.
-    const walkRun = (from: string, prefix: string, limit: number): KvRow[] => {
-        const run: KvRow[] = [];
+    // `key` is a TEXT PRIMARY KEY with the default BINARY collation, so every listing walks the primary-key
+    // index in UTF-8 byte order, the order Cloudflare documents for `list()`. One statement per bound
+    // shape, prepared on first use; a LIMIT of -1 is none.
+    const listStatements = new Map<string, Database.Statement<unknown[], KvRow>>();
 
-        for (const row of fromStatement.iterate(from, limit)) {
-            if (!row.key.startsWith(prefix)) {
-                break;
-            }
+    const rowsFor = (options: NodeShardKvListOptions): KvRow[] => {
+        const range = prefixRange(options.prefix ?? "");
 
-            run.push(row);
-        }
-
-        return run;
-    };
-
-    // The keys completing a trailing high surrogate are the astral characters it leads: from its first
-    // (low surrogate U+DC00) up to the next high surrogate's first.
-    const rowsUnderLoneSurrogate = (prefix: string, limit: number): KvRow[] => {
-        const lead = prefix.slice(0, -1);
-        const high = prefix.codePointAt(prefix.length - 1) ?? 0;
-
-        if (high < 0xd8_00 || high > 0xdb_ff || LONE_SURROGATE.test(lead)) {
+        if (range === undefined) {
             return [];
         }
 
-        const lower = `${prefix}\uDC00`;
+        const bounds: [string, string][] = [];
 
-        return high === 0xdb_ff ? walkRun(lower, prefix, limit) : rangeStatement.all(lower, `${lead}${String.fromCodePoint(high + 1)}\uDC00`, limit);
-    };
-
-    const rowsUnder = (prefix: string, limit: number): KvRow[] => {
-        if (prefix === "") {
-            return fromStatement.all("", limit);
+        if (range.lower !== undefined) {
+            bounds.push([">=", range.lower]);
         }
 
-        if (LONE_SURROGATE.test(prefix)) {
-            return rowsUnderLoneSurrogate(prefix, limit);
+        if (range.upper !== undefined) {
+            bounds.push(["<", range.upper]);
         }
 
-        const upper = prefixUpperBound(prefix);
+        if (options.start !== undefined) {
+            bounds.push([">=", options.start]);
+        }
 
-        return upper === undefined ? walkRun(prefix, prefix, limit) : rangeStatement.all(prefix, upper, limit);
+        if (options.startAfter !== undefined) {
+            bounds.push([">", options.startAfter]);
+        }
+
+        if (options.end !== undefined) {
+            bounds.push(["<", options.end]);
+        }
+
+        const where = bounds.length === 0 ? "" : ` WHERE ${bounds.map(([operator]) => `key ${operator} ?`).join(" AND ")}`;
+        const sql = `SELECT key, value FROM _lunora_kv${where} ORDER BY key ${options.reverse === true ? "DESC" : "ASC"} LIMIT ?`;
+        let statement = listStatements.get(sql);
+
+        if (statement === undefined) {
+            statement = database.prepare<unknown[], KvRow>(sql);
+            listStatements.set(sql, statement);
+        }
+
+        return statement.all(...bounds.map(([, value]) => value), options.limit ?? -1);
     };
 
     return {
@@ -149,24 +221,10 @@ const createNodeShardKvStore = (database: Database.Database): NodeShardKvStore =
             return row === undefined ? undefined : (deserialize(row.value) as T);
         },
         // eslint-disable-next-line @typescript-eslint/require-await -- see `delete`
-        list: async <T = unknown>(options?: NodeShardKvListOptions): Promise<Map<string, T>> => {
-            const limit = options?.limit;
+        list: async <T = unknown>(options: NodeShardKvListOptions = {}): Promise<Map<string, T>> => {
+            validateListOptions(options);
 
-            if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) {
-                throw new RangeError(`@lunora/platform-node: list limit must be a positive integer, got ${String(limit)}`);
-            }
-
-            const result = new Map<string, T>();
-
-            for (const row of rowsUnder(options?.prefix ?? "", limit ?? -1)) {
-                if (result.size === limit) {
-                    break;
-                }
-
-                result.set(row.key, deserialize(row.value) as T);
-            }
-
-            return result;
+            return new Map(rowsFor(options).map((row) => [row.key, deserialize(row.value) as T]));
         },
         // eslint-disable-next-line @typescript-eslint/require-await -- see `delete`
         put: async (key, value) => {

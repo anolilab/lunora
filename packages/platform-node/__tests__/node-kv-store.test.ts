@@ -85,6 +85,7 @@ describe("createNodeShardKvStore list", () => {
         ["a prefix ending in an astral character", "😀"],
         ["a prefix ending in a lone high surrogate", "\uD83D"],
         ["a prefix ending in the last high surrogate", "\uDBFF"],
+        ["a prefix ending in U+10FFFF", "\uDBFF\uDFFF"],
         ["a prefix with a lone surrogate before its end", "\uD83Dx"],
         ["a prefix ending in a lone low surrogate", "\uDE00"],
         ["a prefix nothing starts with", "q"],
@@ -221,5 +222,139 @@ describe("createNodeShardKvStore list", () => {
         } finally {
             registry.close();
         }
+    });
+
+    describe("paging options", () => {
+        type Options = { end?: string; limit?: number; prefix?: string; reverse?: boolean; start?: string; startAfter?: string };
+
+        /** Cloudflare's documented meanings, over the sorted key set: bounds first, then order, then limit. */
+        const oracle = (options: Options): string[] => {
+            const inRange = KEYS.toSorted(byUtf8).filter(
+                (key) =>
+                    key.startsWith(options.prefix ?? "") &&
+                    (options.start === undefined || byUtf8(key, options.start) >= 0) &&
+                    (options.startAfter === undefined || byUtf8(key, options.startAfter) > 0) &&
+                    (options.end === undefined || byUtf8(key, options.end) < 0),
+            );
+            const ordered = options.reverse === true ? inRange.toReversed() : inRange;
+
+            return options.limit === undefined ? ordered : ordered.slice(0, options.limit);
+        };
+
+        const shapes: [string, Options][] = [
+            ["start", { start: "ab" }],
+            ["startAfter", { startAfter: "ab" }],
+            ["end", { end: "b" }],
+            ["reverse", { reverse: true }],
+            ["start and end", { end: "z", start: "a_" }],
+            ["prefix with start", { prefix: "a", start: "a_" }],
+            ["prefix with startAfter and limit", { limit: 2, prefix: "a", startAfter: "a%b" }],
+            ["prefix with end", { end: "ab", prefix: "a" }],
+            ["reverse with prefix and limit", { limit: 3, prefix: "a", reverse: true }],
+            ["reverse with start, end and limit", { end: "b", limit: 2, reverse: true, start: "a_" }],
+            ["reverse with startAfter", { reverse: true, startAfter: "日本" }],
+            ["an astral prefix in reverse", { prefix: "😀", reverse: true }],
+            ["an empty range", { end: "a", start: "b" }],
+            ["a prefix outside the bounds", { end: "b", prefix: "z" }],
+        ];
+
+        it.each(shapes)("lists %s as documented, through the primary-key index", async (_name, options) => {
+            expect.assertions(2);
+
+            const statements: string[] = [];
+            const { database, kv } = await seeded(statements);
+
+            await expect(kv.list(options).then((listed) => [...listed.keys()])).resolves.toStrictEqual(oracle(options));
+
+            const plans = statements
+                .filter((sql) => sql.includes("FROM _lunora_kv"))
+                .flatMap((sql) =>
+                    database
+                        .prepare<[], { detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
+                        .all()
+                        .map((row) => row.detail),
+                );
+
+            // An unbounded listing reads every key whichever way it walks; any bound makes it an index search.
+            const bounded = [options.prefix, options.start, options.startAfter, options.end].some((bound) => bound !== undefined);
+
+            expect(plans.length > 0 && plans.every((detail) => detail.startsWith(bounded ? "SEARCH" : "SCAN"))).toBe(true);
+        });
+
+        it.each([false, true])("pages through every key exactly once with startAfter or end (reverse %s)", async (reverse) => {
+            expect.assertions(1);
+
+            const { kv } = await seeded();
+            const visited: string[] = [];
+            let cursor: string | undefined;
+
+            for (let page = 0; page < KEYS.length + 1; page += 1) {
+                let bound: Options = {};
+
+                if (cursor !== undefined) {
+                    bound = reverse ? { end: cursor } : { startAfter: cursor };
+                }
+
+                // eslint-disable-next-line no-await-in-loop -- each page starts after the last key of the one before
+                const listed = await kv.list({ limit: 3, reverse, ...bound });
+                const keys = [...listed.keys()];
+
+                if (keys.length === 0) {
+                    break;
+                }
+
+                visited.push(...keys);
+                cursor = keys.at(-1);
+            }
+
+            expect(visited).toStrictEqual(oracle({ reverse }));
+        });
+
+        it("refuses start with startAfter, and an option it does not know", async () => {
+            expect.assertions(2);
+
+            const { kv } = await seeded();
+
+            await expect(kv.list({ start: "a", startAfter: "a" })).rejects.toThrow(/start or startAfter, not both/u);
+            await expect(kv.list({ allowConcurrency: true } as Options)).rejects.toThrow(/allowConcurrency/u);
+        });
+
+        it("lists in UTF-8 byte order, as Cloudflare documents, so U+E000 sorts before an astral character", async () => {
+            expect.assertions(1);
+
+            const database = new Database(":memory:");
+
+            databases.push(database);
+
+            const kv = createNodeShardKvStore(database);
+
+            await kv.put("a😀", 1);
+            await kv.put("a\uE000", 2);
+
+            // Cloudflare's `list()` returns keys "in ascending sorted order based on the keys' UTF-8 encodings";
+            // UTF-16 code-unit order would put "a😀" (U+D83D…) first.
+            await expect(kv.list({ limit: 1 }).then((listed) => [...listed.keys()])).resolves.toStrictEqual(["a\uE000"]);
+        });
+
+        it("forwards startAfter through the shard state bridge", async () => {
+            expect.assertions(1);
+
+            const registry = createNodeShardRegistry();
+
+            try {
+                const state = createNodeShardState(registry.shardFor("kv-page"));
+
+                for (const key of ["p:1", "p:2", "p:3"]) {
+                    // eslint-disable-next-line no-await-in-loop -- seeding in order
+                    await state.storage.put(key, key);
+                }
+
+                await expect(state.storage.list({ limit: 1, prefix: "p:", startAfter: "p:1" }).then((listed) => [...listed.keys()])).resolves.toStrictEqual([
+                    "p:2",
+                ]);
+            } finally {
+                registry.close();
+            }
+        });
     });
 });
