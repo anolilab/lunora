@@ -95,6 +95,36 @@ describe("node socket backpressure", () => {
         expect(server.bufferedAmount).toBe(0);
     });
 
+    it("closes a pending socket whose queued frames would pass the 16 MiB ceiling, and never flushes them", () => {
+        expect.assertions(4);
+
+        const closes: number[] = [];
+        const { client, server } = createNodeSocketPair({
+            close: (_socket, code) => {
+                closes.push(code);
+            },
+            message: () => undefined,
+        });
+
+        for (let index = 0; index < 16; index += 1) {
+            server.send(new ArrayBuffer(1024 * 1024));
+        }
+
+        expect(closes).toStrictEqual([]);
+
+        server.send("one byte past the ceiling");
+        server.send("after the close");
+
+        expect(closes).toStrictEqual([1013]);
+
+        const transport = new StubTransport();
+
+        client.attach(transport as unknown as WebSocket);
+
+        expect(transport.sent).toStrictEqual([]);
+        expect(transport.closes).toStrictEqual([1001]);
+    });
+
     it("keeps the reading live on the handle the socket host adopts", () => {
         expect.assertions(3);
 

@@ -21,7 +21,8 @@ import type { WebSocket } from "ws";
 import { toArrayBuffer } from "./to-array-buffer";
 
 /**
- * Outbound bytes a connected client may leave unread before the next send closes it with 1013. Four
+ * Outbound bytes a client may leave unread, or a pending socket may queue before its handshake, before
+ * the next send closes it with 1013. Four
  * maximum-size frames, far above the engine's 1 MiB drain threshold, so a momentarily slow client is
  * not cut off. The engine waits for a backed-up socket only so long and then sends anyway, so without
  * this a client that stops reading grows the process without bound.
@@ -158,8 +159,18 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
                 return;
             }
 
+            const bytes = frameBytes(data);
+
+            if (queuedBytes + bytes > MAX_BUFFERED_BYTES) {
+                // The connected path's ceiling applies here too: attaching would hand all of it to the transport at once.
+                closed = true;
+                notifyClosed(server, 1013, "too much queued before the handshake", false);
+
+                return;
+            }
+
             queued.push(data);
-            queuedBytes += frameBytes(data);
+            queuedBytes += bytes;
         },
     };
 
