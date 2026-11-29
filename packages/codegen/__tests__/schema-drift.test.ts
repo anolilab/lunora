@@ -875,6 +875,42 @@ describe("schema-drift", () => {
             expect(changes[0]).toMatchObject({ severity: "breaking", type: "changedFieldShape" });
         });
 
+        describe("a `v.from()` output type recorded in another order", () => {
+            const gate = (before: string, after: string) =>
+                evaluateSchemaDrift({
+                    baseline: buildSchemaSnapshot(schema([table("users", { score: { kind: "from", tsType: before } })]), []),
+                    current: buildSchemaSnapshot(schema([table("users", { score: { kind: "from", tsType: after } })]), []),
+                    migrations: [],
+                }).changes;
+
+            // Codegen printed these in the checker's order before it canonicalised
+            // them, so a baseline from then differs from a snapshot now in order alone.
+            it.each([
+                ["union members", `"stat" | "logs" | null`, `"logs" | "stat" | null`],
+                ["mapped-type properties", "{ trigger: string; status: string; bytes?: number }[]", "{ status: string; bytes?: number; trigger: string }[]"],
+                ["nested", `{ kind: "b" | "a"; rows: Array<{ y: 1; x: 2 }> } | undefined`, `undefined | { rows: Array<{ x: 2; y: 1 }>; kind: "a" | "b" }`],
+            ])("is not drift (%s)", (_name, before, after) => {
+                expect.assertions(1);
+
+                expect(gate(before, after)).toStrictEqual([]);
+            });
+
+            it.each([
+                ["a union member added", `"a" | "b"`, `"a" | "b" | "c"`],
+                ["a union member removed", `"a" | "b"`, `"a"`],
+                ["a property added", "{ a: number }", "{ a: number; b: string }"],
+                ["a property removed", "{ a: number; b: string }", "{ a: number }"],
+                ["a property made optional", "{ a: number }", "{ a?: number }"],
+                ["a property's type changed", "{ a: number }", "{ a: string }"],
+                ["a tuple reordered", "[string, number]", "[number, string]"],
+                ["function parameters reordered", "(a: string, b: number) => void", "(b: number, a: string) => void"],
+            ])("is still drift (%s)", (_name, before, after) => {
+                expect.assertions(1);
+
+                expect(gate(before, after)).toHaveLength(1);
+            });
+        });
+
         it("sees a `v.from()` schema whose inferred output type changed", () => {
             expect.assertions(4);
 
