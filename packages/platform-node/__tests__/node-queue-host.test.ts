@@ -166,6 +166,35 @@ describe("createNodeQueueHost", () => {
             await expect(host.poll(sent)).resolves.toBe(2);
         });
 
+        it("returns after a capped number of batches when the clock is frozen and the handler refills its queue", async () => {
+            expect.assertions(2);
+
+            const refilling = defineQueue({ handler: () => undefined, maxBatchSize: 10, maxBatchTimeout: 0 });
+            const tenMessages = () =>
+                Array.from({ length: 10 }, (_, index) => {
+                    return { body: index };
+                });
+            const now = Date.now();
+            let batches = 0;
+            const host = createNodeQueueHost(freshDatabase(), {
+                now: () => now,
+                onBatch: async () => {
+                    batches += 1;
+
+                    // Bounded only so a missing cap fails this test instead of hanging it.
+                    if (batches < 250) {
+                        await host.bindings.refilling.sendBatch(tenMessages());
+                    }
+                },
+                queues: { refilling },
+            });
+
+            await host.bindings.refilling.sendBatch(tenMessages());
+
+            await expect(host.poll(now)).resolves.toBe(100);
+            await expect(host.poll(now)).resolves.toBe(100);
+        });
+
         it("ends a queue's turn on a batch that retried a message with no delay", async () => {
             expect.assertions(2);
 

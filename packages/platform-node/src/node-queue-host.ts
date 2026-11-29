@@ -56,6 +56,13 @@ const DEFAULTS = {
  */
 const POLL_DRAIN_BUDGET_MS = 1000;
 
+/**
+ * The most batches one queue delivers in one `poll()`, whatever the clock says. The time budget alone
+ * trusts an injectable clock, and a frozen one with a handler that refills its own queue never ends
+ * the poll. At most 100 messages a batch, 100 batches is already more than a one-second budget moves.
+ */
+const MAX_BATCHES_PER_QUEUE_POLL = 100;
+
 /** Cloudflare caps a per-message delay at 24 hours. */
 const MAX_DELAY_SECONDS = 86_400;
 
@@ -688,11 +695,14 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
                 // Drained batch after batch, so a backlog is not held to one batch per poll. Only a full
                 // batch with nothing re-armed for `now` continues: a message retried with no delay would
                 // otherwise be redelivered at once and spend its retries in one poll.
+                let batches = 0;
+
                 // eslint-disable-next-line no-await-in-loop -- queues are settled one at a time so a batch's writes land before the next queue is claimed
                 for (let outcome = await deliverOne(queue, now); outcome !== "none"; outcome = await deliverOne(queue, now)) {
                     delivered += 1;
+                    batches += 1;
 
-                    if (outcome === "last" || clock() - started >= POLL_DRAIN_BUDGET_MS) {
+                    if (outcome === "last" || batches >= MAX_BATCHES_PER_QUEUE_POLL || clock() - started >= POLL_DRAIN_BUDGET_MS) {
                         break;
                     }
                 }
