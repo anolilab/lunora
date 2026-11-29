@@ -95,7 +95,7 @@ const resolveStaticRoot = (root: AstNode): { factory?: string; initializer?: Ast
 
 /** Resolve immutable aliases without trusting a type assertion or an identifier's spelling. */
 const staticBuilderChain = (receiver: AstNode): { factory?: string; steps: ReturnType<typeof walkBuilderChain>["steps"] } => {
-    const steps: ReturnType<typeof walkBuilderChain>["steps"] = [];
+    const steps: ReturnType<typeof walkBuilderChain>["steps"][number][] = [];
     const visited = new Set<AstNode>();
     let current: AstNode | undefined = receiver;
 

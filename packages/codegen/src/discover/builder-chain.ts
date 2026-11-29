@@ -3,6 +3,7 @@ import { Node as TsNode } from "ts-morph";
 
 import { isConstDeclaration, symbolConstInitializer, unwrapExpression } from "./ast";
 import { resolvesToImportedName } from "./callee";
+import memoPerChecker from "./checker-memo";
 
 /** One `.method(...)` step of a builder chain, in terminal-to-root order. */
 interface BuilderChainStep {
@@ -10,6 +11,12 @@ interface BuilderChainStep {
     call: CallExpression;
     /** The step's method name. */
     name: string;
+}
+
+/** A walked chain. Shared between callers, so it is read-only. */
+interface BuilderChainWalk {
+    readonly root: Node | undefined;
+    readonly steps: ReadonlyArray<BuilderChainStep>;
 }
 
 /** How many same-file `const` builders the walk follows before it stops at an identifier. */
@@ -57,7 +64,7 @@ const constBuilderInitializer = (root: Node | undefined): CallExpression | undef
  * every caller only ever asks whether `root` is a specific identifier, and a
  * half-walked chain never yields one.
  */
-const walkBuilderChain = (receiver: Node): { root: Node | undefined; steps: BuilderChainStep[] } => {
+const walkBuilderChainUncached = (receiver: Node): BuilderChainWalk => {
     const steps: BuilderChainStep[] = [];
     let current: Node | undefined = unwrapExpression(receiver);
     let hops = 0;
@@ -85,8 +92,14 @@ const walkBuilderChain = (receiver: Node): { root: Node | undefined; steps: Buil
     }
 };
 
+/**
+ * {@link walkBuilderChainUncached}, once per receiver: some twenty feeders walk the same chains every pass, and a
+ * walk resolves a symbol at each `const` hop.
+ */
+const walkBuilderChain: (receiver: Node) => BuilderChainWalk = memoPerChecker(walkBuilderChainUncached);
+
 /** The `.method(...)` steps of a builder chain, terminal-first. */
-const builderChainSteps = (receiver: Node): BuilderChainStep[] => walkBuilderChain(receiver).steps;
+const builderChainSteps = (receiver: Node): ReadonlyArray<BuilderChainStep> => walkBuilderChain(receiver).steps;
 
 /**
  * Resolve a `.use(...)` argument to the middleware-factory call it ultimately

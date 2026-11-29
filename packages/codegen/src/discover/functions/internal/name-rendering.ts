@@ -4,6 +4,7 @@ import type { ImportDeclaration, SourceFile, Symbol as TsSymbol, Type } from "ts
 import { Node, SyntaxKind } from "ts-morph";
 
 import { descendantsOfKind } from "../../ast";
+import memoPerChecker from "../../checker-memo";
 
 /**
  * The one user-land module a generated file DOES import from. `emitApi` /
@@ -372,8 +373,11 @@ const BARE_NAMEABLE_KINDS: ReadonlySet<SyntaxKind> = new Set([
  * a member of `declare module "spec" { … }` carries no `export` modifier and is
  * exported all the same.
  */
-const isExportedFromItsModule = (declaration: Node): boolean =>
-    ambientModuleSpecifier(declaration) !== undefined || (Node.isExportable(declaration) && declaration.isExported());
+// Memoised: `isExported()` resolves every export of the module, and the same few declarations are asked about per
+// rendered type.
+const isExportedFromItsModule = memoPerChecker(
+    (declaration: Node): boolean => ambientModuleSpecifier(declaration) !== undefined || (Node.isExportable(declaration) && declaration.isExported()),
+);
 
 /**
  * Whether `printed` actually spells `name` as an identifier of its own, rather
@@ -499,10 +503,13 @@ const VALUE_DECLARATION_KINDS = new Set<SyntaxKind>([
 ]);
 
 /** Whether every declaration of `symbol` is global — the script-mode test {@link isGloballyDeclared} applies to types. */
+/** Whether `file` is a script, whose declarations are global; asked once per file, since every member type asks again. */
+const isScriptFile = memoPerChecker((file: SourceFile): boolean => file.getSymbol() === undefined);
+
 const isGlobalSymbol = (symbol: TsSymbol | undefined): boolean => {
     const declarations = symbol?.getDeclarations() ?? [];
 
-    return declarations.length > 0 && declarations.every((declaration) => declaration.getSourceFile().getSymbol() === undefined);
+    return declarations.length > 0 && declarations.every((declaration) => isScriptFile(declaration.getSourceFile()));
 };
 
 /** The leftmost identifier of a computed key — `brand` in `[brand]`, `Symbol` in `[Symbol.iterator]`. */

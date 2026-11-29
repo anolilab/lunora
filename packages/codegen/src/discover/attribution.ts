@@ -26,6 +26,7 @@ import { Node, SyntaxKind, ts, VariableDeclarationKind } from "ts-morph";
 import type { CallSiteScope, FunctionIR } from "../ir";
 import { isBindingName } from "../reserved-words";
 import { descendantsOfKind, isWriteTarget, unwrapExpression } from "./ast";
+import memoPerChecker from "./checker-memo";
 
 type TopLevelDeclaration = FunctionDeclaration | VariableDeclaration;
 
@@ -265,12 +266,15 @@ const isValueIdentifier = (identifier: Identifier): boolean => {
     return !isMemberName && !isKey && !isTypePosition(identifier);
 };
 
-/** The symbol an identifier refers to — a shorthand property (`{ helper }`) names its value, not the property. */
-const referencedSymbolOf = (identifier: Identifier): TsSymbol | undefined => {
+/**
+ * The symbol an identifier refers to — a shorthand property (`{ helper }`) names its value, not the property.
+ * Memoised: every attribution pass resolves the same identifiers again.
+ */
+const referencedSymbolOf = memoPerChecker((identifier: Identifier): TsSymbol | undefined => {
     const parent = identifier.getParent();
 
     return Node.isShorthandPropertyAssignment(parent) && parent.getNameNode() === identifier ? parent.getValueSymbol() : identifier.getSymbol();
-};
+});
 
 /** The declaration an identifier's {@link referencedSymbolOf} symbol points at, or `undefined` when it has none. */
 const declarationOf = (identifier: Identifier): TsNode | undefined => {
