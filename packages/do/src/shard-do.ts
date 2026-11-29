@@ -969,11 +969,23 @@ interface SharedReactiveRun {
     pending: Promise<SubscriptionOutcome | null>;
 }
 
+/**
+ * `record[key]` only when `record` holds it itself. Keys are client-chosen subscription ids, and
+ * a plain read of `constructor` or `toString` answers with an inherited function.
+ */
+const ownEntry = <T>(record: Record<string, T> | undefined, key: string): T | undefined =>
+    record !== undefined && Object.hasOwn(record, key) ? record[key] : undefined;
+
+/** Store `value` as `record`'s own `key`: assigning to a `__proto__` key would replace the record's prototype instead. */
+const setEntry = <T>(record: Record<string, T>, key: string, value: T): void => {
+    Object.defineProperty(record, key, { configurable: true, enumerable: true, value, writable: true });
+};
+
 /** Remove `key` from an optional attachment record, returning what it held so a failed write can put it back. */
 const takeEntry = <T>(record: Record<string, T> | undefined, key: string): T | undefined => {
-    const value = record?.[key];
+    const value = ownEntry(record, key);
 
-    if (record !== undefined) {
+    if (record !== undefined && value !== undefined) {
         Reflect.deleteProperty(record, key);
     }
 
@@ -983,7 +995,7 @@ const takeEntry = <T>(record: Record<string, T> | undefined, key: string): T | u
 /** Undo {@link takeEntry} after the attachment write it prepared failed. */
 const restoreEntry = <T>(record: Record<string, T> | undefined, key: string, value: T | undefined): void => {
     if (record !== undefined && value !== undefined) {
-        Reflect.set(record, key, value);
+        setEntry(record, key, value);
     }
 };
 
@@ -6223,7 +6235,7 @@ abstract class ShardDO {
             return "too_many";
         }
 
-        attachment.subs[subId] = query;
+        setEntry(attachment.subs, subId, query);
         // A replaced subscription is re-seeded, and that seed decides afresh whether it is left to broadcast.
         const previousBroadcast = takeEntry(attachment.broadcastSubs, subId);
         // The replaced query's tables say nothing about the new one, which is unknown until its seed records them.
@@ -6244,7 +6256,7 @@ abstract class ShardDO {
                 // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- `subs` is a Record keyed by dynamic subscription id; removal is the intended rollback
                 delete attachment.subs[subId];
             } else {
-                attachment.subs[subId] = previous;
+                setEntry(attachment.subs, subId, previous);
             }
 
             restoreEntry(attachment.broadcastSubs, subId, previousBroadcast);
@@ -6293,7 +6305,7 @@ abstract class ShardDO {
             // out of this path; the WS hibernation API treats a thrown
             // webSocketMessage as a fatal-channel error.
             if (captured !== undefined) {
-                attachment.subs[subId] = captured;
+                setEntry(attachment.subs, subId, captured);
             }
             restoreEntry(attachment.broadcastSubs, subId, capturedBroadcast);
             restoreEntry(attachment.subTables, subId, capturedTables);
@@ -14392,7 +14404,7 @@ abstract class ShardDO {
                 const isAdmin = functionPath.startsWith(ADMIN_FUNCTION_PREFIX);
 
                 // Read live, not from `subs`' snapshot: a `subscribe` replacing `subId` meanwhile took the entry out.
-                const persistedTables = this.readAttachment(ws).subTables?.[subId];
+                const persistedTables = ownEntry(this.readAttachment(ws).subTables, subId);
 
                 // A memo lost to hibernation comes back from the persisted table set, so a write to none of
                 // those tables skips the run here and the socket is indexed again at the end of this visit.
@@ -16990,7 +17002,7 @@ abstract class ShardDO {
             return;
         }
 
-        const persisted = attachment.subTables?.[subId];
+        const persisted = ownEntry(attachment.subTables, subId);
         const memo = this.socketIndex.memo(ws, subId);
         const drop = (): void => {
             const next = this.readAttachmentCopy(ws);
@@ -17021,7 +17033,9 @@ abstract class ShardDO {
         next.subTables = { ...next.subTables, [subId]: [...new Set([...(persisted ?? []), ...memo.tables])] };
 
         try {
-            this.writeAttachment(ws, next);
+            // Shedding every set to fit this one optional entry would cost the other subscriptions theirs, and
+            // near the limit the next widening would shed them again.
+            this.writeAttachment(ws, next, { shedTableSets: false });
         } catch {
             drop();
         }
@@ -19651,29 +19665,50 @@ abstract class ShardDO {
 
     /**
      * Persist `value` as the socket's attachment and cache it; `undefined` clears
-     * both. The caller must not mutate `value` afterwards. A failed serialize
-     * drops the cache entry and rethrows, so the next read decodes what storage
-     * actually holds.
+     * both. The caller must not mutate `value` afterwards.
+     *
+     * The table sets in `subTables` are optional and share the size limit with
+     * everything a socket must hold, so a write the runtime refuses is retried
+     * once as a copy without them: a registration never fails for
+     * their sake, and their subscriptions re-run after a wake until a run records
+     * them again. `shedTableSets: false` refuses that retry, for the write that
+     * only widens one set. A write that still fails drops the cache entry and
+     * rethrows, so the next read decodes what storage actually holds.
      */
-    private writeAttachment(ws: ShardSocketLike, value: SocketAttachment | undefined): void {
+    private writeAttachment(ws: ShardSocketLike, value: SocketAttachment | undefined, options: { shedTableSets?: boolean } = {}): void {
         const socket = ws as HibernatableWebSocket;
 
         if (socket.serializeAttachment === undefined) {
             return;
         }
 
-        try {
-            socket.serializeAttachment(value);
-        } catch (error) {
-            this.attachmentCache.delete(ws);
+        let stored = value;
 
-            throw error;
+        try {
+            socket.serializeAttachment(stored);
+        } catch (error) {
+            if (options.shedTableSets === false || value?.subTables === undefined || Object.keys(value.subTables).length === 0) {
+                this.attachmentCache.delete(ws);
+
+                throw error;
+            }
+
+            stored = { ...value };
+            delete stored.subTables;
+
+            try {
+                socket.serializeAttachment(stored);
+            } catch (retryError) {
+                this.attachmentCache.delete(ws);
+
+                throw retryError;
+            }
         }
 
-        if (value === undefined) {
+        if (stored === undefined) {
             this.attachmentCache.delete(ws);
         } else {
-            this.attachmentCache.set(ws, value);
+            this.attachmentCache.set(ws, stored);
         }
     }
 }

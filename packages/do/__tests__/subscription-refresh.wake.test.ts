@@ -433,4 +433,106 @@ describe("subscription refresh after a hibernation wake", () => {
         expect(subFrames(ws, "sub-feed")).toHaveLength(2);
         expect(ws.attachment?.subTables).toEqual({ "sub-feed": ["a"], "sub-other": ["b"] });
     });
+
+    it.each(["constructor", "toString", "__proto__"])("seeds and persists a subscription with the id %s like any other", async (subId) => {
+        expect.assertions(4);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("a:get", outcome({ version: 1 }, "a"));
+        shard.outcomes.set("b:get", outcome({ version: 1 }, "b"));
+        await subscribe(shard, ws, "sub-a", "a:get");
+        await subscribe(shard, ws, subId, "b:get");
+
+        expect(Object.hasOwn(ws.attachment?.subs ?? {}, subId)).toBe(true);
+        expect(subFrames(ws, subId)).toHaveLength(1);
+        expect(ws.attachment?.subTables?.[subId]).toEqual(["b"]);
+        expect(Object.getPrototypeOf(ws.attachment?.subTables)).toBe(Object.prototype);
+    });
+
+    it.each(["constructor", "toString", "__proto__"])(
+        "re-runs a subscription with the id %s and no own entry after a wake, and still refreshes its siblings",
+        async (subId) => {
+            expect.assertions(4);
+
+            const state = createFakeState();
+            const shard = new WakeShard(state, {});
+            const ws = createFakeWebSocket();
+
+            shard.registerSocket(ws);
+            shard.outcomes.set("a:get", outcome({ version: 1 }, "a"));
+            await subscribe(shard, ws, "sub-a", "a:get");
+            // Seeds to nothing, so it has no entry of its own while `subTables` exists for `sub-a`.
+            await subscribe(shard, ws, subId, "unknown:get");
+            await subscribe(shard, ws, "sub-z", "z:get");
+
+            expect(ws.attachment?.subTables).toEqual({ "sub-a": ["a"] });
+
+            const woken = wake(state, new Map([["a:get", outcome({ version: 2 }, "a")]]));
+
+            await woken.write("a");
+
+            expect(woken.runs("unknown:get")).toBe(1);
+            expect(woken.runs("z:get")).toBe(1);
+            expect(subFrames(ws, "sub-a")).toHaveLength(2);
+        },
+    );
+
+    it("sheds every table set rather than refuse a registration that only they push past the limit", async () => {
+        expect.assertions(6);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+        const wideTable = "t".repeat(200);
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("a:get", outcome({ version: 1 }, wideTable));
+        await subscribe(shard, ws, "sub-a", "a:get");
+
+        expect(ws.attachment?.subTables).toEqual({ "sub-a": [wideTable] });
+
+        const withB = { ...ws.attachment, subs: { ...ws.attachment?.subs, "sub-b": { args: {}, functionPath: "b:get" } } };
+
+        // Fits once the wide table set is gone, not with it.
+        ws.limit = JSON.stringify(withB).length - 50;
+        // Seeds to nothing, so nothing records a set for it afterwards.
+        await subscribe(shard, ws, "sub-b", "b:get");
+
+        expect(ws.sent.map((line) => JSON.parse(line) as { type: string }).filter((frame) => frame.type === "error")).toHaveLength(0);
+        expect(Object.keys(ws.attachment?.subs ?? {})).toEqual(["sub-a", "sub-b"]);
+        expect(ws.attachment?.subTables).toBeUndefined();
+
+        const woken = wake(state, new Map([["a:get", outcome({ version: 1 }, wideTable)]]));
+
+        await woken.write("unrelated");
+
+        expect(woken.runs("a:get")).toBe(1);
+        expect(woken.runs("b:get")).toBe(1);
+    });
+
+    it("drops only its own entry when a widened set does not fit", async () => {
+        expect.assertions(2);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("a:get", outcome({ version: 1 }, "a"));
+        shard.outcomes.set("b:get", outcome({ version: 1 }, "b"));
+        await subscribe(shard, ws, "sub-a", "a:get");
+        await subscribe(shard, ws, "sub-b", "b:get");
+
+        expect(ws.attachment?.subTables).toEqual({ "sub-a": ["a"], "sub-b": ["b"] });
+
+        ws.limit = JSON.stringify(ws.attachment).length + 8;
+        shard.outcomes.set("b:get", outcome({ version: 2 }, "b", "t".repeat(64)));
+        await shard.write("b");
+
+        expect(ws.attachment?.subTables).toEqual({ "sub-a": ["a"] });
+    });
 });
