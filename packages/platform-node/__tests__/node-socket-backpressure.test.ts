@@ -121,7 +121,7 @@ describe("node socket backpressure", () => {
 
         client.attach(transport as unknown as WebSocket);
 
-        expect(transport.sent).toStrictEqual([]);
+        expect(transport.sent).toHaveLength(0);
         expect(transport.closes).toStrictEqual([1001]);
     });
 
@@ -163,12 +163,12 @@ describe("node socket backpressure", () => {
         const transport = new StubTransport();
 
         client.attach(transport as unknown as WebSocket);
-        transport.bufferedAmount = 16 * 1024 * 1024;
+        // The frame about to be sent counts: these 14 bytes fill the buffer to exactly the ceiling.
+        transport.bufferedAmount = 16 * 1024 * 1024 - 14;
         handle.send("at the ceiling");
 
         expect(transport.sent).toStrictEqual(["at the ceiling"]);
 
-        transport.bufferedAmount = 16 * 1024 * 1024 + 1;
         handle.send("over the ceiling");
         handle.send("after the close");
 
@@ -178,6 +178,28 @@ describe("node socket backpressure", () => {
         expect(host.socket.getSockets()).toStrictEqual([]);
 
         database.close();
+    });
+
+    it("closes rather than sends one frame that would take a mostly drained buffer past the ceiling", () => {
+        expect.assertions(3);
+
+        const closes: number[] = [];
+        const { client, server } = createNodeSocketPair({
+            close: (_socket, code) => {
+                closes.push(code);
+            },
+            message: () => undefined,
+        });
+        const transport = new StubTransport();
+
+        client.attach(transport as unknown as WebSocket);
+        transport.bufferedAmount = 1024 * 1024;
+        server.send(new ArrayBuffer(16 * 1024 * 1024));
+
+        // A length, not the frames: a failing diff of a 16 MiB buffer exhausts the worker's heap.
+        expect(transport.sent).toHaveLength(0);
+        expect(transport.closes).toStrictEqual([1013]);
+        expect(closes).toStrictEqual([1013]);
     });
 
     it("holds the engine's drain wait while the transport buffers more than 1 MiB", async () => {

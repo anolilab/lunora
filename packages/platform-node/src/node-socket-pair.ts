@@ -139,7 +139,7 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
             }
 
             if (network !== undefined) {
-                if (network.bufferedAmount > MAX_BUFFERED_BYTES) {
+                if (network.bufferedAmount + frameBytes(data) > MAX_BUFFERED_BYTES) {
                     // Through `server.close`, so the socket host's own close runs and the shard hears it once.
                     server.close(1013, "client is not reading");
 
