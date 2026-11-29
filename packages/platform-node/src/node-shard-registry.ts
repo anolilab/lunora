@@ -202,6 +202,19 @@ const describeShardWork = (key: string, pending: ShardWorkCounts): string => {
     return `shard ${key}: ${parts.join(", ")}`;
 };
 
+/**
+ * How many shards a file-backed registry keeps open before it closes idle ones. Each open shard holds a SQLite connection
+ * (three descriptors with its WAL sidecars) and its page cache, so a host touching thousands of tenants would otherwise run
+ * into the descriptor limit.
+ */
+const MAX_OPEN_SHARDS = 256;
+
+/**
+ * How many of the least recently used shards one pass examines. A shard found busy is moved to the recent end, as if used,
+ * so the next pass looks at different ones: the look stays bounded per open while busy shards cannot pin the old end.
+ */
+const IDLE_SCAN_LIMIT = 32;
+
 /** A shard the registry holds open, with the handles its close and drain use. */
 interface LiveShard {
     alarmsSettled: () => Promise<unknown> | undefined;
@@ -210,6 +223,8 @@ interface LiveShard {
     dispose: () => void;
     drain: () => Promise<void> | undefined;
     drainHost: () => Promise<void>;
+    /** Asked before an idle close; any answering true (or throwing) keeps the shard open. */
+    keepOpen: (() => boolean)[];
     pendingAlarms: () => number;
     pendingBackground: () => number;
     shard: NodeShard;
@@ -232,6 +247,13 @@ export interface NodeShard {
      * `webSocketClose`. See `bindShardSockets`.
      */
     inbound: Pick<NodeSocketHost, "onClose" | "onMessage">;
+
+    /**
+     * Register a synchronous check asked before the registry closes this shard for being idle: answering `true` keeps it
+     * open. The place for a Durable Object instance holding state in memory between requests (an open response stream) to say
+     * so. A check that throws counts as `true` and is logged once for the shard.
+     */
+    keepOpen: (check: () => boolean) => void;
     /** Durable key-value storage on this shard's database. */
     kv: NodeShardKvStore;
     /** Single-writer execution, local SQL, transactions, durable alarms. */
@@ -331,8 +353,13 @@ export interface NodeShardRegistry {
     suspendAlarms: () => void;
 }
 
-/** Build the in-process shard registry. */
-export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}): NodeShardRegistry => {
+/**
+ * Build the in-process shard registry with the open-shard cap as a parameter, so a test can reach the cap with a handful of
+ * shards. Not exported from the package index.
+ * @internal
+ */
+export const createCappedShardRegistry = (options: NodeShardRegistryOptions, maxOpenShards: number): NodeShardRegistry => {
+    /** Open shards, least recently used first: a use re-inserts the key, so insertion order is recency order. */
     const live = new Map<string, LiveShard>();
 
     /**
@@ -354,6 +381,16 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
     const refuseUnlessOpen = (): void => {
         if (state !== "open") {
             throw new Error(`@lunora/platform-node: the shard registry is ${state}, so it opens no shard and takes no request`);
+        }
+    };
+
+    /** Mark a live shard as just used by moving it to the recent end. */
+    const touch = (key: string): void => {
+        const entry = live.get(key);
+
+        if (entry !== undefined) {
+            live.delete(key);
+            live.set(key, entry);
         }
     };
 
@@ -387,6 +424,8 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
                 if (calls.size === 0 && inFlight.get(shardKey) === calls) {
                     inFlight.delete(shardKey);
                 }
+
+                touch(shardKey);
             })
             .catch(() => undefined);
 
@@ -417,12 +456,116 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
         }
     }
 
+    /** Dispose one shard. A shard whose dispose throws stays live, so a later close() tries it again; returns the error. */
+    const disposeEntry = (key: string, entry: LiveShard): unknown => {
+        for (const flush of entry.beforeClose) {
+            // One failing flush loses only what it buffered: the database must still close, and the other callbacks still run.
+            try {
+                flush();
+            } catch (error: unknown) {
+                // eslint-disable-next-line no-console -- the shard closes anyway; this records what it could not write first
+                console.error("[@lunora/platform-node] shard %s failed to flush before closing", key, error);
+            }
+        }
+
+        try {
+            entry.dispose();
+        } catch (error: unknown) {
+            return error ?? new Error(`shard ${key} failed to close`);
+        }
+
+        live.delete(key);
+
+        return undefined;
+    };
+
+    /** Shards whose keepOpen check has thrown, so a broken check is logged once rather than on every pass. */
+    const keepOpenFailureLogged = new WeakSet<LiveShard>();
+
+    /** Whether any keepOpen check registered for the shard asks to keep it open; a check that throws does. */
+    const keptOpen = (key: string, entry: LiveShard): boolean =>
+        entry.keepOpen.some((check) => {
+            try {
+                return check();
+            } catch (error: unknown) {
+                if (!keepOpenFailureLogged.has(entry)) {
+                    keepOpenFailureLogged.add(entry);
+                    // eslint-disable-next-line no-console -- the shard is kept open for it; this records why it never idles
+                    console.error("[@lunora/platform-node] a keepOpen check for shard %s threw, so the shard is kept open", key, error);
+                }
+
+                return true;
+            }
+        });
+
+    /**
+     * Whether closing the shard now loses nothing: no request, alarm delivery, waitUntil task or socket close handler running,
+     * no accepted socket, no armed alarm (an in-process timer a close would drop until something reopened the shard), no
+     * deferred close pending, and no keepOpen check objecting. The Node host answers `alarms.get()` synchronously; anything
+     * else (a promise) counts as armed.
+     */
+    const isIdle = (key: string, entry: LiveShard): boolean =>
+        !inFlight.has(key) &&
+        !deferredClose.has(key) &&
+        entry.pendingAlarms() === 0 &&
+        entry.pendingBackground() === 0 &&
+        entry.drain() === undefined &&
+        entry.shard.sockets.getSockets().length === 0 &&
+        entry.shard.shard.alarms.get() === null &&
+        !keptOpen(key, entry);
+
+    /**
+     * Close idle shards, least recently used first, until no more than the cap are open. Busy ones are left open, so the
+     * registry may stay above the cap; it never refuses to open a shard. An in-memory registry never closes one, since that
+     * would destroy its data.
+     */
+    const closeIdleShards = (opened: string): void => {
+        if (options.directory === undefined || state !== "open" || live.size <= maxOpenShards) {
+            return;
+        }
+
+        const candidates: [string, LiveShard][] = [];
+
+        for (const candidate of live) {
+            if (candidates.length >= IDLE_SCAN_LIMIT) {
+                break;
+            }
+
+            if (candidate[0] !== opened) {
+                candidates.push(candidate);
+            }
+        }
+
+        for (const [key, entry] of candidates) {
+            if (live.size <= maxOpenShards) {
+                return;
+            }
+
+            if (!isIdle(key, entry)) {
+                touch(key);
+
+                continue;
+            }
+
+            const error = disposeEntry(key, entry);
+
+            if (error !== undefined) {
+                // Left live, as a failed close() leaves it; a later pass or close() tries it again.
+                // eslint-disable-next-line no-console -- an idle close has no caller to report to
+                console.error("[@lunora/platform-node] idle shard %s failed to close", key, error);
+                touch(key);
+            }
+        }
+    };
+
     const shardFor = (key: string): NodeShard => {
         refuseUnlessOpen();
 
         const existing = live.get(key);
 
         if (existing !== undefined) {
+            touch(key);
+
             return existing.shard;
         }
 
@@ -453,6 +596,7 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
 
         let socketHost: ReturnType<typeof createNodeSocketHost>;
         const beforeClose: (() => void)[] = [];
+        const keepOpen: (() => boolean)[] = [];
 
         // The host opened the database; a later step that fails must release it, or every retried open leaks a handle.
         try {
@@ -463,6 +607,9 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
                     beforeClose.push(flush);
                 },
                 inbound: socketHost,
+                keepOpen: (check) => {
+                    keepOpen.push(check);
+                },
                 kv: createNodeShardKvStore(database),
                 shard: host,
                 shardKey: key,
@@ -480,6 +627,7 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
             dispose: disposeHost,
             drain: socketHost.drain,
             drainHost,
+            keepOpen,
             pendingAlarms,
             pendingBackground,
             shard,
@@ -491,6 +639,8 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
         if (alarmsSuspended) {
             suspendAlarms();
         }
+
+        closeIdleShards(key);
 
         return shard;
     };
@@ -580,29 +730,6 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
         if (state !== "open" && live.size === 0) {
             state = "closed";
         }
-    };
-
-    /** Dispose one shard. A shard whose dispose throws stays live, so a later close() tries it again; returns the error. */
-    const disposeEntry = (key: string, entry: LiveShard): unknown => {
-        for (const flush of entry.beforeClose) {
-            // One failing flush loses only what it buffered: the database must still close, and the other callbacks still run.
-            try {
-                flush();
-            } catch (error: unknown) {
-                // eslint-disable-next-line no-console -- the shard closes anyway; this records what it could not write first
-                console.error("[@lunora/platform-node] shard %s failed to flush before closing", key, error);
-            }
-        }
-
-        try {
-            entry.dispose();
-        } catch (error: unknown) {
-            return error ?? new Error(`shard ${key} failed to close`);
-        }
-
-        live.delete(key);
-
-        return undefined;
     };
 
     const disposeWhenIdle = (key: string, entry: LiveShard): void => {
@@ -784,5 +911,8 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
         suspendAlarms: suspendAllAlarms,
     };
 };
+
+/** Build the in-process shard registry. */
+export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}): NodeShardRegistry => createCappedShardRegistry(options, MAX_OPEN_SHARDS);
 
 export { SHARD_FILE_SUFFIX };

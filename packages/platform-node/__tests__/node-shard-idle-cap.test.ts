@@ -1,0 +1,388 @@
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { format } from "node:util";
+
+import Database from "better-sqlite3";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createNodeDurableObjectFactory } from "../src/node-durable-object";
+import type { NodeShard, NodeShardRegistry, NodeShardRegistryOptions } from "../src/node-shard-registry";
+import { createCappedShardRegistry } from "../src/node-shard-registry";
+
+/** A promise the test settles by hand. */
+const deferred = (): { promise: Promise<void>; release: () => void } => {
+    let release: () => void = () => {};
+    const promise = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+
+    return { promise, release };
+};
+
+const isClosed = (shard: NodeShard): boolean => {
+    try {
+        // Drained: an unread cursor holds the connection open, and better-sqlite3 then refuses the close.
+        shard.shard.sql.exec("SELECT 1").toArray();
+
+        return false;
+    } catch (error: unknown) {
+        if (error instanceof Error && error.message.includes("The database connection is not open")) {
+            return true;
+        }
+
+        throw error;
+    }
+};
+
+const writeRow = (shard: NodeShard, value: string): void => {
+    shard.shard.sql.exec("CREATE TABLE IF NOT EXISTS t (value TEXT)");
+    shard.shard.sql.exec("INSERT INTO t (value) VALUES (?)", value);
+};
+
+/**
+ * A file-backed registry closes idle shards past a fixed number of open ones, least recently used first, and keeps every
+ * shard something still uses. The cap is 256 in production; these tests reach it with a cap of one or two.
+ */
+describe("shard registry idle cap", () => {
+    let workdir: string;
+    const registries: NodeShardRegistry[] = [];
+
+    const open = (cap: number, options: Omit<NodeShardRegistryOptions, "directory"> & { inMemory?: boolean } = {}): NodeShardRegistry => {
+        const { inMemory, ...rest } = options;
+        const registry = createCappedShardRegistry(inMemory === true ? rest : { ...rest, directory: workdir }, cap);
+
+        registries.push(registry);
+
+        return registry;
+    };
+
+    beforeEach(() => {
+        workdir = mkdtempSync(join(tmpdir(), "lunora-shard-idle-cap-"));
+    });
+
+    afterEach(() => {
+        for (const registry of registries.splice(0)) {
+            registry.close({ force: true });
+        }
+
+        vi.restoreAllMocks();
+        rmSync(workdir, { force: true, recursive: true });
+    });
+
+    it("closes the least recently used shards past the cap and reopens one with its rows", async () => {
+        expect.assertions(9);
+
+        const registry = open(2, {
+            onFetch: (_request, shard) => Response.json(shard.shard.sql.exec("SELECT value FROM t").toArray()),
+        });
+        const a = registry.shardFor("a");
+        const b = registry.shardFor("b");
+
+        writeRow(a, "from a");
+        writeRow(b, "from b");
+
+        // Using "a" again makes "b" the least recently used.
+        registry.shardFor("a");
+
+        const c = registry.shardFor("c");
+
+        expect([isClosed(a), isClosed(b)]).toStrictEqual([false, true]);
+
+        const d = registry.shardFor("d");
+
+        expect([isClosed(a), isClosed(b), isClosed(c), isClosed(d)]).toStrictEqual([true, true, false, false]);
+        expect(
+            readdirSync(workdir)
+                .filter((entry) => entry.endsWith(".sqlite3"))
+                .toSorted((left, right) => left.localeCompare(right)),
+        ).toStrictEqual(["a.sqlite3", "b.sqlite3", "c.sqlite3", "d.sqlite3"]);
+        expect([...registry.listShardKeys()].toSorted((left, right) => left.localeCompare(right))).toStrictEqual(["a", "b", "c", "d"]);
+
+        const response = await registry.directory.getByName("b").fetch(new Request("https://shard/rows"));
+
+        await expect(response.json()).resolves.toStrictEqual([{ value: "from b" }]);
+
+        const reopened = registry.shardFor("b");
+
+        expect(reopened).not.toBe(b);
+        expect(isClosed(reopened)).toBe(false);
+        // Reopening "b" pushed the registry past the cap again, and "c" was then the least recently used.
+        expect(isClosed(c)).toBe(true);
+        expect(isClosed(d)).toBe(false);
+    });
+
+    it("keeps a shard with a request in flight open", async () => {
+        expect.assertions(2);
+
+        const gate = deferred();
+        const registry = open(1, {
+            onFetch: async () => {
+                await gate.promise;
+
+                return new Response("done");
+            },
+        });
+        const busy = registry.shardFor("busy");
+        const response = registry.directory.getByName("busy").fetch(new Request("https://shard/"));
+
+        registry.shardFor("other");
+
+        expect(isClosed(busy)).toBe(false);
+
+        gate.release();
+
+        await expect(response.then(async (result) => result.text())).resolves.toBe("done");
+    });
+
+    it("keeps a shard with a waitUntil task pending open", () => {
+        expect.assertions(1);
+
+        const gate = deferred();
+        const registry = open(1);
+        const busy = registry.shardFor("busy");
+
+        busy.shard.waitUntil?.(gate.promise);
+        registry.shardFor("other");
+
+        expect(isClosed(busy)).toBe(false);
+
+        gate.release();
+    });
+
+    it("keeps a shard with an armed alarm open", async () => {
+        expect.assertions(1);
+
+        const registry = open(1);
+        const armed = registry.shardFor("armed");
+
+        await armed.shard.alarms.set(Date.now() + 3_600_000);
+        registry.shardFor("other");
+
+        expect(isClosed(armed)).toBe(false);
+    });
+
+    it("keeps a shard with an accepted socket open", () => {
+        expect.assertions(1);
+
+        const registry = open(1);
+        const connected = registry.shardFor("connected");
+
+        connected.sockets.accept({}, undefined, []);
+        registry.shardFor("other");
+
+        expect(isClosed(connected)).toBe(false);
+    });
+
+    it("keeps a shard open while a keepOpen check answers true, and closes it once it answers false", () => {
+        expect.assertions(2);
+
+        const registry = open(1);
+        const held = registry.shardFor("held");
+        let streaming = true;
+
+        held.keepOpen(() => streaming);
+        registry.shardFor("first");
+
+        expect(isClosed(held)).toBe(false);
+
+        streaming = false;
+        registry.shardFor("second");
+
+        expect(isClosed(held)).toBe(true);
+    });
+
+    it("keeps a shard whose keepOpen check throws open, and logs it once", () => {
+        expect.assertions(2);
+
+        const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+        const registry = open(1);
+        const held = registry.shardFor("held");
+
+        held.keepOpen(() => {
+            throw new Error("check failed");
+        });
+        registry.shardFor("first");
+        registry.shardFor("second");
+
+        expect(isClosed(held)).toBe(false);
+        expect(logged.mock.calls.map((args) => format(...args)).filter((line) => line.includes("keepOpen check for shard held threw"))).toHaveLength(1);
+    });
+
+    it("goes above the cap and still serves when every older shard is busy", async () => {
+        expect.assertions(2);
+
+        const gate = deferred();
+        const registry = open(1, {
+            onFetch: async (request, shard) => {
+                if (new URL(request.url).pathname === "/wait") {
+                    await gate.promise;
+                }
+
+                return new Response(shard.shardKey);
+            },
+        });
+        const waiting = ["a", "b"].map(async (key) => {
+            const response = await registry.directory.getByName(key).fetch(new Request("https://shard/wait"));
+
+            return response.text();
+        });
+        const served = await registry.directory.getByName("c").fetch(new Request("https://shard/now"));
+
+        await expect(served.text()).resolves.toBe("c");
+
+        gate.release();
+
+        await expect(Promise.all(waiting)).resolves.toStrictEqual(["a", "b"]);
+    });
+
+    it("runs the beforeClose flush, with the database open, before an idle close", () => {
+        expect.assertions(2);
+
+        const registry = open(1);
+        const idle = registry.shardFor("idle");
+        const reads: unknown[] = [];
+
+        idle.beforeClose(() => {
+            reads.push(idle.shard.sql.exec("SELECT 1 AS one").toArray());
+        });
+        registry.shardFor("other");
+
+        expect(reads).toStrictEqual([[{ one: 1 }]]);
+        expect(isClosed(idle)).toBe(true);
+    });
+
+    it("never closes a shard of an in-memory registry", () => {
+        expect.assertions(1);
+
+        const registry = open(1, { inMemory: true });
+        const first = registry.shardFor("first");
+
+        writeRow(first, "only copy");
+        registry.shardFor("second");
+        registry.shardFor("third");
+
+        expect(first.shard.sql.exec("SELECT value FROM t").toArray()).toStrictEqual([{ value: "only copy" }]);
+    });
+
+    it("runs no idle pass once closed: a deferred shard is disposed once, when its request settles", async () => {
+        expect.assertions(3);
+
+        const gate = deferred();
+        const registry = open(1, {
+            onFetch: async () => {
+                await gate.promise;
+
+                return new Response("done");
+            },
+        });
+        const busy = registry.shardFor("busy");
+        let flushes = 0;
+
+        busy.beforeClose(() => {
+            flushes += 1;
+        });
+
+        const response = registry.directory.getByName("busy").fetch(new Request("https://shard/"));
+
+        registry.close();
+
+        expect(() => registry.shardFor("other")).toThrow("the shard registry is closing");
+
+        gate.release();
+        await response;
+        await registry.drain();
+
+        expect(flushes).toBe(1);
+        expect(isClosed(busy)).toBe(true);
+    });
+
+    it("gives a reopened shard a new instance, and re-arms an alarm persisted while it was closed", async () => {
+        expect.assertions(4);
+
+        const constructed: string[] = [];
+
+        class Counter {
+            readonly #key: string;
+
+            public constructor(state: { id: { name?: string; toString: () => string } }) {
+                this.#key = state.id.name ?? state.id.toString();
+                constructed.push(this.#key);
+            }
+
+            public fetch(): Response {
+                return new Response(this.#key);
+            }
+        }
+
+        const instanceFor = createNodeDurableObjectFactory(Counter, {});
+        const registry = open(1, {
+            onFetch: async (request, shard) => {
+                const instance = await instanceFor(shard);
+
+                return instance.fetch(request);
+            },
+        });
+        const fetchFrom = async (key: string): Promise<string> => {
+            const response = await registry.directory.getByName(key).fetch(new Request("https://shard/"));
+
+            return response.text();
+        };
+
+        await fetchFrom("a");
+        await fetchFrom("b");
+
+        // "a" is closed now; another path writes its alarm row meanwhile.
+        const at = Date.now() + 3_600_000;
+        const database = new Database(join(workdir, "a.sqlite3"));
+
+        database.prepare("INSERT INTO _lunora_alarm (id, scheduled_for) VALUES (0, ?)").run(at);
+        database.close();
+
+        await expect(fetchFrom("a")).resolves.toBe(constructed[0]);
+
+        expect(constructed).toHaveLength(3);
+        expect(constructed[2]).toBe(constructed[0]);
+        expect(registry.shardFor("a").shard.alarms.get()).toBe(at);
+    });
+
+    it("keeps a shard open while its Durable Object instance has an open stream", async () => {
+        expect.assertions(2);
+
+        let streaming = true;
+
+        class Streamer {
+            // eslint-disable-next-line class-methods-use-this -- the host calls it as an instance method
+            public fetch(): Response {
+                return new Response("stream");
+            }
+
+            // eslint-disable-next-line class-methods-use-this -- the host calls it as an instance method
+            public hasOpenStreams(): boolean {
+                return streaming;
+            }
+        }
+
+        const instanceFor = createNodeDurableObjectFactory(Streamer, {});
+        const registry = open(1, {
+            onFetch: async (request, shard) => {
+                const instance = await instanceFor(shard);
+
+                return instance.fetch(request);
+            },
+        });
+
+        await registry.directory.getByName("streaming").fetch(new Request("https://shard/"));
+
+        const streamingShard = registry.shardFor("streaming");
+
+        registry.shardFor("first");
+
+        expect(isClosed(streamingShard)).toBe(false);
+
+        streaming = false;
+        registry.shardFor("second");
+
+        expect(isClosed(streamingShard)).toBe(true);
+    });
+});

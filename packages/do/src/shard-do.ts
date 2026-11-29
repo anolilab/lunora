@@ -3125,6 +3125,9 @@ abstract class ShardDO {
     /** The keepalive timer for open live streams. Runs only while at least one is open. */
     private liveKeepalive: ReturnType<typeof setInterval> | undefined;
 
+    /** SSE response bodies this instance created that are neither closed nor cancelled. See {@link ShardDO.hasOpenStreams}. */
+    private openLiveStreams = 0;
+
     /**
      * Per-socket {@link AbortController} map keyed by stream id, used to
      * propagate a client unsubscribe (or a socket close) into the user
@@ -3894,6 +3897,17 @@ abstract class ShardDO {
     public flushBeforeClose(): void {
         this.functionMetrics.flushUnwrittenMetrics();
         this.flushRequestLog();
+    }
+
+    /**
+     * Whether a response body this instance created is still streaming: its subscribers live only in this instance's
+     * memory, so a host that closed the shard now would end the stream and lose them.
+     *
+     * Node: the host keeps a shard open while this answers true. Cloudflare keeps the instance alive for an open response
+     * body on its own and never calls it.
+     */
+    public hasOpenStreams(): boolean {
+        return this.openLiveStreams > 0;
     }
 
     /**
@@ -19486,12 +19500,22 @@ abstract class ShardDO {
             userId,
         };
 
+        // Every end of the stream passes through `cancel` or `subscriber.close`, and both may run for one stream.
+        let streamOpen = true;
+        const endStream = (): void => {
+            if (streamOpen) {
+                streamOpen = false;
+                this.openLiveStreams -= 1;
+            }
+        };
+
         const stream = new ReadableStream<Uint8Array>(
             {
                 cancel: () => {
                     // The client dropped the stream (a browser tab closed, a network
                     // drop). Deregister so a later publish stops scanning it.
                     this.liveSubscribers.delete(connectionId);
+                    endStream();
                 },
                 start: (controller) => {
                     subscriber.close = () => {
@@ -19500,6 +19524,8 @@ abstract class ShardDO {
                         } catch {
                             // Already closed by a concurrent disconnect.
                         }
+
+                        endStream();
                     };
                     subscriber.enqueue = (chunk) => {
                         // A reader that stopped draining while publishes continue would grow the queue
@@ -19527,6 +19553,7 @@ abstract class ShardDO {
             { highWaterMark: ShardDO.MAX_LIVE_QUEUED_BYTES, size: (chunk) => chunk.byteLength },
         );
 
+        this.openLiveStreams += 1;
         this.liveSubscribers.set(connectionId, subscriber);
         this.startLiveKeepalive();
 

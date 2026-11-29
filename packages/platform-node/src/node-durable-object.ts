@@ -17,6 +17,8 @@ interface NodeDurableObjectInstance {
     fetch: (request: Request) => Promise<Response> | Response;
     /** Write what the instance buffers in memory; the host calls it right before closing the shard's database. */
     flushBeforeClose?: () => void;
+    /** Whether a response body the instance created is still streaming; while it is, the host does not close the shard as idle. */
+    hasOpenStreams?: () => boolean;
     webSocketClose?: (socket: unknown, code: number, reason: string, wasClean: boolean) => Promise<void> | void;
     webSocketMessage?: (socket: unknown, data: ArrayBuffer | string) => Promise<void> | void;
 }
@@ -38,7 +40,7 @@ const createNodeDurableObjectFactory = (
     const socketsBound = new WeakSet<NodeShard>();
     /** Instances whose constructor's startup work settled without failing: only these are flushed. */
     const readyInstances = new WeakSet<Constructed>();
-    const flushRegistered = new WeakSet<NodeShard>();
+    const hooksRegistered = new WeakSet<NodeShard>();
 
     const construct = (shard: NodeShard): Constructed => {
         const startup: Promise<unknown>[] = [];
@@ -69,16 +71,30 @@ const createNodeDurableObjectFactory = (
             constructed = construct(shard);
             instances.set(shard, constructed);
 
-            // Registered once per shard and resolved at close time, so a broken instance that was dropped is never flushed and
-            // the replacement is.
-            if (!flushRegistered.has(shard)) {
-                flushRegistered.add(shard);
+            // Registered once per shard and resolved when called, so a broken instance that was dropped is never asked and the
+            // replacement is.
+            if (!hooksRegistered.has(shard)) {
+                hooksRegistered.add(shard);
                 shard.beforeClose(() => {
                     const current = instances.get(shard);
 
                     if (current !== undefined && readyInstances.has(current)) {
                         current.instance.flushBeforeClose?.();
                     }
+                });
+                shard.keepOpen(() => {
+                    const current = instances.get(shard);
+
+                    if (current === undefined) {
+                        return false;
+                    }
+
+                    // Still constructing: its startup work is using the shard.
+                    if (!readyInstances.has(current)) {
+                        return true;
+                    }
+
+                    return current.instance.hasOpenStreams?.() ?? false;
                 });
             }
 
