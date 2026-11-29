@@ -35,6 +35,9 @@ class BufferShard extends ShardDO {
     /** The args and identity objects the last handler saw, kept so a test can mutate them after the dispatch. */
     public retained: { args?: Record<string, unknown>; identity?: Record<string, unknown> } = {};
 
+    /** Called at each refresh pass with the reqlog row count at that moment. */
+    private onRefresh: ((rows: number) => void) | undefined;
+
     public constructor(
         state: ShardDOState,
         env: Record<string, unknown>,
@@ -53,6 +56,13 @@ class BufferShard extends ShardDO {
         return { ok: true };
     }
 
+    /** Resolves at the next refresh pass with the reqlog row count then: the milestone a test awaits. */
+    public async nextRefresh(): Promise<number> {
+        return new Promise((resolve) => {
+            this.onRefresh = resolve;
+        });
+    }
+
     // Widened so this suite reads `__lunora_reqlog__` directly through the same flush every reader takes.
     public override flushRequestLog(): void {
         super.flushRequestLog();
@@ -60,6 +70,7 @@ class BufferShard extends ShardDO {
 
     protected override async dispatchReactors(changed: Set<string>, runs: Map<string, number>): Promise<void> {
         this.refreshPasses += 1;
+        this.onRefresh?.(rowCount(this.database));
 
         return super.dispatchReactors(changed, runs);
     }
@@ -154,6 +165,27 @@ const withShard = async (
     } finally {
         database.close();
     }
+};
+
+/**
+ * Record each merge of the request-log table into the subscription refresh state,
+ * with the row count at that moment. The merge is synchronous, so an absent entry
+ * proves no refresh was scheduled, which a pass counter alone could not.
+ */
+const trackRefreshMerges = (shard: BufferShard, database: ReturnType<typeof createSqliteExec>): number[] => {
+    const merges: number[] = [];
+    const target = shard as unknown as { mergeSubscriptionRefresh: (changed: Set<string>, ...rest: unknown[]) => void };
+    const original = target.mergeSubscriptionRefresh.bind(shard);
+
+    target.mergeSubscriptionRefresh = (changed, ...rest) => {
+        if (changed.has(REQUEST_LOG_TABLE)) {
+            merges.push(rowCount(database));
+        }
+
+        original(changed, ...rest);
+    };
+
+    return merges;
 };
 
 const paths = (database: ReturnType<typeof createSqliteExec>): string[] =>
@@ -501,6 +533,51 @@ describe("shardDO request-log batching", () => {
             expect(written).toHaveLength(64);
             expect(written[0]).toBe("boom:kept");
             expect(written[1]).toBe("q:7");
+        });
+    });
+
+    it("refreshes live views once, after the row exists, when a retry lands an error row the host refused", async () => {
+        expect.assertions(4);
+
+        await withShard({}, async (shard, database, probe) => {
+            const merges = trackRefreshMerges(shard, database);
+
+            // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
+            probe.refuseInsert = (attempt) => attempt === 1;
+
+            await shard.fetch(rpc("boom:deferred"));
+
+            // Refused and put back: no mark, so no wasted refresh over a row that is not there.
+            expect(shard.marks).toStrictEqual([]);
+
+            const refreshed = shard.nextRefresh();
+
+            await vi.advanceTimersByTimeAsync(1000);
+
+            await expect(refreshed).resolves.toBe(1);
+            expect(merges).toStrictEqual([1]);
+            expect(shard.refreshPasses).toBe(1);
+        });
+    });
+
+    it("refreshes nothing when a retry lands only successes", async () => {
+        expect.assertions(2);
+
+        await withShard({}, async (shard, database, probe) => {
+            const merges = trackRefreshMerges(shard, database);
+
+            // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
+            probe.refuseInsert = (attempt) => attempt === 1;
+
+            for (let index = 0; index < 8; index += 1) {
+                // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
+                await shard.fetch(rpc(`q:${String(index)}`));
+            }
+
+            vi.advanceTimersByTime(1000);
+
+            expect(rowCount(database)).toBe(8);
+            expect(merges).toStrictEqual([]);
         });
     });
 });

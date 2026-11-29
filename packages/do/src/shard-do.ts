@@ -1402,6 +1402,13 @@ const REQUEST_LOG_FLUSH_DELAY_MS = 1000;
  */
 const REQUEST_LOG_MAX_BATCH = 64;
 
+/** A buffered request-log row; `retried` once the host refused it and it was put back. */
+interface PendingRequestLogRow {
+    isError: boolean;
+    retried?: boolean;
+    values: RequestLogRowValues;
+}
+
 /**
  * Wait for `work`, at most `ms`. `true` when it settled in time, `false` when the
  * deadline won. The work is left RUNNING when the deadline wins (the post still
@@ -3252,7 +3259,7 @@ abstract class ShardDO {
      * memos that match every table, so finding one is a scan over every socket
      * per dispatch.
      */
-    private readonly pendingRequestLog: { isError: boolean; values: RequestLogRowValues }[] = [];
+    private readonly pendingRequestLog: PendingRequestLogRow[] = [];
 
     /** Armed when the first entry enters an empty {@link ShardDO.pendingRequestLog}; any write of the buffer clears it. */
     private requestLogTimer: ReturnType<typeof setTimeout> | undefined;
@@ -8793,7 +8800,7 @@ abstract class ShardDO {
             // forces the write, so the delta lands with its error counted.
             this.functionMetrics.foldStmtSamples(dispatchCollectors.stmtSamples);
             this.functionMetrics.maybeFlushMetrics();
-            this.recordRequestLog(
+            const deferred = this.recordRequestLog(
                 payload.functionPath,
                 payload.args ?? {},
                 durationMs,
@@ -8819,7 +8826,12 @@ abstract class ShardDO {
             // admin-wildcard subscriptions re-run and surface the throw in real
             // time — the ok path flushes here too. Any rolled-back data tables
             // still in the pending set re-read committed state, so no stale push.
-            this.recordChangedTable(REQUEST_LOG_TABLE);
+            // Not marked when the host refused the row and it was put back: there is
+            // nothing new to show yet, and the retry that writes it refreshes then.
+            if (!deferred) {
+                this.recordChangedTable(REQUEST_LOG_TABLE);
+            }
+
             await this.flushChangedTables();
 
             const errorResponse = this.errorToResponse(error);
@@ -11546,14 +11558,17 @@ abstract class ShardDO {
             // Shared seam with `recordRequestLog` — persists the durable row AND
             // streams the Logpush event, so a container crash reaches external
             // sinks like every other error (best-effort throughout).
-            this.persistRequestLog(logEntry, this.requestLogConfig());
+            const deferred = this.persistRequestLog(logEntry, this.requestLogConfig());
 
             // The row lands through raw SQL the change-tracker can't observe, and
             // a container push carries no other write — so without this the live
             // `getIssues`/`getLogs` subscriptions (admin-wildcard memos, re-run
             // only when a flush finds a changed table) would show the crash only
-            // once some unrelated write happened to flush.
-            this.recordChangedTable(REQUEST_LOG_TABLE);
+            // once some unrelated write happened to flush. A row the host refused
+            // and put back is marked by the retry that writes it instead.
+            if (!deferred) {
+                this.recordChangedTable(REQUEST_LOG_TABLE);
+            }
             await this.flushChangedTables();
         }
 
@@ -12696,7 +12711,7 @@ abstract class ShardDO {
         trace: TraceAnchor,
         attribution: QueryAttribution,
         errorMessage?: string,
-    ): void {
+    ): boolean {
         const config = this.requestLogConfig();
 
         // Sampling: ALWAYS record errors (rare, high-value); sample successful
@@ -12704,7 +12719,7 @@ abstract class ShardDO {
         // every request. One decision governs both sinks, so a sampled-out request
         // is simply not observed — durable row and Logpush event stay consistent.
         if (outcome === "ok" && !sampleHit(config.sampleRate)) {
-            return;
+            return false;
         }
 
         // Build the structured entry once and feed it to BOTH sinks: the durable
@@ -12740,7 +12755,7 @@ abstract class ShardDO {
 
         // Dev writes through so a developer's live Logs view never lags; in
         // production a success waits for its batch.
-        this.persistRequestLog(entry, config, outcome === "ok" && !isDevEnvironment(this.env));
+        return this.persistRequestLog(entry, config, outcome === "ok" && !isDevEnvironment(this.env));
     }
 
     /**
@@ -12765,7 +12780,7 @@ abstract class ShardDO {
         entry: AppendRequestLogEntry,
         config: { captureRaw: boolean; emit: boolean; retention: number | undefined },
         buffered = false,
-    ): void {
+    ): boolean {
         const writeOptions: RequestLogWriteOptions = { captureRaw: config.captureRaw, retention: config.retention };
         // Attributed now, not at flush: a deploy landing mid-batch must not relabel
         // rows that ran on the previous version.
@@ -12786,8 +12801,10 @@ abstract class ShardDO {
         // single success never was: marking would turn read-only traffic into
         // subscription-refresh passes. The error and container callers mark after
         // their own write, which carries the batch with it.
+        let deferred = false;
+
         if (!buffered || this.pendingRequestLog.length >= Math.min(this.functionMetrics.metricsFlushEvery(), REQUEST_LOG_MAX_BATCH)) {
-            this.writePendingRequestLog(config.retention);
+            deferred = this.writePendingRequestLog(config.retention);
         } else if (this.pendingRequestLog.length > 0) {
             this.armRequestLogTimer();
         }
@@ -12799,21 +12816,25 @@ abstract class ShardDO {
                 // Best-effort: never let event emission fail the caller.
             }
         }
+
+        return !buffered && deferred;
     }
 
     /**
      * Write every buffered request-log row. Best-effort and never retried: the
      * buffer is emptied before the write, so a failing SQL handle drops the batch
-     * instead of failing the request or growing the buffer forever.
+     * instead of failing the request or growing the buffer forever. The exception is
+     * a host refusal, see {@link ShardDO.keepRefusedRequestLogRows}.
+     * @returns whether refused rows were put back; the newest row is then among them
      */
-    private writePendingRequestLog(retention: number | undefined): void {
+    private writePendingRequestLog(retention: number | undefined): boolean {
         if (this.requestLogTimer !== undefined) {
             clearTimeout(this.requestLogTimer);
             this.requestLogTimer = undefined;
         }
 
         if (this.pendingRequestLog.length === 0) {
-            return;
+            return false;
         }
 
         const batch = this.pendingRequestLog.splice(0);
@@ -12829,9 +12850,33 @@ abstract class ShardDO {
             // Best-effort: never let request-log persistence fail the caller.
         }
 
+        // An error row the host refused earlier missed the mark its dispatch would
+        // have made, so the write that finally lands it delivers that refresh.
+        if (batch.slice(0, consumed).some((row) => row.isError && row.retried)) {
+            this.refreshForRetriedErrorRows();
+        }
+
         if (consumed < batch.length) {
             this.keepRefusedRequestLogRows(batch.slice(consumed));
+
+            return true;
         }
+
+        return false;
+    }
+
+    /**
+     * Re-run the live Logs/Issues subscriptions after a retried error row landed.
+     * Merged straight into the refresh state, as the global poll tick does, rather
+     * than through `recordChangedTable` + `flushChangedTables`: this can run from the
+     * timer or inside another dispatch, and draining the shared changed-table set
+     * there would take an in-flight dispatch's writes from it. Never throws.
+     */
+    private refreshForRetriedErrorRows(): void {
+        this.mergeSubscriptionRefresh(new Set([REQUEST_LOG_TABLE]), undefined, undefined);
+        this.startSubscriptionRefresh().catch((error: unknown) => {
+            this.recordShapeError("reqlog:refresh", error);
+        });
     }
 
     /**
@@ -12846,8 +12891,12 @@ abstract class ShardDO {
      * while a success remains. The retry runs only while rows are buffered, and any
      * dispatch arriving meanwhile flushes as usual.
      */
-    private keepRefusedRequestLogRows(rows: { isError: boolean; values: RequestLogRowValues }[]): void {
-        this.pendingRequestLog.unshift(...rows);
+    private keepRefusedRequestLogRows(rows: PendingRequestLogRow[]): void {
+        this.pendingRequestLog.unshift(
+            ...rows.map((row) => {
+                return { ...row, retried: true };
+            }),
+        );
 
         while (this.pendingRequestLog.length > REQUEST_LOG_MAX_BATCH) {
             const oldestSuccess = this.pendingRequestLog.findIndex((row) => !row.isError);
@@ -12862,8 +12911,9 @@ abstract class ShardDO {
      * Arm the one-shot {@link REQUEST_LOG_FLUSH_DELAY_MS} write of the buffer, unless
      * one is already pending: a burst arms one timer, never one per dispatch. The
      * write runs outside any request, so it swallows everything rather than throw
-     * into the event loop, and like every success write it does not mark the table
-     * changed. On Cloudflare a pending timer keeps the instance from hibernating
+     * into the event loop. Like every success write it does not mark the table
+     * changed; only landing an error row the host refused earlier refreshes (see
+     * {@link ShardDO.refreshForRetriedErrorRows}). On Cloudflare a pending timer keeps the instance from hibernating
      * until it fires, at most this one delay per burst.
      */
     private armRequestLogTimer(): void {
