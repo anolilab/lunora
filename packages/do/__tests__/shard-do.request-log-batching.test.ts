@@ -1,3 +1,4 @@
+import { LunoraError } from "@lunora/errors";
 import { readRequestLog, REQUEST_LOG_TABLE } from "@lunora/observability";
 import { ADMIN_FUNCTIONS } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,9 +73,15 @@ class BufferShard extends ShardDO {
 const ADMIN_TOKEN = "s3cret-admin";
 
 interface Probe {
+    /** INSERTs into `__lunora_reqlog__` attempted so far, refused ones included. */
+    inserts: number;
+    /** Refuse the Nth attempted INSERT (1-based) as the Node host does while another task holds the transaction. */
+    refuseInsert?: (attempt: number) => boolean;
     /** INSERT and DELETE statements issued against `__lunora_reqlog__`. */
     reqlogWrites: number;
     sqlFails: boolean;
+    /** DELETE (trim) statements that ran against `__lunora_reqlog__`. */
+    trims: number;
 }
 
 const stateFor = (database: ReturnType<typeof createSqliteExec>, probe: Probe): ShardDOState => {
@@ -89,8 +96,20 @@ const stateFor = (database: ReturnType<typeof createSqliteExec>, probe: Probe): 
                 // eslint-disable-next-line no-param-reassign -- the probe is the harness's own counter
                 probe.reqlogWrites += 1;
 
-                if (probe.sqlFails && statement.startsWith("INSERT")) {
-                    throw new Error("disk full");
+                if (statement.startsWith("INSERT")) {
+                    // eslint-disable-next-line no-param-reassign -- the probe is the harness's own counter
+                    probe.inserts += 1;
+
+                    if (probe.refuseInsert?.(probe.inserts) === true) {
+                        throw new LunoraError("SHARD_UNAVAILABLE", "shard busy: cannot run SQL while another task holds this shard's transaction");
+                    }
+
+                    if (probe.sqlFails) {
+                        throw new Error("disk full");
+                    }
+                } else {
+                    // eslint-disable-next-line no-param-reassign -- the probe is the harness's own counter
+                    probe.trims += 1;
                 }
             }
 
@@ -126,7 +145,7 @@ const withShard = async (
     run: (shard: BufferShard, database: ReturnType<typeof createSqliteExec>, faults: Probe) => Promise<void>,
 ): Promise<void> => {
     const database = createSqliteExec();
-    const faults: Probe = { reqlogWrites: 0, sqlFails: false };
+    const faults: Probe = { inserts: 0, reqlogWrites: 0, sqlFails: false, trims: 0 };
 
     try {
         const shard = new BufferShard(stateFor(database, faults), { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN, ...env }, database);
@@ -413,6 +432,75 @@ describe("shardDO request-log batching", () => {
 
             expect(row?.redactedArgs).toStrictEqual({ filter: { plan: "free" } });
             expect(row?.identity).toStrictEqual({ plan: "free" });
+        });
+    });
+
+    it("keeps a batch the host refused before any row landed and writes it, in order and once, when the timer retries", async () => {
+        expect.assertions(4);
+
+        await withShard({}, async (shard, database, probe) => {
+            // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
+            probe.refuseInsert = (attempt) => attempt === 1;
+
+            for (let index = 0; index < 8; index += 1) {
+                // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
+                await shard.fetch(rpc(`q:${String(index)}`));
+            }
+
+            expect(rowCount(database)).toBe(0);
+            expect(probe.trims).toBe(0);
+
+            vi.advanceTimersByTime(1000);
+
+            expect(paths(database)).toStrictEqual(["q:0", "q:1", "q:2", "q:3", "q:4", "q:5", "q:6", "q:7"]);
+            expect(probe.trims).toBe(1);
+        });
+    });
+
+    it("keeps exactly the rows after a mid-batch refusal, so the retry duplicates none", async () => {
+        expect.assertions(2);
+
+        await withShard({}, async (shard, database, probe) => {
+            // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
+            probe.refuseInsert = (attempt) => attempt === 3;
+
+            for (let index = 0; index < 8; index += 1) {
+                // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
+                await shard.fetch(rpc(`q:${String(index)}`));
+            }
+
+            expect(paths(database)).toStrictEqual(["q:0", "q:1"]);
+
+            vi.advanceTimersByTime(1000);
+
+            expect(paths(database)).toStrictEqual(["q:0", "q:1", "q:2", "q:3", "q:4", "q:5", "q:6", "q:7"]);
+        });
+    });
+
+    it("bounds the buffer at 64 under a persistent refusal, dropping the oldest successes and never the older error", async () => {
+        expect.assertions(3);
+
+        await withShard({}, async (shard, database, probe) => {
+            // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
+            probe.refuseInsert = () => true;
+
+            // The error is the OLDEST row, so an oldest-first cap that ignored outcome would drop it.
+            await shard.fetch(rpc("boom:kept"));
+
+            for (let index = 0; index < 70; index += 1) {
+                // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
+                await shard.fetch(rpc(`q:${String(index)}`));
+            }
+
+            // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
+            probe.refuseInsert = undefined;
+            shard.flushRequestLog();
+
+            const written = paths(database);
+
+            expect(written).toHaveLength(64);
+            expect(written[0]).toBe("boom:kept");
+            expect(written[1]).toBe("q:7");
         });
     });
 });

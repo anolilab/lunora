@@ -3252,7 +3252,7 @@ abstract class ShardDO {
      * memos that match every table, so finding one is a scan over every socket
      * per dispatch.
      */
-    private readonly pendingRequestLog: RequestLogRowValues[] = [];
+    private readonly pendingRequestLog: { isError: boolean; values: RequestLogRowValues }[] = [];
 
     /** Armed when the first entry enters an empty {@link ShardDO.pendingRequestLog}; any write of the buffer clears it. */
     private requestLogTimer: ReturnType<typeof setTimeout> | undefined;
@@ -12776,7 +12776,7 @@ abstract class ShardDO {
         // args and identity objects by reference, and a handler's later mutation of
         // them reached the stored row. `captureRaw` applies here; retention at the write.
         try {
-            this.pendingRequestLog.push(buildRequestLogRow(attributed, config.captureRaw));
+            this.pendingRequestLog.push({ isError: attributed.outcome === "error", values: buildRequestLogRow(attributed, config.captureRaw) });
         } catch {
             // Best-effort: an unserialisable entry is skipped, never fails the caller.
         }
@@ -12817,12 +12817,45 @@ abstract class ShardDO {
         }
 
         const batch = this.pendingRequestLog.splice(0);
+        let consumed = batch.length;
 
         try {
-            appendRequestLogRows(this.shardHost.sql, batch, { retention });
+            consumed = appendRequestLogRows(
+                this.shardHost.sql,
+                batch.map((row) => row.values),
+                { retention },
+            );
         } catch {
             // Best-effort: never let request-log persistence fail the caller.
         }
+
+        if (consumed < batch.length) {
+            this.keepRefusedRequestLogRows(batch.slice(consumed));
+        }
+    }
+
+    /**
+     * Put rows the host refused with `SHARD_UNAVAILABLE` back at the front of the
+     * buffer and retry them on the timer. The Node host refuses SQL from any task but
+     * the one holding an open transaction, so a flush that lands while a mutation
+     * awaits (the timer, a query's count flush, a read) would otherwise lose the
+     * batch. Nothing of a refused row was written, so retrying it cannot duplicate.
+     *
+     * The buffer stays bounded at {@link REQUEST_LOG_MAX_BATCH}: past it, the oldest
+     * rows are dropped, successes before errors, and an error row is never dropped
+     * while a success remains. The retry runs only while rows are buffered, and any
+     * dispatch arriving meanwhile flushes as usual.
+     */
+    private keepRefusedRequestLogRows(rows: { isError: boolean; values: RequestLogRowValues }[]): void {
+        this.pendingRequestLog.unshift(...rows);
+
+        while (this.pendingRequestLog.length > REQUEST_LOG_MAX_BATCH) {
+            const oldestSuccess = this.pendingRequestLog.findIndex((row) => !row.isError);
+
+            this.pendingRequestLog.splice(oldestSuccess === -1 ? 0 : oldestSuccess, 1);
+        }
+
+        this.armRequestLogTimer();
     }
 
     /**

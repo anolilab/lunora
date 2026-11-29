@@ -1,3 +1,4 @@
+import { LunoraError } from "@lunora/errors";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { upsertIssueState } from "../../src/issue-state";
@@ -675,6 +676,49 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
                 expect(stored?.identity).toStrictEqual({ plan: "free" });
                 expect(stored?.redactedArgs).toStrictEqual({ filter: { plan: "free" } });
                 expect([stored?.tablesRead, stored?.tablesWritten]).toStrictEqual([["messages"], ["posts"]]);
+            } finally {
+                database.close();
+            }
+        });
+
+        it("stops at a SHARD_UNAVAILABLE refusal, skips the trim, and reports where, so a retry writes each row once", () => {
+            expect.assertions(5);
+
+            const database = createHarness();
+            let refuseNext = false;
+            let trims = 0;
+            const refusing: SqlHarness["sql"] = {
+                exec: <Row = Record<string, unknown>>(query: string, ...params: unknown[]) => {
+                    const statement = query.trimStart();
+
+                    if (refuseNext && statement.startsWith("INSERT")) {
+                        refuseNext = false;
+
+                        throw new LunoraError("SHARD_UNAVAILABLE", "shard busy");
+                    }
+
+                    if (statement.startsWith("DELETE")) {
+                        trims += 1;
+                    }
+
+                    return database.sql.exec<Row>(query, ...params);
+                },
+            };
+
+            try {
+                const rows = ["a:1", "b:2", "c:3", "d:4"].map((functionPath) => buildRequestLogRow(entry({ functionPath })));
+
+                appendRequestLogRows(refusing, rows.slice(0, 2));
+                refuseNext = true;
+
+                const consumed = appendRequestLogRows(refusing, rows.slice(2));
+
+                expect(consumed).toBe(0);
+                expect(trims).toBe(1);
+
+                expect(appendRequestLogRows(refusing, rows.slice(2))).toBe(2);
+                expect(trims).toBe(2);
+                expect(readRequestLog(database.sql, { limit: 100 }).map((row) => row.functionPath)).toStrictEqual(["d:4", "c:3", "b:2", "a:1"]);
             } finally {
                 database.close();
             }

@@ -35,6 +35,7 @@
  * It must not grow into a pipeline.
  */
 
+import { isLunoraError } from "@lunora/errors";
 import { fingerprintError } from "@lunora/fingerprint";
 import type { SqlExec } from "@lunora/shard-engine";
 import { createRedactor, standardRules } from "@visulima/redact";
@@ -1087,6 +1088,9 @@ const buildRequestLogRow = (entry: AppendRequestLogEntry, captureRaw = false): R
     ];
 };
 
+/** The host's transient "not this instant" refusal: retryable, and raised before the statement ran. */
+const isShardRefusal = (error: unknown): boolean => isLunoraError(error) && error.code === "SHARD_UNAVAILABLE";
+
 /**
  * Insert built rows (see {@link buildRequestLogRow}) in order, so `seq` follows
  * it, then trim the log to the most recent `retention` rows (default
@@ -1107,17 +1111,35 @@ const buildRequestLogRow = (entry: AppendRequestLogEntry, captureRaw = false): R
  * afterwards. A failed row is simply missing; the rest keep dispatch order in `seq`.
  * A failing trim is rethrown too, and leaves the table above `retention` until the
  * next call's trim.
+ *
+ * A `SHARD_UNAVAILABLE` refusal is different: the Node host refuses SQL issued
+ * outside an open transaction's task before the statement runs, so nothing of the
+ * refused row landed and a later retry can write it. The append stops at the first
+ * refused row, skips the trim (it would be refused too) and returns without
+ * throwing; rows from that index on were not written, and nothing before it is
+ * written twice when the caller retries only those. A non-transient failure earlier
+ * in the same call is then not rethrown; its row is simply counted as consumed.
+ * @returns how many of `rows`, from the start, were consumed (written, or dropped by
+ * a non-transient failure); `rows.length` unless a refusal stopped the append
  */
-const appendRequestLogRows = (sql: SqlExec, rows: ReadonlyArray<RequestLogRowValues>, options: { retention?: number } = {}): void => {
+const appendRequestLogRows = (sql: SqlExec, rows: ReadonlyArray<RequestLogRowValues>, options: { retention?: number } = {}): number => {
     if (rows.length === 0) {
-        return;
+        return 0;
     }
 
-    ensureRequestLogTable(sql);
+    try {
+        ensureRequestLogTable(sql);
+    } catch (error) {
+        if (isShardRefusal(error)) {
+            return 0;
+        }
+
+        throw error;
+    }
 
     let failure: { error: unknown } | undefined;
 
-    for (const row of rows) {
+    for (const [index, row] of rows.entries()) {
         try {
             runSql(
                 sql,
@@ -1127,6 +1149,10 @@ const appendRequestLogRows = (sql: SqlExec, rows: ReadonlyArray<RequestLogRowVal
                 ...row,
             );
         } catch (error) {
+            if (isShardRefusal(error)) {
+                return index;
+            }
+
             failure ??= { error };
         }
     }
@@ -1140,6 +1166,8 @@ const appendRequestLogRows = (sql: SqlExec, rows: ReadonlyArray<RequestLogRowVal
     if (failure !== undefined) {
         throw failure.error;
     }
+
+    return rows.length;
 };
 
 /**

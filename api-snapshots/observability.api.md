@@ -1015,7 +1015,7 @@ interface TracerDeps {
 ```ts
 const appendRequestLogRows: (sql: SqlExec, rows: ReadonlyArray<RequestLogRowValues>, options?: {
     retention?: number;
-}) => void;
+}) => number;
 ```
 
 ### `applyHostRootSpan` (const)
