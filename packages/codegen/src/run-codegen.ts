@@ -210,8 +210,9 @@ const assertNoMaskedShapeTable = (shapes: ReadonlyArray<ShapeIR>, maskMetadata: 
 };
 
 /**
- * Ceiling on the infer → render → re-infer loop below. Cold trees were measured
- * converging on the fourth pass, so the cap sits above that with room. It is a spin guard, not a correctness guarantee — see
+ * Ceiling on the infer → render → re-infer loop below. A cold tree needs two
+ * passes (render, then confirm) and a warm tree one, as long as every rendered type
+ * reads the same to a fresh checker; the cap sits well above that. It is a spin guard, not a correctness guarantee — see
  * {@link inferToFixpoint} for what happens when it is reached.
  */
 const MAX_INFERENCE_PASSES = 8;
