@@ -1,3 +1,7 @@
+## @lunora/platform-node [1.0.0-alpha.229](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.228...@lunora/platform-node@1.0.0-alpha.229) (2026-11-29)
+
+- perf(platform-node): stop a scheduled-job backlog from stalling start-up (#1769)
+
 ## @lunora/platform-node [1.0.0-alpha.228](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.227...@lunora/platform-node@1.0.0-alpha.228) (2026-11-29)
 
 - perf(do)!: write successful request-log rows in batches (#1758)
