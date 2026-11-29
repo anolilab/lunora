@@ -1,4 +1,4 @@
-import { readLinkedProject, resolveDeployDriver } from "@lunora/config";
+import { readLinkedProject, resolveDeployDriver } from "@lunora/config/cli";
 
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";

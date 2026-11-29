@@ -12,7 +12,7 @@
  * the admin base URL) instead of guessing a port: the Vite flavor bumps to the
  * next free port when 5173 is taken, and no hardcoded default survives that.
  */
-import { readLiveDevServerState } from "@lunora/config";
+import { readLiveDevServerState } from "@lunora/config/cli";
 
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";

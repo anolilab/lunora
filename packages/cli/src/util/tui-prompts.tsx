@@ -13,7 +13,7 @@
  * automation never blocks. Escape (and Ctrl-C) cancels back to the default too.
  */
 import type { BadgeSpec, MultiSelectOption, SelectOption } from "@lunora/config";
-import { ACCENT, BADGE_COLUMN_WIDTH, badgeLead, badgeWidth, isInteractive, LUNA_ART, LUNA_NAME, LUNA_SIGNOFF, padBadge } from "@lunora/config";
+import { ACCENT, BADGE_COLUMN_WIDTH, badgeLead, badgeWidth, isInteractive, LUNA_ART, LUNA_NAME, LUNA_SIGNOFF, padBadge } from "@lunora/config/cli";
 import { render } from "@visulima/tui";
 import { Box } from "@visulima/tui/components/box";
 import { Text } from "@visulima/tui/components/text";

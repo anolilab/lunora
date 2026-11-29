@@ -7,7 +7,7 @@
  * checked LESS than the deploy it precedes.
  */
 import type { DevProcessSpawner } from "@lunora/config";
-import { resolveDeployDriver, resolveLazyFunctions } from "@lunora/config";
+import { resolveDeployDriver, resolveLazyFunctions } from "@lunora/config/cli";
 
 import type { ApiSpec } from "../../util/api-spec";
 import { parseApiSpec } from "../../util/api-spec";

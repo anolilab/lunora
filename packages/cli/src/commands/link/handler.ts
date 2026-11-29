@@ -2,7 +2,7 @@ import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import type { LinkedProject } from "@lunora/config";
-import { LINKED_PROJECT_FILE, writeLinkedProject } from "@lunora/config";
+import { LINKED_PROJECT_FILE, writeLinkedProject } from "@lunora/config/cli";
 
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
