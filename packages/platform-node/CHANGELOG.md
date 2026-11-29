@@ -1,3 +1,7 @@
+## @lunora/platform-node [1.0.0-alpha.227](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.226...@lunora/platform-node@1.0.0-alpha.227) (2026-11-29)
+
+- perf(platform-node): restore backpressure, cap frames, range-scan kv, drain queues (#1757)
+
 ## @lunora/platform-node [1.0.0-alpha.226](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.225...@lunora/platform-node@1.0.0-alpha.226) (2026-11-27)
 
 - fix(scheduler)!: scope a fixed dedupKey by user and function (#1722)

@@ -1,6 +1,6 @@
 {
     "name": "@lunora/platform-node",
-    "version": "1.0.0-alpha.226",
+    "version": "1.0.0-alpha.227",
     "description": "Node implementation of the Lunora platform contracts: ShardHost, SocketHost, ShardDirectory, ShardKvStore, SchedulerHost over better-sqlite3 and an in-process socket registry (dev/test target)",
     "keywords": [
         "better-sqlite3",
@@ -62,7 +62,7 @@
         "@lunora/d1": "^1.0.0-alpha.238",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
         "@lunora/mail": "^1.0.0-alpha.140",
-        "@lunora/platform": "^1.0.0-alpha.83",
+        "@lunora/platform": "^1.0.0-alpha.84",
         "@lunora/queue": "^1.0.0-alpha.146",
         "@lunora/runtime": "^1.0.0-alpha.305",
         "@lunora/scheduler": "^1.0.0-alpha.175",

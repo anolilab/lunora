@@ -1,3 +1,7 @@
+## @lunora/platform [1.0.0-alpha.84](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.83...@lunora/platform@1.0.0-alpha.84) (2026-11-29)
+
+- perf(platform-node): restore backpressure, cap frames, range-scan kv, drain queues (#1757)
+
 ## @lunora/platform [1.0.0-alpha.83](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.82...@lunora/platform@1.0.0-alpha.83) (2026-11-20)
 
 - feat(cloud)!: lunora cloud control plane on workers for platforms (#85)
