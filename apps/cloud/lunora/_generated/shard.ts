@@ -1162,8 +1162,13 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 return;
             }
 
-            this.blockedUniqueIndexes = runShardMigrations(this.sql as SqlExec, schema as unknown as SchemaLike, { cdc: config.cdc ?? false, deferBlockedUniqueIndexes: true, schemaSnapshot: LUNORA_SCHEMA_SNAPSHOT });
-            this.migrationPassRan();
+            try {
+                this.blockedUniqueIndexes = runShardMigrations(this.sql as SqlExec, schema as unknown as SchemaLike, { cdc: config.cdc ?? false, deferBlockedUniqueIndexes: true, schemaSnapshot: LUNORA_SCHEMA_SNAPSHOT });
+            } finally {
+                // A pass that fails partway may already have created `__cdc_log` or touched a companion.
+                this.migrationPassRan();
+            }
+
             this.migrated = this.blockedUniqueIndexes.length === 0;
             this.migrationRetryAt = now + BLOCKED_MIGRATION_RETRY_MS;
 
