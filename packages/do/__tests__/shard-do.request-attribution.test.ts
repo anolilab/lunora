@@ -17,7 +17,7 @@ import createSqliteExec from "./_helpers/node-sqlite";
 /**
  * A shard whose handlers stamp a read through the real ctx-db read hook, park on
  * a per-path gate, and expose one seam (`parkOnFlush`) that runs after a
- * dispatch has written its request-log row but before its `finally` clears the
+ * dispatch has recorded its request-log entry but before its `finally` clears the
  * per-request state — the window a concurrent dispatch resumes in.
  */
 class AttributionShard extends ShardDO {
@@ -46,6 +46,11 @@ class AttributionShard extends ShardDO {
         await this.gates.get(functionPath);
 
         return { ok: true };
+    }
+
+    // Widened so this suite reads `__lunora_reqlog__` directly through the same flush every reader takes.
+    public override flushRequestLog(): void {
+        super.flushRequestLog();
     }
 
     protected override isCacheableQuery(): boolean {
@@ -119,8 +124,8 @@ describe("shardDO request-log attribution", () => {
 
             await enteredB.wait;
 
-            // Resume B only once A has resolved its cached query AND written its
-            // own request-log row — the window where the shared fields still held
+            // Resume B only once A has resolved its cached query AND recorded its
+            // own request-log entry — the window where the shared fields still held
             // A's numbers and B was about to read them as its own.
             shard.parkOnFlush = async () => {
                 gateB.open();
@@ -130,6 +135,7 @@ describe("shardDO request-log attribution", () => {
             gateA.open();
 
             await a;
+            shard.flushRequestLog();
 
             const rows = readRequestLog(database.sql);
             const byPath = new Map(rows.map((row) => [row.functionPath, row]));

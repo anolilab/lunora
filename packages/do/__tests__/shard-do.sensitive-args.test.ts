@@ -31,6 +31,11 @@ class SensitiveShard extends ShardDO {
         return { ok: true };
     }
 
+    // Widened so this suite reads `__lunora_reqlog__` directly through the same flush every reader takes.
+    public override flushRequestLog(): void {
+        super.flushRequestLog();
+    }
+
     // eslint-disable-next-line class-methods-use-this -- test double: the marked names are fixed per path
     protected override sensitiveArgNames(functionPath: string): ReadonlySet<string> {
         return functionPath.startsWith("vault:") ? new Set(["value"]) : new Set();
@@ -64,6 +69,7 @@ describe("shardDO request log masks v.sensitive arguments", () => {
             const shard = new SensitiveShard(makeState(database), {});
 
             await shard.fetch(rpc("vault:store", { label: "primary", value: SECRET }));
+            shard.flushRequestLog();
 
             const [row] = readRequestLog(database.sql);
 
@@ -122,6 +128,7 @@ describe("shardDO request log masks v.sensitive arguments", () => {
             const shard = new SensitiveShard(makeState(database), {});
 
             await shard.fetch(rpc("vault:store", { label: "primary", value: true }));
+            shard.flushRequestLog();
 
             const [row] = readRequestLog(database.sql);
 
@@ -141,6 +148,7 @@ describe("shardDO request log masks v.sensitive arguments", () => {
             const shard = new SensitiveShard(makeState(database), {});
 
             await shard.fetch(rpc("notes:save", { label: "primary", value: SECRET }));
+            shard.flushRequestLog();
 
             const [row] = readRequestLog(database.sql);
 

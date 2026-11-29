@@ -26,7 +26,7 @@ import type {
     TraceAnchor,
 } from "@lunora/observability";
 import {
-    appendRequestLogEntry,
+    appendRequestLogEntries,
     applyHostRootSpan,
     buildSecurityAudit,
     createDatabaseTally,
@@ -3217,6 +3217,23 @@ abstract class ShardDO {
      * hibernation/restart — drives the `unused_index` runtime advisory.
      */
     private readonly usedIndexes = new Set<string>();
+
+    /**
+     * Successful request-log rows not yet written, in dispatch order, each already
+     * deploy-attributed and timestamped at its dispatch. Written as one batch every
+     * `metricsFlushEvery()` entries, before any error or container row, and before
+     * every read of `__lunora_reqlog__` (see {@link ShardDO.flushRequestLog}).
+     * Accepted loss: an instance evicted while entries sit here loses at most one
+     * flush interval of SUCCESSFUL rows. Errors are never buffered.
+     *
+     * A live Logs/Issues view in production therefore updates per batch (at most
+     * one flush interval of successful dispatches late), and at once on an error
+     * or a read. Writing through while such a view is open would need to know one
+     * is: the socket table index keeps no per-table count, and those views are
+     * admin-wildcard memos that match every table, so finding one is a scan over
+     * every socket per dispatch.
+     */
+    private readonly pendingRequestLog: AppendRequestLogEntry[] = [];
 
     /**
      * Per-function counters and the coalesced durable delta. Built from thunks,
@@ -8992,6 +9009,20 @@ abstract class ShardDO {
         this.currentRequestUserId = scope.userId;
     }
 
+    /**
+     * Write the buffered successful rows so a read of `__lunora_reqlog__` is never
+     * stale: every reader of the table calls this first, as `flushUnwrittenMetrics`
+     * does for the metric tables. It does not mark the table changed, because a read
+     * can run inside another dispatch or a subscription refresh, whose changed-table
+     * set would then claim a write it never made; other live views catch up on the
+     * next write-flush.
+     */
+    protected flushRequestLog(): void {
+        const config = this.requestLogConfig();
+
+        this.writePendingRequestLog({ captureRaw: config.captureRaw, retention: config.retention });
+    }
+
     /** The `connect` control frame: verify a pending socket, send its identity, and fire `onConnect` once. */
     // eslint-disable-next-line sonarjs/cognitive-complexity -- the `connect` handshake: pending-credential check, identity frame, then the persisted-once `onConnect`; the steps share one attachment copy and must stay in order
     private async handleConnectFrame(ws: ShardSocketLike, envelope: SubscriptionEnvelope): Promise<void> {
@@ -12616,7 +12647,7 @@ abstract class ShardDO {
      * Best-effort, exactly like `recordFunctionCall`'s durable upsert: a SQL
      * failure (e.g. a test double without a `sql` handle) must NEVER turn a
      * served request into a failed one, so it is swallowed. Args are redacted
-     * inside `appendRequestLogEntry` so a raw value never reaches the table.
+     * inside `appendRequestLogEntries` so a raw value never reaches the table.
      *
      * The correlated fields all come from data the dispatch already holds, with
      * no extra hot-path bookkeeping. `tablesWritten` is snapshotted from
@@ -12687,7 +12718,9 @@ abstract class ShardDO {
             userId: this.getCurrentUserId(),
         };
 
-        this.persistRequestLog(entry, config);
+        // Dev writes through so a developer's live Logs view never lags; in
+        // production a success waits for its batch.
+        this.persistRequestLog(entry, config, outcome === "ok" && !isDevEnvironment(this.env));
     }
 
     /**
@@ -12708,14 +12741,26 @@ abstract class ShardDO {
      * summary stream (successful OKs too) stays opt-in behind
      * `LUNORA_REQUEST_LOG_EMIT` so a hot shard doesn't emit a line per call.
      */
-    private persistRequestLog(entry: AppendRequestLogEntry, config: { captureRaw: boolean; emit: boolean; retention: number | undefined }): void {
+    private persistRequestLog(
+        entry: AppendRequestLogEntry,
+        config: { captureRaw: boolean; emit: boolean; retention: number | undefined },
+        buffered = false,
+    ): void {
         const writeOptions: RequestLogWriteOptions = { captureRaw: config.captureRaw, retention: config.retention };
+        // Attributed now, not at flush: a deploy landing mid-batch must not relabel
+        // rows that ran on the previous version.
         const attributed = this.attributeToDeploy(entry);
 
-        try {
-            appendRequestLogEntry(this.shardHost.sql, attributed, writeOptions);
-        } catch {
-            // Best-effort: never let request-log persistence fail the caller.
+        this.pendingRequestLog.push(attributed);
+
+        if (!buffered) {
+            // An unbuffered row carries the buffered ones ahead of it, so `seq` keeps dispatch order.
+            this.writePendingRequestLog(writeOptions);
+        } else if (this.pendingRequestLog.length >= this.functionMetrics.metricsFlushEvery() && this.writePendingRequestLog(writeOptions)) {
+            // The rows landed through raw SQL the change tracker cannot see. Marking
+            // here, at the write, is what lets the dispatch's own flush re-run the
+            // live Logs/Issues subscriptions over rows that now exist.
+            this.recordChangedTable(REQUEST_LOG_TABLE);
         }
 
         if (config.emit || attributed.outcome === "error") {
@@ -12724,6 +12769,29 @@ abstract class ShardDO {
             } catch {
                 // Best-effort: never let event emission fail the caller.
             }
+        }
+    }
+
+    /**
+     * Write every buffered request-log row. Best-effort and never retried: the
+     * buffer is emptied before the write, so a failing SQL handle drops the batch
+     * instead of failing the request or growing the buffer forever.
+     * @returns whether any rows were written
+     */
+    private writePendingRequestLog(writeOptions: RequestLogWriteOptions): boolean {
+        if (this.pendingRequestLog.length === 0) {
+            return false;
+        }
+
+        const batch = this.pendingRequestLog.splice(0);
+
+        try {
+            appendRequestLogEntries(this.shardHost.sql, batch, writeOptions);
+
+            return true;
+        } catch {
+            // Best-effort: never let request-log persistence fail the caller.
+            return false;
         }
     }
 
@@ -12884,10 +12952,14 @@ abstract class ShardDO {
         }
 
         if (functionPath === ADMIN_FUNCTIONS.getRequestLog) {
+            this.flushRequestLog();
+
             return readAdminRequestLog(sql, args);
         }
 
         if (functionPath === ADMIN_FUNCTIONS.getIssues) {
+            this.flushRequestLog();
+
             return readAdminIssues(sql, args);
         }
 
@@ -12906,8 +12978,9 @@ abstract class ShardDO {
         }
 
         if (functionPath === ADMIN_FUNCTIONS.runSql) {
-            // The console can query the internal metric tables directly.
+            // The console can query the internal metric and request-log tables directly.
             this.functionMetrics.flushUnwrittenMetrics();
+            this.flushRequestLog();
 
             return readAdminRunSql(sql, args);
         }

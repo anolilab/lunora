@@ -348,6 +348,27 @@ class FunctionMetrics {
         }
     }
 
+    /**
+     * Dispatches per durable metric write (env `LUNORA_METRICS_FLUSH_EVERY`): a positive
+     * integer, default {@link DEFAULT_METRICS_FLUSH_EVERY} (8). Unset, blank, fractional,
+     * non-numeric or < 1 values fall back to the default. An evicted DO loses at most N-1
+     * dispatches of un-flushed counters (7 by default); errored or conflicted dispatches
+     * and minute-boundary crossings still flush immediately. Set 1 to write every dispatch.
+     */
+    public metricsFlushEvery(): number {
+        // A bare number in wrangler config arrives as a number, not a string.
+        const raw = ((this.host.env() ?? {}) as { LUNORA_METRICS_FLUSH_EVERY?: unknown }).LUNORA_METRICS_FLUSH_EVERY;
+        let value = Number.NaN;
+
+        if (typeof raw === "number") {
+            value = raw;
+        } else if (typeof raw === "string" && raw.trim() !== "") {
+            value = Number(raw);
+        }
+
+        return Number.isInteger(value) && value >= 1 ? value : DEFAULT_METRICS_FLUSH_EVERY;
+    }
+
     /** Fold one completed dispatch into {@link FunctionMetrics.pendingFunctionMetrics}. */
     private foldFunctionMetric(
         functionPath: string,
@@ -507,27 +528,6 @@ class FunctionMetrics {
                 `[@lunora/do] metric write failed, dropped ${String(droppedFunctions)} function deltas and ${String(droppedStatements)} statement samples: ${message}`,
             );
         }
-    }
-
-    /**
-     * Dispatches per durable metric write (env `LUNORA_METRICS_FLUSH_EVERY`): a positive
-     * integer, default {@link DEFAULT_METRICS_FLUSH_EVERY} (8). Unset, blank, fractional,
-     * non-numeric or < 1 values fall back to the default. An evicted DO loses at most N-1
-     * dispatches of un-flushed counters (7 by default); errored or conflicted dispatches
-     * and minute-boundary crossings still flush immediately. Set 1 to write every dispatch.
-     */
-    private metricsFlushEvery(): number {
-        // A bare number in wrangler config arrives as a number, not a string.
-        const raw = ((this.host.env() ?? {}) as { LUNORA_METRICS_FLUSH_EVERY?: unknown }).LUNORA_METRICS_FLUSH_EVERY;
-        let value = Number.NaN;
-
-        if (typeof raw === "number") {
-            value = raw;
-        } else if (typeof raw === "string" && raw.trim() !== "") {
-            value = Number(raw);
-        }
-
-        return Number.isInteger(value) && value >= 1 ? value : DEFAULT_METRICS_FLUSH_EVERY;
     }
 }
 

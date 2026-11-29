@@ -42,6 +42,11 @@ class SamplingShard extends ShardDO {
 
         return { ok: true };
     }
+
+    // Widened so this suite reads `__lunora_reqlog__` directly through the same flush every reader takes.
+    public override flushRequestLog(): void {
+        super.flushRequestLog();
+    }
 }
 
 /**
@@ -399,6 +404,7 @@ describe("shardDO trace sampling", () => {
 
             releaseSlow();
             await slow;
+            shard.flushRequestLog();
 
             const rows = readRequestLog(database.sql);
             const byPath = new Map(rows.map((row) => [row.functionPath, row.traceId]));
