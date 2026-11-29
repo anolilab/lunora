@@ -48,6 +48,14 @@ const DEFAULTS = {
     visibilityTimeoutMs: 30_000,
 };
 
+/**
+ * How long one `poll()` keeps delivering further batches of a queue that still has full ones due. The
+ * Node container polls the mail queue every 1,000 ms (`MAIL_POLL_INTERVAL_MS` in the CLI's
+ * `node-container.ts`) and skips a tick while a poll is in flight, so a poll bounded at one interval
+ * keeps that cadence and the next tick carries on. Each queue still gets its first batch past the budget.
+ */
+const POLL_DRAIN_BUDGET_MS = 1000;
+
 /** Cloudflare caps a per-message delay at 24 hours. */
 const MAX_DELAY_SECONDS = 86_400;
 
@@ -289,9 +297,11 @@ interface NodeQueueHost<Queues extends Record<string, { isLunoraQueue: true }>> 
     readonly env: Record<string, unknown>;
 
     /**
-     * Deliver every batch currently due, one per queue per call, and return how
-     * many batches were delivered. Drives the consumer — nothing here runs on a
-     * timer, because this host has no dev server to own one yet.
+     * Deliver the batches currently due, queue by queue, and return how many
+     * batches were delivered. Each queue gets at least one batch, then further
+     * ones while the poll is inside its time budget. Drives the consumer —
+     * nothing here runs on a timer, because this host has no dev server to own
+     * one yet.
      */
     poll: (now?: number) => Promise<number>;
 }
@@ -350,8 +360,10 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
     const oldestPending = database.prepare<[string, number], { enqueued_at: number }>(
         "SELECT enqueued_at FROM _lunora_queue_messages WHERE queue = ? AND state = 'pending' AND visible_at <= ? ORDER BY enqueued_at LIMIT 1",
     );
-    const countPending = database.prepare<[string, number], { n: number }>(
-        "SELECT COUNT(*) AS n FROM _lunora_queue_messages WHERE queue = ? AND state = 'pending' AND visible_at <= ?",
+    // Capped at the batch size: the count only decides between "none", "a partial batch" and "a full one",
+    // and an uncapped COUNT walks every due row on each poll.
+    const countPending = database.prepare<[string, number, number], { n: number }>(
+        "SELECT COUNT(*) AS n FROM (SELECT 1 FROM _lunora_queue_messages WHERE queue = ? AND state = 'pending' AND visible_at <= ? LIMIT ?)",
     );
     const listDead = database.prepare<[string], MessageRow>("SELECT * FROM _lunora_queue_messages WHERE queue = ? AND state = 'dead' ORDER BY enqueued_at");
     // Scoped to the queues this host declared: the table is shared, and a row of another host's
@@ -430,12 +442,15 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
         insert.run(randomUUID(), queueName, encoded, contentType, now + delay, now);
     };
 
-    /** Settle one message: ack deletes it, retry re-arms it, an exhausted retry dead-letters or parks it. */
-    const settle = (row: MessageRow, queue: CompiledQueue, outcome: "ack" | "retry", retryDelaySeconds: number | undefined, now: number): void => {
+    /**
+     * Settle one message: ack deletes it, retry re-arms it, an exhausted retry dead-letters or parks it.
+     * Returns whether the message is due again at `now`, a retry with no delay.
+     */
+    const settle = (row: MessageRow, queue: CompiledQueue, outcome: "ack" | "retry", retryDelaySeconds: number | undefined, now: number): boolean => {
         if (outcome === "ack") {
             remove.run(row.id);
 
-            return;
+            return false;
         }
 
         const maxRetries = queue.definition.maxRetries ?? DEFAULTS.maxRetries;
@@ -463,12 +478,14 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
                 remove.run(row.id);
             }
 
-            return;
+            return false;
         }
 
         const delay = delayMs(retryDelaySeconds ?? queue.definition.retryDelay ?? DEFAULTS.retryDelaySeconds);
 
         reschedule.run(now + delay, row.id);
+
+        return delay === 0;
     };
 
     const bindings: Record<string, QueueBindingLike> = {};
@@ -547,13 +564,19 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
         env[queueBindingName(queue.exportName)] = binding;
     }
 
-    /** Assemble and deliver one batch for `queue`, or return false when nothing is due. */
-    const deliverOne = async (queue: CompiledQueue, now: number): Promise<boolean> => {
+    /**
+     * Assemble and deliver one batch for `queue`: `"none"` when nothing is due, `"more"` when the batch was
+     * full and none of its messages is due again at `now` (so the queue may hold a further batch), and
+     * `"last"` otherwise. A partial batch emptied the queue when it was claimed, so whatever is due after
+     * it (a requeue, a retry with no delay, a send from the handler) was made due by this poll and waits
+     * for the next one, as it did when a poll delivered a single batch.
+     */
+    const deliverOne = async (queue: CompiledQueue, now: number): Promise<"last" | "more" | "none"> => {
         const maxBatchSize = Math.min(Math.max(1, queue.definition.maxBatchSize ?? DEFAULTS.maxBatchSize), 100);
-        const pending = countPending.get(queue.name, now)?.n ?? 0;
+        const pending = countPending.get(queue.name, now, maxBatchSize)?.n ?? 0;
 
         if (pending === 0) {
-            return false;
+            return "none";
         }
 
         // A partial batch waits for `maxBatchTimeout` so a trickle of messages
@@ -566,7 +589,7 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
             const timeoutMs = Math.min(Math.max(0, queue.definition.maxBatchTimeout ?? DEFAULTS.maxBatchTimeoutSeconds), 60) * 1000;
 
             if (oldest !== undefined && now - oldest < timeoutMs) {
-                return false;
+                return "none";
             }
         }
 
@@ -578,7 +601,7 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
         const rows = database.transaction(() => claimBatch.all(now + visibilityTimeoutMs, queue.name, now, maxBatchSize)).immediate();
 
         if (rows.length === 0) {
-            return false;
+            return "none";
         }
 
         const decided = new Map<string, { delaySeconds?: number; outcome: "ack" | "retry" }>();
@@ -626,15 +649,19 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
         // Settled on the batch's own clock. `poll(now)` is the caller's notion of
         // time and a retry delay measured against `Date.now()` instead would drift
         // from it by however long the handler ran.
-        database.transaction(() => {
+        const redue = database.transaction(() => {
+            let anyDue = false;
+
             for (const row of rows) {
                 const decision = decided.get(row.id);
 
-                settle(row, queue, decision?.outcome ?? undecided, decision?.delaySeconds, now);
+                anyDue = settle(row, queue, decision?.outcome ?? undecided, decision?.delaySeconds, now) || anyDue;
             }
+
+            return anyDue;
         })();
 
-        return true;
+        return redue || rows.length < maxBatchSize ? "last" : "more";
     };
 
     const host: NodeQueueHost<Queues> = {
@@ -648,6 +675,7 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
         },
         env,
         poll: async (now = clock()): Promise<number> => {
+            const started = clock();
             let delivered = 0;
 
             for (const queue of compiled) {
@@ -657,9 +685,16 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
                     continue;
                 }
 
+                // Drained batch after batch, so a backlog is not held to one batch per poll. Only a full
+                // batch with nothing re-armed for `now` continues: a message retried with no delay would
+                // otherwise be redelivered at once and spend its retries in one poll.
                 // eslint-disable-next-line no-await-in-loop -- queues are settled one at a time so a batch's writes land before the next queue is claimed
-                if (await deliverOne(queue, now)) {
+                for (let outcome = await deliverOne(queue, now); outcome !== "none"; outcome = await deliverOne(queue, now)) {
                     delivered += 1;
+
+                    if (outcome === "last" || clock() - started >= POLL_DRAIN_BUDGET_MS) {
+                        break;
+                    }
                 }
             }
 
