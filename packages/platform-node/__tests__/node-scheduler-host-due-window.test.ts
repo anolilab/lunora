@@ -265,6 +265,118 @@ describe("createNodeSchedulerHost due window", () => {
         }
     });
 
+    it("holds the process and logs when a window read throws, and the next pass delivers", async () => {
+        expect.assertions(3);
+
+        vi.useFakeTimers({ now: NOW });
+
+        const database = new Database(":memory:");
+
+        createSchema(database);
+        seedJobs(database, 1, NOW.getTime() - 1000);
+
+        let failures = 1;
+        const failing = new Proxy(database, {
+            get(target, name) {
+                if (name === "prepare") {
+                    return (source: string): Database.Statement => {
+                        const statement = target.prepare(source);
+
+                        if (!source.startsWith(WINDOW_SQL_PREFIX)) {
+                            return statement;
+                        }
+
+                        return new Proxy(statement, {
+                            get(inner, member) {
+                                if (member === "all") {
+                                    return (...values: unknown[]): unknown => {
+                                        if (failures > 0) {
+                                            failures -= 1;
+
+                                            throw new Error("SQLITE_BUSY: database is locked");
+                                        }
+
+                                        return inner.all(...values);
+                                    };
+                                }
+
+                                const value: unknown = Reflect.get(inner, member, inner);
+
+                                return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(inner) : value;
+                            },
+                        });
+                    };
+                }
+
+                const value: unknown = Reflect.get(target, name, target);
+
+                return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+            },
+        });
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+        const delivered: string[] = [];
+        const host = createNodeSchedulerHost(failing, {
+            onDispatch: (_functionPath, _args, job) => {
+                delivered.push(job.id);
+            },
+        });
+        const windowTimer = setIntervalSpy.mock.results[0]?.value as ReturnType<typeof setInterval>;
+
+        setIntervalSpy.mockRestore();
+
+        try {
+            expect([windowTimer.hasRef(), error.mock.calls.length]).toStrictEqual([true, 1]);
+
+            // The next interval pass is at 30 s; the zero-delay timer it arms lands a millisecond on.
+            await vi.advanceTimersByTimeAsync(30_100);
+
+            expect(delivered).toStrictEqual(["seeded-0"]);
+            expect(windowTimer.hasRef()).toBe(false);
+        } finally {
+            host.dispose();
+            error.mockRestore();
+            database.close();
+        }
+    });
+
+    it("arms the rows behind a full batch as soon as the batch is cancelled, not at the next window pass", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers({ now: NOW });
+
+        const database = new Database(":memory:");
+
+        createSchema(database);
+
+        const batch = seedJobs(database, 1000, NOW.getTime() + 5000);
+        const behind = seedJobs(database, 5, NOW.getTime() + 10_000, null, "behind");
+        const delivered: string[] = [];
+        const host = createNodeSchedulerHost(database, {
+            onDispatch: (_functionPath, _args, job) => {
+                delivered.push(job.id);
+            },
+        });
+
+        try {
+            for (const id of batch) {
+                // eslint-disable-next-line no-await-in-loop -- each cancel is its own scheduler call, as a caller would make them
+                await host.scheduler.cancel(id);
+            }
+
+            await vi.advanceTimersByTimeAsync(9999);
+
+            expect(delivered).toHaveLength(0);
+
+            await vi.advanceTimersByTimeAsync(1);
+
+            expect(delivered).toStrictEqual(behind);
+        } finally {
+            host.dispose();
+            database.close();
+        }
+    });
+
     it("holds the process open while a job is pending, and lets it go when none is or once suspended", async () => {
         expect.assertions(6);
 

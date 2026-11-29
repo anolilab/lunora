@@ -610,6 +610,7 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
 
     /** Whether the last window pass hit {@link ARM_BATCH}, so more due rows may be waiting behind it. */
     let lastPassFull = false;
+    let passRunning = false;
 
     /**
      * Arm every pending row due within {@link ARM_WINDOW_MS} that has no timer yet. A row held
@@ -653,25 +654,48 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
 
         try {
             rows = selectPendingDueBy.all(horizon, now + ARM_WINDOW_MS / 2 - CLAIM_LEASE_MS, ARM_BATCH);
-        } catch {
+        } catch (error) {
+            // Nothing was armed, so hold the process for the next pass, which reconciles the hold.
+            windowTimer?.ref();
+            // eslint-disable-next-line no-console -- a failed read leaves due jobs unarmed until the next pass, and nothing else would show why
+            console.error("[@lunora/platform-node] scheduler window pass could not read pending jobs; the next pass tries again", error);
+
             return;
         }
 
         lastPassFull = rows.length === ARM_BATCH;
+        passRunning = true;
 
-        for (const row of rows) {
-            const due = row.claimed_at === null ? row.scheduled_for : Math.max(row.scheduled_for, row.claimed_at + CLAIM_LEASE_MS);
+        try {
+            for (const row of rows) {
+                const due = row.claimed_at === null ? row.scheduled_for : Math.max(row.scheduled_for, row.claimed_at + CLAIM_LEASE_MS);
 
-            if (due <= horizon && !jobTimers.has(row.id) && !queuedJobs.has(row.id) && !deliveringJobs.has(row.id)) {
-                armJob(row.id, due);
+                if (due <= horizon && !jobTimers.has(row.id) && !queuedJobs.has(row.id) && !deliveringJobs.has(row.id)) {
+                    armJob(row.id, due);
+                }
+
+                if (jobTimers.has(row.id)) {
+                    batchTimers.add(row.id);
+                }
             }
-
-            if (jobTimers.has(row.id)) {
-                batchTimers.add(row.id);
-            }
+        } finally {
+            passRunning = false;
         }
 
         holdProcessWhilePending();
+    };
+
+    /**
+     * Refill once the armed batch is used up: every timer it armed has fired or was cleared, and
+     * nothing is queued. Waiting cannot stall a backlog, since each of those timers is due within the
+     * window (an overdue row's at once), and its delivery settling, or the cancel or park that
+     * cleared it, comes back here. Rows behind a full batch are scheduled no earlier than any row in
+     * it, and the interval pass still runs regardless. Not from inside a pass, which is still arming.
+     */
+    const refillIfBatchUsedUp = (): void => {
+        if (!passRunning && lastPassFull && queuedJobs.size === 0 && batchTimers.size === 0) {
+            armDueWindow();
+        }
     };
 
     /**
@@ -886,14 +910,7 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
                         holdProcessWhilePending();
                         startQueuedDeliveries();
 
-                        // Refill only once the armed batch is used up: every timer it armed has fired
-                        // and nothing is queued. Waiting cannot stall a backlog, since each of those
-                        // timers is due within the window (an overdue row's at once), and its delivery
-                        // settling brings us back here. Rows behind a full batch are scheduled no earlier
-                        // than any row in it, and the interval pass still runs regardless.
-                        if (lastPassFull && queuedJobs.size === 0 && batchTimers.size === 0) {
-                            armDueWindow();
-                        }
+                        refillIfBatchUsedUp();
                     }),
             );
         }
@@ -1108,6 +1125,9 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
             // permanently failed.
             const now = Date.now();
             const cancelled = cancelPendingJob.run(now, id).changes > 0;
+
+            // After the update, so a refill does not read this row as still pending and re-arm it.
+            refillIfBatchUsedUp();
 
             // A host that only cancels never completes a job or restarts, the other
             // two places finished rows are reclaimed.
@@ -1360,6 +1380,7 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
             const retry = decodeRetry(row.retry);
 
             parkJob.run((retry?.maxAttempts ?? DEFAULT_RETRY.maxAttempts) + 1, Date.now(), id);
+            refillIfBatchUsedUp();
             holdProcessWhilePending();
 
             return true;
