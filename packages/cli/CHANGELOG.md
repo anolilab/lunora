@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.515](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.514...@lunora/cli@1.0.0-alpha.515) (2026-11-29)
+
+- perf(cli): keep a large backend's dev start within the default heap (#1752)
+
 ## @lunora/cli [1.0.0-alpha.514](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.513...@lunora/cli@1.0.0-alpha.514) (2026-11-29)
 
 - perf(cli): stop probing for package managers on every run (#1755)

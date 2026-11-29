@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.450](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.449...@lunora/codegen@1.0.0-alpha.450) (2026-11-29)
+
+- perf(cli): keep a large backend's dev start within the default heap (#1752)
+
 ## @lunora/codegen [1.0.0-alpha.449](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.448...@lunora/codegen@1.0.0-alpha.449) (2026-11-29)
 
 - perf(vite): keep the codegen project after a failed run (#1762)
