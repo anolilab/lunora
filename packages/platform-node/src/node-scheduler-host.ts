@@ -634,8 +634,10 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
 
         // A pass inside another task's transaction would read fine, but every claim it leads to
         // waits for that transaction anyway; looking again shortly keeps an overdue job from
-        // sitting out a whole interval.
+        // sitting out a whole interval. Held meanwhile, since holding is safe and the retry's pass
+        // decides it; otherwise an idle process with pending rows could exit before the retry.
         if (inTransaction()) {
+            windowTimer?.ref();
             windowRetryTimer ??= setTimeout(() => {
                 windowRetryTimer = undefined;
                 armDueWindow();

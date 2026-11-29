@@ -227,6 +227,44 @@ describe("createNodeSchedulerHost due window", () => {
         }
     });
 
+    it("holds the process while a pass waits out another task's transaction, and lets go once nothing is pending", async () => {
+        expect.assertions(3);
+
+        vi.useFakeTimers({ now: NOW });
+
+        const database = new Database(":memory:");
+
+        createSchema(database);
+        seedJobs(database, 1, NOW.getTime() - 1000);
+
+        const delivered: string[] = [];
+        const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+
+        database.exec("BEGIN");
+
+        const host = createNodeSchedulerHost(database, {
+            onDispatch: (_functionPath, _args, job) => {
+                delivered.push(job.id);
+            },
+        });
+        const windowTimer = setIntervalSpy.mock.results[0]?.value as ReturnType<typeof setInterval>;
+
+        setIntervalSpy.mockRestore();
+
+        try {
+            expect(windowTimer.hasRef()).toBe(true);
+
+            database.exec("COMMIT");
+            await vi.advanceTimersByTimeAsync(50);
+
+            expect(delivered).toStrictEqual(["seeded-0"]);
+            expect(windowTimer.hasRef()).toBe(false);
+        } finally {
+            host.dispose();
+            database.close();
+        }
+    });
+
     it("holds the process open while a job is pending, and lets it go when none is or once suspended", async () => {
         expect.assertions(6);
 
