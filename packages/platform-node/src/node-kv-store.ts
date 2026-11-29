@@ -54,7 +54,10 @@ interface KvRow {
     value: Buffer;
 }
 
-/** A lone surrogate: a key read back from SQLite never holds one, so such a prefix cannot bound a range. */
+/**
+ * A lone surrogate. better-sqlite3 writes one as U+FFFD, so a stored key never holds one: a prefix with
+ * a lone surrogate matches only by ending in a high surrogate that a stored astral character completes.
+ */
 const LONE_SURROGATE = /\p{Cs}/u;
 
 /**
@@ -87,29 +90,12 @@ const createNodeShardKvStore = (database: Database.Database): NodeShardKvStore =
         "SELECT key, value FROM _lunora_kv WHERE key >= ? AND key < ? ORDER BY key LIMIT ?",
     );
     const fromStatement = database.prepare<[string, number], KvRow>("SELECT key, value FROM _lunora_kv WHERE key >= ? ORDER BY key LIMIT ?");
-    const scanStatement = database.prepare<[], KvRow>("SELECT key, value FROM _lunora_kv ORDER BY key");
-
-    // Every key under a well-formed prefix sorts in one contiguous run starting at the prefix itself, so
-    // rows from `key >= prefix` stop matching once and never match again.
-    const rowsUnder = (prefix: string, limit: number): Iterable<KvRow> => {
-        if (prefix === "") {
-            return fromStatement.all("", limit);
-        }
-
-        if (LONE_SURROGATE.test(prefix)) {
-            // Only a key completing a trailing high surrogate can match. Rare enough to scan for.
-            return scanStatement.all().filter((row) => row.key.startsWith(prefix));
-        }
-
-        const upper = prefixUpperBound(prefix);
-
-        if (upper !== undefined) {
-            return rangeStatement.all(prefix, upper, limit);
-        }
-
+    // Every key under a prefix sorts in one contiguous run starting at `from`, so rows from
+    // `key >= from` stop matching once and never match again.
+    const walkRun = (from: string, prefix: string, limit: number): KvRow[] => {
         const run: KvRow[] = [];
 
-        for (const row of fromStatement.iterate(prefix, limit)) {
+        for (const row of fromStatement.iterate(from, limit)) {
             if (!row.key.startsWith(prefix)) {
                 break;
             }
@@ -118,6 +104,35 @@ const createNodeShardKvStore = (database: Database.Database): NodeShardKvStore =
         }
 
         return run;
+    };
+
+    // The keys completing a trailing high surrogate are the astral characters it leads: from its first
+    // (low surrogate U+DC00) up to the next high surrogate's first.
+    const rowsUnderLoneSurrogate = (prefix: string, limit: number): KvRow[] => {
+        const lead = prefix.slice(0, -1);
+        const high = prefix.codePointAt(prefix.length - 1) ?? 0;
+
+        if (high < 0xd8_00 || high > 0xdb_ff || LONE_SURROGATE.test(lead)) {
+            return [];
+        }
+
+        const lower = `${prefix}\uDC00`;
+
+        return high === 0xdb_ff ? walkRun(lower, prefix, limit) : rangeStatement.all(lower, `${lead}${String.fromCodePoint(high + 1)}\uDC00`, limit);
+    };
+
+    const rowsUnder = (prefix: string, limit: number): KvRow[] => {
+        if (prefix === "") {
+            return fromStatement.all("", limit);
+        }
+
+        if (LONE_SURROGATE.test(prefix)) {
+            return rowsUnderLoneSurrogate(prefix, limit);
+        }
+
+        const upper = prefixUpperBound(prefix);
+
+        return upper === undefined ? walkRun(prefix, prefix, limit) : rangeStatement.all(prefix, upper, limit);
     };
 
     return {

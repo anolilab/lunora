@@ -30,6 +30,9 @@ const KEYS = [
     "😀",
     "😀x",
     "😁",
+    "🦀",
+    "\uDBFF\uDFFF",
+    "\uDBFF\uDFFFz",
     "z",
 ];
 
@@ -81,6 +84,9 @@ describe("createNodeShardKvStore list", () => {
         ["a CJK prefix", "日本"],
         ["a prefix ending in an astral character", "😀"],
         ["a prefix ending in a lone high surrogate", "\uD83D"],
+        ["a prefix ending in the last high surrogate", "\uDBFF"],
+        ["a prefix with a lone surrogate before its end", "\uD83Dx"],
+        ["a prefix ending in a lone low surrogate", "\uDE00"],
         ["a prefix nothing starts with", "q"],
     ])("lists exactly the keys under %s, in key order", async (_name, prefix) => {
         expect.assertions(2);
@@ -140,6 +146,61 @@ describe("createNodeShardKvStore list", () => {
 
         expect(selects).toHaveLength(1);
         expect(plans.every((detail) => detail.startsWith("SEARCH"))).toBe(true);
+    });
+
+    it("stores a lone surrogate as U+FFFD, so a prefix holding one matches no key through it", async () => {
+        expect.assertions(3);
+
+        const database = new Database(":memory:");
+
+        databases.push(database);
+
+        const kv = createNodeShardKvStore(database);
+
+        await kv.put("a\uD800b", 1);
+        await kv.put("a\uD83D", 2);
+
+        await expect(kv.list().then((listed) => [...listed.keys()])).resolves.toStrictEqual(["a\uFFFD", "a\uFFFDb"]);
+        await expect(kv.list({ prefix: "a\uD800" }).then((listed) => listed.size)).resolves.toBe(0);
+        await expect(kv.list({ prefix: "a\uFFFD" }).then((listed) => listed.size)).resolves.toBe(2);
+    });
+
+    it("reads a lone-surrogate prefix through a bounded index range, however many keys share its lead", async () => {
+        expect.assertions(4);
+
+        const statements: string[] = [];
+        const database = new Database(":memory:", {
+            verbose: (sql) => {
+                statements.push(String(sql));
+            },
+        });
+
+        databases.push(database);
+
+        const kv = createNodeShardKvStore(database);
+        const insert = database.prepare<[string, Buffer]>("INSERT INTO _lunora_kv (key, value) VALUES (?, ?)");
+
+        database.transaction(() => {
+            for (let index = 0; index < 2000; index += 1) {
+                insert.run(`p${String(index).padStart(4, "0")}`, Buffer.from([0]));
+            }
+        })();
+        await kv.put("p😀1", 1);
+        await kv.put("p😀2", 2);
+        statements.splice(0);
+
+        await expect(kv.list({ limit: 1, prefix: "p\uD83D" }).then((listed) => [...listed.keys()])).resolves.toStrictEqual(["p😀1"]);
+
+        const selects = statements.filter((sql) => sql.includes("FROM _lunora_kv"));
+
+        expect(selects).toHaveLength(1);
+        expect(selects[0]).toMatch(/LIMIT 1(?:\.0)?$/u);
+        expect(
+            database
+                .prepare<[], { detail: string }>(`EXPLAIN QUERY PLAN ${selects[0] ?? ""}`)
+                .all()
+                .every((row) => row.detail.startsWith("SEARCH")),
+        ).toBe(true);
     });
 
     it("forwards a storage caller's limit through the shard state bridge", async () => {
