@@ -8,6 +8,13 @@ import { createNodeShardState } from "../src/node-shard-state";
 /** UTF-8 byte order: what SQLite's BINARY collation compares and what Cloudflare lists in. */
 const byUtf8 = (left: string, right: string): number => Buffer.compare(Buffer.from(left, "utf8"), Buffer.from(right, "utf8"));
 
+/** The query plan SQLite chooses for a statement the store ran, captured through `verbose`. */
+const queryPlan = (database: Database.Database, sql: string): string[] =>
+    database
+        .prepare<[], { detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
+        .all()
+        .map((row) => row.detail);
+
 const KEYS = [
     "",
     "a",
@@ -138,12 +145,7 @@ describe("createNodeShardKvStore list", () => {
         await kv.list({ limit: 5, prefix });
 
         const selects = statements.filter((sql) => sql.includes("FROM _lunora_kv"));
-        const plans = selects.flatMap((sql) =>
-            database
-                .prepare<[], { detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
-                .all()
-                .map((row) => row.detail),
-        );
+        const plans = selects.flatMap((sql) => queryPlan(database, sql));
 
         expect(selects).toHaveLength(1);
         expect(plans.every((detail) => detail.startsWith("SEARCH"))).toBe(true);
@@ -196,12 +198,10 @@ describe("createNodeShardKvStore list", () => {
 
         expect(selects).toHaveLength(1);
         expect(selects[0]).toMatch(/LIMIT 1(?:\.0)?$/u);
-        expect(
-            database
-                .prepare<[], { detail: string }>(`EXPLAIN QUERY PLAN ${selects[0] ?? ""}`)
-                .all()
-                .every((row) => row.detail.startsWith("SEARCH")),
-        ).toBe(true);
+
+        const plans = selects.flatMap((sql) => queryPlan(database, sql));
+
+        expect(plans.every((detail) => detail.startsWith("SEARCH"))).toBe(true);
     });
 
     it("forwards a storage caller's limit through the shard state bridge", async () => {
@@ -266,14 +266,7 @@ describe("createNodeShardKvStore list", () => {
 
             await expect(kv.list(options).then((listed) => [...listed.keys()])).resolves.toStrictEqual(oracle(options));
 
-            const plans = statements
-                .filter((sql) => sql.includes("FROM _lunora_kv"))
-                .flatMap((sql) =>
-                    database
-                        .prepare<[], { detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
-                        .all()
-                        .map((row) => row.detail),
-                );
+            const plans = statements.filter((sql) => sql.includes("FROM _lunora_kv")).flatMap((sql) => queryPlan(database, sql));
 
             // An unbounded listing reads every key whichever way it walks; any bound makes it an index search.
             const bounded = [options.prefix, options.start, options.startAfter, options.end].some((bound) => bound !== undefined);
