@@ -59,6 +59,15 @@ const detectInstalledManagers = (probe: PackageManagerProbe = isManagerInstalled
 /** Stops at the first hit: each probe is a process spawn, and only the first answer is used. */
 const firstInstalledManager = (): PackageManager | undefined => INSTALL_PREFERENCE.find((manager) => isManagerInstalled(manager));
 
+/**
+ * The PATH probe's answer, kept for the life of the process. Only this step is
+ * cached: a lock file or `packageManager` field can appear mid-run (`init`
+ * re-detects after its install offer wrote one) and reading it is a file walk,
+ * not a spawn. A miss is not cached. A manager installed mid-run goes unseen;
+ * no command installs one.
+ */
+let installedManager: PackageManager | undefined;
+
 /** The argv that installs a project's dependencies with `manager` (`<manager> install`). */
 const installArgsFor = (manager: PackageManager): { args: string[]; command: string } => {
     return { args: ["install"], command: manager };
@@ -127,10 +136,10 @@ const detectPackageManager = (startDirectory: string): PackageManager => {
         }
     }
 
-    const installed = firstInstalledManager();
+    installedManager ??= firstInstalledManager();
 
-    if (installed !== undefined) {
-        return installed;
+    if (installedManager !== undefined) {
+        return installedManager;
     }
 
     throw new LunoraError(

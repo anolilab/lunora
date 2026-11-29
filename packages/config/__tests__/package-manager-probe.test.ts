@@ -5,7 +5,7 @@
  * pnpm on this machine).
  */
 import type { spawnSync as SpawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -22,6 +22,9 @@ vi.mock(import("node:child_process"), async (importOriginal) => {
 });
 
 const { detectInstalledManagers } = await import("../src/package-manager");
+
+/** Only `installed` answers `--version` successfully. */
+const installedOnly = (installed: string) => (command: unknown) => ({ status: command === installed ? 0 : 1 }) as ReturnType<typeof SpawnSync>;
 
 /** A fresh module per test, so no test reads a package manager another test's probe found. */
 const freshDetectPackageManager = async () => {
@@ -85,5 +88,52 @@ describe("detectPackageManager's PATH probe", () => {
         // after pnpm answered cost the CLI most of a second per command.
         expect(detectPackageManager(cwd)).toBe("pnpm");
         expect(spawnSync).toHaveBeenCalledTimes(1);
+    });
+
+    it("probes PATH once per process, for every directory", async () => {
+        expect.assertions(4);
+
+        const detectPackageManager = await freshDetectPackageManager();
+        const other = mkdtempSync(join(tmpdir(), "lunora-detect-pm-probe-"));
+
+        spawnSync.mockImplementation(installedOnly("yarn"));
+
+        try {
+            expect(detectPackageManager(cwd)).toBe("yarn");
+            expect(detectPackageManager(cwd)).toBe("yarn");
+            expect(detectPackageManager(other)).toBe("yarn");
+            // pnpm, bun, yarn on the first call; nothing after.
+            expect(spawnSync).toHaveBeenCalledTimes(3);
+        } finally {
+            rmSync(other, { force: true, recursive: true });
+        }
+    });
+
+    it("still reads a lock file written after the probe answered", async () => {
+        expect.assertions(3);
+
+        const detectPackageManager = await freshDetectPackageManager();
+
+        expect(detectPackageManager(cwd)).toBe("pnpm");
+
+        // `init` does exactly this: its install offer may pick npm over the
+        // probed default, then the CI scaffold re-detects the same directory
+        // and must template npm, not the answer from before the install.
+        writeFileSync(join(cwd, "package-lock.json"), "{}\n", "utf8");
+
+        expect(detectPackageManager(cwd)).toBe("npm");
+        expect(spawnSync).toHaveBeenCalledTimes(1);
+    });
+
+    it("probes again after finding nothing installed", async () => {
+        expect.assertions(3);
+
+        const detectPackageManager = await freshDetectPackageManager();
+
+        spawnSync.mockImplementation(installedOnly("none"));
+
+        expect(() => detectPackageManager(cwd)).toThrow(/Could not detect a package manager/u);
+        expect(() => detectPackageManager(cwd)).toThrow(/Could not detect a package manager/u);
+        expect(spawnSync).toHaveBeenCalledTimes(8);
     });
 });
