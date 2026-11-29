@@ -33,6 +33,7 @@ import { LunoraError } from "@lunora/errors";
 
 import type { DriftChange, FieldSnapshot, IndexSnapshot, RelationSnapshot, SchemaSnapshot, TableSnapshot } from "../../../shared/schema-snapshot";
 import { diffSchemaSnapshots, parseSnapshotJson, SCHEMA_SNAPSHOT_VERSION, sortKeys } from "../../../shared/schema-snapshot";
+import comparableTypeText from "./comparable-type-text";
 import { isHyperdriveGlobalTable } from "./global-backend";
 import type { MigrationIR, QueryReadIR, SchemaIR, TableIR, ValidatorIR } from "./ir";
 
@@ -557,6 +558,37 @@ const blockedReason = (
     ].join("\n");
 };
 
+/** `field` with every recorded `v.from()` output type, at any depth, in {@link comparableTypeText} form. */
+const comparableField = (field: FieldSnapshot): FieldSnapshot => {
+    return {
+        ...field,
+        ...(field.output === undefined ? {} : { output: comparableTypeText(field.output) }),
+        ...(field.of ? { of: comparableField(field.of) } : {}),
+        ...(field.key ? { key: comparableField(field.key) } : {}),
+        ...(field.fields ? { fields: Object.fromEntries(Object.entries(field.fields).map(([name, member]) => [name, comparableField(member)])) } : {}),
+        ...(field.members ? { members: field.members.map((member) => comparableField(member)) } : {}),
+    };
+};
+
+/**
+ * `snapshot` with its `v.from()` output types made order-insensitive, so a
+ * baseline recorded while codegen still printed unions and mapped-type members
+ * in the checker's order does not read as a changed column. The differ in
+ * `shared/` compares that text exactly and cannot parse TypeScript, so both
+ * sides are normalised here, before they reach it.
+ */
+const comparableSnapshot = (snapshot: SchemaSnapshot): SchemaSnapshot => {
+    return {
+        ...snapshot,
+        tables: Object.fromEntries(
+            Object.entries(snapshot.tables).map(([name, table]) => [
+                name,
+                { ...table, fields: Object.fromEntries(Object.entries(table.fields).map(([field, value]) => [field, comparableField(value)])) },
+            ]),
+        ),
+    };
+};
+
 /**
  * Decide whether breaking schema drift should block a deploy.
  *
@@ -589,7 +621,11 @@ const evaluateSchemaDrift = (options: {
     migrations: ReadonlyArray<Pick<MigrationIR, "covers" | "id" | "identity" | "table">>;
 }): SchemaDriftDecision => {
     const { allowDrift = false, baseline, command, current, indexReferences = [], migrations } = options;
-    const drift = { changes: diffSchemaSnapshots(baseline, current).changes.map((change) => promoteReferencedRemoval(change, indexReferences)) };
+    const drift = {
+        changes: diffSchemaSnapshots(baseline && comparableSnapshot(baseline), comparableSnapshot(current)).changes.map((change) =>
+            promoteReferencedRemoval(change, indexReferences),
+        ),
+    };
     const breaking = drift.changes.filter((change) => change.severity === "breaking");
     const newMigrationIds = current.migrationIds.filter((id) => !(baseline?.migrationIds ?? []).includes(id));
     const newMigrations = migrations.filter((migration) => newMigrationIds.includes(migration.id));

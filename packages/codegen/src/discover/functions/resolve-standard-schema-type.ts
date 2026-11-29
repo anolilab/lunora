@@ -2,6 +2,7 @@ import type { Node, Type } from "ts-morph";
 
 import { recordErasedOutput } from "../erased-returns";
 import isAnyDegraded from "./internal/any-token";
+import { canonicalTypeText } from "./internal/canonical-type-text";
 import { expandUnreachableType, referencesUnreachableLocalType } from "./internal/type-expansion";
 
 /**
@@ -40,7 +41,7 @@ const resolveStandardSchemaType = (node: Node): string | undefined => {
     }
 
     const outputType = output.getTypeAtLocation(node);
-    const rendered = outputType.getText(node);
+    const rendered = canonicalTypeText(outputType.getText(node));
 
     if (!rendered || rendered === "any" || rendered === "never" || isAnyDegraded(rendered)) {
         return undefined;
@@ -59,7 +60,7 @@ const resolveStandardSchemaType = (node: Node): string | undefined => {
             recordErasedOutput(rendered);
         }
 
-        return expanded;
+        return expanded === undefined ? undefined : canonicalTypeText(expanded);
     }
 
     return rendered;

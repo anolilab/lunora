@@ -4,6 +4,7 @@ import type { Node, Type } from "ts-morph";
 import type { FunctionIR, ValidatorIR } from "../../../ir";
 import type { LifecycleMoment } from "../classify-procedure-call";
 import { renderReturnType } from "../unwrap-handler-return";
+import { canonicalTypeText, compareCodeUnits } from "./canonical-type-text";
 import { literalProperty, registeredKindOf } from "./registered-type";
 
 const LIFECYCLE_MOMENTS = new Set<LifecycleMoment>(["connect", "disconnect", "init", "reactor", "whisper"]);
@@ -15,7 +16,7 @@ const MAX_TYPE_DEPTH = 8;
 
 /** A type the mapper has no IR kind for, carried through as its rendered TS text. */
 const opaque = (type: Type, at: Node): ValidatorIR => {
-    const tsType = type.getText(at);
+    const tsType = canonicalTypeText(type.getText(at));
 
     return tsType === "" ? { kind: "from" } : { kind: "from", tsType };
 };
@@ -120,7 +121,14 @@ const valueIr = (type: Type, at: Node, depth: number): ValidatorIR => {
 const unionIr = (members: ReadonlyArray<Type>, at: Node, depth: number): ValidatorIR => {
     const booleans = new Set(members.filter((member) => member.isBooleanLiteral()).map((member) => member.getText(at)));
     const wholeBoolean = booleans.size === LITERAL_BOOLEANS.size;
-    const mapped = members.filter((member) => !(wholeBoolean && member.isBooleanLiteral())).map((member) => valueIr(member, at, depth + 1));
+    // In the checker's member order the emitted union would differ between checkers; see `canonicalTypeText`.
+    const mapped = members
+        .filter((member) => !(wholeBoolean && member.isBooleanLiteral()))
+        .map((member) => {
+            return { member, text: canonicalTypeText(member.getText(at)) };
+        })
+        .toSorted((left, right) => compareCodeUnits(left.text, right.text))
+        .map(({ member }) => valueIr(member, at, depth + 1));
 
     const all: ValidatorIR[] = wholeBoolean ? [...mapped, { kind: "boolean" }] : mapped;
     const [only] = all;
@@ -206,7 +214,7 @@ const resultTypes = (type: Type, at: Node): Type[] => {
 const renderResult = (types: ReadonlyArray<Type>, at: Node): string => {
     const rendered = [...new Set(types.map((member) => renderReturnType(member, at)))];
 
-    return rendered.length === 0 || rendered.includes("unknown") ? "unknown" : rendered.join(" | ");
+    return rendered.length === 0 || rendered.includes("unknown") ? "unknown" : canonicalTypeText(rendered.join(" | "));
 };
 
 /**

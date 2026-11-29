@@ -5,6 +5,7 @@ import { DiagnosticCategory, SyntaxKind } from "ts-morph";
 
 import { recordErasedReturn } from "../erased-returns";
 import isAnyDegraded from "./internal/any-token";
+import { canonicalTypeText } from "./internal/canonical-type-text";
 import { containsUnencodableMember, expandUnreachableType, referencesUnreachableLocalType } from "./internal/type-expansion";
 
 /**
@@ -201,7 +202,7 @@ const sseChunkMembers = (returnType: Type): Type[] | undefined => {
 
 /** Render one resolved return type through the shared checks; `"unknown"` when they refuse it. */
 const renderReturnType = (returnType: Type, handler: Node): string => {
-    const rendered = returnType.getText(handler);
+    const rendered = canonicalTypeText(returnType.getText(handler));
 
     // `any`/empty fall back to `unknown` so downstream typings stay strict.
     // The checker gives up on a handler that contains a type error (an import of a
@@ -274,7 +275,7 @@ const renderReturnType = (returnType: Type, handler: Node): string => {
             recordErasedReturn(handler, rendered);
         }
 
-        return expanded ?? "unknown";
+        return expanded === undefined ? "unknown" : canonicalTypeText(expanded);
     }
 
     return rendered;
@@ -325,7 +326,7 @@ const unwrapHandlerReturn = (handler: Node, streamChunk = false): string => {
 
     const rendered = members.map((member) => renderReturnType(member, handler));
 
-    return rendered.includes("unknown") ? "unknown" : [...new Set(rendered)].join(" | ");
+    return rendered.includes("unknown") ? "unknown" : canonicalTypeText([...new Set(rendered)].join(" | "));
 };
 
 export { renderReturnType, unwrapHandlerReturn };

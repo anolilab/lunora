@@ -572,7 +572,7 @@ describe("procedure_return_type_erased across inference passes", () => {
             );
 
             expect(findings).toHaveLength(1);
-            expect(findings[0]?.metadata).toMatchObject({ exportName: "wrap", rendered: "{ v: number; } | Tree" });
+            expect(findings[0]?.metadata).toMatchObject({ exportName: "wrap", rendered: "Tree | { v: number; }" });
         } finally {
             rmSync(resolvingWorkdir, { force: true, recursive: true });
         }
