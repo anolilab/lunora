@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.516](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.515...@lunora/cli@1.0.0-alpha.516) (2026-11-29)
+
+- perf(cli): keep light commands and dev status off the codegen and deploy graphs (#1772)
+
 ## @lunora/cli [1.0.0-alpha.515](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.514...@lunora/cli@1.0.0-alpha.515) (2026-11-29)
 
 - perf(cli): keep a large backend's dev start within the default heap (#1752)
