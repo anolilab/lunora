@@ -3,6 +3,18 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-11-29T10:07:28.926Z",
+      "key": "@lunora/codegen@1.0.0-alpha.449"
+    },
+    {
+      "at": "2026-11-29T10:07:28.926Z",
+      "key": "@lunora/rspack@1.0.0-alpha.153"
+    },
+    {
+      "at": "2026-11-29T10:07:28.926Z",
+      "key": "@lunora/vite@1.0.0-alpha.432"
+    },
+    {
       "at": "2026-11-29T10:01:27.015Z",
       "key": "@lunora/server@1.0.0-alpha.286"
     },
@@ -389,20 +401,8 @@
     {
       "at": "2026-11-23T23:50:57.326Z",
       "key": "@lunora/svelte@1.0.0-alpha.323"
-    },
-    {
-      "at": "2026-11-23T23:50:57.326Z",
-      "key": "@lunora/testing@1.0.0-alpha.342"
-    },
-    {
-      "at": "2026-11-23T23:50:57.326Z",
-      "key": "@lunora/vue@1.0.0-alpha.324"
-    },
-    {
-      "at": "2026-11-23T23:28:51.823Z",
-      "key": "@lunora/runtime@1.0.0-alpha.300"
     }
   ],
-  "updatedAt": "2026-11-29T10:01:27.015Z",
+  "updatedAt": "2026-11-29T10:07:28.928Z",
   "version": 1
 }
