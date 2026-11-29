@@ -2879,6 +2879,14 @@ abstract class ShardDO {
     private readonly cacheWiredSockets = new WeakSet<ShardSocketLike>();
 
     /**
+     * Sockets whose attachment the runtime refused to grow by a table set: the sets were shed for a
+     * registration, or a widening write threw. Near the size limit every push would otherwise retry a
+     * refused serialize; the mark lifts when an unsubscribe makes the attachment smaller, and a wake
+     * clears it, which costs one more attempt.
+     */
+    private readonly tableSetsRefused = new WeakSet<ShardSocketLike>();
+
+    /**
      * Subscriptions whose refresh keeps throwing, so a deterministic failure is
      * not re-run (and re-announced) on every write flush. In memory only, like
      * the subscription memos: a cold DO forgets and simply retries.
@@ -6317,6 +6325,7 @@ abstract class ShardDO {
         }
 
         this.socketIndex.forgetMemo(ws, subId);
+        this.tableSetsRefused.delete(ws);
         this.unrecordedQueries.get(ws)?.delete(subId);
         this.subscriptionFailures.clear(ws, subId);
         this.subscriptionRegistrations.get(ws)?.delete(subId);
@@ -6388,6 +6397,7 @@ abstract class ShardDO {
 
         this.shapeMemos.get(ws)?.delete(subId);
         this.globalShapeSnapshots.get(ws)?.delete(subId);
+        this.tableSetsRefused.delete(ws);
 
         // Drop the durable baselines for this shape too (no-op for a
         // connection-id-less socket), so an unsubscribe doesn't leave a stale
@@ -17008,7 +17018,9 @@ abstract class ShardDO {
      * so does a widened set the runtime refuses to store: keeping the older, smaller set
      * would let a write to the newly read table skip the subscription after a wake. The
      * attachment without the entry is smaller than the one the runtime already holds, so
-     * it fits. Never throws: a lost entry only costs a re-run after the next wake.
+     * it fits. A socket the runtime refused once is not widened again until an unsubscribe
+     * frees room (see `tableSetsRefused`). Never throws: a lost entry only costs a re-run
+     * after the next wake.
      */
     private persistSubscriptionTables(ws: ShardSocketLike, subId: string): void {
         const attachment = this.readAttachment(ws);
@@ -17044,6 +17056,15 @@ abstract class ShardDO {
             return;
         }
 
+        // The memo outgrew its entry, which would now under-cover it, so the entry goes even when no widening is tried.
+        if (this.tableSetsRefused.has(ws)) {
+            if (persisted !== undefined) {
+                drop();
+            }
+
+            return;
+        }
+
         const next = this.readAttachmentCopy(ws);
 
         next.subTables = { ...next.subTables, [subId]: [...new Set([...(persisted ?? []), ...memo.tables])] };
@@ -17053,7 +17074,11 @@ abstract class ShardDO {
             // near the limit the next widening would shed them again.
             this.writeAttachment(ws, next, { shedTableSets: false });
         } catch {
-            drop();
+            this.tableSetsRefused.add(ws);
+
+            if (persisted !== undefined) {
+                drop();
+            }
         }
     }
 
@@ -19719,6 +19744,8 @@ abstract class ShardDO {
 
                 throw retryError;
             }
+
+            this.tableSetsRefused.add(ws);
         }
 
         if (stored === undefined) {

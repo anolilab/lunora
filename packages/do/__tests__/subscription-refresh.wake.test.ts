@@ -18,6 +18,8 @@ interface FakeWebSocket {
     deserializeAttachment: () => unknown;
     /** The runtime refuses an attachment whose JSON is longer than this many characters. */
     limit: number;
+    /** Writes the runtime refused. */
+    refused: number;
     send: (data: string) => void;
     sent: string[];
     serializeAttachment: (value: unknown) => void;
@@ -34,12 +36,15 @@ const createFakeWebSocket = (): FakeWebSocket => {
             return this.attachment;
         },
         limit: Number.POSITIVE_INFINITY,
+        refused: 0,
         send(data: string) {
             this.sent.push(data);
         },
         sent: [],
         serializeAttachment(value: unknown) {
             if (value !== undefined && JSON.stringify(value).length > this.limit) {
+                this.refused += 1;
+
                 throw new RangeError("attachment too large");
             }
 
@@ -622,5 +627,109 @@ describe("subscription refresh after a hibernation wake", () => {
 
         expect(shard.runs("new:list")).toBe(2);
         expect(subFrames(ws, "sub-x")).toHaveLength(2);
+    });
+
+    it("stops retrying a table-set write the runtime refused on that socket", async () => {
+        expect.assertions(4);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+        const wideTable = "t".repeat(64);
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
+        await subscribe(shard, ws, "sub-feed", "feed:list");
+        ws.limit = JSON.stringify(ws.attachment).length + 8;
+        shard.outcomes.set("feed:list", outcome({ version: 2 }, "a", wideTable));
+        await shard.write("a");
+
+        expect(ws.refused).toBe(1);
+        expect(ws.attachment?.subTables).toEqual({});
+
+        shard.outcomes.set("feed:list", outcome({ version: 3 }, "a", wideTable));
+        await shard.write("a");
+        shard.outcomes.set("feed:list", outcome({ version: 4 }, "a", wideTable));
+        await shard.write(wideTable);
+
+        expect(ws.refused).toBe(1);
+        expect(subFrames(ws, "sub-feed")).toHaveLength(4);
+    });
+
+    it("tries a refused table-set write again once an unsubscribe has made room", async () => {
+        expect.assertions(3);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+        const wideTable = "t".repeat(30);
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("a:get", outcome({ version: 1 }, "a"));
+        shard.outcomes.set("b:get", outcome({ version: 1 }, "b"));
+        await subscribe(shard, ws, "sub-a", "a:get");
+        await subscribe(shard, ws, "sub-b", "b:get");
+        ws.limit = JSON.stringify(ws.attachment).length + 8;
+        shard.outcomes.set("a:get", outcome({ version: 2 }, "a", wideTable));
+        await shard.write("a");
+
+        expect(ws.attachment?.subTables).toEqual({ "sub-b": ["b"] });
+
+        await shard.driveMessage(ws, { id: "sub-b", type: "unsubscribe" });
+        shard.outcomes.set("a:get", outcome({ version: 3 }, "a", wideTable));
+        await shard.write("a");
+
+        expect(ws.refused).toBe(1);
+        expect(ws.attachment?.subTables).toEqual({ "sub-a": ["a", wideTable] });
+    });
+
+    it("removes an outgrown entry on a socket whose table-set write was refused", async () => {
+        expect.assertions(2);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("a:get", outcome({ version: 1 }, "a"));
+        shard.outcomes.set("b:get", outcome({ version: 1 }, "b"));
+        await subscribe(shard, ws, "sub-a", "a:get");
+        await subscribe(shard, ws, "sub-b", "b:get");
+        ws.limit = JSON.stringify(ws.attachment).length + 8;
+        shard.outcomes.set("b:get", outcome({ version: 2 }, "b", "t".repeat(64)));
+        await shard.write("b");
+
+        expect(ws.attachment?.subTables).toEqual({ "sub-a": ["a"] });
+
+        // Would fit, but the socket is marked: the stale ["a"] must go rather than under-cover the new read.
+        shard.outcomes.set("a:get", outcome({ version: 2 }, "a", "c"));
+        await shard.write("a");
+
+        expect(ws.attachment?.subTables).toEqual({});
+    });
+
+    it("stops widening on a socket whose table sets were shed for a registration", async () => {
+        expect.assertions(2);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+        const wideTable = "t".repeat(200);
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("a:get", outcome({ version: 1 }, wideTable));
+        await subscribe(shard, ws, "sub-a", "a:get");
+
+        const withB = { ...ws.attachment, subs: { ...ws.attachment?.subs, "sub-b": { args: {}, functionPath: "b:get" } } };
+
+        ws.limit = JSON.stringify(withB).length - 50;
+        await subscribe(shard, ws, "sub-b", "b:get");
+
+        expect(ws.refused).toBe(1);
+
+        shard.outcomes.set("a:get", outcome({ version: 2 }, wideTable));
+        await shard.write(wideTable);
+
+        expect(ws.refused).toBe(1);
     });
 });
