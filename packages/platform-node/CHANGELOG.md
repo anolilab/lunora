@@ -1,3 +1,7 @@
+## @lunora/platform-node [1.0.0-alpha.228](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.227...@lunora/platform-node@1.0.0-alpha.228) (2026-11-29)
+
+- perf(do)!: write successful request-log rows in batches (#1758)
+
 ## @lunora/platform-node [1.0.0-alpha.227](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.226...@lunora/platform-node@1.0.0-alpha.227) (2026-11-29)
 
 - perf(platform-node): restore backpressure, cap frames, range-scan kv, drain queues (#1757)

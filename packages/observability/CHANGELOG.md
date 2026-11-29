@@ -1,3 +1,7 @@
+## @lunora/observability [1.0.0-alpha.207](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.206...@lunora/observability@1.0.0-alpha.207) (2026-11-29)
+
+- perf(do)!: write successful request-log rows in batches (#1758)
+
 ## @lunora/observability [1.0.0-alpha.206](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.205...@lunora/observability@1.0.0-alpha.206) (2026-11-24)
 
 - perf(shard-engine): read catalog and ledger once per migration pass (#1698)

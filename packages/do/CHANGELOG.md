@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.299](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.298...@lunora/do@1.0.0-alpha.299) (2026-11-29)
+
+- perf(do)!: write successful request-log rows in batches (#1758)
+
 ## @lunora/do [1.0.0-alpha.298](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.297...@lunora/do@1.0.0-alpha.298) (2026-11-29)
 
 - perf(do): keep live-query table sets across hibernation (#1763)
