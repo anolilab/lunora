@@ -276,13 +276,27 @@ interface NotifyUpdateDeps {
     /** Whether stdout is a TTY (injected in tests). Defaults to `process.stdout.isTTY`. */
     isTTY?: boolean;
     logger: Logger;
-    /** The caller's best-effort `detectPackageManager` result — undefined when detection failed or was skipped. */
-    manager?: PackageManager;
+
+    /**
+     * Resolves the manager the notice names. Called only once a notice is about to
+     * print: detection can spawn every package manager's `--version`, which costs
+     * close to a second on a machine with no lock file to read. Returning
+     * `undefined` or throwing leaves the notice manager-neutral.
+     */
+    manager?: () => PackageManager | undefined;
     /** Clock (injected in tests). Defaults to `Date.now`. */
     now?: () => number;
     /** Cache TTL override (ms). */
     ttlMs?: number;
 }
+
+const resolveManager = (resolve: NotifyUpdateDeps["manager"]): PackageManager | undefined => {
+    try {
+        return resolve?.();
+    } catch {
+        return undefined;
+    }
+};
 
 /** True when notifications are disabled by the environment (dev version, CI, opt-out, or non-TTY). */
 const isNotifierDisabled = (current: string, env: NodeJS.ProcessEnv, isTty: boolean): boolean =>
@@ -329,7 +343,7 @@ const maybeNotifyUpdate = async (deps: NotifyUpdateDeps): Promise<void> => {
     }
 
     if (latest !== undefined && isNewer(deps.current, latest)) {
-        deps.logger.warn(formatUpdateNotice(deps.current, latest, tag, deps.manager));
+        deps.logger.warn(formatUpdateNotice(deps.current, latest, tag, resolveManager(deps.manager)));
     }
 };
 

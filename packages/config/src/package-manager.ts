@@ -56,6 +56,18 @@ const isManagerInstalled: PackageManagerProbe = (manager) => {
  */
 const detectInstalledManagers = (probe: PackageManagerProbe = isManagerInstalled): PackageManager[] => INSTALL_PREFERENCE.filter((manager) => probe(manager));
 
+/** Stops at the first hit: each probe is a process spawn, and only the first answer is used. */
+const firstInstalledManager = (): PackageManager | undefined => INSTALL_PREFERENCE.find((manager) => isManagerInstalled(manager));
+
+/**
+ * The PATH probe's answer, kept for the life of the process. Only this step is
+ * cached: a lock file or `packageManager` field can appear mid-run (`init`
+ * re-detects after its install offer wrote one) and reading it is a file walk,
+ * not a spawn. A miss is not cached. A manager installed mid-run goes unseen;
+ * no command installs one.
+ */
+let installedManager: PackageManager | undefined;
+
 /** The argv that installs a project's dependencies with `manager` (`<manager> install`). */
 const installArgsFor = (manager: PackageManager): { args: string[]; command: string } => {
     return { args: ["install"], command: manager };
@@ -95,8 +107,8 @@ const addArgsFor = (manager: PackageManager, packages: ReadonlyArray<string>, op
  * `package.json`.
  * 2. The manager that launched this CLI, read from `npm_config_user_agent` (so
  * `pnpm dlx lunora …` / `npx lunora …` resolve to the right manager).
- * 3. The first package manager actually installed on this machine
- * ({@link detectInstalledManagers}).
+ * 3. The first package manager actually installed on this machine, in
+ * {@link INSTALL_PREFERENCE} order.
  *
  * Throws when none of those resolve — i.e. there is no lock file / `packageManager`
  * field, the CLI wasn't launched by a known manager, and none is on `PATH`.
@@ -124,10 +136,10 @@ const detectPackageManager = (startDirectory: string): PackageManager => {
         }
     }
 
-    const [installed] = detectInstalledManagers();
+    installedManager ??= firstInstalledManager();
 
-    if (installed !== undefined) {
-        return installed;
+    if (installedManager !== undefined) {
+        return installedManager;
     }
 
     throw new LunoraError(
