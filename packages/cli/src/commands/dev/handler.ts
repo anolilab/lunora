@@ -51,7 +51,6 @@ import type { StudioServerHandle } from "../../util/studio-server";
 import { startStudioServer } from "../../util/studio-server";
 import { createTuiConfirm } from "../../util/tui-prompts";
 import markWorkerReadyWhenServing from "../../util/worker-ready";
-import { provisionBindings } from "../deploy/handler";
 import { answerExistingServer, readLiveReportingExited } from "./existing-server";
 import type { DevOptions } from "./index";
 import { codegenRequested, detectDevFlavor, printCloudflareCliConfigWarning, runLifecycleSubcommand, serverReplacesRecord, startBackground } from "./lifecycle";
@@ -728,7 +727,12 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
     // first, that copy is a binding short — the worker booted without the
     // binding this call had just written. Same ordering the Vite plugin's remote
     // path had to adopt.
+    //
+    // Loaded here rather than at the top of the file: the deploy handler's graph is about as large as
+    // the rest of `lunora dev`'s, and `dev status|stop|logs` never reach this line.
     if (flavor === "wrangler") {
+        const { provisionBindings } = await import("../deploy/handler");
+
         await provisionBindings(cwd, logger, undefined, target, undefined, discoveryCache);
     }
 
