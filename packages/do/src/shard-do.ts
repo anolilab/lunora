@@ -12931,13 +12931,16 @@ abstract class ShardDO {
             }
         }, REQUEST_LOG_FLUSH_DELAY_MS);
 
-        // On Node, do not hold a shutting-down process open for a write whose database
-        // the host is about to close: nothing gives the instance a hook to flush first,
-        // so a graceful Node shutdown loses the window an eviction does. workerd
+        // On Node, do not hold a shutting-down process open for a write of successes
+        // whose database the host is about to close: nothing gives the instance a hook
+        // to flush first, so a graceful Node shutdown loses the window an eviction does.
+        // An error or container row put back after a refusal keeps the timer referenced,
+        // so the process stays up to retry it. Rows are put back only after the write
+        // cleared the previous timer, so this check runs on every re-arm. workerd
         // returns a number, which has no `unref`.
         const timer = this.requestLogTimer as { unref?: () => void } | number | undefined;
 
-        if (typeof timer === "object") {
+        if (typeof timer === "object" && this.pendingRequestLog.every((row) => !row.isError)) {
             timer.unref?.();
         }
     }

@@ -581,8 +581,8 @@ describe("shardDO request-log batching", () => {
         });
     });
 
-    it("does not let the pending flush timer hold a Node process open", async () => {
-        expect.assertions(2);
+    it("unrefs the pending flush timer while only successes wait, and keeps it referenced for a refused error row", async () => {
+        expect.assertions(4);
 
         // Real timers: the fake ones have no ref count to inspect.
         vi.useRealTimers();
@@ -598,13 +598,22 @@ describe("shardDO request-log batching", () => {
         }) as typeof setTimeout);
 
         try {
-            await withShard({}, async (shard) => {
+            await withShard({}, async (shard, _database, probe) => {
                 await shard.fetch(rpc("q:pending"));
-                spy.mockRestore();
 
-                expect(handles.length).toBeGreaterThan(0);
-                expect(handles.every((handle) => !handle.hasRef())).toBe(true);
+                expect(handles).toHaveLength(1);
+                expect(handles[0]?.hasRef()).toBe(false);
 
+                // The error write carries the waiting success with it; the host refuses it and both are put back.
+                // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
+                probe.refuseInsert = () => true;
+                await shard.fetch(rpc("boom:refused"));
+
+                expect(handles).toHaveLength(2);
+                expect(handles[1]?.hasRef()).toBe(true);
+
+                // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
+                probe.refuseInsert = undefined;
                 // Written now, so the timer is cleared before the database closes.
                 shard.flushRequestLog();
             });
