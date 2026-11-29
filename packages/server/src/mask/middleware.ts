@@ -99,12 +99,12 @@ import { isRelationPredicate } from "../../../../shared/relation-operators";
 import type { PolicyMiddleware } from "../builder/types";
 import type { QueryPlan } from "../data-model";
 import type { FacadeEntry } from "../facade";
-import { bindOrm, defineLazyFacade } from "../facade";
+import { bindOrm, copyDatabaseEntries } from "../facade";
 import { optionalWriterOverride } from "../optional-writer-override";
 import type { ShardRankPageResultLike } from "../rank-page-rows-shape";
 import type { RelationWriteInfosLike } from "../relation-writes";
 import type { AuthLike } from "../rls/middleware";
-import { indexRolePermissions, isFacadeEntry, resolvePolicyAuth } from "../rls/middleware";
+import { indexRolePermissions, resolvePolicyAuth } from "../rls/middleware";
 import type { IndexFieldsByTable } from "../schema";
 import { tagMaskMiddleware } from "./policy-tag";
 import type { MaskColumns, MaskContext, MaskOptions, MaskPolicies } from "./types";
@@ -112,8 +112,8 @@ import type { MaskColumns, MaskContext, MaskOptions, MaskPolicies } from "./type
 /**
  * The `.rls("required")` guard's relation gate, keyed as `@lunora/shard-engine`
  * keys it. Forwarded onto the mask wrapper so an `rls()` step below this one
- * still refuses an unpoliced protected relation child: the spread that copies
- * `base` drops non-enumerable keys, and without the gate that step reads such a
+ * still refuses an unpoliced protected relation child: `copyDatabaseEntries`
+ * drops non-enumerable keys, and without the gate that step reads such a
  * child as unrestricted. The guard's unwrap key is deliberately NOT forwarded —
  * an `rls()` step that recovered the raw writer would route its policy tables
  * around this mask.
@@ -944,9 +944,8 @@ const wrapDatabase = <Context>(
         return guarded;
     };
 
-    const wrapped: MaskDatabase = {
-        ...base,
-
+    // Only the overrides: `copyDatabaseEntries` below supplies every other member from `base`.
+    const wrapped = {
         relationWrites: guardedRelationWrites(),
 
         async deleteWhere(tableName, where, options) {
@@ -1062,7 +1061,7 @@ const wrapDatabase = <Context>(
         // Every row a traversal returns comes from a table the caller never
         // named, so it is masked exactly like a `with`-hydrated child: by
         // handing the walk the composed `relationMask` hook, which it applies
-        // per hop with that hop's target table. The `...base` spread would
+        // per hop with that hop's target table. Copying `base`'s entry would
         // otherwise publish an unmasked reader over the whole schema.
         related: base.related
             ? async (
@@ -1071,7 +1070,7 @@ const wrapDatabase = <Context>(
               ) => await (base.related as NonNullable<MaskDatabase["related"]>)(start, withRelationMask(options))
             : undefined,
 
-        // Masks the seam's own result: the `...base` spread would otherwise expose
+        // Masks the seam's own result: copying `base`'s entry would otherwise expose
         // `base.lookupById` unmasked.
         async lookupById(id, expectedTable) {
             const located = await base.lookupById?.(id, expectedTable);
@@ -1140,14 +1139,14 @@ const wrapDatabase = <Context>(
                   }
                 : result;
         }),
-    };
+    } as MaskDatabase;
 
     // SECURITY: the generated runtime glues a per-table facade
     // (`ctx.db.users.findMany(...)`) onto `ctx.db`, bound to the UNWRAPPED
-    // writer. The `...base` spread copies those raw-bound accessors verbatim, so
-    // without this loop a table's facade would read around the mask. Re-bind
-    // through the wrapped writer using the SAME `bindTableFacade` codegen emits,
-    // so the two can't drift.
+    // writer. Copied as they stand, those raw-bound accessors would let a table's
+    // facade read around the mask, so `copyDatabaseEntries` re-binds them through
+    // the wrapped writer using the SAME `bindTableFacade` codegen emits, so the
+    // two can't drift.
     //
     // EVERY facade entry is re-bound, not just the masked tables'. A read of an
     // UNMASKED root reaches a masked column two ways — a `with` hop or a
@@ -1162,18 +1161,12 @@ const wrapDatabase = <Context>(
     // every guard uses: any mask at all ⇒ re-bind everything. Codegen binds all
     // facade entries — `.global()` D1 tables included — through the one shard
     // ctx-db, so re-binding cannot send a read to the wrong backend.
-    if (maskedAnywhere.size > 0) {
-        for (const [tableName, entry] of Object.entries(base as unknown as Record<string, unknown>)) {
-            if (isFacadeEntry(entry)) {
-                defineLazyFacade(wrapped, tableName);
-            }
-        }
-    }
+    copyDatabaseEntries(wrapped, base, maskedAnywhere.size > 0);
 
     const relationGate = (base as unknown as Record<PropertyKey, unknown>)[RLS_RELATION_GATE_SYMBOL];
 
     if (relationGate !== undefined) {
-        // Non-enumerable for the reason the guard gives: the next wrapper republishes this one by spread.
+        // Non-enumerable for the reason the guard gives: the next wrapper republishes this one by copying its enumerable entries.
         Object.defineProperty(wrapped, RLS_RELATION_GATE_SYMBOL, { configurable: true, enumerable: false, value: relationGate, writable: false });
     }
 

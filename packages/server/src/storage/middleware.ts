@@ -67,6 +67,7 @@
 import { LunoraError } from "@lunora/errors";
 
 import type { Middleware } from "../builder/types";
+import { copyDatabaseEntries } from "../facade";
 import type { AuthLike } from "../rls/middleware";
 import { indexRolePermissions, resolvePolicyAuth } from "../rls/middleware";
 import type { StorageOperation, StorageRule, StorageRuleContext, StorageRulesOptions } from "./types";
@@ -472,13 +473,17 @@ const storageRules = <Context extends StorageContextIn = StorageContextIn>(
         const system = database?.["system"] as SystemReaderLike | undefined;
 
         if (database !== undefined && system !== undefined && typeof system === "object") {
-            // Spread, like `rls`'s wrapper: `ctx.db` is a literal of closures plus the
-            // per-table facade entries and the RLS unwrap symbol, all own-enumerable,
-            // so the copy keeps every one of them. `runMiddlewareChain` shallow-MERGES
-            // the extension, so a `db` replaced here composes with `rls`/`mask` in
-            // either order — each of those spreads whatever `ctx.db` it is handed and
-            // passes `system` through untouched.
-            extension["db"] = { ...database, system: wrapSystemReader(system, storage.bucketName ?? "default", { assertAllowed, isAllowed }) };
+            const wrappedDatabase = { system: wrapSystemReader(system, storage.bucketName ?? "default", { assertAllowed, isAllowed }) };
+
+            // `ctx.db` is a literal of closures plus the per-table facade entries, all
+            // own-enumerable, so the copy keeps every one of them, unread entries still
+            // lazy; the RLS symbols are non-enumerable and stay behind, as they would
+            // with a spread. `runMiddlewareChain` shallow-MERGES the extension, so a
+            // `db` replaced here composes with `rls`/`mask` in either order — each of
+            // those copies whatever `ctx.db` it is handed and passes `system` through
+            // untouched.
+            copyDatabaseEntries(wrappedDatabase, database, false);
+            extension["db"] = wrappedDatabase;
         }
 
         return next({ ctx: extension });
