@@ -1387,6 +1387,20 @@ const flushAfterCommit = async (queued: (() => Promise<void> | void)[]): Promise
 const AFTER_COMMIT_WAIT_MS = 15_000;
 
 /**
+ * Longest a buffered successful request-log row waits before it is written. The
+ * count trigger alone never fired on a quiet shard (most shards of a
+ * `.shardBy(user)` app serve fewer than one batch before they go idle), so
+ * without this bound such a shard lost every success row on eviction.
+ */
+const REQUEST_LOG_FLUSH_DELAY_MS = 1000;
+
+/**
+ * Ceiling on one request-log batch, whatever the metrics flush interval says, so
+ * a large interval cannot grow the buffer or make one write long.
+ */
+const REQUEST_LOG_MAX_BATCH = 64;
+
+/**
  * Wait for `work`, at most `ms`. `true` when it settled in time, `false` when the
  * deadline won. The work is left RUNNING when the deadline wins (the post still
  * lands or fails on its own), and a rejection that arrives after it is swallowed
@@ -3220,11 +3234,13 @@ abstract class ShardDO {
 
     /**
      * Successful request-log rows not yet written, in dispatch order, each already
-     * deploy-attributed and timestamped at its dispatch. Written as one batch every
-     * `metricsFlushEvery()` entries, before any error or container row, and before
-     * every read of `__lunora_reqlog__` (see {@link ShardDO.flushRequestLog}).
-     * Accepted loss: an instance evicted while entries sit here loses at most one
-     * flush interval of SUCCESSFUL rows. Errors are never buffered.
+     * deploy-attributed and timestamped at its dispatch. Written as one batch once it
+     * holds `min(metricsFlushEvery(), REQUEST_LOG_MAX_BATCH)` entries or
+     * {@link REQUEST_LOG_FLUSH_DELAY_MS} after the first entry arrived, whichever
+     * comes first, and before any error or container row and every read of
+     * `__lunora_reqlog__` (see {@link ShardDO.flushRequestLog}). So a success row is
+     * written at most one batch or one second after its dispatch; an instance that
+     * dies inside that window loses those SUCCESSFUL rows. Errors are never buffered.
      *
      * A live Logs/Issues view in production catches up on the next write-flush or
      * error, as it always has (a success never marked the table changed); a
@@ -3235,6 +3251,9 @@ abstract class ShardDO {
      * per dispatch.
      */
     private readonly pendingRequestLog: AppendRequestLogEntry[] = [];
+
+    /** Armed when the first entry enters an empty {@link ShardDO.pendingRequestLog}; any write of the buffer clears it. */
+    private requestLogTimer: ReturnType<typeof setTimeout> | undefined;
 
     /**
      * Per-function counters and the coalesced durable delta. Built from thunks,
@@ -12757,8 +12776,10 @@ abstract class ShardDO {
         // single success never was: marking would turn read-only traffic into
         // subscription-refresh passes. The error and container callers mark after
         // their own write, which carries the batch with it.
-        if (!buffered || this.pendingRequestLog.length >= this.functionMetrics.metricsFlushEvery()) {
+        if (!buffered || this.pendingRequestLog.length >= Math.min(this.functionMetrics.metricsFlushEvery(), REQUEST_LOG_MAX_BATCH)) {
             this.writePendingRequestLog(writeOptions);
+        } else {
+            this.armRequestLogTimer();
         }
 
         if (config.emit || attributed.outcome === "error") {
@@ -12776,6 +12797,11 @@ abstract class ShardDO {
      * instead of failing the request or growing the buffer forever.
      */
     private writePendingRequestLog(writeOptions: RequestLogWriteOptions): void {
+        if (this.requestLogTimer !== undefined) {
+            clearTimeout(this.requestLogTimer);
+            this.requestLogTimer = undefined;
+        }
+
         if (this.pendingRequestLog.length === 0) {
             return;
         }
@@ -12787,6 +12813,30 @@ abstract class ShardDO {
         } catch {
             // Best-effort: never let request-log persistence fail the caller.
         }
+    }
+
+    /**
+     * Arm the one-shot {@link REQUEST_LOG_FLUSH_DELAY_MS} write of the buffer, unless
+     * one is already pending: a burst arms one timer, never one per dispatch. The
+     * write runs outside any request, so it swallows everything rather than throw
+     * into the event loop, and like every success write it does not mark the table
+     * changed. On Cloudflare a pending timer keeps the instance from hibernating
+     * until it fires, at most this one delay per burst.
+     */
+    private armRequestLogTimer(): void {
+        if (this.requestLogTimer !== undefined) {
+            return;
+        }
+
+        this.requestLogTimer = setTimeout(() => {
+            this.requestLogTimer = undefined;
+
+            try {
+                this.flushRequestLog();
+            } catch {
+                // Best-effort: a background flush has no caller to fail.
+            }
+        }, REQUEST_LOG_FLUSH_DELAY_MS);
     }
 
     /**

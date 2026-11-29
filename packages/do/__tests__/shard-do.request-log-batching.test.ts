@@ -1,6 +1,6 @@
 import { readRequestLog, REQUEST_LOG_TABLE } from "@lunora/observability";
 import { ADMIN_FUNCTIONS } from "@lunora/shard-engine";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
@@ -16,8 +16,9 @@ const rowCount = (database: ReturnType<typeof createSqliteExec>): number => {
 
 /**
  * Successful request-log rows are buffered in production and written as one
- * batch every `metricsFlushEvery()` dispatches (8 by default), before any error
- * row, and before every read of `__lunora_reqlog__`. A development environment
+ * batch every `min(metricsFlushEvery(), 64)` dispatches (8 by default) or one
+ * second after the first one, before any error row, and before every read of
+ * `__lunora_reqlog__`. A development environment
  * writes through. This suite pins the order, the flush points, and that a batch
  * of successes, like a single success, never marks the table changed: only an
  * error (or a container crash) does, after its write.
@@ -65,14 +66,27 @@ class BufferShard extends ShardDO {
 
 const ADMIN_TOKEN = "s3cret-admin";
 
-const stateFor = (database: ReturnType<typeof createSqliteExec>, sqlFails: () => boolean): ShardDOState => {
+interface Probe {
+    /** INSERT and DELETE statements issued against `__lunora_reqlog__`. */
+    reqlogWrites: number;
+    sqlFails: boolean;
+}
+
+const stateFor = (database: ReturnType<typeof createSqliteExec>, probe: Probe): ShardDOState => {
     const sql = {
         get databaseSize() {
             return 0;
         },
         exec(query: string, ...params: unknown[]) {
-            if (sqlFails() && query.includes(REQUEST_LOG_TABLE) && query.startsWith("INSERT")) {
-                throw new Error("disk full");
+            const statement = query.trimStart();
+
+            if (query.includes(REQUEST_LOG_TABLE) && (statement.startsWith("INSERT") || statement.startsWith("DELETE"))) {
+                // eslint-disable-next-line no-param-reassign -- the probe is the harness's own counter
+                probe.reqlogWrites += 1;
+
+                if (probe.sqlFails && statement.startsWith("INSERT")) {
+                    throw new Error("disk full");
+                }
             }
 
             return (database.sql as unknown as { exec: (q: string, ...p: unknown[]) => unknown }).exec(query, ...params);
@@ -104,17 +118,13 @@ const adminRequest = (functionPath: string): Request =>
 
 const withShard = async (
     env: Record<string, unknown>,
-    run: (shard: BufferShard, database: ReturnType<typeof createSqliteExec>, faults: { sqlFails: boolean }) => Promise<void>,
+    run: (shard: BufferShard, database: ReturnType<typeof createSqliteExec>, faults: Probe) => Promise<void>,
 ): Promise<void> => {
     const database = createSqliteExec();
-    const faults = { sqlFails: false };
+    const faults: Probe = { reqlogWrites: 0, sqlFails: false };
 
     try {
-        const shard = new BufferShard(
-            stateFor(database, () => faults.sqlFails),
-            { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN, ...env },
-            database,
-        );
+        const shard = new BufferShard(stateFor(database, faults), { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN, ...env }, database);
 
         await run(shard, database, faults);
     } finally {
@@ -128,6 +138,15 @@ const paths = (database: ReturnType<typeof createSqliteExec>): string[] =>
         .map((row) => row.functionPath);
 
 describe("shardDO request-log batching", () => {
+    // Fake timers throughout, so the one-second flush timer never fires on its own mid-test.
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
     it("writes no row for the first seven successes and all eight, in dispatch order, on the eighth", async () => {
         expect.assertions(2);
 
@@ -164,16 +183,10 @@ describe("shardDO request-log batching", () => {
         expect.assertions(1);
 
         await withShard({}, async (shard, database) => {
-            vi.useFakeTimers({ toFake: ["Date"] });
-
-            try {
-                vi.setSystemTime(1_000_000);
-                await shard.fetch(rpc("q:early"));
-                vi.setSystemTime(1_005_000);
-                await shard.fetch(rpc("boom:late"));
-            } finally {
-                vi.useRealTimers();
-            }
+            vi.setSystemTime(1_000_000);
+            await shard.fetch(rpc("q:early"));
+            vi.setSystemTime(1_005_000);
+            await shard.fetch(rpc("boom:late"));
 
             const rows = readRequestLog(database.sql).toSorted((a, b) => a.seq - b.seq);
 
@@ -265,6 +278,114 @@ describe("shardDO request-log batching", () => {
             // Marked once, with the error row already written, as on the unbuffered path.
             expect(shard.marks.filter((mark) => mark.table === REQUEST_LOG_TABLE)).toStrictEqual([{ rows: 9, table: REQUEST_LOG_TABLE }]);
             expect(shard.refreshPasses).toBe(1);
+        });
+    });
+
+    it("writes a lone success when its one-second timer fires", async () => {
+        expect.assertions(3);
+
+        await withShard({}, async (shard, database) => {
+            await shard.fetch(rpc("q:lonely"));
+
+            expect(rowCount(database)).toBe(0);
+
+            vi.advanceTimersByTime(999);
+
+            expect(rowCount(database)).toBe(0);
+
+            vi.advanceTimersByTime(1);
+
+            expect(paths(database)).toStrictEqual(["q:lonely"]);
+        });
+    });
+
+    it("cancels the timer on a count flush, so it writes neither again nor an empty batch", async () => {
+        expect.assertions(3);
+
+        await withShard({}, async (shard, database, probe) => {
+            for (let index = 0; index < 8; index += 1) {
+                // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
+                await shard.fetch(rpc(`q:${String(index)}`));
+            }
+
+            const writes = probe.reqlogWrites;
+
+            expect(vi.getTimerCount()).toBe(0);
+
+            vi.advanceTimersByTime(5000);
+
+            expect(probe.reqlogWrites).toBe(writes);
+            expect(rowCount(database)).toBe(8);
+        });
+    });
+
+    it("cancels the timer on an error flush", async () => {
+        expect.assertions(3);
+
+        await withShard({}, async (shard, database, probe) => {
+            await shard.fetch(rpc("q:a"));
+            await shard.fetch(rpc("boom:b"));
+
+            const writes = probe.reqlogWrites;
+
+            expect(vi.getTimerCount()).toBe(0);
+
+            vi.advanceTimersByTime(5000);
+
+            expect(probe.reqlogWrites).toBe(writes);
+            expect(paths(database)).toStrictEqual(["q:a", "boom:b"]);
+        });
+    });
+
+    it("arms one timer per burst, never two at once", async () => {
+        expect.assertions(6);
+
+        await withShard({}, async (shard, database) => {
+            await shard.fetch(rpc("q:a"));
+            await shard.fetch(rpc("q:b"));
+
+            expect(vi.getTimerCount()).toBe(1);
+
+            vi.advanceTimersByTime(1000);
+
+            expect(vi.getTimerCount()).toBe(0);
+            expect(paths(database)).toStrictEqual(["q:a", "q:b"]);
+
+            await shard.fetch(rpc("q:c"));
+
+            expect(vi.getTimerCount()).toBe(1);
+
+            vi.advanceTimersByTime(1000);
+
+            expect(vi.getTimerCount()).toBe(0);
+            expect(paths(database)).toStrictEqual(["q:a", "q:b", "q:c"]);
+        });
+    });
+
+    it("arms no timer in a development environment", async () => {
+        expect.assertions(1);
+
+        await withShard({ ENVIRONMENT: "development" }, async (shard) => {
+            await shard.fetch(rpc("q:one"));
+
+            expect(vi.getTimerCount()).toBe(0);
+        });
+    });
+
+    it("caps a batch at 64 rows however large LUNORA_METRICS_FLUSH_EVERY is", async () => {
+        expect.assertions(2);
+
+        await withShard({ LUNORA_METRICS_FLUSH_EVERY: "1000" }, async (shard, database) => {
+            for (let index = 0; index < 63; index += 1) {
+                // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
+                await shard.fetch(rpc(`q:${String(index)}`));
+            }
+
+            expect(rowCount(database)).toBe(0);
+
+            await shard.fetch(rpc("q:63"));
+
+            expect(rowCount(database)).toBe(64);
         });
     });
 });
