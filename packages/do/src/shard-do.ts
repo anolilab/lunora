@@ -14569,6 +14569,7 @@ abstract class ShardDO {
         const readCursor = this.currentCdcCursor();
         const readEpoch = isAdmin ? undefined : this.currentCdcEpoch();
         const generation = this.writeGeneration;
+        const registration = this.subscriptionRegistration(ws, subId);
         const permit = this.deliveryAuthorization
             ? await this.authorizeSubscription(ws, subId, socketIdentity(attachment), functionPath, seedArgs())
             : undefined;
@@ -14593,6 +14594,12 @@ abstract class ShardDO {
         }
 
         await this.watchGlobalReads(functionPath, outcome.tables);
+
+        // A `subscribe` that replaced `subId` during the awaits above owns it now: this run's result, baseline and tables
+        // belong to the old query, and recording them would answer, and later skip, the new one by the old one's reads.
+        if (!this.holdsRegistration(ws, subId, registration)) {
+            return;
+        }
 
         const { sinceEpoch, sinceSeq } = query;
         // CDC cursors cannot prove that the client's value used the current authority epoch.

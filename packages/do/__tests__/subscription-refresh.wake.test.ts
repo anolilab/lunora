@@ -535,4 +535,47 @@ describe("subscription refresh after a hibernation wake", () => {
 
         expect(ws.attachment?.subTables).toEqual({ "sub-a": ["a"] });
     });
+
+    it("keeps a stale seed that settles after its id was replaced from recording the old query's tables", async () => {
+        expect.assertions(4);
+
+        const started = Promise.withResolvers<undefined>();
+        const release = Promise.withResolvers<undefined>();
+
+        class GatedShard extends WakeShard {
+            protected override async executeSubscription(functionPath: string, args: Record<string, unknown>): Promise<SubscriptionOutcome | null> {
+                if (functionPath === "old:list") {
+                    started.resolve(undefined);
+                    await release.promise;
+                }
+
+                return super.executeSubscription(functionPath, args);
+            }
+        }
+
+        const state = createFakeState();
+        const shard = new GatedShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("old:list", outcome({ version: 1 }, "a"));
+
+        const staleSeed = subscribe(shard, ws, "sub-x", "old:list");
+
+        await started.promise;
+        // The replacement's seed resolves to nothing, so no run records which tables it reads.
+        await subscribe(shard, ws, "sub-x", "new:list");
+        release.resolve(undefined);
+        await staleSeed;
+
+        expect(subFrames(ws, "sub-x")).toHaveLength(0);
+        expect(ws.attachment?.subTables?.["sub-x"]).toBeUndefined();
+
+        const woken = wake(state, new Map([["new:list", outcome({ version: 1 }, "b")]]));
+
+        await woken.write("b");
+
+        expect(woken.runs("new:list")).toBe(1);
+        expect(subFrames(ws, "sub-x")).toHaveLength(1);
+    });
 });
