@@ -56,6 +56,9 @@ const isManagerInstalled: PackageManagerProbe = (manager) => {
  */
 const detectInstalledManagers = (probe: PackageManagerProbe = isManagerInstalled): PackageManager[] => INSTALL_PREFERENCE.filter((manager) => probe(manager));
 
+/** Stops at the first hit: each probe is a process spawn, and only the first answer is used. */
+const firstInstalledManager = (): PackageManager | undefined => INSTALL_PREFERENCE.find((manager) => isManagerInstalled(manager));
+
 /** The argv that installs a project's dependencies with `manager` (`<manager> install`). */
 const installArgsFor = (manager: PackageManager): { args: string[]; command: string } => {
     return { args: ["install"], command: manager };
@@ -95,8 +98,8 @@ const addArgsFor = (manager: PackageManager, packages: ReadonlyArray<string>, op
  * `package.json`.
  * 2. The manager that launched this CLI, read from `npm_config_user_agent` (so
  * `pnpm dlx lunora …` / `npx lunora …` resolve to the right manager).
- * 3. The first package manager actually installed on this machine
- * ({@link detectInstalledManagers}).
+ * 3. The first package manager actually installed on this machine, in
+ * {@link INSTALL_PREFERENCE} order.
  *
  * Throws when none of those resolve — i.e. there is no lock file / `packageManager`
  * field, the CLI wasn't launched by a known manager, and none is on `PATH`.
@@ -124,7 +127,7 @@ const detectPackageManager = (startDirectory: string): PackageManager => {
         }
     }
 
-    const [installed] = detectInstalledManagers();
+    const installed = firstInstalledManager();
 
     if (installed !== undefined) {
         return installed;

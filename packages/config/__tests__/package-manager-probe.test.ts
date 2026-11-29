@@ -5,8 +5,11 @@
  * pnpm on this machine).
  */
 import type { spawnSync as SpawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const spawnSync = vi.fn<(...args: ReadonlyArray<unknown>) => ReturnType<typeof SpawnSync>>(() => ({ status: 0 }) as ReturnType<typeof SpawnSync>);
 
@@ -20,9 +23,18 @@ vi.mock(import("node:child_process"), async (importOriginal) => {
 
 const { detectInstalledManagers } = await import("../src/package-manager");
 
+/** A fresh module per test, so no test reads a package manager another test's probe found. */
+const freshDetectPackageManager = async () => {
+    vi.resetModules();
+
+    const { detectPackageManager } = await import("../src/package-manager");
+
+    return detectPackageManager;
+};
+
 describe("the default package-manager probe", () => {
     afterEach(() => {
-        spawnSync.mockClear();
+        spawnSync.mockReset();
     });
 
     it("spawns each manager through a shell on Windows, where they are .cmd shims", () => {
@@ -45,5 +57,33 @@ describe("the default package-manager probe", () => {
         for (const call of spawnSync.mock.calls as unknown as ReadonlyArray<[string, string[], Record<string, unknown>]>) {
             expect(call[2]).toHaveProperty("shell", process.platform === "win32");
         }
+    });
+});
+
+describe("detectPackageManager's PATH probe", () => {
+    let cwd: string;
+
+    beforeEach(() => {
+        // No lock file, `packageManager` field or launching manager to read, so
+        // detection has to fall through to probing PATH.
+        cwd = mkdtempSync(join(tmpdir(), "lunora-detect-pm-probe-"));
+        vi.stubEnv("npm_config_user_agent", "");
+    });
+
+    afterEach(() => {
+        spawnSync.mockReset();
+        vi.unstubAllEnvs();
+        rmSync(cwd, { force: true, recursive: true });
+    });
+
+    it("stops at the first installed manager", async () => {
+        expect.assertions(2);
+
+        const detectPackageManager = await freshDetectPackageManager();
+
+        // Every probe is a `<manager> --version` spawn; probing the other three
+        // after pnpm answered cost the CLI most of a second per command.
+        expect(detectPackageManager(cwd)).toBe("pnpm");
+        expect(spawnSync).toHaveBeenCalledTimes(1);
     });
 });
