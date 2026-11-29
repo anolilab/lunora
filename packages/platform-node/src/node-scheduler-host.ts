@@ -103,18 +103,27 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
 const ARM_WINDOW_MS = 60_000;
 
 /**
- * Most job deliveries this host runs at once; a fired timer past this waits in a
+ * Most job deliveries holding a slot at once; a fired timer past this waits in a
  * FIFO queue. Without it a backlog of overdue jobs all fire in one tick and start
  * one dispatch each. A queued job is not claimed yet, so one this host never
- * reaches stays pending for a restart or another process.
+ * reaches stays pending for a restart or another process. A delivery gives up its
+ * slot after {@link SLOT_HOLD_MS} even if it is still running, so handlers that
+ * never settle cannot stop every other job on this host.
  */
 const MAX_CONCURRENT_DELIVERIES = 32;
 
 /**
+ * How long one delivery holds its slot. Past it the delivery keeps running and keeps
+ * its claim (renewed as before), but stops counting against
+ * {@link MAX_CONCURRENT_DELIVERIES}, and the next queued job starts.
+ */
+const SLOT_HOLD_MS = 300_000;
+
+/**
  * Most rows one window pass arms, so an overdue backlog costs this many timers and
  * queued ids at a time rather than one per row. A pass that came back full runs again
- * as soon as the queue drains, so a backlog moves at delivery speed, not a batch per
- * interval.
+ * once the batch it armed is used up, so a backlog moves at delivery speed, not a
+ * batch per interval.
  */
 const ARM_BATCH = 1000;
 
@@ -511,9 +520,15 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
     const queuedJobs = new Set<string>();
     /** Jobs being delivered now, so the window pass does not arm a timer for a row this host holds. */
     const deliveringJobs = new Set<string>();
+    /** The deliveries among those still holding a slot; see {@link SLOT_HOLD_MS}. */
+    const slotJobs = new Set<string>();
+    const slotTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    /** Armed job timers that came from a window pass and have not fired: the batch not yet used up. */
+    const batchTimers = new Set<string>();
 
     const clearJobTimer = (id: string): void => {
         queuedJobs.delete(id);
+        batchTimers.delete(id);
 
         const timer = jobTimers.get(id);
 
@@ -539,6 +554,7 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
 
         const timer = setTimeout(() => {
             jobTimers.delete(id);
+            batchTimers.delete(id);
             queuedJobs.add(id);
             // eslint-disable-next-line @typescript-eslint/no-use-before-define -- `armJob` and `deliver` are mutually recursive by nature (a retry re-arms, an arm delivers), so one of the two references has to precede its definition
             startQueuedDeliveries();
@@ -579,7 +595,11 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
 
         try {
             if (selectAnyPending.get() === undefined) {
-                windowTimer?.unref();
+                // Read inside another task's transaction, "none pending" may be a cancel that
+                // rolls back. Keeping the hold is always safe; the next pass or settle reconciles it.
+                if (!inTransaction()) {
+                    windowTimer?.unref();
+                }
             } else {
                 windowTimer?.ref();
             }
@@ -642,6 +662,10 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
 
             if (due <= horizon && !jobTimers.has(row.id) && !queuedJobs.has(row.id) && !deliveringJobs.has(row.id)) {
                 armJob(row.id, due);
+            }
+
+            if (jobTimers.has(row.id)) {
+                batchTimers.add(row.id);
             }
         }
 
@@ -814,14 +838,33 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
         }
 
         for (const id of queuedJobs) {
-            if (deliveringJobs.size >= MAX_CONCURRENT_DELIVERIES) {
+            if (slotJobs.size >= MAX_CONCURRENT_DELIVERIES) {
                 return;
             }
 
             queuedJobs.delete(id);
+
+            // A delivery that outlived its slot still owns the row; it re-arms itself if it fails.
+            if (deliveringJobs.has(id)) {
+                continue;
+            }
+
             deliveringJobs.add(id);
+            slotJobs.add(id);
 
             const dispatch = { label: `scheduled job ${id}` };
+            const slotTimer = setTimeout(() => {
+                slotTimers.delete(id);
+                slotJobs.delete(id);
+                // eslint-disable-next-line no-console -- a handler this slow is likely hung, and nothing else would show it
+                console.warn(
+                    `[@lunora/platform-node] ${dispatch.label} has run for ${String(SLOT_HOLD_MS)} ms; it keeps running and its claim, but no longer holds a delivery slot`,
+                );
+                startQueuedDeliveries();
+            }, SLOT_HOLD_MS);
+
+            slotTimer.unref();
+            slotTimers.set(id, slotTimer);
 
             trackDispatch(
                 dispatch,
@@ -834,13 +877,19 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
                         // floating.
                     })
                     .finally(() => {
+                        clearTimeout(slotTimers.get(id));
+                        slotTimers.delete(id);
+                        slotJobs.delete(id);
                         deliveringJobs.delete(id);
                         holdProcessWhilePending();
                         startQueuedDeliveries();
 
-                        // Only on a settle, not when a timer fires: a fired batch empties the queue
-                        // once per timer, and each of those would re-read a batch that has not moved.
-                        if (queuedJobs.size === 0 && lastPassFull) {
+                        // Refill only once the armed batch is used up: every timer it armed has fired
+                        // and nothing is queued. Waiting cannot stall a backlog, since each of those
+                        // timers is due within the window (an overdue row's at once), and its delivery
+                        // settling brings us back here. Rows behind a full batch are scheduled no earlier
+                        // than any row in it, and the interval pass still runs regardless.
+                        if (lastPassFull && queuedJobs.size === 0 && batchTimers.size === 0) {
                             armDueWindow();
                         }
                     }),
@@ -1209,9 +1258,15 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
             clearTimeout(timer);
         }
 
+        for (const timer of slotTimers.values()) {
+            clearTimeout(timer);
+        }
+
         jobTimers.clear();
         cronTimers.clear();
         queuedJobs.clear();
+        batchTimers.clear();
+        slotTimers.clear();
         // Unref'd before clearing as well, so nothing still holding the handle reads it as live.
         windowTimer?.unref();
         clearInterval(windowTimer);

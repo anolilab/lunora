@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createNodeSchedulerHost } from "../src/node-scheduler-host";
 
 const NOW = new Date("2026-11-01T12:00:00Z");
+const WINDOW_SQL_PREFIX = "SELECT id, scheduled_for, claimed_at FROM _lunora_scheduler_jobs WHERE state = 'pending'";
 const CLAIM_SQL_PREFIX = "UPDATE _lunora_scheduler_jobs SET claimed_at = ? WHERE id = ? AND state = 'pending' AND scheduled_for";
 
 /** Create the scheduler tables on `database` without leaving a host behind. */
@@ -191,6 +192,35 @@ describe("createNodeSchedulerHost due window", () => {
             await vi.advanceTimersByTimeAsync(0);
 
             expect(delivered).toStrictEqual(["free-0"]);
+        } finally {
+            host.dispose();
+            database.close();
+        }
+    });
+
+    it("keeps holding the process when the last job's cancel happens inside a transaction that rolls back", async () => {
+        expect.assertions(3);
+
+        vi.useFakeTimers({ now: NOW });
+
+        const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+        const database = new Database(":memory:");
+        const host = createNodeSchedulerHost(database);
+        const windowTimer = setIntervalSpy.mock.results[0]?.value as ReturnType<typeof setInterval>;
+
+        setIntervalSpy.mockRestore();
+
+        try {
+            const job = await host.scheduler.schedule("jobs:run", {}, { delayMs: 60 * 60 * 1000 });
+
+            expect(windowTimer.hasRef()).toBe(true);
+
+            database.exec("BEGIN");
+            await host.scheduler.cancel(job.id);
+            database.exec("ROLLBACK");
+
+            await expect(host.scheduler.list?.()).resolves.toHaveLength(1);
+            expect(windowTimer.hasRef()).toBe(true);
         } finally {
             host.dispose();
             database.close();
@@ -441,6 +471,148 @@ describe("createNodeSchedulerHost bounded deliveries", () => {
             expect(delivered).toStrictEqual(["seeded-0"]);
         } finally {
             host.dispose();
+            database.close();
+        }
+    });
+
+    it("refills once per used-up batch, not once per settled delivery", async () => {
+        expect.assertions(3);
+
+        vi.useFakeTimers({ now: NOW });
+
+        const database = new Database(":memory:");
+
+        createSchema(database);
+        seedJobs(database, 3000, NOW.getTime() - 1000);
+
+        let windowReads = 0;
+        const counted = new Proxy(database, {
+            get(target, name) {
+                if (name === "prepare") {
+                    return (source: string): Database.Statement => {
+                        const statement = target.prepare(source);
+
+                        if (!source.startsWith(WINDOW_SQL_PREFIX)) {
+                            return statement;
+                        }
+
+                        return new Proxy(statement, {
+                            get(inner, member) {
+                                if (member === "all") {
+                                    return (...values: unknown[]): unknown => {
+                                        windowReads += 1;
+
+                                        return inner.all(...values);
+                                    };
+                                }
+
+                                const value: unknown = Reflect.get(inner, member, inner);
+
+                                return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(inner) : value;
+                            },
+                        });
+                    };
+                }
+
+                const value: unknown = Reflect.get(target, name, target);
+
+                return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+            },
+        });
+        const delivered: string[] = [];
+        const host = createNodeSchedulerHost(counted, {
+            onDispatch: (_functionPath, _args, job) => {
+                delivered.push(job.id);
+            },
+        });
+
+        try {
+            // A refill's zero-delay timers land a millisecond on; 100 ms is far short of the 30 s interval pass.
+            await vi.advanceTimersByTimeAsync(100);
+
+            // Three full batches and the empty read after them, with room for a pass or two more; one
+            // read per delivery would be in the thousands.
+            expect(windowReads).toBeLessThanOrEqual(8);
+            expect(delivered).toHaveLength(3000);
+            expect(new Set(delivered).size).toBe(3000);
+        } finally {
+            host.dispose();
+            database.close();
+        }
+    });
+
+    it("lets a delivery that holds its slot past the limit keep running while the next queued job starts", async () => {
+        expect.assertions(4);
+
+        vi.useFakeTimers({ now: NOW });
+
+        const database = new Database(":memory:");
+
+        createSchema(database);
+        seedJobs(database, 33, NOW.getTime() - 1000);
+
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const handler = blockingHandler();
+        const host = createNodeSchedulerHost(database, { onDispatch: handler.onDispatch });
+
+        try {
+            await vi.advanceTimersByTimeAsync(0);
+
+            expect(handler.delivered).toHaveLength(32);
+
+            await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+
+            expect(handler.delivered).toHaveLength(33);
+            expect(warn).toHaveBeenCalledTimes(32);
+            expect(warn.mock.calls.every(([line]) => typeof line === "string" && line.includes("jobs:run (seeded-"))).toBe(true);
+        } finally {
+            host.dispose();
+            warn.mockRestore();
+            database.close();
+        }
+    });
+
+    it("does not start an extra job when a delivery settles after giving up its slot", async () => {
+        expect.assertions(4);
+
+        vi.useFakeTimers({ now: NOW });
+
+        const database = new Database(":memory:");
+
+        createSchema(database);
+        seedJobs(database, 72, NOW.getTime() - 1000);
+
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const handler = blockingHandler();
+        const host = createNodeSchedulerHost(database, { onDispatch: handler.onDispatch });
+
+        try {
+            await vi.advanceTimersByTimeAsync(0);
+            await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+
+            // The first 32 gave up their slots and the next 32 took them.
+            expect(handler.delivered).toHaveLength(64);
+
+            for (const release of handler.releases.splice(0, 32)) {
+                release();
+            }
+
+            await vi.advanceTimersByTimeAsync(0);
+
+            // Settling after the slot was given up frees nothing: the 32 slots stay with the later deliveries.
+            expect(handler.delivered).toHaveLength(64);
+
+            for (const release of handler.releases.splice(0)) {
+                release();
+            }
+
+            await vi.advanceTimersByTimeAsync(0);
+
+            expect(handler.delivered).toHaveLength(72);
+            expect(new Set(handler.delivered).size).toBe(72);
+        } finally {
+            host.dispose();
+            warn.mockRestore();
             database.close();
         }
     });
