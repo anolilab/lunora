@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.286](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.285...@lunora/server@1.0.0-alpha.286) (2026-11-29)
+
+- perf(server): keep table entries lazy under rls and mask (#1761)
+
 ## @lunora/server [1.0.0-alpha.285](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.284...@lunora/server@1.0.0-alpha.285) (2026-11-29)
 
 - feat(server): add typed routes for the HTTP QUERY method (#1748)
