@@ -37,6 +37,17 @@ describe("emitShard — blocked unique index", () => {
         expect(body).not.toContain("throw");
     });
 
+    it("drops the migration memos even when the pass throws", () => {
+        expect.assertions(1);
+
+        const body = methodBody("protected override ensureMigrated()");
+        const order = ["try {", "this.blockedUniqueIndexes = runShardMigrations(", "} finally {", "this.migrationPassRan();"].map((marker) =>
+            body.indexOf(marker),
+        );
+
+        expect(order.every((position, index) => position > (order[index - 1] ?? -1))).toBe(true);
+    });
+
     it("refuses user dispatch while an index is outstanding", () => {
         expect.assertions(2);
 
@@ -78,12 +89,14 @@ const compileShard = () => {
     const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } });
 
     return {
-        build: (runShardMigrations: () => string[], onDataMigration: () => void = () => {}) => {
+        build: (runShardMigrations: () => string[], onDataMigration: () => void = () => {}, onMigrationPassRan: () => void = () => {}) => {
             class Base {
                 public readonly sql = {};
 
                 // eslint-disable-next-line class-methods-use-this -- stub of the base seam the emitted migration calls
-                public invalidateCompanionMemo(): void {}
+                public migrationPassRan(): void {
+                    onMigrationPassRan();
+                }
 
                 public adminWriter(): object {
                     return this.sql;
@@ -206,6 +219,25 @@ describe("emitShard — blocked unique index retry", () => {
         logged.mockRestore();
     });
 
+    it("still runs the migration hook when the pass throws", () => {
+        expect.assertions(2);
+
+        const { build } = compileShard();
+        const passRan = vi.fn<() => void>();
+        const shard = build(
+            () => {
+                throw new Error("index build failed");
+            },
+            undefined,
+            passRan,
+        );
+
+        expect(() => {
+            shard.ensureMigrated();
+        }).toThrow("index build failed");
+        expect(passRan).toHaveBeenCalledTimes(1);
+    });
+
     it("stops migrating once nothing is blocked", () => {
         expect.assertions(2);
 
@@ -275,7 +307,7 @@ const compileInitShard = () => {
             private once?: Promise<void>;
 
             // eslint-disable-next-line class-methods-use-this -- stub of the base seam the emitted migration calls
-            public invalidateCompanionMemo(): void {}
+            public migrationPassRan(): void {}
 
             public async ensureShardInit(): Promise<void> {
                 this.once ??= (async (): Promise<void> => {
