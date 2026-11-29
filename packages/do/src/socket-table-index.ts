@@ -3,6 +3,9 @@ import type { KeyRange, SocketAttachment } from "@lunora/shard-engine";
 import { ADMIN_WILDCARD } from "./admin-readers";
 import { setsIntersect } from "./admin-rpc-args";
 
+/** The generation of a restored memo: below every real `ShardDO.writeGeneration`, so any run's result supersedes it. */
+const RESTORED_GENERATION = -1;
+
 /** Per-subscription memo used to suppress no-op pushes. */
 interface SubscriptionMemo {
     clientWatermark?: number;
@@ -113,7 +116,22 @@ class SocketTableIndex {
             return;
         }
 
-        this.setMemo(socket, subId, { generation: -1, lastJson: baseline, tables: new Set(tables) });
+        this.setMemo(socket, subId, { generation: RESTORED_GENERATION, lastJson: baseline, tables: new Set(tables) });
+    }
+
+    /**
+     * Forget `subId`'s memo when it is one {@link SocketTableIndex.restoreMemo} built and no run
+     * has replaced since, reporting whether it did. Such a memo was never proven by a result on
+     * this instance, so a failed first run must leave the subscription unknown rather than skipped.
+     */
+    public forgetRestoredMemo(socket: object, subId: string): boolean {
+        if (this.memo(socket, subId)?.generation !== RESTORED_GENERATION) {
+            return false;
+        }
+
+        this.forgetMemo(socket, subId);
+
+        return true;
     }
 
     /** Drop one memo. The index keeps the memo's tables: over-covering is safe. */

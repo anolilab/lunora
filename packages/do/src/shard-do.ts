@@ -14184,6 +14184,13 @@ abstract class ShardDO {
 
     /** The refresh sweep's answer to a subscription run that threw. */
     private failRefresh(ws: ShardSocketLike, subId: string, functionPath: string, error: unknown, attachment: SocketAttachment): void {
+        // A memo restored after a wake has never produced a result here. Kept, it would skip every later write to
+        // another table even after the backoff; forgotten with its persisted set, any write retries the subscription
+        // and its next successful run records the set again.
+        if (this.socketIndex.forgetRestoredMemo(ws, subId)) {
+            this.persistSubscriptionTables(ws, subId);
+        }
+
         // A throwing subscription must not abort the refresh of its
         // siblings, nor fail the mutation that triggered it. The memo
         // is left untouched ("unknown deps"), so the subscription is

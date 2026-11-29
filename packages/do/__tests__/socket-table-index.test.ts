@@ -121,4 +121,20 @@ describe(SocketTableIndex, () => {
 
         expect(index.memo(socket, "a")).toBe(held);
     });
+
+    it("forgets only a restored memo that no run has replaced", () => {
+        expect.assertions(4);
+
+        const index = new SocketTableIndex();
+        const socket = {};
+        const held = memo("users");
+
+        index.restoreMemo(socket, "a", ["messages"], "<undelivered>");
+        index.setMemo(socket, "b", held);
+
+        expect(index.forgetRestoredMemo(socket, "a")).toBe(true);
+        expect(index.memo(socket, "a")).toBeUndefined();
+        expect(index.forgetRestoredMemo(socket, "b")).toBe(false);
+        expect(index.memo(socket, "b")).toBe(held);
+    });
 });

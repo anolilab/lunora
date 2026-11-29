@@ -732,4 +732,52 @@ describe("subscription refresh after a hibernation wake", () => {
 
         expect(ws.refused).toBe(1);
     });
+
+    it("retries a restored subscription on any write once its first run after a wake failed", async () => {
+        expect.assertions(4);
+
+        class FlakyShard extends WakeShard {
+            public failing = false;
+
+            protected override executeSubscription(functionPath: string, args: Record<string, unknown>): Promise<SubscriptionOutcome | null> {
+                if (this.failing) {
+                    this.execCounts.set(functionPath, (this.execCounts.get(functionPath) ?? 0) + 1);
+
+                    return Promise.reject(new Error("transient failure"));
+                }
+
+                return super.executeSubscription(functionPath, args);
+            }
+        }
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
+        await subscribe(shard, ws, "sub-feed", "feed:list");
+
+        const woken = new FlakyShard(state, {});
+
+        woken.outcomes.set("feed:list", outcome({ version: 2 }, "a"));
+        woken.failing = true;
+        vi.useFakeTimers({ toFake: ["Date"] });
+
+        try {
+            await woken.write("a");
+
+            expect(ws.attachment?.subTables).toEqual({});
+
+            woken.failing = false;
+            vi.setSystemTime(Date.now() + 120_000);
+            await woken.write("unrelated");
+        } finally {
+            vi.useRealTimers();
+        }
+
+        expect(woken.runs("feed:list")).toBe(2);
+        expect(subFrames(ws, "sub-feed")).toHaveLength(2);
+        expect(ws.attachment?.subTables).toEqual({ "sub-feed": ["a"] });
+    });
 });
