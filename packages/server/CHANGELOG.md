@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.287](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.286...@lunora/server@1.0.0-alpha.287) (2026-11-29)
+
+- perf(server)!: install ctx.db table accessors from one shared map (#1770)
+
 ## @lunora/server [1.0.0-alpha.286](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.285...@lunora/server@1.0.0-alpha.286) (2026-11-29)
 
 - perf(server): keep table entries lazy under rls and mask (#1761)

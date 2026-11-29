@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.451](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.450...@lunora/codegen@1.0.0-alpha.451) (2026-11-29)
+
+- perf(server)!: install ctx.db table accessors from one shared map (#1770)
+
 ## @lunora/codegen [1.0.0-alpha.450](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.449...@lunora/codegen@1.0.0-alpha.450) (2026-11-29)
 
 - perf(cli): keep a large backend's dev start within the default heap (#1752)
