@@ -671,6 +671,7 @@ abstract class ShardDO {
     protected handleAlarmCloudflare(): Promise<void>;
     protected captureRequestScope(): RequestScope;
     protected restoreRequestScope(scope: RequestScope): void;
+    protected flushRequestLog(): void;
     protected recordSpan(span: SpanEvent, sink?: TelemetrySink, sampledSnapshot?: boolean): void;
     protected isIdentityIndependent(functionPath: string): boolean;
     protected readShapeCdcKeys(sql: SqlExec, table: string, sinceSeq: number, upTo: number): CdcChangeKey[];

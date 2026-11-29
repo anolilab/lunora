@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { maskCredentials } from "../../../shared/credential-redaction";
-import { appendRequestLogEntry, readRequestLog, redactArgs } from "../src/request-log";
+import type { AppendRequestLogEntry, RequestLogWriteOptions } from "../src/request-log";
+import { appendRequestLogRows, buildRequestLogRow, readRequestLog, redactArgs } from "../src/request-log";
 import createSqliteExec from "./_helpers/node-sqlite";
 
 vi.mock(import("../../../shared/credential-redaction"), async (importOriginal) => {
@@ -10,17 +11,17 @@ vi.mock(import("../../../shared/credential-redaction"), async (importOriginal) =
     return { ...actual, maskCredentials: vi.fn<typeof actual.maskCredentials>(actual.maskCredentials) };
 });
 
-const entry = (redactedArgs: unknown): Parameters<typeof appendRequestLogEntry>[1] => {
+const entry = (redactedArgs: unknown): AppendRequestLogEntry => {
     return { durationMs: 5, functionPath: "messages:list", outcome: "ok", redactedArgs, ts: 1000 };
 };
 
 /** Log every value, then read back each row's stored args in order. */
-const logAll = (values: ReadonlyArray<unknown>, options?: Parameters<typeof appendRequestLogEntry>[2]): unknown[] => {
+const logAll = (values: ReadonlyArray<unknown>, options?: RequestLogWriteOptions): unknown[] => {
     const database = createSqliteExec();
 
     try {
         for (const value of values) {
-            appendRequestLogEntry(database.sql, entry(value), options);
+            appendRequestLogRows(database.sql, [buildRequestLogRow(entry(value), options?.captureRaw)], options);
         }
 
         return readRequestLog(database.sql)

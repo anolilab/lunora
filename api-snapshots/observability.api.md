@@ -735,6 +735,12 @@ interface RequestLogResult {
 }
 ```
 
+### `RequestLogRowValues` (type)
+
+```ts
+type RequestLogRowValues = ReadonlyArray<null | number | string>;
+```
+
 ### `RequestLogWriteOptions` (interface)
 
 ```ts
@@ -1004,10 +1010,12 @@ interface TracerDeps {
 }
 ```
 
-### `appendRequestLogEntry` (const)
+### `appendRequestLogRows` (const)
 
 ```ts
-const appendRequestLogEntry: (sql: SqlExec, entry: AppendRequestLogEntry, options?: RequestLogWriteOptions) => void;
+const appendRequestLogRows: (sql: SqlExec, rows: ReadonlyArray<RequestLogRowValues>, options?: {
+    retention?: number;
+}) => number;
 ```
 
 ### `applyHostRootSpan` (const)
@@ -1020,6 +1028,12 @@ const applyHostRootSpan: (tracing: HostTracingLike | undefined, root: {
         serverFault: boolean;
     };
 }) => void;
+```
+
+### `buildRequestLogRow` (const)
+
+```ts
+const buildRequestLogRow: (entry: AppendRequestLogEntry, captureRaw?: boolean) => RequestLogRowValues;
 ```
 
 ### `buildSecurityAudit` (const)

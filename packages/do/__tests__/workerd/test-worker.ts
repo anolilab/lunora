@@ -297,8 +297,10 @@ class ConcreteCountingShard extends ShardDO {
 
         // The durable request log, as the studio and Logpush see it. Read
         // through the shard's own sql handle so the rows are the ones this DO
-        // actually wrote.
+        // actually wrote, after the flush every reader of the table takes.
         if (functionPath === "counter:reqlog") {
+            this.flushRequestLog();
+
             return readRequestLog(this.sql as Parameters<typeof readRequestLog>[0]);
         }
 

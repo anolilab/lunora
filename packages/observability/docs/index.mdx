@@ -89,13 +89,26 @@ Record an auth attempt or failure and read the failure rate. Attempts are kept i
 60-second buckets (`AUTH_METRICS_BUCKET_MS`), and the table keeps 1440 buckets
 (`AUTH_METRICS_BUCKET_RETENTION`).
 
-### `appendRequestLogEntry(sql, entry, options?)` and `readRequestLog(sql, options?)`
+### `buildRequestLogRow(entry, captureRaw?)`, `appendRequestLogRows(sql, rows, options?)` and `readRequestLog(sql, options?)`
 
-**Type:** `(sql: SqlExec, entry: AppendRequestLogEntry, options?: RequestLogWriteOptions) => void`
+**Type:** `(entry: AppendRequestLogEntry, captureRaw?: boolean) => RequestLogRowValues`,
+`(sql: SqlExec, rows: ReadonlyArray<RequestLogRowValues>, options?: { retention?: number }) => number`
 and `(sql: SqlExec, options?: ReadRequestLogOptions) => RequestLogEntry[]`
 
-Append one row per function dispatch to the durable request log and read the rows
-back.
+Build a request-log row from one function dispatch, append built rows to the durable
+request log in the order given, and read the rows back. Building does all the work
+that depends on the entry: args, identity and error messages are redacted (raw only
+under `captureRaw`, for development), table lists encoded and the error fingerprint
+computed, so a built row holds only primitives and a later change to the entry's
+objects cannot reach it. Every append trims the log to the newest `retention` rows
+(default 1000). The append is not atomic: a row that fails to insert does not stop
+the rows after it, the trim still runs, and the first failure is rethrown once the
+rest are written. A host's retryable `SHARD_UNAVAILABLE` refusal instead stops the
+append at the refused row without writing it or trimming, and the return value says
+how many rows were consumed, so a caller can retry exactly the rest. The Durable Object builds each row when its dispatch completes and
+writes successful dispatches in batches of up to 64, at most one second after the
+first, and errors at once. An eviction, or a graceful shutdown on the Node host, loses at
+most that window of successful rows.
 
 ### `readMetricHistory(sql, options?)`
 
