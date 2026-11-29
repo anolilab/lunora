@@ -98,9 +98,13 @@ Behaviour that must hold:
 **D2 — Build a Lunora-native implementation of the wire contract, not a port of `@c15t/backend`.**
 The upstream backend uses Effect and Node SQL drivers, so it does not run on `workerd`, and its storage is
 not Lunora's. The contract is small enough to implement directly, and `@c15t/schema` keeps it honest.
-_Alternative to check first (Spike S0):_ mount `@c15t/backend` on `workerd` with `sqlite` as a Durable Object
-adapter. If it runs, it saves most of WS B and C. It is rejected in advance because its storage would sit
-outside Lunora's shard model and Studio.
+_Spike S0 result (2026-11-29, scratch harness, not in the repo):_ `@c15t/backend` 3.3.0 bundles for `workerd`
+(3.5 MB raw, 645 KB gzip) once its three optional Node SQL drivers are aliased to a stub. It does not run on D1:
+`migrate()` fails with "transactions are not supported in D1", and subject save, legal-document and subject
+linking all use `withTransaction`. A Durable Object SQLite adapter was not built, so that variant is untested.
+On Node with `@effect/sql-sqlite-node` the backend runs end to end: `GET /c15t/init`, `GET /c15t/status`,
+`POST /c15t/subjects` and `GET /c15t/subjects/:id` return 200 with the 3.3.0 shapes. The upstream backend is
+therefore viable only as a separate Node service, outside Lunora's Worker and Studio. D2 stands.
 
 **D3 — Package `@lunora/consent`.** It owns the tables, the routes under a configurable base path (default `/c15t`, D11), the operator functions, the Studio
 source and the user-facing functions. The privacy integration is a subpath, `@lunora/consent/privacy`, which
@@ -166,7 +170,7 @@ Sized S/M/L. Each lands independently and records its status inline here.
 
 | WS  | Size | Work                                                                                                                                                                                                                                  | Blocked by         |
 | --- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
-| 0   | S    | Spike S0 (D2 alternative). Capture the 3.3.0 docs client's requests in hosted mode against a stub, to fix the request fixtures.                                                                                                       | —                  |
+| 0   | S    | Spike S0 done (§4 D2: not on D1, runs on Node). Still open: capture the 3.3.0 docs client's requests in hosted mode against a stub, to fix the request fixtures.                                                                      | —                  |
 | A   | M    | Package skeleton with `@lunora/consent`: tables `subject`, `domain`, `consentPolicy`, `consentPurpose`, `consent`, `auditLog`. Append-only write and the deterministic ID.                                                            | 0                  |
 | B   | M    | `/c15t` routes: POST and GET `/subjects`, `consents/check`, `status`, with `@c15t/schema` validation.                                                                                                                                 | A                  |
 | C   | S    | Identity token verification (D6) and API-key auth for the list and check routes.                                                                                                                                                      | B                  |
@@ -220,6 +224,7 @@ If `httpRouter` is unsupported on a target, the consent server is unavailable th
 - **STOP** if the 3.3.0 docs client needs a route not listed in §3 for a default configuration. Re-scope the
   route list before building; do not guess the shape.
 - **STOP** if S0 shows `@c15t/backend` runs on `workerd` with a Lunora-compatible store. Re-plan WS B and C around it.
+  S0 (2026-11-29): not triggered. The D1 route fails on transactions; the Node route works but is not Lunora-hosted.
 - **STOP** if the docs origin cannot send credentialed requests to the Worker under `security.cors`. Fix the
   origin model first; do not widen CORS to `*`.
 - **STOP** if the retention answer (§10) is not in before phase 5. Erasure then ships with a visible
