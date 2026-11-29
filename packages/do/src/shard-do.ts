@@ -14481,11 +14481,20 @@ abstract class ShardDO {
     ): Promise<void> {
         // A failure recorded while this seed ran (a flush, or a newer retry of the same id) is newer than its success.
         const streakAtStart = this.subscriptionFailures.streakMark(ws, subId);
+        const registration = this.subscriptionRegistration(ws, subId);
 
         try {
             await this.seedSubscription(ws, subId, query, functionPath, isAdmin);
             this.subscriptionFailures.clearIfUnchanged(ws, subId, streakAtStart);
         } catch (error: unknown) {
+            // A `subscribe` that replaced `subId` while this seed ran owns the id: the old query's failure is still
+            // counted against its function, but must neither unsubscribe the replacement nor answer it with an error.
+            if (!this.holdsRegistration(ws, subId, registration)) {
+                this.recordSubscriptionRefreshError(functionPath, error, {});
+
+                return;
+            }
+
             // A same-args re-subscribe of a registered subscription is the client's retry at the hint (or a delta-merge
             // re-snapshot): it stays registered and answers with the next hint. The registration, not the in-memory
             // streak, is what marks it, because the registration survives hibernation and the streak does not; after a

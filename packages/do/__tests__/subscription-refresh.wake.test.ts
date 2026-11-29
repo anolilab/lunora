@@ -578,4 +578,49 @@ describe("subscription refresh after a hibernation wake", () => {
         expect(woken.runs("new:list")).toBe(1);
         expect(subFrames(ws, "sub-x")).toHaveLength(1);
     });
+
+    it("keeps the replacement registered when the replaced query's seed fails afterwards", async () => {
+        expect.assertions(4);
+
+        const started = Promise.withResolvers<undefined>();
+        const release = Promise.withResolvers<undefined>();
+
+        class GatedShard extends WakeShard {
+            protected override async executeSubscription(functionPath: string, args: Record<string, unknown>): Promise<SubscriptionOutcome | null> {
+                if (functionPath === "old:list") {
+                    started.resolve(undefined);
+                    await release.promise;
+
+                    throw new Error("old query failed");
+                }
+
+                return super.executeSubscription(functionPath, args);
+            }
+        }
+
+        const state = createFakeState();
+        const shard = new GatedShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("new:list", outcome({ version: 1 }, "b"));
+
+        const staleSeed = subscribe(shard, ws, "sub-x", "old:list");
+
+        await started.promise;
+        await subscribe(shard, ws, "sub-x", "new:list");
+        release.resolve(undefined);
+        await staleSeed;
+
+        expect(ws.attachment?.subs["sub-x"]?.functionPath).toBe("new:list");
+        expect(
+            ws.sent.map((line) => JSON.parse(line) as { id: string; type: string }).filter((frame) => frame.type === "error" && frame.id === "sub-x"),
+        ).toHaveLength(0);
+
+        shard.outcomes.set("new:list", outcome({ version: 2 }, "b"));
+        await shard.write("b");
+
+        expect(shard.runs("new:list")).toBe(2);
+        expect(subFrames(ws, "sub-x")).toHaveLength(2);
+    });
 });
