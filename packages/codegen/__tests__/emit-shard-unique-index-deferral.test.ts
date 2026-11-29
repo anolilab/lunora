@@ -83,7 +83,7 @@ const compileShard = () => {
                 public readonly sql = {};
 
                 // eslint-disable-next-line class-methods-use-this -- stub of the base seam the emitted migration calls
-                public invalidateCompanionMemo(): void {}
+                public migrationPassRan(): void {}
 
                 public adminWriter(): object {
                     return this.sql;
@@ -275,7 +275,7 @@ const compileInitShard = () => {
             private once?: Promise<void>;
 
             // eslint-disable-next-line class-methods-use-this -- stub of the base seam the emitted migration calls
-            public invalidateCompanionMemo(): void {}
+            public migrationPassRan(): void {}
 
             public async ensureShardInit(): Promise<void> {
                 this.once ??= (async (): Promise<void> => {

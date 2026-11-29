@@ -25,6 +25,14 @@ class CacheShard extends ShardDO {
         return this.currentCdcEpoch();
     }
 
+    public cursor(): number | undefined {
+        return this.currentCdcCursor();
+    }
+
+    public passRan(): void {
+        this.migrationPassRan();
+    }
+
     public seal(): string {
         return this.sealForkedTimeline();
     }
@@ -43,6 +51,8 @@ class CacheShard extends ShardDO {
 }
 
 let database: ReturnType<typeof createSqliteExec>;
+
+const isPresenceProbe = ([query]: [string, ...unknown[]]): boolean => query.includes("sqlite_master");
 
 const storedEpoch = (): unknown => database.raw("SELECT epoch FROM __cdc_meta WHERE id = 1")[0]?.["epoch"];
 
@@ -189,21 +199,55 @@ describe("shardDO CDC meta cache", () => {
         expect(shard.epoch()).toBeUndefined();
     });
 
-    it("picks up a changelog a migration creates after a negative probe", () => {
-        expect.assertions(3);
+    it("probes for the changelog once on a shard without CDC", () => {
+        expect.assertions(2);
 
         runShardMigrations(database.sql, messagesSchema);
 
+        const exec = vi.spyOn(database.sql, "exec");
+        const shard = new CacheShard(buildState(), {});
+        const answers = Array.from({ length: 5 }, () => [shard.epoch(), shard.cursor()]);
+
+        expect(answers.flat().every((answer) => answer === undefined)).toBe(true);
+        expect(exec.mock.calls.filter((call) => isPresenceProbe(call))).toHaveLength(1);
+    });
+
+    it("picks up a changelog a migration pass creates after a negative probe", () => {
+        expect.assertions(4);
+
         const shard = new CacheShard(buildState(), {});
 
+        // Seeded before the shard ever migrated: the negative answer is remembered.
         expect(shard.epoch()).toBeUndefined();
 
+        // What the generated `ensureMigrated` does: one migration pass, then the memo hook.
         runShardMigrations(database.sql, messagesSchema, { cdc: true });
+        shard.passRan();
 
         const epoch = shard.epoch();
 
         expect(epoch).toBeDefined();
         expect(epoch).toBe(storedEpoch());
+        expect(typeof shard.cursor()).toBe("number");
+    });
+
+    it("does not remember a presence probe that threw", () => {
+        expect.assertions(3);
+
+        runShardMigrations(database.sql, messagesSchema, { cdc: true });
+
+        const original = database.sql.exec.bind(database.sql);
+        const exec = vi.spyOn(database.sql, "exec").mockImplementationOnce(() => {
+            throw new Error("SQLITE_BUSY");
+        });
+
+        exec.mockImplementation(original);
+
+        const shard = new CacheShard(buildState(), {});
+
+        expect(shard.epoch()).toBeUndefined();
+        expect(shard.epoch()).toBe(storedEpoch());
+        expect(exec.mock.calls.filter((call) => isPresenceProbe(call))).toHaveLength(2);
     });
 
     it("reads a restored epoch row on the instance a restore restarts into", () => {

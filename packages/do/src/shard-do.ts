@@ -7482,6 +7482,17 @@ abstract class ShardDO {
     }
 
     /**
+     * Drop every memo a migration pass can make stale: the verified companions,
+     * and the CDC presence answer, since a pass with CDC on creates `__cdc_log`
+     * on a shard that may already have cached "no changelog". The generated
+     * `ensureMigrated` calls this after each `runShardMigrations`.
+     */
+    protected migrationPassRan(): void {
+        this.invalidateCompanionMemo();
+        this.cdcMeta.invalidateCdcMetaCache();
+    }
+
+    /**
      * Whether `functionPath` may have its result memoized by the reactive cache.
      *
      * Named for the decision rather than for the `kind` lookup that mostly

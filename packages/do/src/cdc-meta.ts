@@ -37,12 +37,18 @@ class CdcMeta {
      *
      * Instance fields, never module state: a native PITR restore reverts
      * `__cdc_meta` but only takes effect when the object restarts, so a fresh
-     * instance is what guarantees the restored row is read. Presence is
-     * remembered only once TRUE — a migration creates `__cdc_log` mid-instance,
-     * and nothing outside a restore drops it, so a cached `false` is the one
-     * answer that can go stale.
+     * instance is what guarantees the restored row is read.
+     *
+     * Presence is remembered both ways (`undefined` = not asked yet), because a
+     * shard without CDC would otherwise probe `sqlite_master` several times per
+     * write. The price is an invariant: every path that can create or drop
+     * `__cdc_log` behind this memo must call {@link CdcMeta.invalidateCdcMetaCache}
+     * before the next answer is trusted — today the generated `ensureMigrated`
+     * (through `ShardDO.migrationPassRan`) and a rolled-back transaction. A
+     * missed path fails silently: resume falls back to a full snapshot and
+     * `cdcSync` returns no changes.
      */
-    private cdcLogPresent = false;
+    private cdcLogPresent: boolean | undefined;
 
     private cdcEpochCache: string | undefined;
 
@@ -149,13 +155,14 @@ class CdcMeta {
      * harness double) or a pre-CDC shard, so callers degrade to the no-CDC path.
      */
     public cdcEnabled(): boolean {
-        if (this.cdcLogPresent) {
-            return true;
+        if (this.cdcLogPresent !== undefined) {
+            return this.cdcLogPresent;
         }
 
         try {
             this.cdcLogPresent = this.host.sql().exec(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`, CDC_LOG_TABLE).toArray().length > 0;
         } catch {
+            // Not remembered: a throwing probe says nothing about the table.
             return false;
         }
 
@@ -187,7 +194,7 @@ class CdcMeta {
      * `__cdc_log`'s presence or the `__cdc_meta` row behind this instance's back.
      */
     public invalidateCdcMetaCache(): void {
-        this.cdcLogPresent = false;
+        this.cdcLogPresent = undefined;
         this.cdcEpochCache = undefined;
     }
 }
