@@ -21,11 +21,11 @@ import type { WebSocket } from "ws";
 import { toArrayBuffer } from "./to-array-buffer";
 
 /**
- * Outbound bytes a client may leave unread, or a pending socket may queue before its handshake, before
- * the next send closes it with 1013. Four
- * maximum-size frames, far above the engine's 1 MiB drain threshold, so a momentarily slow client is
- * not cut off. The engine waits for a backed-up socket only so long and then sends anyway, so without
- * this a client that stops reading grows the process without bound.
+ * Unsent bytes a socket may accumulate, connected or still queued before its handshake: a send that
+ * would take bytes already waiting past this cuts the socket off with 1013. Four maximum-size frames,
+ * far above the engine's 1 MiB drain threshold, so a momentarily slow client is not cut off. The engine
+ * waits for a backed-up socket only so long and then sends anyway, so without this a client that stops
+ * reading grows the process without bound.
  */
 const MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
 
@@ -115,8 +115,16 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
         hub.close(socket, code, reason, wasClean);
     };
 
+    // The ceiling bounds data already waiting, not one frame: a frame always goes out on an empty buffer.
+    const overCeiling = (waiting: number, frame: OutboundFrame): boolean => waiting > 0 && waiting + frameBytes(frame) > MAX_BUFFERED_BYTES;
+
     const server: NodeServerEnd = {
         get bufferedAmount(): number {
+            // A closed end sends nothing more, so nothing it holds is worth a drain wait.
+            if (closed) {
+                return 0;
+            }
+
             return network === undefined ? queuedBytes : network.bufferedAmount;
         },
         close: (code, reason) => {
@@ -139,9 +147,12 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
             }
 
             if (network !== undefined) {
-                if (network.bufferedAmount + frameBytes(data) > MAX_BUFFERED_BYTES) {
-                    // Through `server.close`, so the socket host's own close runs and the shard hears it once.
-                    server.close(1013, "client is not reading");
+                if (overCeiling(network.bufferedAmount, data)) {
+                    // A client that is not reading would not answer a closing handshake either, so the socket is
+                    // destroyed at once. The shard hears 1013 first; the 1006 `terminate` reports is then dropped.
+                    closed = true;
+                    notifyClosed(server, 1013, "client is not reading", false);
+                    network.terminate();
 
                     return;
                 }
@@ -159,9 +170,7 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
                 return;
             }
 
-            const bytes = frameBytes(data);
-
-            if (queuedBytes + bytes > MAX_BUFFERED_BYTES) {
+            if (overCeiling(queuedBytes, data)) {
                 // The connected path's ceiling applies here too: attaching would hand all of it to the transport at once.
                 closed = true;
                 notifyClosed(server, 1013, "too much queued before the handshake", false);
@@ -170,7 +179,7 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
             }
 
             queued.push(data);
-            queuedBytes += bytes;
+            queuedBytes += frameBytes(data);
         },
     };
 
@@ -204,7 +213,7 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
                 const text = isBinary ? undefined : textDecoder.decode(data);
 
                 if (text === KEEPALIVE_PING) {
-                    ws.send(KEEPALIVE_PONG);
+                    server.send(KEEPALIVE_PONG);
 
                     return;
                 }

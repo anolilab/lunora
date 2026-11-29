@@ -6,7 +6,7 @@ import type { WebSocket } from "ws";
 import { createNodeSocketHost } from "../src/node-socket-host";
 import { createNodeSocketPair } from "../src/node-socket-pair";
 
-/** A `ws` socket stand-in whose outbound buffer the test sets directly. Only its close event is raised. */
+/** A `ws` socket stand-in whose outbound buffer the test sets directly. Raises close, and text frames on request. */
 class StubTransport {
     public bufferedAmount = 0;
 
@@ -14,19 +14,37 @@ class StubTransport {
 
     public readonly sent: unknown[] = [];
 
+    public terminated = 0;
+
     #onClose: ((code: number, reason: Buffer) => void) | undefined;
+
+    #onMessage: ((data: Buffer, isBinary: boolean) => void) | undefined;
 
     public close(code = 1000, reason = ""): void {
         this.closes.push(code);
         this.#onClose?.(code, Buffer.from(reason));
     }
 
-    public on(event: string, listener: (code: number, reason: Buffer) => void): this {
+    public on(event: string, listener: unknown): this {
         if (event === "close") {
-            this.#onClose = listener;
+            this.#onClose = listener as (code: number, reason: Buffer) => void;
+        }
+
+        if (event === "message") {
+            this.#onMessage = listener as (data: Buffer, isBinary: boolean) => void;
         }
 
         return this;
+    }
+
+    public receive(text: string): void {
+        this.#onMessage?.(Buffer.from(text), false);
+    }
+
+    /** As `ws` does, a destroyed socket reports an abnormal 1006 close. */
+    public terminate(): void {
+        this.terminated += 1;
+        this.#onClose?.(1006, Buffer.from(""));
     }
 
     public send(data: unknown): void {
@@ -125,6 +143,29 @@ describe("node socket backpressure", () => {
         expect(transport.closes).toStrictEqual([1001]);
     });
 
+    it("queues one frame of any size on an empty pending socket", () => {
+        expect.assertions(3);
+
+        const closes: number[] = [];
+        const { client, server } = createNodeSocketPair({
+            close: (_socket, code) => {
+                closes.push(code);
+            },
+            message: () => undefined,
+        });
+
+        server.send(new ArrayBuffer(20 * 1024 * 1024));
+
+        expect(server.bufferedAmount).toBe(20 * 1024 * 1024);
+
+        const transport = new StubTransport();
+
+        client.attach(transport as unknown as WebSocket);
+
+        expect(transport.sent).toHaveLength(1);
+        expect(closes).toStrictEqual([]);
+    });
+
     it("keeps the reading live on the handle the socket host adopts", () => {
         expect.assertions(3);
 
@@ -147,15 +188,15 @@ describe("node socket backpressure", () => {
         database.close();
     });
 
-    it("sends below the 16 MiB ceiling and closes a client left above it with 1013, telling the shard once", () => {
-        expect.assertions(5);
+    it("sends up to the 16 MiB ceiling and cuts off a client left above it with 1013, telling the shard once", async () => {
+        expect.assertions(7);
 
         const database = new Database(":memory:");
         const host = createNodeSocketHost(database);
-        const shardCloses: number[] = [];
+        const shardCloses: [number, string][] = [];
 
-        host.onClose((_socket, code) => {
-            shardCloses.push(code);
+        host.onClose((_socket, code, reason) => {
+            shardCloses.push([code, reason]);
         });
 
         const { client, server } = host.socket.newPair() as ReturnType<typeof createNodeSocketPair>;
@@ -163,7 +204,7 @@ describe("node socket backpressure", () => {
         const transport = new StubTransport();
 
         client.attach(transport as unknown as WebSocket);
-        // The frame about to be sent counts: these 14 bytes fill the buffer to exactly the ceiling.
+        // Bytes already waiting plus the frame: these 14 fill the buffer to exactly the ceiling.
         transport.bufferedAmount = 16 * 1024 * 1024 - 14;
         handle.send("at the ceiling");
 
@@ -173,14 +214,23 @@ describe("node socket backpressure", () => {
         handle.send("after the close");
 
         expect(transport.sent).toStrictEqual(["at the ceiling"]);
-        expect(transport.closes).toStrictEqual([1013]);
-        expect(shardCloses).toStrictEqual([1013]);
+        // Destroyed at once, not asked for a closing handshake it would never answer; the 1006 `ws`
+        // reports for that is not what the shard hears.
+        expect(transport.terminated).toBe(1);
+        expect(transport.closes).toStrictEqual([]);
+        expect(shardCloses).toStrictEqual([[1013, "client is not reading"]]);
+
+        // The registry drops a socket once the shard's close handler settles.
+        await host.drain();
+
         expect(host.socket.getSockets()).toStrictEqual([]);
+        // Nothing more goes out, so the engine's drain wait must not sleep on what the dead buffer holds.
+        expect(handle.bufferedAmount).toBe(0);
 
         database.close();
     });
 
-    it("closes rather than sends one frame that would take a mostly drained buffer past the ceiling", () => {
+    it("cuts off a socket with any byte waiting when one frame would take it past the ceiling", () => {
         expect.assertions(3);
 
         const closes: number[] = [];
@@ -193,12 +243,55 @@ describe("node socket backpressure", () => {
         const transport = new StubTransport();
 
         client.attach(transport as unknown as WebSocket);
-        transport.bufferedAmount = 1024 * 1024;
+        transport.bufferedAmount = 1;
         server.send(new ArrayBuffer(16 * 1024 * 1024));
 
         // A length, not the frames: a failing diff of a 16 MiB buffer exhausts the worker's heap.
         expect(transport.sent).toHaveLength(0);
-        expect(transport.closes).toStrictEqual([1013]);
+        expect(transport.terminated).toBe(1);
+        expect(closes).toStrictEqual([1013]);
+    });
+
+    it("sends a frame larger than the ceiling on an empty socket", () => {
+        expect.assertions(2);
+
+        const closes: number[] = [];
+        const { client, server } = createNodeSocketPair({
+            close: (_socket, code) => {
+                closes.push(code);
+            },
+            message: () => undefined,
+        });
+        const transport = new StubTransport();
+
+        client.attach(transport as unknown as WebSocket);
+        server.send(new ArrayBuffer(20 * 1024 * 1024));
+
+        expect(transport.sent).toHaveLength(1);
+        expect(closes).toStrictEqual([]);
+    });
+
+    it("answers a keepalive through the same ceiling as every other frame", () => {
+        expect.assertions(3);
+
+        const closes: number[] = [];
+        const { client } = createNodeSocketPair({
+            close: (_socket, code) => {
+                closes.push(code);
+            },
+            message: () => undefined,
+        });
+        const transport = new StubTransport();
+
+        client.attach(transport as unknown as WebSocket);
+        transport.receive("lunora-ping");
+
+        expect(transport.sent).toStrictEqual(["lunora-pong"]);
+
+        transport.bufferedAmount = 16 * 1024 * 1024;
+        transport.receive("lunora-ping");
+
+        expect(transport.sent).toStrictEqual(["lunora-pong"]);
         expect(closes).toStrictEqual([1013]);
     });
 
