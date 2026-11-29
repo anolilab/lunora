@@ -1,6 +1,7 @@
 import type { Symbol as TsSymbol, Type } from "ts-morph";
-import { Node } from "ts-morph";
+import { Node, ts } from "ts-morph";
 
+import { compareCodeUnits } from "./canonical-type-text";
 import type { QualifiedImport } from "./name-rendering";
 import { annotationRendering, classifyType, isGloballyDeclared } from "./name-rendering";
 
@@ -218,6 +219,47 @@ const expandIntersectionType = (
 };
 
 /**
+ * `type`'s properties in a stable order: declaration order for a mapped type,
+ * the checker's order for everything else.
+ *
+ * A mapped type (`Omit`, `Pick`, any homomorphic mapping) lists its properties in
+ * the order of its key union, which is the order one checker created the key
+ * literals in. The first inference pass runs on a checker earlier discovery
+ * stages already used and later passes on a fresh one, so that order differed
+ * between pass 1 and pass 2 and the fixpoint never settled on the first pass.
+ * A homomorphic mapping links each property back to the declaration it maps, so
+ * declaration order reproduces the source type; a property with no declaration
+ * goes last, by name. Other types keep the checker's order, which does not depend
+ * on literal creation (an interface lists its own members, then each base's).
+ */
+const propertiesInStableOrder = (type: Type): TsSymbol[] => {
+    // eslint-disable-next-line no-bitwise -- ObjectFlags is a bit set
+    if ((type.getObjectFlags() & ts.ObjectFlags.Mapped) === 0) {
+        return type.getProperties();
+    }
+
+    return type
+        .getProperties()
+        .map((property) => {
+            const declaration = property.getDeclarations()[0];
+
+            return { declaration, file: declaration?.getSourceFile().getFilePath(), property };
+        })
+        .toSorted((left, right) => {
+            if (left.declaration === undefined || right.declaration === undefined) {
+                if (left.declaration !== undefined) {
+                    return -1;
+                }
+
+                return right.declaration === undefined ? compareCodeUnits(left.property.getName(), right.property.getName()) : 1;
+            }
+
+            return compareCodeUnits(left.file ?? "", right.file ?? "") || left.declaration.getStart() - right.declaration.getStart();
+        })
+        .map(({ property }) => property);
+};
+
+/**
  * Expand an object type's properties; returns `undefined` when any property can't be reproduced.
  * Receives `expand` as a parameter to avoid a forward-reference cycle.
  */
@@ -228,7 +270,7 @@ const expandObjectType = (type: Type, node: Node, handlerFilePath: string, depth
 
     const parts: string[] = [];
 
-    for (const property of type.getProperties()) {
+    for (const property of propertiesInStableOrder(type)) {
         const propertyType = property.getTypeAtLocation(node);
         const optional = isOptionalProperty(property, propertyType);
         // Optionality re-adds `| undefined` to the resolved type; drop it so the

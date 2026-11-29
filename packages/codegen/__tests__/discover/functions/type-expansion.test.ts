@@ -336,6 +336,149 @@ describe("expandUnreachableType", () => {
     });
 });
 
+describe("expandUnreachableType property order", () => {
+    /** Expands `subject` after the checker has resolved `keys` first, so the key literals exist in `keys`' order. */
+    const expandAfterKeys = (source: string, siblings: Record<string, string> = {}): { checkerOrder: string[]; expanded: string | undefined } => {
+        const project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: true });
+
+        for (const [path, text] of Object.entries(siblings)) {
+            project.createSourceFile(path, text, { overwrite: true });
+        }
+
+        const file = project.createSourceFile("/app/handler.ts", `export {};\n${source}`, { overwrite: true });
+
+        file.getVariableDeclarationOrThrow("keys").getType().getText();
+
+        const declaration = file.getVariableDeclarationOrThrow("subject");
+        const type = declaration.getType();
+
+        return {
+            checkerOrder: type.getProperties().map((property) => property.getName()),
+            expanded: expandUnreachableType(type, declaration, file.getFilePath(), 0, new Set<Type>()),
+        };
+    };
+
+    it("writes a mapped type's properties in the order the mapped interface declares them", () => {
+        expect.assertions(2);
+
+        const { checkerOrder, expanded } = expandAfterKeys(`interface Row { b: string; a: number; c: boolean; x: null }
+declare const keys: "c" | "a" | "b";
+type View = Omit<Row, "x">;
+declare const subject: View;`);
+
+        // The checker's own order follows the key literals, which is what made the expansion unstable.
+        expect(checkerOrder).toStrictEqual(["c", "a", "b"]);
+        expect(expanded).toBe("{ b: string; a: number; c: boolean }");
+    });
+
+    it("orders a Pick by declaration, not by the keys it names", () => {
+        expect.assertions(1);
+
+        const { expanded } = expandAfterKeys(`interface Row { b: string; a: number; c: boolean }
+declare const keys: "c" | "b";
+type View = Pick<Row, "c" | "b">;
+declare const subject: View;`);
+
+        expect(expanded).toBe("{ b: string; c: boolean }");
+    });
+
+    it("orders an Omit over an intersection of two files' interfaces by file, then by position", () => {
+        expect.assertions(1);
+
+        const { expanded } = expandAfterKeys(
+            `import type { Other } from "./b";
+interface Local { z: string; y: number }
+declare const keys: "y" | "x" | "z";
+type View = Omit<Local & Other, "w">;
+declare const subject: View;`,
+            { "/app/b.ts": "interface B { x: boolean; w: string }\nexport type Other = B;\n" },
+        );
+
+        expect(expanded).toBe("{ x: boolean; z: string; y: number }");
+    });
+
+    it("keeps optional members optional and drops readonly, as before", () => {
+        expect.assertions(1);
+
+        const { expanded } = expandAfterKeys(`interface Row { readonly b?: string; a: number; x: null }
+declare const keys: "a" | "b";
+type View = Omit<Row, "x">;
+declare const subject: View;`);
+
+        expect(expanded).toBe("{ b?: string; a: number }");
+    });
+
+    it("still declines a type with an index signature or a call signature", () => {
+        expect.assertions(2);
+
+        expect(
+            expandAfterKeys(`interface Row { b: string; [key: string]: string }
+declare const keys: "b";
+declare const subject: Row;`).expanded,
+        ).toBeUndefined();
+        expect(
+            expandAfterKeys(`interface Row { b: string; (): void }
+declare const keys: "b";
+declare const subject: Row;`).expanded,
+        ).toBeUndefined();
+    });
+
+    it("puts properties with no declaration last, by name", () => {
+        expect.assertions(1);
+
+        const { expanded } = expandAfterKeys(`interface Local { z: string }
+declare const keys: "b" | "a";
+declare const subject: { [K in "b" | "a"]: Local };`);
+
+        expect(expanded).toBe("{ a: { z: string }; b: { z: string } }");
+    });
+
+    it("keeps an interface chain across two files in the checker's order, own members first", () => {
+        expect.assertions(1);
+
+        const { expanded } = expandAfterKeys(
+            `import type { Decision } from "./spend";
+interface Status extends Decision { periodStart: number; warnCustomized: boolean }
+declare const keys: "warnMinor" | "level" | "capMinor";
+declare const subject: Status;`,
+            {
+                "/app/spend.ts":
+                    "interface Limits { capMinor: number; warnMinor: number }\nexport interface Decision extends Limits { level: string; spendMinor: number }\n",
+            },
+        );
+
+        expect(expanded).toBe("{ periodStart: number; warnCustomized: boolean; level: string; spendMinor: number; capMinor: number; warnMinor: number }");
+    });
+
+    // A known limit, not a wish: an object spread of a mapped type is an object
+    // literal type, not a mapped one, so it keeps the checker's order, and that
+    // order is still the key literals'. Sorting object literals too would move
+    // every `{ ...doc, extra }` across files.
+    it("leaves a spread of a mapped type in the checker's (key literal) order", () => {
+        expect.assertions(2);
+
+        const { checkerOrder, expanded } = expandAfterKeys(`interface Row { b: string; a: number; c: boolean; x: null }
+interface Local { z: string }
+declare const keys: "c" | "a" | "b";
+declare const view: Omit<Row, "x">;
+const spread = { ...view, d: null as unknown as Local };
+declare const subject: typeof spread;`);
+
+        expect(checkerOrder).toStrictEqual(["d", "c", "a", "b"]);
+        expect(expanded).toBe("{ d: { z: string }; c: boolean; a: number; b: string }");
+    });
+
+    it("leaves a plain interface in its declared order", () => {
+        expect.assertions(1);
+
+        const { expanded } = expandAfterKeys(`interface Row { b: string; a: number }
+declare const keys: "a" | "b";
+declare const subject: Row;`);
+
+        expect(expanded).toBe("{ b: string; a: number }");
+    });
+});
+
 describe("referencesUnreachableLocalType", () => {
     it("is true for a type declared in the handler's own module", () => {
         expect.assertions(1);

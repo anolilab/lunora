@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // eslint-disable-next-line import/no-namespace -- vi.spyOn needs the module namespace object to count run-codegen's inference passes
 import * as mutatorsModule from "../src/discover/mutators";
-import { runCodegen } from "../src/index";
+import { createCodegenProject, runCodegen } from "../src/index";
 
 const PACKAGES = resolve(import.meta.dirname, "../..");
 
@@ -19,6 +19,12 @@ export const schema = defineSchema({
         kind: v.union(v.literal("metric"), v.literal("stat"), v.literal("traces"), v.literal("logs")),
         title: v.string(),
     }),
+    backups: defineTable({
+        status: v.string(),
+        bytes: v.number(),
+        trigger: v.string(),
+        secret: v.string(),
+    }).index("by_trigger", ["trigger", "status"]),
 });
 `;
 
@@ -58,9 +64,44 @@ export const seed = mutation({
 });
 `;
 
+// Omit and Pick map over a key union, so their properties come out in that union's
+// order, which is the order the checker created the key literals in.
+const BACKUPS = `import type { Doc } from "./_generated/dataModel";
+import { query } from "./_generated/server";
+
+type BackupView = Omit<Doc<"backups">, "secret">;
+type BackupSummary = Pick<Doc<"backups">, "trigger" | "bytes" | "status">;
+
+export const list = query({
+    args: {},
+    handler: async (ctx): Promise<BackupView[]> => {
+        const rows = await ctx.db.query("backups").collect();
+
+        return rows.map(({ secret: _secret, ...view }) => view);
+    },
+});
+
+export const summary = query({
+    args: {},
+    handler: async (ctx): Promise<BackupSummary[]> => {
+        const rows = await ctx.db.query("backups").collect();
+
+        return rows.map(({ bytes, status, trigger }) => ({ bytes, status, trigger }));
+    },
+});
+`;
+
+// Names the key literals in an order of its own before `backups.ts` is checked.
+// Stands in for a pipeline stage before inference that touches the key literals
+// in an order of its own, on the checker only the first pass uses.
+const AUDIT = `type Keys = "trigger" | "status" | "_creationTime" | "bytes" | "_id";
+
+export type { Keys };
+`;
+
 const run = () => runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] });
 
-describe("runCodegen — union member order", () => {
+describe("runCodegen — stable rendering across checkers", () => {
     beforeEach(() => {
         workdir = mkdtempSync(join(tmpdir(), "lunora-union-order-"));
         mkdirSync(join(workdir, "lunora"), { recursive: true });
@@ -80,6 +121,7 @@ describe("runCodegen — union member order", () => {
     });
 
     afterEach(() => {
+        vi.restoreAllMocks();
         rmSync(workdir, { force: true, recursive: true });
     });
 
@@ -105,5 +147,35 @@ describe("runCodegen — union member order", () => {
         expect(passes).toHaveBeenCalledTimes(1);
         expect(edited.generated.api).toBe(cold.generated.api);
         expect(edited.generated.functions).toBe(cold.generated.functions);
+    });
+
+    it("keeps a mapped type's properties in declaration order whatever the first pass's checker saw", () => {
+        expect.assertions(4);
+
+        writeFileSync(join(workdir, "lunora", "backups.ts"), BACKUPS, "utf8");
+        writeFileSync(join(workdir, "lunora", "audit.ts"), AUDIT, "utf8");
+
+        const cold = run();
+        const passes = vi.spyOn(mutatorsModule, "discoverMutators");
+
+        // An injected project, as the dev watchers pass one, whose checker has already
+        // created the key literals: the first pass infers on it, every later pass on
+        // a fresh checker that has not.
+        const project = createCodegenProject(join(workdir, "lunora"));
+
+        project
+            .getSourceFileOrThrow(join(workdir, "lunora", "audit.ts"))
+            .getTypeAliasOrThrow("Keys")
+            .getType()
+            .getText();
+
+        const warm = runCodegen({ lint: false, project, projectRoot: workdir, wranglerQueueProducers: [] });
+
+        expect(passes).toHaveBeenCalledTimes(1);
+        expect(warm.generated.api).toBe(cold.generated.api);
+        expect(warm.generated.api).toContain(
+            'list: FunctionReference<"query", {}, { _id: import("./dataModel.js").Id<"backups">; _creationTime: number; status: string; bytes: number; trigger: string }[]>;',
+        );
+        expect(warm.generated.api).toContain('summary: FunctionReference<"query", {}, { status: string; bytes: number; trigger: string }[]>;');
     });
 });
