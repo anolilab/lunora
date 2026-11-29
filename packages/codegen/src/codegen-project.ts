@@ -117,9 +117,15 @@ interface SourceAnalysis {
     isModule: boolean;
 }
 
-/** The stat fields that move when a file is written. `ctimeMs` also moves on `utimes`, so a write that restores the old mtime still shows. */
+/**
+ * The stat fields that move when a file is written. `ctimeMs` also moves on `utimes`, so a write that
+ * restores the old mtime still shows. `statSync` follows symlinks, so `dev` and `ino` name the file
+ * read: a listed symlink re-pointed at another file of equal size and timestamps still shows.
+ */
 interface FileStamp {
     ctimeMs: number;
+    dev: number;
+    ino: number;
     mtimeMs: number;
     size: number;
 }
@@ -137,7 +143,8 @@ const STAMP_SETTLE_MS = 2000;
  */
 const analysisCache = new Map<string, { analysis: SourceAnalysis; hash: string; mode: string; stamp: FileStamp | undefined }>();
 
-const sameStamp = (a: FileStamp, b: FileStamp): boolean => a.ctimeMs === b.ctimeMs && a.mtimeMs === b.mtimeMs && a.size === b.size;
+const sameStamp = (a: FileStamp, b: FileStamp): boolean =>
+    a.ctimeMs === b.ctimeMs && a.dev === b.dev && a.ino === b.ino && a.mtimeMs === b.mtimeMs && a.size === b.size;
 
 /** Classifies one file. The text-only fast paths answer most files without a parse. */
 const computeAnalysis = (path: string, text: string, forceModules: boolean): SourceAnalysis => {
@@ -164,10 +171,12 @@ const computeAnalysis = (path: string, text: string, forceModules: boolean): Sou
 /** The analysis of one tsconfig source file, reused while its text is unchanged. */
 const analyzeSource = (path: string, forceModules: boolean): SourceAnalysis => {
     const mode = forceModules ? "force" : "auto";
-    // Stat before reading: a write between the two then leaves an old stamp beside the new text,
-    // which only costs a re-read, where the reverse order would pin the old text to a new stamp.
-    const { ctimeMs, mtimeMs, size } = statSync(path);
-    const stamp: FileStamp = { ctimeMs, mtimeMs, size };
+    // The clock, then the stat, then the read: a write after the stat leaves an old stamp beside
+    // the new text, which only costs a re-read. A clock read after a slow read could call a stamp
+    // settled that a write in its own tick had already overtaken, pinning the old text to it.
+    const observedAt = Date.now();
+    const { ctimeMs, dev, ino, mtimeMs, size } = statSync(path);
+    const stamp: FileStamp = { ctimeMs, dev, ino, mtimeMs, size };
     const cached = analysisCache.get(path);
 
     if (cached?.mode === mode && cached.stamp !== undefined && sameStamp(cached.stamp, stamp)) {
@@ -176,7 +185,7 @@ const analyzeSource = (path: string, forceModules: boolean): SourceAnalysis => {
 
     const text = readFileSync(path, "utf8");
     const hash = createHash("sha256").update(text).digest("hex");
-    const settled = Date.now() - Math.max(ctimeMs, mtimeMs) >= STAMP_SETTLE_MS ? stamp : undefined;
+    const settled = observedAt - Math.max(ctimeMs, mtimeMs) >= STAMP_SETTLE_MS ? stamp : undefined;
 
     if (cached?.mode === mode && cached.hash === hash) {
         cached.stamp = settled;

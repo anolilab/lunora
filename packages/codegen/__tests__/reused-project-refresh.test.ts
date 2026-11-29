@@ -1,4 +1,17 @@
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+    appendFileSync,
+    cpSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    statSync,
+    symlinkSync,
+    unlinkSync,
+    utimesSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,14 +21,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createCodegenProject, refreshCodegenProject, runCodegen } from "../src/index";
 
-// A pass-through spy, so a test can tell which files codegen itself read during a refresh.
+// Pass-through spies, so a test can tell which files codegen itself read during a refresh, or
+// change what it sees of one.
 vi.mock(import("node:fs"), async (importOriginal) => {
     const fs = { ...(await importOriginal()) };
 
     vi.spyOn(fs, "readFileSync");
+    vi.spyOn(fs, "statSync");
 
     return fs;
 });
+
+const actualFs = await vi.importActual<typeof import("node:fs")>("node:fs");
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixtureRoot = join(here, "fixtures", "simple");
@@ -321,8 +338,73 @@ describe("reused Project — tsconfig source stamps", () => {
     });
 
     afterEach(() => {
+        vi.mocked(readFileSync).mockReset();
+        vi.mocked(statSync).mockReset();
         vi.useRealTimers();
         rmSync(workdir, { force: true, recursive: true });
+    });
+
+    it("picks up a tsconfig symlink re-pointed to a file with the same size and timestamps", () => {
+        expect.assertions(2);
+
+        const linkPath = join(workdir, "src", "linked.ts");
+        const moduleTarget = join(workdir, "targets", "module.ts");
+        const scriptTarget = join(workdir, "targets", "script.ts");
+        const fixedMs = new Date("2020-01-01T00:00:00.000Z").getTime();
+
+        writeFileSync(
+            join(workdir, "tsconfig.json"),
+            JSON.stringify({
+                compilerOptions: { module: "esnext", moduleResolution: "bundler", strict: true, target: "es2022" },
+                include: ["src/**/*", "lunora/**/*"],
+            }),
+            "utf8",
+        );
+        mkdirSync(join(workdir, "targets"), { recursive: true });
+        writeFileSync(moduleTarget, moduleText, "utf8");
+        writeFileSync(scriptTarget, scriptText, "utf8");
+        symlinkSync(moduleTarget, linkPath);
+
+        // ctime cannot be set from user code, so both targets are shown with the same timestamps:
+        // only the file the link names tells them apart.
+        vi.mocked(statSync).mockImplementation(((path: string, options?: object) => {
+            const stats = actualFs.statSync(path, options);
+
+            return path === linkPath ? Object.assign(stats, { ctimeMs: fixedMs, mtimeMs: fixedMs }) : stats;
+        }) as typeof statSync);
+
+        const project = createCodegenProject(lunoraDirectory);
+
+        expect(loaded(project, linkPath)).toBe(false);
+
+        unlinkSync(linkPath);
+        symlinkSync(scriptTarget, linkPath);
+        refreshCodegenProject(project, lunoraDirectory);
+
+        expect(loaded(project, linkPath)).toBe(true);
+    });
+
+    it("does not trust a stamp that settled only while its file was being read", () => {
+        expect.assertions(1);
+
+        vi.useFakeTimers({ toFake: ["Date"] });
+
+        const settledAfterRead = Date.now() + 10_000;
+
+        vi.mocked(readFileSync).mockImplementation(((path: string, options?: object) => {
+            if (path === sharedPath) {
+                vi.setSystemTime(settledAfterRead);
+            }
+
+            return actualFs.readFileSync(path, options);
+        }) as typeof readFileSync);
+
+        const project = createCodegenProject(lunoraDirectory);
+
+        vi.mocked(readFileSync).mockClear();
+        refreshCodegenProject(project, lunoraDirectory);
+
+        expect(codegenReads()).toStrictEqual([sharedPath]);
     });
 
     it("reads no tsconfig source on a refresh where nothing changed", () => {
