@@ -205,6 +205,8 @@ const describeShardWork = (key: string, pending: ShardWorkCounts): string => {
 /** A shard the registry holds open, with the handles its close and drain use. */
 interface LiveShard {
     alarmsSettled: () => Promise<unknown> | undefined;
+    /** Run before every dispose attempt, so a retried dispose flushes again. */
+    beforeClose: (() => void)[];
     dispose: () => void;
     drain: () => Promise<void> | undefined;
     drainHost: () => Promise<void>;
@@ -217,6 +219,13 @@ interface LiveShard {
 
 /** The contracts scoped to one shard key. */
 export interface NodeShard {
+    /**
+     * Register a synchronous callback run immediately before this shard's database is closed, on every close path, forced
+     * or not: the place for a Durable Object instance to write what it buffers in memory. A callback that throws is logged
+     * and the shard is still closed. If the close itself fails and the shard stays live, the callbacks run again on the retry.
+     */
+    beforeClose: (flush: () => void) => void;
+
     /**
      * Inbound socket events for this shard's registry. Bind the shard that owns
      * the sockets here, so a frame or close reaches its `webSocketMessage` and
@@ -443,12 +452,16 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
         });
 
         let socketHost: ReturnType<typeof createNodeSocketHost>;
+        const beforeClose: (() => void)[] = [];
 
         // The host opened the database; a later step that fails must release it, or every retried open leaks a handle.
         try {
             socketHost = createNodeSocketHost(database);
 
             shard = {
+                beforeClose: (flush) => {
+                    beforeClose.push(flush);
+                },
                 inbound: socketHost,
                 kv: createNodeShardKvStore(database),
                 shard: host,
@@ -463,6 +476,7 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
 
         live.set(key, {
             alarmsSettled,
+            beforeClose,
             dispose: disposeHost,
             drain: socketHost.drain,
             drainHost,
@@ -570,6 +584,16 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
 
     /** Dispose one shard. A shard whose dispose throws stays live, so a later close() tries it again; returns the error. */
     const disposeEntry = (key: string, entry: LiveShard): unknown => {
+        for (const flush of entry.beforeClose) {
+            // One failing flush loses only what it buffered: the database must still close, and the other callbacks still run.
+            try {
+                flush();
+            } catch (error: unknown) {
+                // eslint-disable-next-line no-console -- the shard closes anyway; this records what it could not write first
+                console.error("[@lunora/platform-node] shard %s failed to flush before closing", key, error);
+            }
+        }
+
         try {
             entry.dispose();
         } catch (error: unknown) {

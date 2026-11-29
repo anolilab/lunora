@@ -15,6 +15,8 @@ import { bindShardSockets, createNodeShardState } from "./node-shard-state";
 interface NodeDurableObjectInstance {
     alarm?: () => Promise<void> | void;
     fetch: (request: Request) => Promise<Response> | Response;
+    /** Write what the instance buffers in memory; the host calls it right before closing the shard's database. */
+    flushBeforeClose?: () => void;
     webSocketClose?: (socket: unknown, code: number, reason: string, wasClean: boolean) => Promise<void> | void;
     webSocketMessage?: (socket: unknown, data: ArrayBuffer | string) => Promise<void> | void;
 }
@@ -34,6 +36,9 @@ const createNodeDurableObjectFactory = (
 ): ((shard: NodeShard) => Promise<NodeDurableObjectInstance>) => {
     const instances = new WeakMap<NodeShard, Constructed>();
     const socketsBound = new WeakSet<NodeShard>();
+    /** Instances whose constructor's startup work settled without failing: only these are flushed. */
+    const readyInstances = new WeakSet<Constructed>();
+    const flushRegistered = new WeakSet<NodeShard>();
 
     const construct = (shard: NodeShard): Constructed => {
         const startup: Promise<unknown>[] = [];
@@ -50,9 +55,11 @@ const createNodeDurableObjectFactory = (
         // Observed at once, so a rejection is never unhandled, whether or not an event ever waits on it.
         const ready = Promise.all(startup).then(() => undefined);
 
-        ready.catch(() => undefined);
+        const constructed = { instance, ready };
 
-        return { instance, ready };
+        ready.then(() => readyInstances.add(constructed)).catch(() => undefined);
+
+        return constructed;
     };
 
     const instanceFor = async (shard: NodeShard): Promise<NodeDurableObjectInstance> => {
@@ -61,6 +68,19 @@ const createNodeDurableObjectFactory = (
         if (constructed === undefined) {
             constructed = construct(shard);
             instances.set(shard, constructed);
+
+            // Registered once per shard and resolved at close time, so a broken instance that was dropped is never flushed and
+            // the replacement is.
+            if (!flushRegistered.has(shard)) {
+                flushRegistered.add(shard);
+                shard.beforeClose(() => {
+                    const current = instances.get(shard);
+
+                    if (current !== undefined && readyInstances.has(current)) {
+                        current.instance.flushBeforeClose?.();
+                    }
+                });
+            }
 
             // Bound once per shard, to whichever instance is current: a dropped instance must not keep the shard's sockets.
             // Either hook alone is a valid Durable Object, as on Cloudflare; the missing one is a no-op.

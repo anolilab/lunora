@@ -3882,6 +3882,21 @@ abstract class ShardDO {
     ): Promise<unknown>;
 
     /**
+     * Write everything this instance holds in memory for its tables: the coalesced
+     * function-metric delta and the buffered successful request-log rows. Called by
+     * a host about to close this shard's storage; synchronous, so it runs before the
+     * database handle goes. Anything else an instance buffers belongs here too.
+     *
+     * Node: the host calls this when it closes a shard. Cloudflare has no eviction
+     * callback, so nothing calls it there, and an eviction loses at most one batch
+     * or one second of successful request-log rows.
+     */
+    public flushBeforeClose(): void {
+        this.functionMetrics.flushUnwrittenMetrics();
+        this.flushRequestLog();
+    }
+
+    /**
      * Whether an upgrade may take a pending slot; an authenticated one always may. Closes
      * the pending sockets past their connect deadline first, so the count is of live ones.
      * Reads every socket's attachment, O(sockets) per pending upgrade. ponytail: a counter
@@ -12964,9 +12979,8 @@ abstract class ShardDO {
             }
         }, REQUEST_LOG_FLUSH_DELAY_MS);
 
-        // On Node, do not hold a shutting-down process open for a write of successes
-        // whose database the host is about to close: nothing gives the instance a hook
-        // to flush first, so a graceful Node shutdown loses the window an eviction does.
+        // On Node, do not hold a shutting-down process open for a write of successes:
+        // the host calls flushBeforeClose before it closes the database, which writes them.
         // An error or container row put back after a refusal keeps the timer referenced,
         // so the process stays up to retry it. Rows are put back only after the write
         // cleared the previous timer, so this check runs on every re-arm. workerd
