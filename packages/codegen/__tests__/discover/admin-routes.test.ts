@@ -69,6 +69,18 @@ describe("discoverAdminRoutes", () => {
         expect(found[0]).toMatchObject({ exportName: "purge", method: "POST", path: "/admin/purge", usesGuard: false });
     });
 
+    it("records an unguarded admin QUERY route", () => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(workdir, "lunora", "lookup.ts"),
+            `declare const httpRoute: any;\n\nexport const lookup = httpRoute.query("/admin/lookup").handler(async () => new Response("[]"));\n`,
+            "utf8",
+        );
+
+        expect(discoverAdminRoutes(project, join(workdir, "lunora"))).toMatchObject([{ exportName: "lookup", method: "QUERY", usesGuard: false }]);
+    });
+
     it("marks an admin route that references a guard as guarded", () => {
         expect.assertions(1);
 

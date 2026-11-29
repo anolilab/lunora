@@ -596,6 +596,103 @@ describe("httpRoute error mapping is structural, not instanceof", () => {
     });
 });
 
+describe("httpRoute QUERY", () => {
+    it("reads a typed JSON body on a QUERY request, so a boolean stays a boolean", async () => {
+        expect.assertions(2);
+
+        const search = httpRoute
+            .query("/api/todos/search")
+            .body({ done: v.boolean(), limit: v.number() })
+            .handler(({ body }) => body);
+
+        const response = await dispatch(
+            search,
+            "QUERY",
+            "/api/todos/search",
+            new Request("https://x/api/todos/search", {
+                body: JSON.stringify({ done: false, limit: 5 }),
+                headers: { "content-type": "application/json" },
+                method: "QUERY",
+            }),
+        );
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ done: false, limit: 5 });
+    });
+
+    it.each([
+        ["no Content-Type", undefined, 400, "BAD_REQUEST", undefined],
+        ["a non-JSON Content-Type", "text/plain", 415, "UNSUPPORTED_MEDIA_TYPE", "application/json"],
+    ])("refuses a QUERY body with %s before parsing it", async (_label, contentType, status, code, acceptQuery) => {
+        expect.assertions(4);
+
+        const handler = vi.fn<() => unknown[]>(() => []);
+        const search = httpRoute.query("/api/todos/search").body({ done: v.boolean() }).handler(handler);
+        // A string body makes fetch default the type to text/plain, so the missing case passes a Blob without one.
+        const body = contentType === undefined ? new Blob(['{"done":false}']) : '{"done":false}';
+        const headers: Record<string, string> = contentType === undefined ? {} : { "content-type": contentType };
+
+        const response = await dispatch(search, "QUERY", "/api/todos/search", new Request("https://x/api/todos/search", { body, headers, method: "QUERY" }));
+
+        expect(response.status).toBe(status);
+        await expect(response.json()).resolves.toMatchObject({ code });
+        expect(response.headers.get("accept-query") ?? undefined).toBe(acceptQuery);
+        expect(handler).not.toHaveBeenCalled();
+    });
+
+    it("refuses a non-JSON QUERY body on a stream route before the stream starts", async () => {
+        expect.assertions(2);
+
+        const handler = vi.fn<() => AsyncGenerator<string, void, void>>(async function* chunks() {
+            yield "chunk";
+        });
+        const search = httpRoute.query("/api/todos/stream").body({ done: v.boolean() }).stream(handler);
+
+        const response = await dispatch(
+            search,
+            "QUERY",
+            "/api/todos/stream",
+            new Request("https://x/api/todos/stream", { body: '{"done":false}', headers: { "content-type": "text/plain" }, method: "QUERY" }),
+        );
+
+        expect(response.status).toBe(415);
+        expect(handler).not.toHaveBeenCalled();
+    });
+
+    it("accepts a JSON Content-Type with parameters on a QUERY body", async () => {
+        expect.assertions(1);
+
+        const search = httpRoute
+            .query("/api/todos/search")
+            .body({ done: v.boolean() })
+            .handler(({ body }) => body);
+
+        const response = await dispatch(
+            search,
+            "QUERY",
+            "/api/todos/search",
+            new Request("https://x/api/todos/search", {
+                body: '{"done":true}',
+                headers: { "content-type": "Application/JSON; charset=utf-8" },
+                method: "QUERY",
+            }),
+        );
+
+        expect(response.status).toBe(200);
+    });
+
+    it("answers 405 naming QUERY when the route is mounted on POST", async () => {
+        expect.assertions(2);
+
+        const search = httpRoute.query("/api/todos/search").handler(() => []);
+
+        const response = await dispatch(search, "POST", "/api/todos/search", new Request("https://x/api/todos/search", { method: "POST" }));
+
+        expect(response.status).toBe(405);
+        expect(response.headers.get("allow")).toBe("QUERY");
+    });
+});
+
 describe("httpRoute method assertion", () => {
     // `httpRoute.post(...)` mounted as `app.get(...)` is a typo hono cannot
     // catch. Without the assertion the GET ran the POST handler and died in

@@ -132,6 +132,35 @@ coerced to the declared scalar kind (`?limit=5` satisfies `v.number()`). A
 decode failure surfaces as a `400`, a result that violates `.output()` is a
 `500`, and a handler that returns `undefined` produces a `204`.
 
+When a read needs a filter richer than a query string, declare it with
+`httpRoute.query(path)`. The HTTP `QUERY` method (RFC 10008) is a safe,
+idempotent read that carries a JSON body, so `{ done: false }` stays a boolean
+instead of arriving as the string `"false"`. Hono has no `app.query`, so mount
+it with `on`:
+
+```ts
+export const searchTodos = httpRoute
+    .query("/api/todos/search")
+    .body({ done: v.boolean(), limit: v.number() })
+    .handler(async ({ ctx, body }) => ctx.runQuery(api.todos.search, body));
+
+app.on("QUERY", "/api/todos/search", searchTodos);
+```
+
+A QUERY route that declares `.body()` requires a JSON `Content-Type`, as
+RFC 10008 asks: a request without one gets a `400`, and any other type gets a
+`415 UNSUPPORTED_MEDIA_TYPE` with `Accept-Query: application/json`. The
+body is never sniffed.
+
+Both hosts accept the method: workerd and the Node host (Node 22.15 and later)
+parse `QUERY` with its body. `client.httpStream` sends no request body, so a
+`.query(path).stream()` route can only read `.searchParams()` and `.params()`.
+
+`QUERY` is in the default CORS allow-list. It is not a CORS-safelisted method,
+so browsers always send a preflight for a cross-origin call. The CSRF origin
+check still applies to it, as it does to `POST`. Generated OpenAPI documents
+leave `QUERY` routes out, because OpenAPI 3.1 has no `query` operation.
+
 For Server-Sent Events, swap the terminal `.handler()` for `.stream()`. The
 handler is then an async generator whose yielded chunks become SSE `data:`
 frames, with the client's disconnect wired through to an `AbortSignal`.

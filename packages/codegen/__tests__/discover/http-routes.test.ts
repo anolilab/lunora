@@ -59,6 +59,36 @@ describe("discover/http-routes", () => {
         ]);
     });
 
+    it("lifts an `httpRoute.query()` route with its body", () => {
+        expect.assertions(1);
+
+        writeSource(
+            "http.ts",
+            `
+            import { httpRoute } from "@lunora/server";
+            import { v } from "./_generated/server.js";
+
+            export const searchTodos = httpRoute
+                .query("/api/todos/search")
+                .body({ done: v.boolean() })
+                .handler(async () => []);
+        `,
+        );
+
+        expect(discoverHttpRoutes(newProject(), workdir)).toStrictEqual([
+            {
+                body: { done: { kind: "boolean" } },
+                exportName: "searchTodos",
+                filePath: "http",
+                method: "QUERY",
+                params: {},
+                path: "/api/todos/search",
+                searchParams: {},
+                stream: false,
+            },
+        ]);
+    });
+
     it("captures the yielded chunk type of a `.stream()` terminal", () => {
         expect.assertions(3);
 

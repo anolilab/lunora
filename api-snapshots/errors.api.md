@@ -109,6 +109,10 @@ const ERROR_CATALOG: {
         readonly status: 413;
         readonly title: "Payload too large";
     };
+    readonly UNSUPPORTED_MEDIA_TYPE: {
+        readonly status: 415;
+        readonly title: "Unsupported media type";
+    };
     readonly INTERNAL: {
         readonly internal: true;
         readonly status: 500;

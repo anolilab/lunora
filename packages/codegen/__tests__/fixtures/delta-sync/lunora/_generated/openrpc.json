@@ -126,6 +126,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "notes:add",
@@ -286,6 +293,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "notes:list",
@@ -442,6 +456,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "notes:summary",

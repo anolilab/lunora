@@ -126,6 +126,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "items:clear",
@@ -276,6 +283,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "items:count",
@@ -426,6 +440,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "items:create",
@@ -587,6 +608,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "items:detail",
@@ -756,6 +784,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "items:find",
@@ -932,6 +967,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "items:labels",
@@ -1085,6 +1127,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "items:match",
@@ -1241,6 +1290,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "items:page",
@@ -1415,6 +1471,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "items:pick",
@@ -1611,6 +1674,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "items:self",
@@ -1761,6 +1831,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "items:stats",
@@ -1917,6 +1994,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "items:summary",
@@ -2079,6 +2163,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "items:tags",
@@ -2232,6 +2323,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "items:totals",
@@ -2388,6 +2486,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "items:type",
@@ -2538,6 +2643,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "ledger:balances",
@@ -2734,6 +2846,13 @@
             "code": "INVALID_CURSOR"
           },
           "message": "INVALID_CURSOR"
+        },
+        {
+          "code": -32017,
+          "data": {
+            "code": "UNSUPPORTED_MEDIA_TYPE"
+          },
+          "message": "UNSUPPORTED_MEDIA_TYPE"
         }
       ],
       "name": "ledger:charge",
