@@ -25,6 +25,8 @@ import {
     formatDevBannerRow,
     inferLunoraBindings,
     isInteractive,
+    isRecordedProcessCurrent,
+    readDevServerState,
     readProjectRemotePreference,
     releaseBindingScan,
     resolveLazyFunctions,
@@ -994,6 +996,29 @@ const devFlagConflict = (options: Pick<DevOptions, "allowMail" | "local" | "remo
 const tunnelRequest = (options: Pick<DevOptions, "allowMail" | "tunnel">): DevTunnelRequest | undefined =>
     options.tunnel === true ? { allowMail: normalizeAllowMail(options.allowMail).entries } : undefined;
 
+/**
+ * Answer a foreground start that finds another live dev server, before `runDevCommand`'s binding scan
+ * and plan, which take about half a second on a real project only to find the port taken.
+ *
+ * Read-only on purpose: a stale record is cleared and reported by `runDevCommand`'s own check, which
+ * also catches a server that starts between the two. The handoff parent's provisional record is the
+ * daemon's own start, not an incumbent.
+ */
+const answerIncumbent = async (cwd: string, logger: Logger): Promise<{ code: number } | undefined> => {
+    const incumbent = readDevServerState(cwd);
+
+    if (
+        incumbent === undefined ||
+        !isRecordedProcessCurrent(incumbent) ||
+        incumbent.pid === process.pid ||
+        incumbent.pid === Number(process.env[DEV_HANDOFF_ENV])
+    ) {
+        return undefined;
+    }
+
+    return { code: await answerExistingServer(logger, incumbent) };
+};
+
 /** `lunora dev` handler (lazy-loaded via the command's `loader`). */
 const execute: CommandHandler<DevOptions> = defineHandler<DevOptions>(async ({ argument, cwd, logger, options }) => {
     const json = options.json === true;
@@ -1066,24 +1091,27 @@ const execute: CommandHandler<DevOptions> = defineHandler<DevOptions>(async ({ a
         return startBackground({ cwd, jsonLogs, logger, options, remote });
     }
 
-    return runDevCommand({
-        apiSpec: parseApiSpec(options.apiSpec),
-        cwd,
-        emitBindings: options.emitBindings,
-        inspectorPort: options.inspectorPort,
-        lazyFunctions: resolveLazyFunctions(options.lazyFunctions),
-        jsonLogs,
-        local: options.local,
-        logger,
-        port: options.port,
-        remote,
-        // Only a default: an explicit `--remote` is the flag's own request.
-        remoteFromDefault: remote && options.remote !== true ? true : undefined,
-        target: options.target,
-        tunnel,
-        workerPort: options.workerPort,
-        ...negatableDevFlags(options),
-    });
+    return (
+        (await answerIncumbent(cwd, logger)) ??
+        runDevCommand({
+            apiSpec: parseApiSpec(options.apiSpec),
+            cwd,
+            emitBindings: options.emitBindings,
+            inspectorPort: options.inspectorPort,
+            lazyFunctions: resolveLazyFunctions(options.lazyFunctions),
+            jsonLogs,
+            local: options.local,
+            logger,
+            port: options.port,
+            remote,
+            // Only a default: an explicit `--remote` is the flag's own request.
+            remoteFromDefault: remote && options.remote !== true ? true : undefined,
+            target: options.target,
+            tunnel,
+            workerPort: options.workerPort,
+            ...negatableDevFlags(options),
+        })
+    );
 });
 
 export { execute };
