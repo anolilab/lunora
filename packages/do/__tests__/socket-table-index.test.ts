@@ -85,4 +85,56 @@ describe(SocketTableIndex, () => {
 
         expect(index.mayCare(socket, new Set(["users"]))).toBe(true);
     });
+
+    it("restores a memo lost to hibernation from persisted tables, without ranges or a baseline", () => {
+        expect.assertions(4);
+
+        const index = new SocketTableIndex();
+        const socket = {};
+
+        index.restoreMemo(socket, "a", ["messages"], "<undelivered>");
+
+        expect(index.memo(socket, "a")).toStrictEqual({ generation: -1, lastJson: "<undelivered>", tables: new Set(["messages"]) });
+
+        index.beginVisit(socket)(subs("a"));
+
+        expect(index.mayCare(socket, new Set(["users"]))).toBe(false);
+        expect(index.mayCare(socket, new Set(["messages"]))).toBe(true);
+
+        const empty = {};
+
+        index.restoreMemo(empty, "a", [], "<undelivered>");
+        index.beginVisit(empty)(subs("a"));
+
+        expect(index.mayCare(empty, new Set(["messages"]))).toBe(false);
+    });
+
+    it("leaves a held memo in place when asked to restore one", () => {
+        expect.assertions(1);
+
+        const index = new SocketTableIndex();
+        const socket = {};
+        const held = memo("messages", "users");
+
+        index.setMemo(socket, "a", held);
+        index.restoreMemo(socket, "a", ["messages"], "<undelivered>");
+
+        expect(index.memo(socket, "a")).toBe(held);
+    });
+
+    it("forgets only a restored memo that no run has replaced", () => {
+        expect.assertions(4);
+
+        const index = new SocketTableIndex();
+        const socket = {};
+        const held = memo("users");
+
+        index.restoreMemo(socket, "a", ["messages"], "<undelivered>");
+        index.setMemo(socket, "b", held);
+
+        expect(index.forgetRestoredMemo(socket, "a")).toBe(true);
+        expect(index.memo(socket, "a")).toBeUndefined();
+        expect(index.forgetRestoredMemo(socket, "b")).toBe(false);
+        expect(index.memo(socket, "b")).toBe(held);
+    });
 });

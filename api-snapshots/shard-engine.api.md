@@ -3161,6 +3161,7 @@ interface SocketAttachment {
     socketFunction?: string;
     socketPath?: string;
     subs: Record<string, SubscriptionQuery>;
+    subTables?: Record<string, string[]>;
     userId?: string;
     whispers?: string[];
 }

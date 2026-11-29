@@ -243,9 +243,14 @@ describe("retained shapes when delivery authorization is enabled", () => {
 
         const test = await setup();
         const shard = test.enable(true);
-        vi.spyOn(test.socket(), "serializeAttachment").mockImplementationOnce(() => {
-            throw new Error("attachment unavailable");
-        });
+        // Twice: a refused write is retried once without the socket's optional table sets.
+        vi.spyOn(test.socket(), "serializeAttachment")
+            .mockImplementationOnce(() => {
+                throw new Error("attachment unavailable");
+            })
+            .mockImplementationOnce(() => {
+                throw new Error("attachment unavailable");
+            });
 
         test.setAlarm.mockClear();
 
@@ -283,9 +288,14 @@ describe("retained shapes when delivery authorization is enabled", () => {
         test.getWebSockets.mockImplementation(() => [test.socket(), second] as unknown as WebSocket[]);
 
         // The first socket keeps a registration because its attachment write fails; the last one sweeps clean.
-        vi.spyOn(test.socket(), "serializeAttachment").mockImplementationOnce(() => {
-            throw new Error("attachment unavailable");
-        });
+        // Twice: a refused write is retried once without the socket's optional table sets.
+        vi.spyOn(test.socket(), "serializeAttachment")
+            .mockImplementationOnce(() => {
+                throw new Error("attachment unavailable");
+            })
+            .mockImplementationOnce(() => {
+                throw new Error("attachment unavailable");
+            });
 
         test.setAlarm.mockClear();
 
