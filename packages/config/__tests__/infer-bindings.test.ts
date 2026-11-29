@@ -13,7 +13,7 @@ import { discoverFeatureUsage } from "../../codegen/src/discover/feature-usage";
 import { reconcileWranglerBindings } from "../src/cloudflare/apply-bindings";
 import { validateWranglerProject } from "../src/cloudflare/wrangler-project";
 import type { InferredBindings } from "../src/infer-bindings";
-import { inferLunoraBindings, secretSourcesFromBindings } from "../src/infer-bindings";
+import { inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings } from "../src/infer-bindings";
 import { mintableSecretKeysFor, secretsForPackages, SHARD_RELAY_HOST_PLACEHOLDER } from "../src/package-secrets-registry";
 
 const SCHEMA_WITH_GLOBAL = `import { defineSchema, defineTable, v } from "@lunora/server";
@@ -82,6 +82,38 @@ describe("inferLunoraBindings", () => {
         mkdirSync(join(fullPath, ".."), { recursive: true });
         writeFileSync(fullPath, content, "utf8");
     };
+
+    it("keeps its parse for the next scan until it is released", async () => {
+        expect.assertions(3);
+
+        write("wrangler.jsonc", WRANGLER);
+        write("lunora/schema.ts", SCHEMA_NO_GLOBAL);
+        // A relative import makes the file a scan candidate, so the scan parses it.
+        write("lunora/messages.ts", `import { limit } from "./limits";\nexport const page = limit;\n`);
+        write("lunora/limits.ts", `export const limit = 20;\n`);
+
+        const parses = vi.spyOn(Project.prototype, "createSourceFile");
+        const scan = async (): Promise<number> => {
+            parses.mockClear();
+            await inferLunoraBindings({ projectRoot: root });
+
+            return parses.mock.calls.length;
+        };
+
+        try {
+            await expect(scan()).resolves.toBeGreaterThan(0);
+            // Unchanged files keep the last scan's parse: what a dev server that scans on every pass relies on.
+            await expect(scan()).resolves.toBe(0);
+
+            releaseBindingScan();
+
+            // Released, the parse is gone, so the next scan builds it again.
+            await expect(scan()).resolves.toBeGreaterThan(0);
+        } finally {
+            parses.mockRestore();
+            releaseBindingScan();
+        }
+    });
 
     it("provisions only the Durable Objects the worker entry exports", async () => {
         expect.assertions(2);

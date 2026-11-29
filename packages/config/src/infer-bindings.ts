@@ -569,6 +569,16 @@ const scanProjectOf = (projectRoot: string): Project => {
     return lastScan.project;
 };
 
+/**
+ * Drop the parse {@link lastScan} keeps. That parse is worth keeping only for a host that
+ * scans again (a Vite or Rspack dev server, on every codegen pass); a command that scans once
+ * calls this, because on a large backend the parse is gigabytes that would otherwise stay in
+ * the same process as its codegen run and push both past the default V8 heap.
+ */
+const releaseBindingScan = (): void => {
+    lastScan = undefined;
+};
+
 /** Parse `code` into `project` as `file`, unless the file is already there with exactly this text. */
 const parseIfChanged = (project: Project, file: string, code: string): void => {
     if (project.getSourceFile(file)?.getFullText() !== code) {
@@ -1007,4 +1017,4 @@ const secretSourcesFromBindings = (bindings: InferredBindings): string[] =>
         .map(([, source]) => source);
 
 export type { InferOptions, InferredAgent, InferredBindings, InferredContainer, InferredQueue, InferredWorkflow };
-export { inferLunoraBindings, secretSourcesFromBindings };
+export { inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings };

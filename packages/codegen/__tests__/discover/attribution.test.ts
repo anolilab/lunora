@@ -15,6 +15,24 @@ import discoverTableWrites from "../../src/discover/table-writes";
 import discoverWorkflowCalls from "../../src/discover/workflow-calls";
 import { markerLine } from "../call-site-fixture";
 
+/** Every request for a file's identifiers, so a test can count how often an index is built. */
+const identifierRequests = vi.hoisted((): SourceFile[] => []);
+
+vi.mock(import("../../src/discover/ast"), async (importOriginal) => {
+    const actual = await importOriginal();
+
+    return {
+        ...actual,
+        descendantsOfKind: (node, kind) => {
+            if (kind === SyntaxKind.Identifier && Node.isSourceFile(node)) {
+                identifierRequests.push(node);
+            }
+
+            return actual.descendantsOfKind(node, kind);
+        },
+    };
+});
+
 let workdir: string;
 
 const write = (relative: string, source: string): void => {
@@ -203,16 +221,16 @@ export const invite = mutation({ handler: (ctx) => notify(ctx) });
         write("b.ts", lines.join("\n"));
 
         const project = new Project({ skipAddingFilesFromTsConfig: true });
-        // The index walks a file's identifiers once; nothing else in these five
-        // collectors does, so the count of identifier walks is the count of index
+        // The index asks for a file's identifiers once; nothing else in these five
+        // collectors does, so the count of those requests is the count of index
         // builds — two files, not two per call site per collector.
-        const walks = vi.spyOn(Node.prototype, "getDescendantsOfKind");
+        identifierRequests.length = 0;
 
         for (const discover of [discoverInserts, discoverQueries, discoverTableWrites, discoverWorkflowCalls, discoverCallEdges]) {
             discover(project, join(workdir, "lunora"));
         }
 
-        expect(walks.mock.calls.filter(([kind]) => kind === SyntaxKind.Identifier)).toHaveLength(2);
+        expect(identifierRequests).toHaveLength(2);
         // The chain still resolves end to end: the deepest helper reaches every export.
         expect(
             discoverInserts(project, join(workdir, "lunora")).find(
@@ -221,8 +239,6 @@ export const invite = mutation({ handler: (ctx) => notify(ctx) });
         ).toMatchObject({
             callers: Array.from({ length: 40 }, (_, index) => `e${String(index)}`).toSorted((a, b) => a.localeCompare(b)),
         });
-
-        walks.mockRestore();
     });
 });
 

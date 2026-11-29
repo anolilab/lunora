@@ -15,10 +15,9 @@ import type {
     Project,
     SourceFile,
     Symbol as TsSymbol,
-    ts,
     VariableDeclaration,
 } from "ts-morph";
-import { Node, SyntaxKind, VariableDeclarationKind } from "ts-morph";
+import { Node, SyntaxKind, ts, VariableDeclarationKind } from "ts-morph";
 
 import { diagnosticAt } from "../diagnostics";
 import { readProjectConfigLiterals } from "../project-config-file";
@@ -407,13 +406,26 @@ const isRowList = <Row extends object>(rows: RowsOf<Row>): rows is ReadonlyArray
 const DESCENDANTS_CACHE = new WeakMap<ts.Node, Map<SyntaxKind, ReadonlyArray<Node>>>();
 
 /**
+ * The project's own ts-morph wrapper for a compiler node: the one it caches, so identity, `getType()` and `getSymbol()` hold.
+ * ts-morph keeps the method out of its public types; `createWrappedNode` would build a second, detached wrapper instead.
+ */
+const wrapperOf = (owner: Node, compilerNode: ts.Node): Node =>
+    // eslint-disable-next-line no-underscore-dangle -- ts-morph's own wrapper lookup has only this internal name
+    (owner as unknown as { _getNodeFromCompilerNode: (node: ts.Node) => Node })._getNodeFromCompilerNode(compilerNode);
+
+/**
  * `node.getDescendantsOfKind(kind)`, walked once per parse of the node's file.
  * Dozens of feeders scan every file, and every procedure handler in it, for the
- * same `CallExpression`s and `Identifier`s, and the tree walk (with a ts-morph
- * wrapper per node) was the bulk of their cost. Keyed by the compiler node, as
+ * same `CallExpression`s and `Identifier`s. Keyed by the compiler node, as
  * `EXPORT_NAMES_CACHE` is: an edit re-parses the file into new nodes, so a stale
  * list is never served, and an unchanged file keeps its lists across runs. The
  * list is shared, so callers must not mutate it (the readonly type says so).
+ *
+ * The walk is TypeScript's `forEachChild`, and only a match gets a wrapper. ts-morph's own walk allocates an
+ * iterator per node and a wrapper per visited node, and for a token kind such as `Identifier` it goes through
+ * `getChildren()`, which builds and keeps a synthetic syntax list per node: on a backend of a thousand files that
+ * was tens of gigabytes of garbage per codegen run. Unlike `getChildren()`, `forEachChild` skips JSDoc, so a name
+ * that appears only in a doc comment is not found, and that is the meaning every caller wants.
  */
 const descendantsOfKind = <Kind extends SyntaxKind>(node: Node, kind: Kind): ReadonlyArray<KindToNodeMappings[Kind]> => {
     let byKind = DESCENDANTS_CACHE.get(node.compilerNode);
@@ -426,7 +438,18 @@ const descendantsOfKind = <Kind extends SyntaxKind>(node: Node, kind: Kind): Rea
     let nodes = byKind.get(kind);
 
     if (nodes === undefined) {
-        nodes = node.getDescendantsOfKind(kind);
+        const matches: ts.Node[] = [];
+        // Returns nothing: `forEachChild` stops at the first callback that returns a truthy value.
+        const visit = (child: ts.Node): void => {
+            if (child.kind === kind) {
+                matches.push(child);
+            }
+
+            ts.forEachChild(child, visit);
+        };
+
+        ts.forEachChild(node.compilerNode, visit);
+        nodes = matches.map((match) => wrapperOf(node, match));
         byKind.set(kind, nodes);
     }
 

@@ -19,11 +19,18 @@ import type { Logger } from "../../src/util/logger";
 /** When set, the next record claim reports that other starts kept claiming the file. */
 let contendNextClaim: true | undefined;
 
+/** The order of the start steps a test watches: the binding-scan release and the codegen watcher. */
+const startSteps: string[] = [];
+
 vi.mock(import("@lunora/config"), async (importOriginal) => {
     const actual = await importOriginal();
 
     return {
         ...actual,
+        releaseBindingScan: () => {
+            startSteps.push("release binding scan");
+            actual.releaseBindingScan();
+        },
         claimDevServerState: (...arguments_: Parameters<typeof actual.claimDevServerState>) => {
             if (contendNextClaim === true) {
                 contendNextClaim = undefined;
@@ -853,6 +860,33 @@ describe("lunora dev", () => {
             expect(codegenClosed).toBe(true);
             expect(studioClosed).toBe(true);
             expect(result.plan.workerOrigin).toBe("http://localhost:8787");
+        });
+
+        it("releases the binding scan before it starts the codegen watcher", async () => {
+            expect.assertions(2);
+
+            startSteps.length = 0;
+
+            const result = await runDevCommand({
+                cwd: workdir,
+                findFreePort: async () => 8787,
+                logger: silentLogger(),
+                startCodegen: () => {
+                    startSteps.push("start codegen watcher");
+
+                    return { close: async () => {}, generation: idleGeneration, ready: Promise.resolve(), watchAvailable: true };
+                },
+                startStudio: async () => {
+                    return { close: async () => {}, url: "http://127.0.0.1:6173" };
+                },
+                startWorker: () => {
+                    return { exited: Promise.resolve(0), kill: () => {} };
+                },
+            });
+
+            expect(result.code).toBe(0);
+            // Kept, the parse would share this process with the watcher's codegen program for the whole session.
+            expect(startSteps).toStrictEqual(["release binding scan", "start codegen watcher"]);
         });
 
         it("passes the environment-selected lazy mode to the watcher and studio", async () => {

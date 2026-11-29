@@ -6,7 +6,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 
-import type { BindingElement, CallExpression, Identifier, SourceFile } from "ts-morph";
+import type { BindingElement, CallExpression, SourceFile } from "ts-morph";
 import { Node, ts } from "ts-morph";
 
 import join from "./path";
@@ -40,21 +40,40 @@ const parseModule = (modulePath: string): ts.SourceFile => {
     return source;
 };
 
-/** The identifiers of a file, walked once per file: each namespace check reads this list rather than the tree. */
-const identifierCache = new WeakMap<SourceFile, Identifier[]>();
+/**
+ * A file's identifiers by name, from one walk per file: each namespace check reads the names it asks for. The walk is over
+ * TypeScript's own nodes with `forEachChild`, not ts-morph's `getDescendantsOfKind(Identifier)`: that one goes through
+ * `getChildren()`, which builds and keeps a synthetic syntax list per node and a wrapper per identifier, about half a gigabyte
+ * on a backend of a thousand files. Keyed by the compiler file, so a re-parse, which replaces it, starts over.
+ */
+const identifiersByName = new WeakMap<ts.SourceFile, Map<string, ts.Identifier[]>>();
 
-const identifiersOf = (sourceFile: SourceFile): Identifier[] => {
-    const cached = identifierCache.get(sourceFile);
+const identifiersNamed = (sourceFile: SourceFile, name: string): ReadonlyArray<ts.Identifier> => {
+    const root = sourceFile.compilerNode;
+    let byName = identifiersByName.get(root);
 
-    // A re-parse of the file forgets every node it held, so a list whose first node is forgotten is stale.
-    if (cached !== undefined && cached[0]?.wasForgotten() !== true) {
-        return cached;
+    if (byName === undefined) {
+        const found = new Map<string, ts.Identifier[]>();
+        const visit = (node: ts.Node): void => {
+            if (ts.isIdentifier(node)) {
+                const named = found.get(node.text);
+
+                if (named === undefined) {
+                    found.set(node.text, [node]);
+                } else {
+                    named.push(node);
+                }
+            }
+
+            ts.forEachChild(node, visit);
+        };
+
+        visit(root);
+        identifiersByName.set(root, found);
+        byName = found;
     }
 
-    const identifiers = sourceFile.getDescendantsOfKind(ts.SyntaxKind.Identifier);
-    identifierCache.set(sourceFile, identifiers);
-
-    return identifiers;
+    return byName.get(name) ?? [];
 };
 
 /** A file's modification time, or `-1` when it is missing, which never matches a cached entry. */
@@ -400,26 +419,25 @@ const forwardsReplicaExport = (
  * no client, so `ns.EventLogDO` asks for nothing. Any other use (the bare namespace, `ns["…"]`, `typeof ns`) could reach the client.
  */
 const namespaceReachesClient = (sourceFile: SourceFile, localName: string): boolean =>
-    identifiersOf(sourceFile).some((identifier) => {
-        const parent = identifier.getParent();
+    identifiersNamed(sourceFile, localName).some((identifier) => {
+        const { parent } = identifier;
 
         // The namespace's own declaration, and a property that only shares its name, are not uses of it.
         if (
-            identifier.getText() !== localName ||
-            Node.isNamespaceImport(parent) ||
-            (Node.isPropertyAccessExpression(parent) && parent.getNameNode() === identifier) ||
-            (Node.isQualifiedName(parent) && parent.getRight() === identifier)
+            ts.isNamespaceImport(parent) ||
+            (ts.isPropertyAccessExpression(parent) && parent.name === identifier) ||
+            (ts.isQualifiedName(parent) && parent.right === identifier)
         ) {
             return false;
         }
 
-        if (Node.isPropertyAccessExpression(parent)) {
-            return parent.getName() === EVENT_LOG_CLIENT;
+        if (ts.isPropertyAccessExpression(parent)) {
+            return parent.name.text === EVENT_LOG_CLIENT;
         }
 
-        if (Node.isQualifiedName(parent)) {
+        if (ts.isQualifiedName(parent)) {
             // A type reference names a type, which builds nothing, so `ns.EventLogDOClient` in a type position is not a runtime use.
-            return !Node.isTypeReference(parent.getParent()) && parent.getRight().getText() === EVENT_LOG_CLIENT;
+            return !ts.isTypeReferenceNode(parent.parent) && parent.right.text === EVENT_LOG_CLIENT;
         }
 
         return true;
