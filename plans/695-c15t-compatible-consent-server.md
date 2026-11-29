@@ -1,0 +1,251 @@
+# Plan 695 — `@lunora/consent`: a c15t-compatible consent server on Lunora
+
+**Baseline:** `d8b81f2f3` on `alpha` (2026-11-29)
+**Status:** TODO
+
+## 0. Headline finding
+
+Lunora can host the c15t 3.3.0 wire protocol itself, so the docs site's consent client talks to an
+app-owned store instead of a third-party backend. The store becomes a Lunora table, so consent records
+show in Studio and fall under `@lunora/privacy`'s export and erasure like any other table. That removes
+plan 532's main blocker (no DELETE in the c15t API, so erasure could not reach its records).
+
+The size is the contract, not the storage: c15t 3.3.0 adds identity tokens, consent receipts, vendor choice,
+experiments and policy snapshots. v1 implements the cookie-banner path, the identity link and the read paths
+the docs site uses, and nothing else.
+
+## 1. Current state (audit)
+
+Checked against this baseline and against the upstream sources at the tags named below.
+
+- **No server exists.** `apps/docs/src/routes/__root.tsx:59-72` runs `@c15t/react` in `mode: "offline"`.
+  Consent lives in the browser; no request leaves the page.
+- **Client pin.** `pnpm-workspace.yaml:861` pins `@c15t/react` 2.3.0. Latest is `@c15t/react` 3.3.0 and
+  `@c15t/core` 3.3.0 (2026-11-26). `@c15t/core` 3.3.0 depends on `@c15t/schema` 3.2.0 exactly.
+- **Upstream backend.** `@c15t/backend` 3.3.0 is at tag `@c15t/backend@3.3.0`, commit
+  `ed37d408935f75916141e6b8fe3742b3d791cf5f`. It is built on `effect` 4.0.0 with Node SQL drivers
+  (`@effect/sql-pg`, `-mysql2`, `-sqlite-node`) and `hono` 4. It does not run on Workers as shipped.
+- **Upstream wire routes (3.3.0).** `packages/backend/src/http/routes/`: `init.ts`, `subject.ts`, `consent.ts`,
+  `session.ts`, `status.ts`, `script.ts`, `manifest.ts`, `legal-document.ts`, `experiment.ts`.
+- **Upstream table set (3.3.0, `packages/backend/src/db/schema.ts`):** `subject`, `domain`, `consentPolicy`,
+  `consentPurpose`, `runtimePolicyDecision`, `consent`, `auditLog`. Migrations 3, 4, 6 and 9 add to `consent`:
+  `choice` (receipts), `vendorChoice`, `addtlConsent`, `experimentId`, `experimentArm`, `timeToDecisionMs`.
+- **Client modes (3.3.0 core).** `hosted` calls `GET {backendURL}/init` and `POST|GET|PATCH {backendURL}/subjects[/:id]`
+  (`packages/core/dist/transports/hosted*.js`). Overrides travel as request headers
+  (`buildRequestContextSentHeaders`).
+- **Base path (3.3.0 client).** `backendURL` may be an absolute URL or a root-relative path that starts with `/`;
+  a bare relative string is rejected (`libs/request-context.js`, `canonicalizeBrowserBackendURL`). The client
+  derives `${base}/init`, `${base}/subjects` and `${base}/subjects/:id`. `initURL` overrides only `/init`.
+  `@c15t/react` 3.3.0 documents the same pattern: `ConsentProvider options={{ mode: hosted({ backendURL: '/api/c15t' }) }}`.
+  So the client can reach the consent API under a sub-path of the site's own origin, away from the app's API routes.
+- **Lunora seams that exist:**
+    - HTTP: `httpRouter()` and `httpAction` (`packages/server/src/http.ts`); `ctx.runQuery`, `runMutation`,
+      `runAction` are available inside `httpAction`. Mounted through `createWorker({ httpRouter })`
+      (`packages/runtime/src/create-worker.ts`), as `examples/privacy/src/server/worker.ts` does for `/privacy/files`.
+    - CORS: deny by default; allowlist via `security.cors.allowedOrigins` (`create-worker.ts`, the `security` option doc).
+    - User tools: `functionTool` (`packages/agent/src/function-tool.ts`), `defineAgentTool`
+      (`packages/agent/src/define-agent.ts`), MCP `ToolDefinition` (`packages/mcp/src/tools.ts`).
+    - Studio: `packages/studio/src/features/privacy/privacy-requests-panel.tsx` reads through a
+      `PrivacyRequestsSource`; `tab-gates.tsx` shows the tab only when the app declares the package. Its
+      operator functions are `examples/privacy/lunora/admin.ts`, internal-only.
+    - Privacy: `defineDataset` and `retain()` (`packages/privacy`, WS B of plan 532 uses `retain` on `invoices`).
+    - Generated OpenAPI: `codegen/src/openapi.ts` (the privacy example already loads `openApiSpec`).
+
+## 2. Existing seams (do not reinvent)
+
+- The c15t contract itself: `@c15t/schema` 3.2.0 exports the valibot schemas for every request and response.
+  Use them as the contract rather than re-declaring shapes.
+- `httpRouter` for routes; `defineTable` for storage; `defineDataset` for privacy; the Studio tab-gate and
+  source pattern for visibility; `functionTool`/`defineAgentTool` for user tools.
+- `packages/privacy` owns erasure and export. The consent package must not reimplement either.
+- Plan 532 WS A (signed `/privacy/files` route) is reused for consent-record exports, not rebuilt.
+
+## 3. The behavioural contract to preserve
+
+The wire contract is what 3.3.0 clients send and expect, pinned by `@c15t/schema` 3.2.0. A contract test
+validates every response against the schema and asserts each request shape the client sends.
+
+The route paths below are relative to a base path the app chooses. The default is `/c15t` (D11).
+
+| Route                                                                        | Auth                           | v1                           | Notes                                                                                   |
+| ---------------------------------------------------------------------------- | ------------------------------ | ---------------------------- | --------------------------------------------------------------------------------------- |
+| `GET /c15t/init`                                                             | none                           | yes                          | `initOutputSchema`. Geo from headers, then the policy resolution.                       |
+| `POST /c15t/subjects`                                                        | none (identity token optional) | yes, `type: "cookie_banner"` | Append-only. Response `postSubjectOutputSchema`.                                        |
+| `GET /c15t/subjects/:id`                                                     | none                           | yes                          | `getSubjectOutputSchema`. Visitor reads own subject.                                    |
+| `PATCH /c15t/subjects/:id`                                                   | identity token or API key      | yes                          | Links `externalId`. Refused without a verified token when `requireVerifiedLinks` is on. |
+| `GET /c15t/subjects?externalId=`                                             | API key                        | yes                          | `listSubjectsOutputSchema`.                                                             |
+| `GET /c15t/consents/check`                                                   | API key                        | yes                          | API-key only, as in 3.3.0.                                                              |
+| `GET /c15t/status`                                                           | none                           | yes                          | `statusOutputSchema`.                                                                   |
+| `POST /c15t/sessions`                                                        | server-to-server               | no                           | Rejects browser origins, as upstream does. Out of v1.                                   |
+| `/c15t/script`, `/manifest`, `/legal-document`, `/experiment`                | —                              | no                           | Out of v1.                                                                              |
+| `POST /subjects` with `choice`, `vendorChoice`, `addtlConsent`, `experiment` | —                              | accepted and stored          | Stored as the upstream columns; no IAB logic in v1.                                     |
+
+Behaviour that must hold:
+
+- **Append-only.** A withdrawal is a new `consent` row with `purposeIds` empty. No row is updated or deleted
+  through the API.
+- **Deterministic ID.** `consentId` derives from subject, domain, policy and `givenAt`, so a retried POST
+  returns the same record (upstream `consent-idempotency.ts`).
+- **`givenAt` clamp.** A client clock too far ahead is clamped to server time; the original is kept in metadata.
+- **Lookup by link.** `consents/check` and `GET /subjects?externalId=` match only linked subjects.
+- **Error bodies** use `{ message, cause: { code } }`, the upstream shape the client parses.
+
+## 4. Design decisions
+
+**D1 — Target c15t 3.3.0, latest, for client, schema and wire.** Chosen by the owner. Alternative: stay on
+2.3.0 to match the docs pin. Rejected: it is the older contract and would be replaced in the same year.
+
+**D2 — Build a Lunora-native implementation of the wire contract, not a port of `@c15t/backend`.**
+The upstream backend uses Effect and Node SQL drivers, so it does not run on `workerd`, and its storage is
+not Lunora's. The contract is small enough to implement directly, and `@c15t/schema` keeps it honest.
+_Alternative to check first (Spike S0):_ mount `@c15t/backend` on `workerd` with `sqlite` as a Durable Object
+adapter. If it runs, it saves most of WS B and C. It is rejected in advance because its storage would sit
+outside Lunora's shard model and Studio.
+
+**D3 — Package `@lunora/consent`.** It owns the tables, the routes under a configurable base path (default `/c15t`, D11), the operator functions, the Studio
+source and the user-facing functions. The privacy integration is a subpath, `@lunora/consent/privacy`, which
+exports a `defineDataset` over the consent tables. `@lunora/privacy` gains no dependency on consent.
+_Alternative rejected:_ put the tables in `@lunora/privacy`. Privacy would then own a consent-management
+product, which is outside its scope (plan 468 §4.1).
+
+**D4 — Use `@c15t/schema` as a runtime dependency, pinned exactly.** It is the contract. Re-declaring the
+valibot shapes would drift on the next release. Add the version to a `catalog:` entry, not a literal in
+`package.json`. Exact-pin rather than a range, because the contract moves between minor versions.
+_Alternative rejected:_ re-declare with `@lunora/values`. Lunora's `v.*` is not valibot, so the shapes would be
+copied by hand.
+
+**D5 — Withdrawal and erasure follow the same append-only record.** A withdrawal writes a new row. Erasure of a
+subject goes through `@lunora/privacy`, which decides retention per dataset. This matches c15t's model and
+GDPR Art. 7(3). _Alternative rejected:_ update the row in place. It destroys the proof of the earlier grant.
+
+**D6 — Linking uses an HS256 identity token signed by the app's sign-in.** Claims as upstream
+`identity-token.ts`: `iss` `c15t`, `aud` `c15t-identity`, `sub` = external ID, `idp`, `exp`. Signing key at least
+32 bytes, from a Lunora secret. WebCrypto verifies it on `workerd`. `requireVerifiedLinks` defaults to `true`.
+_Alternative rejected:_ API-key-only linking. A browser cannot hold the key.
+
+**D7 — Studio: a read-only "Consent" tab in v1.** It lists subjects, consent rows, purposes, policies and the
+linked external IDs, and shows the `consents/check` result for a chosen ID. Writes (withdrawal, erasure) stay
+in the privacy flows. The tab uses the privacy tab's pattern: a `ConsentSource`, an internal operator function,
+and a tab gate on the app declaring the package. _Alternative rejected:_ a writable editor now. The operator
+actions need the same legal review as erasure first.
+
+**D8 — "Write your own tool" means a Lunora function, wrapped as an agent or MCP tool.** `@lunora/consent`
+exports typed queries and mutations (`subject`, `checkConsent`, `recordConsent`, `linkSubject`) that the
+transports call. A user wraps them with `functionTool` or `defineAgentTool` for `@lunora/agent`, or exposes
+them through `@lunora/mcp`. The HTTP routes are also in the generated OpenAPI spec. _Alternative rejected:_ a
+separate client SDK for consent. It would be a second surface beside the functions.
+
+**D9 — Geo from request headers.** Order as upstream `geo.ts`: `x-c15t-country` and `x-c15t-region` overrides,
+then `cf-ipcountry` and the other CDN headers. On Cloudflare `request.cf` is also available. Without any header
+the jurisdiction is `NONE` and the policy falls back to the default pack.
+
+**D10 — Store IP and user agent only as the policy's proof config allows.** Upstream writes them per
+`proof.storeIp` and `proof.storeUserAgent`. The default here is off. Whether the proof needs them is a legal
+question, so the default is recorded as LEGAL REVIEW (§10).
+
+**D11 — The consent API sits under a same-origin base path the app chooses; default `/c15t`.** The client never
+needs the app's own API origin, because `backendURL` is a root-relative path (§1). Three ways to serve the path
+to the docs site:
+
+- **(a) Same-origin path on the docs host, bound to the consent Worker with a Cloudflare route** (for example
+  `docs.example.com/c15t/*`). No CORS and first-party cookies. **Recommended for production.** The route binding
+  is to verify in WS I.
+- **(b) The consent routes on the same Lunora Worker as the app, under the prefix.** Simple in dev. The docs
+  site must then share that origin.
+- **(c) A separate host, `consent.example.com`.** Needs CORS with credentials and cross-site cookies. Rejected for v1.
+
+The prefix is configurable. `/privacy` (the prefix suggested in review) is accepted by the client, but
+`@lunora/privacy` already serves `/privacy/files` (`examples/privacy/lunora/http.ts`), so a consent API under it
+blurs which package owns the route. Default stays `/c15t`; the owner decides (§9.7).
+_Alternative rejected:_ a consent API on the app's own API prefix. It shares routing and error handling with
+user code.
+
+## 5. Workstreams
+
+Sized S/M/L. Each lands independently and records its status inline here.
+
+| WS  | Size | Work                                                                                                                                                                                                                                  | Blocked by         |
+| --- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| 0   | S    | Spike S0 (D2 alternative). Capture the 3.3.0 docs client's requests in hosted mode against a stub, to fix the request fixtures.                                                                                                       | —                  |
+| A   | M    | Package skeleton with `@lunora/consent`: tables `subject`, `domain`, `consentPolicy`, `consentPurpose`, `consent`, `auditLog`. Append-only write and the deterministic ID.                                                            | 0                  |
+| B   | M    | `/c15t` routes: POST and GET `/subjects`, `consents/check`, `status`, with `@c15t/schema` validation.                                                                                                                                 | A                  |
+| C   | S    | Identity token verification (D6) and API-key auth for the list and check routes.                                                                                                                                                      | B                  |
+| D   | M    | `GET /c15t/init`: jurisdiction from geo (D9), the default policy pack, translations from `@c15t/translations`.                                                                                                                        | B                  |
+| E   | S    | Read semantics: `isValid`, `isLatestPolicy`, `validUntil` from `expiryDays`.                                                                                                                                                          | B                  |
+| F   | M    | Studio "Consent" tab (D7) and its operator functions.                                                                                                                                                                                 | A, E               |
+| G   | S    | User-tool surface (D8): exported functions, an example `functionTool` and MCP exposure, and the docs page.                                                                                                                            | A, E               |
+| H   | S    | `@lunora/consent/privacy` dataset over the consent tables. Retention decision recorded as LEGAL REVIEW (§10).                                                                                                                         | A, legal answer    |
+| I   | M    | Docs app: upgrade `@c15t/react` to 3.3.0, replace `ConsentManagerProvider` `mode: "offline"` with `ConsentProvider` and `hosted({ backendURL })` on the same-origin base path (D11), and map `offlinePolicy` to a server policy pack. | B, D, C            |
+| J   | S    | Gates: api snapshot, `dist:check`, `lint:package-json`, `test:workerd`, sabotage checks (§7).                                                                                                                                         | all                |
+| K   | S    | Plan 532: mark WS D–H superseded by this plan. Keep WS A, B, C, I as done.                                                                                                                                                            | this plan accepted |
+
+**Package and dependency changes:**
+
+- New `packages/consent/` with the standard shape (`src/index.ts`, `__tests__/`, `vitest.config.ts`,
+  `tsconfig.json`, `project.json`), created with the `lunora-create-package` skill.
+- Runtime: `@c15t/schema` (exact pin, catalog). Dev: `@c15t/translations`, `@c15t/react` 3.3.0 for the contract
+  tests. Check `.agents/docs/packages.md` before adding `@lunora/consent` to the umbrella.
+- No change to `@lunora/privacy`'s runtime dependencies.
+
+## 6. Platform parity
+
+This plan adds no `ctx.*` surface and no provider binding. It adds tables and `httpRouter` routes, which
+inherit the host's support. Geo is read from request headers and `request.cf`, which are host-neutral when a
+proxy sets `cf-ipcountry`. Before phase 2, check that `httpRouter` mounts on `node` and `celld`, and record the
+result here:
+
+| Feature                           | `cloudflare` | `node`      | `celld`     | Notes                                                                           |
+| --------------------------------- | ------------ | ----------- | ----------- | ------------------------------------------------------------------------------- |
+| `httpRouter` routes under `/c15t` | native       | to verify   | to verify   | Mounted through `createWorker`; the `node` and `celld` hosts must mount it too. |
+| Consent tables                    | native       | native      | native      | Ordinary `defineTable`.                                                         |
+| Geo from `request.cf`             | native       | unsupported | unsupported | Header fallback still works behind a proxy that sets `cf-ipcountry`.            |
+
+If `httpRouter` is unsupported on a target, the consent server is unavailable there and codegen should say so
+(`platform_unsupported_feature`). It must not fail silently.
+
+## 7. Phasing & ordering
+
+| Phase | Work       | Gate                                                                                                                                                                |
+| ----- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0     | WS 0       | Request fixtures for every route the 3.3.0 docs client sends, and the S0 result recorded in §4 D2.                                                                  |
+| 1     | WS A, B    | `pnpm run test:workerd` green. Sabotage: make the write path update in place, and the append-only test fails.                                                       |
+| 2     | WS C, D, E | Every response parses with the `@c15t/schema` 3.2.0 schema in a contract test. A forged identity token is refused (sabotage: accept any signature, the test fails). |
+| 3     | WS F, G    | Studio renders the tab from the example app's data. The example `functionTool` returns the same result as the function.                                             |
+| 4     | WS I       | Docs app builds, and in a browser the banner appears, a choice is stored, and the row shows in Studio.                                                              |
+| 5     | WS H       | Erasure test on the example: the consent rows are erased or retained as the recorded decision says. Blocked until the legal answer.                                 |
+| 6     | J, K       | `api:check`, `dist:check`, `lint:package-json` green; plan 532 status synced.                                                                                       |
+
+## 8. Risks & STOP conditions
+
+- **STOP** if the 3.3.0 docs client needs a route not listed in §3 for a default configuration. Re-scope the
+  route list before building; do not guess the shape.
+- **STOP** if S0 shows `@c15t/backend` runs on `workerd` with a Lunora-compatible store. Re-plan WS B and C around it.
+- **STOP** if the docs origin cannot send credentialed requests to the Worker under `security.cors`. Fix the
+  origin model first; do not widen CORS to `*`.
+- **STOP** if the retention answer (§10) is not in before phase 5. Erasure then ships with a visible
+  "retained, basis pending" state, not a silent skip.
+- **Risk:** c15t moves its contract again. Mitigate with the exact pin of `@c15t/schema` and the contract
+  test; a version bump is a deliberate change with its own fixtures.
+- **Risk:** scope creep into IAB TCF, experiments and policy snapshots. Mitigate: §3 marks them out of v1, and
+  the store accepts those fields without interpreting them.
+- **Risk:** `/init` runs on every page load. Mitigate: cache the policy per jurisdiction and language.
+  Perf watch: the `/init` p95 under `wrangler dev` load, recorded in the phase 2 PR.
+- **Risk:** IP and user agent in consent rows widen the personal data held. Mitigate: D10's default off, plus LEGAL REVIEW.
+
+## 9. Open questions (answer during execution)
+
+1. Does the 3.3.0 docs client call any route outside §3 under the default `hosted` config? (WS 0.)
+2. Does `httpRouter` mount on `node` and `celld`? (§6.)
+3. Who issues the identity token: `@lunora/auth`'s session, or the app? D6 assumes the app, with a helper.
+4. Which policy packs does the docs site need on day one? The current `offlinePolicy` is "opt-in everywhere".
+5. Does Studio's privacy tab show consent rows, or only requests? (Affects F.)
+6. Which user tools ship as examples: a `functionTool` only, or also MCP?
+7. Base path (D11): keep the default `/c15t`, or use `/privacy` as suggested? Recommendation: `/c15t`, because
+   `/privacy/*` already belongs to `@lunora/privacy`.
+
+## 10. Items needing legal (LR) review
+
+- **LEGAL REVIEW:** retention of consent records after an erasure request (Art. 7(1), Art. 17(3)(b)/(e)).
+  Blocks WS H.
+- **LEGAL REVIEW:** storing IP address and user agent in consent rows (Art. 5(1)(c), data minimisation). D10 default off.
+- **LEGAL REVIEW:** whether a consent-check result counts as personal data the export must list (Art. 15).

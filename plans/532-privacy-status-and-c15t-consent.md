@@ -1,7 +1,7 @@
 # Plan 532 — `@lunora/privacy`: close the open status items, and read consent from c15t
 
 **Baseline:** `ce1d4f36f` on `origin/alpha` (2026-10-25)
-**Status:** IN PROGRESS. WS A, B, C and I are DONE (2026-10-26). WS D–H (c15t) are TODO and need the §9 decisions.
+**Status:** IN PROGRESS. WS A, B, C and I are DONE (2026-10-26). WS D–H (c15t) are SUPERSEDED by [plan 695](./695-c15t-compatible-consent-server.md) (2026-11-29): Lunora hosts the c15t wire contract itself, so the consent records are a Lunora table and erasure no longer depends on the c15t API.
 
 ## 0. Headline finding
 
