@@ -962,7 +962,7 @@ describe(createNodeMailHost, () => {
             survivorDatabase.close();
         });
 
-        it("sends at most one batch of ten per poll, so a backlog needs further polls", async () => {
+        it("drains a backlog past one batch of ten in a single poll, in enqueue order", async () => {
             expect.assertions(2);
 
             const clock = startClock();
@@ -974,13 +974,9 @@ describe(createNodeMailHost, () => {
                 await mail.mailer.queue({ subject: `Mail ${String(index)}`, text: "Hi", to: "ada@example.com" });
             }
 
-            await mail.poll();
+            await expect(mail.poll()).resolves.toBe(2);
 
-            expect(transport.sent).toHaveLength(10);
-
-            await mail.poll();
-
-            expect(transport.sent).toHaveLength(11);
+            expect(transport.sent.map((payload) => payload.subject)).toStrictEqual(Array.from({ length: 11 }, (_, index) => `Mail ${String(index)}`));
         });
     });
 

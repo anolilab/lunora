@@ -95,6 +95,132 @@ describe("createNodeQueueHost", () => {
         ]);
     });
 
+    describe("draining a backlog", () => {
+        it("delivers every due batch of a backlog in one poll, in claim order", async () => {
+            expect.assertions(3);
+
+            const backlog = defineQueue({ handler: () => undefined, maxBatchSize: 10, maxBatchTimeout: 0 });
+            const seen: unknown[][] = [];
+            const now = Date.now();
+            const host = createNodeQueueHost(freshDatabase(), {
+                now: () => now,
+                onBatch: (batch) => {
+                    seen.push(batch.messages.map((message) => message.body));
+                },
+                queues: { backlog },
+            });
+
+            for (let index = 0; index < 35; index += 1) {
+                // eslint-disable-next-line no-await-in-loop -- enqueue order is the claim order this pins
+                await host.bindings.backlog.send(index);
+            }
+
+            await expect(host.poll(now)).resolves.toBe(4);
+
+            expect(seen.map((batch) => batch.length)).toStrictEqual([10, 10, 10, 5]);
+            expect(seen.flat()).toStrictEqual(Array.from({ length: 35 }, (_, index) => index));
+        });
+
+        it("still holds a trailing partial batch for maxBatchTimeout", async () => {
+            expect.assertions(2);
+
+            const backlog = defineQueue({ handler: () => undefined, maxBatchSize: 10, maxBatchTimeout: 5 });
+            const now = Date.now();
+            const host = createNodeQueueHost(freshDatabase(), { now: () => now, onBatch: () => undefined, queues: { backlog } });
+
+            for (let index = 0; index < 35; index += 1) {
+                // eslint-disable-next-line no-await-in-loop -- seeding in order
+                await host.bindings.backlog.send(index);
+            }
+
+            await expect(host.poll(now)).resolves.toBe(3);
+            await expect(host.poll(now + 5000)).resolves.toBe(1);
+        });
+
+        it("stops at the poll's time budget and leaves the rest to the next poll", async () => {
+            expect.assertions(3);
+
+            const backlog = defineQueue({ handler: () => undefined, maxBatchSize: 10, maxBatchTimeout: 0 });
+            let clock = Date.now();
+            const sent = clock;
+            let delivered = 0;
+            const host = createNodeQueueHost(freshDatabase(), {
+                now: () => clock,
+                onBatch: (batch) => {
+                    delivered += batch.messages.length;
+                    // Each batch takes 600 ms of host time, so the second one ends past the 1 s budget.
+                    clock += 600;
+                },
+                queues: { backlog },
+            });
+
+            for (let index = 0; index < 35; index += 1) {
+                // eslint-disable-next-line no-await-in-loop -- seeding in order
+                await host.bindings.backlog.send(index);
+            }
+
+            await expect(host.poll(sent)).resolves.toBe(2);
+
+            expect(delivered).toBe(20);
+
+            await expect(host.poll(sent)).resolves.toBe(2);
+        });
+
+        it("returns after a capped number of batches when the clock is frozen and the handler refills its queue", async () => {
+            expect.assertions(2);
+
+            const refilling = defineQueue({ handler: () => undefined, maxBatchSize: 10, maxBatchTimeout: 0 });
+            const tenMessages = () =>
+                Array.from({ length: 10 }, (_, index) => {
+                    return { body: index };
+                });
+            const now = Date.now();
+            let batches = 0;
+            const host = createNodeQueueHost(freshDatabase(), {
+                now: () => now,
+                onBatch: async () => {
+                    batches += 1;
+
+                    // Bounded only so a missing cap fails this test instead of hanging it.
+                    if (batches < 250) {
+                        await host.bindings.refilling.sendBatch(tenMessages());
+                    }
+                },
+                queues: { refilling },
+            });
+
+            await host.bindings.refilling.sendBatch(tenMessages());
+
+            await expect(host.poll(now)).resolves.toBe(100);
+            await expect(host.poll(now)).resolves.toBe(100);
+        });
+
+        it("ends a queue's turn on a batch that retried a message with no delay", async () => {
+            expect.assertions(2);
+
+            const backlog = defineQueue({ handler: () => undefined, maxBatchSize: 10, maxBatchTimeout: 0, maxRetries: 5 });
+            const attempts: number[] = [];
+            const now = Date.now();
+            const host = createNodeQueueHost(freshDatabase(), {
+                now: () => now,
+                onBatch: (batch) => {
+                    attempts.push(...batch.messages.map((message) => message.attempts));
+                    batch.retryAll();
+                },
+                queues: { backlog },
+            });
+
+            for (let index = 0; index < 20; index += 1) {
+                // eslint-disable-next-line no-await-in-loop -- seeding in order
+                await host.bindings.backlog.send(index);
+            }
+
+            await expect(host.poll(now)).resolves.toBe(1);
+
+            expect(attempts).toStrictEqual(Array.from({ length: 10 }).fill(1));
+        });
+    });
+
     it("derives the QUEUE_* env and rejects a non-defineQueue value", () => {
         expect.assertions(3);
 

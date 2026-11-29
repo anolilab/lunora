@@ -15,9 +15,19 @@
  */
 
 import { LunoraError } from "@lunora/errors";
+import type { SocketHandle } from "@lunora/platform";
 import type { WebSocket } from "ws";
 
 import { toArrayBuffer } from "./to-array-buffer";
+
+/**
+ * Unsent bytes a socket may accumulate, connected or still queued before its handshake: a send that
+ * would take bytes already waiting past this cuts the socket off with 1013. Four maximum-size frames,
+ * far above the engine's 1 MiB drain threshold, so a momentarily slow client is not cut off. The engine
+ * waits for a backed-up socket only so long and then sends anyway, so without this a client that stops
+ * reading grows the process without bound.
+ */
+const MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
 
 /** Frames a shard may queue on one connection before its handshake completes. Past this the connection is closed. */
 const MAX_QUEUED_FRAMES = 256;
@@ -30,6 +40,20 @@ const MAX_QUEUED_FRAMES = 256;
 const KEEPALIVE_PING = "lunora-ping";
 const KEEPALIVE_PONG = "lunora-pong";
 
+// Stateless between calls (no `stream` option), so one instance serves every connection.
+const textDecoder = new TextDecoder();
+
+/** Every frame type a `SocketHandle` may be handed. `ws` sends each of them, a Blob by its `size`. */
+type OutboundFrame = Parameters<SocketHandle["send"]>[0];
+
+const frameBytes = (frame: OutboundFrame): number => {
+    if (typeof frame === "string") {
+        return Buffer.byteLength(frame, "utf8");
+    }
+
+    return frame instanceof Blob ? frame.size : frame.byteLength;
+};
+
 /** The inbound events a socket host forwards to the shard that owns the connection. */
 interface NodeSocketHub {
     close: (socket: NodeServerEnd, code: number, reason: string, wasClean: boolean) => void;
@@ -38,8 +62,14 @@ interface NodeSocketHub {
 
 /** The end a shard accepts. Its `send` and `close` are what the socket host calls through its handle. */
 interface NodeServerEnd {
+    /**
+     * Outbound bytes not yet on the wire: the attached transport's own buffer, or before the handshake
+     * the frames still queued. A getter, so the socket host's adopted handle (this very object) stays
+     * live; the engine's drain wait reads it before each frame it streams.
+     */
+    readonly bufferedAmount: number;
     close: (code?: number, reason?: string) => void;
-    send: (data: string | ArrayBuffer) => void;
+    send: (data: OutboundFrame) => void;
 }
 
 /** The end the upgrade response carries. Only the HTTP listener attaches to it. */
@@ -68,11 +98,12 @@ class NodeClientEnd {
 
 /** Build a connected pair whose inbound frames and close are delivered to `hub`. */
 const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; server: NodeServerEnd } => {
-    let network: undefined | { close: (code?: number, reason?: string) => void; send: (data: string | ArrayBuffer) => void };
+    let network: WebSocket | undefined;
     // Once the server end is closed nothing more is sent. The shard is still told the close exactly once, below.
     let closed = false;
     let notified = false;
-    const queued: (string | ArrayBuffer)[] = [];
+    const queued: OutboundFrame[] = [];
+    let queuedBytes = 0;
 
     // Exactly one close reaches the shard, whichever side closed first.
     const notifyClosed = (socket: NodeServerEnd, code: number, reason: string, wasClean: boolean): void => {
@@ -84,7 +115,18 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
         hub.close(socket, code, reason, wasClean);
     };
 
+    // The ceiling bounds data already waiting, not one frame: a frame always goes out on an empty buffer.
+    const overCeiling = (waiting: number, frame: OutboundFrame): boolean => waiting > 0 && waiting + frameBytes(frame) > MAX_BUFFERED_BYTES;
+
     const server: NodeServerEnd = {
+        get bufferedAmount(): number {
+            // A closed end sends nothing more, so nothing it holds is worth a drain wait.
+            if (closed) {
+                return 0;
+            }
+
+            return network === undefined ? queuedBytes : network.bufferedAmount;
+        },
         close: (code, reason) => {
             if (closed) {
                 return;
@@ -105,6 +147,16 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
             }
 
             if (network !== undefined) {
+                if (overCeiling(network.bufferedAmount, data)) {
+                    // A client that is not reading would not answer a closing handshake either, so the socket is
+                    // destroyed at once. The shard hears 1013 first; the 1006 `terminate` reports is then dropped.
+                    closed = true;
+                    notifyClosed(server, 1013, "client is not reading", false);
+                    network.terminate();
+
+                    return;
+                }
+
                 network.send(data);
 
                 return;
@@ -118,7 +170,16 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
                 return;
             }
 
+            if (overCeiling(queuedBytes, data)) {
+                // The connected path's ceiling applies here too: attaching would hand all of it to the transport at once.
+                closed = true;
+                notifyClosed(server, 1013, "too much queued before the handshake", false);
+
+                return;
+            }
+
             queued.push(data);
+            queuedBytes += frameBytes(data);
         },
     };
 
@@ -135,18 +196,13 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
                 throw new LunoraError("INTERNAL", "a Node socket pair attaches to exactly one live transport");
             }
 
-            network = {
-                close: (code, reason) => {
-                    ws.close(code, reason);
-                },
-                send: (data) => {
-                    ws.send(data);
-                },
-            };
+            network = ws;
 
             for (const frame of queued.splice(0)) {
                 ws.send(frame);
             }
+
+            queuedBytes = 0;
 
             ws.on("message", (data: Buffer | ArrayBuffer | Buffer[], isBinary: boolean) => {
                 // `ws` reassembles fragments before emitting, so an array never reaches here with the default binary type.
@@ -154,10 +210,10 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
                     return;
                 }
 
-                const text = isBinary ? undefined : new TextDecoder().decode(data);
+                const text = isBinary ? undefined : textDecoder.decode(data);
 
                 if (text === KEEPALIVE_PING) {
-                    ws.send(KEEPALIVE_PONG);
+                    server.send(KEEPALIVE_PONG);
 
                     return;
                 }

@@ -66,6 +66,7 @@ export type { NodeHttpServer, NodeHttpServerOptions } from "./node-http-server";
 export { createNodeHttpServer } from "./node-http-server";
 export type { NodeHyperdriveBinding } from "./node-hyperdrive";
 export { createNodeHyperdrive } from "./node-hyperdrive";
+export type { NodeShardKvListOptions, NodeShardKvStore } from "./node-kv-store";
 export { createNodeShardKvStore } from "./node-kv-store";
 export type { MailParkReason, NodeMailHost, NodeMailHostOptions } from "./node-mail-host";
 export { createNodeMailHost } from "./node-mail-host";
