@@ -58,6 +58,43 @@ const buildUpsertWhere = (
     return where;
 };
 
+const dataProperty = (value: unknown): PropertyDescriptor => {
+    return { configurable: true, enumerable: true, value, writable: true };
+};
+
+/**
+ * The getters {@link defineLazyEntry} installs, so a wrapper can tell an unread
+ * table entry from any other accessor by its descriptor, without calling it.
+ */
+const lazyEntryGetters = new WeakSet<object>();
+
+/**
+ * Install `target[key]` as an enumerable own getter that resolves once, on first
+ * read, and swaps itself for the resolved value so identity is stable.
+ */
+const defineLazyEntry = (target: object, key: string, resolve: () => unknown): void => {
+    const get = (): unknown => {
+        const value = resolve();
+
+        Object.defineProperty(target, key, dataProperty(value));
+
+        return value;
+    };
+
+    lazyEntryGetters.add(get);
+
+    Object.defineProperty(target, key, {
+        configurable: true,
+        enumerable: true,
+        get,
+        // Assignment behaves as on a writable data property: on an object that
+        // inherits from `target` it shadows the entry rather than replacing it.
+        set(this: object, value: unknown) {
+            Object.defineProperty(this, key, dataProperty(value));
+        },
+    });
+};
+
 /**
  * Minimal structural writer the facade binds over. Declared with **method**
  * syntax (not arrow properties) so a more-specifically-typed writer — both
@@ -444,26 +481,72 @@ export interface OrmLike {
  * the first read swaps the getter for the bound value so identity is stable.
  */
 export const defineLazyFacade = (target: FacadeWriterLike, tableName: string): void => {
-    const dataProperty = (value: unknown): PropertyDescriptor => {
-        return { configurable: true, enumerable: true, value, writable: true };
-    };
+    defineLazyEntry(target, tableName, () => bindTableFacade(target, tableName));
+};
 
-    Object.defineProperty(target, tableName, {
-        configurable: true,
-        enumerable: true,
-        get() {
-            const bound = bindTableFacade(target, tableName);
+/**
+ * A value glued onto `ctx.db` is a per-table facade entry when it carries the
+ * distinctive `findMany` + `withSearchIndex` accessor pair (the `system` reader
+ * and other ctx fields don't). Used to find the entries that need re-binding.
+ */
+export const isFacadeEntry = (value: unknown): value is Record<string, unknown> => {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        return false;
+    }
 
-            Object.defineProperty(target, tableName, dataProperty(bound));
+    const candidate = value as Record<string, unknown>;
 
-            return bound;
-        },
-        // Assignment behaves as on a writable data property: on an object that
-        // inherits from `target` it shadows the facade rather than replacing it.
-        set(this: object, value: unknown) {
-            Object.defineProperty(this, tableName, dataProperty(value));
-        },
-    });
+    return typeof candidate["findMany"] === "function" && typeof candidate["withSearchIndex"] === "function";
+};
+
+/**
+ * Complete a middleware's `ctx.db` wrapper with the base writer's entries: the
+ * result is what `{ ...base, ...wrapped }` followed by a re-bind of every facade
+ * entry gives, except that no unread table entry is built. A spread runs every
+ * lazy getter, building a facade over `base` for each table only for the wrapper
+ * to replace it.
+ *
+ * SECURITY: an unread table entry is never copied as its descriptor. Its getter
+ * closes over `base`, so a copied getter would build the facade over `base` and
+ * read around the wrapper. With `rebindFacades` every facade entry, read or not,
+ * is re-bound over `wrapped` (replacing a same-named override, as the re-bind
+ * after a spread did); without it an unread entry becomes a lazy getter that
+ * resolves `base[key]` on first read, which is what the spread would have held.
+ *
+ * Non-enumerable keys stay behind, as with a spread: the RLS symbols are
+ * non-enumerable so that a republished wrapper does not carry them.
+ */
+export const copyDatabaseEntries = (wrapped: object, base: object, rebindFacades: boolean): void => {
+    const source = base as Record<PropertyKey, unknown>;
+
+    for (const key of Reflect.ownKeys(base)) {
+        // `get` typed as a property, not a method: it is only compared, never called.
+        const descriptor: { enumerable?: boolean; get?: unknown } | undefined = Object.getOwnPropertyDescriptor(base, key);
+
+        if (descriptor?.enumerable !== true) {
+            continue;
+        }
+
+        const overridden = Object.hasOwn(wrapped, key);
+
+        if (typeof key === "string" && typeof descriptor.get === "function" && lazyEntryGetters.has(descriptor.get)) {
+            if (rebindFacades) {
+                defineLazyFacade(wrapped as FacadeWriterLike, key);
+            } else if (!overridden) {
+                defineLazyEntry(wrapped, key, () => source[key]);
+            }
+
+            continue;
+        }
+
+        const value = source[key];
+
+        if (rebindFacades && typeof key === "string" && isFacadeEntry(value)) {
+            defineLazyFacade(wrapped as FacadeWriterLike, key);
+        } else if (!overridden) {
+            Object.defineProperty(wrapped, key, dataProperty(value));
+        }
+    }
 };
 
 /** Build `ctx.orm` over a per-table facade map (table name → FacadeEntry). */

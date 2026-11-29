@@ -75,7 +75,7 @@ import { previewPatch } from "../../../../shared/field-operators";
 import type { PolicyMiddleware } from "../builder/types";
 import type { QueryPlan } from "../data-model";
 import type { FacadeEntry } from "../facade";
-import { bindOrm, defineLazyFacade } from "../facade";
+import { bindOrm, copyDatabaseEntries } from "../facade";
 import { optionalWriterOverride } from "../optional-writer-override";
 import type { ShardRankPageResultLike } from "../rank-page-rows-shape";
 import { tagRlsMiddleware } from "./policy-tag";
@@ -373,7 +373,7 @@ interface DatabaseWriterLike {
     rankPageRows?: (tableName: string, indexName: string, options?: RankPageArgs) => Promise<ShardRankPageResultLike>;
 
     /**
-     * Relation-graph traversal. Declared so the `...base` spread's shape is
+     * Relation-graph traversal. Declared so the copied `base` entries' shape is
      * typed, but never CALLED by the wrapper: the walk it performs is bound to
      * whatever writer this closure came from, and the wrapper has to route each
      * hop itself. It re-binds the traversal over {@link DatabaseWriterLike.relationEdges}
@@ -513,12 +513,13 @@ const RLS_RELATION_GATE_SYMBOL = Symbol.for("lunora.ctxdb.rls-relation-gate");
  * `rls(...)` served the whole table. Multiple steps are a supported shape
  * (`protectPublic({ use })`, `composePluginMiddleware`, plain chained `.use`),
  * so the chain has to be visible to the next step. Non-enumerable for the same
- * reason {@link RLS_UNWRAP_SYMBOL} is: the wrapper is republished by spread.
+ * reason {@link RLS_UNWRAP_SYMBOL} is: the wrapper is republished by copying its
+ * enumerable entries.
  *
  * A `mask()` step BETWEEN two `rls()` steps ends the chain, on purpose. `mask()`
- * republishes `ctx.db` by spread, which does not carry a non-enumerable key, so
- * the second `rls()` wraps the MASK wrapper instead of resuming. That nesting is
- * the correct one: resuming from the pre-mask writers would route policy tables
+ * republishes `ctx.db` through `copyDatabaseEntries`, which does not carry a
+ * non-enumerable key, so the second `rls()` wraps the MASK wrapper instead of
+ * resuming. That nesting is the correct one: resuming from the pre-mask writers would route policy tables
  * around the mask and hand back the columns it redacts. A relation child still
  * gets every step's read policy: the later step's relation filter rides the
  * read through the mask, and the earlier step composes it with its own (see
@@ -872,21 +873,6 @@ const mergeBaseWhere = (caller: undefined | WhereInput, injected: undefined | Wh
 };
 
 /**
- * A value glued onto `ctx.db` is a per-table facade entry when it carries the
- * distinctive `findMany` + `withSearchIndex` accessor pair (the `system` reader
- * and other ctx fields don't). Used to find the entries that need re-binding.
- */
-const isFacadeEntry = (value: unknown): value is Record<string, unknown> => {
-    if (typeof value !== "object" || value === null || Array.isArray(value)) {
-        return false;
-    }
-
-    const candidate = value as Record<string, unknown>;
-
-    return typeof candidate["findMany"] === "function" && typeof candidate["withSearchIndex"] === "function";
-};
-
-/**
  * Build a writer that intercepts table-scoped reads/writes against the
  * underlying `DatabaseWriterLike`, applying the policy evaluator on every
  * call. The wrapper is a fresh closure per request so the evaluator sees the
@@ -896,9 +882,9 @@ const isFacadeEntry = (value: unknown): value is Record<string, unknown> => {
  *
  * - `base` — the writer the procedure was handed as `ctx.db`. Under a
  * `.rls("required")` schema this is the GUARDED writer (denies any non-public
- * table). Its per-table facade entries are glued on here, so the `...base`
- * spread carries them. Every NON-policy table routes through `base`, so a
- * protected table with no policy stays denied even inside an RLS procedure —
+ * table). Its per-table facade entries are glued on here, so
+ * `copyDatabaseEntries` carries them. Every NON-policy table routes through
+ * `base`, so a protected table with no policy stays denied even inside an RLS procedure —
  * you must declare a policy to reach it.
  * - `raw` — the unwrapped writer (recovered via {@link RLS_UNWRAP_SYMBOL}, or
  * `base` itself when unguarded). POLICY tables route through `raw` so the
@@ -1398,8 +1384,8 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
     // rather than per call. `undefined` ⇒ this writer declares no relation graph.
     const { relationEdges } = base;
 
-    const wrapped: RlsDatabase = {
-        ...base,
+    // Only the overrides: `copyDatabaseEntries` below supplies every other member from `base`.
+    const wrapped = {
         async count(tableName, whereOrArgs) {
             const { baseWhere } = readBase(tableName);
             const args = intoCountArgs(whereOrArgs);
@@ -1591,7 +1577,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
         // `{ row, tableName }` pair rather than a bare row — this is the fast
         // path `locateRow` itself probes via `raw.lookupById`, so the wrapped
         // writer must apply the identical policy check before handing a row
-        // back, not just pass the raw seam through (the `...base` spread would
+        // back, not just pass the raw seam through (copying `base`'s entry would
         // otherwise expose `base.lookupById` unfiltered by any read policy).
         async lookupById(id, expectedTable) {
             const located = expectedTable === undefined ? await locateRowAnyTable(id) : await locateRow(expectedTable, id);
@@ -1679,7 +1665,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                 // "Unsafe" skips per-row validators/triggers at the writer, NOT the
                 // insert policy: each candidate row is still authorized here before
                 // the batch routes to the UNGUARDED `raw` writer. (Overriding this is
-                // mandatory — the `...base` spread would otherwise expose the guard's
+                // mandatory — copying `base`'s entry would otherwise expose the guard's
                 // version, which checks only the table, skipping the row policy.)
                 for (const document of documents) {
                     if (!allowsWrite(tableName, "insert", document)) {
@@ -1701,13 +1687,13 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
 
         // The update gate with no write behind it: an empty patch leaves the post-image equal to the row as it
         // stands, so only the policy is evaluated. A relation-only patch runs this on its parent row, which it never
-        // writes. Overridden for the same reason as `patch`: the `...base` spread would expose the guard's table-only check.
+        // writes. Overridden for the same reason as `patch`: copying `base`'s entry would expose the guard's table-only check.
         assertPatchAllowed: (table, id) => gatePatchById(table, id, {}, () => Promise.resolve()),
 
         // The update gate of a single patch, against the row as it stands, with the
-        // patch's post-image as WITH CHECK. Overriding is mandatory: the `...base`
-        // spread would otherwise expose the guard's version, which checks only the
-        // table, and a policy-denied row could be written through it. The returned
+        // patch's post-image as WITH CHECK. Overriding is mandatory: copying
+        // `base`'s entry would otherwise expose the guard's version, which checks
+        // only the table, and a policy-denied row could be written through it. The returned
         // row is a read, so it is handed back only when this caller's `get` would
         // return it: update rights do not imply read rights.
         async patchIf(tableName, id, args) {
@@ -1971,15 +1957,15 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
 
             return (target.rankPageRows ?? rankPageRows)(tableName, indexName, options);
         }),
-    };
+    } as RlsDatabase;
 
     // SECURITY: the generated runtime glues a per-table facade
     // (`ctx.db.messages.findMany(...)`, codegen's `bindTableFacade`) onto
-    // `ctx.db`, bound to the UNWRAPPED writer. The `...base` spread above copies
-    // those raw-bound accessors verbatim, so without this loop a policy table's
-    // facade would read around RLS (and around the `count`/rank fail-closed
-    // guards). Re-bind the policy tables to route through the wrapped writer,
-    // using the SAME `bindTableFacade` codegen emits so the two can't drift.
+    // `ctx.db`, bound to the UNWRAPPED writer. Copied as they stand, those
+    // raw-bound accessors would let a policy table's facade read around RLS (and
+    // around the `count`/rank fail-closed guards), so `copyDatabaseEntries`
+    // re-binds them to route through the wrapped writer, using the SAME
+    // `bindTableFacade` codegen emits so the two can't drift.
     //
     // EVERY facade entry is re-bound, not just the policy tables'.
     //
@@ -2001,19 +1987,13 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
     //
     // Gated on there being any policy at all, so an `rls([])` chain still leaves
     // the runtime's own bindings untouched.
-    if (policyTables.size > 0) {
-        for (const [tableName, entry] of Object.entries(base as unknown as Record<string, unknown>)) {
-            if (isFacadeEntry(entry)) {
-                defineLazyFacade(wrapped, tableName);
-            }
-        }
-    }
+    copyDatabaseEntries(wrapped, base, policyTables.size > 0);
 
     // Publish the chain so a following `.use(rls(...))` extends it rather than
-    // replacing it. Non-enumerable: a wrapper is republished by spread (this
-    // function's own `...base`, and the facade binder's), and a chain that rode
-    // one of those spreads would attach a stale request's policies to a writer
-    // that is not this one.
+    // replacing it. Non-enumerable: the next wrapper republishes this one through
+    // `copyDatabaseEntries`, which leaves non-enumerable keys behind, and a chain
+    // that rode along would attach a stale request's policies to a writer that is
+    // not this one.
     Object.defineProperty(wrapped, RLS_CHAIN_SYMBOL, {
         configurable: true,
         enumerable: false,
@@ -2253,7 +2233,7 @@ export type { RlsContextIn, RlsDatabase };
  * package root does not re-export them.
  * @internal
  */
-export { computeReadBaseWhere, evaluateWrite, indexRolePermissions, isFacadeEntry, readIdentityRoles, resolveCan, resolvePolicyAuth };
+export { computeReadBaseWhere, evaluateWrite, indexRolePermissions, readIdentityRoles, resolveCan, resolvePolicyAuth };
 export type { AuthLike };
 
 // `matchesWhere` moved to `./where-match` (the declared JS twin of the SQL

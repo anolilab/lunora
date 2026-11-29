@@ -2723,9 +2723,9 @@ describe("rls — per-table facade + orm (no RLS bypass)", () => {
         const db = writer as FakeDatabase["writer"] & Record<string, unknown>;
 
         db["documents"] = bindTable("documents");
-        // A non-policy table (stands in for a `.global()` entry bound to the D1
-        // writer): the RLS rebind must leave it untouched, or it would re-route
-        // to the wrong backend.
+        // A non-policy table (stands in for a `.global()` entry): the RLS rebind
+        // re-binds it too, so a `with` hop from it still threads the relation
+        // filter.
         db["events"] = bindTable("events");
 
         return db;
