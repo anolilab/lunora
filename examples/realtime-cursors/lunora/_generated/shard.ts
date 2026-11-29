@@ -5,7 +5,7 @@ import type { AdvisoryFinding, DatabaseWriterLike, DataMigrationLike, DispatchBo
 import { applyCdcChanges, createStableIdFactory, createStableRandomFactory, buildReprojectionMigration, createReadFootprint, createShardCtxDb, exportShardRows, importShardRows, markUnvouchableReads, runDataMigration, runShardMigrations, ShardDO as ShardDOBase } from "lunorash/do";
 import { asBucketStorage, beginDeferredDeletes, beginDeferredSchedules, createSecrets, flushDeferredDeletes, LunoraError, withDeferredDeletes, withDeferredSchedules } from "lunorash/server";
 import type { FacadeEntry } from "lunorash/server";
-import { bindOrm, defineLazyFacade } from "lunorash/server";
+import { bindOrm, installTableFacades, tableFacadeDescriptors } from "lunorash/server";
 
 import schema from "../schema.js";
 import { LUNORA_FUNCTIONS, LUNORA_LIFECYCLE_HOOKS, LUNORA_MIGRATIONS } from "./functions.js";
@@ -98,6 +98,9 @@ const LUNORA_STUDIO_FEATURES = ((): (() => StudioFeaturesResult) => { let cached
 
 /** How long a shard with a UNIQUE index blocked by duplicate rows serves the cached diagnostic before re-attempting the build. */
 const BLOCKED_MIGRATION_RETRY_MS = 5000;
+
+/** The lazy `ctx.db.<table>` accessors, built once and installed on every dispatch's ctx-db. */
+const LUNORA_TABLE_FACADES = tableFacadeDescriptors(["cursors", "ratelimit_buckets"]);
 
 /** Structural schema snapshot + its content hash, recorded in the shard's `__lunora_schema_history` ledger on cold start so the studio can show a schema-version timeline and diff any two versions. */
 const LUNORA_SCHEMA_SNAPSHOT: { hash: string; json: string } = { hash: "1622ad4590a0f3c3", json: "{\n  \"migrationIds\": [],\n  \"tables\": {\n    \"cursors\": {\n      \"commitOrdered\": false,\n      \"fields\": {\n        \"color\": {\n          \"kind\": \"string\",\n          \"nullable\": false,\n          \"optional\": false,\n          \"unique\": false\n        },\n        \"lastSeen\": {\n          \"kind\": \"number\",\n          \"nullable\": false,\n          \"optional\": false,\n          \"unique\": false\n        },\n        \"name\": {\n          \"kind\": \"string\",\n          \"nullable\": false,\n          \"optional\": false,\n          \"unique\": false\n        },\n        \"roomId\": {\n          \"kind\": \"string\",\n          \"nullable\": false,\n          \"optional\": false,\n          \"unique\": false\n        },\n        \"sessionId\": {\n          \"kind\": \"string\",\n          \"nullable\": false,\n          \"optional\": false,\n          \"unique\": false\n        },\n        \"x\": {\n          \"kind\": \"number\",\n          \"nullable\": false,\n          \"optional\": false,\n          \"unique\": false\n        },\n        \"y\": {\n          \"kind\": \"number\",\n          \"nullable\": false,\n          \"optional\": false,\n          \"unique\": false\n        }\n      },\n      \"indexes\": {\n        \"by_room_session\": {\n          \"fields\": [\n            \"roomId\",\n            \"sessionId\"\n          ],\n          \"unique\": true\n        }\n      },\n      \"memory\": false,\n      \"relations\": {},\n      \"shardMode\": \"shardBy:roomId\"\n    },\n    \"ratelimit_buckets\": {\n      \"commitOrdered\": false,\n      \"fields\": {\n        \"key\": {\n          \"kind\": \"string\",\n          \"nullable\": false,\n          \"optional\": false,\n          \"unique\": false\n        },\n        \"prev\": {\n          \"kind\": \"number\",\n          \"nullable\": false,\n          \"optional\": true,\n          \"unique\": false\n        },\n        \"ts\": {\n          \"kind\": \"number\",\n          \"nullable\": false,\n          \"optional\": false,\n          \"unique\": false\n        },\n        \"value\": {\n          \"kind\": \"number\",\n          \"nullable\": false,\n          \"optional\": false,\n          \"unique\": false\n        }\n      },\n      \"indexes\": {\n        \"by_key\": {\n          \"fields\": [\n            \"key\"\n          ],\n          \"unique\": false\n        },\n        \"by_ts\": {\n          \"fields\": [\n            \"ts\"\n          ],\n          \"unique\": false\n        }\n      },\n      \"memory\": false,\n      \"relations\": {},\n      \"shardMode\": \"root\"\n    }\n  },\n  \"version\": 1\n}\n" };
@@ -1240,8 +1243,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             }), logFunctionPath, traceAnchor, observability, options.sensitive);
 
             const facade = db as unknown as Record<string, FacadeEntry>;
-            defineLazyFacade(db, "cursors");
-            defineLazyFacade(db, "ratelimit_buckets");
+            installTableFacades(db, LUNORA_TABLE_FACADES);
                 return { db, orm: bindOrm(facade) };
             };
             const databaseContext = makeDatabaseContext(scheduler);

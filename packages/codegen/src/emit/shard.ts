@@ -451,7 +451,10 @@ ${declaredStreams.map((stream) => `            [${JSON.stringify(stream.id)}, ()
     // RLS middleware share one implementation (no drift). Only needed when the
     // project declares tables (otherwise no facade is built).
     if (hasTables) {
-        importLines.push(`import type { FacadeEntry } from "${base.server}";`, `import { bindOrm, defineLazyFacade } from "${base.server}";`);
+        importLines.push(
+            `import type { FacadeEntry } from "${base.server}";`,
+            `import { bindOrm, installTableFacades, tableFacadeDescriptors } from "${base.server}";`,
+        );
     }
 
     if (hasVectorIndexes) {
@@ -936,22 +939,27 @@ ${ipReaderBootstrap}${sourceBootstrap}${ttlBootstrap}        }
     const subscriptionMethods = renderSubscriptionMethods(sensitiveArgs).replace("__PREPARE_FUNCTION__", prepareFunctionCall);
     const shardDispatchMethods = dispatchMethods(hasRooms, lazyFunctions, agentsStampOutbox);
 
+    // Always bind through `db` (the shard ctx-db) — even for `.global()`
+    // tables. `createShardCtxDb` routes global ops to the D1 `globalDb`
+    // internally AND stamps the read-dependency / change-broadcast hooks that
+    // drive live subscriptions; binding a global facade straight to `globalDb`
+    // would skip those, so a `ctx.db.<global>` read/write would never refresh
+    // a subscriber of that table.
+    //
+    // Lazy: a bound facade is a few dozen closures and a handler typically
+    // touches one or two tables, so each table's facade is built on first read.
+    // The accessors themselves come from one descriptor map built at module
+    // scope, so installing them on every dispatch's ctx is a single
+    // `Object.defineProperties` rather than a closure pair per table.
+    const tableFacadesConst = hasTables
+        ? `
+/** The lazy \`ctx.db.<table>\` accessors, built once and installed on every dispatch's ctx-db. */
+const LUNORA_TABLE_FACADES = tableFacadeDescriptors([${schema.tables.map((table) => JSON.stringify(table.name)).join(", ")}]);
+`
+        : "";
     const facadeBlock = hasTables
         ? `\n            const facade = db as unknown as Record<string, FacadeEntry>;
-${schema.tables
-    .map(
-        // Always bind through `db` (the shard ctx-db) — even for `.global()`
-        // tables. `createShardCtxDb` routes global ops to the D1 `globalDb`
-        // internally AND stamps the read-dependency / change-broadcast hooks that
-        // drive live subscriptions; binding a global facade straight to `globalDb`
-        // would skip those, so a `ctx.db.<global>` read/write would never refresh
-        // a subscriber of that table.
-        //
-        // Lazy: a bound facade is a few dozen closures, built per table on every
-        // dispatch, and a handler typically touches one or two tables.
-        (table) => `            defineLazyFacade(db, ${JSON.stringify(table.name)});`,
-    )
-    .join("\n")}
+            installTableFacades(db, LUNORA_TABLE_FACADES);
 `
         : "";
 
@@ -1073,7 +1081,7 @@ const LUNORA_STUDIO_FEATURES = ${renderLazyJsonData(studioFeaturesData, "StudioF
 
 /** How long a shard with a UNIQUE index blocked by duplicate rows serves the cached diagnostic before re-attempting the build. */
 const BLOCKED_MIGRATION_RETRY_MS = 5000;
-${schemaSnapshotConst}${shardRegistryFragments.constant}${flagsOverrides.constant}${workflowsMetadataConst}${workflowEventsConst}${queuesMetadataConst}${containerSpecs}${workflowSpecs}${queueSpecs}${topicSpecs}${servicesFragments.specs}${agentSpecs}
+${tableFacadesConst}${schemaSnapshotConst}${shardRegistryFragments.constant}${flagsOverrides.constant}${workflowsMetadataConst}${workflowEventsConst}${queuesMetadataConst}${containerSpecs}${workflowSpecs}${queueSpecs}${topicSpecs}${servicesFragments.specs}${agentSpecs}
 export interface ShardDOConfig {
     /** Opt into change-data-capture: records a post-image to \`__cdc_log\` on every write (backs streaming export + replay-PITR). */
     cdc?: boolean;

@@ -5,7 +5,7 @@ import type { AdvisoryFinding, DatabaseWriterLike, DataMigrationLike, DispatchBo
 import { applyCdcChanges, createStableIdFactory, createStableRandomFactory, buildReprojectionMigration, createReadFootprint, createShardCtxDb, exportShardRows, importShardRows, markUnvouchableReads, runDataMigration, runShardMigrations, ShardDO as ShardDOBase } from "@lunora/do";
 import { asBucketStorage, beginDeferredDeletes, beginDeferredSchedules, createSecrets, flushDeferredDeletes, LunoraError, withDeferredDeletes, withDeferredSchedules } from "@lunora/server";
 import type { FacadeEntry } from "@lunora/server";
-import { bindOrm, defineLazyFacade } from "@lunora/server";
+import { bindOrm, installTableFacades, tableFacadeDescriptors } from "@lunora/server";
 import type { AnalyticsSql, AnalyticsSqlBindingLike } from "@lunora/bindings/analytics-sql";
 import { createAnalyticsSql } from "@lunora/bindings/analytics-sql";
 
@@ -100,6 +100,9 @@ const LUNORA_STUDIO_FEATURES = ((): (() => StudioFeaturesResult) => { let cached
 
 /** How long a shard with a UNIQUE index blocked by duplicate rows serves the cached diagnostic before re-attempting the build. */
 const BLOCKED_MIGRATION_RETRY_MS = 5000;
+
+/** The lazy `ctx.db.<table>` accessors, built once and installed on every dispatch's ctx-db. */
+const LUNORA_TABLE_FACADES = tableFacadeDescriptors(["questions"]);
 
 /** Structural schema snapshot + its content hash, recorded in the shard's `__lunora_schema_history` ledger on cold start so the studio can show a schema-version timeline and diff any two versions. */
 const LUNORA_SCHEMA_SNAPSHOT: { hash: string; json: string } = { hash: "36f15f636a751c09", json: "{\n  \"migrationIds\": [],\n  \"tables\": {\n    \"questions\": {\n      \"commitOrdered\": false,\n      \"fields\": {\n        \"text\": {\n          \"kind\": \"string\",\n          \"nullable\": false,\n          \"optional\": false,\n          \"unique\": false\n        }\n      },\n      \"indexes\": {},\n      \"memory\": false,\n      \"relations\": {},\n      \"shardMode\": \"root\"\n    }\n  },\n  \"version\": 1\n}\n" };
@@ -1238,7 +1241,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             }), logFunctionPath, traceAnchor, observability, options.sensitive);
 
             const facade = db as unknown as Record<string, FacadeEntry>;
-            defineLazyFacade(db, "questions");
+            installTableFacades(db, LUNORA_TABLE_FACADES);
                 return { db, orm: bindOrm(facade) };
             };
             const databaseContext = makeDatabaseContext(scheduler);
