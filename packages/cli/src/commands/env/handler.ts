@@ -1,24 +1,21 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { inferLunoraBindings, resolveProjectTarget, resolveSchemaDirectory, secretSourcesFromBindings } from "@lunora/config";
 import {
     DEV_VARS_EXAMPLE_FILE,
     DEV_VARS_FILE,
     DEV_VARS_KEY_PATTERN,
     generateSecretValue,
-    inferLunoraBindings,
     isPlaceholderValue,
     mintableSecretKeysFor,
     parseDevVariableEntries,
     removeDevVariableLine,
     requiredSecrets,
     resolveDeployDriver,
-    resolveProjectTarget,
-    resolveSchemaDirectory,
-    secretSourcesFromBindings,
     upsertDevVariableLine,
     writeDevVariablesFileAtomically,
-} from "@lunora/config";
+} from "@lunora/config/cli";
 
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
