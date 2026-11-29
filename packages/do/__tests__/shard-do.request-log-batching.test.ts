@@ -18,12 +18,16 @@ const rowCount = (database: ReturnType<typeof createSqliteExec>): number => {
  * Successful request-log rows are buffered in production and written as one
  * batch every `metricsFlushEvery()` dispatches (8 by default), before any error
  * row, and before every read of `__lunora_reqlog__`. A development environment
- * writes through. This suite pins the order, the flush points, and that the
- * change-mark that re-runs live Logs subscriptions fires with the write.
+ * writes through. This suite pins the order, the flush points, and that a batch
+ * of successes, like a single success, never marks the table changed: only an
+ * error (or a container crash) does, after its write.
  */
 class BufferShard extends ShardDO {
     /** Every `recordChangedTable` call, in order, with the reqlog row count the moment it fired. */
     public readonly marks: { rows: number; table: string }[] = [];
+
+    /** Subscription-refresh passes: the post-response drain runs `dispatchReactors` once per pass. */
+    public refreshPasses = 0;
 
     public constructor(
         state: ShardDOState,
@@ -45,6 +49,12 @@ class BufferShard extends ShardDO {
     // Widened so this suite reads `__lunora_reqlog__` directly through the same flush every reader takes.
     public override flushRequestLog(): void {
         super.flushRequestLog();
+    }
+
+    protected override async dispatchReactors(changed: Set<string>, runs: Map<string, number>): Promise<void> {
+        this.refreshPasses += 1;
+
+        return super.dispatchReactors(changed, runs);
     }
 
     protected override recordChangedTable(table: string): void {
@@ -238,22 +248,23 @@ describe("shardDO request-log batching", () => {
         });
     });
 
-    it("marks the request-log table changed when the batch is written, not before", async () => {
-        expect.assertions(2);
+    it("lets a batch of eight read-only successes trigger no refresh pass, while an error marks the table after its write", async () => {
+        expect.assertions(4);
 
         await withShard({}, async (shard) => {
-            for (let index = 0; index < 7; index += 1) {
+            for (let index = 0; index < 8; index += 1) {
                 // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
                 await shard.fetch(rpc(`q:${String(index)}`));
             }
 
-            expect(shard.marks.filter((mark) => mark.table === REQUEST_LOG_TABLE)).toStrictEqual([]);
+            expect(shard.marks).toStrictEqual([]);
+            expect(shard.refreshPasses).toBe(0);
 
-            await shard.fetch(rpc("q:7"));
+            await shard.fetch(rpc("boom:after"));
 
-            // Fired once, with all eight rows already in the table, so the
-            // dispatch's flush re-runs live Logs subscriptions over rows that exist.
-            expect(shard.marks.filter((mark) => mark.table === REQUEST_LOG_TABLE)).toStrictEqual([{ rows: 8, table: REQUEST_LOG_TABLE }]);
+            // Marked once, with the error row already written, as on the unbuffered path.
+            expect(shard.marks.filter((mark) => mark.table === REQUEST_LOG_TABLE)).toStrictEqual([{ rows: 9, table: REQUEST_LOG_TABLE }]);
+            expect(shard.refreshPasses).toBe(1);
         });
     });
 });

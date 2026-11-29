@@ -3226,12 +3226,13 @@ abstract class ShardDO {
      * Accepted loss: an instance evicted while entries sit here loses at most one
      * flush interval of SUCCESSFUL rows. Errors are never buffered.
      *
-     * A live Logs/Issues view in production therefore updates per batch (at most
-     * one flush interval of successful dispatches late), and at once on an error
-     * or a read. Writing through while such a view is open would need to know one
-     * is: the socket table index keeps no per-table count, and those views are
-     * admin-wildcard memos that match every table, so finding one is a scan over
-     * every socket per dispatch.
+     * A live Logs/Issues view in production catches up on the next write-flush or
+     * error, as it always has (a success never marked the table changed); a
+     * success it re-reads may still sit here until its batch is written. Writing
+     * through while such a view is open would need to know one is: the socket
+     * table index keeps no per-table count, and those views are admin-wildcard
+     * memos that match every table, so finding one is a scan over every socket
+     * per dispatch.
      */
     private readonly pendingRequestLog: AppendRequestLogEntry[] = [];
 
@@ -9012,10 +9013,8 @@ abstract class ShardDO {
     /**
      * Write the buffered successful rows so a read of `__lunora_reqlog__` is never
      * stale: every reader of the table calls this first, as `flushUnwrittenMetrics`
-     * does for the metric tables. It does not mark the table changed, because a read
-     * can run inside another dispatch or a subscription refresh, whose changed-table
-     * set would then claim a write it never made; other live views catch up on the
-     * next write-flush.
+     * does for the metric tables. Like every success write it does not mark the
+     * table changed; other live views catch up on the next write-flush.
      */
     protected flushRequestLog(): void {
         const config = this.requestLogConfig();
@@ -12753,14 +12752,13 @@ abstract class ShardDO {
 
         this.pendingRequestLog.push(attributed);
 
-        if (!buffered) {
-            // An unbuffered row carries the buffered ones ahead of it, so `seq` keeps dispatch order.
+        // An unbuffered row carries the buffered ones ahead of it, so `seq` keeps
+        // dispatch order. A batch of successes is not marked changed, exactly as a
+        // single success never was: marking would turn read-only traffic into
+        // subscription-refresh passes. The error and container callers mark after
+        // their own write, which carries the batch with it.
+        if (!buffered || this.pendingRequestLog.length >= this.functionMetrics.metricsFlushEvery()) {
             this.writePendingRequestLog(writeOptions);
-        } else if (this.pendingRequestLog.length >= this.functionMetrics.metricsFlushEvery() && this.writePendingRequestLog(writeOptions)) {
-            // The rows landed through raw SQL the change tracker cannot see. Marking
-            // here, at the write, is what lets the dispatch's own flush re-run the
-            // live Logs/Issues subscriptions over rows that now exist.
-            this.recordChangedTable(REQUEST_LOG_TABLE);
         }
 
         if (config.emit || attributed.outcome === "error") {
@@ -12776,22 +12774,18 @@ abstract class ShardDO {
      * Write every buffered request-log row. Best-effort and never retried: the
      * buffer is emptied before the write, so a failing SQL handle drops the batch
      * instead of failing the request or growing the buffer forever.
-     * @returns whether any rows were written
      */
-    private writePendingRequestLog(writeOptions: RequestLogWriteOptions): boolean {
+    private writePendingRequestLog(writeOptions: RequestLogWriteOptions): void {
         if (this.pendingRequestLog.length === 0) {
-            return false;
+            return;
         }
 
         const batch = this.pendingRequestLog.splice(0);
 
         try {
             appendRequestLogEntries(this.shardHost.sql, batch, writeOptions);
-
-            return true;
         } catch {
             // Best-effort: never let request-log persistence fail the caller.
-            return false;
         }
     }
 
