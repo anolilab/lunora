@@ -172,11 +172,13 @@ and data layer, and the Node host. All 29 findings with their measurements are i
 [`audit-2026-11-28-perf-findings.md`](./audit-2026-11-28-perf-findings.md); rows without a plan there are
 the backlog. Several CLI rows wait for PR #1752, which edits the same files. celld is out of scope.
 
-| Plan                                                        | Title                                                                           | Priority | Status |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------- | -------- | ------ |
-| [690](./690-cli-package-manager-probe-once.md)              | Stop probing for package managers on every CLI run                              | P1       | TODO   |
-| [691](./691-codegen-export-scan-and-refresh-caches.md)      | Codegen: stop the quadratic export scan and the per-save re-read and re-resolve | P1       | TODO   |
-| [692](./692-node-host-backpressure-kv-range-queue-drain.md) | Node host: WebSocket backpressure and frame cap, key-range KV list, queue drain | P1       | TODO   |
+| Plan                                                        | Title                                                                                     | Priority | Status |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------- | -------- | ------ |
+| [690](./690-cli-package-manager-probe-once.md)              | Stop probing for package managers on every CLI run                                        | P1       | TODO   |
+| [691](./691-codegen-export-scan-and-refresh-caches.md)      | Codegen: stop the quadratic export scan and the per-save re-read and re-resolve           | P1       | TODO   |
+| [692](./692-node-host-backpressure-kv-range-queue-drain.md) | Node host: WebSocket backpressure and frame cap, key-range KV list, queue drain           | P1       | TODO   |
+| [693](./693-codegen-stable-union-order-fixpoint.md)         | Codegen: render union types in a stable order so the fixpoint converges on the first pass | P1       | TODO   |
+| [694](./694-request-log-batched-success-rows.md)            | Stop writing a request-log row on every successful dispatch                               | P1       | TODO   |
 
 ## Perf audit 2026-10-16 — measured and rejected
 
