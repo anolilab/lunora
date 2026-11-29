@@ -111,6 +111,14 @@ const ARM_WINDOW_MS = 60_000;
 const MAX_CONCURRENT_DELIVERIES = 32;
 
 /**
+ * Most rows one window pass arms, so an overdue backlog costs this many timers and
+ * queued ids at a time rather than one per row. A pass that came back full runs again
+ * as soon as the queue drains, so a backlog moves at delivery speed, not a batch per
+ * interval.
+ */
+const ARM_BATCH = 1000;
+
+/**
  * How long a claimed job stays invisible to other processes sharing the
  * database file. A claimer that dies mid-dispatch leaves its row claimed; once
  * the lease lapses the next construction (or a waiting process's re-arm)
@@ -370,8 +378,8 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
     );
     const selectJob = database.prepare<[string], JobRow>("SELECT * FROM _lunora_scheduler_jobs WHERE id = ?");
     const selectByState = database.prepare<[string], JobRow>("SELECT * FROM _lunora_scheduler_jobs WHERE state = ? ORDER BY scheduled_for");
-    const selectPendingDueBy = database.prepare<[number], Pick<JobRow, "claimed_at" | "id" | "scheduled_for">>(
-        "SELECT id, scheduled_for, claimed_at FROM _lunora_scheduler_jobs WHERE state = 'pending' AND scheduled_for <= ? ORDER BY scheduled_for",
+    const selectPendingDueBy = database.prepare<[number, number], Pick<JobRow, "claimed_at" | "id" | "scheduled_for">>(
+        "SELECT id, scheduled_for, claimed_at FROM _lunora_scheduler_jobs WHERE state = 'pending' AND scheduled_for <= ? ORDER BY scheduled_for LIMIT ?",
     );
     // `claimed_at` survives a cancel that lands mid-dispatch: if that attempt then
     // succeeds, the job ran, and `succeedClaimedJob` (keyed on the claim) records so.
@@ -550,13 +558,36 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
         }
     };
 
+    let windowRetryTimer: ReturnType<typeof setTimeout> | undefined;
+    /** Whether the last window pass hit {@link ARM_BATCH}, so more due rows may be waiting behind it. */
+    let lastPassFull = false;
+
     /**
      * Arm every pending row due within {@link ARM_WINDOW_MS} that has no timer yet. A row held
      * by another process is due when its lease lapses, the rule {@link followUnclaimedJob} applies.
      * Runs from a timer, so a failed read is skipped rather than thrown: the next pass reads again.
+     *
+     * The batch is the earliest {@link ARM_BATCH} rows, and it cannot be filled for good by rows
+     * that never leave it: a pending row stays early only while it is being delivered (here or by
+     * another process, at most {@link MAX_CONCURRENT_DELIVERIES} per process, each settling or
+     * losing its lease) or while its armed timer has not fired yet. A failed attempt moves its
+     * `scheduled_for` later, and success or parking takes it out of `pending`.
      */
     const armDueWindow = (): void => {
-        if (closed || suspended || !isOpen() || inTransaction()) {
+        if (closed || suspended || !isOpen()) {
+            return;
+        }
+
+        // A pass inside another task's transaction would read fine, but every claim it leads to
+        // waits for that transaction anyway; looking again shortly keeps an overdue job from
+        // sitting out a whole interval.
+        if (inTransaction()) {
+            windowRetryTimer ??= setTimeout(() => {
+                windowRetryTimer = undefined;
+                armDueWindow();
+            }, FOREIGN_TRANSACTION_RETRY_MS);
+            windowRetryTimer.unref();
+
             return;
         }
 
@@ -564,10 +595,12 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
         let rows: Pick<JobRow, "claimed_at" | "id" | "scheduled_for">[];
 
         try {
-            rows = selectPendingDueBy.all(horizon);
+            rows = selectPendingDueBy.all(horizon, ARM_BATCH);
         } catch {
             return;
         }
+
+        lastPassFull = rows.length === ARM_BATCH;
 
         for (const row of rows) {
             const due = row.claimed_at === null ? row.scheduled_for : Math.max(row.scheduled_for, row.claimed_at + CLAIM_LEASE_MS);
@@ -766,6 +799,12 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
                     .finally(() => {
                         deliveringJobs.delete(id);
                         startQueuedDeliveries();
+
+                        // Only on a settle, not when a timer fires: a fired batch empties the queue
+                        // once per timer, and each of those would re-read a batch that has not moved.
+                        if (queuedJobs.size === 0 && lastPassFull) {
+                            armDueWindow();
+                        }
                     }),
             );
         }
@@ -1133,6 +1172,8 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
         cronTimers.clear();
         queuedJobs.clear();
         clearInterval(windowTimer);
+        clearTimeout(windowRetryTimer);
+        windowRetryTimer = undefined;
     };
 
     return {

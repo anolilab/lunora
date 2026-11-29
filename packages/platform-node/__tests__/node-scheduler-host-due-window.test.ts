@@ -287,6 +287,87 @@ describe("createNodeSchedulerHost bounded deliveries", () => {
         }
     });
 
+    it("arms an overdue backlog a batch at a time, and moves to the next batch without waiting for a window pass", async () => {
+        expect.assertions(4);
+
+        vi.useFakeTimers({ now: NOW });
+
+        const empty = new Database(":memory:");
+        const emptyHost = createNodeSchedulerHost(empty);
+        const idleTimers = vi.getTimerCount();
+
+        emptyHost.dispose();
+        empty.close();
+
+        const database = new Database(":memory:");
+
+        createSchema(database);
+        seedJobs(database, 5000, NOW.getTime() - 1000);
+
+        const handler = blockingHandler();
+        const host = createNodeSchedulerHost(database, { onDispatch: handler.onDispatch });
+
+        try {
+            // One zero-delay timer per armed row, and nothing queued until they fire.
+            expect(vi.getTimerCount() - idleTimers).toBeLessThanOrEqual(1000);
+
+            await vi.advanceTimersByTimeAsync(0);
+
+            expect(handler.running()).toBe(32);
+
+            // The clock never moves past NOW, so no window pass can run on its interval.
+            while (handler.releases.length > 0) {
+                for (const release of handler.releases.splice(0)) {
+                    release();
+                }
+
+                // eslint-disable-next-line no-await-in-loop -- each batch of releases starts the next batch of deliveries
+                await vi.advanceTimersByTimeAsync(0);
+            }
+
+            expect(handler.delivered).toHaveLength(5000);
+            expect(new Set(handler.delivered).size).toBe(5000);
+        } finally {
+            host.dispose();
+            database.close();
+        }
+    });
+
+    it("looks again shortly after another task's transaction ends, rather than at the next window pass", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers({ now: NOW });
+
+        const database = new Database(":memory:");
+
+        createSchema(database);
+        seedJobs(database, 1, NOW.getTime() - 1000);
+
+        const delivered: string[] = [];
+
+        database.exec("BEGIN");
+
+        const host = createNodeSchedulerHost(database, {
+            onDispatch: (_functionPath, _args, job) => {
+                delivered.push(job.id);
+            },
+        });
+
+        try {
+            await vi.advanceTimersByTimeAsync(100);
+
+            expect(delivered).toHaveLength(0);
+
+            database.exec("COMMIT");
+            await vi.advanceTimersByTimeAsync(50);
+
+            expect(delivered).toStrictEqual(["seeded-0"]);
+        } finally {
+            host.dispose();
+            database.close();
+        }
+    });
+
     it("drops queued jobs on dispose without claiming them, and a new host delivers them", async () => {
         expect.assertions(4);
 
