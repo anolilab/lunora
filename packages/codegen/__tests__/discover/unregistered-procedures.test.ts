@@ -2,8 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { Project } from "ts-morph";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Project, SourceFile } from "ts-morph";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { applyAcceptedFindings } from "../../src/advisor-accept";
 import discoverFunctions from "../../src/discover/functions";
@@ -835,6 +835,33 @@ export const viaFactory = makeQuery();
             expect(findings.map((finding) => [finding.metadata["exportName"], finding.level])).toStrictEqual([["gate", "ERROR"]]);
         } finally {
             workdir = parent;
+        }
+    });
+
+    it("reads each module's exports once, not once per name, for an `export *` over a wide barrel", () => {
+        expect.assertions(2);
+
+        const constants = Array.from({ length: 200 }, (_, index) => `export const value${String(index)} = ${String(index)};\n`).join("");
+
+        writeOutside("node_modules/@lunora/server/index.d.ts", SERVER);
+        writeOutside("src/auth/whisper.ts", `${SHARED_AUTH}${constants}`);
+        write("star.ts", `export * from "../src/auth/whisper";\n`);
+        load("star.ts");
+
+        const discovered = discoverFunctions(project, join(workdir, "lunora"));
+        const scans = vi.spyOn(SourceFile.prototype, "getExportedDeclarations");
+
+        try {
+            const findings = run(discovered).filter((finding) => finding.name === "procedure_not_registered");
+
+            expect(findings.map((finding) => [finding.metadata["exportName"], finding.level])).toStrictEqual([
+                ["gate", "ERROR"],
+                ["listed", "WARN"],
+            ]);
+            // One scan of the barrel and one of the module its `export *` names; a scan per name was 400+.
+            expect(scans.mock.calls.length).toBeLessThanOrEqual(4);
+        } finally {
+            scans.mockRestore();
         }
     });
 

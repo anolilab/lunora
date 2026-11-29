@@ -117,8 +117,34 @@ interface SourceAnalysis {
     isModule: boolean;
 }
 
-/** Each file's analysis, keyed on a hash of its text so an unchanged file is not parsed again. */
-const analysisCache = new Map<string, { analysis: SourceAnalysis; key: string }>();
+/**
+ * The stat fields that move when a file is written. `ctimeMs` also moves on `utimes`, so a write that
+ * restores the old mtime still shows. `statSync` follows symlinks, so `dev` and `ino` name the file
+ * read: a listed symlink re-pointed at another file of equal size and timestamps still shows.
+ */
+interface FileStamp {
+    ctimeMs: number;
+    dev: number;
+    ino: number;
+    mtimeMs: number;
+    size: number;
+}
+
+/**
+ * How long after its last change a file's stamp is trusted. A filesystem with coarse timestamps can
+ * give a second write in the same tick the same ctime and mtime, so a stamp read that soon after a
+ * change is not trusted to say the file is unchanged.
+ */
+const STAMP_SETTLE_MS = 2000;
+
+/**
+ * Each file's analysis. The stamp answers an unchanged file without reading it; a hash of its text
+ * answers a file whose stamp moved but whose text did not, so it is not parsed again.
+ */
+const analysisCache = new Map<string, { analysis: SourceAnalysis; hash: string; mode: string; stamp: FileStamp | undefined }>();
+
+const sameStamp = (a: FileStamp, b: FileStamp): boolean =>
+    a.ctimeMs === b.ctimeMs && a.dev === b.dev && a.ino === b.ino && a.mtimeMs === b.mtimeMs && a.size === b.size;
 
 /** Classifies one file. The text-only fast paths answer most files without a parse. */
 const computeAnalysis = (path: string, text: string, forceModules: boolean): SourceAnalysis => {
@@ -143,17 +169,33 @@ const computeAnalysis = (path: string, text: string, forceModules: boolean): Sou
 };
 
 /** The analysis of one tsconfig source file, reused while its text is unchanged. */
-const analyzeSource = (path: string, text: string, forceModules: boolean): SourceAnalysis => {
-    const key = `${forceModules ? "force" : "auto"}:${createHash("sha256").update(text).digest("hex")}`;
+const analyzeSource = (path: string, forceModules: boolean): SourceAnalysis => {
+    const mode = forceModules ? "force" : "auto";
+    // The clock, then the stat, then the read: a write after the stat leaves an old stamp beside
+    // the new text, which only costs a re-read. A clock read after a slow read could call a stamp
+    // settled that a write in its own tick had already overtaken, pinning the old text to it.
+    const observedAt = Date.now();
+    const { ctimeMs, dev, ino, mtimeMs, size } = statSync(path);
+    const stamp: FileStamp = { ctimeMs, dev, ino, mtimeMs, size };
     const cached = analysisCache.get(path);
 
-    if (cached?.key === key) {
+    if (cached?.mode === mode && cached.stamp !== undefined && sameStamp(cached.stamp, stamp)) {
+        return cached.analysis;
+    }
+
+    const text = readFileSync(path, "utf8");
+    const hash = createHash("sha256").update(text).digest("hex");
+    const settled = observedAt - Math.max(ctimeMs, mtimeMs) >= STAMP_SETTLE_MS ? stamp : undefined;
+
+    if (cached?.mode === mode && cached.hash === hash) {
+        cached.stamp = settled;
+
         return cached.analysis;
     }
 
     const analysis = computeAnalysis(path, text, forceModules);
 
-    analysisCache.set(path, { analysis, key });
+    analysisCache.set(path, { analysis, hash, mode, stamp: settled });
 
     return analysis;
 };
@@ -227,7 +269,7 @@ const programSeeds = (lunoraDirectory: string, tsconfig: TsconfigInfo | undefine
             continue;
         }
 
-        const analysis = analyzeSource(path, readFileSync(path, "utf8"), forceModules);
+        const analysis = analyzeSource(path, forceModules);
 
         if (!analysis.isModule || analysis.hasGlobal) {
             globals.push(path);
@@ -257,8 +299,27 @@ const programSeeds = (lunoraDirectory: string, tsconfig: TsconfigInfo | undefine
  * tsconfig path alias such as `"@/router"` match when they reach the same file. A name
  * that does not resolve (a package not installed) is matched as written.
  */
-const moduleKey = (specifier: string, fromPath: string, options: ts.CompilerOptions): string =>
-    ts.resolveModuleName(specifier, fromPath, options, ts.sys).resolvedModule?.resolvedFileName ?? specifier;
+const moduleKey = (specifier: string, fromPath: string, options: ts.CompilerOptions, cache: ts.ModuleResolutionCache): string =>
+    ts.resolveModuleName(specifier, fromPath, options, ts.sys, cache).resolvedModule?.resolvedFileName ?? specifier;
+
+/**
+ * One module-resolution cache per Project, shared by every lookup of one create or refresh. It
+ * holds misses as well as hits, so it must not outlive the call that filled it: a file created or
+ * deleted between saves (`./x.ts` beside the `./x/index.ts` an import of `./x` resolved to) has to
+ * change the resolution on the next refresh. `refreshCodegenProject` therefore drops it first.
+ */
+const resolutionCaches = new WeakMap<Project, ts.ModuleResolutionCache>();
+
+const resolutionCacheOf = (project: Project): ts.ModuleResolutionCache => {
+    let cache = resolutionCaches.get(project);
+
+    if (cache === undefined) {
+        cache = ts.createModuleResolutionCache(ts.sys.getCurrentDirectory(), (fileName) => fileName, project.getCompilerOptions());
+        resolutionCaches.set(project, cache);
+    }
+
+    return cache;
+};
 
 /**
  * The module keys the reached files import, read from each file's text by the scanner.
@@ -267,6 +328,7 @@ const moduleKey = (specifier: string, fromPath: string, options: ts.CompilerOpti
  */
 const importedModuleKeys = (project: Project, reached: ReadonlySet<string>): Set<string> => {
     const options = project.getCompilerOptions();
+    const cache = resolutionCacheOf(project);
     const keys = new Set<string>();
 
     for (const path of reached) {
@@ -277,7 +339,7 @@ const importedModuleKeys = (project: Project, reached: ReadonlySet<string>): Set
         }
 
         for (const { fileName } of ts.preProcessFile(sourceFile.getFullText(), true, false).importedFiles) {
-            keys.add(moduleKey(fileName, sourceFile.getFilePath(), options));
+            keys.add(moduleKey(fileName, sourceFile.getFilePath(), options, cache));
         }
     }
 
@@ -295,6 +357,7 @@ const PRE_PROCESSED = new WeakMap<ts.SourceFile, ts.PreProcessedFileInfo>();
  */
 const reachedFiles = (project: Project, roots: string[]): Set<string> => {
     const options = project.getCompilerOptions();
+    const cache = resolutionCacheOf(project);
     const resolvedImports = new Map<string, string | undefined>();
     const reached = new Set<string>();
     const pending = [...roots];
@@ -315,7 +378,7 @@ const reachedFiles = (project: Project, roots: string[]): Set<string> => {
             const key = `${directory}\0${fileName}`;
 
             if (!resolvedImports.has(key)) {
-                resolvedImports.set(key, ts.resolveModuleName(fileName, filePath, options, ts.sys).resolvedModule?.resolvedFileName);
+                resolvedImports.set(key, ts.resolveModuleName(fileName, filePath, options, ts.sys, cache).resolvedModule?.resolvedFileName);
             }
 
             const resolved = resolvedImports.get(key);
@@ -357,6 +420,7 @@ const reachedFiles = (project: Project, roots: string[]): Set<string> => {
  */
 const settleProgram = (project: Project, roots: string[], candidates: AugmentationCandidate[]): void => {
     const options = project.getCompilerOptions();
+    const cache = resolutionCacheOf(project);
     const chosen: string[] = [];
     let reached: Set<string>;
 
@@ -371,7 +435,7 @@ const settleProgram = (project: Project, roots: string[], candidates: Augmentati
         }
 
         const keys = importedModuleKeys(project, reached);
-        const matching = pending.filter((candidate) => candidate.augments.some((name) => keys.has(moduleKey(name, candidate.path, options))));
+        const matching = pending.filter((candidate) => candidate.augments.some((name) => keys.has(moduleKey(name, candidate.path, options, cache))));
 
         if (matching.length === 0) {
             break;
@@ -497,6 +561,8 @@ export const createCodegenProject = (lunoraDirectory: string): Project => {
  * changes mid dev-loop.
  */
 export const refreshCodegenProject = (project: Project, lunoraDirectory: string): void => {
+    resolutionCaches.delete(project);
+
     const tsconfigPath = findTsconfig(lunoraDirectory);
     const seeds = programSeeds(lunoraDirectory, tsconfigInfos.get(project) ?? (tsconfigPath === undefined ? undefined : readTsconfig(tsconfigPath)));
 
