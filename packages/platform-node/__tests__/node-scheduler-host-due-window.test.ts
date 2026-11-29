@@ -1,0 +1,336 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { serialize } from "node:v8";
+
+import Database from "better-sqlite3";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { createNodeSchedulerHost } from "../src/node-scheduler-host";
+
+const NOW = new Date("2026-11-01T12:00:00Z");
+const CLAIM_SQL_PREFIX = "UPDATE _lunora_scheduler_jobs SET claimed_at = ? WHERE id = ? AND state = 'pending' AND scheduled_for";
+
+/** Create the scheduler tables on `database` without leaving a host behind. */
+const createSchema = (database: Database.Database): void => {
+    createNodeSchedulerHost(database).dispose();
+};
+
+/** Write pending rows directly, as another process (or an earlier run) would have left them. */
+const seedJobs = (database: Database.Database, count: number, scheduledFor: number, claimedAt: number | null = null): string[] => {
+    const insert = database.prepare<[string, Buffer, number, number | null]>(
+        "INSERT INTO _lunora_scheduler_jobs (id, function_path, args, scheduled_for, claimed_at) VALUES (?, 'jobs:run', ?, ?, ?)",
+    );
+    const ids = Array.from({ length: count }, (_, index) => `seeded-${String(index)}`);
+
+    database.transaction(() => {
+        for (const id of ids) {
+            insert.run(id, serialize({}), scheduledFor, claimedAt);
+        }
+    })();
+
+    return ids;
+};
+
+/** A handler that holds every delivery open until the test releases it, counting how many run at once. */
+const blockingHandler = (): {
+    delivered: string[];
+    onDispatch: (functionPath: string, args: Record<string, unknown>, job: { id: string }) => Promise<void>;
+    releases: (() => void)[];
+    running: () => number;
+} => {
+    const delivered: string[] = [];
+    const releases: (() => void)[] = [];
+    let running = 0;
+
+    return {
+        delivered,
+        onDispatch: async (_functionPath, _args, job) => {
+            delivered.push(job.id);
+            running += 1;
+
+            await new Promise<void>((resolve) => {
+                releases.push(resolve);
+            });
+
+            running -= 1;
+        },
+        releases,
+        running: () => running,
+    };
+};
+
+describe("createNodeSchedulerHost due window", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("holds no timer for jobs due beyond the window, and still delivers them when they come due", async () => {
+        expect.assertions(3);
+
+        vi.useFakeTimers({ now: NOW });
+
+        const empty = new Database(":memory:");
+        const emptyHost = createNodeSchedulerHost(empty);
+        const idleTimers = vi.getTimerCount();
+
+        emptyHost.dispose();
+        empty.close();
+
+        const database = new Database(":memory:");
+
+        createSchema(database);
+        seedJobs(database, 1000, NOW.getTime() + 60 * 60 * 1000);
+
+        const delivered: string[] = [];
+        const host = createNodeSchedulerHost(database, {
+            onDispatch: (_functionPath, _args, job) => {
+                delivered.push(job.id);
+            },
+        });
+
+        try {
+            expect(vi.getTimerCount()).toBe(idleTimers);
+
+            await vi.advanceTimersByTimeAsync(61 * 60 * 1000);
+
+            expect(delivered).toHaveLength(1000);
+            expect(new Set(delivered).size).toBe(1000);
+        } finally {
+            host.dispose();
+            database.close();
+        }
+    });
+
+    it("delivers a job scheduled inside the window at its own time, not at the next window pass", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers({ now: NOW });
+
+        const database = new Database(":memory:");
+        const delivered: number[] = [];
+        const host = createNodeSchedulerHost(database, {
+            onDispatch: () => {
+                delivered.push(Date.now());
+            },
+        });
+
+        try {
+            await host.scheduler.schedule("jobs:run", {}, { delayMs: 10_000 });
+            await vi.advanceTimersByTimeAsync(9999);
+
+            expect(delivered).toHaveLength(0);
+
+            await vi.advanceTimersByTimeAsync(1);
+
+            expect(delivered).toStrictEqual([NOW.getTime() + 10_000]);
+        } finally {
+            host.dispose();
+            database.close();
+        }
+    });
+
+    it("delivers a job another host on the same file scheduled inside the window, within one window pass", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers({ now: NOW });
+
+        const directory = mkdtempSync(join(tmpdir(), "lunora-due-window-"));
+        const path = join(directory, "scheduler.sqlite3");
+        const databaseA = new Database(path);
+        const databaseB = new Database(path);
+        const delivered: string[] = [];
+        const hostA = createNodeSchedulerHost(databaseA, {
+            onDispatch: (_functionPath, _args, job) => {
+                delivered.push(job.id);
+            },
+        });
+        const hostB = createNodeSchedulerHost(databaseB);
+
+        try {
+            // B goes away before its own timer fires, so only A can deliver the row.
+            const job = await hostB.scheduler.schedule("jobs:run", {}, { delayMs: 40_000 });
+
+            hostB.dispose();
+            await vi.advanceTimersByTimeAsync(39_999);
+
+            expect(delivered).toHaveLength(0);
+
+            await vi.advanceTimersByTimeAsync(1);
+
+            expect(delivered).toStrictEqual([job.id]);
+        } finally {
+            hostA.dispose();
+            hostB.dispose();
+            databaseA.close();
+            databaseB.close();
+            rmSync(directory, { force: true, recursive: true });
+        }
+    });
+
+    it("first tries a row another process holds once its lease lapses, not before", async () => {
+        expect.assertions(4);
+
+        vi.useFakeTimers({ now: NOW });
+
+        const database = new Database(":memory:");
+
+        createSchema(database);
+        // Claimed 10 s ago by another process: its 60 s lease lapses 50 s from now.
+        seedJobs(database, 1, NOW.getTime() - 20_000, NOW.getTime() - 10_000);
+
+        let claimAttempts = 0;
+        const counted = new Proxy(database, {
+            get(target, name) {
+                if (name === "prepare") {
+                    return (source: string): Database.Statement => {
+                        const statement = target.prepare(source);
+
+                        if (!source.startsWith(CLAIM_SQL_PREFIX)) {
+                            return statement;
+                        }
+
+                        return new Proxy(statement, {
+                            get(inner, member) {
+                                if (member === "get") {
+                                    return (...values: unknown[]): unknown => {
+                                        claimAttempts += 1;
+
+                                        return inner.get(...values);
+                                    };
+                                }
+
+                                const value: unknown = Reflect.get(inner, member, inner);
+
+                                return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(inner) : value;
+                            },
+                        });
+                    };
+                }
+
+                const value: unknown = Reflect.get(target, name, target);
+
+                return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+            },
+        });
+        const delivered: string[] = [];
+        const host = createNodeSchedulerHost(counted, {
+            onDispatch: (_functionPath, _args, job) => {
+                delivered.push(job.id);
+            },
+        });
+
+        try {
+            await vi.advanceTimersByTimeAsync(49_999);
+
+            expect(claimAttempts).toBe(0);
+            expect(delivered).toHaveLength(0);
+
+            await vi.advanceTimersByTimeAsync(2);
+
+            // Not exactly one: the claim at the lease's last millisecond still sees it live and re-arms with no delay.
+            expect(claimAttempts).toBeGreaterThan(0);
+            expect(delivered).toStrictEqual(["seeded-0"]);
+        } finally {
+            host.dispose();
+            database.close();
+        }
+    });
+});
+
+describe("createNodeSchedulerHost bounded deliveries", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("runs at most 32 deliveries at once, starts the next as one settles, and delivers each job once", async () => {
+        expect.assertions(5);
+
+        vi.useFakeTimers({ now: NOW });
+
+        const database = new Database(":memory:");
+
+        createSchema(database);
+        seedJobs(database, 200, NOW.getTime() - 1000);
+
+        const handler = blockingHandler();
+        const host = createNodeSchedulerHost(database, { onDispatch: handler.onDispatch });
+
+        try {
+            await vi.advanceTimersByTimeAsync(0);
+
+            expect(handler.running()).toBe(32);
+
+            handler.releases.shift()?.();
+            await vi.advanceTimersByTimeAsync(0);
+
+            expect(handler.delivered).toHaveLength(33);
+
+            let most = handler.running();
+
+            while (handler.releases.length > 0) {
+                for (const release of handler.releases.splice(0)) {
+                    release();
+                }
+
+                // eslint-disable-next-line no-await-in-loop -- each batch of releases starts the next batch of deliveries
+                await vi.advanceTimersByTimeAsync(0);
+                most = Math.max(most, handler.running());
+            }
+
+            expect(most).toBe(32);
+            expect(handler.delivered).toHaveLength(200);
+            expect(new Set(handler.delivered).size).toBe(200);
+        } finally {
+            host.dispose();
+            database.close();
+        }
+    });
+
+    it("drops queued jobs on dispose without claiming them, and a new host delivers them", async () => {
+        expect.assertions(4);
+
+        vi.useFakeTimers({ now: NOW });
+
+        const database = new Database(":memory:");
+
+        createSchema(database);
+
+        const ids = seedJobs(database, 200, NOW.getTime() - 1000);
+        const handler = blockingHandler();
+        const host = createNodeSchedulerHost(database, { onDispatch: handler.onDispatch });
+        const delivered: string[] = [];
+        let next: ReturnType<typeof createNodeSchedulerHost> | undefined;
+
+        try {
+            await vi.advanceTimersByTimeAsync(0);
+            host.dispose();
+
+            expect(
+                database.prepare<[], { count: number }>("SELECT COUNT(*) AS count FROM _lunora_scheduler_jobs WHERE claimed_at IS NOT NULL").get()?.count,
+            ).toBe(32);
+
+            for (const release of handler.releases.splice(0)) {
+                release();
+            }
+
+            await vi.advanceTimersByTimeAsync(0);
+
+            expect(handler.delivered).toHaveLength(32);
+
+            next = createNodeSchedulerHost(database, {
+                onDispatch: (_functionPath, _args, job) => {
+                    delivered.push(job.id);
+                },
+            });
+            await vi.advanceTimersByTimeAsync(0);
+
+            expect(delivered).toHaveLength(168);
+            expect(new Set([...handler.delivered, ...delivered])).toStrictEqual(new Set(ids));
+        } finally {
+            host.dispose();
+            next?.dispose();
+            database.close();
+        }
+    });
+});

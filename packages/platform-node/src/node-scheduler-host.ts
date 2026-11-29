@@ -10,8 +10,10 @@
  *
  * A Node process has no runtime to hand that job to, so this host owns the
  * whole loop itself: rows live in `_lunora_scheduler_jobs` on the same
- * `better-sqlite3` connection as the rest of the shard, and **construction
- * re-arms every pending row**. That last part is what turns persistence into
+ * `better-sqlite3` connection as the rest of the shard, and **every pending
+ * row is re-armed from the table** — at construction and by a recurring window
+ * pass, each arming only the rows due within {@link ARM_WINDOW_MS}, so a large
+ * backlog of far-off jobs costs no timers. That last part is what turns persistence into
  * durability. An earlier revision of this file persisted nothing and said so,
  * on the grounds that "persisting the job row without something to re-arm it
  * would be worse than this in-memory implementation" — correct as far as it
@@ -86,9 +88,27 @@ const DEFAULT_RETRY = {
 /**
  * Largest delay `setTimeout` accepts as a 32-bit signed integer. Any delay
  * above this (~24.8 days) is clamped to 1 ms with a `TimeoutOverflowWarning`,
- * which would fire a job or cron tick far ahead of its target timestamp.
+ * which would fire a cron tick far ahead of its target timestamp. Job timers
+ * never get near it: they are armed only inside {@link ARM_WINDOW_MS}.
  */
 const MAX_TIMEOUT_MS = 2_147_483_647;
+
+/**
+ * A job gets a timer only once it falls due within this window; the window pass,
+ * every half window, arms the rest as they come close. Holding a timer per pending
+ * row cost ~0.5 KB each and a long blocking start for a large backlog. The pass is
+ * also how this process sees a row another process sharing the file inserted or
+ * rescheduled, so such a row can fire up to half a window late.
+ */
+const ARM_WINDOW_MS = 60_000;
+
+/**
+ * Most job deliveries this host runs at once; a fired timer past this waits in a
+ * FIFO queue. Without it a backlog of overdue jobs all fire in one tick and start
+ * one dispatch each. A queued job is not claimed yet, so one this host never
+ * reaches stays pending for a restart or another process.
+ */
+const MAX_CONCURRENT_DELIVERIES = 32;
 
 /**
  * How long a claimed job stays invisible to other processes sharing the
@@ -333,6 +353,8 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
 
     // Finished rows stay for the retention window, so the per-completion sweep and the pending scans need this.
     database.exec("CREATE INDEX IF NOT EXISTS _lunora_scheduler_jobs_state_completed ON _lunora_scheduler_jobs (state, completed_at)");
+    // The window pass reads pending rows by due time on every tick.
+    database.exec("CREATE INDEX IF NOT EXISTS _lunora_scheduler_jobs_state_scheduled ON _lunora_scheduler_jobs (state, scheduled_for)");
 
     database.exec(
         `CREATE TABLE IF NOT EXISTS _lunora_scheduler_crons (
@@ -348,6 +370,9 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
     );
     const selectJob = database.prepare<[string], JobRow>("SELECT * FROM _lunora_scheduler_jobs WHERE id = ?");
     const selectByState = database.prepare<[string], JobRow>("SELECT * FROM _lunora_scheduler_jobs WHERE state = ? ORDER BY scheduled_for");
+    const selectPendingDueBy = database.prepare<[number], Pick<JobRow, "claimed_at" | "id" | "scheduled_for">>(
+        "SELECT id, scheduled_for, claimed_at FROM _lunora_scheduler_jobs WHERE state = 'pending' AND scheduled_for <= ? ORDER BY scheduled_for",
+    );
     // `claimed_at` survives a cancel that lands mid-dispatch: if that attempt then
     // succeeds, the job ran, and `succeedClaimedJob` (keyed on the claim) records so.
     const cancelPendingJob = database.prepare<[number, string]>(
@@ -471,7 +496,14 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
         };
     };
 
+    /** Jobs whose timer fired, waiting for a delivery slot; a Set keeps insertion order and drops a repeat. */
+    const queuedJobs = new Set<string>();
+    /** Jobs being delivered now, so the window pass does not arm a timer for a row this host holds. */
+    const deliveringJobs = new Set<string>();
+
     const clearJobTimer = (id: string): void => {
+        queuedJobs.delete(id);
+
         const timer = jobTimers.get(id);
 
         if (timer !== undefined) {
@@ -489,34 +521,16 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
 
         const delay = Math.max(0, scheduledFor - Date.now());
 
-        // `setTimeout` clamps any delay above 2^31 - 1 ms (~24.8 days) down to
-        // 1 ms and warns (`TimeoutOverflowWarning`), so a long-delay job would
-        // fire immediately — deleted, with its retry budget unspent. Re-arm in
-        // maximum-sized chunks until the target is close enough to pass whole.
-        if (delay > MAX_TIMEOUT_MS) {
-            const timer = setTimeout(() => {
-                armJob(id, scheduledFor);
-            }, MAX_TIMEOUT_MS);
-
-            jobTimers.set(id, timer);
-
+        // The row stays pending, and the window pass arms it once it comes close.
+        if (delay > ARM_WINDOW_MS) {
             return;
         }
 
         const timer = setTimeout(() => {
-            const dispatch = { label: `scheduled job ${id}` };
-
-            trackDispatch(
-                dispatch,
-                // eslint-disable-next-line @typescript-eslint/no-use-before-define -- `armJob` and `deliver` are mutually recursive by nature (a retry re-arms, an arm delivers), so one of the two references has to precede its definition
-                deliver(id, (label) => {
-                    dispatch.label = label;
-                }).catch(() => {
-                    // `deliver` settles its own failures into the retry /
-                    // dead-letter machinery; this only keeps the promise from
-                    // floating.
-                }),
-            );
+            jobTimers.delete(id);
+            queuedJobs.add(id);
+            // eslint-disable-next-line @typescript-eslint/no-use-before-define -- `armJob` and `deliver` are mutually recursive by nature (a retry re-arms, an arm delivers), so one of the two references has to precede its definition
+            startQueuedDeliveries();
         }, delay);
 
         jobTimers.set(id, timer);
@@ -533,6 +547,34 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
 
         if (!closed && held?.state === "pending") {
             armJob(id, held.claimed_at === null ? held.scheduled_for : held.claimed_at + CLAIM_LEASE_MS);
+        }
+    };
+
+    /**
+     * Arm every pending row due within {@link ARM_WINDOW_MS} that has no timer yet. A row held
+     * by another process is due when its lease lapses, the rule {@link followUnclaimedJob} applies.
+     * Runs from a timer, so a failed read is skipped rather than thrown: the next pass reads again.
+     */
+    const armDueWindow = (): void => {
+        if (closed || suspended || !isOpen() || inTransaction()) {
+            return;
+        }
+
+        const horizon = Date.now() + ARM_WINDOW_MS;
+        let rows: Pick<JobRow, "claimed_at" | "id" | "scheduled_for">[];
+
+        try {
+            rows = selectPendingDueBy.all(horizon);
+        } catch {
+            return;
+        }
+
+        for (const row of rows) {
+            const due = row.claimed_at === null ? row.scheduled_for : Math.max(row.scheduled_for, row.claimed_at + CLAIM_LEASE_MS);
+
+            if (due <= horizon && !jobTimers.has(row.id) && !queuedJobs.has(row.id) && !deliveringJobs.has(row.id)) {
+                armJob(row.id, due);
+            }
         }
     };
 
@@ -628,8 +670,6 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
      * either; see {@link FOREIGN_TRANSACTION_RETRY_MS}.
      */
     const deliver = async (id: string, onLabel?: (label: string) => void): Promise<void> => {
-        jobTimers.delete(id);
-
         if (!isOpen()) {
             return;
         }
@@ -692,6 +732,46 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
     };
 
     /**
+     * Start queued deliveries while a slot is free; each that settles starts the next. Only a
+     * started delivery is tracked, so a drain waits for running work, not for the queue, which
+     * `suspend()` and `dispose()` drop.
+     */
+    const startQueuedDeliveries = (): void => {
+        if (closed || suspended) {
+            queuedJobs.clear();
+
+            return;
+        }
+
+        for (const id of queuedJobs) {
+            if (deliveringJobs.size >= MAX_CONCURRENT_DELIVERIES) {
+                return;
+            }
+
+            queuedJobs.delete(id);
+            deliveringJobs.add(id);
+
+            const dispatch = { label: `scheduled job ${id}` };
+
+            trackDispatch(
+                dispatch,
+                deliver(id, (label) => {
+                    dispatch.label = label;
+                })
+                    .catch(() => {
+                        // `deliver` settles its own failures into the retry /
+                        // dead-letter machinery; this only keeps the promise from
+                        // floating.
+                    })
+                    .finally(() => {
+                        deliveringJobs.delete(id);
+                        startQueuedDeliveries();
+                    }),
+            );
+        }
+    };
+
+    /**
      * Arm the next tick for a cron row, and keep arming after each one.
      *
      * Unlike a one-shot job a cron has no row to delete on success and no retry
@@ -705,8 +785,7 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
      * lease gives (a tick landing during a run is skipped); here the skip is
      * not recorded anywhere.
      *
-     * Chunked past {@link MAX_TIMEOUT_MS} exactly as `armJob` is, and for a
-     * worse failure: a monthly cron's next tick is up to ~2.68e9 ms out, which
+     * Chunked past {@link MAX_TIMEOUT_MS}: a monthly cron's next tick is up to ~2.68e9 ms out, which
      * `setTimeout` clamps to 1 ms. The tick would fire, dispatch, and re-arm
      * onto the same far-future target — an unbounded ~1 ms dispatch loop for a
      * schedule that should fire once a month.
@@ -1025,12 +1104,12 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
 
     sweepTerminal.run(Date.now() - TERMINAL_RETENTION_MS);
 
-    // Re-arm everything the last process left behind. This is the loop that
+    // Re-arm what the last process left behind, and keep looking. This is the loop that
     // makes the durability claim true rather than aspirational — without it the
     // rows above are a log of work nobody will ever do.
-    for (const row of selectByState.all("pending")) {
-        armJob(row.id, row.scheduled_for);
-    }
+    armDueWindow();
+    const windowTimer = setInterval(armDueWindow, ARM_WINDOW_MS / 2);
+    windowTimer.unref();
 
     // Declared rows are armed only by `declareCrons`: a process that does not
     // manage the declared set (an admin script on the same file) must neither
@@ -1052,6 +1131,8 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
 
         jobTimers.clear();
         cronTimers.clear();
+        queuedJobs.clear();
+        clearInterval(windowTimer);
     };
 
     return {

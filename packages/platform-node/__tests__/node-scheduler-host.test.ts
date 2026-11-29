@@ -245,6 +245,8 @@ describe("createNodeSchedulerHost", () => {
                     }),
             );
             const host = createNodeSchedulerHost(database, { onDispatch });
+            // The host's own job-window timer, present before any cron is armed.
+            const idleTimers = vi.getTimerCount();
             const declared = [{ args: {}, expression: "* * * * *", functionPath: "reports:slow", name: "slow" }];
 
             try {
@@ -260,12 +262,12 @@ describe("createNodeSchedulerHost", () => {
                 await vi.advanceTimersByTimeAsync(0);
 
                 // The settled run re-armed exactly one timer for the next minute.
-                expect(vi.getTimerCount()).toBe(1);
+                expect(vi.getTimerCount()).toBe(idleTimers + 1);
 
                 await vi.advanceTimersByTimeAsync(60 * 1000);
 
                 expect(onDispatch).toHaveBeenCalledTimes(2);
-                expect(vi.getTimerCount()).toBe(0);
+                expect(vi.getTimerCount()).toBe(idleTimers);
             } finally {
                 host.dispose();
                 database.close();
