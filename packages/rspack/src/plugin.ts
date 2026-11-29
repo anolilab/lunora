@@ -283,11 +283,26 @@ class LunoraRspackPlugin {
     /** {@link linkedSourceTargets} as of the last pass that ran; only a pass can change which sources are linked. */
     #linkedSources: string[] = [];
 
+    /**
+     * What this watch session's passes read, for the record that lets the next start skip codegen. The config files are
+     * named, not left to the recorder: a read through an `fs` reference taken before the patch goes unseen, and unlike a
+     * program file nothing would notice it missing.
+     */
+    readonly #inputReads: Set<string>;
+
+    /** Whether the next watch pass is the session's first, the only one that may reuse a recorded start's output. */
+    #firstWatchPass = true;
+
     public constructor(options: ResolvedLunoraRspackOptions) {
         this.#options = options;
         this.#schemaDirectory = resolve(options.projectRoot, options.schemaDir);
         this.#codegenDisabled = isCodegenDisabled(process.env[CODEGEN_ENV]);
         this.#project = createReusableProject(this.#schemaDirectory);
+        this.#inputReads = new Set([
+            ...WRANGLER_FILES.map((name) => resolve(options.projectRoot, name)),
+            ...PROJECT_CONFIG_FILENAMES.map((name) => resolve(options.projectRoot, name)),
+            ...projectConfigCandidatePaths(this.#schemaDirectory),
+        ]);
     }
 
     /**
@@ -642,7 +657,11 @@ class LunoraRspackPlugin {
             assertWranglerSatisfiesSchema(this.#options, consoleLogger.warn, "Update your wrangler.jsonc and rebuild.");
         }
 
-        const { blockingMessage, markerFailure } = runCodegenPass(this.#options, consoleLogger, this.#project.get());
+        const session = watching ? { reads: this.#inputReads, reuse: this.#firstWatchPass } : undefined;
+
+        this.#firstWatchPass = false;
+
+        const { blockingMessage, markerFailure } = runCodegenPass(this.#options, consoleLogger, () => this.#project.get(), session);
 
         this.#generatedTarget = this.#options.target;
         const hook = await runPostCodegenHook({ cwd: this.#options.projectRoot, logger: consoleLogger });

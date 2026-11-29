@@ -12,7 +12,7 @@
  * loaded them (binding inference does, before codegen), so the lockfile is part of the key instead.
  */
 import { createHash } from "node:crypto";
-import fs, { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,7 +36,16 @@ const LOCKFILES = ["pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock
 /** TypeScript's standard library, which ts-morph serves from memory under this path; it changes only with the toolchain. */
 const IN_MEMORY_LIB = `${sep}node_modules${sep}typescript${sep}lib${sep}`;
 
-/** One recorded input: its path (relative to the project when inside it) and what it was. */
+/**
+ * Marks a recorded path as a folder that was listed, not only probed: its contents matter, where a `stat` or `existsSync`
+ * of a folder (a walk up to the nearest `package.json`, say) depends only on it being one. No real path holds a NUL.
+ */
+const LISTED = "\0";
+
+const unmarked = (path: string): { listed: boolean; path: string } =>
+    path.endsWith(LISTED) ? { listed: true, path: path.slice(0, -LISTED.length) } : { listed: false, path };
+
+/** One recorded input: its path (relative to the project when inside it, {@link LISTED} after a listed folder) and what it was. */
 type InputEntry = [path: string, digest: string];
 
 /** What a reused start reports and applies in place of the run it skipped: the findings it logged and the cron triggers it reconciled. */
@@ -84,11 +93,11 @@ const recordCodegenReads = <T>(run: () => T): { paths: Set<string>; result: T } 
     const paths = new Set<string>();
     const mutable = fs as unknown as Record<string, unknown>;
     const originals = new Map<string, unknown>();
-    const note = (target: unknown): void => {
+    const note = (target: unknown, listed = false): void => {
         const path = toPath(target);
 
         if (path !== undefined) {
-            paths.add(path);
+            paths.add(listed ? `${path}${LISTED}` : path);
         }
     };
 
@@ -98,7 +107,7 @@ const recordCodegenReads = <T>(run: () => T): { paths: Set<string>; result: T } 
         originals.set(name, original);
 
         const recorded = function (this: unknown, ...arguments_: unknown[]): unknown {
-            note(arguments_[0]);
+            note(arguments_[0], name === "readdirSync");
 
             return original.apply(this, arguments_);
         };
@@ -141,7 +150,7 @@ const isInside = (path: string, directory: string): boolean => {
  * can keep its size and modification time; elsewhere size and modification time stand for it, which keeps the check of
  * several thousand dependency files under a second.
  */
-const digestOf = (path: string, projectRoot: string): string => {
+const digestOf = (path: string, projectRoot: string, listed: boolean): string => {
     let stats: fs.Stats;
 
     try {
@@ -151,6 +160,10 @@ const digestOf = (path: string, projectRoot: string): string => {
     }
 
     if (stats.isDirectory()) {
+        if (!listed) {
+            return "dir";
+        }
+
         let names: string[];
 
         try {
@@ -235,26 +248,90 @@ const lockfileDigest = (projectRoot: string): string => {
     }
 };
 
+/** Whether a dependency is one of the framework's own packages, whose build shapes what codegen is given and emits. */
+const isLunoraPackage = (name: string): boolean => name.startsWith("@lunora/") || name === "lunorash";
+
+/** The installed folder of `name` as Node would resolve it from `fromDirectory`: the nearest `node_modules` holding it. */
+const installedPackage = (name: string, fromDirectory: string): string | undefined => {
+    for (let directory = fromDirectory; ; directory = dirname(directory)) {
+        const candidate = join(directory, "node_modules", name);
+
+        if (existsSync(join(candidate, "package.json"))) {
+            return realpathSync(candidate);
+        }
+
+        if (dirname(directory) === directory) {
+            return undefined;
+        }
+    }
+};
+
+const lunoraDependencies = (manifest: Record<string, unknown>): string[] =>
+    ["dependencies", "devDependencies"]
+        .flatMap((field) => Object.keys((manifest[field] as Record<string, unknown> | undefined) ?? {}))
+        .filter((name) => isLunoraPackage(name));
+
 /**
- * The built code that decides codegen's output: this package's `dist/`, by size and modification time, so a local
- * rebuild of the toolchain invalidates a record a published version alone would not.
+ * The framework build the output is made with: every Lunora package the project depends on, directly or through another
+ * one (the CLI or a bundler plugin, `@lunora/config`, codegen, the platform matrix), by its manifest and the time its
+ * `dist/` was built. A published version is already in the lockfile; this is what makes a local rebuild of a linked
+ * workspace package count too. A clean build recreates `dist/`, so the folder's time moves with every build.
  */
-const toolchainDigest = (): string => {
-    let directory = dirname(fileURLToPath(import.meta.url));
+const toolchainDigest = (projectRoot: string): string => {
+    let codegenDirectory = dirname(fileURLToPath(import.meta.url));
 
-    while (!existsSync(join(directory, "package.json")) && dirname(directory) !== directory) {
-        directory = dirname(directory);
+    while (!existsSync(join(codegenDirectory, "package.json")) && dirname(codegenDirectory) !== codegenDirectory) {
+        codegenDirectory = dirname(codegenDirectory);
     }
 
+    const seen = new Set<string>();
     const hash = createHash("sha256");
+    const visit = (directory: string): void => {
+        if (seen.has(directory)) {
+            return;
+        }
 
-    for (const file of filesUnder(join(directory, "dist"))) {
-        const stats = statSync(join(directory, "dist", file));
+        seen.add(directory);
 
-        hash.update(file).update(`:${String(stats.size)}:${String(stats.mtimeMs)}\0`);
+        let manifest: Record<string, unknown>;
+
+        try {
+            manifest = JSON.parse(readFileSync(join(directory, "package.json"), "utf8")) as Record<string, unknown>;
+        } catch {
+            return;
+        }
+
+        const dist = join(directory, "dist");
+
+        hash.update(directory)
+            .update("\0")
+            .update(JSON.stringify(manifest))
+            .update(existsSync(dist) ? `:${String(statSync(dist).mtimeMs)}\0` : ":none\0");
+
+        for (const name of lunoraDependencies(manifest)) {
+            const installed = installedPackage(name, directory);
+
+            if (installed !== undefined) {
+                visit(installed);
+            }
+        }
+    };
+
+    visit(realpathSync(codegenDirectory));
+
+    try {
+        const manifest = JSON.parse(readFileSync(join(projectRoot, "package.json"), "utf8")) as Record<string, unknown>;
+
+        for (const name of lunoraDependencies(manifest)) {
+            const installed = installedPackage(name, resolve(projectRoot));
+
+            if (installed !== undefined) {
+                visit(installed);
+            }
+        }
+    } catch {
+        // No readable manifest: the project's own packages cannot be named, and codegen's are already in.
     }
-
-    hash.update(existsSync(join(directory, "package.json")) ? readFileSync(join(directory, "package.json")) : "");
 
     return hash.digest("hex");
 };
@@ -278,7 +355,7 @@ const stable = (value: unknown): unknown => {
 
 /** What every input is read against: the toolchain, the installed dependencies and the options codegen was given. */
 const codegenInputKey = (projectRoot: string, options: Readonly<Record<string, unknown>>): string =>
-    sha256(JSON.stringify([RECORD_FORMAT, toolchainDigest(), lockfileDigest(projectRoot), stable(options)]));
+    sha256(JSON.stringify([RECORD_FORMAT, toolchainDigest(projectRoot), lockfileDigest(projectRoot), stable(options)]));
 
 const recordPath = (projectRoot: string): string => join(projectRoot, RECORD_FILE);
 
@@ -316,7 +393,13 @@ const unchangedCodegenInputs = (projectRoot: string, lunoraDirectory: string, op
 
     const root = resolve(projectRoot);
 
-    return record.entries.every(([path, digest]) => digestOf(isAbsolute(path) ? path : join(root, path), root) === digest) ? record : undefined;
+    return record.entries.every(([entry, digest]) => {
+        const { listed, path } = unmarked(entry);
+
+        return digestOf(isAbsolute(path) ? path : join(root, path), root, listed) === digest;
+    })
+        ? record
+        : undefined;
 };
 
 /**
@@ -343,10 +426,20 @@ const writeCodegenInputRecord = (
     }
 
     const own = recordPath(root);
-    const entries: InputEntry[] = [...paths]
-        .filter((path) => path !== own && !isInside(path, generated))
-        .toSorted(byCodePoint)
-        .map((path) => [isInside(path, root) ? relative(root, path) : path, digestOf(path, root)]);
+    // One entry per path; a folder that was both probed and listed is recorded as listed.
+    const listedByPath = new Map<string, boolean>();
+
+    for (const entry of paths) {
+        const { listed, path } = unmarked(entry);
+        const real = resolve(path);
+
+        listedByPath.set(real, listed || listedByPath.get(real) === true);
+    }
+
+    const entries: InputEntry[] = [...listedByPath]
+        .filter(([path]) => path !== own && !isInside(path, generated))
+        .toSorted(([left], [right]) => byCodePoint(left, right))
+        .map(([path, listed]) => [`${isInside(path, root) ? relative(root, path) : path}${listed ? LISTED : ""}`, digestOf(path, root, listed)]);
     const record: CodegenInputRecord = {
         entries,
         // Only what a reused start reads back: a full result also carries the generated source.

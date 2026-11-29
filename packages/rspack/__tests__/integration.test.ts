@@ -919,4 +919,32 @@ describe("rspack watch (real compiler)", () => {
         },
         TEST_TIMEOUT_MS,
     );
+
+    it(
+        "reuses the generated output at a watch start whose inputs are unchanged, and runs codegen after an edit",
+        async () => {
+            expect.assertions(3);
+
+            const root = fixture();
+            const session = async (): Promise<number> => {
+                const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+                try {
+                    await watchRun(root, () => {}, { expectedBuilds: 1, settleMs: 300 });
+
+                    return info.mock.calls.filter(([message]) => String(message).includes("inputs unchanged")).length;
+                } finally {
+                    info.mockRestore();
+                }
+            };
+
+            await expect(session()).resolves.toBe(0);
+            await expect(session()).resolves.toBe(1);
+
+            writeFileSync(join(root, "lunora", "schema.ts"), SCHEMA_WITH_GLOBAL, "utf8");
+
+            await expect(session()).resolves.toBe(0);
+        },
+        TEST_TIMEOUT_MS,
+    );
 });

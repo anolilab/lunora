@@ -50,10 +50,7 @@ const recordFile = (): string => join(workdir, ".lunora", "codegen-inputs.json")
 
 describe("codegen input record", () => {
     beforeEach(() => {
-        // A folder of its own above the project: codegen lists the project's parent here, and the shared temp folder
-        // changes whenever a test running alongside creates one.
-        workdir = join(mkdtempSync(join(tmpdir(), "lunora-codegen-inputs-")), "app");
-        mkdirSync(workdir);
+        workdir = mkdtempSync(join(tmpdir(), "lunora-codegen-inputs-"));
         cpSync(join(fixtureRoot, "lunora"), join(workdir, "lunora"), { recursive: true });
         writeFileSync(
             join(workdir, "tsconfig.json"),
@@ -73,7 +70,7 @@ describe("codegen input record", () => {
     });
 
     afterEach(() => {
-        rmSync(dirname(workdir), { force: true, recursive: true });
+        rmSync(workdir, { force: true, recursive: true });
     });
 
     it("vouches for the output while nothing the run read has changed", () => {
@@ -155,6 +152,39 @@ describe("codegen input record", () => {
 
         generate();
         appendFileSync(join(workdir, "pnpm-lock.yaml"), "# reinstalled\n");
+
+        expect(reusable()).toBe(false);
+    });
+
+    it("does not vouch after a Lunora package the project depends on is rebuilt, and ignores other packages' builds", () => {
+        expect.assertions(2);
+
+        const lunora = join(workdir, "node_modules", "@lunora", "linked");
+        const other = join(workdir, "node_modules", "other");
+
+        for (const [directory, name] of [
+            [lunora, "@lunora/linked"],
+            [other, "other"],
+        ]) {
+            mkdirSync(join(directory as string, "dist"), { recursive: true });
+            writeFileSync(join(directory as string, "package.json"), JSON.stringify({ name }));
+        }
+
+        writeFileSync(
+            join(workdir, "package.json"),
+            JSON.stringify({
+                // The add-ons the fixture's schema needs: with a manifest present, codegen refuses to run without them.
+                dependencies: { "@lunora/d1": "*", "@lunora/linked": "workspace:*", "@lunora/storage": "*", other: "1.0.0" },
+                name: "app",
+            }),
+        );
+        generate();
+        // A clean build recreates `dist/`; only the folder's time is what changes.
+        utimesSync(join(other, "dist"), 1_700_000_000, 1_700_000_000);
+
+        expect(reusable()).toBe(true);
+
+        utimesSync(join(lunora, "dist"), 1_700_000_000, 1_700_000_000);
 
         expect(reusable()).toBe(false);
     });
@@ -300,6 +330,52 @@ describe("codegen input record", () => {
     });
 });
 
+describe("folder inputs", () => {
+    it("counts a new file in a folder that was listed, but not in one that was only probed", () => {
+        expect.assertions(3);
+
+        const root = mkdtempSync(join(tmpdir(), "lunora-codegen-folders-"));
+        const listed = join(root, "listed");
+        const probed = join(root, "probed");
+
+        mkdirSync(listed);
+        mkdirSync(probed);
+
+        try {
+            const { paths } = recordCodegenReads(() => {
+                readdirSync(listed);
+                statSync(probed);
+            });
+            const project = createCodegenProject(join(fixtureRoot, "lunora"));
+            const program = new Set(
+                project
+                    .getProgram()
+                    .compilerObject.getSourceFiles()
+                    .map((file) => file.fileName),
+            );
+
+            writeCodegenInputRecord(root, "lunora", OPTIONS, new Set([...paths, ...program]), {
+                findings: { advisories: [], cronTriggers: [], platformDiagnostics: [] },
+                project,
+            });
+            writeFileSync(join(probed, "new.ts"), "");
+
+            expect(unchangedCodegenInputs(root, "lunora", OPTIONS)).toBeDefined();
+
+            writeFileSync(join(listed, "new.ts"), "");
+
+            expect(unchangedCodegenInputs(root, "lunora", OPTIONS)).toBeUndefined();
+
+            rmSync(probed, { recursive: true });
+
+            // A probed folder that is gone is still a change: something walked to it and found it.
+            expect(unchangedCodegenInputs(root, "lunora", OPTIONS)).toBeUndefined();
+        } finally {
+            rmSync(root, { force: true, recursive: true });
+        }
+    });
+});
+
 describe(recordCodegenReads, () => {
     it("notes the paths a run reads, stats, lists or resolves, and only during the run", () => {
         expect.assertions(5);
@@ -317,7 +393,8 @@ describe(recordCodegenReads, () => {
             });
 
             expect(paths.has(file)).toBe(true);
-            expect(paths.has(directory)).toBe(true);
+            // Marked as listed, since its contents matter: see "folder inputs".
+            expect(paths.has(`${directory}\0`)).toBe(true);
             expect(typeof fs.realpathSync.native).toBe("function");
 
             readFileSync(join(directory, "a.txt"));

@@ -1,9 +1,18 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
-import { createCodegenProject, refreshCodegenProject, runCodegen } from "@lunora/codegen";
+import type { CodegenFindings, CodegenInputRecord } from "@lunora/codegen";
+import {
+    clearCodegenInputRecord,
+    createCodegenProject,
+    recordCodegenReads,
+    refreshCodegenProject,
+    runCodegen,
+    unchangedCodegenInputs,
+    writeCodegenInputRecord,
+} from "@lunora/codegen";
 import type { FindingLogger } from "@lunora/config";
-import { blockingFindingsMessage, LUNORA_TAG, reportCodegenFindings, STRICT_ADVISORIES_ENV, writeApiSpecMarker } from "@lunora/config";
+import { blockingFindingsMessage, hasPostCodegenScript, LUNORA_TAG, reportCodegenFindings, STRICT_ADVISORIES_ENV, writeApiSpecMarker } from "@lunora/config";
 import { reconcileWranglerExtras, wranglerCodegenInputs } from "@lunora/config/cloudflare";
 import type { Project } from "ts-morph";
 
@@ -22,6 +31,95 @@ interface CodegenPassResult {
     markerFailure?: string;
 }
 
+/** A watch session's record of what its codegen passes read, and whether this pass may reuse output that record vouches for. */
+interface CodegenInputSession {
+    /** Every input this session's passes read; a pass on the reused Project reads only part of the program anew. */
+    reads: Set<string>;
+    reuse: boolean;
+}
+
+/** The options a pass's output depends on that are not files it reads. */
+const codegenKeyOptions = (options: ResolvedLunoraRspackOptions): Readonly<Record<string, unknown>> => {
+    return { apiSpec: options.apiSpec, lazyFunctions: options.lazyFunctions, lunoraDirectory: options.schemaDir, target: options.target };
+};
+
+/** Everything a finished pass reports and decides from its findings, shared by a pass and a reused start. */
+const settleCodegenPass = (options: ResolvedLunoraRspackOptions, findings: CodegenFindings, logger: CodegenLogger): CodegenPassResult => {
+    reconcileWranglerExtras(options.projectRoot, findings.cronTriggers, logger);
+
+    // Reported, not thrown: the output is already written, so a marker that cannot be recorded must not stop the
+    // post-codegen hook from running. The caller decides whether it fails the build.
+    let markerFailure: string | undefined;
+
+    try {
+        writeApiSpecMarker(options.projectRoot, options.apiSpec);
+    } catch (error: unknown) {
+        markerFailure = `${LUNORA_TAG} could not write the API spec marker: ${error instanceof Error ? error.message : String(error)}`;
+
+        logger.error(markerFailure);
+    }
+
+    reportCodegenFindings(findings, logger);
+
+    return {
+        blockingMessage: blockingFindingsMessage(findings, { strictAdvisories: process.env[STRICT_ADVISORIES_ENV] !== "0" }),
+        markerFailure,
+    };
+};
+
+/**
+ * The output the last recorded pass left, when nothing it read has changed: on a large backend that pass is most of a
+ * dev start. Never with a `postcodegen` script, whose own inputs nothing records.
+ */
+const reuseUnchangedOutput = (options: ResolvedLunoraRspackOptions, logger: CodegenLogger, session: CodegenInputSession): CodegenPassResult | undefined => {
+    if (hasPostCodegenScript(options.projectRoot)) {
+        return undefined;
+    }
+
+    let record: CodegenInputRecord | undefined;
+
+    try {
+        record = unchangedCodegenInputs(options.projectRoot, options.schemaDir, codegenKeyOptions(options));
+    } catch {
+        // A file that vanished mid-check: run codegen, as for any other change.
+        return undefined;
+    }
+
+    if (record === undefined) {
+        return undefined;
+    }
+
+    for (const [path] of record.entries) {
+        session.reads.add(resolve(options.projectRoot, path));
+    }
+
+    logger.info(`${LUNORA_TAG} codegen inputs unchanged, reused ${options.schemaDir}/_generated — \`lunora codegen\` regenerates it`);
+
+    return settleCodegenPass(options, record.findings, logger);
+};
+
+/** Record what a successful pass read, for the next start to reuse; a failure to record costs only that shortcut. */
+const recordCodegenInputs = (
+    options: ResolvedLunoraRspackOptions,
+    logger: CodegenLogger,
+    session: CodegenInputSession,
+    run: { findings: CodegenFindings; project: Project; reads: ReadonlySet<string> },
+): void => {
+    for (const path of run.reads) {
+        session.reads.add(path);
+    }
+
+    try {
+        if (hasPostCodegenScript(options.projectRoot)) {
+            clearCodegenInputRecord(options.projectRoot);
+        } else {
+            writeCodegenInputRecord(options.projectRoot, options.schemaDir, codegenKeyOptions(options), session.reads, run);
+        }
+    } catch (error: unknown) {
+        logger.warn(`${LUNORA_TAG} codegen could not record its inputs (${error instanceof Error ? error.message : String(error)})`);
+    }
+};
+
 /**
  * Run `@lunora/codegen` once and report everything it found.
  *
@@ -37,7 +135,12 @@ interface CodegenPassResult {
  *
  * Returns the blocking message, or `undefined` when nothing is ERROR-level.
  */
-const runCodegenPass = (options: ResolvedLunoraRspackOptions, logger: CodegenLogger, project?: Project): CodegenPassResult => {
+const runCodegenPass = (
+    options: ResolvedLunoraRspackOptions,
+    logger: CodegenLogger,
+    getProject?: () => Project,
+    session?: CodegenInputSession,
+): CodegenPassResult => {
     const schemaPath = join(options.projectRoot, options.schemaDir, "schema.ts");
 
     if (!existsSync(schemaPath)) {
@@ -46,36 +149,53 @@ const runCodegenPass = (options: ResolvedLunoraRspackOptions, logger: CodegenLog
         return {};
     }
 
-    const result = runCodegen({
-        apiSpec: options.apiSpec,
-        lazyFunctions: options.lazyFunctions,
-        lunoraDirectory: options.schemaDir,
-        project,
-        projectRoot: options.projectRoot,
-        target: options.target,
-        ...wranglerCodegenInputs(options.projectRoot),
-    });
+    const reused = session?.reuse === true ? reuseUnchangedOutput(options, logger, session) : undefined;
 
-    reconcileWranglerExtras(options.projectRoot, result.cronTriggers, logger);
-
-    // Outside the throw path above: the output is already written, so a marker that cannot be recorded must not stop the
-    // post-codegen hook from running. The caller decides whether it fails the build.
-    let markerFailure: string | undefined;
-
-    try {
-        writeApiSpecMarker(options.projectRoot, options.apiSpec);
-    } catch (error: unknown) {
-        markerFailure = `${LUNORA_TAG} could not write the API spec marker: ${error instanceof Error ? error.message : String(error)}`;
-
-        logger.error(markerFailure);
+    if (reused !== undefined) {
+        return reused;
     }
 
-    reportCodegenFindings(result, logger);
+    // Recorded from the Project's build onward, wrangler config included: everything the output was made from. Only a
+    // watch pass has a session to record for; a build reads `node:fs` unpatched.
+    const generate = () => {
+        const project = getProject?.() ?? createCodegenProject(join(options.projectRoot, options.schemaDir));
 
-    return {
-        blockingMessage: blockingFindingsMessage(result, { strictAdvisories: process.env[STRICT_ADVISORIES_ENV] !== "0" }),
-        markerFailure,
+        return {
+            project,
+            result: runCodegen({
+                apiSpec: options.apiSpec,
+                lazyFunctions: options.lazyFunctions,
+                lunoraDirectory: options.schemaDir,
+                project,
+                projectRoot: options.projectRoot,
+                target: options.target,
+                ...wranglerCodegenInputs(options.projectRoot),
+            }),
+        };
     };
+    let run: ReturnType<typeof generate>;
+
+    try {
+        if (session === undefined) {
+            run = generate();
+        } else {
+            const recorded = recordCodegenReads(generate);
+
+            run = recorded.result;
+
+            // Before the cron reconcile below rewrites wrangler.jsonc: the record vouches for the config this pass read.
+            recordCodegenInputs(options, logger, session, { findings: run.result, project: run.project, reads: recorded.paths });
+        }
+    } catch (error: unknown) {
+        // The output a failed pass leaves is not one the next start may trust.
+        if (session !== undefined) {
+            clearCodegenInputRecord(options.projectRoot);
+        }
+
+        throw error;
+    }
+
+    return settleCodegenPass(options, run.result, logger);
 };
 
 /**
@@ -116,5 +236,5 @@ const createReusableProject = (lunoraDirectory: string): { drop: () => void; get
     };
 };
 
-export type { CodegenLogger };
+export type { CodegenInputSession, CodegenLogger };
 export { createReusableProject, runCodegenPass };
