@@ -1267,7 +1267,7 @@ export interface Caller {
         soleOwnedOrganizations: (args: { userId: string }) => Promise<{ id: string; name: string }[]>;
     };
     alerts: {
-        anomalyBaselines: (args: { organizationId: Id<"organizations"> }) => Promise<{ lastBucketStart: number; lastMean: number; lastScore: number; lastValue: number; samples: number; signal: "storage" | "requests" | "errors"; warmingUp: boolean }[]>;
+        anomalyBaselines: (args: { organizationId: Id<"organizations"> }) => Promise<{ lastBucketStart: number; lastMean: number; lastScore: number; lastValue: number; samples: number; signal: "errors" | "requests" | "storage"; warmingUp: boolean }[]>;
         createRule: (args: { baselineWindows?: number; channel: "email" | "webhook" | "slack" | "pagerduty"; comparator?: "gt" | "lt"; destination: unknown; meter?: "requests" | "cpuMs" | "d1RowsRead" | "d1RowsWritten" | "doRequests" | "doDurationGbS" | "doRowsRead" | "doRowsWritten"; functionPath?: unknown; mode?: "threshold" | "deviation"; name: unknown; organizationId: Id<"organizations">; projectId?: Id<"projects">; target: "issue" | "incident" | "uptime" | "error_rate" | "latency_p95" | "llm_cost" | "deploy" | "spend" | "usage_anomaly" | "error_anomaly" | "storage_anomaly" | "usage_threshold"; threshold: number; windowMinutes?: number }) => Promise<Id<"alertRules">>;
         createSilence: (args: { endsAt: number; organizationId: Id<"organizations">; reason: unknown; startsAt?: number; target: "usage_anomaly" | "error_anomaly" | "storage_anomaly" }) => Promise<Id<"anomalySilences">>;
         deleteRule: (args: { id: Id<"alertRules">; organizationId: Id<"organizations"> }) => Promise<Id<"alertRules">>;
@@ -1299,7 +1299,7 @@ export interface Caller {
         domain: (args: { organizationId: Id<"organizations"> }) => Promise<string>;
         enrol: (args: { hashedToken: unknown; ipv4?: unknown; ipv6?: unknown; publicKey: unknown; singleTrust: boolean; versions: { caddy: unknown; celld: unknown; hostd: unknown } }) => Promise<{ boxId: Id<"boxes">; created: boolean; ipv4?: string; ipv6?: string; organizationId: Id<"organizations">; slug: string }>;
         get: (args: { id: Id<"boxes">; organizationId: Id<"organizations"> }) => Promise<null | { _id: Id<"boxes">; createdAt: number; desiredReleaseId?: string; dnsError?: string; enrolledAt?: number; fleets?: import("../../src/hostd/protocol.js").FleetSummary[]; ipv4?: string; ipv6?: string; lastSeenAt?: number; name: string; organizationId: Id<"organizations">; outdated: boolean; publicKey: string; resources?: { diskFreeMb: number; memMb: number; }; revokedAt?: number; singleTrust: boolean; slug: string; status: "offline" | "online" | "pending" | "revoked"; versions?: import("../../src/hostd/protocol.js").BoxVersions }>;
-        identity: (args: { boxId: Id<"boxes"> }) => Promise<{ organizationId: Id<"organizations">; publicKey: string; revoked: boolean; slug: string; } | null>;
+        identity: (args: { boxId: Id<"boxes"> }) => Promise<null | { organizationId: Id<"organizations">; publicKey: string; revoked: boolean; slug: string; }>;
         list: (args: { organizationId: Id<"organizations"> }) => Promise<{ _id: Id<"boxes">; createdAt: number; desiredReleaseId?: string; dnsError?: string; enrolledAt?: number; fleets?: import("../../src/hostd/protocol.js").FleetSummary[]; ipv4?: string; ipv6?: string; lastSeenAt?: number; name: string; organizationId: Id<"organizations">; outdated: boolean; publicKey: string; resources?: { diskFreeMb: number; memMb: number; }; revokedAt?: number; singleTrust: boolean; slug: string; status: "offline" | "online" | "pending" | "revoked"; versions?: import("../../src/hostd/protocol.js").BoxVersions }[]>;
         ownsDeployment: (args: { boxId: Id<"boxes">; deploymentId: Id<"deployments"> }) => Promise<boolean>;
         recordDns: (args: { boxId: Id<"boxes">; dnsError: null | unknown }) => Promise<void>;
@@ -1318,17 +1318,17 @@ export interface Caller {
         logs: (args: { afterCreatedAt?: number; buildId: Id<"builds">; organizationId: Id<"organizations"> }) => Promise<{ createdAt: number; level: "error" | "info"; line: string; }[]>;
         recordAdvisory: (args: { advisory: { cacheKey: unknown; detail: unknown; file: unknown; level: "WARN" | "INFO"; line: number; location?: "bundle" | "source"; name: unknown; remediation: unknown; title: unknown }; buildId: Id<"builds">; runnerId: string }) => Promise<void>;
         recordPush: (args: { before?: unknown; branch: unknown; changes: { files: Array<string> } | { unknown: string }; commitSha: unknown; deliveryId?: unknown; fromFork?: boolean; installationId: number; pullRequest?: number; repository: unknown; trigger: "push" | "pull_request" }) => Promise<({ buildId: Id<"builds">; pathFiltered?: true; projectId: Id<"projects">; reused: boolean; skipped?: string; } | { duplicate: true; pathFiltered?: true; projectId: Id<"projects">; skipped?: string; })[]>;
-        releaseTarget: (args: { buildId: Id<"builds"> }) => Promise<null | import("../../src/builds/release.js").BuildReleaseTarget>;
-        reportTarget: (args: { buildId: Id<"builds"> }) => Promise<{ commitSha: string; installationId: number; repository: string; } | null>;
+        releaseTarget: (args: { buildId: Id<"builds"> }) => Promise<import("../../src/builds/release.js").BuildReleaseTarget | null>;
+        reportTarget: (args: { buildId: Id<"builds"> }) => Promise<null | { commitSha: string; installationId: number; repository: string; }>;
         reusableRelease: (args: { buildId: Id<"builds"> }) => Promise<null | { advisories?: import("../../src/builds/runner.js").BuildAdvisory[]; bundleHash: string; cronSpecs?: string[]; deploymentId: string }>;
     };
     catalog: {
         abandonInstall: (args: { installId: Id<"catalogInstalls"> }) => Promise<void>;
         advanceIndexState: (args: { indexUrl: unknown; issuedAt: number; keyId: unknown }) => Promise<{ accepted: boolean; }>;
-        claimInstall: (args: { installedBy: unknown; organizationId: Id<"organizations">; projectId: Id<"projects">; slug: unknown; version: unknown }) => Promise<{ busy: true; } | { busy: false; installId: string; }>;
+        claimInstall: (args: { installedBy: unknown; organizationId: Id<"organizations">; projectId: Id<"projects">; slug: unknown; version: unknown }) => Promise<{ busy: false; installId: string; } | { busy: true; }>;
         finishInstall: (args: { deploymentId: unknown; installId: Id<"catalogInstalls"> }) => Promise<void>;
         holdsClaim: (args: { installId: Id<"catalogInstalls"> }) => Promise<boolean>;
-        indexStateIssuedAt: (args: { indexUrl: unknown }) => Promise<number | null>;
+        indexStateIssuedAt: (args: { indexUrl: unknown }) => Promise<null | number>;
         installs: (args: { organizationId: Id<"organizations"> }) => Promise<{ _id: string; createdAt: number; deploymentId: string; installedBy: string; organizationId: string; projectId: string; slug: string; version: string }[]>;
     };
     cells: {
@@ -1337,7 +1337,7 @@ export interface Caller {
     };
     cloudflare_accounts: {
         connect: (args: { accountId: unknown; displayName?: unknown; ciphertext: unknown; iv: unknown; permissions: Array<unknown>; tokenExpiresAt?: number; workersSubdomain: unknown; id?: Id<"cloudflareAccounts">; label: unknown; organizationId: Id<"organizations"> }) => Promise<Id<"cloudflareAccounts">>;
-        costs: (args: { id: Id<"cloudflareAccounts">; organizationId: Id<"organizations"> }) => Promise<{ status: "error" | "no-permission" | "ok" | "unauthorized" | "unconfigured"; view: null | { currency: string; periodEnd: string | null; periodStart: string | null; products: { costMinor: number; currency: string; product: string; quantity: null | number; unit: null | string; }[]; totalMinor: number } }>;
+        costs: (args: { id: Id<"cloudflareAccounts">; organizationId: Id<"organizations"> }) => Promise<{ status: "error" | "no-permission" | "ok" | "unauthorized" | "unconfigured"; view: null | { currency: string; periodEnd: null | string; periodStart: null | string; products: { costMinor: number; currency: string; product: string; quantity: null | number; unit: null | string; }[]; totalMinor: number } }>;
         costTarget: (args: { deployKey: unknown; id: Id<"cloudflareAccounts">; organizationId: Id<"organizations"> }) => Promise<{ accountId: string; ciphertext: string; iv: string; permissions: string[]; }>;
         disconnect: (args: { id: Id<"cloudflareAccounts">; organizationId: Id<"organizations"> }) => Promise<void>;
         list: (args: { organizationId: Id<"organizations"> }) => Promise<{ _id: Id<"cloudflareAccounts">; accountId: string; createdAt: number; displayName?: string; label: string; organizationId: Id<"organizations">; permissions: string[]; tokenExpiresAt?: number; verifiedAt: number; workersSubdomain: string }[]>;
@@ -1345,7 +1345,7 @@ export interface Caller {
     cloudflare_alerts: {
         apply: (args: { id: Id<"cloudflareAccounts">; organizationId: Id<"organizations">; products: Array<{ id: unknown; limit: number }>; recipients: Array<unknown> }) => Promise<{ results: { action: "created" | "failed" | "updated"; duplicates: number; keptDestinations: number; keptRecipients: string[]; kind: "missing-scope" | "not-eligible" | "transient" | "validation" | null; message: null | string; productId: string; stored: { destinations: number; enabled: boolean; limit: null | string; policyId: string; recipients: string[]; }[]; }[] }>;
         assertAlertsManager: (args: { organizationId: Id<"organizations"> }) => Promise<null>;
-        overview: (args: { id: Id<"cloudflareAccounts">; organizationId: Id<"organizations"> }) => Promise<{ dashboard: { budgetAlert: string; notifications: string; }; historyPeriodStart: number; message: string | null; products: { basis: "floor" | "history" | "no-data" | "unmapped"; covered: { enabled: boolean; limit: null | string; managed: boolean; name: string; policyId: string; }[]; description: string; id: string; lastMonth: number | null; proposedLimit: number | null }[]; productSource: "listed" | "published"; state: "unconfigured" | "missing-scope" | "not-eligible" | "ready" | "unavailable" }>;
+        overview: (args: { id: Id<"cloudflareAccounts">; organizationId: Id<"organizations"> }) => Promise<{ dashboard: { budgetAlert: string; notifications: string; }; historyPeriodStart: number; message: null | string; products: { basis: "floor" | "history" | "no-data" | "unmapped"; covered: { enabled: boolean; limit: null | string; managed: boolean; name: string; policyId: string; }[]; description: string; id: string; lastMonth: null | number; proposedLimit: null | number }[]; productSource: "listed" | "published"; state: "missing-scope" | "not-eligible" | "ready" | "unavailable" | "unconfigured" }>;
         remove: (args: { id: Id<"cloudflareAccounts">; organizationId: Id<"organizations"> }) => Promise<{ failed: { message: string; policyId: string; }[]; removed: string[] }>;
     };
     dashboards: {
@@ -1366,16 +1366,16 @@ export interface Caller {
         removeReleaseKey: (args: { buildId: Id<"builds">; id: Id<"deployKeys"> }) => Promise<void>;
         revoke: (args: { id: Id<"deployKeys">; organizationId: Id<"organizations"> }) => Promise<void>;
         roll: (args: { id: Id<"deployKeys">; organizationId: Id<"organizations"> }) => Promise<{ id: Id<"deployKeys">; key: string; }>;
-        verify: (args: { key: unknown }) => Promise<{ deployKeyId: Id<"deployKeys">; organizationId: Id<"organizations">; projectId?: Id<"projects">; type: "dev" | "preview" | "production"; } | null>;
+        verify: (args: { key: unknown }) => Promise<null | { deployKeyId: Id<"deployKeys">; organizationId: Id<"organizations">; projectId?: Id<"projects">; type: "dev" | "preview" | "production"; }>;
     };
     deployments: {
         activate: (args: { deployKey?: unknown; id: Id<"deployments"> }) => Promise<void>;
-        adminTarget: (args: { adminMethod: string; adminPath: string; deploymentId: Id<"deployments">; organizationId: Id<"organizations"> }) => Promise<{ adminToken?: string; adminTokenCiphertext?: string; adminTokenIv?: string; url: string; } | null>;
+        adminTarget: (args: { adminMethod: string; adminPath: string; deploymentId: Id<"deployments">; organizationId: Id<"organizations"> }) => Promise<null | { adminToken?: string; adminTokenCiphertext?: string; adminTokenIv?: string; url: string; }>;
         cleanupExpiredPreviews: (args?: {}) => Promise<{ destroyed: number; }>;
         closePreview: (args: { branch: unknown; installationId: number; repository: unknown }) => Promise<{ destroyed: number; }>;
         create: (args: { adminToken?: unknown; adminTokenCiphertext?: unknown; adminTokenIv?: unknown; bindings?: Array<{ name: unknown; target?: unknown; type: unknown }>; branch?: unknown; cronSpecs?: Array<unknown>; allowDeleteClasses?: Array<unknown>; deployKey?: unknown; expectedPlacementRef?: unknown; expectedTarget?: unknown; statefulClasses?: Array<unknown>; kind: "production" | "preview" | "dev"; organizationId: Id<"organizations">; projectId: Id<"projects">; runtime?: "worker"; runtimeVersion?: unknown; scriptName: unknown }) => Promise<{ deploymentId: Id<"deployments">; previousDeploymentId?: Id<"deployments">; version: number }>;
-        ejectTarget: (args: { deployKey: unknown; deploymentId: Id<"deployments"> }) => Promise<{ adminToken?: string; adminTokenCiphertext?: string; adminTokenIv?: string; organizationId: Id<"organizations">; projectSlug: string; scriptName: string; url: string; } | null>;
-        listByProject: (args: { organizationId: Id<"organizations">; projectId: Id<"projects"> }) => Promise<(Pick<import("./dataModel.js").Doc_deployments, "_id" | "createdAt" | "organizationId" | "projectId" | "status" | "branch" | "bundleHash" | "cronSpecs" | "runtime" | "updatedAt" | "version" | "kind" | "scriptName" | "alias" | "bindings" | "createdBy" | "expiresAt" | "durableObjectClasses" | "url" | "verifyingAt"> & { target?: string; })[]>;
+        ejectTarget: (args: { deployKey: unknown; deploymentId: Id<"deployments"> }) => Promise<null | { adminToken?: string; adminTokenCiphertext?: string; adminTokenIv?: string; organizationId: Id<"organizations">; projectSlug: string; scriptName: string; url: string; }>;
+        listByProject: (args: { organizationId: Id<"organizations">; projectId: Id<"projects"> }) => Promise<(Pick<import("./dataModel.js").Doc_deployments, "_id" | "alias" | "bindings" | "branch" | "bundleHash" | "createdAt" | "createdBy" | "cronSpecs" | "durableObjectClasses" | "expiresAt" | "kind" | "organizationId" | "projectId" | "runtime" | "scriptName" | "status" | "updatedAt" | "url" | "verifyingAt" | "version"> & { target?: string; })[]>;
         planForScript: (args: { scriptName: unknown }) => Promise<{ plan: string; protected?: boolean; protectionScope?: string; recursion?: "allow"; }>;
         pruneSuperseded: (args?: {}) => Promise<{ pruned: number; }>;
         releaseTarget: (args: { deployKey?: unknown; id: Id<"deployments">; organizationId: Id<"organizations"> }) => Promise<{ adminToken?: string; adminTokenCiphertext?: string; adminTokenIv?: string; alias: string; cronSpecs?: string[]; kind: "dev" | "preview" | "production"; liveDeploymentId?: Id<"deployments">; projectId: Id<"projects">; runtime?: "worker"; target?: string }>;
@@ -1392,14 +1392,14 @@ export interface Caller {
         recordCertificate: (args: { customHostnameId?: unknown; error?: unknown; id: Id<"domains">; issuer?: "celld-vps" | "cloudflare-wfp" | "cloudflare-workers"; organizationId: Id<"organizations">; scope?: unknown; sslStatus: unknown }) => Promise<void>;
         removalTarget: (args: { id: Id<"domains">; organizationId: Id<"organizations"> }) => Promise<{ certificateIssuer?: "celld-vps" | "cloudflare-wfp" | "cloudflare-workers"; certificateScope?: string; customHostnameId?: string; hostname: string; projectId: Id<"projects"> }>;
         remove: (args: { id: Id<"domains">; organizationId: Id<"organizations"> }) => Promise<void>;
-        routeForHostname: (args: { hostname: unknown }) => Promise<{ redirectStatusCode?: number; redirectTo?: string; scriptName?: string; suspended?: true; } | null>;
+        routeForHostname: (args: { hostname: unknown }) => Promise<null | { redirectStatusCode?: number; redirectTo?: string; scriptName?: string; suspended?: true; }>;
         verifyTarget: (args: { id: Id<"domains">; organizationId: Id<"organizations"> }) => Promise<{ domain: import("./dataModel.js").Doc_domains; organizationId: Id<"organizations"> }>;
     };
     edge: {
-        firewall: (args: { from?: number; organizationId: Id<"organizations">; to?: number }) => Promise<{ capabilities: { ddosOverride: boolean; rateLimit: boolean; }; events: import("../../src/edge/protection.js").FirewallEvent[]; hostnames: number; reason?: string; status: "ok" | "unconfigured" | "unavailable"; unsupported: { name: string; reason: string; target: string; }[] }>;
+        firewall: (args: { from?: number; organizationId: Id<"organizations">; to?: number }) => Promise<{ capabilities: { ddosOverride: boolean; rateLimit: boolean; }; events: import("../../src/edge/protection.js").FirewallEvent[]; hostnames: number; reason?: string; status: "ok" | "unavailable" | "unconfigured"; unsupported: { name: string; reason: string; target: string; }[] }>;
         recordRecursionStop: (args: { depth: number; scriptName: unknown }) => Promise<{ recorded: boolean; }>;
         recursionPolicy: (args: { organizationId: Id<"organizations"> }) => Promise<"allow" | "terminate">;
-        rules: (args: { organizationId: Id<"organizations"> }) => Promise<{ applied: boolean; armed?: false | true; engaged?: false | true; hostnames: string[]; kind: "ddos_l7" | "rate_limit"; lastError?: string; periodSeconds?: 60 | 10; requestsPerPeriod?: number; sensitivity?: "default" | "low" | "medium"; status: "failed" | "pending" | "unavailable" | "applied" | "removed"; updatedAt: number }[]>;
+        rules: (args: { organizationId: Id<"organizations"> }) => Promise<{ applied: boolean; armed?: false | true; engaged?: false | true; hostnames: string[]; kind: "ddos_l7" | "rate_limit"; lastError?: string; periodSeconds?: 10 | 60; requestsPerPeriod?: number; sensitivity?: "default" | "low" | "medium"; status: "applied" | "failed" | "pending" | "removed" | "unavailable"; updatedAt: number }[]>;
         setAnomalyRateLimit: (args: { enabled: boolean; organizationId: Id<"organizations">; periodSeconds?: 10 | 60; requestsPerPeriod?: number }) => Promise<null>;
         setDdosSensitivity: (args: { organizationId: Id<"organizations">; sensitivity: "default" | "medium" | "low" }) => Promise<null>;
         setRecursionPolicy: (args: { organizationId: Id<"organizations">; policy: "terminate" | "allow" }) => Promise<null>;
@@ -1412,7 +1412,7 @@ export interface Caller {
         list: (args: { organizationId: Id<"organizations"> }) => Promise<import("./dataModel.js").Doc_githubInstallations[]>;
         record: (args: { accountLogin: string; installationId: number; installedByGithubId?: number; installedByLogin?: string }) => Promise<Id<"githubInstallations">>;
         remove: (args: { installationId: number }) => Promise<void>;
-        stagedInstaller: (args: { installationId: number }) => Promise<{ installedByGithubId?: number; } | null>;
+        stagedInstaller: (args: { installationId: number }) => Promise<null | { installedByGithubId?: number; }>;
         unclaim: (args: { installationId: number; organizationId: Id<"organizations"> }) => Promise<void>;
     };
     halts: {
@@ -1426,12 +1426,12 @@ export interface Caller {
         status: (args: { organizationId: Id<"organizations"> }) => Promise<{ autoHalted: boolean; haltable: number; haltOnSuspension: boolean; halts: { alias: string; attempts: number; haltedAt?: number; haltedBy: string; kind: string; lastError?: string; projectId: string; reason: string; requestedAt: number; source: "manual" | "support" | "suspension"; state: "halted" | "halting" | "resuming"; stubbedWorkflows?: string[] }[]; supportHalted: boolean; suspendedReason?: string; unsupported: { alias: string; reason: string; }[] }>;
     };
     hostd_releases: {
-        envelope: (args: { releaseId: unknown }) => Promise<string | null>;
-        get: (args: { releaseId: unknown }) => Promise<null | { channel: "stable" | "canary"; createdAt: number; keyId: string; releaseId: string; versions: { caddy: string; celld: string; hostd: string; } }>;
+        envelope: (args: { releaseId: unknown }) => Promise<null | string>;
+        get: (args: { releaseId: unknown }) => Promise<null | { channel: "canary" | "stable"; createdAt: number; keyId: string; releaseId: string; versions: { caddy: string; celld: string; hostd: string; } }>;
         store: (args: { channel?: "stable" | "canary"; envelope: unknown; keyId: unknown; releaseId: unknown; versions: { caddy: unknown; celld: unknown; hostd: unknown } }) => Promise<{ created: boolean; }>;
     };
     incidents: {
-        investigate: (args: { id: Id<"incidents">; organizationId: Id<"organizations"> }) => Promise<{ by: "deterministic" | "llm"; confidence: "low" | "medium" | "high"; evidenceNote: string; relatedTraceIds: string[]; rootCauseHypothesis: string; suggestedRemediation: string; summary: string }>;
+        investigate: (args: { id: Id<"incidents">; organizationId: Id<"organizations"> }) => Promise<{ by: "deterministic" | "llm"; confidence: "high" | "low" | "medium"; evidenceNote: string; relatedTraceIds: string[]; rootCauseHypothesis: string; suggestedRemediation: string; summary: string }>;
         list: (args: { organizationId: Id<"organizations"> }) => Promise<import("./dataModel.js").Doc_incidents[]>;
         setStatus: (args: { id: Id<"incidents">; organizationId: Id<"organizations">; status: "open" | "resolved" }) => Promise<Id<"incidents">>;
         triage: (args: { id: Id<"incidents">; organizationId: Id<"organizations"> }) => Promise<{ summary: string; }>;
@@ -1439,7 +1439,7 @@ export interface Caller {
     invitations: {
         accept: (args: { token: unknown }) => Promise<{ organizationId: Id<"organizations">; }>;
         invite: (args: { email: unknown; organizationId: Id<"organizations">; role: "owner" | "admin" | "member" | "viewer" }) => Promise<{ id: Id<"invitations">; token: string; }>;
-        list: (args: { organizationId: Id<"organizations"> }) => Promise<{ _id: Id<"invitations">; _creationTime: number; createdAt: number; organizationId: Id<"organizations">; role: "owner" | "admin" | "member" | "viewer"; email: string; status: "pending" | "revoked" | "accepted"; expiresAt: number; invitedBy: string }[]>;
+        list: (args: { organizationId: Id<"organizations"> }) => Promise<{ _id: Id<"invitations">; _creationTime: number; createdAt: number; organizationId: Id<"organizations">; role: "admin" | "member" | "owner" | "viewer"; email: string; status: "accepted" | "pending" | "revoked"; expiresAt: number; invitedBy: string }[]>;
         revoke: (args: { id: Id<"invitations">; organizationId: Id<"organizations"> }) => Promise<void>;
     };
     issues: {
@@ -1450,15 +1450,15 @@ export interface Caller {
         ingest: (args: { deployKey: unknown; lines: Array<{ createdAt?: number; fields?: Record<string, unknown>; functionPath?: string; level: "trace" | "debug" | "info" | "log" | "warn" | "error" | "fatal"; message: string; shardKey?: string; spanId?: string; traceId?: string; userId?: string }>; organizationId: Id<"organizations">; scriptName: unknown }) => Promise<{ ingested: number; }>;
         ingestGroups: (args: { deployKey: unknown; groups: Array<{ lines: Array<{ createdAt?: number; fields?: Record<string, unknown>; functionPath?: string; level: "trace" | "debug" | "info" | "log" | "warn" | "error" | "fatal"; message: string; shardKey?: string; spanId?: string; traceId?: string; userId?: string }>; scriptName: unknown }>; organizationId: Id<"organizations"> }) => Promise<{ ingested: number; }>;
         ingestInternal: (args: { lines: Array<{ createdAt?: number; fields?: Record<string, unknown>; functionPath?: string; level: "trace" | "debug" | "info" | "log" | "warn" | "error" | "fatal"; message: string; shardKey?: string; spanId?: string; traceId?: string; userId?: string }>; organizationId: Id<"organizations">; scriptName: unknown }) => Promise<{ ingested: number; }>;
-        list: (args: { afterCreatedAt?: number; from?: number; functionPath?: unknown; levels?: Array<"trace" | "debug" | "info" | "log" | "warn" | "error" | "fatal">; limit?: number; organizationId: Id<"organizations">; scriptName: unknown; search?: unknown; to?: number; traceId?: unknown }) => Promise<{ createdAt: number; fields?: Record<string, unknown>; functionPath?: string; level: "log" | "trace" | "info" | "error" | "debug" | "warn" | "fatal"; message: string; shardKey?: string; spanId?: string; traceId?: string; userId?: string }[]>;
-        orgForScript: (args: { scriptName: unknown }) => Promise<{ organizationId: Id<"organizations">; } | null>;
+        list: (args: { afterCreatedAt?: number; from?: number; functionPath?: unknown; levels?: Array<"trace" | "debug" | "info" | "log" | "warn" | "error" | "fatal">; limit?: number; organizationId: Id<"organizations">; scriptName: unknown; search?: unknown; to?: number; traceId?: unknown }) => Promise<{ createdAt: number; fields?: Record<string, unknown>; functionPath?: string; level: "debug" | "error" | "fatal" | "info" | "log" | "trace" | "warn"; message: string; shardKey?: string; spanId?: string; traceId?: string; userId?: string }[]>;
+        orgForScript: (args: { scriptName: unknown }) => Promise<null | { organizationId: Id<"organizations">; }>;
         prune: (args?: {}) => Promise<{ pruned: number; }>;
     };
     members: {
         list: (args: { organizationId: Id<"organizations"> }) => Promise<import("./dataModel.js").Doc_members[]>;
         operatorPromoteOwner: (args: { organizationId: Id<"organizations">; userId: unknown }) => Promise<{ memberId: string; promoted: boolean; }>;
         remove: (args: { id: Id<"members">; organizationId: Id<"organizations"> }) => Promise<void>;
-        roleForUser: (args: { allowedRoles: Array<"admin" | "member" | "owner" | "viewer">; organizationId: Id<"organizations">; userId: unknown }) => Promise<"owner" | "admin" | "member" | "viewer">;
+        roleForUser: (args: { allowedRoles: Array<"admin" | "member" | "owner" | "viewer">; organizationId: Id<"organizations">; userId: unknown }) => Promise<"admin" | "member" | "owner" | "viewer">;
         setRole: (args: { id: Id<"members">; organizationId: Id<"organizations">; role: "owner" | "admin" | "member" | "viewer" }) => Promise<void>;
     };
     metrics: {
@@ -1468,15 +1468,15 @@ export interface Caller {
         series: (args: { from?: number; organizationId: Id<"organizations">; to?: number }) => Promise<{ series: { firstValue: number; functionPath?: string; kind: string; lastValue: number; name: string; points: { t: number; value: number; }[]; trend: number }[]; truncated: boolean }>;
     };
     notifications: {
-        channels: (args: { organizationId: Id<"organizations"> }) => Promise<{ canManage: boolean; channels: { _id: Id<"notificationChannels">; createdAt: number; destination: string; enabled: boolean; events: ("deployment.live" | "deployment.failed" | "deployment.rolled_back" | "domain.verified" | "domain.failed" | "preview.expired")[]; hasSecret: boolean; kind: "webhook" | "slack" | "discord" | "telegram"; name: string }[] }>;
+        channels: (args: { organizationId: Id<"organizations"> }) => Promise<{ canManage: boolean; channels: { _id: Id<"notificationChannels">; createdAt: number; destination: string; enabled: boolean; events: ("deployment.failed" | "deployment.live" | "deployment.rolled_back" | "domain.failed" | "domain.verified" | "preview.expired")[]; hasSecret: boolean; kind: "discord" | "slack" | "telegram" | "webhook"; name: string }[] }>;
         createChannel: (args: { destination: unknown; events?: Array<"deployment.live" | "deployment.failed" | "deployment.rolled_back" | "domain.verified" | "domain.failed" | "preview.expired">; kind: "discord" | "slack" | "telegram" | "webhook"; name: unknown; organizationId: Id<"organizations">; secretCiphertext?: unknown; secretIv?: unknown }) => Promise<Id<"notificationChannels">>;
         deleteChannel: (args: { id: Id<"notificationChannels">; organizationId: Id<"organizations"> }) => Promise<Id<"notificationChannels">>;
-        deliveries: (args: { organizationId: Id<"organizations"> }) => Promise<{ _id: Id<"notificationDeliveries">; channelId: Id<"notificationChannels">; channelName: string; createdAt: number; deliveredAt?: number; error?: string; event: "deployment.live" | "deployment.failed" | "deployment.rolled_back" | "domain.verified" | "domain.failed" | "preview.expired" | "test"; kind: "webhook" | "slack" | "discord" | "telegram"; status: "delivered" | "failed" | "pending"; subject: string }[]>;
+        deliveries: (args: { organizationId: Id<"organizations"> }) => Promise<{ _id: Id<"notificationDeliveries">; channelId: Id<"notificationChannels">; channelName: string; createdAt: number; deliveredAt?: number; error?: string; event: "deployment.failed" | "deployment.live" | "deployment.rolled_back" | "domain.failed" | "domain.verified" | "preview.expired" | "test"; kind: "discord" | "slack" | "telegram" | "webhook"; status: "delivered" | "failed" | "pending"; subject: string }[]>;
         sendTest: (args: { id: Id<"notificationChannels">; organizationId: Id<"organizations"> }) => Promise<Id<"notificationDeliveries">>;
         updateChannel: (args: { enabled?: boolean; events?: Array<"deployment.live" | "deployment.failed" | "deployment.rolled_back" | "domain.verified" | "domain.failed" | "preview.expired">; id: Id<"notificationChannels">; name?: unknown; organizationId: Id<"organizations"> }) => Promise<Id<"notificationChannels">>;
     };
     onboarding: {
-        checklist: (args: { organizationId: Id<"organizations"> }) => Promise<{ complete: boolean; steps: { done: boolean; id: "deploy" | "live" | "key" | "project" }[] }>;
+        checklist: (args: { organizationId: Id<"organizations"> }) => Promise<{ complete: boolean; steps: { done: boolean; id: "deploy" | "key" | "live" | "project" }[] }>;
     };
     organizations: {
         cancelDeletion: (args: { organizationId: Id<"organizations"> }) => Promise<void>;
@@ -1489,15 +1489,15 @@ export interface Caller {
         requestDeletion: (args: { organizationId: Id<"organizations"> }) => Promise<void>;
     };
     projects: {
-        byGithubRepo: (args: { repository: unknown }) => Promise<{ organizationId: Id<"organizations">; projectId: Id<"projects">; slug: string; } | null>;
+        byGithubRepo: (args: { repository: unknown }) => Promise<null | { organizationId: Id<"organizations">; projectId: Id<"projects">; slug: string; }>;
         create: (args: { framework?: unknown; githubRepo?: unknown; name: unknown; organizationId: Id<"organizations">; runtime?: "lunora" | "worker"; slug: unknown }) => Promise<Id<"projects">>;
-        listByOrg: (args: { organizationId: Id<"organizations"> }) => Promise<{ _id: Id<"projects">; activeDeploymentId?: string; createdAt: number; framework?: string; githubRepo?: string; name: string; organizationId: Id<"organizations">; placementRef?: Id<"boxes"> | Id<"cloudflareAccounts">; previewProtected: boolean; productionAlias?: string; rootDirectory?: string; runtime: "worker" | "lunora"; slug: string; target: "celld-vps" | "cloudflare-wfp" | "cloudflare-workers"; watchPaths?: string[]; workspacePackages?: { builtAt: number; paths: string[]; rootDirectory: string; } }[]>;
+        listByOrg: (args: { organizationId: Id<"organizations"> }) => Promise<{ _id: Id<"projects">; activeDeploymentId?: string; createdAt: number; framework?: string; githubRepo?: string; name: string; organizationId: Id<"organizations">; placementRef?: Id<"boxes"> | Id<"cloudflareAccounts">; previewProtected: boolean; productionAlias?: string; rootDirectory?: string; runtime: "lunora" | "worker"; slug: string; target: "celld-vps" | "cloudflare-wfp" | "cloudflare-workers"; watchPaths?: string[]; workspacePackages?: { builtAt: number; paths: string[]; rootDirectory: string; } }[]>;
         placement: (args: { organizationId: Id<"organizations">; projectId: Id<"projects"> }) => Promise<{ cellName?: string; host?: { accountId: string; id: string; workersSubdomain: string; } | { id: string; slug: string; }; hostRevoked?: false | true; target?: string }>;
         remove: (args: { id: Id<"projects">; organizationId: Id<"organizations"> }) => Promise<{ destroyed: number; }>;
         rename: (args: { id: Id<"projects">; name: unknown; organizationId: Id<"organizations"> }) => Promise<void>;
         setPreviewProtection: (args: { id: Id<"projects">; organizationId: Id<"organizations">; password: null | unknown }) => Promise<{ protected: boolean; }>;
         setTarget: (args: { organizationId: Id<"organizations">; placementRef?: Id<"boxes"> | Id<"cloudflareAccounts">; projectId: Id<"projects">; target: "celld-vps" | "cloudflare-wfp" | "cloudflare-workers" }) => Promise<void>;
-        updateBuildSettings: (args: { id: Id<"projects">; organizationId: Id<"organizations">; rootDirectory: unknown; runtime?: "lunora" | "worker"; watchPaths: Array<unknown> }) => Promise<{ rootDirectory: string; runtime: "worker" | "lunora"; watchPaths: string[] }>;
+        updateBuildSettings: (args: { id: Id<"projects">; organizationId: Id<"organizations">; rootDirectory: unknown; runtime?: "lunora" | "worker"; watchPaths: Array<unknown> }) => Promise<{ rootDirectory: string; runtime: "lunora" | "worker"; watchPaths: string[] }>;
         verifyPreviewPassword: (args: { password: unknown; scriptName: unknown }) => Promise<{ ok: boolean; }>;
     };
     retention: {
@@ -1517,12 +1517,12 @@ export interface Caller {
         store: (args: { ciphertext: unknown; environment?: "all" | "production" | "preview" | "dev"; iv: unknown; name: unknown; organizationId: Id<"organizations">; projectId: Id<"projects"> }) => Promise<Id<"secrets">>;
     };
     sessions: {
-        get: (args: { organizationId: Id<"organizations">; sessionId: unknown }) => Promise<{ completionTokens?: number; durationMs: number; endedAt: number; evaluations?: { label?: string; name: string; score: number; }[]; level: "info" | "error"; model?: string; name: string; promptTokens?: number; spanId: string; startedAt: number; traceId: string }[]>;
+        get: (args: { organizationId: Id<"organizations">; sessionId: unknown }) => Promise<{ completionTokens?: number; durationMs: number; endedAt: number; evaluations?: { label?: string; name: string; score: number; }[]; level: "error" | "info"; model?: string; name: string; promptTokens?: number; spanId: string; startedAt: number; traceId: string }[]>;
         list: (args: { limit?: number; organizationId: Id<"organizations"> }) => Promise<{ completionTokens: number; errorCount: number; firstSeen: number; lastSeen: number; models: string[]; promptTokens: number; sessionId: string; totalTokens: number; turnCount: number }[]>;
     };
     telemetry: {
         ingest: (args: { deployKey: unknown; deploymentId?: Id<"deployments">; events: Array<{ code?: string; container?: string; functionPath: string; instance?: string; kind: "error" | "container"; message: string; traceId?: string; ts: number }>; observations?: Array<{ attributes?: Record<string, string>; completionTokens?: number; durationMs: number; endedAt: number; evaluations?: Array<{ label?: string; name: string; score: number }>; functionPath?: string; input?: string; kind: "container" | "generation" | "worker"; level: "error" | "info"; model?: string; name: string; output?: string; parentSpanId?: string; promptTokens?: number; serviceName?: string; sessionId?: string; spanId: string; startedAt: number; statusMessage?: string; traceId: string }>; organizationId: Id<"organizations"> }) => Promise<{ alerts: { body: string; channel: "email" | "pagerduty" | "slack" | "webhook"; destination: string; id: Id<"alerts">; subject: string; }[]; incidents: number; issues: number; }>;
-        orgForDeployKey: (args: { deployKey: unknown }) => Promise<{ organizationId: Id<"organizations">; } | null>;
+        orgForDeployKey: (args: { deployKey: unknown }) => Promise<null | { organizationId: Id<"organizations">; }>;
         pruneObservations: (args?: {}) => Promise<{ pruned: number; }>;
         servicesOutsideKeyProject: (args: { deployKey: unknown; organizationId: Id<"organizations">; serviceNames: Array<string> }) => Promise<{ barred: string[]; projectScoped: boolean; }>;
     };
@@ -1532,11 +1532,11 @@ export interface Caller {
         beginRestore: (args: { backupId: Id<"tenantBackups">; organizationId: Id<"organizations"> }) => Promise<{ adminToken?: string; adminTokenCiphertext?: string; adminTokenIv?: string; alias: string; deploymentId: Id<"deployments">; resourceRef: string; scriptName: string; target?: string; url: string } & { preRestoreBackupId: string & { readonly __table: "tenantBackups"; }; preRestoreKey: string; restoreId: string & { readonly __table: "tenantBackups"; }; sourceKey: string }>;
         finish: (args: { bytes?: number; error?: unknown; id: Id<"tenantBackups">; offsiteError?: unknown; offsiteStatus?: "succeeded" | "failed"; organizationId: Id<"organizations">; restoreConflicts?: number; restoreDeleted?: Record<string, number>; restoreInserted?: number; restoreRowErrors?: number; status: "succeeded" | "failed" }) => Promise<null>;
         heartbeat: (args: { id: Id<"tenantBackups">; organizationId: Id<"organizations"> }) => Promise<null>;
-        list: (args: { organizationId: Id<"organizations">; projectId: Id<"projects"> }) => Promise<{ _id: Id<"tenantBackups">; createdAt: number; organizationId: Id<"organizations">; bytes?: number; projectId: Id<"projects">; deploymentId: Id<"deployments">; status: "failed" | "running" | "succeeded"; trigger: "manual" | "scheduled" | "pre-restore"; error?: string; alias: string; completedAt?: number; heartbeatAt?: number; offsiteError?: string; offsiteStatus?: "failed" | "succeeded"; operation: "backup" | "restore"; restoredFrom?: Id<"tenantBackups">; restoreConflicts?: number; restoreDeleted?: Record<string, number>; restoreInserted?: number; restoreRowErrors?: number }[]>;
+        list: (args: { organizationId: Id<"organizations">; projectId: Id<"projects"> }) => Promise<{ _id: Id<"tenantBackups">; createdAt: number; organizationId: Id<"organizations">; bytes?: number; projectId: Id<"projects">; deploymentId: Id<"deployments">; status: "failed" | "running" | "succeeded"; trigger: "manual" | "pre-restore" | "scheduled"; error?: string; alias: string; completedAt?: number; heartbeatAt?: number; offsiteError?: string; offsiteStatus?: "failed" | "succeeded"; operation: "backup" | "restore"; restoredFrom?: Id<"tenantBackups">; restoreConflicts?: number; restoreDeleted?: Record<string, number>; restoreInserted?: number; restoreRowErrors?: number }[]>;
     };
     traces: {
-        get: (args: { organizationId: Id<"organizations">; traceId: unknown }) => Promise<{ attributes?: Record<string, string>; completionTokens?: number; durationMs: number; endedAt: number; evaluations?: { label?: string; name: string; score: number; }[]; functionPath?: string; input?: string; kind?: "worker" | "container" | "generation"; level: "info" | "error"; model?: string; name: string; output?: string; parentSpanId?: string; promptTokens?: number; sessionId?: string; spanId: string; startedAt: number; statusMessage?: string; traceId: string }[]>;
-        getArchived: (args: { organizationId: Id<"organizations">; traceId: unknown }) => Promise<{ attributes?: Record<string, string>; completionTokens?: number; durationMs: number; endedAt: number; evaluations?: { label?: string; name: string; score: number; }[]; functionPath?: string; input?: string; kind?: "worker" | "container" | "generation"; level: "info" | "error"; model?: string; name: string; output?: string; parentSpanId?: string; promptTokens?: number; sessionId?: string; spanId: string; startedAt: number; statusMessage?: string; traceId: string }[]>;
+        get: (args: { organizationId: Id<"organizations">; traceId: unknown }) => Promise<{ attributes?: Record<string, string>; completionTokens?: number; durationMs: number; endedAt: number; evaluations?: { label?: string; name: string; score: number; }[]; functionPath?: string; input?: string; kind?: "container" | "generation" | "worker"; level: "error" | "info"; model?: string; name: string; output?: string; parentSpanId?: string; promptTokens?: number; sessionId?: string; spanId: string; startedAt: number; statusMessage?: string; traceId: string }[]>;
+        getArchived: (args: { organizationId: Id<"organizations">; traceId: unknown }) => Promise<{ attributes?: Record<string, string>; completionTokens?: number; durationMs: number; endedAt: number; evaluations?: { label?: string; name: string; score: number; }[]; functionPath?: string; input?: string; kind?: "container" | "generation" | "worker"; level: "error" | "info"; model?: string; name: string; output?: string; parentSpanId?: string; promptTokens?: number; sessionId?: string; spanId: string; startedAt: number; statusMessage?: string; traceId: string }[]>;
         list: (args: { deploymentId?: Id<"deployments">; errorOnly?: boolean; from?: number; functionPath?: unknown; limit?: number; minDurationMs?: number; organizationId: Id<"organizations">; to?: number }) => Promise<{ durationMs: number; endedAt: number; errorCount: number; rootFunctionPath?: string; rootName: string; spanCount: number; startedAt: number; traceId: string }[]>;
         listArchived: (args: { from: number; limit?: number; organizationId: Id<"organizations">; to: number }) => Promise<{ durationMs: number; endedAt: number; errorCount: number; rootFunctionPath?: string; rootName: string; spanCount: number; startedAt: number; traceId: string }[]>;
     };
@@ -1550,7 +1550,7 @@ export interface Caller {
         summary: (args: { organizationId: Id<"organizations"> }) => Promise<{ avgLatencyMs?: number; consecutiveFailures: number; deploymentId: Id<"deployments">; lastCheckedAt: number; ok: boolean; sampleCount: number; upFraction: number }[]>;
     };
     usage: {
-        billingSummary: (args: { deployKey: unknown; organizationId: Id<"organizations">; periodStart?: number }) => Promise<{ breakdown: import("../../src/billing/spend.js").SpendLine[]; level: import("../../src/billing/spend.js").SpendLevel; periodEnd: number; periodStart: number; projectedSpendMinor: number; spendMinor: number; suspended: boolean; unmeasured: import("../../src/billing/usage.js").UnmeasuredMeter[]; capMinor: number | null; warnMinor: number | null }>;
+        billingSummary: (args: { deployKey: unknown; organizationId: Id<"organizations">; periodStart?: number }) => Promise<{ breakdown: import("../../src/billing/spend.js").SpendLine[]; level: import("../../src/billing/spend.js").SpendLevel; periodEnd: number; periodStart: number; projectedSpendMinor: number; spendMinor: number; suspended: boolean; unmeasured: import("../../src/billing/usage.js").UnmeasuredMeter[]; capMinor: null | number; warnMinor: null | number }>;
         enforceSpendCaps: (args?: {}) => Promise<{ suspended: number; unsuspended: number; warned: number; }>;
         ingest: (args: { deployKey: unknown; deploymentId?: Id<"deployments">; kind: "aeDataPoints" | "aeReadQueries" | "browserHours" | "containerCpuSeconds" | "containerDiskGbSeconds" | "containerMemoryGibSeconds" | "cpuMs" | "d1RowsRead" | "d1RowsWritten" | "d1StorageGbMonths" | "doDurationGbS" | "doRequests" | "doRowsRead" | "doRowsWritten" | "doStorageGbMonths" | "imagesDelivered" | "imagesStored" | "imagesTransformations" | "kvDeletes" | "kvLists" | "kvReads" | "kvStorageGbMonths" | "kvWrites" | "logEvents" | "logpushRequests" | "queueOperations" | "r2ClassAOps" | "r2ClassBOps" | "r2StorageGbMonths" | "requests" | "vectorizeQueriedDimensions" | "vectorizeStoredDimensions" | "workersAiNeurons" | "workflowSteps" | "workflowStorageGbMonths"; organizationId: Id<"organizations">; periodStart: number; quantity: number }) => Promise<Id<"platformUsage">>;
         meteringStatus: (args: { organizationId: Id<"organizations"> }) => Promise<{ family: import("../../src/targets/driver.js").UsageFamily; message: string; source: string }[]>;
@@ -1560,7 +1560,7 @@ export interface Caller {
         rollup: (args?: {}) => Promise<{ compacted: number; }>;
         series: (args: { organizationId: Id<"organizations">; periodStart: number }) => Promise<{ costMinor: number; cpuMs: number; day: number; requests: number; }[]>;
         setSpendWarning: (args: { organizationId: Id<"organizations">; warnMinor: number | null }) => Promise<void>;
-        spendStatus: (args: { organizationId: Id<"organizations"> }) => Promise<{ periodStart: number; warnCustomized: boolean; level: import("../../src/billing/spend.js").SpendLevel; spendMinor: number; capMinor: number | null; warnMinor: number | null }>;
+        spendStatus: (args: { organizationId: Id<"organizations"> }) => Promise<{ periodStart: number; warnCustomized: boolean; level: import("../../src/billing/spend.js").SpendLevel; spendMinor: number; capMinor: null | number; warnMinor: null | number }>;
         summary: (args: { organizationId: Id<"organizations">; periodStart: number }) => Promise<import("../../src/billing/usage.js").UsageTotals>;
     };
 }

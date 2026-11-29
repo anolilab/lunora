@@ -11,7 +11,7 @@ export interface InternalApiTypes {
         retryPrivacyRequest: FunctionReference<"mutation", { requestId: string }, { requestId: string; status: "restarted"; }>;
     };
     requests: {
-        exportFile: FunctionReference<"query", { key: string }, null | import("../privacy-files.js").StoredFile>;
+        exportFile: FunctionReference<"query", { key: string }, import("../privacy-files.js").StoredFile | null>;
         privacyPort: FunctionReference<"mutation", { method: string; payload: string }, string>;
         privacySweep: FunctionReference<"mutation", {}, { expired: string[]; purged: number; }>;
         privacyTick: FunctionReference<"mutation", {}, { approaching: string[]; overdue: string[]; }>;

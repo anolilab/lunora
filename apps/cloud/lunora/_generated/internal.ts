@@ -24,7 +24,7 @@ export interface InternalApiTypes {
     boxes: {
         authorizeDiagnose: FunctionReference<"mutation", { id: Id<"boxes">; organizationId: Id<"organizations"> }, { slug: string; }>;
         enrol: FunctionReference<"mutation", { hashedToken: unknown; ipv4?: unknown; ipv6?: unknown; publicKey: unknown; singleTrust: boolean; versions: { caddy: unknown; celld: unknown; hostd: unknown } }, { boxId: Id<"boxes">; created: boolean; ipv4?: string; ipv6?: string; organizationId: Id<"organizations">; slug: string }>;
-        identity: FunctionReference<"query", { boxId: Id<"boxes"> }, { organizationId: Id<"organizations">; publicKey: string; revoked: boolean; slug: string; } | null>;
+        identity: FunctionReference<"query", { boxId: Id<"boxes"> }, null | { organizationId: Id<"organizations">; publicKey: string; revoked: boolean; slug: string; }>;
         ownsDeployment: FunctionReference<"query", { boxId: Id<"boxes">; deploymentId: Id<"deployments"> }, boolean>;
         recordDns: FunctionReference<"mutation", { boxId: Id<"boxes">; dnsError: null | unknown }, void>;
         revoke: FunctionReference<"mutation", { id: Id<"boxes">; organizationId: Id<"organizations"> }, { ipv4?: string; ipv6?: string; slug: string; }>;
@@ -38,17 +38,17 @@ export interface InternalApiTypes {
         fail: FunctionReference<"mutation", { buildId: Id<"builds">; error: string; runnerId: string }, void>;
         recordAdvisory: FunctionReference<"mutation", { advisory: { cacheKey: unknown; detail: unknown; file: unknown; level: "WARN" | "INFO"; line: number; location?: "bundle" | "source"; name: unknown; remediation: unknown; title: unknown }; buildId: Id<"builds">; runnerId: string }, void>;
         recordPush: FunctionReference<"mutation", { before?: unknown; branch: unknown; changes: { files: Array<string> } | { unknown: string }; commitSha: unknown; deliveryId?: unknown; fromFork?: boolean; installationId: number; pullRequest?: number; repository: unknown; trigger: "push" | "pull_request" }, ({ buildId: Id<"builds">; pathFiltered?: true; projectId: Id<"projects">; reused: boolean; skipped?: string; } | { duplicate: true; pathFiltered?: true; projectId: Id<"projects">; skipped?: string; })[]>;
-        releaseTarget: FunctionReference<"query", { buildId: Id<"builds"> }, null | import("../../src/builds/release.js").BuildReleaseTarget>;
-        reportTarget: FunctionReference<"query", { buildId: Id<"builds"> }, { commitSha: string; installationId: number; repository: string; } | null>;
+        releaseTarget: FunctionReference<"query", { buildId: Id<"builds"> }, import("../../src/builds/release.js").BuildReleaseTarget | null>;
+        reportTarget: FunctionReference<"query", { buildId: Id<"builds"> }, null | { commitSha: string; installationId: number; repository: string; }>;
         reusableRelease: FunctionReference<"query", { buildId: Id<"builds"> }, null | { advisories?: import("../../src/builds/runner.js").BuildAdvisory[]; bundleHash: string; cronSpecs?: string[]; deploymentId: string }>;
     };
     catalog: {
         abandonInstall: FunctionReference<"mutation", { installId: Id<"catalogInstalls"> }, void>;
         advanceIndexState: FunctionReference<"mutation", { indexUrl: unknown; issuedAt: number; keyId: unknown }, { accepted: boolean; }>;
-        claimInstall: FunctionReference<"mutation", { installedBy: unknown; organizationId: Id<"organizations">; projectId: Id<"projects">; slug: unknown; version: unknown }, { busy: true; } | { busy: false; installId: string; }>;
+        claimInstall: FunctionReference<"mutation", { installedBy: unknown; organizationId: Id<"organizations">; projectId: Id<"projects">; slug: unknown; version: unknown }, { busy: false; installId: string; } | { busy: true; }>;
         finishInstall: FunctionReference<"mutation", { deploymentId: unknown; installId: Id<"catalogInstalls"> }, void>;
         holdsClaim: FunctionReference<"query", { installId: Id<"catalogInstalls"> }, boolean>;
-        indexStateIssuedAt: FunctionReference<"query", { indexUrl: unknown }, number | null>;
+        indexStateIssuedAt: FunctionReference<"query", { indexUrl: unknown }, null | number>;
     };
     cells: {
         register: FunctionReference<"mutation", { cloudflareAccountId: string; config?: Record<string, string>; dispatchNamespacePrefix: string; jurisdiction?: string; name: string; target?: "celld-vps" | "cloudflare-wfp" | "cloudflare-workers" }, Id<"cells">>;
@@ -69,10 +69,10 @@ export interface InternalApiTypes {
         removeReleaseKey: FunctionReference<"mutation", { buildId: Id<"builds">; id: Id<"deployKeys"> }, void>;
     };
     deployments: {
-        adminTarget: FunctionReference<"query", { adminMethod: string; adminPath: string; deploymentId: Id<"deployments">; organizationId: Id<"organizations"> }, { adminToken?: string; adminTokenCiphertext?: string; adminTokenIv?: string; url: string; } | null>;
+        adminTarget: FunctionReference<"query", { adminMethod: string; adminPath: string; deploymentId: Id<"deployments">; organizationId: Id<"organizations"> }, null | { adminToken?: string; adminTokenCiphertext?: string; adminTokenIv?: string; url: string; }>;
         cleanupExpiredPreviews: FunctionReference<"mutation", {}, { destroyed: number; }>;
         closePreview: FunctionReference<"mutation", { branch: unknown; installationId: number; repository: unknown }, { destroyed: number; }>;
-        ejectTarget: FunctionReference<"query", { deployKey: unknown; deploymentId: Id<"deployments"> }, { adminToken?: string; adminTokenCiphertext?: string; adminTokenIv?: string; organizationId: Id<"organizations">; projectSlug: string; scriptName: string; url: string; } | null>;
+        ejectTarget: FunctionReference<"query", { deployKey: unknown; deploymentId: Id<"deployments"> }, null | { adminToken?: string; adminTokenCiphertext?: string; adminTokenIv?: string; organizationId: Id<"organizations">; projectSlug: string; scriptName: string; url: string; }>;
         pruneSuperseded: FunctionReference<"mutation", {}, { pruned: number; }>;
         releaseTarget: FunctionReference<"query", { deployKey?: unknown; id: Id<"deployments">; organizationId: Id<"organizations"> }, { adminToken?: string; adminTokenCiphertext?: string; adminTokenIv?: string; alias: string; cronSpecs?: string[]; kind: "dev" | "preview" | "production"; liveDeploymentId?: Id<"deployments">; projectId: Id<"projects">; runtime?: "worker"; target?: string }>;
         rollback: FunctionReference<"mutation", { deployKey?: unknown; expectedLiveId?: Id<"deployments">; id: Id<"deployments">; organizationId: Id<"organizations"> }, { scriptName: string; version?: number; }>;
@@ -95,7 +95,7 @@ export interface InternalApiTypes {
         bind: FunctionReference<"mutation", { installationId: number; organizationId: Id<"organizations">; userId: string }, void>;
         record: FunctionReference<"mutation", { accountLogin: string; installationId: number; installedByGithubId?: number; installedByLogin?: string }, Id<"githubInstallations">>;
         remove: FunctionReference<"mutation", { installationId: number }, void>;
-        stagedInstaller: FunctionReference<"query", { installationId: number }, { installedByGithubId?: number; } | null>;
+        stagedInstaller: FunctionReference<"query", { installationId: number }, null | { installedByGithubId?: number; }>;
     };
     halts: {
         aliasHalted: FunctionReference<"query", { alias: string }, boolean>;
@@ -104,18 +104,18 @@ export interface InternalApiTypes {
         operatorHalt: FunctionReference<"mutation", { action: "halt" | "resume"; deploymentId?: Id<"deployments">; organizationId: Id<"organizations"> }, import("../../src/deploy/halt.js").HaltRequestResult | { resumed: string[]; }>;
     };
     hostd_releases: {
-        envelope: FunctionReference<"query", { releaseId: unknown }, string | null>;
-        get: FunctionReference<"query", { releaseId: unknown }, null | { channel: "stable" | "canary"; createdAt: number; keyId: string; releaseId: string; versions: { caddy: string; celld: string; hostd: string; } }>;
+        envelope: FunctionReference<"query", { releaseId: unknown }, null | string>;
+        get: FunctionReference<"query", { releaseId: unknown }, null | { channel: "canary" | "stable"; createdAt: number; keyId: string; releaseId: string; versions: { caddy: string; celld: string; hostd: string; } }>;
         store: FunctionReference<"mutation", { channel?: "stable" | "canary"; envelope: unknown; keyId: unknown; releaseId: unknown; versions: { caddy: unknown; celld: unknown; hostd: unknown } }, { created: boolean; }>;
     };
     logs: {
         ingestInternal: FunctionReference<"mutation", { lines: Array<{ createdAt?: number; fields?: Record<string, unknown>; functionPath?: string; level: "trace" | "debug" | "info" | "log" | "warn" | "error" | "fatal"; message: string; shardKey?: string; spanId?: string; traceId?: string; userId?: string }>; organizationId: Id<"organizations">; scriptName: unknown }, { ingested: number; }>;
-        orgForScript: FunctionReference<"query", { scriptName: unknown }, { organizationId: Id<"organizations">; } | null>;
+        orgForScript: FunctionReference<"query", { scriptName: unknown }, null | { organizationId: Id<"organizations">; }>;
         prune: FunctionReference<"mutation", {}, { pruned: number; }>;
     };
     members: {
         operatorPromoteOwner: FunctionReference<"mutation", { organizationId: Id<"organizations">; userId: unknown }, { memberId: string; promoted: boolean; }>;
-        roleForUser: FunctionReference<"query", { allowedRoles: Array<"admin" | "member" | "owner" | "viewer">; organizationId: Id<"organizations">; userId: unknown }, "owner" | "admin" | "member" | "viewer">;
+        roleForUser: FunctionReference<"query", { allowedRoles: Array<"admin" | "member" | "owner" | "viewer">; organizationId: Id<"organizations">; userId: unknown }, "admin" | "member" | "owner" | "viewer">;
     };
     metrics: {
         prune: FunctionReference<"mutation", {}, { pruned: number; }>;
@@ -125,7 +125,7 @@ export interface InternalApiTypes {
         purgeDeleted: FunctionReference<"mutation", {}, { purged: number; }>;
     };
     projects: {
-        byGithubRepo: FunctionReference<"query", { repository: unknown }, { organizationId: Id<"organizations">; projectId: Id<"projects">; slug: string; } | null>;
+        byGithubRepo: FunctionReference<"query", { repository: unknown }, null | { organizationId: Id<"organizations">; projectId: Id<"projects">; slug: string; }>;
         placement: FunctionReference<"query", { organizationId: Id<"organizations">; projectId: Id<"projects"> }, { cellName?: string; host?: { accountId: string; id: string; workersSubdomain: string; } | { id: string; slug: string; }; hostRevoked?: false | true; target?: string }>;
         verifyPreviewPassword: FunctionReference<"query", { password: unknown; scriptName: unknown }, { ok: boolean; }>;
     };
@@ -137,7 +137,7 @@ export interface InternalApiTypes {
         snapshotRows: FunctionReference<"query", { names: Array<unknown>; organizationId: Id<"organizations">; projectId: Id<"projects"> }, { ciphertext: string; cipherVersion?: null | number; environment: "all" | "dev" | "preview" | "production"; iv: string; name: string; }[]>;
     };
     telemetry: {
-        orgForDeployKey: FunctionReference<"query", { deployKey: unknown }, { organizationId: Id<"organizations">; } | null>;
+        orgForDeployKey: FunctionReference<"query", { deployKey: unknown }, null | { organizationId: Id<"organizations">; }>;
         pruneObservations: FunctionReference<"mutation", {}, { pruned: number; }>;
         servicesOutsideKeyProject: FunctionReference<"query", { deployKey: unknown; organizationId: Id<"organizations">; serviceNames: Array<string> }, { barred: string[]; projectScoped: boolean; }>;
     };
@@ -152,7 +152,7 @@ export interface InternalApiTypes {
         prune: FunctionReference<"mutation", {}, { pruned: number; }>;
     };
     usage: {
-        billingSummary: FunctionReference<"query", { deployKey: unknown; organizationId: Id<"organizations">; periodStart?: number }, { breakdown: import("../../src/billing/spend.js").SpendLine[]; level: import("../../src/billing/spend.js").SpendLevel; periodEnd: number; periodStart: number; projectedSpendMinor: number; spendMinor: number; suspended: boolean; unmeasured: import("../../src/billing/usage.js").UnmeasuredMeter[]; capMinor: number | null; warnMinor: number | null }>;
+        billingSummary: FunctionReference<"query", { deployKey: unknown; organizationId: Id<"organizations">; periodStart?: number }, { breakdown: import("../../src/billing/spend.js").SpendLine[]; level: import("../../src/billing/spend.js").SpendLevel; periodEnd: number; periodStart: number; projectedSpendMinor: number; spendMinor: number; suspended: boolean; unmeasured: import("../../src/billing/usage.js").UnmeasuredMeter[]; capMinor: null | number; warnMinor: null | number }>;
         enforceSpendCaps: FunctionReference<"mutation", {}, { suspended: number; unsuspended: number; warned: number; }>;
         overageWatermark: FunctionReference<"query", { organizationId: Id<"organizations">; periodStart: number }, { debitedCredits: number; }>;
         record: FunctionReference<"mutation", { deploymentId?: Id<"deployments">; kind: "aeDataPoints" | "aeReadQueries" | "browserHours" | "containerCpuSeconds" | "containerDiskGbSeconds" | "containerMemoryGibSeconds" | "cpuMs" | "d1RowsRead" | "d1RowsWritten" | "d1StorageGbMonths" | "doDurationGbS" | "doRequests" | "doRowsRead" | "doRowsWritten" | "doStorageGbMonths" | "imagesDelivered" | "imagesStored" | "imagesTransformations" | "kvDeletes" | "kvLists" | "kvReads" | "kvStorageGbMonths" | "kvWrites" | "logEvents" | "logpushRequests" | "queueOperations" | "r2ClassAOps" | "r2ClassBOps" | "r2StorageGbMonths" | "requests" | "vectorizeQueriedDimensions" | "vectorizeStoredDimensions" | "workersAiNeurons" | "workflowSteps" | "workflowStorageGbMonths"; organizationId: Id<"organizations">; periodStart: number; quantity: number }, Id<"platformUsage">>;
