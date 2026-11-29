@@ -2038,6 +2038,53 @@ interface SchemaDerivations {
 
 const schemaDerivationCache = new WeakMap<SchemaLike, SchemaDerivations>();
 
+/**
+ * A read-only face over a shared `Set`. The writer publishes these collections, and a handler holding `ctx.db` could
+ * otherwise call `add` on the real instance and change what every later request on the isolate sees; the backing
+ * collection is closed over, so not even `Set.prototype.add.call` reaches it.
+ */
+const readonlySetView = <T>(set: ReadonlySet<T>): ReadonlySet<T> => {
+    const view: ReadonlySet<T> = Object.freeze({
+        entries: () => set.entries(),
+        forEach: (callback: (value: T, key: T, owner: ReadonlySet<T>) => void, thisArgument?: unknown) => {
+            for (const value of set) {
+                callback.call(thisArgument, value, value, view);
+            }
+        },
+        has: (value: T) => set.has(value),
+        keys: () => set.keys(),
+        get size() {
+            return set.size;
+        },
+        values: () => set.values(),
+        [Symbol.iterator]: () => set.values(),
+    });
+
+    return view;
+};
+
+/** The `Map` counterpart of {@link readonlySetView}. */
+const readonlyMapView = <K, V>(map: ReadonlyMap<K, V>): ReadonlyMap<K, V> => {
+    const view: ReadonlyMap<K, V> = Object.freeze({
+        entries: () => map.entries(),
+        forEach: (callback: (value: V, key: K, owner: ReadonlyMap<K, V>) => void, thisArgument?: unknown) => {
+            for (const [key, value] of map) {
+                callback.call(thisArgument, value, key, view);
+            }
+        },
+        get: (key: K) => map.get(key),
+        has: (key: K) => map.has(key),
+        keys: () => map.keys(),
+        get size() {
+            return map.size;
+        },
+        values: () => map.values(),
+        [Symbol.iterator]: () => map.entries(),
+    });
+
+    return view;
+};
+
 const schemaDerivations = (schema: SchemaLike): SchemaDerivations => {
     const cached = schemaDerivationCache.get(schema);
 
@@ -2045,7 +2092,7 @@ const schemaDerivations = (schema: SchemaLike): SchemaDerivations => {
         return cached;
     }
 
-    const relationEdges = Object.freeze(deriveRelationEdges(schema));
+    const relationEdges = Object.freeze(deriveRelationEdges(schema).map((edge) => Object.freeze(edge)));
     const checkedForeignKeys = new Map<string, RelationEdge[]>();
     const sameShard = (table: string): boolean => (schema.tables[table]?.shardMode?.kind ?? "root") === "root";
 
@@ -2061,10 +2108,10 @@ const schemaDerivations = (schema: SchemaLike): SchemaDerivations => {
 
     const derived: SchemaDerivations = {
         checkedForeignKeys,
-        deleteRereadTables: deriveDeleteRereadTables(schema),
+        deleteRereadTables: readonlySetView(deriveDeleteRereadTables(schema)),
         relationEdges,
         relationWrites: describeSchemaRelationWrites(schema),
-        softDeleteFields: deriveSoftDeleteFields(schema),
+        softDeleteFields: readonlyMapView(deriveSoftDeleteFields(schema)),
     };
 
     schemaDerivationCache.set(schema, derived);

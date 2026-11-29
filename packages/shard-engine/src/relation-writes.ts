@@ -172,6 +172,14 @@ const describeSchemaRelationWrites = (schema: SchemaLike): SchemaRelationWrites 
     const throughTables: string[] = [];
 
     for (const [tableName, forTable] of Object.entries(map)) {
+        for (const info of Object.values(forTable)) {
+            if (info.through !== undefined) {
+                Object.freeze(info.through);
+            }
+
+            Object.freeze(info);
+        }
+
         Object.freeze(forTable);
 
         if (Object.values(forTable).some((info) => info.through !== undefined)) {
@@ -199,7 +207,8 @@ const bindRelationWrites = (described: SchemaRelationWrites, inTransaction?: () 
 
         for (const [name, info] of Object.entries(forTable)) {
             if (info.through !== undefined) {
-                forTable[name] = { ...info, refusalNow };
+                // `through` is the shared, already-frozen object; only the descriptor itself is this writer's.
+                forTable[name] = Object.freeze({ ...info, refusalNow });
             }
         }
 

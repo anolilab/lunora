@@ -123,6 +123,67 @@ describe("ctx-db schema derivations", () => {
         expect(writerFor(schema).relationEdges?.map((edge) => edge.name)).toStrictEqual(["comments.postId"]);
     });
 
+    it("freezes each shared edge so one writer cannot rewrite another's foreign-key checks", () => {
+        expect.assertions(2);
+
+        const schema = blogSchema();
+        const [edge] = writerFor(schema).relationEdges ?? [];
+
+        expect(() => {
+            (edge as { column: string }).column = "title";
+        }).toThrow(TypeError);
+        expect(writerFor(schema).relationEdges?.[0]?.column).toBe("postId");
+    });
+
+    it("freezes each shared relation-write descriptor", () => {
+        expect.assertions(2);
+
+        const schema = blogSchema();
+        const descriptor = writerFor(schema).relationWrites?.["comments"]?.["post"];
+
+        expect(() => {
+            (descriptor as { field: string }).field = "body";
+        }).toThrow(TypeError);
+        expect(writerFor(schema).relationWrites?.["comments"]?.["post"]).toMatchObject({ field: "postId" });
+    });
+
+    it("freezes a many-to-many descriptor and its join table in every writer's copy", () => {
+        expect.assertions(3);
+
+        const schema = taggedSchema();
+        const descriptor = writerFor(schema).relationWrites?.["articles"]?.["tags"];
+
+        expect(() => {
+            (descriptor as { table: string }).table = "articles";
+        }).toThrow(TypeError);
+        expect(() => {
+            (descriptor?.through as { table: string }).table = "tags";
+        }).toThrow(TypeError);
+        expect(writerFor(schema).relationWrites?.["articles"]?.["tags"]).toMatchObject({
+            table: "tags",
+            through: { from: "articleId", table: "articleTags", to: "tagId" },
+        });
+    });
+
+    it("publishes the shared soft-delete and delete re-read collections read-only", () => {
+        expect.assertions(4);
+
+        const schema = blogSchema();
+        const first = writerFor(schema);
+
+        expect(() => {
+            Map.prototype.set.call(first.softDeleteFields, "comments", "body");
+        }).toThrow(TypeError);
+        expect(() => {
+            Set.prototype.add.call(first.deleteRereadTables, "comments");
+        }).toThrow(TypeError);
+
+        const second = writerFor(schema);
+
+        expect([...(second.softDeleteFields ?? [])]).toStrictEqual([["posts", "deletedAt"]]);
+        expect(second.deleteRereadTables?.has("comments")).toBe(false);
+    });
+
     it("answers a many-to-many write's transaction state per writer", () => {
         expect.assertions(4);
 
