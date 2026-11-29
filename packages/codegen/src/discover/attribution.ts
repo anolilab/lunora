@@ -155,7 +155,10 @@ const exportNamesByLocalOf = (sourceFile: SourceFile): ReadonlyMap<string, Reado
  * `[]` for one the module does not export. A binding nested in a function is
  * never exported.
  */
-const exportNamesOfDeclaration = (declaration: BindingElement | FunctionDeclaration | VariableDeclaration): ReadonlyArray<string> => {
+/** Per-declaration {@link exportNamesOfDeclaration} answers, keyed by the compiler node so a re-parse recomputes. */
+const DECLARATION_EXPORT_NAMES = new WeakMap<ts.Node, ReadonlyArray<string>>();
+
+const exportNamesOfDeclarationUncached = (declaration: BindingElement | FunctionDeclaration | VariableDeclaration): ReadonlyArray<string> => {
     const statement = Node.isBindingElement(declaration) ? declaration.getFirstAncestorByKind(SyntaxKind.VariableStatement) : undefined;
     const variableStatement = Node.isVariableDeclaration(declaration) ? declaration.getVariableStatement() : undefined;
     const holder = Node.isFunctionDeclaration(declaration) ? declaration : (statement ?? variableStatement);
@@ -167,6 +170,18 @@ const exportNamesOfDeclaration = (declaration: BindingElement | FunctionDeclarat
     const name = Node.isFunctionDeclaration(declaration) ? (declaration.getName() ?? "default") : declaration.getName();
 
     return exportNamesByLocalOf(declaration.getSourceFile()).get(name) ?? [];
+};
+
+// Syntax only, so keyed by node rather than by checker. Every attribution pass asks again about each declaration.
+const exportNamesOfDeclaration = (declaration: BindingElement | FunctionDeclaration | VariableDeclaration): ReadonlyArray<string> => {
+    let names = DECLARATION_EXPORT_NAMES.get(declaration.compilerNode);
+
+    if (names === undefined) {
+        names = exportNamesOfDeclarationUncached(declaration);
+        DECLARATION_EXPORT_NAMES.set(declaration.compilerNode, names);
+    }
+
+    return names;
 };
 
 /**
@@ -596,11 +611,23 @@ const exportedNameOf = (declaration: TopLevelDeclaration): string | undefined =>
  * `export default a`. The per-procedure feeders walk these, so a procedure
  * exported only by a specifier gets the same lints as `export const`.
  */
-const exportedVariableDeclarationsOf = (sourceFile: SourceFile): VariableDeclaration[] =>
-    sourceFile
-        .getVariableStatements()
-        .flatMap((statement) => statement.getDeclarations())
-        .filter((declaration) => exportedNameOf(declaration) !== undefined);
+/** Per-file {@link exportedVariableDeclarationsOf} lists, keyed by the compiler node so a re-parse rebuilds them. */
+const EXPORTED_VARIABLES = new WeakMap<ts.SourceFile, ReadonlyArray<VariableDeclaration>>();
+
+// Shared between the feeders that ask for it, so callers must not mutate it (the readonly type says so).
+const exportedVariableDeclarationsOf = (sourceFile: SourceFile): ReadonlyArray<VariableDeclaration> => {
+    let declarations = EXPORTED_VARIABLES.get(sourceFile.compilerNode);
+
+    if (declarations === undefined) {
+        declarations = sourceFile
+            .getVariableStatements()
+            .flatMap((statement) => statement.getDeclarations())
+            .filter((declaration) => exportedNameOf(declaration) !== undefined);
+        EXPORTED_VARIABLES.set(sourceFile.compilerNode, declarations);
+    }
+
+    return declarations;
+};
 
 /**
  * The name a registration that is NOT a procedure (an agent, container,
