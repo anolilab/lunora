@@ -14366,6 +14366,10 @@ abstract class ShardDO {
                         // A clean resolve to "nothing to deliver" still ends the failure streak.
                         this.subscriptionFailures.clear(ws, subId);
                         this.noteUnrecordedQuery(ws, subId);
+                        // Says nothing about what the query read: the warm memo stays as it is, but neither a restored
+                        // memo nor the persisted set may keep skipping writes outside the tables an earlier run read.
+                        this.socketIndex.forgetRestoredMemo(ws, subId);
+                        this.dropSubscriptionTables(ws, subId);
 
                         return;
                     }
@@ -17034,6 +17038,26 @@ abstract class ShardDO {
     }
 
     /**
+     * Remove `subId`'s persisted table set, if it has one, so after a wake it counts as unknown and
+     * re-runs. The attachment without the entry is smaller than the one the runtime holds, so it fits.
+     */
+    private dropSubscriptionTables(ws: ShardSocketLike, subId: string): void {
+        if (ownEntry(this.readAttachment(ws).subTables, subId) === undefined) {
+            return;
+        }
+
+        const next = this.readAttachmentCopy(ws);
+
+        takeEntry(next.subTables, subId);
+
+        try {
+            this.writeAttachment(ws, next);
+        } catch {
+            /* the socket is gone; nothing will wake it */
+        }
+    }
+
+    /**
      * Fold the tables `subId`'s memo just recorded into the attachment's `subTables`, the
      * copy of its dependency set that outlives hibernation. Every memo table write goes
      * through here: the persisted set may over-cover a cold memo, never under-cover it.
@@ -17057,22 +17081,9 @@ abstract class ShardDO {
 
         const persisted = ownEntry(attachment.subTables, subId);
         const memo = this.socketIndex.memo(ws, subId);
-        const drop = (): void => {
-            const next = this.readAttachmentCopy(ws);
-
-            takeEntry(next.subTables, subId);
-
-            try {
-                this.writeAttachment(ws, next);
-            } catch {
-                /* the socket is gone; nothing will wake it */
-            }
-        };
 
         if (memo === undefined || memo.retryData === true || memo.tables.has(ADMIN_WILDCARD)) {
-            if (persisted !== undefined) {
-                drop();
-            }
+            this.dropSubscriptionTables(ws, subId);
 
             return;
         }
@@ -17083,9 +17094,7 @@ abstract class ShardDO {
 
         // The memo outgrew its entry, which would now under-cover it, so the entry goes even when no widening is tried.
         if (this.tableSetsRefused.has(ws)) {
-            if (persisted !== undefined) {
-                drop();
-            }
+            this.dropSubscriptionTables(ws, subId);
 
             return;
         }
@@ -17101,9 +17110,7 @@ abstract class ShardDO {
         } catch {
             this.tableSetsRefused.add(ws);
 
-            if (persisted !== undefined) {
-                drop();
-            }
+            this.dropSubscriptionTables(ws, subId);
         }
     }
 

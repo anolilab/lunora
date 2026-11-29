@@ -829,4 +829,50 @@ describe("subscription refresh after a hibernation wake", () => {
         expect(ws.refused).toBe(2);
         expect(ws.attachment?.subTables).toBeUndefined();
     });
+
+    it("forgets a stored table set once a run resolves to no result, so a write after a wake re-runs it", async () => {
+        expect.assertions(3);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
+        await subscribe(shard, ws, "sub-feed", "feed:list");
+        shard.outcomes.delete("feed:list");
+        await shard.write("a");
+
+        expect(ws.attachment?.subTables).toEqual({});
+
+        const woken = wake(state, new Map([["feed:list", outcome({ version: 2 }, "z")]]));
+
+        await woken.write("z");
+
+        expect(woken.runs("feed:list")).toBe(1);
+        expect(ws.attachment?.subTables).toEqual({ "sub-feed": ["z"] });
+    });
+
+    it("re-runs a restored subscription on the next unrelated write once its first run after a wake had no result", async () => {
+        expect.assertions(2);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
+        await subscribe(shard, ws, "sub-feed", "feed:list");
+
+        // No outcome on the woken instance: its first run resolves to nothing.
+        const woken = wake(state, new Map());
+
+        await woken.write("a");
+
+        expect(ws.attachment?.subTables).toEqual({});
+
+        await woken.write("unrelated");
+
+        expect(woken.runs("feed:list")).toBe(2);
+    });
 });
