@@ -457,6 +457,7 @@ abstract class ShardDO {
     webSocketError(rawSocket: WebSocket, error: unknown): Promise<void>;
     alarm(): Promise<void>;
     abstract handleRpc(functionPath: string, args: Record<string, unknown>, headroom?: TransactionHeadroomTracker, scope?: QueryReadScope, bookmarks?: DispatchBookmark, sensitive?: SensitiveScope): Promise<unknown>;
+    flushBeforeClose(): void;
     protected admitPendingSocket(now: number, authenticated: boolean): boolean;
     protected refusePendingSocket(ws: ShardSocketLike): void;
     protected dropLiveSocket(connectionId: string | undefined): void;
