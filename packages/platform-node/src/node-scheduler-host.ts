@@ -378,9 +378,12 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
     );
     const selectJob = database.prepare<[string], JobRow>("SELECT * FROM _lunora_scheduler_jobs WHERE id = ?");
     const selectByState = database.prepare<[string], JobRow>("SELECT * FROM _lunora_scheduler_jobs WHERE state = ? ORDER BY scheduled_for");
-    const selectPendingDueBy = database.prepare<[number, number], Pick<JobRow, "claimed_at" | "id" | "scheduled_for">>(
-        "SELECT id, scheduled_for, claimed_at FROM _lunora_scheduler_jobs WHERE state = 'pending' AND scheduled_for <= ? ORDER BY scheduled_for LIMIT ?",
+    // A claimed row is eligible only once its claim was taken at or before the bound, so live
+    // claims (another process's, or this host's own deliveries) never take a place in the batch.
+    const selectPendingDueBy = database.prepare<[number, number, number], Pick<JobRow, "claimed_at" | "id" | "scheduled_for">>(
+        "SELECT id, scheduled_for, claimed_at FROM _lunora_scheduler_jobs WHERE state = 'pending' AND scheduled_for <= ? AND (claimed_at IS NULL OR claimed_at <= ?) ORDER BY scheduled_for LIMIT ?",
     );
+    const selectAnyPending = database.prepare<[], { found: number }>("SELECT 1 AS found FROM _lunora_scheduler_jobs WHERE state = 'pending' LIMIT 1");
     // `claimed_at` survives a cancel that lands mid-dispatch: if that attempt then
     // succeeds, the job ran, and `succeedClaimedJob` (keyed on the claim) records so.
     const cancelPendingJob = database.prepare<[number, string]>(
@@ -558,7 +561,33 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
         }
     };
 
+    let windowTimer: ReturnType<typeof setInterval> | undefined;
     let windowRetryTimer: ReturnType<typeof setTimeout> | undefined;
+
+    /**
+     * Keep the window interval referenced while any job is pending, and unreferenced otherwise. Job
+     * timers exist only inside the window, so without this a script that schedules a far-off job and
+     * has nothing else running would exit and leave the job for the next start, where a timer per
+     * job used to keep it up until the job fired. Suspended or closed, the host holds nothing open.
+     */
+    const holdProcessWhilePending = (): void => {
+        if (closed || suspended || !isOpen()) {
+            windowTimer?.unref();
+
+            return;
+        }
+
+        try {
+            if (selectAnyPending.get() === undefined) {
+                windowTimer?.unref();
+            } else {
+                windowTimer?.ref();
+            }
+        } catch {
+            // A failed read leaves the hold as it was; the next pass or job change reads again.
+        }
+    };
+
     /** Whether the last window pass hit {@link ARM_BATCH}, so more due rows may be waiting behind it. */
     let lastPassFull = false;
 
@@ -567,11 +596,16 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
      * by another process is due when its lease lapses, the rule {@link followUnclaimedJob} applies.
      * Runs from a timer, so a failed read is skipped rather than thrown: the next pass reads again.
      *
-     * The batch is the earliest {@link ARM_BATCH} rows, and it cannot be filled for good by rows
-     * that never leave it: a pending row stays early only while it is being delivered (here or by
-     * another process, at most {@link MAX_CONCURRENT_DELIVERIES} per process, each settling or
-     * losing its lease) or while its armed timer has not fired yet. A failed attempt moves its
-     * `scheduled_for` later, and success or parking takes it out of `pending`.
+     * The batch is the earliest {@link ARM_BATCH} eligible rows. A claimed row is eligible only
+     * when its lease lapses before the next interval pass (half a window from now), which is still
+     * soon enough to arm it on time: every claim's lease ends within a window of when it was taken.
+     * A live claim, renewed every {@link CLAIM_RENEW_MS} by whoever holds it (this host's own
+     * deliveries included), therefore never takes a place, however many there are. What can fill
+     * the batch is due rows with no claim, and each of those leaves it: its timer fires, and the
+     * delivery claims it, moves its `scheduled_for` later on failure, or takes it out of `pending`.
+     *
+     * The pass also decides whether the interval holds the process open; see
+     * {@link holdProcessWhilePending}.
      */
     const armDueWindow = (): void => {
         if (closed || suspended || !isOpen()) {
@@ -591,11 +625,12 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
             return;
         }
 
-        const horizon = Date.now() + ARM_WINDOW_MS;
+        const now = Date.now();
+        const horizon = now + ARM_WINDOW_MS;
         let rows: Pick<JobRow, "claimed_at" | "id" | "scheduled_for">[];
 
         try {
-            rows = selectPendingDueBy.all(horizon, ARM_BATCH);
+            rows = selectPendingDueBy.all(horizon, now + ARM_WINDOW_MS / 2 - CLAIM_LEASE_MS, ARM_BATCH);
         } catch {
             return;
         }
@@ -609,6 +644,8 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
                 armJob(row.id, due);
             }
         }
+
+        holdProcessWhilePending();
     };
 
     /**
@@ -798,6 +835,7 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
                     })
                     .finally(() => {
                         deliveringJobs.delete(id);
+                        holdProcessWhilePending();
                         startQueuedDeliveries();
 
                         // Only on a settle, not when a timer fires: a fired batch empties the queue
@@ -1023,6 +1061,7 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
             // A host that only cancels never completes a job or restarts, the other
             // two places finished rows are reclaimed.
             sweepTerminal.run(now - TERMINAL_RETENTION_MS);
+            holdProcessWhilePending();
 
             return cancelled;
         },
@@ -1072,6 +1111,7 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
                 }
 
                 armJob(id, dueAt);
+                holdProcessWhilePending();
 
                 return true;
             },
@@ -1134,6 +1174,7 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
             // eslint-disable-next-line unicorn/no-null -- writing SQL NULL into the nullable `retry` BLOB column; better-sqlite3 has no other spelling for it
             insertJob.run(id, functionPath, serialize(args), scheduledFor, scheduleOptions?.retry === undefined ? null : serialize(scheduleOptions.retry));
             armJob(id, scheduledFor);
+            holdProcessWhilePending();
 
             const job: ScheduledJob = { id, scheduledFor };
 
@@ -1146,9 +1187,9 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
     // Re-arm what the last process left behind, and keep looking. This is the loop that
     // makes the durability claim true rather than aspirational — without it the
     // rows above are a log of work nobody will ever do.
-    armDueWindow();
-    const windowTimer = setInterval(armDueWindow, ARM_WINDOW_MS / 2);
+    windowTimer = setInterval(armDueWindow, ARM_WINDOW_MS / 2);
     windowTimer.unref();
+    armDueWindow();
 
     // Declared rows are armed only by `declareCrons`: a process that does not
     // manage the declared set (an admin script on the same file) must neither
@@ -1171,7 +1212,10 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
         jobTimers.clear();
         cronTimers.clear();
         queuedJobs.clear();
+        // Unref'd before clearing as well, so nothing still holding the handle reads it as live.
+        windowTimer?.unref();
         clearInterval(windowTimer);
+        windowTimer = undefined;
         clearTimeout(windowRetryTimer);
         windowRetryTimer = undefined;
     };
@@ -1259,6 +1303,7 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
             const retry = decodeRetry(row.retry);
 
             parkJob.run((retry?.maxAttempts ?? DEFAULT_RETRY.maxAttempts) + 1, Date.now(), id);
+            holdProcessWhilePending();
 
             return true;
         },

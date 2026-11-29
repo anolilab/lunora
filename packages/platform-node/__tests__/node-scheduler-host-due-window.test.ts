@@ -17,11 +17,11 @@ const createSchema = (database: Database.Database): void => {
 };
 
 /** Write pending rows directly, as another process (or an earlier run) would have left them. */
-const seedJobs = (database: Database.Database, count: number, scheduledFor: number, claimedAt: number | null = null): string[] => {
+const seedJobs = (database: Database.Database, count: number, scheduledFor: number, claimedAt: number | null = null, prefix = "seeded"): string[] => {
     const insert = database.prepare<[string, Buffer, number, number | null]>(
         "INSERT INTO _lunora_scheduler_jobs (id, function_path, args, scheduled_for, claimed_at) VALUES (?, 'jobs:run', ?, ?, ?)",
     );
-    const ids = Array.from({ length: count }, (_, index) => `seeded-${String(index)}`);
+    const ids = Array.from({ length: count }, (_, index) => `${prefix}-${String(index)}`);
 
     database.transaction(() => {
         for (const id of ids) {
@@ -165,6 +165,83 @@ describe("createNodeSchedulerHost due window", () => {
             databaseA.close();
             databaseB.close();
             rmSync(directory, { force: true, recursive: true });
+        }
+    });
+
+    it("delivers a due unclaimed row even when a full batch of earlier rows is held by live claims", async () => {
+        expect.assertions(1);
+
+        vi.useFakeTimers({ now: NOW });
+
+        const database = new Database(":memory:");
+
+        createSchema(database);
+        // Claimed just now by other processes, and earlier in the order than the free row.
+        seedJobs(database, 1000, NOW.getTime() - 2000, NOW.getTime(), "held");
+        seedJobs(database, 1, NOW.getTime() - 1000, null, "free");
+
+        const delivered: string[] = [];
+        const host = createNodeSchedulerHost(database, {
+            onDispatch: (_functionPath, _args, job) => {
+                delivered.push(job.id);
+            },
+        });
+
+        try {
+            await vi.advanceTimersByTimeAsync(0);
+
+            expect(delivered).toStrictEqual(["free-0"]);
+        } finally {
+            host.dispose();
+            database.close();
+        }
+    });
+
+    it("holds the process open while a job is pending, and lets it go when none is or once suspended", async () => {
+        expect.assertions(6);
+
+        vi.useFakeTimers({ now: NOW });
+
+        // The window interval is the host's only long-lived handle; the spy is how the test reaches it.
+        const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+        const database = new Database(":memory:");
+        const delivered: string[] = [];
+        const host = createNodeSchedulerHost(database, {
+            onDispatch: (_functionPath, _args, job) => {
+                delivered.push(job.id);
+            },
+        });
+        const windowTimer = setIntervalSpy.mock.results[0]?.value as ReturnType<typeof setInterval>;
+
+        setIntervalSpy.mockRestore();
+
+        try {
+            expect(windowTimer.hasRef()).toBe(false);
+
+            const cancelled = await host.scheduler.schedule("jobs:run", {}, { delayMs: 60 * 60 * 1000 });
+
+            expect(windowTimer.hasRef()).toBe(true);
+
+            await host.scheduler.cancel(cancelled.id);
+
+            expect(windowTimer.hasRef()).toBe(false);
+
+            const job = await host.scheduler.schedule("jobs:run", {}, { delayMs: 60 * 60 * 1000 });
+
+            await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+
+            expect([delivered, windowTimer.hasRef()]).toStrictEqual([[job.id], false]);
+
+            await host.scheduler.schedule("jobs:run", {}, { delayMs: 60 * 60 * 1000 });
+
+            expect(windowTimer.hasRef()).toBe(true);
+
+            host.suspend();
+
+            expect(windowTimer.hasRef()).toBe(false);
+        } finally {
+            host.dispose();
+            database.close();
         }
     });
 
