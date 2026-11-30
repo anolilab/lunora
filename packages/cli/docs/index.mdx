@@ -1907,6 +1907,41 @@ unless you pass `--yes`; prefer `LUNORA_ADMIN_TOKEN` over `--token`, which is
 visible to other local processes through the process table. See
 [@lunora/seed](/docs/packages/seed) for using the same generator inside tests.
 
+### `lunora auth`
+
+`lunora auth seed <file>` makes sure the accounts in a JSON file exist on a worker, as real
+accounts you can sign in with: it calls the auth plane's idempotent `ensureUser` per user, then
+makes each organization and its memberships match the file. A second run changes only what
+differs. `lunora seed` is a different job: it fills schema tables with fake rows, and a generated
+`password` column is not a credential.
+
+```json
+{
+    "users": [
+        { "email": "ada@example.com", "name": "Ada", "role": "admin", "passwordEnv": "ADA_PASSWORD" },
+        { "email": "bob@example.com", "name": "Bob", "emailVerified": false }
+    ],
+    "organizations": [{ "slug": "acme", "name": "Acme", "owner": "ada@example.com", "members": [{ "email": "bob@example.com", "role": "member" }] }]
+}
+```
+
+```bash
+lunora auth seed accounts.json --password-env SEED_PASSWORD   # local dev worker; one shared password
+lunora auth seed accounts.json --dry-run                      # validate and print the plan, send nothing
+lunora auth seed accounts.json --prod --url https://staging.example.com --yes
+```
+
+Passwords come only from environment variables: a user's own `passwordEnv`, else the
+`--password-env` default. The file may not carry a `password` key, and a named variable that is
+unset fails the run before any request. A user with no password source is ensured without a
+credential. `emailVerified` defaults to `true`. An organization's `slug` must already be in the
+form the plane stores (lowercase letters, digits and single hyphens), its `owner` and every member
+must be users in the same file, and the owner's role is `owner`. Organizations are skipped with a
+message when the worker has no organization capability. Every write is root-only: use the root
+`LUNORA_ADMIN_TOKEN`, not a named token. Under `inviteOnly()` the plane mints the sign-up
+invitation for a new user itself. Exit codes follow the usual table, and any failed user or
+organization makes the run exit non-zero after the rest have been tried.
+
 ### `lunora shards`
 
 Maintains the shard registry, the record of which shards hold `.shardBy()` rows

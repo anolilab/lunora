@@ -179,6 +179,17 @@ interface AuthAdmin {
     disableTwoFactor?: (input: {
         userId: string;
     }) => Promise<void>;
+    ensureUser?: (input: {
+        data?: Record<string, unknown>;
+        email: string;
+        emailVerified?: boolean;
+        name: string;
+        password?: string;
+        role?: string | string[];
+    }) => Promise<{
+        created: boolean;
+        user: AuthUser;
+    }>;
     impersonateUser?: (input: {
         userId: string;
     }) => Promise<AuthImpersonation>;

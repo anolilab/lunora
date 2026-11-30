@@ -136,6 +136,14 @@ interface AuthAdmin {
     deleteOrgRole?: (input: { roleId: string }) => Promise<void>;
     deletePasskey?: (input: { passkeyId: string }) => Promise<void>;
     disableTwoFactor?: (input: { userId: string }) => Promise<void>;
+    ensureUser?: (input: {
+        data?: Record<string, unknown>;
+        email: string;
+        emailVerified?: boolean;
+        name: string;
+        password?: string;
+        role?: string | string[];
+    }) => Promise<{ created: boolean; user: AuthUser }>;
     impersonateUser?: (input: { userId: string }) => Promise<AuthImpersonation>;
     inviteMember?: (input: { email: string; inviterId?: string; organizationId: string; role?: string }) => Promise<Record<string, unknown>>;
     listAccounts?: (input: { userId: string }) => Promise<Record<string, unknown>[]>;
@@ -353,7 +361,9 @@ const buildAuditEntry = (
         return { ...base, outcome: "failure" };
     }
 
-    const { result } = settlement;
+    // `ensureUser` answers `{ created, user }`; every other op answers the row itself, which is what the rest reads.
+    const { result: answer } = settlement;
+    const result = typeof answer === "object" && answer !== null && "created" in answer && "user" in answer ? answer.user : answer;
 
     // A team, member or custom-role update names only its item; the row it returns carries the organization.
     const resultOrganizationId = audit.event.startsWith("org-") && detail["organizationId"] === undefined ? stringField(result, "organizationId") : undefined;
@@ -413,6 +423,7 @@ const AUTH_ADMIN_ERROR_STATUS: Record<string, number> = {
     ACCOUNT_NOT_FOUND: 404,
     API_KEY_NOT_FOUND: 404,
     API_KEY_STORAGE_UNSUPPORTED: 409,
+    EMAIL_PASSWORD_DISABLED: 409,
     INVITATION_NOT_FOUND: 404,
     INVITER_REQUIRED: 400,
     LAST_ORGANIZATION_OWNER: 409,
@@ -676,6 +687,28 @@ const AUTH_ROUTES: Record<string, AuthRouteDescriptor> = {
         },
         http: "POST",
         method: "createUser",
+    },
+    [`${AUTH_BASE}/users/ensure`]: {
+        audit: { event: "admin-user-ensure", resultId: "targetUserId", role: true },
+        build: ({ body }) => {
+            const { emailVerified } = body;
+
+            if (emailVerified !== undefined && typeof emailVerified !== "boolean") {
+                throw new LunoraError("`emailVerified` must be a boolean", { code: "BAD_REQUEST", status: 400 });
+            }
+
+            return {
+                data: optionalBodyObject(body, "data"),
+                email: requireBodyString(body, "email"),
+                emailVerified,
+                name: requireBodyString(body, "name"),
+                password: optionalBodyString(body, "password"),
+                // Optional, but never blank: an empty role would clear the one the user has.
+                role: body["role"] === undefined ? undefined : requireRole(body),
+            };
+        },
+        http: "POST",
+        method: "ensureUser",
     },
     [`${AUTH_BASE}/users/update`]: {
         audit: { event: "admin-user-update" },

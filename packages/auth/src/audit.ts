@@ -49,6 +49,7 @@ type AuthAuditEvent =
     | "admin-session-revoke"
     | "admin-user-ban"
     | "admin-user-create"
+    | "admin-user-ensure"
     | "admin-user-remove"
     | "admin-user-unban"
     | "admin-user-update"

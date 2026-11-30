@@ -58,6 +58,7 @@
         "---Auth & security---",
         "concepts/adopt-in-an-existing-app",
         "concepts/authentication",
+        "concepts/seed-test-accounts",
         "concepts/external-auth",
         "concepts/auth-ui",
         "concepts/rls",

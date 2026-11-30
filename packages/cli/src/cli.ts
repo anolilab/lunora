@@ -9,6 +9,7 @@ import { addCommand } from "./commands/add";
 import { adminTokenCommand } from "./commands/admin-token";
 import { advisorCommand } from "./commands/advisor";
 import { analyzeCommand } from "./commands/analyze";
+import { authCommand } from "./commands/auth";
 import { backupCommand } from "./commands/backup";
 import { buildCommand } from "./commands/build";
 import { cloudCommand } from "./commands/cloud";
@@ -73,6 +74,7 @@ const COMMANDS = [
     "export",
     "import",
     "seed",
+    "auth",
     "shards",
     "pause",
     "resume",
@@ -118,6 +120,7 @@ const CLI_COMMANDS = [
     exportCommand,
     importCommand,
     seedCommand,
+    authCommand,
     shardsCommand,
     pauseCommand,
     resumeCommand,

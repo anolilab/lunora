@@ -6,6 +6,7 @@ describe("lunoraClient auth admin calls on a closed client", () => {
     it.each([
         "listAuthUsers",
         "createAuthUser",
+        "ensureAuthUser",
         "setAuthUserRole",
         "banAuthUser",
         "unbanAuthUser",

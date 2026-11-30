@@ -76,6 +76,12 @@ against a fresh database leave the loser with `table user already exists` — an
 since this sits ahead of the router, that 500s every route, not just
 `/api/auth/*`. `defineApp().auth(...)` handles it for you.
 
+## Seed test accounts on a deployed worker
+
+`AuthAdmin.ensureUser({ email, name, password?, role?, emailVerified?, data? })` is the idempotent call for "these accounts must exist": it finds the user by normalized email and returns `{ user, created }`. A missing user is created (under `inviteOnly()` the plane mints a short-lived sign-up invitation first, and `role` is written again after the create because app `user.create.before` hooks can reset it). An existing user is never re-invited; its password is set, linking a credential account when it has none, and its role, `emailVerified` and `data` are written. The password is never returned.
+
+Workers expose it at `POST /_lunora/admin/auth/users/ensure` (root admin token), the client as `ensureAuthUser`, and the CLI as `lunora auth seed <file>`. See [Seed test accounts](/docs/concepts/seed-test-accounts).
+
 ## Schema drift fails by name, not by 500
 
 `lunoraD1Adapter` builds its SQL from better-auth's own field list, and the tables it

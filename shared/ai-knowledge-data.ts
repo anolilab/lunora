@@ -698,6 +698,12 @@ export const DOC_TOPICS: ReadonlyArray<{
         title: "Security",
     },
     {
+        headings: ["Prerequisites", "Write the accounts file", "Run it", "What a run does", "Run it from CI", "Seed from code instead", "See also"],
+        id: "concepts/seed-test-accounts",
+        summary: "Create real, sign-in-able test accounts and organizations on a dev or staging worker with `lunora auth seed`, and re-run it safely from CI.",
+        title: "Seed test accounts",
+    },
+    {
         headings: ["From an SSR loader", "From a script", "From the terminal", "From Python", "From any language, over HTTP", "Writing a new SDK"],
         id: "concepts/server-clients",
         summary: "Calling a Lunora deployment without a live subscription — from SSR loaders, scripts, other languages, or plain HTTP.",

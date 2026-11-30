@@ -17,6 +17,7 @@ import {
     AUTH_DELETE_API_KEY_PATH,
     AUTH_DELETE_PASSKEY_PATH,
     AUTH_DISABLE_2FA_PATH,
+    AUTH_ENSURE_USER_PATH,
     AUTH_IMPERSONATE_PATH,
     AUTH_INVITE_MEMBER_PATH,
     AUTH_MEMBER_ROLE_PATH,
@@ -658,6 +659,23 @@ class LunoraAdminClient extends LunoraClient {
     }): Promise<AuthUser> {
         this.adminHost.assertOpen();
         return (await this.adminHost.adminFetch(AUTH_CREATE_USER_PATH, "POST", input)) as AuthUser;
+    }
+
+    /**
+     * Make sure a user exists, creating it or bringing it in line, and say which happened. Hits the admin-gated
+     * `POST /_lunora/admin/auth/users/ensure` endpoint (requires the worker's `authAdmin` to implement `ensureUser`).
+     * Repeating the call is safe, and the password, when given, is only ever sent, never returned.
+     */
+    public async ensureAuthUser(input: {
+        data?: Record<string, unknown>;
+        email: string;
+        emailVerified?: boolean;
+        name: string;
+        password?: string;
+        role?: string | string[];
+    }): Promise<{ created: boolean; user: AuthUser }> {
+        this.adminHost.assertOpen();
+        return (await this.adminHost.adminFetch(AUTH_ENSURE_USER_PATH, "POST", input)) as { created: boolean; user: AuthUser };
     }
 
     /** Set a user's role (string, or array joined comma-wise server-side). */
