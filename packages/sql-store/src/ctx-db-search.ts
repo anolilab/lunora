@@ -21,6 +21,7 @@ import type { SchemaLike, SearchIndexDefinitionLike, TableDefinitionLike } from 
 import { ftsRowidMapName } from "@lunora/shard-engine";
 import { sql } from "drizzle-orm";
 
+import asSql from "./as-sql";
 import {
     clearSearchBackfillState,
     migrateSearchState,
@@ -28,7 +29,7 @@ import {
     readSearchIndexCoverage,
     writeSearchBackfillState,
 } from "./ctx-db-search-state";
-import type { SqlDialect } from "./dialect";
+import type { SqlDialect } from "./dialect-types";
 import { abandonedWork } from "./query-timeout";
 import type { SearchStage } from "./search-layout";
 import { companionFor, companionProfile, globalSearchIndexes, resolveSearchLayout } from "./search-layout";
@@ -284,7 +285,7 @@ const backfillSearchIndexPage = async (
     // table the schema declares without a shard mode, and a host that manages
     // its own DDL may not have created this one. Record completion so this stays
     // a one-time probe rather than a per-request one.
-    const sourceRows = await queryAll(exec, dialect, dialect.tableExists(tableName));
+    const sourceRows = await queryAll(exec, dialect, asSql(dialect.tableExists(tableName)));
 
     if (sourceRows.length === 0) {
         await writeSearchBackfillState(exec, dialect, companion, undefined, true, profile);
@@ -401,7 +402,7 @@ const recordStagedIndexBaseline = async (
     }
 
     let rows = 0;
-    const sourceRows = await queryAll(exec, dialect, dialect.tableExists(tableName));
+    const sourceRows = await queryAll(exec, dialect, asSql(dialect.tableExists(tableName)));
 
     if (sourceRows.length > 0) {
         await forEachRowPaged(

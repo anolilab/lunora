@@ -6,7 +6,9 @@
  * that program alive in dev. An app that never uses drizzle should not pay for it, so the
  * root entries below must not reach a `drizzle-orm` specifier through their built
  * declarations. Drizzle-only surfaces live on their own subpaths (`@lunora/do/drizzle`,
- * `@lunora/shard-engine/sql`, `@lunora/server/drizzle`), which are not listed here.
+ * `@lunora/shard-engine/sql`, `@lunora/server/drizzle`, `@lunora/d1/drizzle`, and the
+ * `./dialect` entry of `@lunora/sql-store` that dialect authors build against), which are not
+ * listed here. The `.global()` entries a generated `app.ts` imports are.
  *
  * Starting at each entry's `types` file, it follows `import` / `export ... from` /
  * `import("...")` specifiers through relative files and through other workspace packages'
@@ -33,6 +35,10 @@ const ENTRIES = [
     ["@lunora/runtime", "."],
     ["@lunora/observability", "."],
     ["@lunora/server", "."],
+    ["@lunora/sql-store", "."],
+    ["@lunora/d1", "."],
+    ["@lunora/hyperdrive", "."],
+    ["@lunora/hyperdrive", "./global"],
 ];
 
 /** lunorash entries that are drizzle by design: they re-export a drizzle-only subpath. */

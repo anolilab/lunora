@@ -14,6 +14,7 @@
  */
 import { renderSql } from "@lunora/shard-engine/sql";
 import type { SqlDialect } from "@lunora/sql-store";
+import { asSql } from "@lunora/sql-store/dialect";
 import { sql } from "drizzle-orm";
 
 import { MAX_D1_TABLE_COLUMNS, sqlAffinityForKind } from "./dialect";
@@ -43,7 +44,7 @@ const sqliteDialect: SqlDialect = {
     isUniqueViolation: (error) => error instanceof Error && UNIQUE_VIOLATION_RE.test(error.message),
     maxTableColumns: MAX_D1_TABLE_COLUMNS,
     name: "sqlite",
-    render: (query) => renderSql("sqlite", query),
+    render: (query) => renderSql("sqlite", asSql(query)),
     // eslint-disable-next-line no-secrets/no-secrets -- false positive: the hint names a function, not a credential
     searchBackfillHint: "call backfillD1SearchIndexes with the store's exec from a host-side admin path",
     supportsFts5: true,

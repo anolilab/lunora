@@ -30,7 +30,7 @@ import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
 import { runSqlGlobalTableMigrations } from "./ctx-db-global-provisioning";
-import type { SqlDialect } from "./dialect";
+import type { SqlDialect } from "./dialect-types";
 import type { SqlCtxExec as SqlContextExec } from "./sql-exec";
 import { decodeGlobalRow, MAX_BOUND_PARAMETERS, queryAll } from "./sql-exec";
 import { effectiveColumnKind, sqliteDecode, sqliteEncode } from "./value-codec";

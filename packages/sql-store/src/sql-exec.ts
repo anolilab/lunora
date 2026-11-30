@@ -17,7 +17,7 @@ import { SQL, sql } from "drizzle-orm";
 import type { RangeOperandType } from "../../../shared/json-field-path";
 import { FieldPathError, isFieldPath, splitFieldPath, SQLITE_JSON_TYPE_NAMES } from "../../../shared/json-field-path";
 import { jsonPathSegment } from "../../../shared/json-path-segment";
-import type { SqlDialect, SqlRunResult } from "./dialect";
+import type { SqlDialect, SqlRunResult } from "./dialect-types";
 import { effectiveColumnKind, sqliteDecode, sqliteEncode } from "./value-codec";
 
 /**

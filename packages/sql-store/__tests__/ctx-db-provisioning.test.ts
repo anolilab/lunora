@@ -3,6 +3,7 @@ import { renderSql } from "@lunora/shard-engine/sql";
 import { sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 
+import asSql from "../src/as-sql";
 import type { SqlCtxExec } from "../src/ctx-db";
 import { createSqlCtxDb } from "../src/ctx-db";
 import type { SqlDialect } from "../src/dialect";
@@ -38,7 +39,7 @@ const sqliteDialect: SqlDialect = {
     isUniqueViolation: (error) => error instanceof Error && UNIQUE_VIOLATION_RE.test(error.message),
     maxTableColumns: 100,
     name: "sqlite",
-    render: (query) => renderSql("sqlite", query),
+    render: (query) => renderSql("sqlite", asSql(query)),
     supportsFts5: false,
     supportsReturning: true,
     tableExists: (table) => sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${table}`,

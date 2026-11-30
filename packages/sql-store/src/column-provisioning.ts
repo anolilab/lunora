@@ -12,9 +12,10 @@ import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
 import { validatorAcceptsNull } from "../../../shared/accepts-null";
-import type { SqlDialect } from "./dialect";
+import type { SqlDialect } from "./dialect-types";
 import type { SqlCtxExec } from "./sql-exec";
 import { OCC_VERSION_COLUMN, qualifiedColumnRefSql, queryAll, queryRun, runInOrder, serializeDocumentColumn } from "./sql-exec";
+import type { SqlFragment } from "./sql-fragment";
 import { effectiveColumnKind } from "./value-codec";
 
 /**
@@ -175,7 +176,7 @@ const runBackfill = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: str
  * provisioning would have filled. Undefined when the schema has no such `.global()` field, or its declaration gives no
  * value. Names match without case, as they do in SQL.
  */
-const globalColumnBackfill = (schema: SchemaLike, tableName: string, column: string): SQL | undefined => {
+const globalColumnBackfill = (schema: SchemaLike, tableName: string, column: string): SqlFragment | undefined => {
     const table = Object.keys(schema.tables).find((name) => name.toLowerCase() === tableName.toLowerCase());
     const definition = table === undefined ? undefined : schema.tables[table];
 

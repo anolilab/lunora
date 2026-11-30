@@ -1,6 +1,8 @@
 import { LunoraError } from "@lunora/errors";
 import type { SchemaLike } from "@lunora/shard-engine";
+import type { SqlFragment } from "@lunora/sql-store";
 import { globalColumnBackfill } from "@lunora/sql-store";
+import { asSql } from "@lunora/sql-store/dialect";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
@@ -430,7 +432,7 @@ const assertRunnable = (file: SqlMigrationFile, scan: ReturnType<typeof scanStat
  * The `UPDATE` that fills the rows a column this statement adds predates, when the schema gives that column a value. It
  * runs in the same batch straight after the `ALTER`, so a column the runtime would have backfilled is never left NULL.
  */
-const fillForAddedColumn = (statementText: string, schema: SchemaLike | undefined): SQL | undefined => {
+const fillForAddedColumn = (statementText: string, schema: SchemaLike | undefined): SqlFragment | undefined => {
     const added = addedColumn(statementText);
 
     return added === undefined || schema === undefined ? undefined : globalColumnBackfill(schema, added.table, added.column);
@@ -453,7 +455,7 @@ const noteStatement = (statementText: string, observed: PresenceChange[], tableW
 const runsOf = (statementText: string, schema: SchemaLike | undefined): (SQL | string)[] => {
     const fill = fillForAddedColumn(statementText, schema);
 
-    return fill === undefined ? [statementText] : [statementText, fill];
+    return fill === undefined ? [statementText] : [statementText, asSql(fill)];
 };
 
 /** Split one pending file into the statements to run, the ones left out, and the destructive and root-only ones. */

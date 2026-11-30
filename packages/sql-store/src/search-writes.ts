@@ -13,7 +13,7 @@ import { FTS_COUNT_COLUMN, FTS_ID_COLUMN, FTS_TOKEN_COLUMN } from "@lunora/searc
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
-import type { SqlDialect } from "./dialect";
+import type { SqlDialect } from "./dialect-types";
 import type { SqlCtxExec } from "./sql-exec";
 import { nullSafeEqualsSql, OCC_VERSION_COLUMN, queryAll } from "./sql-exec";
 

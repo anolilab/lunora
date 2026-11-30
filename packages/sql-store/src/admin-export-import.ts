@@ -15,7 +15,7 @@ import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
 import { runSqlGlobalTableMigrations } from "./ctx-db-global-provisioning";
-import type { SqlDialect } from "./dialect";
+import type { SqlDialect } from "./dialect-types";
 import { takePostCommitError } from "./post-commit-error";
 import type { SqlCtxExec as SqlContextExec } from "./sql-exec";
 import { decodeGlobalRow, MAX_BOUND_PARAMETERS, queryAll, readRowsPage } from "./sql-exec";

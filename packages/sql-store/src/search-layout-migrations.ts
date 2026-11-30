@@ -18,7 +18,8 @@ import { ftsPurgeDocument, ftsUnmappedPage, ftsWriteDocument } from "@lunora/sha
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
-import type { SqlDialect } from "./dialect";
+import asSql from "./as-sql";
+import type { SqlDialect } from "./dialect-types";
 import { guardFor, invertedUniqueKey, invertedWriteStatements, MYSQL_KEY_ID_PREFIX, purgeStatement, qualified, readSourceRows } from "./search-writes";
 import type { SqlCtxExec } from "./sql-exec";
 import { createIndexIfNotExists, decodeRow, dropIndexIfExists, indexState, queryAll, queryRun, runInOrder } from "./sql-exec";
@@ -93,7 +94,7 @@ const UNMAPPED_PAGE_ATTEMPTS = 3;
 const migrateUnmappedEntries = async (exec: SqlCtxExec, dialect: SqlDialect, target: MigrationTarget, after = 0): Promise<UnmappedPass> => {
     const { companion, definition, index, tableName } = target;
     const nothing: UnmappedPass = { done: true, last: after, left: 0 };
-    const source = await queryAll(exec, dialect, dialect.tableExists(tableName));
+    const source = await queryAll(exec, dialect, asSql(dialect.tableExists(tableName)));
 
     if (source.length === 0) {
         return nothing;

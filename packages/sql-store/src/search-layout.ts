@@ -34,7 +34,8 @@ import { ftsCompanionDdl, ftsPurgeDocument, ftsWriteDocument, unionAll } from "@
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
-import type { SqlDialect } from "./dialect";
+import asSql from "./as-sql";
+import type { SqlDialect } from "./dialect-types";
 import type { MigrationMode, MigrationReport, MigrationTarget } from "./search-layout-migrations";
 import { ensureInvertedUniqueKey, migrateFts5Companion, migrateInvertedCompanion } from "./search-layout-migrations";
 import type { SourceRow } from "./search-writes";
@@ -321,7 +322,7 @@ const runNativeSearch = async (
     }
 
     const companion = ftsTableName(tableName, search.indexName);
-    const conditions: SQL[] = [native.matches(companion, tokens), ...mainTableFilters(definition, search)];
+    const conditions: SQL[] = [asSql(native.matches(companion, tokens)), ...mainTableFilters(definition, search)];
 
     const statement = sql`SELECT m.* FROM ${sql.identifier(companion)} JOIN ${sql.identifier(tableName)} m ON m.${sql.identifier("id")} = ${sql.identifier(companion)}.${sql.identifier(FTS_ID_COLUMN)} WHERE ${sql.join(conditions, sql` AND `)} ORDER BY ${native.rank(companion, tokens)} DESC, m.${sql.identifier("_creationTime")} DESC, m.${sql.identifier("id")} ASC LIMIT ${sql.raw(String(limit))}`;
 
@@ -404,11 +405,11 @@ const nativeLayout: SearchLayout = {
             return;
         }
 
-        await queryRun(exec, dialect, native.createCompanion(companion, dialect.companionTypes.key));
+        await queryRun(exec, dialect, asSql(native.createCompanion(companion, dialect.companionTypes.key)));
 
         for (const statement of native.createIndexes(companion)) {
             // eslint-disable-next-line no-await-in-loop -- DDL runs sequentially on the shared connection.
-            await queryRun(exec, dialect, statement);
+            await queryRun(exec, dialect, asSql(statement));
         }
     },
     indexDocument: async (exec, dialect, companion, document, index, readAs) => {
@@ -421,7 +422,7 @@ const nativeLayout: SearchLayout = {
         await queryRun(
             exec,
             dialect,
-            native.indexDocument(companion, String(readAs.row["id"]), analyzedSearchText(document, index), unchangedSince(dialect, readAs)),
+            asSql(native.indexDocument(companion, String(readAs.row["id"]), analyzedSearchText(document, index), unchangedSince(dialect, readAs))),
         );
     },
     name: "native",

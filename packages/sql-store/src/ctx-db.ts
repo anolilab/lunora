@@ -120,12 +120,13 @@ import { decodeWire, encodeWire, needsWireEncoding, parseWire } from "@lunora/wi
 import { SQL, sql } from "drizzle-orm";
 
 import { readFieldPath } from "../../../shared/json-field-path";
+import asSql from "./as-sql";
 import { runSqlGlobalTableMigrations } from "./ctx-db-global-provisioning";
 import { runSqlAggregateMigrations, runSqlRankMigrations } from "./ctx-db-migrations";
 import type { SearchStage } from "./ctx-db-search";
 import { createSearchSync, reconcileSearchRow, runSqlSearch, runSqlSearchMigrations } from "./ctx-db-search";
 import { migrateSearchState } from "./ctx-db-search-state";
-import type { SqlDialect } from "./dialect";
+import type { SqlDialect } from "./dialect-types";
 import createPointReadBatcher from "./point-read-batcher";
 import { afterBaseRowCommitted } from "./post-commit-error";
 import type { QueryTimer } from "./query-timeout";
@@ -2162,7 +2163,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
      */
     const counterTableExists = async (table: string, indexName: string): Promise<boolean> => {
         const aggTable = aggregateTableName(table, indexName);
-        const rows = await queryAll(exec, dialect, dialect.tableExists(aggTable));
+        const rows = await queryAll(exec, dialect, asSql(dialect.tableExists(aggTable)));
 
         return rows.length > 0;
     };
@@ -2643,7 +2644,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
     const rankTableExists = async (table: string, indexName: string): Promise<boolean> => {
         const rankTable = rankTableName(table, indexName);
-        const rows = await queryAll(exec, dialect, dialect.tableExists(rankTable));
+        const rows = await queryAll(exec, dialect, asSql(dialect.tableExists(rankTable)));
 
         return rows.length > 0;
     };
