@@ -201,7 +201,8 @@ long-running watcher, and end-to-end timings of deploy, migrate, init and `sdk g
   `prepare` still load codegen through helpers that need it (`resolveTargetOrThrow`, `resolveProjectTarget`,
   binding inference, the deploy handler).
 - **D2, mapped, owner decision.** Every bulk write to a `.global()` table is a loop of single-row writes: 1–3
-  D1 trips per inserted row, 2–4 per deleted or patched row, plus one probe per relation pointing at a
+  D1 trips per inserted row and 2–4 per deleted or patched row on a table without a search index (an
+  index adds at least one more trip per row, and a patch that loses a race retries), plus one probe per relation pointing at a
   deleted table; the cascade tree is read once by the shard (to notify subscriptions) and once by the D1
   writer. A general batch is blocked by per-row triggers, per-row conflict errors (a missed compare does
   not abort a D1 batch), `skipDuplicates`, and companion statements that need each row's before and after
