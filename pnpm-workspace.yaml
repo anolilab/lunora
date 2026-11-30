@@ -318,7 +318,11 @@ catalogs:
     # ages out.
     ai: 7.0.184
     "@ai-sdk/provider-utils": 5.0.85
-    workers-ai-provider: 4.0.1
+    # Held at 4.0.0: 4.0.1 deprecates the package and marks `createWorkersAI` @deprecated (fails
+    # sonarjs/deprecation in @lunora/ai). Its successor, `createAI` from the Agents SDK
+    # (`agents/models/ai-sdk`), is a different factory in another package, so moving is a
+    # migration of packages/ai/src/create-ai.ts, not a dep bump.
+    workers-ai-provider: 4.0.0
     "@ai-sdk/anthropic": 4.0.111
     # 4.0.128 is the google release pinned to the same `@ai-sdk/provider` 4.0.39 /
     # `provider-utils` 5.0.85 as `@ai-sdk/openai` 4.0.125 — any other google
