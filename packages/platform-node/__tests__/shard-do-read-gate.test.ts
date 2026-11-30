@@ -1,4 +1,5 @@
 import { ShardDO } from "@lunora/do";
+import { migrateIdempotency } from "@lunora/shard-engine";
 import { describe, expect, it } from "vitest";
 
 import { createNodeShardRegistry } from "../src/node-shard-registry";
@@ -123,6 +124,8 @@ const withShard = async (gatesQueries: boolean, run: (shardDo: ReadGateShardDO) 
         const state = createNodeShardState(registry.shardFor("tenant-42"));
 
         state.storage.sql.exec("CREATE TABLE rows_ (id TEXT PRIMARY KEY)");
+        // The dedup table a generated shard's migrations create, which a replayed idempotency id is answered from.
+        migrateIdempotency(state.storage.sql as never);
 
         await run(new ReadGateShardDO(state, gatesQueries));
     } finally {
@@ -307,6 +310,65 @@ describe("a gated query's caller", () => {
 
             shardDo.actionPark.resolve(undefined);
             await Promise.all([mutation, action]);
+        });
+    }, 5000);
+});
+
+describe("a query carrying an idempotency id", () => {
+    const tagged = (mutationId: string): Record<string, string> => {
+        return { ...caller("user-member", "member"), "x-lunora-mutation-id": mutationId };
+    };
+
+    it("waits for an open mutation and answers 200 with the committed row", async () => {
+        expect.assertions(1);
+
+        await withShard(true, async (shardDo) => {
+            const mutation = shardDo.fetch(rpc("rows:write", caller("user-admin", "admin")));
+
+            await shardDo.mutationEntered.promise;
+
+            const query = shardDo.fetch(rpc("rows:read", tagged("q-1")));
+
+            await settle();
+            shardDo.releaseMutation();
+            await mutation;
+
+            const answered = await query;
+
+            await expect(
+                answered.text().then((body) => {
+                    return { body, status: answered.status };
+                }),
+            ).resolves.toStrictEqual({
+                body: expect.stringContaining('["A"]'),
+                status: 200,
+            });
+        });
+    }, 5000);
+
+    it("answers a replay that arrives during an open mutation from its cached result", async () => {
+        expect.assertions(3);
+
+        await withShard(true, async (shardDo) => {
+            const first = await shardDo.fetch(rpc("rows:read", tagged("q-1")));
+
+            expect(first.status).toBe(200);
+
+            const mutation = shardDo.fetch(rpc("rows:write", caller("user-admin", "admin")));
+
+            await shardDo.mutationEntered.promise;
+
+            const replay = shardDo.fetch(rpc("rows:read", tagged("q-1")));
+
+            await settle();
+            shardDo.releaseMutation();
+            await mutation;
+
+            const answered = await replay;
+
+            expect(answered.status).toBe(200);
+            // The handler ran once: the replay was answered from the row the first run wrote.
+            expect(shardDo.readCallers).toHaveLength(1);
         });
     }, 5000);
 });

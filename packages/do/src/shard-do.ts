@@ -1259,7 +1259,8 @@ interface DispatchCollectors {
  * outcome whose stored value happens to BE `undefined` cannot be misread as a
  * fresh run.
  */
-type DispatchOutcome = { cached: { value: unknown }; kind: "cached" } | { kind: "ran"; result: unknown };
+/** `bookkept`: the dedup row was already written inside the dispatch's read-gate span (a query carrying an idempotency id). */
+type DispatchOutcome = { cached: { value: unknown }; kind: "cached" } | { bookkept?: true; kind: "ran"; result: unknown };
 
 /**
  * Shard-level configuration passed through `super(state, env, …)` by the
@@ -8694,6 +8695,27 @@ abstract class ShardDO {
                 return cached === undefined ? { kind: "ran", result: await runHandler() } : { cached, kind: "cached" };
             };
 
+            // Returned, not thrown: an expected at-least-once re-delivery is not a
+            // failed call, so it must skip the `catch` (error metrics, an error
+            // reqlog row, the Issues view). Temporary by construction — a 409 is not
+            // 2xx, so every caller keeps the work and retries.
+            //
+            // Marked with a header only this path sets: the code alone is
+            // forgeable, since a handler-thrown error's code is echoed as-is (see
+            // shared/dispatch-claim.ts).
+            const declinedDispatch = (): Response => {
+                const declined = this.errorToResponse(
+                    new LunoraError(
+                        DISPATCH_IN_PROGRESS,
+                        `A dispatch of "${payload.functionPath}" carrying this idempotency id is already running on this shard`,
+                    ),
+                );
+
+                declined.headers.set(DISPATCH_DECLINED_HEADER, "1");
+
+                return declined;
+            };
+
             let dispatchOutcome: DispatchOutcome;
 
             if (dedupMutationId === undefined) {
@@ -8704,8 +8726,47 @@ abstract class ShardDO {
 
                     return await dedupedDispatch(dedupMutationId);
                 });
+            } else if (this.isQueryFunction(payload.functionPath)) {
+                // A query carrying an `x-lunora-mutation-id`: ONE read-gate span
+                // covers the cache read, the claim, the handler and the dedup row,
+                // because each touches the shard's SQL and an open mutation would
+                // otherwise refuse it (the read as a miss, so a replay re-runs).
+                // The handler runs through `invokeHandler`, not `runHandler`, so
+                // the gate is taken once. The read, the claim and the handler start
+                // are synchronous with no `await` between them, so they are atomic
+                // against every sibling dispatch, as on the ungated path below.
+                const gated = await this.runShared(async (): Promise<DispatchOutcome | "declined"> => {
+                    this.restoreRequestScope(requestScope);
+
+                    const cached = this.readIdempotentResult(dedupMutationId);
+
+                    if (cached !== undefined) {
+                        return { cached, kind: "cached" };
+                    }
+
+                    const claim = this.inFlightClaims.claim(this.idempotencyNamespace(), dedupMutationId);
+
+                    if (claim === "declined") {
+                        return "declined";
+                    }
+
+                    heldClaim = claim;
+
+                    const result = await invokeHandler();
+
+                    this.restoreRequestScope(requestScope);
+                    this.recordPostDispatchBookkeeping(result, mutatorClass);
+
+                    return { bookkept: true, kind: "ran", result };
+                });
+
+                if (gated === "declined") {
+                    return declinedDispatch();
+                }
+
+                dispatchOutcome = gated;
             } else {
-                // The UNGATED path: an action or query carrying an
+                // The UNGATED path: an action carrying an
                 // `x-lunora-mutation-id`. The cache read, the claim and the
                 // handler start are synchronous with no `await` between them, so
                 // they are atomic against every sibling dispatch.
@@ -8715,25 +8776,7 @@ abstract class ShardDO {
                     const claim = this.inFlightClaims.claim(this.idempotencyNamespace(), dedupMutationId);
 
                     if (claim === "declined") {
-                        // Returned, not thrown: an expected at-least-once
-                        // re-delivery is not a failed call, so it must skip the
-                        // `catch` (error metrics, an error reqlog row, the
-                        // Issues view). Temporary by construction — a 409 is not
-                        // 2xx, so every caller keeps the work and retries.
-                        //
-                        // Marked with a header only this path sets: the code
-                        // alone is forgeable, since a handler-thrown error's
-                        // code is echoed as-is (see shared/dispatch-claim.ts).
-                        const declined = this.errorToResponse(
-                            new LunoraError(
-                                DISPATCH_IN_PROGRESS,
-                                `A dispatch of "${payload.functionPath}" carrying this idempotency id is already running on this shard`,
-                            ),
-                        );
-
-                        declined.headers.set(DISPATCH_DECLINED_HEADER, "1");
-
-                        return declined;
+                        return declinedDispatch();
                     }
 
                     heldClaim = claim;
@@ -8772,9 +8815,11 @@ abstract class ShardDO {
                 );
             }
 
-            const { result } = dispatchOutcome;
+            const { bookkept, result } = dispatchOutcome;
 
-            this.recordPostDispatchBookkeeping(result, mutatorClass);
+            if (bookkept !== true) {
+                this.recordPostDispatchBookkeeping(result, mutatorClass);
+            }
 
             // Custom-mutator watermark WRITE: advance the per-client high-water
             // mark to this sequence now that the authoritative writes committed.
