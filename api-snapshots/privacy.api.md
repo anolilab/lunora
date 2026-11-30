@@ -512,6 +512,75 @@ const toRequestPatch: (patch: Partial<Omit<RequestRecord, "id">>) => Partial<Omi
 const toRequestRow: (record: RequestRecord) => RequestRow;
 ```
 
+## `@lunora/privacy/consent`
+
+### `ConsentAudit` (interface)
+
+```ts
+interface ConsentAudit {
+    readonly action: string;
+    readonly at: number;
+    readonly detail?: string;
+    readonly subjectId: string;
+}
+```
+
+### `ConsentInput` (type)
+
+```ts
+type ConsentInput = Omit<ConsentRecord, "consentId">;
+```
+
+### `ConsentRecord` (interface)
+
+```ts
+interface ConsentRecord {
+    readonly consentId: string;
+    readonly domainId: string;
+    readonly givenAt: number;
+    readonly policyId: string;
+    readonly preferences: Readonly<Record<string, boolean>>;
+    readonly subjectId: string;
+}
+```
+
+### `ConsentStore` (interface)
+
+```ts
+interface ConsentStore {
+    readonly findRecord: (consentId: string) => Promise<ConsentRecord | undefined>;
+    readonly insertAudit: (entry: ConsentAudit) => Promise<void>;
+    readonly insertRecord: (record: ConsentRecord) => Promise<void>;
+}
+```
+
+### `RecordConsentResult` (interface)
+
+```ts
+interface RecordConsentResult {
+    readonly created: boolean;
+    readonly record: ConsentRecord;
+}
+```
+
+### `consentExtension` (const)
+
+```ts
+const consentExtension: SchemaExtension<Record<"audit" | "domain" | "policy" | "record" | "subject", TableDefinition>, "consent">;
+```
+
+### `consentIdFor` (const)
+
+```ts
+const consentIdFor: (input: Pick<ConsentRecord, "domainId" | "givenAt" | "policyId" | "subjectId">) => Promise<string>;
+```
+
+### `recordConsent` (const)
+
+```ts
+const recordConsent: (store: ConsentStore, input: ConsentInput, now: number) => Promise<RecordConsentResult>;
+```
+
 ## `@lunora/privacy/de`
 
 ### `GermanyOptions` (interface)
