@@ -739,6 +739,12 @@ interface EnvKeyFailure {
 }
 ```
 
+### `ExportedClasses` (type)
+
+```ts
+type ExportedClasses = Pick<InferredBindings, "agents" | "containers" | "workflows">;
+```
+
 ### `FillDevSecretsResult` (interface)
 
 ```ts
@@ -1677,6 +1683,12 @@ const generateSecretValue: (randomHex?: (bytes: number) => string) => string;
 const gitCheckIgnore: (path: string, options: {
     noIndex: boolean;
 }) => GitIgnoreStatus;
+```
+
+### `inferExportedClasses` (const)
+
+```ts
+const inferExportedClasses: (options: InferOptions) => Promise<ExportedClasses>;
 ```
 
 ### `inferLunoraBindings` (const)
@@ -3588,7 +3600,7 @@ const buildBindingManifest: (config: ManifestConfigShape) => BindingManifest;
 ### `collectExportGaps` (const)
 
 ```ts
-const collectExportGaps: (inferred: InferredBindings) => ExportGap[];
+const collectExportGaps: (inferred: ExportedClasses) => ExportGap[];
 ```
 
 ### `describePreservedCrons` (const)
