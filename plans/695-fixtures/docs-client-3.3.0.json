@@ -1,0 +1,1301 @@
+{
+    "captured": {
+        "client": "@c15t/react@3.3.0 (hosted mode, backendURL '/c15t')",
+        "server": "@c15t/backend@3.3.0 on @effect/sql-sqlite-node, basePath '/c15t', self-hosted, same origin",
+        "browser": "Chromium via playwright-core@1.57.0, locale en-US, edge country GB (cf-ipcountry added by the stub)",
+        "capturedOn": "2026-11-30"
+    },
+    "exchanges": [
+        {
+            "index": 0,
+            "scenario": "first-visit-accept-all",
+            "request": {
+                "method": "GET",
+                "path": "/c15t/init",
+                "query": {
+                    "v": "3.3.0",
+                    "contract": "1",
+                    "journey": "78b04d0d-fe4a-4303-b5fc-dcd553c582b4",
+                    "journeyScope": "page",
+                    "stored": "0"
+                },
+                "headers": {
+                    "accept": "application/json",
+                    "accept-language": "en-US",
+                    "sec-fetch-site": "same-origin",
+                    "sec-fetch-mode": "cors",
+                    "sec-fetch-dest": "empty",
+                    "referer": "http://127.0.0.1:8788/"
+                },
+                "body": null
+            },
+            "response": {
+                "status": 200,
+                "contentType": "application/json",
+                "setCookie": [],
+                "body": {
+                    "branding": "c15t",
+                    "hosting": "self-hosted",
+                    "location": {
+                        "countryCode": "GB",
+                        "regionCode": null
+                    },
+                    "policyResolution": {
+                        "fingerprints": {
+                            "choice": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                            "notice": "7f05073243a60d3d057f8945113f5282024b4f5bcd13933e35952534ad1cf423",
+                            "policy": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                            "legacyMaterial": "7d6f3c71d9c6c6dae0730bd6cfec93f79dbdee423f854ae0efd43e974b657230"
+                        },
+                        "matchedBy": "country",
+                        "policy": {
+                            "model": "opt-in",
+                            "prompt": "choice",
+                            "scopeMode": "permissive",
+                            "actions": {
+                                "allowed": ["accept", "customize", "reject"],
+                                "equivalent": [["accept", "reject"]],
+                                "required": ["accept", "reject"]
+                            },
+                            "copyRevision": null,
+                            "id": "europe_opt_in",
+                            "preselectedCategories": [],
+                            "privacySignals": {
+                                "gpc": {
+                                    "denyCategories": []
+                                }
+                            },
+                            "proof": {
+                                "storeIp": true,
+                                "storeLanguage": true,
+                                "storeUserAgent": true
+                            },
+                            "rights": ["disclosure", "preferences"],
+                            "scope": ["experience", "functionality", "marketing", "measurement"],
+                            "validity": {
+                                "choiceMs": 31536000000,
+                                "noticeMs": 31536000000
+                            }
+                        },
+                        "policyId": "europe_opt_in",
+                        "status": "matched",
+                        "version": 1
+                    },
+                    "translations": {
+                        "language": "en",
+                        "translations": {
+                            "common": {
+                                "acceptAll": "Accept All",
+                                "acknowledge": "OK",
+                                "close": "Close",
+                                "customize": "Customize",
+                                "dismiss": "Dismiss",
+                                "rejectAll": "Reject All",
+                                "save": "Save Settings",
+                                "securedBy": "Secured by"
+                            },
+                            "consentGate": {
+                                "actionButton": "Enable {category} consent",
+                                "error": "This content could not be loaded.",
+                                "loading": "Loading content…",
+                                "policyBlocked": "This content is unavailable under your region's consent policy.",
+                                "title": "Accept {category} consent to view this content."
+                            },
+                            "consentManagerDialog": {
+                                "description": "Customize your privacy settings here. You can choose which types of cookies and tracking technologies you allow.",
+                                "title": "Privacy Settings",
+                                "vendors": {
+                                    "disabledByCategory": "Turn on this category to choose vendors.",
+                                    "privacyPolicy": "Privacy policy",
+                                    "switchLabel": "Allow {vendor}",
+                                    "title": "Vendors ({count})"
+                                }
+                            },
+                            "consentTypes": {
+                                "experience": {
+                                    "description": "These cookies help us provide a better user experience and test new features.",
+                                    "title": "Experience"
+                                },
+                                "functionality": {
+                                    "description": "These cookies enable enhanced functionality and personalization of the website.",
+                                    "title": "Functionality"
+                                },
+                                "marketing": {
+                                    "description": "These cookies are used to deliver relevant advertisements and track their effectiveness.",
+                                    "title": "Marketing"
+                                },
+                                "measurement": {
+                                    "description": "These cookies help us understand how visitors interact with the website and improve its performance.",
+                                    "title": "Analytics"
+                                },
+                                "necessary": {
+                                    "description": "These cookies are essential for the website to function properly and cannot be disabled.",
+                                    "title": "Strictly Necessary"
+                                }
+                            },
+                            "cookieBanner": {
+                                "description": "This site uses cookies to improve your browsing experience, analyze site traffic, and show personalized content.",
+                                "noticeDescription": "We use cookies and similar technologies to run this site, measure traffic, and personalize content and ads. You can opt out or manage your preferences at any time.",
+                                "noticeTitle": "Privacy notice",
+                                "title": "We value your privacy"
+                            },
+                            "legalLinks": {
+                                "cookiePolicy": "Cookie Policy",
+                                "privacyPolicy": "Privacy Policy",
+                                "termsOfService": "Terms of Service"
+                            },
+                            "rights": {
+                                "optOut": "Do not sell or share my data",
+                                "preferences": "Manage preferences"
+                            }
+                        }
+                    },
+                    "vendors": []
+                }
+            }
+        },
+        {
+            "index": 1,
+            "scenario": "first-visit-accept-all",
+            "request": {
+                "method": "POST",
+                "path": "/c15t/subjects",
+                "query": {
+                    "journey": "78b04d0d-fe4a-4303-b5fc-dcd553c582b4",
+                    "journeyScope": "page"
+                },
+                "headers": {
+                    "accept-language": "en-US",
+                    "accept": "application/json",
+                    "content-type": "application/json",
+                    "origin": "http://127.0.0.1:8788",
+                    "sec-fetch-site": "same-origin",
+                    "sec-fetch-mode": "cors",
+                    "sec-fetch-dest": "empty",
+                    "referer": "http://127.0.0.1:8788/",
+                    "cookie": "c15t=v=3&sid=sub_111DBnT1dQcUkYqH9fn1ZRfGoG&b=ca35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9&fn=1.1796027305182.0&ex=1.1796027305182.0&me=1.1796027305182.0&mk=1.1796027305182.0"
+                },
+                "body": {
+                    "consentAction": "all",
+                    "domain": "127.0.0.1",
+                    "givenAt": 1796027305182,
+                    "metadata": {
+                        "timeToDecisionMs": 39
+                    },
+                    "model": "opt-in",
+                    "preferences": {
+                        "necessary": true,
+                        "functionality": true,
+                        "experience": true,
+                        "measurement": true,
+                        "marketing": true
+                    },
+                    "subjectId": "sub_111DBnT1dQcUkYqH9fn1ZRfGoG",
+                    "type": "cookie_banner",
+                    "uiSource": "banner",
+                    "choice": {
+                        "categories": {
+                            "experience": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027305182,
+                                "value": true
+                            },
+                            "functionality": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027305182,
+                                "value": true
+                            },
+                            "marketing": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027305182,
+                                "value": true
+                            },
+                            "measurement": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027305182,
+                                "value": true
+                            }
+                        },
+                        "version": 3
+                    },
+                    "country": "GB",
+                    "fingerprint": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                    "gpc": false,
+                    "language": "en",
+                    "policyId": "europe_opt_in",
+                    "region": null
+                }
+            },
+            "response": {
+                "status": 200,
+                "contentType": "application/json",
+                "setCookie": [],
+                "body": {
+                    "appliedPreferences": {
+                        "necessary": true,
+                        "functionality": true,
+                        "experience": true,
+                        "measurement": true,
+                        "marketing": true
+                    },
+                    "consentId": "cns_111DBnT1h8VKvNEyRtAa8ruwtr",
+                    "domain": "127.0.0.1",
+                    "domainId": "dom_111111115jWtrfT99iGcVyRjb",
+                    "givenAt": "2026-11-30T08:28:25.182Z",
+                    "metadata": {
+                        "timeToDecisionMs": 39
+                    },
+                    "ok": true,
+                    "subjectId": "sub_111DBnT1dQcUkYqH9fn1ZRfGoG",
+                    "type": "cookie_banner",
+                    "uiSource": "banner"
+                }
+            }
+        },
+        {
+            "index": 2,
+            "scenario": "first-visit-accept-all",
+            "request": {
+                "method": "GET",
+                "path": "/c15t/init",
+                "query": {
+                    "v": "3.3.0",
+                    "contract": "1",
+                    "journey": "2393f592-b4e2-4a0e-a1b4-f079da5ef085",
+                    "journeyScope": "page",
+                    "stored": "1"
+                },
+                "headers": {
+                    "accept": "application/json",
+                    "accept-language": "en-US",
+                    "sec-fetch-site": "same-origin",
+                    "sec-fetch-mode": "cors",
+                    "sec-fetch-dest": "empty",
+                    "referer": "http://127.0.0.1:8788/",
+                    "cookie": "c15t=v=3&sid=sub_111DBnT1dQcUkYqH9fn1ZRfGoG&b=ca35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9&fn=1.1796027305182.0&ex=1.1796027305182.0&me=1.1796027305182.0&mk=1.1796027305182.0"
+                },
+                "body": null
+            },
+            "response": {
+                "status": 200,
+                "contentType": "application/json",
+                "setCookie": [],
+                "body": {
+                    "branding": "c15t",
+                    "hosting": "self-hosted",
+                    "location": {
+                        "countryCode": "GB",
+                        "regionCode": null
+                    },
+                    "policyResolution": {
+                        "fingerprints": {
+                            "choice": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                            "notice": "7f05073243a60d3d057f8945113f5282024b4f5bcd13933e35952534ad1cf423",
+                            "policy": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                            "legacyMaterial": "7d6f3c71d9c6c6dae0730bd6cfec93f79dbdee423f854ae0efd43e974b657230"
+                        },
+                        "matchedBy": "country",
+                        "policy": {
+                            "model": "opt-in",
+                            "prompt": "choice",
+                            "scopeMode": "permissive",
+                            "actions": {
+                                "allowed": ["accept", "customize", "reject"],
+                                "equivalent": [["accept", "reject"]],
+                                "required": ["accept", "reject"]
+                            },
+                            "copyRevision": null,
+                            "id": "europe_opt_in",
+                            "preselectedCategories": [],
+                            "privacySignals": {
+                                "gpc": {
+                                    "denyCategories": []
+                                }
+                            },
+                            "proof": {
+                                "storeIp": true,
+                                "storeLanguage": true,
+                                "storeUserAgent": true
+                            },
+                            "rights": ["disclosure", "preferences"],
+                            "scope": ["experience", "functionality", "marketing", "measurement"],
+                            "validity": {
+                                "choiceMs": 31536000000,
+                                "noticeMs": 31536000000
+                            }
+                        },
+                        "policyId": "europe_opt_in",
+                        "status": "matched",
+                        "version": 1
+                    },
+                    "translations": {
+                        "language": "en",
+                        "translations": {
+                            "common": {
+                                "acceptAll": "Accept All",
+                                "acknowledge": "OK",
+                                "close": "Close",
+                                "customize": "Customize",
+                                "dismiss": "Dismiss",
+                                "rejectAll": "Reject All",
+                                "save": "Save Settings",
+                                "securedBy": "Secured by"
+                            },
+                            "consentGate": {
+                                "actionButton": "Enable {category} consent",
+                                "error": "This content could not be loaded.",
+                                "loading": "Loading content…",
+                                "policyBlocked": "This content is unavailable under your region's consent policy.",
+                                "title": "Accept {category} consent to view this content."
+                            },
+                            "consentManagerDialog": {
+                                "description": "Customize your privacy settings here. You can choose which types of cookies and tracking technologies you allow.",
+                                "title": "Privacy Settings",
+                                "vendors": {
+                                    "disabledByCategory": "Turn on this category to choose vendors.",
+                                    "privacyPolicy": "Privacy policy",
+                                    "switchLabel": "Allow {vendor}",
+                                    "title": "Vendors ({count})"
+                                }
+                            },
+                            "consentTypes": {
+                                "experience": {
+                                    "description": "These cookies help us provide a better user experience and test new features.",
+                                    "title": "Experience"
+                                },
+                                "functionality": {
+                                    "description": "These cookies enable enhanced functionality and personalization of the website.",
+                                    "title": "Functionality"
+                                },
+                                "marketing": {
+                                    "description": "These cookies are used to deliver relevant advertisements and track their effectiveness.",
+                                    "title": "Marketing"
+                                },
+                                "measurement": {
+                                    "description": "These cookies help us understand how visitors interact with the website and improve its performance.",
+                                    "title": "Analytics"
+                                },
+                                "necessary": {
+                                    "description": "These cookies are essential for the website to function properly and cannot be disabled.",
+                                    "title": "Strictly Necessary"
+                                }
+                            },
+                            "cookieBanner": {
+                                "description": "This site uses cookies to improve your browsing experience, analyze site traffic, and show personalized content.",
+                                "noticeDescription": "We use cookies and similar technologies to run this site, measure traffic, and personalize content and ads. You can opt out or manage your preferences at any time.",
+                                "noticeTitle": "Privacy notice",
+                                "title": "We value your privacy"
+                            },
+                            "legalLinks": {
+                                "cookiePolicy": "Cookie Policy",
+                                "privacyPolicy": "Privacy Policy",
+                                "termsOfService": "Terms of Service"
+                            },
+                            "rights": {
+                                "optOut": "Do not sell or share my data",
+                                "preferences": "Manage preferences"
+                            }
+                        }
+                    },
+                    "vendors": []
+                }
+            }
+        },
+        {
+            "index": 3,
+            "scenario": "first-visit-reject-all",
+            "request": {
+                "method": "GET",
+                "path": "/c15t/init",
+                "query": {
+                    "v": "3.3.0",
+                    "contract": "1",
+                    "journey": "47f2a9b7-5e52-4a4c-bb66-962b50e9583f",
+                    "journeyScope": "page",
+                    "stored": "0"
+                },
+                "headers": {
+                    "accept": "application/json",
+                    "accept-language": "en-US",
+                    "sec-fetch-site": "same-origin",
+                    "sec-fetch-mode": "cors",
+                    "sec-fetch-dest": "empty",
+                    "referer": "http://127.0.0.1:8788/"
+                },
+                "body": null
+            },
+            "response": {
+                "status": 200,
+                "contentType": "application/json",
+                "setCookie": [],
+                "body": {
+                    "branding": "c15t",
+                    "hosting": "self-hosted",
+                    "location": {
+                        "countryCode": "GB",
+                        "regionCode": null
+                    },
+                    "policyResolution": {
+                        "fingerprints": {
+                            "choice": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                            "notice": "7f05073243a60d3d057f8945113f5282024b4f5bcd13933e35952534ad1cf423",
+                            "policy": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                            "legacyMaterial": "7d6f3c71d9c6c6dae0730bd6cfec93f79dbdee423f854ae0efd43e974b657230"
+                        },
+                        "matchedBy": "country",
+                        "policy": {
+                            "model": "opt-in",
+                            "prompt": "choice",
+                            "scopeMode": "permissive",
+                            "actions": {
+                                "allowed": ["accept", "customize", "reject"],
+                                "equivalent": [["accept", "reject"]],
+                                "required": ["accept", "reject"]
+                            },
+                            "copyRevision": null,
+                            "id": "europe_opt_in",
+                            "preselectedCategories": [],
+                            "privacySignals": {
+                                "gpc": {
+                                    "denyCategories": []
+                                }
+                            },
+                            "proof": {
+                                "storeIp": true,
+                                "storeLanguage": true,
+                                "storeUserAgent": true
+                            },
+                            "rights": ["disclosure", "preferences"],
+                            "scope": ["experience", "functionality", "marketing", "measurement"],
+                            "validity": {
+                                "choiceMs": 31536000000,
+                                "noticeMs": 31536000000
+                            }
+                        },
+                        "policyId": "europe_opt_in",
+                        "status": "matched",
+                        "version": 1
+                    },
+                    "translations": {
+                        "language": "en",
+                        "translations": {
+                            "common": {
+                                "acceptAll": "Accept All",
+                                "acknowledge": "OK",
+                                "close": "Close",
+                                "customize": "Customize",
+                                "dismiss": "Dismiss",
+                                "rejectAll": "Reject All",
+                                "save": "Save Settings",
+                                "securedBy": "Secured by"
+                            },
+                            "consentGate": {
+                                "actionButton": "Enable {category} consent",
+                                "error": "This content could not be loaded.",
+                                "loading": "Loading content…",
+                                "policyBlocked": "This content is unavailable under your region's consent policy.",
+                                "title": "Accept {category} consent to view this content."
+                            },
+                            "consentManagerDialog": {
+                                "description": "Customize your privacy settings here. You can choose which types of cookies and tracking technologies you allow.",
+                                "title": "Privacy Settings",
+                                "vendors": {
+                                    "disabledByCategory": "Turn on this category to choose vendors.",
+                                    "privacyPolicy": "Privacy policy",
+                                    "switchLabel": "Allow {vendor}",
+                                    "title": "Vendors ({count})"
+                                }
+                            },
+                            "consentTypes": {
+                                "experience": {
+                                    "description": "These cookies help us provide a better user experience and test new features.",
+                                    "title": "Experience"
+                                },
+                                "functionality": {
+                                    "description": "These cookies enable enhanced functionality and personalization of the website.",
+                                    "title": "Functionality"
+                                },
+                                "marketing": {
+                                    "description": "These cookies are used to deliver relevant advertisements and track their effectiveness.",
+                                    "title": "Marketing"
+                                },
+                                "measurement": {
+                                    "description": "These cookies help us understand how visitors interact with the website and improve its performance.",
+                                    "title": "Analytics"
+                                },
+                                "necessary": {
+                                    "description": "These cookies are essential for the website to function properly and cannot be disabled.",
+                                    "title": "Strictly Necessary"
+                                }
+                            },
+                            "cookieBanner": {
+                                "description": "This site uses cookies to improve your browsing experience, analyze site traffic, and show personalized content.",
+                                "noticeDescription": "We use cookies and similar technologies to run this site, measure traffic, and personalize content and ads. You can opt out or manage your preferences at any time.",
+                                "noticeTitle": "Privacy notice",
+                                "title": "We value your privacy"
+                            },
+                            "legalLinks": {
+                                "cookiePolicy": "Cookie Policy",
+                                "privacyPolicy": "Privacy Policy",
+                                "termsOfService": "Terms of Service"
+                            },
+                            "rights": {
+                                "optOut": "Do not sell or share my data",
+                                "preferences": "Manage preferences"
+                            }
+                        }
+                    },
+                    "vendors": []
+                }
+            }
+        },
+        {
+            "index": 4,
+            "scenario": "first-visit-reject-all",
+            "request": {
+                "method": "POST",
+                "path": "/c15t/subjects",
+                "query": {
+                    "journey": "47f2a9b7-5e52-4a4c-bb66-962b50e9583f",
+                    "journeyScope": "page"
+                },
+                "headers": {
+                    "accept-language": "en-US",
+                    "accept": "application/json",
+                    "content-type": "application/json",
+                    "origin": "http://127.0.0.1:8788",
+                    "sec-fetch-site": "same-origin",
+                    "sec-fetch-mode": "cors",
+                    "sec-fetch-dest": "empty",
+                    "referer": "http://127.0.0.1:8788/",
+                    "cookie": "c15t=v=3&sid=sub_111DBnT2hz852t6QMSn7pnPmRP&b=ca35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9&fn=0.1796027305929.0&ex=0.1796027305929.0&me=0.1796027305929.0&mk=0.1796027305929.0"
+                },
+                "body": {
+                    "consentAction": "necessary",
+                    "domain": "127.0.0.1",
+                    "givenAt": 1796027305929,
+                    "metadata": {
+                        "timeToDecisionMs": 38
+                    },
+                    "model": "opt-in",
+                    "preferences": {
+                        "necessary": true,
+                        "functionality": false,
+                        "experience": false,
+                        "measurement": false,
+                        "marketing": false
+                    },
+                    "subjectId": "sub_111DBnT2hz852t6QMSn7pnPmRP",
+                    "type": "cookie_banner",
+                    "uiSource": "banner",
+                    "choice": {
+                        "categories": {
+                            "experience": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027305929,
+                                "value": false
+                            },
+                            "functionality": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027305929,
+                                "value": false
+                            },
+                            "marketing": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027305929,
+                                "value": false
+                            },
+                            "measurement": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027305929,
+                                "value": false
+                            }
+                        },
+                        "version": 3
+                    },
+                    "country": "GB",
+                    "fingerprint": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                    "gpc": false,
+                    "language": "en",
+                    "policyId": "europe_opt_in",
+                    "region": null
+                }
+            },
+            "response": {
+                "status": 200,
+                "contentType": "application/json",
+                "setCookie": [],
+                "body": {
+                    "appliedPreferences": {
+                        "necessary": true,
+                        "functionality": false,
+                        "experience": false,
+                        "measurement": false,
+                        "marketing": false
+                    },
+                    "consentId": "cns_111DBnT2mL7mj2raLpWykmpohU",
+                    "domain": "127.0.0.1",
+                    "domainId": "dom_111111115jWtrfT99iGcVyRjb",
+                    "givenAt": "2026-11-30T08:28:25.929Z",
+                    "metadata": {
+                        "timeToDecisionMs": 38
+                    },
+                    "ok": true,
+                    "subjectId": "sub_111DBnT2hz852t6QMSn7pnPmRP",
+                    "type": "cookie_banner",
+                    "uiSource": "banner"
+                }
+            }
+        },
+        {
+            "index": 5,
+            "scenario": "first-visit-customize-save",
+            "request": {
+                "method": "GET",
+                "path": "/c15t/init",
+                "query": {
+                    "v": "3.3.0",
+                    "contract": "1",
+                    "journey": "75c022bc-d1bd-4691-b87a-ec82915852b8",
+                    "journeyScope": "page",
+                    "stored": "0"
+                },
+                "headers": {
+                    "accept": "application/json",
+                    "accept-language": "en-US",
+                    "sec-fetch-site": "same-origin",
+                    "sec-fetch-mode": "cors",
+                    "sec-fetch-dest": "empty",
+                    "referer": "http://127.0.0.1:8788/"
+                },
+                "body": null
+            },
+            "response": {
+                "status": 200,
+                "contentType": "application/json",
+                "setCookie": [],
+                "body": {
+                    "branding": "c15t",
+                    "hosting": "self-hosted",
+                    "location": {
+                        "countryCode": "GB",
+                        "regionCode": null
+                    },
+                    "policyResolution": {
+                        "fingerprints": {
+                            "choice": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                            "notice": "7f05073243a60d3d057f8945113f5282024b4f5bcd13933e35952534ad1cf423",
+                            "policy": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                            "legacyMaterial": "7d6f3c71d9c6c6dae0730bd6cfec93f79dbdee423f854ae0efd43e974b657230"
+                        },
+                        "matchedBy": "country",
+                        "policy": {
+                            "model": "opt-in",
+                            "prompt": "choice",
+                            "scopeMode": "permissive",
+                            "actions": {
+                                "allowed": ["accept", "customize", "reject"],
+                                "equivalent": [["accept", "reject"]],
+                                "required": ["accept", "reject"]
+                            },
+                            "copyRevision": null,
+                            "id": "europe_opt_in",
+                            "preselectedCategories": [],
+                            "privacySignals": {
+                                "gpc": {
+                                    "denyCategories": []
+                                }
+                            },
+                            "proof": {
+                                "storeIp": true,
+                                "storeLanguage": true,
+                                "storeUserAgent": true
+                            },
+                            "rights": ["disclosure", "preferences"],
+                            "scope": ["experience", "functionality", "marketing", "measurement"],
+                            "validity": {
+                                "choiceMs": 31536000000,
+                                "noticeMs": 31536000000
+                            }
+                        },
+                        "policyId": "europe_opt_in",
+                        "status": "matched",
+                        "version": 1
+                    },
+                    "translations": {
+                        "language": "en",
+                        "translations": {
+                            "common": {
+                                "acceptAll": "Accept All",
+                                "acknowledge": "OK",
+                                "close": "Close",
+                                "customize": "Customize",
+                                "dismiss": "Dismiss",
+                                "rejectAll": "Reject All",
+                                "save": "Save Settings",
+                                "securedBy": "Secured by"
+                            },
+                            "consentGate": {
+                                "actionButton": "Enable {category} consent",
+                                "error": "This content could not be loaded.",
+                                "loading": "Loading content…",
+                                "policyBlocked": "This content is unavailable under your region's consent policy.",
+                                "title": "Accept {category} consent to view this content."
+                            },
+                            "consentManagerDialog": {
+                                "description": "Customize your privacy settings here. You can choose which types of cookies and tracking technologies you allow.",
+                                "title": "Privacy Settings",
+                                "vendors": {
+                                    "disabledByCategory": "Turn on this category to choose vendors.",
+                                    "privacyPolicy": "Privacy policy",
+                                    "switchLabel": "Allow {vendor}",
+                                    "title": "Vendors ({count})"
+                                }
+                            },
+                            "consentTypes": {
+                                "experience": {
+                                    "description": "These cookies help us provide a better user experience and test new features.",
+                                    "title": "Experience"
+                                },
+                                "functionality": {
+                                    "description": "These cookies enable enhanced functionality and personalization of the website.",
+                                    "title": "Functionality"
+                                },
+                                "marketing": {
+                                    "description": "These cookies are used to deliver relevant advertisements and track their effectiveness.",
+                                    "title": "Marketing"
+                                },
+                                "measurement": {
+                                    "description": "These cookies help us understand how visitors interact with the website and improve its performance.",
+                                    "title": "Analytics"
+                                },
+                                "necessary": {
+                                    "description": "These cookies are essential for the website to function properly and cannot be disabled.",
+                                    "title": "Strictly Necessary"
+                                }
+                            },
+                            "cookieBanner": {
+                                "description": "This site uses cookies to improve your browsing experience, analyze site traffic, and show personalized content.",
+                                "noticeDescription": "We use cookies and similar technologies to run this site, measure traffic, and personalize content and ads. You can opt out or manage your preferences at any time.",
+                                "noticeTitle": "Privacy notice",
+                                "title": "We value your privacy"
+                            },
+                            "legalLinks": {
+                                "cookiePolicy": "Cookie Policy",
+                                "privacyPolicy": "Privacy Policy",
+                                "termsOfService": "Terms of Service"
+                            },
+                            "rights": {
+                                "optOut": "Do not sell or share my data",
+                                "preferences": "Manage preferences"
+                            }
+                        }
+                    },
+                    "vendors": []
+                }
+            }
+        },
+        {
+            "index": 6,
+            "scenario": "first-visit-customize-save",
+            "request": {
+                "method": "POST",
+                "path": "/c15t/subjects",
+                "query": {
+                    "journey": "75c022bc-d1bd-4691-b87a-ec82915852b8",
+                    "journeyScope": "page"
+                },
+                "headers": {
+                    "accept-language": "en-US",
+                    "accept": "application/json",
+                    "content-type": "application/json",
+                    "origin": "http://127.0.0.1:8788",
+                    "sec-fetch-site": "same-origin",
+                    "sec-fetch-mode": "cors",
+                    "sec-fetch-dest": "empty",
+                    "referer": "http://127.0.0.1:8788/",
+                    "cookie": "c15t=v=3&sid=sub_111DBnT2yxTbm3D8r6R2mbYxHk&b=ca35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9&fn=0.1796027306467.0&ex=0.1796027306467.0&me=0.1796027306467.0&mk=1.1796027306467.0"
+                },
+                "body": {
+                    "consentAction": "custom",
+                    "domain": "127.0.0.1",
+                    "givenAt": 1796027306467,
+                    "metadata": {
+                        "timeToDecisionMs": 348
+                    },
+                    "model": "opt-in",
+                    "preferences": {
+                        "necessary": true,
+                        "functionality": false,
+                        "experience": false,
+                        "measurement": false,
+                        "marketing": true
+                    },
+                    "subjectId": "sub_111DBnT2yxTbm3D8r6R2mbYxHk",
+                    "type": "cookie_banner",
+                    "uiSource": "dialog",
+                    "choice": {
+                        "categories": {
+                            "functionality": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027306467,
+                                "value": false
+                            },
+                            "measurement": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027306467,
+                                "value": false
+                            },
+                            "experience": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027306467,
+                                "value": false
+                            },
+                            "marketing": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027306467,
+                                "value": true
+                            }
+                        },
+                        "version": 3
+                    },
+                    "country": "GB",
+                    "fingerprint": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                    "gpc": false,
+                    "language": "en",
+                    "policyId": "europe_opt_in",
+                    "region": null
+                }
+            },
+            "response": {
+                "status": 200,
+                "contentType": "application/json",
+                "setCookie": [],
+                "body": {
+                    "appliedPreferences": {
+                        "necessary": true,
+                        "functionality": false,
+                        "experience": false,
+                        "measurement": false,
+                        "marketing": true
+                    },
+                    "consentId": "cns_111DBnT3YBP7hg9VqwpjS7spVP",
+                    "domain": "127.0.0.1",
+                    "domainId": "dom_111111115jWtrfT99iGcVyRjb",
+                    "givenAt": "2026-11-30T08:28:26.467Z",
+                    "metadata": {
+                        "timeToDecisionMs": 348
+                    },
+                    "ok": true,
+                    "subjectId": "sub_111DBnT2yxTbm3D8r6R2mbYxHk",
+                    "type": "cookie_banner",
+                    "uiSource": "dialog"
+                }
+            }
+        },
+        {
+            "index": 7,
+            "scenario": "returning-withdraw-reject-all",
+            "request": {
+                "method": "GET",
+                "path": "/c15t/init",
+                "query": {
+                    "v": "3.3.0",
+                    "contract": "1",
+                    "journey": "acbd4785-2305-49bc-955a-be5ffbf9c64c",
+                    "journeyScope": "page",
+                    "stored": "0"
+                },
+                "headers": {
+                    "accept": "application/json",
+                    "accept-language": "en-US",
+                    "sec-fetch-site": "same-origin",
+                    "sec-fetch-mode": "cors",
+                    "sec-fetch-dest": "empty",
+                    "referer": "http://127.0.0.1:8788/"
+                },
+                "body": null
+            },
+            "response": {
+                "status": 200,
+                "contentType": "application/json",
+                "setCookie": [],
+                "body": {
+                    "branding": "c15t",
+                    "hosting": "self-hosted",
+                    "location": {
+                        "countryCode": "GB",
+                        "regionCode": null
+                    },
+                    "policyResolution": {
+                        "fingerprints": {
+                            "choice": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                            "notice": "7f05073243a60d3d057f8945113f5282024b4f5bcd13933e35952534ad1cf423",
+                            "policy": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                            "legacyMaterial": "7d6f3c71d9c6c6dae0730bd6cfec93f79dbdee423f854ae0efd43e974b657230"
+                        },
+                        "matchedBy": "country",
+                        "policy": {
+                            "model": "opt-in",
+                            "prompt": "choice",
+                            "scopeMode": "permissive",
+                            "actions": {
+                                "allowed": ["accept", "customize", "reject"],
+                                "equivalent": [["accept", "reject"]],
+                                "required": ["accept", "reject"]
+                            },
+                            "copyRevision": null,
+                            "id": "europe_opt_in",
+                            "preselectedCategories": [],
+                            "privacySignals": {
+                                "gpc": {
+                                    "denyCategories": []
+                                }
+                            },
+                            "proof": {
+                                "storeIp": true,
+                                "storeLanguage": true,
+                                "storeUserAgent": true
+                            },
+                            "rights": ["disclosure", "preferences"],
+                            "scope": ["experience", "functionality", "marketing", "measurement"],
+                            "validity": {
+                                "choiceMs": 31536000000,
+                                "noticeMs": 31536000000
+                            }
+                        },
+                        "policyId": "europe_opt_in",
+                        "status": "matched",
+                        "version": 1
+                    },
+                    "translations": {
+                        "language": "en",
+                        "translations": {
+                            "common": {
+                                "acceptAll": "Accept All",
+                                "acknowledge": "OK",
+                                "close": "Close",
+                                "customize": "Customize",
+                                "dismiss": "Dismiss",
+                                "rejectAll": "Reject All",
+                                "save": "Save Settings",
+                                "securedBy": "Secured by"
+                            },
+                            "consentGate": {
+                                "actionButton": "Enable {category} consent",
+                                "error": "This content could not be loaded.",
+                                "loading": "Loading content…",
+                                "policyBlocked": "This content is unavailable under your region's consent policy.",
+                                "title": "Accept {category} consent to view this content."
+                            },
+                            "consentManagerDialog": {
+                                "description": "Customize your privacy settings here. You can choose which types of cookies and tracking technologies you allow.",
+                                "title": "Privacy Settings",
+                                "vendors": {
+                                    "disabledByCategory": "Turn on this category to choose vendors.",
+                                    "privacyPolicy": "Privacy policy",
+                                    "switchLabel": "Allow {vendor}",
+                                    "title": "Vendors ({count})"
+                                }
+                            },
+                            "consentTypes": {
+                                "experience": {
+                                    "description": "These cookies help us provide a better user experience and test new features.",
+                                    "title": "Experience"
+                                },
+                                "functionality": {
+                                    "description": "These cookies enable enhanced functionality and personalization of the website.",
+                                    "title": "Functionality"
+                                },
+                                "marketing": {
+                                    "description": "These cookies are used to deliver relevant advertisements and track their effectiveness.",
+                                    "title": "Marketing"
+                                },
+                                "measurement": {
+                                    "description": "These cookies help us understand how visitors interact with the website and improve its performance.",
+                                    "title": "Analytics"
+                                },
+                                "necessary": {
+                                    "description": "These cookies are essential for the website to function properly and cannot be disabled.",
+                                    "title": "Strictly Necessary"
+                                }
+                            },
+                            "cookieBanner": {
+                                "description": "This site uses cookies to improve your browsing experience, analyze site traffic, and show personalized content.",
+                                "noticeDescription": "We use cookies and similar technologies to run this site, measure traffic, and personalize content and ads. You can opt out or manage your preferences at any time.",
+                                "noticeTitle": "Privacy notice",
+                                "title": "We value your privacy"
+                            },
+                            "legalLinks": {
+                                "cookiePolicy": "Cookie Policy",
+                                "privacyPolicy": "Privacy Policy",
+                                "termsOfService": "Terms of Service"
+                            },
+                            "rights": {
+                                "optOut": "Do not sell or share my data",
+                                "preferences": "Manage preferences"
+                            }
+                        }
+                    },
+                    "vendors": []
+                }
+            }
+        },
+        {
+            "index": 8,
+            "scenario": "returning-withdraw-reject-all",
+            "request": {
+                "method": "POST",
+                "path": "/c15t/subjects",
+                "query": {
+                    "journey": "acbd4785-2305-49bc-955a-be5ffbf9c64c",
+                    "journeyScope": "page"
+                },
+                "headers": {
+                    "accept-language": "en-US",
+                    "accept": "application/json",
+                    "content-type": "application/json",
+                    "origin": "http://127.0.0.1:8788",
+                    "sec-fetch-site": "same-origin",
+                    "sec-fetch-mode": "cors",
+                    "sec-fetch-dest": "empty",
+                    "referer": "http://127.0.0.1:8788/",
+                    "cookie": "c15t=v=3&sid=sub_111DBnT3hCXMwvJh21qEoZXJdJ&b=ca35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9&fn=1.1796027306632.0&ex=1.1796027306632.0&me=1.1796027306632.0&mk=1.1796027306632.0"
+                },
+                "body": {
+                    "consentAction": "all",
+                    "domain": "127.0.0.1",
+                    "givenAt": 1796027306632,
+                    "metadata": {
+                        "timeToDecisionMs": 46
+                    },
+                    "model": "opt-in",
+                    "preferences": {
+                        "necessary": true,
+                        "functionality": true,
+                        "experience": true,
+                        "measurement": true,
+                        "marketing": true
+                    },
+                    "subjectId": "sub_111DBnT3hCXMwvJh21qEoZXJdJ",
+                    "type": "cookie_banner",
+                    "uiSource": "banner",
+                    "choice": {
+                        "categories": {
+                            "experience": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027306632,
+                                "value": true
+                            },
+                            "functionality": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027306632,
+                                "value": true
+                            },
+                            "marketing": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027306632,
+                                "value": true
+                            },
+                            "measurement": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027306632,
+                                "value": true
+                            }
+                        },
+                        "version": 3
+                    },
+                    "country": "GB",
+                    "fingerprint": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                    "gpc": false,
+                    "language": "en",
+                    "policyId": "europe_opt_in",
+                    "region": null
+                }
+            },
+            "response": {
+                "status": 200,
+                "contentType": "application/json",
+                "setCookie": [],
+                "body": {
+                    "appliedPreferences": {
+                        "necessary": true,
+                        "functionality": true,
+                        "experience": true,
+                        "measurement": true,
+                        "marketing": true
+                    },
+                    "consentId": "cns_111DBnT3muT2hCiRTyjFwngavK",
+                    "domain": "127.0.0.1",
+                    "domainId": "dom_111111115jWtrfT99iGcVyRjb",
+                    "givenAt": "2026-11-30T08:28:26.632Z",
+                    "metadata": {
+                        "timeToDecisionMs": 46
+                    },
+                    "ok": true,
+                    "subjectId": "sub_111DBnT3hCXMwvJh21qEoZXJdJ",
+                    "type": "cookie_banner",
+                    "uiSource": "banner"
+                }
+            }
+        },
+        {
+            "index": 9,
+            "scenario": "returning-withdraw-reject-all",
+            "request": {
+                "method": "POST",
+                "path": "/c15t/subjects",
+                "query": {
+                    "journey": "acbd4785-2305-49bc-955a-be5ffbf9c64c",
+                    "journeyScope": "page"
+                },
+                "headers": {
+                    "accept-language": "en-US",
+                    "accept": "application/json",
+                    "content-type": "application/json",
+                    "origin": "http://127.0.0.1:8788",
+                    "sec-fetch-site": "same-origin",
+                    "sec-fetch-mode": "cors",
+                    "sec-fetch-dest": "empty",
+                    "referer": "http://127.0.0.1:8788/",
+                    "cookie": "c15t=v=3&sid=sub_111DBnT3hCXMwvJh21qEoZXJdJ&b=ca35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9&fn=0.1796027306730.0&ex=0.1796027306730.0&me=0.1796027306730.0&mk=0.1796027306730.0"
+                },
+                "body": {
+                    "consentAction": "necessary",
+                    "domain": "127.0.0.1",
+                    "givenAt": 1796027306730,
+                    "metadata": {
+                        "timeToDecisionMs": 35
+                    },
+                    "model": "opt-in",
+                    "preferences": {
+                        "necessary": true,
+                        "functionality": false,
+                        "experience": false,
+                        "measurement": false,
+                        "marketing": false
+                    },
+                    "subjectId": "sub_111DBnT3hCXMwvJh21qEoZXJdJ",
+                    "type": "cookie_banner",
+                    "uiSource": "dialog",
+                    "choice": {
+                        "categories": {
+                            "experience": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027306730,
+                                "value": false
+                            },
+                            "functionality": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027306730,
+                                "value": false
+                            },
+                            "marketing": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027306730,
+                                "value": false
+                            },
+                            "measurement": {
+                                "basis": {
+                                    "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                    "kind": "choice-v1"
+                                },
+                                "confirmedAt": 1796027306730,
+                                "value": false
+                            }
+                        },
+                        "version": 3
+                    },
+                    "country": "GB",
+                    "fingerprint": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                    "gpc": false,
+                    "language": "en",
+                    "policyId": "europe_opt_in",
+                    "region": null
+                }
+            },
+            "response": {
+                "status": 200,
+                "contentType": "application/json",
+                "setCookie": [],
+                "body": {
+                    "appliedPreferences": {
+                        "necessary": true,
+                        "functionality": false,
+                        "experience": false,
+                        "measurement": false,
+                        "marketing": false
+                    },
+                    "consentId": "cns_111DBnT3v2gzMioLQBy3n1N219",
+                    "domain": "127.0.0.1",
+                    "domainId": "dom_111111115jWtrfT99iGcVyRjb",
+                    "givenAt": "2026-11-30T08:28:26.730Z",
+                    "metadata": {
+                        "timeToDecisionMs": 35
+                    },
+                    "ok": true,
+                    "subjectId": "sub_111DBnT3hCXMwvJh21qEoZXJdJ",
+                    "type": "cookie_banner",
+                    "uiSource": "dialog"
+                }
+            }
+        }
+    ]
+}

@@ -66,6 +66,8 @@ The wire contract is what 3.3.0 clients send and expect, pinned by `@c15t/schema
 validates every response against the schema and asserts each request shape the client sends.
 
 The route paths below are relative to a base path the app chooses. The default is `/c15t` (D11).
+The 3.3.0 client's requests were captured in `plans/695-fixtures/`. The default flows send only `GET /init`
+and `POST /subjects`, with the 16-key body described there.
 
 | Route                                                                        | Auth                           | v1                           | Notes                                                                                   |
 | ---------------------------------------------------------------------------- | ------------------------------ | ---------------------------- | --------------------------------------------------------------------------------------- |
@@ -168,20 +170,20 @@ user code.
 
 Sized S/M/L. Each lands independently and records its status inline here.
 
-| WS  | Size | Work                                                                                                                                                                                                                                  | Blocked by         |
-| --- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
-| 0   | S    | Spike S0 done (§4 D2: not on D1, runs on Node). Still open: capture the 3.3.0 docs client's requests in hosted mode against a stub, to fix the request fixtures.                                                                      | —                  |
-| A   | M    | Package skeleton with `@lunora/consent`: tables `subject`, `domain`, `consentPolicy`, `consentPurpose`, `consent`, `auditLog`. Append-only write and the deterministic ID.                                                            | 0                  |
-| B   | M    | `/c15t` routes: POST and GET `/subjects`, `consents/check`, `status`, with `@c15t/schema` validation.                                                                                                                                 | A                  |
-| C   | S    | Identity token verification (D6) and API-key auth for the list and check routes.                                                                                                                                                      | B                  |
-| D   | M    | `GET /c15t/init`: jurisdiction from geo (D9), the default policy pack, translations from `@c15t/translations`.                                                                                                                        | B                  |
-| E   | S    | Read semantics: `isValid`, `isLatestPolicy`, `validUntil` from `expiryDays`.                                                                                                                                                          | B                  |
-| F   | M    | Studio "Consent" tab (D7) and its operator functions.                                                                                                                                                                                 | A, E               |
-| G   | S    | User-tool surface (D8): exported functions, an example `functionTool` and MCP exposure, and the docs page.                                                                                                                            | A, E               |
-| H   | S    | `@lunora/consent/privacy` dataset over the consent tables. Retention decision recorded as LEGAL REVIEW (§10).                                                                                                                         | A, legal answer    |
-| I   | M    | Docs app: upgrade `@c15t/react` to 3.3.0, replace `ConsentManagerProvider` `mode: "offline"` with `ConsentProvider` and `hosted({ backendURL })` on the same-origin base path (D11), and map `offlinePolicy` to a server policy pack. | B, D, C            |
-| J   | S    | Gates: api snapshot, `dist:check`, `lint:package-json`, `test:workerd`, sabotage checks (§7).                                                                                                                                         | all                |
-| K   | S    | Plan 532: mark WS D–H superseded by this plan. Keep WS A, B, C, I as done.                                                                                                                                                            | this plan accepted |
+| WS  | Size | Work                                                                                                                                                                                                                                                                                                  | Blocked by         |
+| --- | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| 0   | S    | Done. Spike S0 (§4 D2: not on D1, runs on Node). Docs-client capture in `plans/695-fixtures/`: four flows, two routes, 16-key POST body, and the `consentCategories` finding.                                                                                                                         | —                  |
+| A   | M    | Package skeleton with `@lunora/consent`: tables `subject`, `domain`, `consentPolicy`, `consentPurpose`, `consent`, `auditLog`. Append-only write and the deterministic ID.                                                                                                                            | 0                  |
+| B   | M    | `/c15t` routes: POST and GET `/subjects`, `consents/check`, `status`, with `@c15t/schema` validation.                                                                                                                                                                                                 | A                  |
+| C   | S    | Identity token verification (D6) and API-key auth for the list and check routes.                                                                                                                                                                                                                      | B                  |
+| D   | M    | `GET /c15t/init`: jurisdiction from geo (D9), the default policy pack, translations from `@c15t/translations`.                                                                                                                                                                                        | B                  |
+| E   | S    | Read semantics: `isValid`, `isLatestPolicy`, `validUntil` from `expiryDays`.                                                                                                                                                                                                                          | B                  |
+| F   | M    | Studio "Consent" tab (D7) and its operator functions.                                                                                                                                                                                                                                                 | A, E               |
+| G   | S    | User-tool surface (D8): exported functions, an example `functionTool` and MCP exposure, and the docs page.                                                                                                                                                                                            | A, E               |
+| H   | S    | `@lunora/consent/privacy` dataset over the consent tables. Retention decision recorded as LEGAL REVIEW (§10).                                                                                                                                                                                         | A, legal answer    |
+| I   | M    | Docs app: upgrade `@c15t/react` to 3.3.0, replace `ConsentManagerProvider` `mode: "offline"` with `ConsentProvider` and `hosted({ backendURL })` on the same-origin base path (D11), pass `consentCategories` (without it only "necessary" renders), and map `offlinePolicy` to a server policy pack. | B, D, C            |
+| J   | S    | Gates: api snapshot, `dist:check`, `lint:package-json`, `test:workerd`, sabotage checks (§7).                                                                                                                                                                                                         | all                |
+| K   | S    | Plan 532: mark WS D–H superseded by this plan. Keep WS A, B, C, I as done.                                                                                                                                                                                                                            | this plan accepted |
 
 **Package and dependency changes:**
 
@@ -211,7 +213,7 @@ If `httpRouter` is unsupported on a target, the consent server is unavailable th
 
 | Phase | Work       | Gate                                                                                                                                                                |
 | ----- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0     | WS 0       | Request fixtures for every route the 3.3.0 docs client sends, and the S0 result recorded in §4 D2.                                                                  |
+| 0     | WS 0       | Done: request fixtures in `plans/695-fixtures/` for the default hosted flows, and the S0 result in §4 D2.                                                           |
 | 1     | WS A, B    | `pnpm run test:workerd` green. Sabotage: make the write path update in place, and the append-only test fails.                                                       |
 | 2     | WS C, D, E | Every response parses with the `@c15t/schema` 3.2.0 schema in a contract test. A forged identity token is refused (sabotage: accept any signature, the test fails). |
 | 3     | WS F, G    | Studio renders the tab from the example app's data. The example `functionTool` returns the same result as the function.                                             |
@@ -239,7 +241,9 @@ If `httpRouter` is unsupported on a target, the consent server is unavailable th
 
 ## 9. Open questions (answer during execution)
 
-1. Does the 3.3.0 docs client call any route outside §3 under the default `hosted` config? (WS 0.)
+1. Does the 3.3.0 docs client call any route outside §3 under the default `hosted` config? **Answered (WS 0):
+   no.** The default flows use `GET /init` and `POST /subjects` only. Identity, IAB and experiment flows are not
+   yet captured.
 2. Does `httpRouter` mount on `node` and `celld`? (§6.)
 3. Who issues the identity token: `@lunora/auth`'s session, or the app? D6 assumes the app, with a helper.
 4. Which policy packs does the docs site need on day one? The current `offlinePolicy` is "opt-in everywhere".
