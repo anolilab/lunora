@@ -697,9 +697,10 @@ drain would wait for is running, and `drainTogether(parts, options)` drains
 several registries or platforms under one deadline until all are idle in the same
 pass, since work on one can start work on another after it drained.
 
-A file-backed registry keeps at most 256 shards open. Opening one more, or a
-request settling while more are open, closes idle shards, least recently used
-first, running each shard's `beforeClose` flush first;
+A file-backed registry keeps at most 256 shards open. Opening one more, a request
+settling while more are open, or a 5-second timer that runs only while more are
+open, closes idle shards, least recently used first, running each shard's
+`beforeClose` flush first;
 the file stays, the key stays in `listShardKeys()`, and the next request reopens
 the shard with a fresh Durable Object instance. A shard is not idle while it has a
 request in flight, a running alarm, `waitUntil` work, a socket close handler

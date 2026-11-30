@@ -215,6 +215,9 @@ const MAX_OPEN_SHARDS = 256;
  */
 const IDLE_SCAN_LIMIT = 32;
 
+/** How often a registry above the cap looks for shards that went idle without a request to trigger a pass. */
+const IDLE_SWEEP_MS = 5000;
+
 /** A shard the registry holds open, with the handles its close and drain use. */
 interface LiveShard {
     alarmsSettled: () => Promise<unknown> | undefined;
@@ -490,8 +493,11 @@ export const createCappedShardRegistry = (options: NodeShardRegistryOptions, max
      * registry may stay above the cap; it never refuses to open a shard. An in-memory registry never closes one, since that
      * would destroy its data.
      */
-    const closeIdleShards = (opened?: string): void => {
-        if (options.directory === undefined || state !== "open" || live.size <= maxOpenShards) {
+    /** True when a pass could close something: file-backed, open, and above the cap. */
+    const overCap = (): boolean => options.directory !== undefined && state === "open" && live.size > maxOpenShards;
+
+    const trimIdleShards = (opened?: string): void => {
+        if (!overCap()) {
             return;
         }
 
@@ -526,6 +532,37 @@ export const createCappedShardRegistry = (options: NodeShardRegistryOptions, max
                 console.error("[@lunora/platform-node] idle shard %s failed to close", key, error);
                 touch(key);
             }
+        }
+    };
+
+    /**
+     * Shards also go idle with no request to notice it (a `waitUntil` task or alarm delivery finishing, a socket closing, a
+     * stream ending), and idle ones can sit behind more busy ones than one pass looks at. While above the cap, a timer runs the
+     * same bounded pass every {@link IDLE_SWEEP_MS}; it exists only then, and is unref'd so it never holds the process open.
+     */
+    let sweepTimer: ReturnType<typeof setInterval> | undefined;
+
+    const stopSweep = (): void => {
+        if (sweepTimer !== undefined) {
+            clearInterval(sweepTimer);
+            sweepTimer = undefined;
+        }
+    };
+
+    const closeIdleShards = (opened?: string): void => {
+        trimIdleShards(opened);
+
+        if (!overCap()) {
+            stopSweep();
+
+            return;
+        }
+
+        if (sweepTimer === undefined) {
+            sweepTimer = setInterval(() => {
+                closeIdleShards();
+            }, IDLE_SWEEP_MS);
+            sweepTimer.unref();
         }
     };
 
@@ -819,6 +856,8 @@ export const createCappedShardRegistry = (options: NodeShardRegistryOptions, max
             if (state === "open") {
                 state = "closing";
             }
+
+            stopSweep();
 
             const forced: string[] = [];
             const failed: { error: unknown; key: string }[] = [];

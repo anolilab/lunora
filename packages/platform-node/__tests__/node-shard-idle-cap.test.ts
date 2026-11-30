@@ -67,6 +67,7 @@ describe("shard registry idle cap", () => {
         }
 
         vi.restoreAllMocks();
+        vi.useRealTimers();
         rmSync(workdir, { force: true, recursive: true });
     });
 
@@ -488,5 +489,98 @@ describe("shard registry idle cap", () => {
 
         expect(reads).toStrictEqual([[{ one: 1 }]]);
         expect(isClosed(alarmed)).toBe(false);
+    });
+
+    /** Open `count` shards, each kept busy by a `waitUntil` promise; returns the shards and what settles each one. */
+    const openBusy = (registry: NodeShardRegistry, prefix: string, count: number): { release: () => void; settled: Promise<void>; shards: NodeShard[] } => {
+        const gates = Array.from({ length: count }, () => deferred());
+        const shards = gates.map((gate, index) => {
+            const shard = registry.shardFor(`${prefix}-${String(index)}`);
+
+            shard.shard.waitUntil?.(gate.promise);
+
+            return shard;
+        });
+
+        return {
+            release: () => {
+                for (const gate of gates) {
+                    gate.release();
+                }
+            },
+            settled: Promise.all(gates.map(async (gate) => gate.promise)).then(() => undefined),
+            shards,
+        };
+    };
+
+    it("closes shards that went idle without a request once the sweep timer runs", async () => {
+        expect.assertions(3);
+
+        vi.useFakeTimers();
+
+        const registry = open(2);
+        const busy = openBusy(registry, "busy", 5);
+
+        expect(busy.shards.filter((shard) => !isClosed(shard))).toHaveLength(5);
+
+        busy.release();
+        await busy.settled;
+        await vi.advanceTimersByTimeAsync(5000);
+
+        expect(busy.shards.filter((shard) => !isClosed(shard))).toHaveLength(2);
+        // Back at the cap, the timer is gone.
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("reaches idle shards behind more busy ones than one pass looks at", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers();
+
+        const registry = open(2);
+        const stuck = openBusy(registry, "stuck", 64);
+        const finishing = openBusy(registry, "finishing", 5);
+
+        finishing.release();
+        await finishing.settled;
+        await vi.advanceTimersByTimeAsync(5000 * 4);
+
+        expect(finishing.shards.filter((shard) => !isClosed(shard))).toHaveLength(0);
+        expect(stuck.shards.filter((shard) => !isClosed(shard))).toHaveLength(64);
+    });
+
+    it("keeps no sweep timer at or below the cap, for an in-memory registry, or after close()", () => {
+        expect.assertions(5);
+
+        vi.useFakeTimers();
+
+        const registry = open(2);
+
+        openBusy(registry, "at-cap", 2);
+
+        expect(vi.getTimerCount()).toBe(0);
+
+        openBusy(registry, "above-cap", 1);
+
+        expect(vi.getTimerCount()).toBe(1);
+
+        registry.close({ force: true });
+
+        expect(vi.getTimerCount()).toBe(0);
+
+        const inMemory = open(1, { inMemory: true });
+
+        inMemory.shardFor("first");
+        inMemory.shardFor("second");
+
+        expect(vi.getTimerCount()).toBe(0);
+
+        const trimmed = open(1);
+        const idle = trimmed.shardFor("first");
+
+        trimmed.shardFor("second");
+
+        // Back at the cap in the pass the open triggered: no timer was needed.
+        expect([isClosed(idle), vi.getTimerCount()]).toStrictEqual([true, 0]);
     });
 });
