@@ -13,13 +13,24 @@ import { createNodeShardState } from "../src/node-shard-state";
 class ReadGateShardDO extends ShardDO {
     public readonly mutationEntered = Promise.withResolvers<undefined>();
 
+    /** Opened by the test to let a cold seed take the write gate it needs to load its module. */
+    public readonly loadGate = Promise.withResolvers<undefined>();
+
+    public readonly coldSeedStarted = Promise.withResolvers<undefined>();
+
     private readonly mutationRelease = Promise.withResolvers<undefined>();
+
+    private loaded = false;
 
     public constructor(
         private readonly shardState: NodeShardState,
         private readonly gatesQueries: boolean,
     ) {
         super(shardState as never, {});
+    }
+
+    public insertCommittedRow(id: string): void {
+        this.shardState.storage.sql.exec("INSERT INTO rows_ (id) VALUES (?)", id);
     }
 
     public releaseMutation(): void {
@@ -45,6 +56,22 @@ class ReadGateShardDO extends ShardDO {
         }
 
         return "action ran";
+    }
+
+    /** A subscription's run: `rows:cold` takes the write gate on its first use, as a lazy registry's module load does. */
+    protected override async executeSubscription(functionPath: string): Promise<{ result: unknown; tables: Set<string> }> {
+        if (functionPath === "rows:cold" && !this.loaded) {
+            this.coldSeedStarted.resolve(undefined);
+
+            await this.loadGate.promise;
+            await this.holdShardWhileLoading(async () => {
+                this.loaded = true;
+            });
+        }
+
+        const rows = (this.shardState.storage.sql.exec("SELECT id FROM rows_ ORDER BY id") as { toArray: () => { id: string }[] }).toArray();
+
+        return { result: rows.map((row) => row.id), tables: new Set(["rows_"]) };
     }
 
     // eslint-disable-next-line class-methods-use-this -- test double: the registry is fixed per path
@@ -151,6 +178,79 @@ describe("a query on a Node-backed shard while a mutation is open", () => {
             const committed = await mutation;
 
             expect(committed.status).toBe(200);
+        });
+    }, 5000);
+});
+
+/** A subscription's first run, through the same single-flight a subscribe frame uses; private, so reached by name. */
+const seed = async (shardDo: ReadGateShardDO, functionPath: string): Promise<{ result: unknown } | null> => {
+    const reachable = shardDo as unknown as {
+        resolveSeedOutcome: (
+            path: string,
+            args: Record<string, unknown>,
+            handedArgs: () => Record<string, unknown>,
+            isAdmin: boolean,
+            attachment: Record<string, unknown>,
+            stamp: string,
+        ) => Promise<{ result: unknown } | null>;
+    };
+
+    return reachable.resolveSeedOutcome(
+        functionPath,
+        {},
+        () => {
+            return {};
+        },
+        false,
+        {},
+        "0|0|0",
+    );
+};
+
+describe("a subscription seed on a Node-backed shard", () => {
+    it("waits for an open mutation and seeds the committed rows", async () => {
+        expect.assertions(2);
+
+        await withShard(true, async (shardDo) => {
+            const mutation = shardDo.fetch(rpc("rows:write"));
+
+            await shardDo.mutationEntered.promise;
+
+            let seeded = false;
+            const outcome = seed(shardDo, "rows:read").then((value) => {
+                seeded = true;
+
+                return value;
+            });
+            const action = await shardDo.fetch(rpc("rows:act"));
+
+            await action.text();
+
+            expect(seeded).toBe(false);
+
+            shardDo.releaseMutation();
+            await mutation;
+
+            await expect(outcome).resolves.toMatchObject({ result: ["A"] });
+        });
+    }, 5000);
+
+    it("lets two seeds of one cold query finish when the first must take the write gate to load", async () => {
+        expect.assertions(1);
+
+        await withShard(true, async (shardDo) => {
+            shardDo.insertCommittedRow("A");
+
+            const leader = seed(shardDo, "rows:cold");
+
+            await shardDo.coldSeedStarted.promise;
+
+            // Same key, so it joins the leader's run instead of starting its own.
+            const joiner = seed(shardDo, "rows:cold");
+
+            shardDo.loadGate.resolve(undefined);
+
+            await expect(Promise.all([leader, joiner])).resolves.toMatchObject([{ result: ["A"] }, { result: ["A"] }]);
         });
     }, 5000);
 });
