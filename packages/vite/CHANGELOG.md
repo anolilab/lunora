@@ -1,3 +1,7 @@
+## @lunora/vite [1.0.0-alpha.433](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.432...@lunora/vite@1.0.0-alpha.433) (2026-11-30)
+
+- perf(vite): skip the worker reload when generated output is unchanged (#1777)
+
 ## @lunora/vite [1.0.0-alpha.432](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.431...@lunora/vite@1.0.0-alpha.432) (2026-11-29)
 
 - perf(vite): keep the codegen project after a failed run (#1762)
