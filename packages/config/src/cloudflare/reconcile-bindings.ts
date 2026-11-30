@@ -22,7 +22,7 @@ import { containerBuildTag } from "@lunora/container";
 import { readJsonSync } from "@visulima/fs";
 
 import celldBindingId from "../celld/celld-binding-id";
-import type { InferredAgent, InferredBindings, InferredContainer, InferredWorkflow } from "../infer-bindings";
+import type { ExportedClasses, InferredAgent, InferredBindings, InferredContainer, InferredWorkflow } from "../infer-bindings";
 import { applyModify } from "../jsonc-edit";
 import type { DurableObjectSpec, GeneratedClassModule } from "../worker-entry";
 import bindingNameOwner from "./binding-name-owner";
@@ -127,7 +127,7 @@ interface WranglerBindingsPlan extends Omit<ReconcileBindingsResult, "changed" |
  * does. Deriving them again from `inferred.{containers,workflows,agents}` at each
  * call site is how one kind ends up silently uncovered.
  */
-const collectExportGaps = (inferred: InferredBindings): ExportGap[] => {
+const collectExportGaps = (inferred: ExportedClasses): ExportGap[] => {
     const kinds: ReadonlyArray<[ExportGap["kind"], ExportGap["module"], ReadonlyArray<{ className: string; exported: boolean; exportName: string }>]> = [
         ["container", "containers", inferred.containers],
         ["workflow", "workflows", inferred.workflows],

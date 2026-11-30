@@ -112,7 +112,7 @@ export { default as ensureGitignoreEntries } from "./ensure-gitignore";
 export type { GitIgnoreStatus } from "./git-check-ignore";
 export { gitCheckIgnore } from "./git-check-ignore";
 export type { InferOptions, InferredAgent, InferredBindings, InferredContainer, InferredWorkflow } from "./infer-bindings";
-export { inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings } from "./infer-bindings";
+export { inferExportedClasses, inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings } from "./infer-bindings";
 export type { LinkedProject } from "./linked-project";
 export { LINKED_PROJECT_DIR, LINKED_PROJECT_FILE, readLinkedProject, writeLinkedProject } from "./linked-project";
 export type { LintIgnoreOutcome, LintIgnoreStatus, LintTool } from "./lint-ignores";

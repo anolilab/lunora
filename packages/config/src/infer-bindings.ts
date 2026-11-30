@@ -875,6 +875,35 @@ const notifyChannelFlags = (
     };
 };
 
+/** The generated classes wrangler binds by `class_name`, so each must be exported by the worker entry. */
+type ExportedClasses = Pick<InferredBindings, "agents" | "containers" | "workflows">;
+
+const detectGeneratedClassExports = (
+    projectRoot: string,
+    schemaDirectory: string,
+    entry: ReturnType<typeof resolveWorkerEntry>,
+    cache: DiscoveryCache | undefined,
+): ExportedClasses => {
+    return {
+        // Agents compile onto Cloudflare Workflows, so — like workflows — only an
+        // exported agent WorkflowEntrypoint class is safe to reconcile into `exports`.
+        agents: detectClassExports(entry, discoverAgentInfo(projectRoot, schemaDirectory).agents, "agents"),
+        containers: detectClassExports(entry, discoverContainerInfo(projectRoot, schemaDirectory, cache).containers, "containers"),
+        workflows: detectClassExports(entry, discoverWorkflowInfo(projectRoot, schemaDirectory).workflows, "workflows"),
+    };
+};
+
+/**
+ * The declared containers, workflows and agents and whether the worker entry exports each: the part of
+ * {@link inferLunoraBindings} an export-gap check needs, without the capability scan that parses every
+ * source file under the scan directories.
+ */
+const inferExportedClasses = async (options: InferOptions): Promise<ExportedClasses> => {
+    await initLexer;
+
+    return detectGeneratedClassExports(options.projectRoot, options.schemaDir ?? "lunora", resolveWorkerEntry(options.projectRoot), options.cache);
+};
+
 /**
  * Scan a Lunora project and report which Cloudflare bindings its code implies.
  * Read-only: performs no writes. Binding provisioning is driven by the worker
@@ -912,11 +941,7 @@ const inferLunoraBindings = async (options: InferOptions): Promise<InferredBindi
 
     const discoveredSchema = schemaFacts(options.projectRoot, schemaDirectory, options.cache);
     const schema: SchemaFacts = { ...discoveredSchema, needsD1: scannedCapabilities.needsD1 || discoveredSchema.needsD1 };
-    const containers = detectClassExports(entry, discoverContainerInfo(options.projectRoot, schemaDirectory, options.cache).containers, "containers");
-    const workflows = detectClassExports(entry, discoverWorkflowInfo(options.projectRoot, schemaDirectory).workflows, "workflows");
-    // Agents compile onto Cloudflare Workflows, so — like workflows — only an
-    // exported agent WorkflowEntrypoint class is safe to reconcile into `exports`.
-    const agents = detectClassExports(entry, discoverAgentInfo(options.projectRoot, schemaDirectory).agents, "agents");
+    const { agents, containers, workflows } = detectGeneratedClassExports(options.projectRoot, schemaDirectory, entry, options.cache);
     // An agent calls Workers AI through `env.AI` (a `@cf/...` model, voice, memory
     // extraction) without the app importing `@lunora/ai` or reading `ctx.ai`, so a
     // declared agent needs the binding on its own.
@@ -1016,5 +1041,5 @@ const secretSourcesFromBindings = (bindings: InferredBindings): string[] =>
         .filter(([flag, source]) => bindings[flag] && PACKAGE_SECRETS_REGISTRY[source] !== undefined)
         .map(([, source]) => source);
 
-export type { InferOptions, InferredAgent, InferredBindings, InferredContainer, InferredQueue, InferredWorkflow };
-export { inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings };
+export type { ExportedClasses, InferOptions, InferredAgent, InferredBindings, InferredContainer, InferredQueue, InferredWorkflow };
+export { inferExportedClasses, inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings };

@@ -13,7 +13,7 @@ import { discoverFeatureUsage } from "../../codegen/src/discover/feature-usage";
 import { reconcileWranglerBindings } from "../src/cloudflare/apply-bindings";
 import { validateWranglerProject } from "../src/cloudflare/wrangler-project";
 import type { InferredBindings } from "../src/infer-bindings";
-import { inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings } from "../src/infer-bindings";
+import { inferExportedClasses, inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings } from "../src/infer-bindings";
 import { mintableSecretKeysFor, secretsForPackages, SHARD_RELAY_HOST_PLACEHOLDER } from "../src/package-secrets-registry";
 
 const SCHEMA_WITH_GLOBAL = `import { defineSchema, defineTable, v } from "@lunora/server";
@@ -113,6 +113,74 @@ describe("inferLunoraBindings", () => {
             parses.mockRestore();
             releaseBindingScan();
         }
+    });
+
+    describe("inferExportedClasses", () => {
+        const declareOneExportedOneNot = (): void => {
+            write("wrangler.jsonc", WRANGLER);
+            write("lunora/schema.ts", SCHEMA_NO_GLOBAL);
+            write(
+                "lunora/containers.ts",
+                `import { defineContainer } from "@lunora/container";\n\nexport const transcoder = defineContainer({ image: "./a", maxInstances: 1 });\nexport const thumbnailer = defineContainer({ image: "./b", maxInstances: 1 });\n`,
+            );
+            write(
+                "lunora/workflows.ts",
+                `import { defineWorkflow } from "@lunora/workflow";\n\nexport const orderPipeline = defineWorkflow({ run: async () => {} });\nexport const refundPipeline = defineWorkflow({ run: async () => {} });\n`,
+            );
+            write(
+                "lunora/agents.ts",
+                `import { defineAgent } from "@lunora/agent";\n\nexport const support = defineAgent({ model: "m" });\nexport const sales = defineAgent({ model: "m" });\n`,
+            );
+            write(
+                "src/server/index.ts",
+                `${ENTRY_SHARD_ONLY}
+export { TranscoderContainer } from "../../lunora/_generated/containers.js";
+export { OrderPipelineWorkflow } from "../../lunora/_generated/workflows.js";
+export { SupportAgentWorkflow } from "../../lunora/_generated/agents.js";
+`,
+            );
+        };
+
+        it("reports the same containers, workflows and agents as inferLunoraBindings", async () => {
+            expect.assertions(4);
+
+            declareOneExportedOneNot();
+
+            const exported = await inferExportedClasses({ projectRoot: root });
+            const full = await inferLunoraBindings({ projectRoot: root });
+
+            releaseBindingScan();
+
+            expect(exported).toStrictEqual({ agents: full.agents, containers: full.containers, workflows: full.workflows });
+            expect(exported.containers.map(({ exported: isExported }) => isExported).toSorted((a, b) => Number(a) - Number(b))).toStrictEqual([false, true]);
+            expect(exported.workflows.map(({ exported: isExported }) => isExported).toSorted((a, b) => Number(a) - Number(b))).toStrictEqual([false, true]);
+            expect(exported.agents.map(({ exported: isExported }) => isExported).toSorted((a, b) => Number(a) - Number(b))).toStrictEqual([false, true]);
+        });
+
+        it("does not run the capability scan", async () => {
+            expect.assertions(2);
+
+            declareOneExportedOneNot();
+            // Names a capability package, so only the capability scan would parse it.
+            const scanOnly = join(root, "src/feature.ts");
+
+            write("src/feature.ts", `import { createAi } from "@lunora/ai";\nexport const ai = createAi;\n`);
+
+            releaseBindingScan();
+
+            const parses = vi.spyOn(Project.prototype, "createSourceFile");
+
+            try {
+                const result = await inferExportedClasses({ projectRoot: root });
+                const parsedPaths = parses.mock.calls.map(([file]) => (typeof file === "string" ? file : ""));
+
+                expect(result.workflows).toHaveLength(2);
+                expect(parsedPaths).not.toContain(scanOnly);
+            } finally {
+                parses.mockRestore();
+                releaseBindingScan();
+            }
+        });
     });
 
     it("provisions only the Durable Objects the worker entry exports", async () => {
