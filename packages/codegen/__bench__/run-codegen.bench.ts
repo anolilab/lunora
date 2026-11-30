@@ -7,6 +7,7 @@ import { afterAll, bench, describe } from "vitest";
 
 import { createCodegenProject, refreshCodegenProject, runCodegen } from "../src/index";
 import writeLargeFixture from "./large-fixture";
+import { largeWorkdirPrefix, primeLargeWorkdir } from "./large-workdir";
 
 /**
  * Codegen runs on every schema/function file save in dev. The Vite plugin's
@@ -25,11 +26,17 @@ import writeLargeFixture from "./large-fixture";
  * gitignored) so `createCodegenProject` finds `packages/codegen/tsconfig.json`
  * and the workspace `node_modules`, and every handler's return type is inferred
  * for real — the dominant cost of a real app. An OS temp dir would infer
- * `unknown` everywhere and time a fraction of the work; `primedLargeWorkdir`
- * throws if that happens. The edited-save cases are the dev loop: one handler
- * file changes, the cached Project is refreshed, and codegen runs again — once
- * with a body edit that leaves the generated output unchanged, once with a
- * return-type edit that changes `api.ts`.
+ * `unknown` everywhere and time a fraction of the work. `primeLargeWorkdir`
+ * (`large-workdir.ts`) throws if any procedure in the generated `api.ts`
+ * returns `unknown`. Vitest bench drops an error thrown in a body and still
+ * exits 0, so here that throw only keeps unresolved timings from being
+ * recorded; `__tests__/bench-large-fixture.test.ts` runs the same check where
+ * a failure fails the run.
+ *
+ * The edited-save cases are the dev loop: one handler file changes, the cached
+ * Project is refreshed, and codegen runs again — once with a body edit that
+ * leaves the generated output unchanged, once with a return-type edit that
+ * changes `api.ts`.
  *
  * The large-fixture cases are shrunk under CodSpeed (`CODSPEED_ENV`, or `CI`).
  * That is the CI job budget, not a measurement choice: the `Benchmarks` job
@@ -47,48 +54,14 @@ const largeIterations = reduced ? 2 : 5;
 const here = dirname(fileURLToPath(import.meta.url));
 const fixtureRoot = join(here, "..", "__tests__", "fixtures", "simple");
 
-/** Under `__bench__`, not `os.tmpdir()`, so the large fixture's imports resolve (see the header). */
-const largeWorkdirPrefix = join(here, ".tmp-");
-
 let warmWorkdir: string | undefined;
 let largeWorkdir: string | undefined;
 let reuseProject: ReturnType<typeof createCodegenProject> | undefined;
 let largeReuseProject: ReturnType<typeof createCodegenProject> | undefined;
 
-const resolvedProcedure = 'list0: FunctionReference<"query", { ownerId: string }, ';
-
-/**
- * A fixture whose imports stop resolving still generates, with every return type
- * `unknown`, and times far faster — so the bench refuses to run over one.
- * @param root the primed large workdir
- */
-const assertReturnTypesResolve = (root: string): void => {
-    const api = readFileSync(join(root, "lunora", "_generated", "api.ts"), "utf8");
-    const start = api.indexOf(resolvedProcedure);
-    const returned = start === -1 ? undefined : api.slice(start + resolvedProcedure.length, api.indexOf(">;\n", start));
-
-    if (returned === undefined || returned === "unknown") {
-        throw new Error(`large fixture: mod0.list0 returns ${returned ?? "nothing"} in the generated api.ts; its imports did not resolve from ${root}`);
-    }
-};
-
 /** A primed synthetic 200-procedure / 40-table app, created lazily like `primedWorkdir`. */
 const primedLargeWorkdir = (): string => {
-    largeWorkdir ??= (() => {
-        const created = mkdtempSync(largeWorkdirPrefix);
-
-        writeLargeFixture(created, largeProcedures, largeTables);
-        try {
-            runCodegen({ projectRoot: created, wranglerQueueProducers: [] });
-            assertReturnTypesResolve(created);
-        } catch (error) {
-            rmSync(created, { force: true, recursive: true });
-
-            throw error;
-        }
-
-        return created;
-    })();
+    largeWorkdir ??= primeLargeWorkdir(largeProcedures, largeTables);
 
     return largeWorkdir;
 };
