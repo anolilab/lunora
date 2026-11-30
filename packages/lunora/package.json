@@ -1,6 +1,6 @@
 {
     "name": "lunorash",
-    "version": "1.0.0-alpha.481",
+    "version": "1.0.0-alpha.482",
     "description": "The Lunora umbrella package: one install for the server authoring API, worker runtime, Durable Objects, and the lunora CLI",
     "keywords": [
         "backend",
@@ -177,7 +177,7 @@
         "@lunora/platform": "^1.0.0-alpha.81",
         "@lunora/ratelimit": "^1.0.0-alpha.197",
         "@lunora/runtime": "^1.0.0-alpha.294",
-        "@lunora/server": "^1.0.0-alpha.268",
+        "@lunora/server": "^1.0.0-alpha.289",
         "@lunora/values": "^1.0.0-alpha.95"
     },
     "devDependencies": {

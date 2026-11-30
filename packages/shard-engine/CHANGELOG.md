@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.214](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.213...@lunora/shard-engine@1.0.0-alpha.214) (2026-11-30)
+
+- perf(codegen)!: keep drizzle typings out of apps that do not use drizzle (#1783)
+
 ## @lunora/shard-engine [1.0.0-alpha.213](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.212...@lunora/shard-engine@1.0.0-alpha.213) (2026-11-29)
 
 - perf(shard-engine): derive a schema's relation facts once (#1765)

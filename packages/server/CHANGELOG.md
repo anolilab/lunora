@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.289](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.288...@lunora/server@1.0.0-alpha.289) (2026-11-30)
+
+- perf(codegen)!: keep drizzle typings out of apps that do not use drizzle (#1783)
+
 ## @lunora/server [1.0.0-alpha.288](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.287...@lunora/server@1.0.0-alpha.288) (2026-11-30)
 
 - perf(server): skip the rls pre-read for tables without a policy (#1778)

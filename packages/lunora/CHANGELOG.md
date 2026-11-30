@@ -1,3 +1,7 @@
+## lunorash [1.0.0-alpha.482](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.481...lunorash@1.0.0-alpha.482) (2026-11-30)
+
+- perf(codegen)!: keep drizzle typings out of apps that do not use drizzle (#1783)
+
 ## lunorash [1.0.0-alpha.481](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.480...lunorash@1.0.0-alpha.481) (2026-11-23)
 
 - Updated dependency @lunora/ratelimit@1.0.0-alpha.197

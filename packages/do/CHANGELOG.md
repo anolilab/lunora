@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.304](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.303...@lunora/do@1.0.0-alpha.304) (2026-11-30)
+
+- perf(codegen)!: keep drizzle typings out of apps that do not use drizzle (#1783)
+
 ## @lunora/do [1.0.0-alpha.303](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.302...@lunora/do@1.0.0-alpha.303) (2026-11-30)
 
 - fix(platform-node): let queries wait for an open mutation instead of failing with 503 (#1784)

@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.248](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.247...@lunora/sql-store@1.0.0-alpha.248) (2026-11-30)
+
+- perf(codegen)!: keep drizzle typings out of apps that do not use drizzle (#1783)
+
 ## @lunora/sql-store [1.0.0-alpha.247](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.246...@lunora/sql-store@1.0.0-alpha.247) (2026-11-26)
 
 - fix(shard-engine): name the table and column in a row validation error (#1713)

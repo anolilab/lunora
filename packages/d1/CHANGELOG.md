@@ -1,3 +1,7 @@
+## @lunora/d1 [1.0.0-alpha.243](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.242...@lunora/d1@1.0.0-alpha.243) (2026-11-30)
+
+- perf(codegen)!: keep drizzle typings out of apps that do not use drizzle (#1783)
+
 ## @lunora/d1 [1.0.0-alpha.242](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.241...@lunora/d1@1.0.0-alpha.242) (2026-11-23)
 
 - security(shard-engine)!: apply relation policies to counts (#1679)
