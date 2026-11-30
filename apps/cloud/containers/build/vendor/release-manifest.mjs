@@ -271,7 +271,7 @@ var buildBindingManifest = (config) => {
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join as joinNative, relative } from "node:path";
 
-// node_modules/.pnpm/@visulima+fs@7.0.0_@visulima+yaml@2.0.0_ini@7.0.0_json5@2.2.3_jsonc-parser@3.3.1_smol-toml@1.9.0/node_modules/@visulima/fs/dist/index.js
+// node_modules/.pnpm/@visulima+fs@7.0.1_@visulima+yaml@2.0.0_ini@7.0.0_json5@2.2.3_jsonc-parser@3.3.1_smol-toml@1.9.1/node_modules/@visulima/fs/dist/index.js
 import { createRequire as h } from "node:module";
 
 // node_modules/.pnpm/@visulima+path@5.0.0/node_modules/@visulima/path/dist/packem_shared/path-CxEa27Rz.js
@@ -661,12 +661,12 @@ var on = function(s) {
 var sn = (s, c) => Gt(c, G(s));
 var un = Object.defineProperty({ __proto__: null, basename: $e, delimiter: ":", dirname: me, extname: xe, format: rn, isAbsolute: v, join: en, matchesGlob: sn, normalize: G, normalizeString: q, parse: on, relative: nn, resolve: U, sep: "/", toNamespacedPath: tn }, Symbol.toStringTag, { value: "Module" });
 
-// node_modules/.pnpm/@visulima+fs@7.0.0_@visulima+yaml@2.0.0_ini@7.0.0_json5@2.2.3_jsonc-parser@3.3.1_smol-toml@1.9.0/node_modules/@visulima/fs/dist/packem_shared/_commonjsHelpers-CqkleIqs.js
+// node_modules/.pnpm/@visulima+fs@7.0.1_@visulima+yaml@2.0.0_ini@7.0.0_json5@2.2.3_jsonc-parser@3.3.1_smol-toml@1.9.1/node_modules/@visulima/fs/dist/packem_shared/_commonjsHelpers-CqkleIqs.js
 function e(t) {
   return t && t.__esModule && Object.prototype.hasOwnProperty.call(t, "default") ? t.default : t;
 }
 
-// node_modules/.pnpm/@visulima+fs@7.0.0_@visulima+yaml@2.0.0_ini@7.0.0_json5@2.2.3_jsonc-parser@3.3.1_smol-toml@1.9.0/node_modules/@visulima/fs/dist/packem_shared/index-DDkv7LRn.js
+// node_modules/.pnpm/@visulima+fs@7.0.1_@visulima+yaml@2.0.0_ini@7.0.0_json5@2.2.3_jsonc-parser@3.3.1_smol-toml@1.9.1/node_modules/@visulima/fs/dist/packem_shared/index-DDkv7LRn.js
 var gt = {};
 var bt;
 var Ct;
@@ -1445,13 +1445,13 @@ function Bt() {
 var Gt2 = Bt();
 var Dt = e(Gt2);
 
-// node_modules/.pnpm/@visulima+fs@7.0.0_@visulima+yaml@2.0.0_ini@7.0.0_json5@2.2.3_jsonc-parser@3.3.1_smol-toml@1.9.0/node_modules/@visulima/fs/dist/match.js
+// node_modules/.pnpm/@visulima+fs@7.0.1_@visulima+yaml@2.0.0_ini@7.0.0_json5@2.2.3_jsonc-parser@3.3.1_smol-toml@1.9.1/node_modules/@visulima/fs/dist/match.js
 var m = (r, c) => {
   const o = Dt(r, c);
   return (t) => o(t);
 };
 
-// node_modules/.pnpm/@visulima+fs@7.0.0_@visulima+yaml@2.0.0_ini@7.0.0_json5@2.2.3_jsonc-parser@3.3.1_smol-toml@1.9.0/node_modules/@visulima/fs/dist/index.js
+// node_modules/.pnpm/@visulima+fs@7.0.1_@visulima+yaml@2.0.0_ini@7.0.0_json5@2.2.3_jsonc-parser@3.3.1_smol-toml@1.9.1/node_modules/@visulima/fs/dist/index.js
 var F2;
 var b = (n) => (F2 ??= h(import.meta.url))(n);
 var f = typeof globalThis < "u" && typeof globalThis.process < "u" ? globalThis.process : process;
