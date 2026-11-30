@@ -85,10 +85,10 @@ const mtimeOf = (file: string): number => (ts.sys.fileExists(file) ? statSync(fi
  */
 const parsedCompilerOptions = new Map<string, { mtimes: Map<string, number>; options: ts.CompilerOptions }>();
 
-/** The compiler options of the nearest tsconfig.json, read the way TypeScript reads them. Empty when the project has none. */
 /** One object for every file with no tsconfig, so the resolution cache keyed by options object is shared between them. */
 const NO_COMPILER_OPTIONS: ts.CompilerOptions = {};
 
+/** The compiler options of the nearest tsconfig.json, read the way TypeScript reads them. Empty when the project has none. */
 const compilerOptionsFor = (fromFile: string): ts.CompilerOptions => {
     const configPath = ts.findConfigFile(dirname(fromFile), (path) => ts.sys.fileExists(path));
 
