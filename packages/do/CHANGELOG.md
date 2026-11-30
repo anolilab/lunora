@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.300](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.299...@lunora/do@1.0.0-alpha.300) (2026-11-30)
+
+- fix(platform-node): write a shard's buffered telemetry before closing it (#1771)
+
 ## @lunora/do [1.0.0-alpha.299](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.298...@lunora/do@1.0.0-alpha.299) (2026-11-29)
 
 - perf(do)!: write successful request-log rows in batches (#1758)

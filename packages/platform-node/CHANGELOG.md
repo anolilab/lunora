@@ -1,3 +1,7 @@
+## @lunora/platform-node [1.0.0-alpha.230](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.229...@lunora/platform-node@1.0.0-alpha.230) (2026-11-30)
+
+- fix(platform-node): write a shard's buffered telemetry before closing it (#1771)
+
 ## @lunora/platform-node [1.0.0-alpha.229](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.228...@lunora/platform-node@1.0.0-alpha.229) (2026-11-29)
 
 - perf(platform-node): stop a scheduled-job backlog from stalling start-up (#1769)
