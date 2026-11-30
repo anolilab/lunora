@@ -7,15 +7,15 @@ counts and ratios are exact. Nothing was measured on workerd. celld was out of s
 
 ## CLI and config
 
-| #   | Finding                                                                                                  | Evidence                                                                              | Cost                                                                                                   | Effort | Plan                                                                                                                                |
-| --- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| C1  | Every run probes `pnpm`/`bun`/`yarn`/`npm --version` when there is no lock file and no launching manager | `packages/cli/src/cli.ts` (end of `runCli`), `packages/config/src/package-manager.ts` | M: `--help` 925 ms vs 234 ms; `dev` start 1,549 ms incl. exit                                          | S      | shipped, #1755                                                                                                                      |
-| C2  | Light commands import the `@lunora/config` root barrel, which loads codegen, ts-morph and advisor        | `commands/{view,logs,link,env,rules,prepare}/handler.ts`, `util/tui-prompts.tsx`      | M: `view` 631 modules, 445 ms, 65 MB heap; root barrel 279 ms / 54.6 MB vs `config/cli` 49 ms / 7.5 MB | S–M    | partly shipped, #1772: `view` and `rules` are off the barrel; `link`, `logs`, `env`, `prepare` still reach it through other helpers |
-| C3  | `dev status/stop/logs` load the deploy and migrate graph through a static `provisionBindings` import     | `commands/dev/handler.ts`                                                             | M: `dev status` 1,182 modules, 570 ms, 266 MB RSS                                                      | S      | shipped, #1772                                                                                                                      |
-| C4  | `lunora codegen` runs a second full binding inference for the export-gap warning                         | `commands/codegen/handler.ts`                                                         | M: 322 ms of 4.0 s on a 1,000-procedure app                                                            | M      | — (check against #1752 first)                                                                                                       |
-| C5  | The binding scan resolves every bare import without a resolution cache                                   | `config/src/replica-export-graph.ts`                                                  | M: 213 package.json reads, 1,216 stats per run on 201 files                                            | S      | — (same file as #1752)                                                                                                              |
-| C6  | A second `lunora dev` scans bindings before saying a server is already running                           | `commands/dev/handler.ts`                                                             | M: 480 ms                                                                                              | S      | shipped, #1772                                                                                                                      |
-| C7  | `--help` floor: `@visulima/fs` barrel and all 8 SDK generators load for metadata                         | `config/cli`, `commands/sdk/index.ts`                                                 | M: 106 ms over bare node, about 30 ms removable (E)                                                    | S      | —                                                                                                                                   |
+| #   | Finding                                                                                                  | Evidence                                                                              | Cost                                                                                                   | Effort | Plan                                                                                 |
+| --- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------ | ------------------------------------------------------------------------------------ |
+| C1  | Every run probes `pnpm`/`bun`/`yarn`/`npm --version` when there is no lock file and no launching manager | `packages/cli/src/cli.ts` (end of `runCli`), `packages/config/src/package-manager.ts` | M: `--help` 925 ms vs 234 ms; `dev` start 1,549 ms incl. exit                                          | S      | shipped, #1755                                                                       |
+| C2  | Light commands import the `@lunora/config` root barrel, which loads codegen, ts-morph and advisor        | `commands/{view,logs,link,env,rules,prepare}/handler.ts`, `util/tui-prompts.tsx`      | M: `view` 631 modules, 445 ms, 65 MB heap; root barrel 279 ms / 54.6 MB vs `config/cli` 49 ms / 7.5 MB | S–M    | partly shipped, #1772 and #1779: `link`, `logs`, `env`, `prepare` still load codegen |
+| C3  | `dev status/stop/logs` load the deploy and migrate graph through a static `provisionBindings` import     | `commands/dev/handler.ts`                                                             | M: `dev status` 1,182 modules, 570 ms, 266 MB RSS                                                      | S      | shipped, #1772                                                                       |
+| C4  | `lunora codegen` runs a second full binding inference for the export-gap warning                         | `commands/codegen/handler.ts`                                                         | M: 322 ms of 4.0 s on a 1,000-procedure app                                                            | M      | — (check against #1752 first)                                                        |
+| C5  | The binding scan resolves every bare import without a resolution cache                                   | `config/src/replica-export-graph.ts`                                                  | M: 213 package.json reads, 1,216 stats per run on 201 files                                            | S      | — (same file as #1752)                                                               |
+| C6  | A second `lunora dev` scans bindings before saying a server is already running                           | `commands/dev/handler.ts`                                                             | M: 480 ms                                                                                              | S      | shipped, #1772                                                                       |
+| C7  | `--help` floor: `@visulima/fs` barrel and all 8 SDK generators load for metadata                         | `config/cli`, `commands/sdk/index.ts`                                                 | M: 106 ms over bare node, about 30 ms removable (E)                                                    | S      | shipped, #1779 (the `@visulima/fs` barrel stays)                                     |
 
 ## Codegen and bundler plugins
 
@@ -24,7 +24,7 @@ counts and ratios are exact. Nothing was measured on workerd. celld was out of s
 | G1  | The fixpoint runs two extra inference passes because union members render in a checker-dependent order     | `codegen/src/run-codegen.ts` (convergence check), `discover/functions/unwrap-handler-return.ts` | M: 0.9–1.4 s of a 2.1–2.7 s edited save, and of every cold run, on a 126-file app | M      | shipped, #1759 |
 | G2  | The re-export check recomputes `getExportedDeclarations()` per export name                                 | `codegen/src/discover/unregistered-procedures.ts`                                               | M: 246 ms vs 0.87 ms on a 277-export barrel, every run                            | S      | shipped, #1754 |
 | G3  | Any codegen throw in watch mode drops the project, so the fixing save is a cold start                      | `vite/src/codegen-plugin.ts`, `rspack/src/plugin.ts`                                            | M: 7–8 s vs 2–3 s                                                                 | S–M    | shipped, #1762 |
-| G4  | Generated modules are invalidated and the worker gets a full reload even when `_generated/` did not change | `vite/src/codegen-plugin.ts`                                                                    | E: second worker evaluation per save                                              | S      | —              |
+| G4  | Generated modules are invalidated and the worker gets a full reload even when `_generated/` did not change | `vite/src/codegen-plugin.ts`                                                                    | E: second worker evaluation per save                                              | S      | shipped, #1777 |
 | G5  | Each refresh reads and hashes every tsconfig source and re-resolves every import                           | `codegen/src/codegen-project.ts`                                                                | M: about 50 ms of a 210 ms refresh                                                | S      | shipped, #1754 |
 | G6  | The codegen bench resolves nothing (all returns `unknown`) and has no edited-save case                     | `codegen/__bench__/run-codegen.bench.ts`                                                        | M: bench 559 ms vs about 7 s real                                                 | S      | —              |
 
@@ -136,7 +136,7 @@ No leak: heap after a forced GC flattens within about 50 saves (apps/cloud, save
     `any`, and an `any` flowing through a conditional type changes an emitted type silently) and
     limiting `types`/`lib` (changes the globals handlers compile against).
 
-### N1 design (not started)
+### N1 design (shipped, #1774)
 
 Idle shards on the Node host: a fixed cap on open shards (256, about 770 file descriptors), least
 recently used closed first, never one with a socket, an armed alarm, a live SSE stream, work in flight,
@@ -185,5 +185,45 @@ long-running watcher, and end-to-end timings of deploy, migrate, init and `sdk g
   and schema-info types). Getting the 50 MB on `apps/cloud` needs a types-only entry on
   `@lunora/codegen` that config's typings import instead: an owner decision.
 
-Still open: C4, C5 (check against #1752), C7, the rest of C2, G4, G6, W4, W5, D2, the D1 snapshot after a
-wake, N6–N9, and the drizzle typings restructure.
+## Fifth pass, 2026-11-30
+
+- **N1, shipped in #1774 with the cap as an option.** `maxOpenShards` on `createNodeShardRegistry`,
+  `createNodePlatform` and `createNodeAppHost` (per Durable Object binding, default 256), and
+  `LUNORA_MAX_OPEN_SHARDS` in the generated Node server. It is a target: busy shards keep the registry above it.
+- **G4, shipped in #1777.** `vite dev` compares a content hash of `_generated/` with the one it last notified and
+  sends no second worker reload when a save leaves it unchanged. The hash costs 0.6–1.0 ms per save
+  (0.3–1.4 MB of output); the saved worker evaluation was not timed in a live server.
+- **New: RLS pre-read, #1778.** A write by id to a table without a policy read the row first and threw the
+  result away: one point read per write, one D1 round trip per row on a `.global()` table. Now 0 reads.
+- **C7 and more of C2, #1779.** `--help` no longer evaluates the 8 SDK generators (391 → 303 ms).
+  `run`, `shards`, `admin-token` (and by graph walk `backup`, `export`, `import`, `insights`, `pause`,
+  `workflow`): 666 → 273 modules, about 430 → 260 ms, 65 → 25 MB heap. Not achieved: `link`, `logs`, `env`,
+  `prepare` still load codegen through helpers that need it (`resolveTargetOrThrow`, `resolveProjectTarget`,
+  binding inference, the deploy handler).
+- **D2, mapped, owner decision.** Every bulk write to a `.global()` table is a loop of single-row writes: 1–3
+  D1 trips per inserted row and 2–4 per deleted or patched row on a table without a search index (an
+  index adds at least one more trip per row, and a patch that loses a race retries), plus one probe per relation pointing at a
+  deleted table; the cascade tree is read once by the shard (to notify subscriptions) and once by the D1
+  writer. A general batch is blocked by per-row triggers, per-row conflict errors (a missed compare does
+  not abort a D1 batch), `skipDuplicates`, and companion statements that need each row's before and after
+  image; Postgres `batch` is `Promise.all`. Feasible slice: `insertMany` on a table with no triggers,
+  companions or search index as multi-row `INSERT`s (about ⌊100 / columns⌋ rows each) in one D1 batch, CDC
+  rows included. Also seen: `insertManyUnsafe` on a global table runs validators and triggers, which its
+  documentation says it skips.
+
+Looked at and not recommended:
+
+- **N9** (`dead` scheduler rows on Node): the Cloudflare scheduler never prunes them either; retention of
+  dead letters is a product decision.
+- **N8**: one short string per terminated workflow run; the eager optional hosts cost start-up once.
+- **N6** (R2 `list` on Node): the walk already prunes by prefix and cursor; what is left is one
+  `readdir` and sort per directory per page. A listing cache would have to trust directory mtime.
+- **W4** (`rpc-batch` re-serialising): passing shard bodies through unparsed needs a new Worker-to-shard
+  framing, and the Worker strips the unredacted `errorDetail` on that path.
+- **W5** (middleware context copy): already per-key and tuned; the remaining 10 µs needs prototype
+  chaining, which changes what `Object.keys(ctx)` returns.
+- **Node metrics flush dropped on a host refusal**: documented as deliberate in `function-metrics.ts` (a
+  retry after a partial multi-statement write would double count).
+
+Still open: C4, C5, G6, the rest of C2 (the four commands above), the D1 snapshot after a wake, N7, and the
+drizzle typings restructure.
