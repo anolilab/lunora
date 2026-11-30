@@ -962,10 +962,23 @@ const composeNodeShardHost = (database: Database.Database, options: NodeShardHos
     const waiting: { admit: () => void; exclusive: boolean }[] = [];
     let readers = 0;
     let writing = false;
-    /** A reader waiting to take the writer lock; it goes before everything queued. */
-    let upgrading: (() => void) | undefined;
+    /** A reader waiting to take the writer lock, with the holder it upgrades; it goes before everything queued. */
+    let upgrading: { admit: () => void; holder: { active: boolean } } | undefined;
+
+    /**
+     * An upgrade whose read returned without awaiting the operation it started has no reader left to wait for: it
+     * becomes an ordinary writer at the head of the queue, where it would have run anyway.
+     */
+    const dropOrphanedUpgrade = (): void => {
+        if (upgrading?.holder.active === false) {
+            waiting.unshift({ admit: upgrading.admit, exclusive: true });
+            upgrading = undefined;
+        }
+    };
 
     const admitWaiting = (): void => {
+        dropOrphanedUpgrade();
+
         if (writing) {
             return;
         }
@@ -973,7 +986,7 @@ const composeNodeShardHost = (database: Database.Database, options: NodeShardHos
         if (upgrading !== undefined) {
             // The upgrader is itself a reader, so it runs once it is the only one.
             if (readers === 1) {
-                const admit = upgrading;
+                const { admit } = upgrading;
 
                 upgrading = undefined;
                 writing = true;
@@ -1020,13 +1033,15 @@ const composeNodeShardHost = (database: Database.Database, options: NodeShardHos
      * time: two would each wait for the other to leave, forever, so the second
      * is refused with the same retryable error `assertOwnTurn` throws.
      */
-    const upgrade = async (): Promise<void> => {
+    const upgrade = async (holder: { active: boolean }): Promise<void> => {
+        dropOrphanedUpgrade();
+
         if (upgrading !== undefined) {
             throw new LunoraError("SHARD_UNAVAILABLE", "shard busy: another read on this shard is already waiting to take its writer lock");
         }
 
         await new Promise<void>((resolve) => {
-            upgrading = resolve;
+            upgrading = { admit: resolve, holder };
             admitWaiting();
         });
     };
@@ -1044,7 +1059,9 @@ const composeNodeShardHost = (database: Database.Database, options: NodeShardHos
             return await function_();
         }
 
-        await (sharedScope.getStore()?.active === true ? upgrade() : enqueue(true));
+        const holder = sharedScope.getStore();
+
+        await (holder?.active === true ? upgrade(holder) : enqueue(true));
 
         try {
             // `return await`, not a bare `return`: the rejection has to reach

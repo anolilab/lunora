@@ -653,6 +653,39 @@ describe("createNodeShardHost transaction concurrency", () => {
             }
         }, 5000);
 
+        it("does not orphan an upgrade whose read returned before it was admitted", async () => {
+            expect.assertions(2);
+
+            const { dispose, host } = createNodeShardHost();
+
+            try {
+                const firstIn = createGate();
+                const releaseFirst = createGate();
+                let first: Promise<string> | undefined;
+                let second: Promise<string> | undefined;
+
+                // Neither serialized operation is awaited, so the read returns while the first holds the writer lock and
+                // the second is still waiting to upgrade a holder that has left.
+                await shared(host, async () => {
+                    first = host.runSerialized(async () => {
+                        firstIn.open();
+                        await releaseFirst.wait;
+
+                        return "first";
+                    });
+                    second = host.runSerialized(async () => "second");
+                });
+
+                await firstIn.wait;
+                releaseFirst.open();
+
+                await expect(Promise.all([first, second])).resolves.toStrictEqual(["first", "second"]);
+                await expect(host.transaction(async () => "after")).resolves.toBe("after");
+            } finally {
+                dispose();
+            }
+        }, 5000);
+
         it("still refuses SQL issued outside runShared while a transaction is open", async () => {
             expect.assertions(1);
 
