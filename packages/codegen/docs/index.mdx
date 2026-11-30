@@ -46,8 +46,8 @@ go in `drizzle.global.ts`, everything else (the default root shard and
 gets an empty module, not a missing file.
 
 They exist for the escape hatch: `ctx.db` covers the typed path, and when you
-need raw Drizzle — a `@lunora/d1` `client.drizzle` query against your global
-tables, a hand-written join, a Drizzle Studio config — you import the table
+need raw Drizzle — a `d1Drizzle(client)` query from `@lunora/d1/drizzle` against
+your global tables, a hand-written join, a Drizzle Studio config — you import the table
 objects instead of redeclaring them.
 
 ```ts
