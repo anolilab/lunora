@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.302](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.301...@lunora/do@1.0.0-alpha.302) (2026-11-30)
+
+- perf(platform-node)!: close idle shards beyond a configurable cap (#1774)
+
 ## @lunora/do [1.0.0-alpha.301](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.300...@lunora/do@1.0.0-alpha.301) (2026-11-30)
 
 - perf(do): remember that a shard has no changelog (#1773)

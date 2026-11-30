@@ -1,3 +1,7 @@
+## @lunora/platform-node [1.0.0-alpha.231](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.230...@lunora/platform-node@1.0.0-alpha.231) (2026-11-30)
+
+- perf(platform-node)!: close idle shards beyond a configurable cap (#1774)
+
 ## @lunora/platform-node [1.0.0-alpha.230](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.229...@lunora/platform-node@1.0.0-alpha.230) (2026-11-30)
 
 - fix(platform-node): write a shard's buffered telemetry before closing it (#1771)
