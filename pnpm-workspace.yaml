@@ -425,7 +425,7 @@ catalogs:
     adm-zip: 0.6.1
     fflate: 0.8.3
     csv-parse: 7.0.3
-    "@anolilab/commitlint-config": 10.1.5
+    "@anolilab/commitlint-config": 11.0.0
     "@anolilab/textlint-config": 13.0.6
     "@commitlint/cli": ^21.3.0
     "@commitlint/config-conventional": ^21.3.0
