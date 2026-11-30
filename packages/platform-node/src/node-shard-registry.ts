@@ -584,8 +584,34 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
         }
     };
 
+    /**
+     * Set while a pass runs. A beforeClose flush can open a shard, and a pass nested inside the flush would flush the same
+     * candidate again and close the shard whose own shardFor started the outer pass before that call returned. A nested request
+     * only asks for one more pass, run once this one finishes; the sweep timer covers whatever that pass leaves.
+     */
+    let trimming = false;
+    let trimAgain = false;
+
     const closeIdleShards = (opened?: string): void => {
-        trimIdleShards(opened);
+        if (trimming) {
+            trimAgain = true;
+
+            return;
+        }
+
+        trimming = true;
+
+        try {
+            trimIdleShards(opened);
+
+            if (trimAgain) {
+                trimAgain = false;
+                trimIdleShards(opened);
+            }
+        } finally {
+            trimming = false;
+            trimAgain = false;
+        }
 
         if (!overCap()) {
             stopSweep();

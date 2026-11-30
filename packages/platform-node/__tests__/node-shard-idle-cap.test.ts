@@ -635,4 +635,28 @@ describe("shard registry idle cap", () => {
             `@lunora/platform-node: maxOpenShards must be a positive whole number, and it is ${String(maxOpenShards)}`,
         );
     });
+
+    it("does not close the shard being opened, or flush one twice, when a flush opens another shard", () => {
+        expect.assertions(5);
+
+        const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+        const registry = open(1);
+        const a = registry.shardFor("a");
+        let audit: NodeShard | undefined;
+        let flushes = 0;
+
+        a.beforeClose(() => {
+            flushes += 1;
+            audit = registry.shardFor("audit");
+        });
+
+        const c = registry.shardFor("c");
+
+        expect(isClosed(c)).toBe(false);
+        expect(isClosed(a)).toBe(true);
+        expect(flushes).toBe(1);
+        // The pass the flush asked for ran once the first finished, so the registry is back at the cap.
+        expect(audit === undefined ? undefined : isClosed(audit)).toBe(true);
+        expect(logged).not.toHaveBeenCalled();
+    });
 });
