@@ -528,7 +528,7 @@ catalogs:
     # Cloudflare Flagship provider is the first-class default. server-sdk is the
     # only required peer for the core; flagship + web-sdk gate the optional
     # provider/browser subpaths.
-    "@cloudflare/flagship": ^0.6.0
+    "@cloudflare/flagship": ^0.7.0
     "@openfeature/server-sdk": ^1.23.0
     "@openfeature/web-sdk": ^1.10.0
   otel:
