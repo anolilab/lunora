@@ -954,7 +954,7 @@ catalogs:
     react-remove-scroll: 2.7.2
     # OG-image renderer, run in Node at docs build time (apps/docs/scripts/generate-og-images.mjs):
     # satori lays out the card -> SVG, resvg-wasm rasterises it.
-    satori: 0.35.0
+    satori: 0.63.2
     "@resvg/resvg-wasm": 2.6.2
     rimraf: 6.1.4
     secretlint: 14.1.0

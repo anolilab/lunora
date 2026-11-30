@@ -971,8 +971,8 @@ catalogs:
       specifier: 6.1.4
       version: 6.1.4
     satori:
-      specifier: 0.35.0
-      version: 0.35.0
+      specifier: 0.63.2
+      version: 0.63.2
     secretlint:
       specifier: 14.1.0
       version: 14.1.0
@@ -1977,7 +1977,7 @@ importers:
         version: 6.1.4
       satori:
         specifier: catalog:web
-        version: 0.35.0
+        version: 0.63.2
       secretlint:
         specifier: catalog:web
         version: 14.1.0(supports-color@10.2.2)
@@ -23846,8 +23846,8 @@ packages:
     engines: {node: '>=18.18'}
     hasBin: true
 
-  satori@0.35.0:
-    resolution: {integrity: sha512-YyoP7axF2T93XOWXQXLH4t+cvLgZ+MeYV/xruXJfPa/czpcRqaG41/8Bz3mzgYj/7NxdrqJOx3YtzWy1MLtG5g==}
+  satori@0.63.2:
+    resolution: {integrity: sha512-h7dm4BRMo8F53l9vOXOIfJoqeVXuZvyz13VsvVuwJb72sLfq+8uddJIJcjLKLv2BqWzDvYIpzi3rvBBS+ETuvw==}
     engines: {node: '>=16'}
 
   satteri@0.11.7:
@@ -46579,7 +46579,7 @@ snapshots:
 
   sandbox-cli-detector@0.2.0: {}
 
-  satori@0.35.0:
+  satori@0.63.2:
     dependencies:
       '@shuding/opentype.js': 1.4.0-beta.0
       css-background-parser: 0.1.0
@@ -46593,7 +46593,6 @@ snapshots:
       linebreak: 1.1.0
       parse-css-color: 0.2.1
       postcss-value-parser: 4.2.0
-      yoga-layout: 3.2.1
 
   satteri@0.11.7:
     dependencies:
