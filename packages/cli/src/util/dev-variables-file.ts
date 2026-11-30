@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { DEV_VARS_FILE, ensureGitignoreEntries } from "@lunora/config";
+import { DEV_VARS_FILE, ensureGitignoreEntries } from "@lunora/config/cli";
 
 import type { Logger } from "./logger";
 

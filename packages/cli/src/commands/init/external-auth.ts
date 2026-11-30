@@ -11,7 +11,7 @@
  */
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 
-import { DEV_VARS_EXAMPLE_FILE, DEV_VARS_FILE } from "@lunora/config";
+import { DEV_VARS_EXAMPLE_FILE, DEV_VARS_FILE } from "@lunora/config/cli";
 import { findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 import { dirname, join, relative } from "@visulima/path";
 import { ts } from "ts-morph";

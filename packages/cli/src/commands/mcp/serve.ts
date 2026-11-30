@@ -15,7 +15,7 @@ import type { FSWatcher } from "node:fs";
 import { existsSync, readFileSync, statSync, watch } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { readLiveDevServerState } from "@lunora/config";
+import { readLiveDevServerState } from "@lunora/config/cli";
 import { resolveAdminToken } from "@lunora/config/studio-host";
 import type { FunctionMcpServerOptions, LocalDeployment, LocalMcpServerOptions } from "@lunora/mcp";
 import { connectFunctionStdio, connectLocalStdio } from "@lunora/mcp";

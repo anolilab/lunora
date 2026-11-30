@@ -1,5 +1,5 @@
 /** The argv a detached daemon `lunora dev` re-invocation is started with (`--background`). */
-import { resolveLazyFunctions } from "@lunora/config";
+import { resolveLazyFunctions } from "@lunora/config/cli";
 
 import type { DevOptions } from "./index";
 import { normalizeAllowMail } from "./tunnel";

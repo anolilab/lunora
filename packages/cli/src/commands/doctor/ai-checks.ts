@@ -9,7 +9,7 @@
  */
 import { join } from "node:path";
 
-import { DEV_VARS_FILE, readDevVariablesRecord } from "@lunora/config";
+import { DEV_VARS_FILE, readDevVariablesRecord } from "@lunora/config/cli";
 import type { WranglerConfig } from "@lunora/config/cloudflare";
 
 import { AI_GATEWAY_ID_VAR, AI_GATEWAY_TOKEN_VAR, AI_PROXY_URL_VAR } from "../cloudflare/ai-gateway/variables";

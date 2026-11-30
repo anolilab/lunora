@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import type { CodegenResult } from "@lunora/codegen";
 import { runCodegen } from "@lunora/codegen";
-import { resolveLazyFunctions } from "@lunora/config";
+import { resolveLazyFunctions } from "@lunora/config/cli";
 import { wranglerCodegenInputs } from "@lunora/config/cloudflare";
 
 import { evaluateAdvisoryGate, resolveStrictAdvisories } from "../../util/advisory-gate";

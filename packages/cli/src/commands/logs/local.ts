@@ -14,7 +14,7 @@
  * is not a Lunora event (a bare `console.log` from your own code, a runtime
  * line) passes through verbatim, which is the formatter's documented contract.
  */
-import { formatLunoraEvent, readLiveDevServerState } from "@lunora/config";
+import { formatLunoraEvent, readLiveDevServerState } from "@lunora/config/cli";
 
 import type { LocalLogLine, LocalLogQuery } from "../../util/local-observability";
 import { DEFAULT_DEV_SERVER_URL, LOCAL_LOG_LEVELS, LocalObservabilityError, parseTimeBound, readLocalLogs } from "../../util/local-observability";
