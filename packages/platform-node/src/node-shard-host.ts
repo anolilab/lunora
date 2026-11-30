@@ -504,8 +504,17 @@ const createAlarms = (
             return;
         }
 
-        // The whole delivery is one tracked unit, the retry write included, so a drain sees the alarm busy until it is.
+        // The whole delivery is one tracked unit, the retry write included, so a drain sees the alarm busy until it is. Tracked
+        // before `onAlarm` starts: its synchronous part runs with the alarm already cleared, and a registry asking whether this
+        // shard is idle then (the handler opening another shard) must see the delivery, or it closes the shard under it.
+        let deliver: (run: Promise<void>) => void = () => {};
+
         trackDelivery(
+            new Promise<void>((resolve) => {
+                deliver = resolve;
+            }),
+        );
+        deliver(
             (async (): Promise<void> => {
                 await onAlarm?.();
                 attempts = 0;

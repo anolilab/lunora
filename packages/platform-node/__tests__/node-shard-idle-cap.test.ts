@@ -459,4 +459,34 @@ describe("shard registry idle cap", () => {
 
         expect(shards.filter((shard) => !isClosed(shard))).toHaveLength(2);
     });
+
+    it("keeps a shard open under its own alarm handler when the handler opens other shards", async () => {
+        expect.assertions(2);
+
+        const delivered = deferred();
+        const reads: unknown[] = [];
+        const registry: NodeShardRegistry = open(1, {
+            // Synchronous: everything here runs in the same turn the alarm was claimed in.
+            onAlarm: (shard) => {
+                registry.shardFor("x");
+                registry.shardFor("y");
+
+                try {
+                    reads.push(shard.shard.sql.exec("SELECT 1 AS one").toArray());
+                } catch (error: unknown) {
+                    reads.push(error instanceof Error ? error.message : String(error));
+                }
+
+                delivered.release();
+            },
+        });
+
+        const alarmed = registry.shardFor("alarmed");
+
+        await alarmed.shard.alarms.set(Date.now());
+        await delivered.promise;
+
+        expect(reads).toStrictEqual([[{ one: 1 }]]);
+        expect(isClosed(alarmed)).toBe(false);
+    });
 });
