@@ -392,4 +392,291 @@ describe("createNodeShardHost transaction concurrency", () => {
             dispose();
         }
     }, 5000);
+
+    describe("runShared", () => {
+        const shared = <T>(host: ReturnType<typeof createNodeShardHost>["host"], function_: () => Promise<T>): Promise<T> => {
+            if (host.runShared === undefined) {
+                throw new Error("this host has no runShared");
+            }
+
+            return host.runShared(function_);
+        };
+
+        const ids = (host: ReturnType<typeof createNodeShardHost>["host"]): string[] =>
+            host.sql
+                .exec<{ id: string }>("SELECT id FROM rows_ ORDER BY id")
+                .toArray()
+                .map((row) => row.id);
+
+        it("holds a read until an open transaction commits, then shows it the committed row", async () => {
+            expect.assertions(2);
+
+            const { dispose, host } = createNodeShardHost();
+
+            try {
+                host.sql.exec("CREATE TABLE rows_ (id TEXT PRIMARY KEY)");
+
+                const began = createGate();
+                const hold = createGate();
+                const committed = host.transaction(async () => {
+                    host.sql.exec("INSERT INTO rows_ (id) VALUES ('A')");
+                    began.open();
+
+                    await hold.wait;
+                });
+
+                await began.wait;
+
+                let entered = false;
+                const read = shared(host, async () => {
+                    entered = true;
+
+                    return ids(host);
+                });
+
+                await settle();
+
+                expect(entered).toBe(false);
+
+                hold.open();
+                await committed;
+
+                await expect(read).resolves.toStrictEqual(["A"]);
+            } finally {
+                dispose();
+            }
+        }, 5000);
+
+        it("lets two reads run at once", async () => {
+            expect.assertions(1);
+
+            const { dispose, host } = createNodeShardHost();
+
+            try {
+                const firstIn = createGate();
+                const secondIn = createGate();
+                const release = createGate();
+                // Each read waits for the other to have entered: serialized reads never both get in, and time out.
+                const reads = Promise.all([
+                    shared(host, async () => {
+                        firstIn.open();
+                        await secondIn.wait;
+                        await release.wait;
+
+                        return "first";
+                    }),
+                    shared(host, async () => {
+                        secondIn.open();
+                        await firstIn.wait;
+                        await release.wait;
+
+                        return "second";
+                    }),
+                ]);
+
+                await Promise.all([firstIn.wait, secondIn.wait]);
+                release.open();
+
+                await expect(reads).resolves.toStrictEqual(["first", "second"]);
+            } finally {
+                dispose();
+            }
+        }, 5000);
+
+        it("begins a transaction only once the running read has settled", async () => {
+            expect.assertions(2);
+
+            const { database, dispose, host } = createNodeShardHost();
+
+            try {
+                const keywords = watchTransactionKeywords(database);
+
+                host.sql.exec("CREATE TABLE rows_ (id TEXT PRIMARY KEY)");
+
+                const entered = createGate();
+                const release = createGate();
+                const read = shared(host, async () => {
+                    entered.open();
+                    await release.wait;
+                });
+
+                await entered.wait;
+
+                const written = host.transaction(async () => {
+                    host.sql.exec("INSERT INTO rows_ (id) VALUES ('A')");
+                });
+
+                await settle();
+
+                expect(keywords).toStrictEqual([]);
+
+                release.open();
+                await Promise.all([read, written]);
+
+                expect(keywords).toStrictEqual(["BEGIN", "COMMIT"]);
+            } finally {
+                dispose();
+            }
+        }, 5000);
+
+        it("queues a new read behind a writer that is waiting on a running read", async () => {
+            expect.assertions(2);
+
+            const { dispose, host } = createNodeShardHost();
+
+            try {
+                const order: string[] = [];
+                const entered = createGate();
+                const release = createGate();
+                const first = shared(host, async () => {
+                    entered.open();
+                    await release.wait;
+                    order.push("first read");
+                });
+
+                await entered.wait;
+
+                const writer = host.transaction(async () => {
+                    order.push("writer");
+                });
+                const second = shared(host, async () => {
+                    order.push("second read");
+                });
+
+                await settle();
+
+                expect(order).toStrictEqual([]);
+
+                release.open();
+                await Promise.all([first, writer, second]);
+
+                expect(order).toStrictEqual(["first read", "writer", "second read"]);
+            } finally {
+                dispose();
+            }
+        }, 5000);
+
+        it("runs a read inside a transaction's own chain in place, where it sees the uncommitted row", async () => {
+            expect.assertions(1);
+
+            const { dispose, host } = createNodeShardHost();
+
+            try {
+                host.sql.exec("CREATE TABLE rows_ (id TEXT PRIMARY KEY)");
+
+                const seen = await host.transaction(async () => {
+                    host.sql.exec("INSERT INTO rows_ (id) VALUES ('A')");
+
+                    return shared(host, async () => ids(host));
+                });
+
+                expect(seen).toStrictEqual(["A"]);
+            } finally {
+                dispose();
+            }
+        }, 5000);
+
+        it("upgrades a read to the writer lock once it is the only reader, and refuses a second upgrader", async () => {
+            expect.assertions(4);
+
+            const { dispose, host } = createNodeShardHost();
+
+            try {
+                const order: string[] = [];
+                const othersIn = createGate();
+                const releaseOther = createGate();
+                const upgrade = createGate();
+                const secondUpgrade = createGate();
+                const other = shared(host, async () => {
+                    othersIn.open();
+                    await releaseOther.wait;
+                    order.push("other read");
+                });
+                const upgrader = shared(host, async () => {
+                    await upgrade.wait;
+
+                    return host.runSerialized(async () => {
+                        order.push("upgraded");
+
+                        return "up";
+                    });
+                });
+                const refused = shared(host, async () => {
+                    await secondUpgrade.wait;
+
+                    return host.runSerialized(async () => "never");
+                });
+
+                await othersIn.wait;
+                upgrade.open();
+                await settle();
+
+                expect(order).toStrictEqual([]);
+
+                secondUpgrade.open();
+
+                await expect(refused).rejects.toMatchObject({ code: "SHARD_UNAVAILABLE" });
+
+                releaseOther.open();
+
+                await expect(upgrader).resolves.toBe("up");
+
+                await other;
+
+                expect(order).toStrictEqual(["other read", "upgraded"]);
+            } finally {
+                dispose();
+            }
+        }, 5000);
+
+        it("releases the lock when a read rejects, and rejects with the very error it threw", async () => {
+            expect.assertions(2);
+
+            const { dispose, host } = createNodeShardHost();
+
+            try {
+                const failure = new Error("read failed");
+                const release = createGate();
+                const read = shared(host, async () => {
+                    await release.wait;
+
+                    throw failure;
+                });
+                const written = host.transaction(async () => "written");
+
+                release.open();
+
+                await expect(read).rejects.toBe(failure);
+                await expect(written).resolves.toBe("written");
+            } finally {
+                dispose();
+            }
+        }, 5000);
+
+        it("still refuses SQL issued outside runShared while a transaction is open", async () => {
+            expect.assertions(1);
+
+            const { dispose, host } = createNodeShardHost();
+
+            try {
+                host.sql.exec("CREATE TABLE rows_ (id TEXT PRIMARY KEY)");
+
+                const began = createGate();
+                const hold = createGate();
+                const committed = host.transaction(async () => {
+                    began.open();
+                    await hold.wait;
+                });
+
+                await began.wait;
+
+                expect(() => host.sql.exec("SELECT id FROM rows_")).toThrow(expect.objectContaining({ code: "SHARD_UNAVAILABLE" }));
+
+                hold.open();
+                await committed;
+            } finally {
+                dispose();
+            }
+        }, 5000);
+    });
 });
