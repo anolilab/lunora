@@ -9,6 +9,7 @@ import { Project, ts } from "ts-morph";
 
 import { listLunoraSourceFiles, listSecurityScanFiles } from "./discover/ast";
 import { projectConfigCandidatePaths } from "./project-config-path";
+import { DRIZZLE_GENERATED_FILES } from "./run-codegen-files";
 
 const toPosixPath = (path: string): string => path.replaceAll("\\", "/");
 
@@ -34,14 +35,17 @@ const lunoraSeedFiles = (lunoraDirectory: string): string[] => {
  * The `.ts` files under `_generated/` at any depth, already on disk (lazy function
  * modules under `_generated/fn/`, service declarations). `syncProjectFile` overwrites them in
  * place, a no-op when the content is unchanged, instead of creating them (a change)
- * when absent. Listed here so a cold start and a warm refresh hold the same set.
+ * when absent. Listed here so a cold start and a warm refresh hold the same set. The drizzle
+ * schema files are left out: nothing codegen reads imports them.
  */
+const DRIZZLE_GENERATED_NAMES = new Set<string>(Object.values(DRIZZLE_GENERATED_FILES));
+
 const generatedSeedFiles = (lunoraDirectory: string): string[] => {
     const generatedDirectory = join(lunoraDirectory, "_generated");
 
     return existsSync(generatedDirectory)
         ? readdirSync(generatedDirectory, { encoding: "utf8", recursive: true })
-              .filter((name) => name.endsWith(".ts"))
+              .filter((name) => name.endsWith(".ts") && !DRIZZLE_GENERATED_NAMES.has(name))
               .map((name) => join(generatedDirectory, name))
               .filter((path) => statSync(path).isFile())
         : [];

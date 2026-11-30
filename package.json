@@ -28,6 +28,7 @@
         "clean": "vis clean --empty-packages",
         "commit": "git-cz",
         "dist:check": "node scripts/check-dist-production.js",
+        "dts:check": "node scripts/check-dts-drizzle-free.js",
         "e2e": "pnpm --filter @lunora/e2e e2e",
         "e2e:examples": "pnpm --filter \"@lunora/e2e\" run e2e:examples",
         "e2e:headed": "pnpm --filter @lunora/e2e e2e:headed",
