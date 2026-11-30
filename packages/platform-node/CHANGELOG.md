@@ -1,3 +1,7 @@
+## @lunora/platform-node [1.0.0-alpha.232](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.231...@lunora/platform-node@1.0.0-alpha.232) (2026-11-30)
+
+- fix(platform-node): let queries wait for an open mutation instead of failing with 503 (#1784)
+
 ## @lunora/platform-node [1.0.0-alpha.231](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.230...@lunora/platform-node@1.0.0-alpha.231) (2026-11-30)
 
 - perf(platform-node)!: close idle shards beyond a configurable cap (#1774)

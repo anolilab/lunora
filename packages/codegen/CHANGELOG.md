@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.454](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.453...@lunora/codegen@1.0.0-alpha.454) (2026-11-30)
+
+- fix(platform-node): let queries wait for an open mutation instead of failing with 503 (#1784)
+
 ## @lunora/codegen [1.0.0-alpha.453](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.452...@lunora/codegen@1.0.0-alpha.453) (2026-11-30)
 
 - perf(cli): print help without loading the sdk generators (#1779)

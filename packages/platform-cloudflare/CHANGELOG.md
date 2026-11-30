@@ -1,3 +1,7 @@
+## @lunora/platform-cloudflare [1.0.0-alpha.126](https://github.com/anolilab/lunora/compare/@lunora/platform-cloudflare@1.0.0-alpha.125...@lunora/platform-cloudflare@1.0.0-alpha.126) (2026-11-30)
+
+- fix(platform-node): let queries wait for an open mutation instead of failing with 503 (#1784)
+
 ## @lunora/platform-cloudflare [1.0.0-alpha.125](https://github.com/anolilab/lunora/compare/@lunora/platform-cloudflare@1.0.0-alpha.124...@lunora/platform-cloudflare@1.0.0-alpha.125) (2026-11-22)
 
 - Republish with the internal dependency ranges the release commit declares. These tarballs were packed from the manifest read before the version step, so they shipped older floors (an existing lockfile could keep a sibling that lacks what the code imports) and some exact pins such as `@lunora/platform@1.0.0-alpha.80` (installs hold a second copy). The release tool now publishes the versioned manifest (#1666).
