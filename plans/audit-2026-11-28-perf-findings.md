@@ -7,15 +7,15 @@ counts and ratios are exact. Nothing was measured on workerd. celld was out of s
 
 ## CLI and config
 
-| #   | Finding                                                                                                  | Evidence                                                                              | Cost                                                                                                   | Effort | Plan                                              |
-| --- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------ | ------------------------------------------------- |
-| C1  | Every run probes `pnpm`/`bun`/`yarn`/`npm --version` when there is no lock file and no launching manager | `packages/cli/src/cli.ts` (end of `runCli`), `packages/config/src/package-manager.ts` | M: `--help` 925 ms vs 234 ms; `dev` start 1,549 ms incl. exit                                          | S      | shipped, #1755                                    |
-| C2  | Light commands import the `@lunora/config` root barrel, which loads codegen, ts-morph and advisor        | `commands/{view,logs,link,env,rules,prepare}/handler.ts`, `util/tui-prompts.tsx`      | M: `view` 631 modules, 445 ms, 65 MB heap; root barrel 279 ms / 54.6 MB vs `config/cli` 49 ms / 7.5 MB | S–M    | — (touches `config/src/index.ts`, wait for #1752) |
-| C3  | `dev status/stop/logs` load the deploy and migrate graph through a static `provisionBindings` import     | `commands/dev/handler.ts`                                                             | M: `dev status` 1,182 modules, 570 ms, 266 MB RSS                                                      | S      | — (same file as #1752)                            |
-| C4  | `lunora codegen` runs a second full binding inference for the export-gap warning                         | `commands/codegen/handler.ts`                                                         | M: 322 ms of 4.0 s on a 1,000-procedure app                                                            | M      | — (check against #1752 first)                     |
-| C5  | The binding scan resolves every bare import without a resolution cache                                   | `config/src/replica-export-graph.ts`                                                  | M: 213 package.json reads, 1,216 stats per run on 201 files                                            | S      | — (same file as #1752)                            |
-| C6  | A second `lunora dev` scans bindings before saying a server is already running                           | `commands/dev/handler.ts`                                                             | M: 480 ms                                                                                              | S      | —                                                 |
-| C7  | `--help` floor: `@visulima/fs` barrel and all 8 SDK generators load for metadata                         | `config/cli`, `commands/sdk/index.ts`                                                 | M: 106 ms over bare node, about 30 ms removable (E)                                                    | S      | —                                                 |
+| #   | Finding                                                                                                  | Evidence                                                                              | Cost                                                                                                   | Effort | Plan                                                                                                                                |
+| --- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| C1  | Every run probes `pnpm`/`bun`/`yarn`/`npm --version` when there is no lock file and no launching manager | `packages/cli/src/cli.ts` (end of `runCli`), `packages/config/src/package-manager.ts` | M: `--help` 925 ms vs 234 ms; `dev` start 1,549 ms incl. exit                                          | S      | shipped, #1755                                                                                                                      |
+| C2  | Light commands import the `@lunora/config` root barrel, which loads codegen, ts-morph and advisor        | `commands/{view,logs,link,env,rules,prepare}/handler.ts`, `util/tui-prompts.tsx`      | M: `view` 631 modules, 445 ms, 65 MB heap; root barrel 279 ms / 54.6 MB vs `config/cli` 49 ms / 7.5 MB | S–M    | partly shipped, #1772: `view` and `rules` are off the barrel; `link`, `logs`, `env`, `prepare` still reach it through other helpers |
+| C3  | `dev status/stop/logs` load the deploy and migrate graph through a static `provisionBindings` import     | `commands/dev/handler.ts`                                                             | M: `dev status` 1,182 modules, 570 ms, 266 MB RSS                                                      | S      | shipped, #1772                                                                                                                      |
+| C4  | `lunora codegen` runs a second full binding inference for the export-gap warning                         | `commands/codegen/handler.ts`                                                         | M: 322 ms of 4.0 s on a 1,000-procedure app                                                            | M      | — (check against #1752 first)                                                                                                       |
+| C5  | The binding scan resolves every bare import without a resolution cache                                   | `config/src/replica-export-graph.ts`                                                  | M: 213 package.json reads, 1,216 stats per run on 201 files                                            | S      | — (same file as #1752)                                                                                                              |
+| C6  | A second `lunora dev` scans bindings before saying a server is already running                           | `commands/dev/handler.ts`                                                             | M: 480 ms                                                                                              | S      | shipped, #1772                                                                                                                      |
+| C7  | `--help` floor: `@visulima/fs` barrel and all 8 SDK generators load for metadata                         | `config/cli`, `commands/sdk/index.ts`                                                 | M: 106 ms over bare node, about 30 ms removable (E)                                                    | S      | —                                                                                                                                   |
 
 ## Codegen and bundler plugins
 
@@ -30,13 +30,13 @@ counts and ratios are exact. Nothing was measured on workerd. celld was out of s
 
 ## Worker request path
 
-| #   | Finding                                                                                            | Evidence                                                                                | Cost                                                                | Effort | Plan                                             |
-| --- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------ | ------------------------------------------------ |
-| W1  | `rls()` and `mask()` spread the db, which runs every lazy table facade getter on each guarded call | `server/src/rls/middleware.ts`, `server/src/mask/middleware.ts`, `server/src/facade.ts` | M: +57 µs per call at 60 tables, +418 µs with both at 200           | M      | shipped, #1761                                   |
-| W2  | `ctx.db` installs one accessor per table on every dispatch and subscription re-run                 | `codegen/src/emit/shard.ts`                                                             | M: 11.9 µs at 60 tables, 39.4 µs at 200                             | M      | —                                                |
-| W3  | Every successful dispatch writes a request-log row; retention prunes once a minute                 | `do/src/shard-do.ts`, `observability/src/request-log.ts`                                | M: 5.5–9 µs per insert, 102,000 rows in a burst vs 1,000 documented | S–M    | PR #1758, held for an owner decision (see below) |
-| W4  | `/_lunora/rpc-batch` parses and re-serialises every shard result                                   | `runtime/src/create-worker.ts`                                                          | M: about 2.2 µs per KB; 7.5–8 ms for 3.6 MB                         | M      | —                                                |
-| W5  | Each middleware `next({ ctx })` copies the whole context                                           | `server/src/builder/extend-context.ts`                                                  | M: 13.7 µs for 3 steps at 20 keys                                   | M      | —                                                |
+| #   | Finding                                                                                            | Evidence                                                                                | Cost                                                                | Effort | Plan           |
+| --- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------ | -------------- |
+| W1  | `rls()` and `mask()` spread the db, which runs every lazy table facade getter on each guarded call | `server/src/rls/middleware.ts`, `server/src/mask/middleware.ts`, `server/src/facade.ts` | M: +57 µs per call at 60 tables, +418 µs with both at 200           | M      | shipped, #1761 |
+| W2  | `ctx.db` installs one accessor per table on every dispatch and subscription re-run                 | `codegen/src/emit/shard.ts`                                                             | M: 11.9 µs at 60 tables, 39.4 µs at 200                             | M      | shipped, #1770 |
+| W3  | Every successful dispatch writes a request-log row; retention prunes once a minute                 | `do/src/shard-do.ts`, `observability/src/request-log.ts`                                | M: 5.5–9 µs per insert, 102,000 rows in a burst vs 1,000 documented | S–M    | shipped, #1758 |
+| W4  | `/_lunora/rpc-batch` parses and re-serialises every shard result                                   | `runtime/src/create-worker.ts`                                                          | M: about 2.2 µs per KB; 7.5–8 ms for 3.6 MB                         | M      | —              |
+| W5  | Each middleware `next({ ctx })` copies the whole context                                           | `server/src/builder/extend-context.ts`                                                  | M: 13.7 µs for 3 steps at 20 keys                                   | M      | —              |
 
 ## Durable Object and data layer
 
@@ -47,17 +47,17 @@ counts and ratios are exact. Nothing was measured on workerd. celld was out of s
 
 ## Node host
 
-| #   | Finding                                                                                                           | Evidence                                                       | Cost                                                                       | Effort | Plan                                     |
-| --- | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------- | ------ | ---------------------------------------- |
-| N1  | Shards are never closed                                                                                           | `platform-node/src/node-shard-registry.ts`                     | M: 2,000 shards = +435 MB RSS, 6,000 fds, kept after idle                  | M      | — (designed, see below; waits for #1758) |
-| N2  | The server socket end has no `bufferedAmount`, so engine backpressure is off; `maxPayload` is the 100 MiB default | `platform-node/src/node-socket-pair.ts`, `node-http-server.ts` | M: +301 MB RSS from one stalled client                                     | S      | shipped, #1757                           |
-| N3  | One timer per pending scheduled job; overdue jobs all fire at once                                                | `platform-node/src/node-scheduler-host.ts`                     | M: 100k jobs = 210 ms blocked start, +50.6 MB; 5,000 concurrent dispatches | M      | —                                        |
-| N4  | A queue delivers one batch per poll; the pending count scans every due row                                        | `platform-node/src/node-queue-host.ts`, `node-mail-host.ts`    | E: 10 mails/s ceiling; M: count 20.9 ms at 1M rows                         | S      | shipped, #1757                           |
-| N5  | `ShardKvStore.list` scans and deserialises the whole table and ignores `limit`                                    | `platform-node/src/node-kv-store.ts`, `node-shard-state.ts`    | M: 45.5 ms at 100k keys vs 0.026 ms as a range                             | S      | shipped, #1757                           |
-| N6  | R2 `list` reads and sorts the whole directory per page                                                            | `platform-node/src/node-r2-bucket.ts`                          | M: 14.6 ms per page at 20k objects, 772 ms full walk                       | M      | —                                        |
-| N7  | Shard reads are refused with 503 while a mutation's transaction awaits I/O (investigate)                          | `platform-node/src/node-shard-host.ts`                         | not measured                                                               | M      | —                                        |
-| N8  | Workflow host `terminated` set never shrinks; optional hosts load eagerly                                         | `platform-node/src/node-workflow-host.ts`                      | M: 498 modules, 110–200 ms import                                          | S      | —                                        |
-| N9  | `dead` scheduler rows are never swept on Node                                                                     | `platform-node/src/node-scheduler-host.ts`                     | not measured                                                               | S      | —                                        |
+| #   | Finding                                                                                                           | Evidence                                                       | Cost                                                                       | Effort | Plan           |
+| --- | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------- | ------ | -------------- |
+| N1  | Shards are never closed                                                                                           | `platform-node/src/node-shard-registry.ts`                     | M: 2,000 shards = +435 MB RSS, 6,000 fds, kept after idle                  | M      | PR #1774       |
+| N2  | The server socket end has no `bufferedAmount`, so engine backpressure is off; `maxPayload` is the 100 MiB default | `platform-node/src/node-socket-pair.ts`, `node-http-server.ts` | M: +301 MB RSS from one stalled client                                     | S      | shipped, #1757 |
+| N3  | One timer per pending scheduled job; overdue jobs all fire at once                                                | `platform-node/src/node-scheduler-host.ts`                     | M: 100k jobs = 210 ms blocked start, +50.6 MB; 5,000 concurrent dispatches | M      | shipped, #1769 |
+| N4  | A queue delivers one batch per poll; the pending count scans every due row                                        | `platform-node/src/node-queue-host.ts`, `node-mail-host.ts`    | E: 10 mails/s ceiling; M: count 20.9 ms at 1M rows                         | S      | shipped, #1757 |
+| N5  | `ShardKvStore.list` scans and deserialises the whole table and ignores `limit`                                    | `platform-node/src/node-kv-store.ts`, `node-shard-state.ts`    | M: 45.5 ms at 100k keys vs 0.026 ms as a range                             | S      | shipped, #1757 |
+| N6  | R2 `list` reads and sorts the whole directory per page                                                            | `platform-node/src/node-r2-bucket.ts`                          | M: 14.6 ms per page at 20k objects, 772 ms full walk                       | M      | —              |
+| N7  | Shard reads are refused with 503 while a mutation's transaction awaits I/O (investigate)                          | `platform-node/src/node-shard-host.ts`                         | not measured                                                               | M      | —              |
+| N8  | Workflow host `terminated` set never shrinks; optional hosts load eagerly                                         | `platform-node/src/node-workflow-host.ts`                      | M: 498 modules, 110–200 ms import                                          | S      | —              |
+| N9  | `dead` scheduler rows are never swept on Node                                                                     | `platform-node/src/node-scheduler-host.ts`                     | not measured                                                               | S      | —              |
 
 ## Found while fixing (no plan yet)
 
@@ -68,7 +68,7 @@ counts and ratios are exact. Nothing was measured on workerd. celld was out of s
 - **Studio's schema diff compares `v.from()` output text exactly** in the browser, so it can show a column whose text #1759 reordered as changed once. Display only; the deploy gate is order-insensitive since #1759.
 - **Node metrics flushes are dropped when the host refuses the write** while another task's transaction is open (the same refusal #1758 retries for the request log).
 
-## Owner decision: #1758 (request-log batching)
+## Owner decision: #1758 (request-log batching), merged 2026-11-29
 
 Measured: of 8 successful read-only dispatches in production, 7 now write nothing and the 8th carries the batch; rows written are unchanged, so per-row billing is too. The cost: an instance that dies, or a Node host that shuts down, loses at most one batch (8 rows by default, 64 at most) or one second of successful rows; errors are never buffered. Whether a response waits for the row to be confirmed on workerd was not measured, so the latency gain is unproven. Merge it if fewer write commits and a bounded log table are worth that window; close it if a complete success log matters more.
 
@@ -159,3 +159,31 @@ workerd measurements (output-gate latency for W3, Request/Response cost), mask's
 pages, `.output()` validation per row, admin import/export routes, `relay-hub.ts`, companions and CDC
 archive per write, `packages/db` client side, the studio host under load, heap snapshots of a
 long-running watcher, and end-to-end timings of deploy, migrate, init and `sdk generate`.
+
+## Fourth pass, 2026-11-30
+
+- **W2 / X2 step B, shipped in #1770.** Table accessors come from one descriptor map built per isolate:
+  7.1–7.6 µs per context at 60 tables against 30–37 (11 against 37 through the telemetry proxy). No
+  change to the telemetry proxy was needed: the accessors store the db they were installed on, so a
+  facade is still bound over the proxy.
+- **CDC presence, #1773.** The memo holds "no" as well as "yes"; a migration pass and a rolled-back
+  transaction drop it. One `sqlite_master` probe per instance instead of 4 per write.
+- **N3, shipped in #1769.** A job gets a timer only inside a 60 s window, a pass arms at most 1,000 rows,
+  32 deliveries run at once, and a delivery gives up its slot after 5 minutes. 100,000 pending jobs:
+  start-up 85–142 ms and 33–48 MB before, about 1 ms and under 1 MB after.
+- **Flush before close, #1771.** `NodeShard.beforeClose` and `ShardDO.flushBeforeClose()`; closes the
+  "No flush before a graceful Node shutdown" follow-up. A forced close under an open transaction still
+  cannot flush.
+- **N1, idle shards, #1774.** Cap of 256 open file-backed shards, least recently used closed first; kept open by
+  a request, a `waitUntil`, a socket, an armed alarm or an open SSE stream. 2,000 shards opened once:
+  6,012 descriptors and 366–437 MB RSS before, 780 and 256–277 MB after.
+- **CLI, #1772.** `view` and `rules` 598 → 249 modules and 64 → 25 MB heap; `dev status` and a second
+  `dev` 1,131 → 843 modules.
+- **M3 first step, withdrawn.** Moving the two wrangler IR types out of `@lunora/config`'s cloudflare
+  typings saves nothing: the same typings reach `@lunora/codegen` through the shared declaration chunk
+  (`SchemaIR`, `AgentIR`, `ContainerIR`, `QueueIR`, `ServiceBindingIR`, `WorkflowIR` in the inferred-binding
+  and schema-info types). Getting the 50 MB on `apps/cloud` needs a types-only entry on
+  `@lunora/codegen` that config's typings import instead: an owner decision.
+
+Still open: C4, C5 (check against #1752), C7, the rest of C2, G4, G6, W4, W5, D2, the D1 snapshot after a
+wake, N6–N9, and the drizzle typings restructure.
