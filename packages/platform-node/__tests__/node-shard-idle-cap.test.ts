@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createNodeDurableObjectFactory } from "../src/node-durable-object";
 import type { NodeShard, NodeShardRegistry, NodeShardRegistryOptions } from "../src/node-shard-registry";
-import { createCappedShardRegistry } from "../src/node-shard-registry";
+import { createNodeShardRegistry } from "../src/node-shard-registry";
 
 /** A promise the test settles by hand. */
 const deferred = (): { promise: Promise<void>; release: () => void } => {
@@ -42,7 +42,7 @@ const writeRow = (shard: NodeShard, value: string): void => {
 
 /**
  * A file-backed registry closes idle shards past a fixed number of open ones, least recently used first, and keeps every
- * shard something still uses. The cap is 256 in production; these tests reach it with a cap of one or two.
+ * shard something still uses. The cap is 256 by default; these tests set it to one or two.
  */
 describe("shard registry idle cap", () => {
     let workdir: string;
@@ -50,7 +50,7 @@ describe("shard registry idle cap", () => {
 
     const open = (cap: number, options: Omit<NodeShardRegistryOptions, "directory"> & { inMemory?: boolean } = {}): NodeShardRegistry => {
         const { inMemory, ...rest } = options;
-        const registry = createCappedShardRegistry(inMemory === true ? rest : { ...rest, directory: workdir }, cap);
+        const registry = createNodeShardRegistry({ ...rest, ...(inMemory === true ? {} : { directory: workdir }), maxOpenShards: cap });
 
         registries.push(registry);
 
@@ -612,5 +612,27 @@ describe("shard registry idle cap", () => {
         expect(isClosed(flushing)).toBe(true);
         // The idle pass ran the callbacks once per attempt and the dispose did not run them again.
         expect(flushes).toBe(2);
+    });
+
+    it("keeps 256 shards open by default and as many as maxOpenShards says", () => {
+        expect.assertions(2);
+
+        const byDefault = createNodeShardRegistry({ directory: join(workdir, "default") });
+        const capped = createNodeShardRegistry({ directory: join(workdir, "capped"), maxOpenShards: 2 });
+
+        registries.push(byDefault, capped);
+
+        const opened = (registry: NodeShardRegistry): NodeShard[] => ["a", "b", "c"].map((key) => registry.shardFor(key));
+
+        expect(opened(byDefault).filter((shard) => isClosed(shard))).toHaveLength(0);
+        expect(opened(capped).filter((shard) => isClosed(shard))).toHaveLength(1);
+    });
+
+    it.each([0, -1, 1.5, Number.NaN])("refuses maxOpenShards %s at construction", (maxOpenShards) => {
+        expect.assertions(1);
+
+        expect(() => createNodeShardRegistry({ directory: workdir, maxOpenShards })).toThrow(
+            `@lunora/platform-node: maxOpenShards must be a positive whole number, and it is ${String(maxOpenShards)}`,
+        );
     });
 });

@@ -203,11 +203,11 @@ const describeShardWork = (key: string, pending: ShardWorkCounts): string => {
 };
 
 /**
- * How many shards a file-backed registry keeps open before it closes idle ones. Each open shard holds a SQLite connection
- * (three descriptors with its WAL sidecars) and its page cache, so a host touching thousands of tenants would otherwise run
- * into the descriptor limit.
+ * How many shards a file-backed registry keeps open before it closes idle ones, unless `maxOpenShards` says otherwise. Each
+ * open shard holds a SQLite connection (three descriptors with its WAL sidecars) and its page cache, so a host touching
+ * thousands of tenants would otherwise run into the descriptor limit.
  */
-const MAX_OPEN_SHARDS = 256;
+const DEFAULT_MAX_OPEN_SHARDS = 256;
 
 /**
  * How many of the least recently used shards one pass examines. A shard found busy is moved to the recent end, as if used,
@@ -278,6 +278,13 @@ export interface NodeShardRegistryOptions {
      * from, so its fan-out set is empty until each shard is touched again.
      */
     directory?: string;
+
+    /**
+     * Most file-backed shards kept open before idle ones are closed, least recently used first (default 256). Applies per
+     * registry, so per Durable Object binding. An in-memory registry ignores it: closing one of its shards would destroy its
+     * data. A positive safe integer; anything else throws at construction.
+     */
+    maxOpenShards?: number;
 
     /** Called when a shard's durable alarm comes due. */
     onAlarm?: (shard: NodeShard) => Promise<void> | void;
@@ -358,12 +365,14 @@ export interface NodeShardRegistry {
     suspendAlarms: () => void;
 }
 
-/**
- * Build the in-process shard registry with the open-shard cap as a parameter, so a test can reach the cap with a handful of
- * shards. Not exported from the package index.
- * @internal
- */
-export const createCappedShardRegistry = (options: NodeShardRegistryOptions, maxOpenShards: number): NodeShardRegistry => {
+/** Build the in-process shard registry. */
+export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}): NodeShardRegistry => {
+    const { maxOpenShards = DEFAULT_MAX_OPEN_SHARDS } = options;
+
+    if (!Number.isSafeInteger(maxOpenShards) || maxOpenShards < 1) {
+        throw new Error(`@lunora/platform-node: maxOpenShards must be a positive whole number, and it is ${String(maxOpenShards)}`);
+    }
+
     /** Open shards, least recently used first: a use re-inserts the key, so insertion order is recency order. */
     const live = new Map<string, LiveShard>();
 
@@ -985,8 +994,5 @@ export const createCappedShardRegistry = (options: NodeShardRegistryOptions, max
         suspendAlarms: suspendAllAlarms,
     };
 };
-
-/** Build the in-process shard registry. */
-export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}): NodeShardRegistry => createCappedShardRegistry(options, MAX_OPEN_SHARDS);
 
 export { SHARD_FILE_SUFFIX };

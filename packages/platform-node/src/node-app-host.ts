@@ -63,6 +63,8 @@ interface NodeAppHostOptions {
     durableObjects: ReadonlyArray<NodeAppDurableObjectBinding>;
     /** Plain values for `env`: vars, dev vars, and any binding the caller composes itself. A Durable Object binding of the same name wins. */
     env?: Record<string, unknown>;
+    /** Most shards each binding keeps open before idle ones are closed (default 256), as the registry's `maxOpenShards`. */
+    maxOpenShards?: number;
 
     /** The Durable Object binding whose shards run functions, which is where crons fire. Defaults to `SHARD`. */
     shardBinding?: string;
@@ -185,6 +187,7 @@ const createBindingPlatform = (
         // bindings pass `undefined`, which leaves the declared rows alone.
         crons: binding.name === shardBinding ? (options.crons ?? {}) : undefined,
         directory: options.dataDirectory === undefined ? undefined : join(options.dataDirectory, binding.name),
+        maxOpenShards: options.maxOpenShards,
         // The registry passes the shard whose alarm came due. The platform's own database has no app alarm, so a call without one
         // is not an app event.
         onAlarm: async (shard?: NodeShard) => {
