@@ -2502,6 +2502,9 @@ abstract class ShardDO {
      */
     private afterCommitTail: Promise<void> = Promise.resolve();
 
+    /** Links on {@link ShardDO.afterCommitTail} not yet settled. See {@link ShardDO.hasUnfinishedWork}. */
+    private unfinishedAfterCommitLinks = 0;
+
     /**
      * True once a dispatch's bounded wait for its link on
      * {@link ShardDO.afterCommitTail} expired — i.e. a hook is stuck on a remote
@@ -3125,7 +3128,7 @@ abstract class ShardDO {
     /** The keepalive timer for open live streams. Runs only while at least one is open. */
     private liveKeepalive: ReturnType<typeof setInterval> | undefined;
 
-    /** SSE response bodies this instance created that are neither closed nor cancelled. See {@link ShardDO.hasOpenStreams}. */
+    /** SSE response bodies this instance created that are neither closed nor cancelled. See {@link ShardDO.hasUnfinishedWork}. */
     private openLiveStreams = 0;
 
     /**
@@ -3900,14 +3903,16 @@ abstract class ShardDO {
     }
 
     /**
-     * Whether a response body this instance created is still streaming: its subscribers live only in this instance's
-     * memory, so a host that closed the shard now would end the stream and lose them.
+     * Whether this instance holds work in memory that a close would lose: a response body it created is still streaming
+     * (its subscribers live only here), or an after-commit link is unfinished. A bounded wait can return with a hook still
+     * running on the chain; an instance dropped then would let a later write on a fresh instance start a new chain that
+     * overtakes it, so an external projection would see writes out of commit order.
      *
      * Node: the host keeps a shard open while this answers true. Cloudflare keeps the instance alive for an open response
-     * body on its own and never calls it.
+     * body and pending work on its own and never calls it.
      */
-    public hasOpenStreams(): boolean {
-        return this.openLiveStreams > 0;
+    public hasUnfinishedWork(): boolean {
+        return this.openLiveStreams > 0 || this.unfinishedAfterCommitLinks > 0;
     }
 
     /**
@@ -11477,6 +11482,14 @@ abstract class ShardDO {
         );
 
         this.afterCommitTail = link;
+        this.unfinishedAfterCommitLinks += 1;
+
+        const finished = (): void => {
+            this.unfinishedAfterCommitLinks -= 1;
+        };
+
+        // Observed here only to count; every caller still gets `link` and its outcome.
+        link.finally(finished).catch(() => undefined);
 
         return link;
     }

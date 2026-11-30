@@ -252,7 +252,7 @@ export interface NodeShard {
      * Register a synchronous check asked before the registry closes this shard for being idle: answering `true` keeps it
      * open. The place for a Durable Object instance holding state in memory between requests (an open response stream) to say
      * so. A check that throws counts as `true` and is logged once for the shard. The Durable Object factory registers one that
-     * keeps the shard open unless the instance implements `hasOpenStreams` and it answers false, so a class must implement it
+     * keeps the shard open unless the instance implements `hasUnfinishedWork` and it answers false, so a class must implement it
      * to take part in idle closing.
      */
     keepOpen: (check: () => boolean) => void;

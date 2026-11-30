@@ -315,7 +315,7 @@ describe("shard registry idle cap", () => {
             }
 
             // eslint-disable-next-line class-methods-use-this -- the host calls it as an instance method
-            public hasOpenStreams(): boolean {
+            public hasUnfinishedWork(): boolean {
                 return false;
             }
         }
@@ -363,7 +363,7 @@ describe("shard registry idle cap", () => {
             }
 
             // eslint-disable-next-line class-methods-use-this -- the host calls it as an instance method
-            public hasOpenStreams(): boolean {
+            public hasUnfinishedWork(): boolean {
                 return streaming;
             }
         }
@@ -408,7 +408,7 @@ describe("shard registry idle cap", () => {
             }
 
             // eslint-disable-next-line class-methods-use-this -- the host calls it as an instance method
-            public hasOpenStreams(): boolean {
+            public hasUnfinishedWork(): boolean {
                 return false;
             }
         }

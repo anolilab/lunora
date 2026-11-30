@@ -705,8 +705,9 @@ the shard with a fresh Durable Object instance. A shard is not idle while it has
 request in flight, a running alarm, `waitUntil` work, a socket close handler
 running, an accepted socket, an armed alarm, or a `keepOpen` check answering true
 (the Durable Object factory registers one that asks the instance's
-`hasOpenStreams()`, so an open SSE stream keeps its shard open). A Durable Object
-class must implement `hasOpenStreams()` to take part: without it the host cannot
+`hasUnfinishedWork()`, so an open SSE stream or an after-commit hook still running
+keeps its shard open). A Durable Object class must implement `hasUnfinishedWork()`
+to take part: without it the host cannot
 tell whether a response body it returned is still being read, so its shards are
 never closed as idle. `ShardDO` implements it. When nothing is
 idle the registry goes above the cap rather than refusing a shard. An in-memory
