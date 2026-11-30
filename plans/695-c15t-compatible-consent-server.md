@@ -1,4 +1,4 @@
-# Plan 695 — `@lunora/consent`: a c15t-compatible consent server on Lunora
+# Plan 695 — the consent server in `@lunora/privacy`: a c15t-compatible consent API on Lunora
 
 **Baseline:** `d8b81f2f3` on `alpha` (2026-11-29)
 **Status:** TODO
@@ -108,11 +108,14 @@ On Node with `@effect/sql-sqlite-node` the backend runs end to end: `GET /c15t/i
 `POST /c15t/subjects` and `GET /c15t/subjects/:id` return 200 with the 3.3.0 shapes. The upstream backend is
 therefore viable only as a separate Node service, outside Lunora's Worker and Studio. D2 stands.
 
-**D3 — Package `@lunora/consent`.** It owns the tables, the routes under a configurable base path (default `/c15t`, D11), the operator functions, the Studio
-source and the user-facing functions. The privacy integration is a subpath, `@lunora/consent/privacy`, which
-exports a `defineDataset` over the consent tables. `@lunora/privacy` gains no dependency on consent.
-_Alternative rejected:_ put the tables in `@lunora/privacy`. Privacy would then own a consent-management
-product, which is outside its scope (plan 468 §4.1).
+**D3 — One package for the GDPR and legal parts: `@lunora/privacy`.** Owner decision (2026-11-30): no developer
+should rebuild consent, export, erasure or retention on their own, so all of it ships in one package. The consent
+module lives in `packages/privacy/src/consent/`. It owns the tables, the routes under a configurable base path
+(default `/c15t`, D11), the operator functions, the Studio source and the user-facing functions. It is reached as
+`@lunora/privacy/consent`, and its `defineDataset` over the consent tables is part of the same package, so the
+coverage check and erasure see it with no extra wiring. This widens plan 468 §4.1, which scoped privacy to rights
+only; that plan's owner must accept the widening. The earlier alternative (a separate `@lunora/consent` package) was
+rejected for the same reason: the GDPR parts would split across two packages.
 
 **D4 — Use `@c15t/schema` as a runtime dependency, pinned exactly.** It is the contract. Re-declaring the
 valibot shapes would drift on the next release. Add the version to a `catalog:` entry, not a literal in
@@ -135,7 +138,7 @@ in the privacy flows. The tab uses the privacy tab's pattern: a `ConsentSource`,
 and a tab gate on the app declaring the package. _Alternative rejected:_ a writable editor now. The operator
 actions need the same legal review as erasure first.
 
-**D8 — "Write your own tool" means a Lunora function, wrapped as an agent or MCP tool.** `@lunora/consent`
+**D8 — "Write your own tool" means a Lunora function, wrapped as an agent or MCP tool.** The consent module
 exports typed queries and mutations (`subject`, `checkConsent`, `recordConsent`, `linkSubject`) that the
 transports call. A user wraps them with `functionTool` or `defineAgentTool` for `@lunora/agent`, or exposes
 them through `@lunora/mcp`. The HTTP routes are also in the generated OpenAPI spec. _Alternative rejected:_ a
@@ -173,25 +176,26 @@ Sized S/M/L. Each lands independently and records its status inline here.
 | WS  | Size | Work                                                                                                                                                                                                                                                                                                  | Blocked by         |
 | --- | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
 | 0   | S    | Done. Spike S0 (§4 D2: not on D1, runs on Node). Docs-client capture in `plans/695-fixtures/`: four flows, two routes, 16-key POST body, and the `consentCategories` finding.                                                                                                                         | —                  |
-| A   | M    | Package skeleton with `@lunora/consent`: tables `subject`, `domain`, `consentPolicy`, `consentPurpose`, `consent`, `auditLog`. Append-only write and the deterministic ID.                                                                                                                            | 0                  |
+| A   | M    | Consent module in `@lunora/privacy` (`src/consent/`): tables `subject`, `domain`, `consentPolicy`, `consentPurpose`, `consent`, `auditLog`. Append-only write and the deterministic ID.                                                                                                               | 0                  |
 | B   | M    | `/c15t` routes: POST and GET `/subjects`, `consents/check`, `status`, with `@c15t/schema` validation.                                                                                                                                                                                                 | A                  |
 | C   | S    | Identity token verification (D6) and API-key auth for the list and check routes.                                                                                                                                                                                                                      | B                  |
 | D   | M    | `GET /c15t/init`: jurisdiction from geo (D9), the default policy pack, translations from `@c15t/translations`.                                                                                                                                                                                        | B                  |
 | E   | S    | Read semantics: `isValid`, `isLatestPolicy`, `validUntil` from `expiryDays`.                                                                                                                                                                                                                          | B                  |
 | F   | M    | Studio "Consent" tab (D7) and its operator functions.                                                                                                                                                                                                                                                 | A, E               |
 | G   | S    | User-tool surface (D8): exported functions, an example `functionTool` and MCP exposure, and the docs page.                                                                                                                                                                                            | A, E               |
-| H   | S    | `@lunora/consent/privacy` dataset over the consent tables. Retention decision recorded as LEGAL REVIEW (§10).                                                                                                                                                                                         | A, legal answer    |
+| H   | S    | `consent` dataset in `@lunora/privacy` over the consent tables. Retention decision recorded as LEGAL REVIEW (§10).                                                                                                                                                                                    | A, legal answer    |
 | I   | M    | Docs app: upgrade `@c15t/react` to 3.3.0, replace `ConsentManagerProvider` `mode: "offline"` with `ConsentProvider` and `hosted({ backendURL })` on the same-origin base path (D11), pass `consentCategories` (without it only "necessary" renders), and map `offlinePolicy` to a server policy pack. | B, D, C            |
 | J   | S    | Gates: api snapshot, `dist:check`, `lint:package-json`, `test:workerd`, sabotage checks (§7).                                                                                                                                                                                                         | all                |
 | K   | S    | Plan 532: mark WS D–H superseded by this plan. Keep WS A, B, C, I as done.                                                                                                                                                                                                                            | this plan accepted |
 
 **Package and dependency changes:**
 
-- New `packages/consent/` with the standard shape (`src/index.ts`, `__tests__/`, `vitest.config.ts`,
-  `tsconfig.json`, `project.json`), created with the `lunora-create-package` skill.
-- Runtime: `@c15t/schema` (exact pin, catalog). Dev: `@c15t/translations`, `@c15t/react` 3.3.0 for the contract
-  tests. Check `.agents/docs/packages.md` before adding `@lunora/consent` to the umbrella.
-- No change to `@lunora/privacy`'s runtime dependencies.
+- No new package. The consent module is added to the existing `packages/privacy/` (D3), with the standard
+  layout already there. Its subpath export is `./consent` in `packages/privacy/package.json`.
+- Runtime: `@c15t/schema` (exact pin, catalog). It adds a runtime dependency to `@lunora/privacy`, so review its
+  size in the bundle. Dev: `@c15t/translations`, `@c15t/react` 3.3.0 for the contract tests.
+- `@lunora/privacy`'s peer and optional dependencies do not change. The consent routes need no sign-in package:
+  the identity token (D6) is verified with WebCrypto.
 
 ## 6. Platform parity
 
