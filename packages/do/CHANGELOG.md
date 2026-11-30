@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.301](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.300...@lunora/do@1.0.0-alpha.301) (2026-11-30)
+
+- perf(do): remember that a shard has no changelog (#1773)
+
 ## @lunora/do [1.0.0-alpha.300](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.299...@lunora/do@1.0.0-alpha.300) (2026-11-30)
 
 - fix(platform-node): write a shard's buffered telemetry before closing it (#1771)

@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.452](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.451...@lunora/codegen@1.0.0-alpha.452) (2026-11-30)
+
+- perf(do): remember that a shard has no changelog (#1773)
+
 ## @lunora/codegen [1.0.0-alpha.451](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.450...@lunora/codegen@1.0.0-alpha.451) (2026-11-29)
 
 - perf(server)!: install ctx.db table accessors from one shared map (#1770)
