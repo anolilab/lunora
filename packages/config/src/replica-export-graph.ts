@@ -86,11 +86,14 @@ const mtimeOf = (file: string): number => (ts.sys.fileExists(file) ? statSync(fi
 const parsedCompilerOptions = new Map<string, { mtimes: Map<string, number>; options: ts.CompilerOptions }>();
 
 /** The compiler options of the nearest tsconfig.json, read the way TypeScript reads them. Empty when the project has none. */
+/** One object for every file with no tsconfig, so the resolution cache keyed by options object is shared between them. */
+const NO_COMPILER_OPTIONS: ts.CompilerOptions = {};
+
 const compilerOptionsFor = (fromFile: string): ts.CompilerOptions => {
     const configPath = ts.findConfigFile(dirname(fromFile), (path) => ts.sys.fileExists(path));
 
     if (configPath === undefined) {
-        return {};
+        return NO_COMPILER_OPTIONS;
     }
 
     const cached = parsedCompilerOptions.get(configPath);
@@ -109,6 +112,38 @@ const compilerOptionsFor = (fromFile: string): ts.CompilerOptions => {
 };
 
 /**
+ * Module resolution caches for the operation {@link withModuleResolutionCache} is running, one per options object
+ * {@link compilerOptionsFor} returns, since a cache is valid for one set of options. Undefined outside such an operation: a file
+ * created between two passes of a dev server changes what a specifier resolves to, so no cache may outlive the pass that built it.
+ */
+let resolutionCaches: Map<ts.CompilerOptions, { cache: ts.ModuleResolutionCache; options: ts.CompilerOptions }> | undefined;
+
+/** Run `operation` with bare specifiers resolved through caches that are dropped when it returns. */
+const withModuleResolutionCache = <T>(operation: () => T): T => {
+    resolutionCaches = new Map();
+
+    try {
+        return operation();
+    } finally {
+        resolutionCaches = undefined;
+    }
+};
+
+const resolveBareSpecifier = (specifier: string, fromFile: string): ts.ResolvedModuleFull | undefined => {
+    const projectOptions = compilerOptionsFor(fromFile);
+    let entry = resolutionCaches?.get(projectOptions);
+
+    if (entry === undefined) {
+        const options: ts.CompilerOptions = { moduleResolution: ts.ModuleResolutionKind.Bundler, ...projectOptions };
+
+        entry = { cache: ts.createModuleResolutionCache(ts.sys.getCurrentDirectory(), (name) => name, options), options };
+        resolutionCaches?.set(projectOptions, entry);
+    }
+
+    return ts.resolveModuleName(specifier, fromFile, entry.options, ts.sys, entry.cache).resolvedModule;
+};
+
+/**
  * The file a re-export's specifier names. A relative specifier is probed against the TypeScript source extensions and a
  * directory's `index`. Any other specifier (a tsconfig `paths` alias, `baseUrl`) resolves the way the project's own TypeScript
  * resolves it. The replica package is matched by name before a barrel is resolved, so it is never read as a file here.
@@ -119,10 +154,8 @@ const resolveBarrel = (fromFile: string, specifier: string): string | undefined 
     }
 
     if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
-        const options: ts.CompilerOptions = { moduleResolution: ts.ModuleResolutionKind.Bundler, ...compilerOptionsFor(fromFile) };
-
         // Only the project's own sources are followed. An installed package's exports map is not read, so no node_modules file is parsed.
-        const resolved = ts.resolveModuleName(specifier, fromFile, options, ts.sys).resolvedModule;
+        const resolved = resolveBareSpecifier(specifier, fromFile);
 
         return resolved?.isExternalLibraryImport === true ? undefined : resolved?.resolvedFileName;
     }
@@ -611,4 +644,13 @@ const runtimeSpecifiersOf = (source: ts.SourceFile): string[] => {
     return specifiers;
 };
 
-export { constructsEventLogClient, EVENT_LOG_CLIENT, EVENT_LOG_PACKAGE, forwardsReplicaExport, parseModule, resolveBarrel, runtimeSpecifiersOf };
+export {
+    constructsEventLogClient,
+    EVENT_LOG_CLIENT,
+    EVENT_LOG_PACKAGE,
+    forwardsReplicaExport,
+    parseModule,
+    resolveBarrel,
+    runtimeSpecifiersOf,
+    withModuleResolutionCache,
+};

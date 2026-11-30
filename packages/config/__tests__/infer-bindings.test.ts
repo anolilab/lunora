@@ -183,6 +183,47 @@ export { SupportAgentWorkflow } from "../../lunora/_generated/agents.js";
         });
     });
 
+    describe("module resolution within one inference", () => {
+        const TSCONFIG_ALIAS = JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "~/*": ["src/shared/*"] } } });
+        const REPLICA_BARREL = `export { EventLogDO } from "@lunora/replica";\n`;
+
+        it("follows a tsconfig paths alias and leaves an installed package unread", async () => {
+            expect.assertions(2);
+
+            write("wrangler.jsonc", WRANGLER);
+            write("tsconfig.json", TSCONFIG_ALIAS);
+            write("src/shared/replica.ts", REPLICA_BARREL);
+            write("node_modules/replica-barrel/package.json", JSON.stringify({ name: "replica-barrel", types: "./index.d.ts", version: "1.0.0" }));
+            write("node_modules/replica-barrel/index.d.ts", REPLICA_BARREL);
+            write("src/server/index.ts", `${ENTRY_SHARD_ONLY}export * from "replica-barrel";\n`);
+
+            await expect(inferLunoraBindings({ projectRoot: root })).resolves.toMatchObject({ hostsEventLog: false });
+
+            write("src/server/index.ts", `${ENTRY_SHARD_ONLY}export * from "replica-barrel";\nexport * from "~/replica";\n`);
+
+            await expect(inferLunoraBindings({ projectRoot: root })).resolves.toMatchObject({ hostsEventLog: true });
+
+            releaseBindingScan();
+        });
+
+        it("sees a module created after the previous inference", async () => {
+            expect.assertions(2);
+
+            write("wrangler.jsonc", WRANGLER);
+            write("tsconfig.json", TSCONFIG_ALIAS);
+            write("src/server/index.ts", `${ENTRY_SHARD_ONLY}export * from "~/replica";\n`);
+
+            // The alias names no file yet, so the first pass resolves nothing for it.
+            await expect(inferLunoraBindings({ projectRoot: root })).resolves.toMatchObject({ hostsEventLog: false });
+
+            write("src/shared/replica.ts", REPLICA_BARREL);
+
+            await expect(inferLunoraBindings({ projectRoot: root })).resolves.toMatchObject({ hostsEventLog: true });
+
+            releaseBindingScan();
+        });
+    });
+
     it("provisions only the Durable Objects the worker entry exports", async () => {
         expect.assertions(2);
 

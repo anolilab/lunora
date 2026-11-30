@@ -66,6 +66,7 @@ import {
     parseModule,
     resolveBarrel,
     runtimeSpecifiersOf,
+    withModuleResolutionCache,
 } from "./replica-export-graph";
 import type { SchemaInfo } from "./schema-info";
 import { discoverSchemaInfo } from "./schema-info";
@@ -904,15 +905,7 @@ const inferExportedClasses = async (options: InferOptions): Promise<ExportedClas
     return detectGeneratedClassExports(options.projectRoot, options.schemaDir ?? "lunora", resolveWorkerEntry(options.projectRoot), options.cache);
 };
 
-/**
- * Scan a Lunora project and report which Cloudflare bindings its code implies.
- * Read-only: performs no writes. Binding provisioning is driven by the worker
- * entry's Durable Object exports plus the schema's D1 need; capability imports
- * surface as hints.
- */
-const inferLunoraBindings = async (options: InferOptions): Promise<InferredBindings> => {
-    await initLexer;
-
+const inferBindings = (options: InferOptions): InferredBindings => {
     const schemaDirectory = options.schemaDir ?? "lunora";
     const scanDirectories = options.scanDirs ?? DEFAULT_SCAN_DIRECTORIES;
 
@@ -1040,6 +1033,18 @@ const secretSourcesFromBindings = (bindings: InferredBindings): string[] =>
     [...FLAG_PACKAGES, ...SECRET_SOURCE_FLAGS]
         .filter(([flag, source]) => bindings[flag] && PACKAGE_SECRETS_REGISTRY[source] !== undefined)
         .map(([, source]) => source);
+
+/**
+ * Scan a Lunora project and report which Cloudflare bindings its code implies.
+ * Read-only: performs no writes. Binding provisioning is driven by the worker
+ * entry's Durable Object exports plus the schema's D1 need; capability imports
+ * surface as hints.
+ */
+const inferLunoraBindings = async (options: InferOptions): Promise<InferredBindings> => {
+    await initLexer;
+
+    return withModuleResolutionCache(() => inferBindings(options));
+};
 
 export type { ExportedClasses, InferOptions, InferredAgent, InferredBindings, InferredContainer, InferredQueue, InferredWorkflow };
 export { inferExportedClasses, inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings };
