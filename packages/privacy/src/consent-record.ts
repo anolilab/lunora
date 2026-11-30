@@ -38,6 +38,13 @@ interface ConsentSubject {
     readonly subjectId: string;
 }
 
+/** The fields a verified identity link sets on a subject. */
+interface ConsentLink {
+    readonly externalId: string;
+    readonly identityProvider: string;
+    readonly linkedAt: number;
+}
+
 interface ConsentDomain {
     readonly domainId: string;
     readonly host: string;
@@ -54,10 +61,14 @@ interface ConsentStore {
     readonly findDomain: (domainId: string) => Promise<ConsentDomain | undefined>;
     readonly findRecord: (consentId: string) => Promise<ConsentRecord | undefined>;
     readonly findSubject: (subjectId: string) => Promise<ConsentSubject | undefined>;
+    /** Every subject linked to the external user ID, oldest first. */
+    readonly findSubjectsByExternalId: (externalId: string) => Promise<ReadonlyArray<ConsentSubject>>;
     readonly insertAudit: (entry: ConsentAudit) => Promise<void>;
     readonly insertDomain: (domain: ConsentDomain) => Promise<void>;
     readonly insertRecord: (record: ConsentRecord) => Promise<void>;
     readonly insertSubject: (subject: ConsentSubject) => Promise<void>;
+    /** Sets the link fields of a subject. Consent records are never touched here. */
+    readonly linkSubject: (subjectId: string, link: ConsentLink) => Promise<void>;
     /** Every record of the subject, oldest first. */
     readonly listRecords: (subjectId: string) => Promise<ReadonlyArray<ConsentRecord>>;
 }
@@ -117,5 +128,5 @@ const recordConsent = async (store: ConsentStore, input: ConsentInput, now: numb
     return { created: true, record };
 };
 
-export type { ConsentAudit, ConsentDomain, ConsentInput, ConsentRecord, ConsentStore, ConsentSubject, JsonObject, RecordConsentResult };
+export type { ConsentAudit, ConsentDomain, ConsentInput, ConsentLink, ConsentRecord, ConsentStore, ConsentSubject, JsonObject, RecordConsentResult };
 export { consentIdFor, domainIdFor, recordConsent };

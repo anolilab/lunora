@@ -57,6 +57,21 @@ const memoryConsentStore = (): MemoryConsentStore => {
             operations.push("insertSubject");
             subjects.set(subject.subjectId, subject);
         },
+
+        findSubjectsByExternalId: async (externalId) => {
+            // eslint-disable-next-line no-secrets/no-secrets -- an operation label, not a credential
+            operations.push("findSubjectsByExternalId");
+
+            return [...subjects.values()].filter((subject) => subject.externalId === externalId);
+        },
+        linkSubject: async (subjectId, link) => {
+            operations.push("linkSubject");
+            const existing = subjects.get(subjectId);
+
+            if (existing !== undefined) {
+                subjects.set(subjectId, { ...existing, ...link });
+            }
+        },
         listRecords: async (subjectId) => [...records.values()].filter((record) => record.subjectId === subjectId),
     };
 

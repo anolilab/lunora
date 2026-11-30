@@ -518,9 +518,12 @@ const toRequestRow: (record: RequestRecord) => RequestRow;
 
 ```ts
 interface ConsentApiOptions {
+    readonly apiKey?: string;
     readonly basePath?: string;
+    readonly identitySigningKey?: string;
     readonly latestPolicyId: string;
     readonly now?: () => number;
+    readonly requireVerifiedLinks?: boolean;
     readonly store: ConsentStore;
 }
 ```
@@ -583,10 +586,12 @@ interface ConsentStore {
     readonly findDomain: (domainId: string) => Promise<ConsentDomain | undefined>;
     readonly findRecord: (consentId: string) => Promise<ConsentRecord | undefined>;
     readonly findSubject: (subjectId: string) => Promise<ConsentSubject | undefined>;
+    readonly findSubjectsByExternalId: (externalId: string) => Promise<ReadonlyArray<ConsentSubject>>;
     readonly insertAudit: (entry: ConsentAudit) => Promise<void>;
     readonly insertDomain: (domain: ConsentDomain) => Promise<void>;
     readonly insertRecord: (record: ConsentRecord) => Promise<void>;
     readonly insertSubject: (subject: ConsentSubject) => Promise<void>;
+    readonly linkSubject: (subjectId: string, link: ConsentLink) => Promise<void>;
     readonly listRecords: (subjectId: string) => Promise<ReadonlyArray<ConsentRecord>>;
 }
 ```
@@ -760,6 +765,16 @@ const AUTH_DEFAULT_TABLES: readonly [
 
 ```ts
 type AuthTable = (typeof AUTH_DEFAULT_TABLES)[number];
+```
+
+### `ConsentLink` (interface)
+
+```ts
+interface ConsentLink {
+    readonly externalId: string;
+    readonly identityProvider: string;
+    readonly linkedAt: number;
+}
 ```
 
 ### `ErasureSettings` (interface)

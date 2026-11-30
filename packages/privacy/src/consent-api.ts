@@ -3,19 +3,27 @@
  * an httpRouter action and binds the store to its tables. A request is checked against the `@c15t/schema` contract
  * before anything is written, and the contract tests check every response against the same schemas.
  */
-import { subjectCookieBannerInputSchema, subjectIdSchema } from "@c15t/schema";
+import { patchSubjectInputSchema, subjectCookieBannerInputSchema, subjectIdSchema } from "@c15t/schema";
 import type { BaseIssue } from "valibot";
 import { safeParse } from "valibot";
 
-import type { ConsentRecord, ConsentStore, RecordConsentResult } from "./consent-record";
+import type { IdentityVerifier } from "./consent-identity";
+import { bearerMatches, createIdentityVerifier } from "./consent-identity";
+import type { ConsentRecord, ConsentStore, ConsentSubject, RecordConsentResult } from "./consent-record";
 import { recordConsent } from "./consent-record";
 
 interface ConsentApiOptions {
+    /** Presented as `Authorization: Bearer &lt;key>`. Gates the list and check routes, and may link a subject without a token. */
+    readonly apiKey?: string;
     /** The route prefix. Default `/c15t`, the base path of plan 695 D11. */
     readonly basePath?: string;
+    /** Signs the identity tokens the app issues on sign-in. At least 32 bytes. Without it, only an API key can link. */
+    readonly identitySigningKey?: string;
     /** The policy the server treats as current. A record made under another policy is not the latest. */
     readonly latestPolicyId: string;
     readonly now?: () => number;
+    /** Plan 695 D6: a link needs a verified token or the API key. Defaults to `true`. */
+    readonly requireVerifiedLinks?: boolean;
     readonly store: ConsentStore;
 }
 
@@ -132,6 +140,14 @@ const consentItem = (record: ConsentRecord, latestPolicyId: string) => {
     };
 };
 
+const subjectView = (subject: ConsentSubject) =>
+    withoutUndefined({
+        createdAt: new Date(subject.createdAt).toISOString(),
+        externalId: subject.externalId,
+        id: subject.subjectId,
+        identityProvider: subject.identityProvider,
+    });
+
 const getSubject = async (subjectId: string, store: ConsentStore, latestPolicyId: string): Promise<Response> => {
     const id = safeParse(subjectIdSchema, subjectId);
 
@@ -150,13 +166,117 @@ const getSubject = async (subjectId: string, store: ConsentStore, latestPolicyId
     return Response.json({
         consents: records.map((record) => consentItem(record, latestPolicyId)),
         isValid: records.length > 0,
-        subject: withoutUndefined({
-            createdAt: new Date(subject.createdAt).toISOString(),
-            externalId: subject.externalId,
-            id: subject.subjectId,
-            identityProvider: subject.identityProvider,
-        }),
+        subject: subjectView(subject),
     });
+};
+
+/**
+ * Links a subject to the external user it belongs to. A verified token names that user. The API key can link
+ * without a token, for a server that has already authenticated the user. A subject linked to one user is not
+ * re-linked to another.
+ */
+const patchSubject = async (request: Request, subjectId: string, deps: LinkDeps): Promise<Response> => {
+    const id = safeParse(subjectIdSchema, subjectId);
+
+    if (!id.success) {
+        return validationFailure(id.issues);
+    }
+
+    const body = await readJson(request);
+
+    if (body === undefined) {
+        return failure(400, "The request body is not JSON", "INVALID_JSON");
+    }
+
+    const parsed = safeParse(patchSubjectInputSchema, body);
+
+    if (!parsed.success) {
+        return validationFailure(parsed.issues);
+    }
+
+    const { externalId, identityProvider, identityToken } = parsed.output;
+    let idp = identityProvider;
+
+    if (!bearerMatches(request.headers.get("authorization"), deps.apiKey) && deps.requireVerifiedLinks) {
+        if (deps.verifier === undefined || identityToken === undefined) {
+            return failure(401, "A verified identity token is required to link a subject", "IDENTITY_TOKEN_REQUIRED");
+        }
+
+        const claims = await deps.verifier(identityToken, deps.now);
+
+        if (claims?.sub !== externalId || (idp !== undefined && claims.idp !== undefined && claims.idp !== idp)) {
+            return failure(401, "The identity token does not match this subject", "IDENTITY_TOKEN_INVALID");
+        }
+
+        idp ??= claims.idp;
+    }
+
+    const subject = await deps.store.findSubject(subjectId);
+
+    if (subject === undefined) {
+        return failure(404, "The subject does not exist", "SUBJECT_NOT_FOUND");
+    }
+
+    if (subject.externalId !== undefined && subject.externalId !== externalId) {
+        return failure(409, "The subject is already linked to another user", "SUBJECT_ALREADY_LINKED");
+    }
+
+    const provider = idp ?? "unspecified";
+
+    await deps.store.linkSubject(subjectId, { externalId, identityProvider: provider, linkedAt: deps.now });
+    // The audit row names the provider, not the external ID, so it does not copy the user's identifier into a log.
+    await deps.store.insertAudit({ action: "subject.linked", at: deps.now, detail: provider, subjectId });
+
+    return Response.json({ subject: { externalId, id: subjectId, identityProvider: provider } });
+};
+
+interface LinkDeps {
+    readonly apiKey?: string;
+    readonly now: number;
+    readonly requireVerifiedLinks: boolean;
+    readonly store: ConsentStore;
+    readonly verifier?: IdentityVerifier;
+}
+
+/** Every subject linked to the external user, with each one's decisions. Needs the API key. */
+const listSubjects = async (externalId: string, store: ConsentStore, latestPolicyId: string): Promise<Response> => {
+    const subjects = await store.findSubjectsByExternalId(externalId);
+    const views = await Promise.all(
+        subjects.map(async (subject) => {
+            const records = await store.listRecords(subject.subjectId);
+
+            return {
+                consents: records.map((record) => consentItem(record, latestPolicyId)),
+                createdAt: new Date(subject.createdAt).toISOString(),
+                externalId,
+                id: subject.subjectId,
+            };
+        }),
+    );
+
+    return Response.json({ subjects: views });
+};
+
+/** Whether the latest decision for each type grants a category other than `necessary`, which is always on. */
+const checkConsent = async (externalId: string, types: ReadonlyArray<string>, store: ConsentStore, latestPolicyId: string): Promise<Response> => {
+    const subjects = await store.findSubjectsByExternalId(externalId);
+    const recordLists = await Promise.all(subjects.map(async (subject) => store.listRecords(subject.subjectId)));
+    const records = recordLists.flat();
+    const results: Record<string, { hasConsent: boolean; isLatestPolicy: boolean }> = {};
+
+    for (const type of types) {
+        const latest = records.filter((record) => record.type === type).toSorted((left, right) => right.givenAt - left.givenAt)[0];
+
+        results[type] =
+            latest === undefined
+                ? { hasConsent: false, isLatestPolicy: false }
+                : {
+                      hasConsent: Object.entries(latest.preferences).some(([category, granted]) => category !== "necessary" && granted),
+                      isLatestPolicy: latest.policyId === latestPolicyId,
+                  };
+    }
+
+    return Response.json({ results });
 };
 
 /**
@@ -180,34 +300,123 @@ const status = (request: Request, now: number): Response => {
     });
 };
 
+/** The value of a query parameter, or undefined when it is absent or empty. */
+const queryValue = (searchParams: URLSearchParams, name: string): string | undefined => {
+    const value = searchParams.get(name) ?? "";
+
+    return value === "" ? undefined : value;
+};
+
+const unauthorized = (): Response => failure(401, "The API key is required", "UNAUTHORIZED");
+
+const notFound = (): Response => failure(404, "Not found", "NOT_FOUND");
+
+/** The list and check routes read another user's decisions, so they answer only the API key. */
+const listRoute = async (searchParams: URLSearchParams, store: ConsentStore, latestPolicyId: string): Promise<Response> => {
+    const externalId = queryValue(searchParams, "externalId");
+
+    if (externalId === undefined) {
+        return failure(400, "externalId is required", "EXTERNAL_ID_REQUIRED");
+    }
+
+    return listSubjects(externalId, store, latestPolicyId);
+};
+
+const checkRoute = async (searchParams: URLSearchParams, store: ConsentStore, latestPolicyId: string): Promise<Response> => {
+    const externalId = queryValue(searchParams, "externalId");
+
+    if (externalId === undefined) {
+        return failure(400, "externalId is required", "EXTERNAL_ID_REQUIRED");
+    }
+
+    const types = (queryValue(searchParams, "type") ?? "")
+        .split(",")
+        .map((type) => type.trim())
+        .filter((type) => type !== "");
+
+    if (types.length === 0) {
+        return failure(400, "type is required", "TYPE_REQUIRED");
+    }
+
+    return checkConsent(externalId, types, store, latestPolicyId);
+};
+
+/** What every route reads. Built once per handler, so a request only adds its own clock reading. */
+interface RouteDeps {
+    readonly apiKey?: string;
+    readonly latestPolicyId: string;
+    readonly now: () => number;
+    readonly requireVerifiedLinks: boolean;
+    readonly store: ConsentStore;
+    readonly verifier?: IdentityVerifier;
+}
+
+const subjectRoute = async (request: Request, subjectId: string, deps: RouteDeps): Promise<Response> => {
+    if (request.method === "GET") {
+        return getSubject(subjectId, deps.store, deps.latestPolicyId);
+    }
+
+    if (request.method === "PATCH") {
+        return patchSubject(request, subjectId, {
+            apiKey: deps.apiKey,
+            now: deps.now(),
+            requireVerifiedLinks: deps.requireVerifiedLinks,
+            store: deps.store,
+            verifier: deps.verifier,
+        });
+    }
+
+    return notFound();
+};
+
+const collectionRoute = async (request: Request, path: string, searchParams: URLSearchParams, deps: RouteDeps): Promise<Response> => {
+    const keyed = bearerMatches(request.headers.get("authorization"), deps.apiKey);
+
+    if (request.method === "POST" && path === "/subjects") {
+        return postSubject(request, deps.store, deps.latestPolicyId, deps.now());
+    }
+
+    if (request.method === "GET" && path === "/status") {
+        return status(request, deps.now());
+    }
+
+    if (request.method === "GET" && path === "/subjects") {
+        return keyed ? listRoute(searchParams, deps.store, deps.latestPolicyId) : unauthorized();
+    }
+
+    if (request.method === "GET" && path === "/consents/check") {
+        return keyed ? checkRoute(searchParams, deps.store, deps.latestPolicyId) : unauthorized();
+    }
+
+    return notFound();
+};
+
 const createConsentApi = (options: ConsentApiOptions): Handler => {
     const base = options.basePath ?? "/c15t";
-    const now = options.now ?? Date.now;
+    const deps: RouteDeps = {
+        apiKey: options.apiKey,
+        latestPolicyId: options.latestPolicyId,
+        now: options.now ?? Date.now,
+        requireVerifiedLinks: options.requireVerifiedLinks ?? true,
+        store: options.store,
+        verifier: options.identitySigningKey === undefined ? undefined : createIdentityVerifier(options.identitySigningKey),
+    };
 
     return async (request) => {
-        const { pathname } = new URL(request.url);
+        const { pathname, searchParams } = new URL(request.url);
 
         if (!pathname.startsWith(`${base}/`)) {
-            return failure(404, "Not found", "NOT_FOUND");
+            return notFound();
         }
 
-        const route = pathname.slice(base.length);
+        const path = pathname.slice(base.length);
+        const subjectId = SUBJECT_ROUTE.exec(path)?.groups?.id;
 
-        if (request.method === "POST" && route === "/subjects") {
-            return postSubject(request, options.store, options.latestPolicyId, now());
+        if (subjectId !== undefined) {
+            return subjectRoute(request, subjectId, deps);
         }
 
-        const subject = SUBJECT_ROUTE.exec(route);
-
-        if (request.method === "GET" && subject?.groups?.id !== undefined) {
-            return getSubject(subject.groups.id, options.store, options.latestPolicyId);
-        }
-
-        if (request.method === "GET" && route === "/status") {
-            return status(request, now());
-        }
-
-        return failure(404, "Not found", "NOT_FOUND");
+        return collectionRoute(request, path, searchParams, deps);
     };
 };
 

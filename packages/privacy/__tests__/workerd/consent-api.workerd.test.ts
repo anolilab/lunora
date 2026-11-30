@@ -7,8 +7,10 @@ import { safeParse } from "valibot";
 import { describe, expect, it } from "vitest";
 
 import { createConsentApi } from "../../src/consent";
+import { createIdentityVerifier } from "../../src/consent-identity";
 import memoryConsentStore from "../consent-store";
 import captured from "../fixtures/c15t-3.3.0-subjects.json";
+import { defaultClaims, signIdentityToken } from "../identity-token";
 
 const CONSENT_ID_SHAPE = /^cns_[0-9a-f]{32}$/u;
 
@@ -45,5 +47,20 @@ describe("the consent api on workerd", () => {
         expect(safeParse(postSubjectOutputSchema, { ...body, givenAt: new Date(String(body.givenAt)) }).success).toBe(true);
         expect(String(body.consentId)).toMatch(CONSENT_ID_SHAPE);
         expect(records.size).toBe(1);
+    });
+
+    it("accepts a token signed with the key and refuses a forged one, on workerd", async () => {
+        expect.assertions(2);
+
+        const now = 1_796_000_000_000;
+        const key = "k".repeat(32);
+        const verify = createIdentityVerifier(key);
+
+        const genuine = await verify(await signIdentityToken(defaultClaims("user_123", now), key), now);
+        const otherKey = "o".repeat(32);
+        const forged = await verify(await signIdentityToken(defaultClaims("user_123", now), otherKey), now);
+
+        expect(genuine).toStrictEqual({ idp: "capture-idp", sub: "user_123" });
+        expect(forged).toBeUndefined();
     });
 });
