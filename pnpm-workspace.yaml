@@ -879,7 +879,6 @@ catalogs:
     "@radix-ui/react-slot": ^1.5.0
     "@react-three/fiber": 9.8.2
     "@rolldown/plugin-babel": 0.2.4
-    "@secretlint/secretlint-rule-preset-recommend": 13.1.0
     "@tailwindcss/vite": ^4.3.5
     "@tanstack/eslint-plugin-router": 1.162.0
     "@tanstack/react-router": ^1.170.46
@@ -958,7 +957,7 @@ catalogs:
     satori: 0.35.0
     "@resvg/resvg-wasm": 2.6.2
     rimraf: 6.1.4
-    secretlint: 13.1.0
+    secretlint: 14.1.0
     shiki: ^4.6.0
     tailwind-csstree: 0.4.2
     tailwind-merge: ^3.7.1

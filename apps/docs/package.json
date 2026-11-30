@@ -106,7 +106,6 @@
         "@fontsource/geist": "catalog:ui",
         "@fontsource/geist-mono": "catalog:ui",
         "@resvg/resvg-wasm": "catalog:web",
-        "@secretlint/secretlint-rule-preset-recommend": "catalog:web",
         "@tanstack/eslint-plugin-router": "catalog:web",
         "@testing-library/jest-dom": "catalog:web",
         "@testing-library/react": "catalog:web",
