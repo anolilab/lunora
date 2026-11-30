@@ -419,8 +419,8 @@ catalogs:
       specifier: 0.5.8
       version: 0.5.8
     eslint-plugin-react-you-might-not-need-an-effect:
-      specifier: 1.3.3
-      version: 1.3.3
+      specifier: 1.0.2
+      version: 1.0.2
     eslint-plugin-regexp:
       specifier: 3.3.1
       version: 3.3.1
@@ -899,8 +899,8 @@ catalogs:
       specifier: 0.5.8
       version: 0.5.8
     eslint-plugin-react-you-might-not-need-an-effect:
-      specifier: 1.3.3
-      version: 1.3.3
+      specifier: 1.0.2
+      version: 1.0.2
     eslint-plugin-testing-library:
       specifier: 7.16.3
       version: 7.16.3
@@ -1209,7 +1209,7 @@ importers:
         version: 11.0.0(@commitlint/cli@21.3.0(typescript@6.0.3))(@types/node@26.6.11)(typescript@6.0.3)
       '@anolilab/eslint-config':
         specifier: catalog:lint
-        version: 28.0.1(6f3f92977d64a495a4e205b9ed1c156a)
+        version: 28.0.1(80d4e4bd95f8fe509a4463479e28a931)
       '@anolilab/oxfmt-config':
         specifier: catalog:lint
         version: 1.0.9(oxfmt@0.75.0(@astrojs/compiler-rs@0.5.3)(svelte@5.59.2(@typescript-eslint/types@8.74.0)))
@@ -1290,7 +1290,7 @@ importers:
         version: 0.5.8(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
       eslint-plugin-react-you-might-not-need-an-effect:
         specifier: catalog:lint
-        version: 1.3.3(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
+        version: 1.0.2(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
       eslint-plugin-regexp:
         specifier: catalog:lint
         version: 3.3.1(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
@@ -1893,7 +1893,7 @@ importers:
     devDependencies:
       '@anolilab/eslint-config':
         specifier: catalog:web
-        version: 28.0.1(c594e0e15a10598c960e6b78ef91f9f7)
+        version: 28.0.1(a163fbdb0ae994be24f53a21d0327378)
       '@anolilab/prettier-config':
         specifier: catalog:web
         version: 11.0.0(prettier@3.10.1)
@@ -1953,7 +1953,7 @@ importers:
         version: 0.5.8(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
       eslint-plugin-react-you-might-not-need-an-effect:
         specifier: catalog:web
-        version: 1.3.3(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
+        version: 1.0.2(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
       eslint-plugin-testing-library:
         specifier: catalog:web
         version: 7.16.3(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
@@ -19501,8 +19501,8 @@ packages:
       eslint:
         optional: true
 
-  eslint-plugin-react-you-might-not-need-an-effect@1.3.3:
-    resolution: {integrity: sha512-Rzr7Q+IW9Xi28XqK/pIc4w2Qf2My46ZLPz9LKRl6vHwvceoz3xcOEDylnqZL1tIqvZtp4/ZLn+g4jzJaUXUE0w==}
+  eslint-plugin-react-you-might-not-need-an-effect@1.0.2:
+    resolution: {integrity: sha512-HgYol2zhH3KbnW9Q4FY/FcIINbsYVL6rwQESChqBC2s9SLWtw1wg05+J7SCrr3BfQpNY2ReYhf8xjpd2JhKJOQ==}
     engines: {node: '>=14.0.0'}
     peerDependencies:
       eslint: '>=8.40.0'
@@ -26168,7 +26168,7 @@ snapshots:
       - conventional-commits-parser
       - typescript
 
-  '@anolilab/eslint-config@28.0.1(6f3f92977d64a495a4e205b9ed1c156a)':
+  '@anolilab/eslint-config@28.0.1(80d4e4bd95f8fe509a4463479e28a931)':
     dependencies:
       '@e18e/eslint-plugin': 0.4.1(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(oxlint@1.95.0(oxlint-tsgolint@7.0.2009))
       '@eslint-community/eslint-plugin-eslint-comments': 4.7.2(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
@@ -26234,7 +26234,7 @@ snapshots:
       eslint-plugin-react-hooks: 7.1.1(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
       eslint-plugin-react-perf: 3.4.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
       eslint-plugin-react-refresh: 0.5.8(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
-      eslint-plugin-react-you-might-not-need-an-effect: 1.3.3(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
+      eslint-plugin-react-you-might-not-need-an-effect: 1.0.2(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
       eslint-plugin-testing-library: 7.16.3(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
       eslint-plugin-validate-jsx-nesting: 0.1.1(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
       typescript: 6.0.3
@@ -26249,7 +26249,7 @@ snapshots:
       - vitest
       - yaml
 
-  '@anolilab/eslint-config@28.0.1(c594e0e15a10598c960e6b78ef91f9f7)':
+  '@anolilab/eslint-config@28.0.1(a163fbdb0ae994be24f53a21d0327378)':
     dependencies:
       '@e18e/eslint-plugin': 0.4.1(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(oxlint@1.95.0(oxlint-tsgolint@7.0.2009))
       '@eslint-community/eslint-plugin-eslint-comments': 4.7.2(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
@@ -26316,7 +26316,7 @@ snapshots:
       eslint-plugin-react-hooks: 7.1.1(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
       eslint-plugin-react-perf: 3.4.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
       eslint-plugin-react-refresh: 0.5.8(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
-      eslint-plugin-react-you-might-not-need-an-effect: 1.3.3(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
+      eslint-plugin-react-you-might-not-need-an-effect: 1.0.2(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
       eslint-plugin-testing-library: 7.16.3(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
       eslint-plugin-validate-jsx-nesting: 0.1.1(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
       eslint-plugin-zod: 5.4.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(oxlint@1.95.0(oxlint-tsgolint@7.0.2009))(zod@4.6.7)
@@ -40911,9 +40911,10 @@ snapshots:
       - '@typescript/native'
       - supports-color
 
-  eslint-plugin-react-you-might-not-need-an-effect@1.3.3(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2)):
+  eslint-plugin-react-you-might-not-need-an-effect@1.0.2(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2)):
     dependencies:
       eslint: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
+      globals: 16.5.0
 
   eslint-plugin-react@7.37.5(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2)):
     dependencies:
