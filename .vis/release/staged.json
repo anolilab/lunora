@@ -3,6 +3,18 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-11-30T09:33:22.675Z",
+      "key": "@lunora/platform-node@1.0.0-alpha.231"
+    },
+    {
+      "at": "2026-11-30T09:33:22.675Z",
+      "key": "@lunora/cli@1.0.0-alpha.517"
+    },
+    {
+      "at": "2026-11-30T09:33:22.675Z",
+      "key": "@lunora/do@1.0.0-alpha.302"
+    },
+    {
       "at": "2026-11-30T08:54:26.349Z",
       "key": "@lunora/vite@1.0.0-alpha.433"
     },
@@ -389,20 +401,8 @@
     {
       "at": "2026-11-24T07:34:58.943Z",
       "key": "@lunora/codegen@1.0.0-alpha.440"
-    },
-    {
-      "at": "2026-11-24T07:34:58.943Z",
-      "key": "@lunora/payment@1.0.0-alpha.277"
-    },
-    {
-      "at": "2026-11-24T07:34:58.943Z",
-      "key": "@lunora/react@1.0.0-alpha.306"
-    },
-    {
-      "at": "2026-11-24T03:14:45.837Z",
-      "key": "@lunora/cli@1.0.0-alpha.510"
     }
   ],
-  "updatedAt": "2026-11-30T08:54:26.349Z",
+  "updatedAt": "2026-11-30T09:33:22.676Z",
   "version": 1
 }
