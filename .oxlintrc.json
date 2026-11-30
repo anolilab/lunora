@@ -256,6 +256,8 @@
                 // - typescript/explicit-member-accessibility: eslint relaxes it in auth-ui
                 // - typescript/no-confusing-void-expression: eslint relaxes it in fingerprint
                 // - typescript/no-explicit-any: eslint relaxes it in docs
+                // - typescript/no-meaningless-void-operator: reports code that eslint accepts (since oxlint-tsgolint
+                //   7.0.2009 it flags every non-call operand; typescript-eslint flags only void-typed ones)
                 // - typescript/no-require-imports: eslint relaxes it in expo
                 // - typescript/no-unnecessary-condition: eslint relaxes it in playground, fingerprint; elsewhere it reports code that eslint accepts
                 // - typescript/no-unnecessary-type-assertion: reports code that eslint accepts
@@ -348,6 +350,7 @@
                 "typescript/explicit-member-accessibility": "off",
                 "typescript/no-confusing-void-expression": "off",
                 "typescript/no-explicit-any": "off",
+                "typescript/no-meaningless-void-operator": "off",
                 "typescript/no-require-imports": "off",
                 "typescript/no-unnecessary-condition": "off",
                 "typescript/no-unnecessary-type-assertion": "off",
