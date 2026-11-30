@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { inferLunoraBindings } from "@lunora/config";
+import { inferExportedClasses } from "@lunora/config";
 import { CLOUDFLARE_CLI_CONFIG_WARNING_ENV } from "@lunora/config/cloudflare";
 import { parse as parseJsonc } from "jsonc-parser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,7 +19,7 @@ import { runExecute } from "../helpers/execute";
 vi.mock("@lunora/config", async (importOriginal) => {
     const actual = await importOriginal<typeof import("@lunora/config")>();
 
-    return { ...actual, inferLunoraBindings: vi.fn<typeof actual.inferLunoraBindings>(actual.inferLunoraBindings) };
+    return { ...actual, inferExportedClasses: vi.fn<typeof actual.inferExportedClasses>(actual.inferExportedClasses) };
 });
 
 /** Build a `lunora/crons.ts` with `count` distinct daily schedules (distinct hours → distinct expressions). */
@@ -558,7 +558,7 @@ describe("lunora codegen", () => {
             // were wired and found out at deploy.
             seedWorkflow('import { createShardDO } from "../lunora/_generated/shard.js";\nexport const ShardDO = createShardDO();\n');
 
-            vi.mocked(inferLunoraBindings).mockRejectedValueOnce(new Error("cannot resolve the worker entry"));
+            vi.mocked(inferExportedClasses).mockRejectedValueOnce(new Error("cannot resolve the worker entry"));
 
             const output = await captureExecuteStderr();
 
