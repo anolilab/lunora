@@ -149,6 +149,19 @@ export interface ShardHost {
     runSerialized: <T>(function_: () => Promise<T>) => Promise<T>;
 
     /**
+     * Run a read-only dispatch so it never observes, and is never refused by,
+     * an open transaction: it waits for a running {@link ShardHost.runSerialized}
+     * or {@link ShardHost.transaction} closure, and one requested meanwhile waits
+     * for it. Any number of these closures may run at once. A rejection keeps the
+     * thrown value's identity, as with `runSerialized`.
+     *
+     * Hosts with an input gate (Cloudflare, celld) omit it: the gate already
+     * holds a read back while a mutation runs. Callers use
+     * `host.runShared?.(fn) ?? fn()`.
+     */
+    runShared?: <T>(function_: () => Promise<T>) => Promise<T>;
+
+    /**
      * The shard key this host serves — the name the directory resolved to reach
      * it. Used for telemetry attribution and log correlation ("which shard
      * emitted this?"), never for routing: the host is already the shard.

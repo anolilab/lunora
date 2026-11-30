@@ -316,6 +316,14 @@ __COMMITTED_CATCH__            } finally {
             return LUNORA_FUNCTIONS[functionPath]?.kind === "mutation";
         }
 
+        // Every \`query\`, internal and per-dispatch ones included, runs under the
+        // host's read gate, so on a host without an input gate it waits for an open
+        // mutation instead of being refused. Never an action: it would hold every
+        // mutation on the shard for the length of its outbound I/O.
+        protected override isQueryFunction(functionPath: string): boolean {
+            return LUNORA_FUNCTIONS[functionPath]?.kind === "query";
+        }
+
         // The scheduler the deferred-schedule outbox retries through. Only the
         // CONFIGURED one: falling back to \`schedulerStub\` would have an app with no
         // scheduler retry every entry against a thrower until the attempt ceiling

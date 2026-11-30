@@ -1259,7 +1259,8 @@ interface DispatchCollectors {
  * outcome whose stored value happens to BE `undefined` cannot be misread as a
  * fresh run.
  */
-type DispatchOutcome = { cached: { value: unknown }; kind: "cached" } | { kind: "ran"; result: unknown };
+/** `bookkept`: the dedup row was already written inside the dispatch's read-gate span (a query carrying an idempotency id). */
+type DispatchOutcome = { cached: { value: unknown }; kind: "cached" } | { bookkept?: true; kind: "ran"; result: unknown };
 
 /**
  * Shard-level configuration passed through `super(state, env, …)` by the
@@ -5878,6 +5879,23 @@ abstract class ShardDO {
     }
 
     /**
+     * Whether `functionPath` names a registered `query`, whose dispatch runs
+     * through the host's read gate ({@link ShardHost.runShared}): on a host
+     * without an input gate (Node) it then waits for an open mutation instead of
+     * being refused by it, and a mutation waits for it.
+     *
+     * The base class has no function registry, so the default is `false`: an
+     * unknown function is never gated, which keeps a subclass without the
+     * registry dispatching exactly as it did. Gating an action by mistake would
+     * hold every mutation on the shard for the length of its outbound I/O. The
+     * codegen-generated subclass overrides it with the `LUNORA_FUNCTIONS` lookup.
+     */
+    // eslint-disable-next-line class-methods-use-this -- base-class override hook: the codegen subclass overrides this to consult `LUNORA_FUNCTIONS`
+    protected isQueryFunction(_functionPath: string): boolean {
+        return false;
+    }
+
+    /**
      * Classify an in-flight custom-mutator push against the shard's stored
      * high-watermark for `currentRequestClientId`. The watermark is the highest
      * per-client sequence the DO has applied, so the push is exactly one of:
@@ -8637,7 +8655,7 @@ abstract class ShardDO {
             // `ArrayBuffer`/`bigint` values. `payload.args` stays in wire form for
             // the request log/metrics below (JSON-safe — a raw `bigint` there
             // would throw `JSON.stringify`).
-            const runHandler = async (): Promise<unknown> =>
+            const invokeHandler = async (): Promise<unknown> =>
                 // A registered `query` goes through the reactive cache when one
                 // is configured; every other kind dispatches straight through. The
                 // decoded args are what get keyed (`stableWireKey` handles the
@@ -8656,6 +8674,18 @@ abstract class ShardDO {
                           dispatchAttribution,
                       )
                     : this.handleRpc(payload.functionPath, handlerArgs, dispatchHeadroom, undefined, dispatchBookmark, sensitive);
+            // Only the handler run takes the read gate: `prepareFunction` above may take the write gate, and a read
+            // already holding the read gate would have to upgrade for it. The scope is re-pinned first, as the mutation
+            // gate below does: a query that waited for a mutation would otherwise build its ctx from the caller of
+            // whichever sibling's prologue ran during the wait. Uncontended, the callback runs synchronously.
+            const runHandler = this.isQueryFunction(payload.functionPath)
+                ? async (): Promise<unknown> =>
+                      this.runShared(async () => {
+                          this.restoreRequestScope(requestScope);
+
+                          return await invokeHandler();
+                      })
+                : invokeHandler;
 
             const dedupMutationId = requestScope.mutationId;
 
@@ -8663,6 +8693,27 @@ abstract class ShardDO {
                 const cached = this.readIdempotentResult(cacheKey);
 
                 return cached === undefined ? { kind: "ran", result: await runHandler() } : { cached, kind: "cached" };
+            };
+
+            // Returned, not thrown: an expected at-least-once re-delivery is not a
+            // failed call, so it must skip the `catch` (error metrics, an error
+            // reqlog row, the Issues view). Temporary by construction — a 409 is not
+            // 2xx, so every caller keeps the work and retries.
+            //
+            // Marked with a header only this path sets: the code alone is
+            // forgeable, since a handler-thrown error's code is echoed as-is (see
+            // shared/dispatch-claim.ts).
+            const declinedDispatch = (): Response => {
+                const declined = this.errorToResponse(
+                    new LunoraError(
+                        DISPATCH_IN_PROGRESS,
+                        `A dispatch of "${payload.functionPath}" carrying this idempotency id is already running on this shard`,
+                    ),
+                );
+
+                declined.headers.set(DISPATCH_DECLINED_HEADER, "1");
+
+                return declined;
             };
 
             let dispatchOutcome: DispatchOutcome;
@@ -8675,8 +8726,47 @@ abstract class ShardDO {
 
                     return await dedupedDispatch(dedupMutationId);
                 });
+            } else if (this.isQueryFunction(payload.functionPath)) {
+                // A query carrying an `x-lunora-mutation-id`: ONE read-gate span
+                // covers the cache read, the claim, the handler and the dedup row,
+                // because each touches the shard's SQL and an open mutation would
+                // otherwise refuse it (the read as a miss, so a replay re-runs).
+                // The handler runs through `invokeHandler`, not `runHandler`, so
+                // the gate is taken once. The read, the claim and the handler start
+                // are synchronous with no `await` between them, so they are atomic
+                // against every sibling dispatch, as on the ungated path below.
+                const gated = await this.runShared(async (): Promise<DispatchOutcome | "declined"> => {
+                    this.restoreRequestScope(requestScope);
+
+                    const cached = this.readIdempotentResult(dedupMutationId);
+
+                    if (cached !== undefined) {
+                        return { cached, kind: "cached" };
+                    }
+
+                    const claim = this.inFlightClaims.claim(this.idempotencyNamespace(), dedupMutationId);
+
+                    if (claim === "declined") {
+                        return "declined";
+                    }
+
+                    heldClaim = claim;
+
+                    const result = await invokeHandler();
+
+                    this.restoreRequestScope(requestScope);
+                    this.recordPostDispatchBookkeeping(result, mutatorClass);
+
+                    return { bookkept: true, kind: "ran", result };
+                });
+
+                if (gated === "declined") {
+                    return declinedDispatch();
+                }
+
+                dispatchOutcome = gated;
             } else {
-                // The UNGATED path: an action or query carrying an
+                // The UNGATED path: an action carrying an
                 // `x-lunora-mutation-id`. The cache read, the claim and the
                 // handler start are synchronous with no `await` between them, so
                 // they are atomic against every sibling dispatch.
@@ -8686,25 +8776,7 @@ abstract class ShardDO {
                     const claim = this.inFlightClaims.claim(this.idempotencyNamespace(), dedupMutationId);
 
                     if (claim === "declined") {
-                        // Returned, not thrown: an expected at-least-once
-                        // re-delivery is not a failed call, so it must skip the
-                        // `catch` (error metrics, an error reqlog row, the
-                        // Issues view). Temporary by construction — a 409 is not
-                        // 2xx, so every caller keeps the work and retries.
-                        //
-                        // Marked with a header only this path sets: the code
-                        // alone is forgeable, since a handler-thrown error's
-                        // code is echoed as-is (see shared/dispatch-claim.ts).
-                        const declined = this.errorToResponse(
-                            new LunoraError(
-                                DISPATCH_IN_PROGRESS,
-                                `A dispatch of "${payload.functionPath}" carrying this idempotency id is already running on this shard`,
-                            ),
-                        );
-
-                        declined.headers.set(DISPATCH_DECLINED_HEADER, "1");
-
-                        return declined;
+                        return declinedDispatch();
                     }
 
                     heldClaim = claim;
@@ -8743,9 +8815,11 @@ abstract class ShardDO {
                 );
             }
 
-            const { result } = dispatchOutcome;
+            const { bookkept, result } = dispatchOutcome;
 
-            this.recordPostDispatchBookkeeping(result, mutatorClass);
+            if (bookkept !== true) {
+                this.recordPostDispatchBookkeeping(result, mutatorClass);
+            }
 
             // Custom-mutator watermark WRITE: advance the per-client high-water
             // mark to this sequence now that the authoritative writes committed.
@@ -13714,13 +13788,19 @@ abstract class ShardDO {
         isAdmin: boolean,
         attachment: SocketAttachment,
         refreshBookmark?: string,
+        gateOwnRun = false,
     ): Promise<SubscriptionOutcome | null> {
         if (run.leader === undefined || run.leader === subscriptionIdentityKey(attachment)) {
             return run.pending;
         }
 
-        const ownRun = (): Promise<SubscriptionOutcome | null> =>
-            this.resolveReactiveOutcome(functionPath, handedArgs(), isAdmin, socketIdentity(attachment), refreshBookmark);
+        // Only the joiner's own run takes the read gate, never the wait on the leader: see resolveSeedOutcome.
+        const ownRun = (): Promise<SubscriptionOutcome | null> => {
+            const resolve = async (): Promise<SubscriptionOutcome | null> =>
+                this.resolveReactiveOutcome(functionPath, handedArgs(), isAdmin, socketIdentity(attachment), refreshBookmark);
+
+            return gateOwnRun ? this.runShared(resolve) : resolve();
+        };
 
         // An unmarked path's outcome is encoded in settle, so a missing encoding means it failed.
         return run.pending.then(
@@ -13728,6 +13808,19 @@ abstract class ShardDO {
                 outcome?.identityTracked === true && !this.identityReadPaths.has(functionPath) && this.encodedOutcomes.has(outcome) ? outcome : ownRun(),
             ownRun,
         );
+    }
+
+    /**
+     * Run a read-only dispatch under the host's read gate, or directly on a host
+     * with an input gate, which has none.
+     *
+     * The gated read must never wait on same-shard work that needs the write
+     * gate (a self-fetch to a mutation on this shard, say): that work waits for
+     * the read to finish, and the two deadlock. The host lets a read upgrade
+     * only for work in its own async chain.
+     */
+    private runShared<T>(function_: () => Promise<T>): Promise<T> {
+        return this.shardHost.runShared?.(function_) ?? function_();
     }
 
     /**
@@ -13754,8 +13847,22 @@ abstract class ShardDO {
         attachment: SocketAttachment,
         stamp: string,
     ): Promise<SubscriptionOutcome | null> {
+        // A seed only ever runs a query, so its run takes the host's read gate (see {@link ShardDO.isQueryFunction}).
+        // The module load goes first and outside it: a load takes the write gate, and a read asking for that has to
+        // wait until it is the only reader. A joiner waits on the leader's run outside the gate for the same reason:
+        // holding a read slot while the leader waits to be the only reader would leave both waiting forever.
+        const runSeed = async (): Promise<SubscriptionOutcome | null> => {
+            const preparation = isAdmin ? undefined : this.prepareForLiveQueryGate(functionPath);
+
+            if (preparation !== undefined) {
+                await preparation;
+            }
+
+            return this.runShared(async () => this.resolveReactiveOutcome(functionPath, handedArgs(), isAdmin, socketIdentity(attachment)));
+        };
+
         if (this.deliveryAuthorization) {
-            return this.resolveReactiveOutcome(functionPath, handedArgs(), isAdmin, socketIdentity(attachment));
+            return runSeed();
         }
 
         // Keyed by stamp too rather than one map per stamp: admin seeds stamp no
@@ -13765,16 +13872,11 @@ abstract class ShardDO {
         const inFlight = this.seedRuns.get(key);
 
         if (inFlight !== undefined) {
-            return this.joinReactiveRun(inFlight, functionPath, handedArgs, isAdmin, attachment);
+            return this.joinReactiveRun(inFlight, functionPath, handedArgs, isAdmin, attachment, undefined, true);
         }
 
         // Every caller, leader included, awaits the `finally` chain, so a rejection reaches each of them and none dangles.
-        const shared: Promise<SubscriptionOutcome | null> = this.resolveReactiveOutcome(
-            functionPath,
-            handedArgs(),
-            isAdmin,
-            socketIdentity(attachment),
-        ).finally(() => {
+        const shared: Promise<SubscriptionOutcome | null> = runSeed().finally(() => {
             if (this.seedRuns.get(key)?.pending === shared) {
                 this.seedRuns.delete(key);
             }

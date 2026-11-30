@@ -508,6 +508,7 @@ interface NodeShardState {
         client: unknown;
         server: unknown;
     };
+    runShared?: <T>(function_: () => Promise<T>) => Promise<T>;
     storage: {
         delete: (key: string) => Promise<boolean>;
         deleteAlarm: () => Promise<void>;

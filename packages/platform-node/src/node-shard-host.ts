@@ -856,10 +856,13 @@ const composeNodeShardHost = (database: Database.Database, options: NodeShardHos
      * observable" true instead of answering with rows that are about to roll
      * back.
      *
+     * A query dispatch never gets here: `ShardDO` runs it through `runShared`
+     * below, which holds it until the transaction commits. The refusal is the
+     * backstop for everything that does not take that lock (a subscription
+     * refresh, an alarm, the request-log write).
+     *
      * The refusal is `SHARD_UNAVAILABLE`/503 — catalogued and retryable —
-     * rather than a bare `Error`. A query dispatch is deliberately NOT inside
-     * the transaction's scope, so on this host every read that lands while a
-     * mutation is mid-await is refused; an uncatalogued throw is redacted to an
+     * rather than a bare `Error`; an uncatalogued throw is redacted to an
      * `INTERNAL` 500 by `toErrorBody`, which no client retries, turning an
      * ordinary "not this instant" into a hard failure. `SHARD_UNAVAILABLE` is
      * already in the runtime's and the client's transient set.
@@ -942,12 +945,106 @@ const composeNodeShardHost = (database: Database.Database, options: NodeShardHos
     const insideBoundary = new AsyncLocalStorage<true>();
 
     /**
-     * Tail of the one boundary queue. Only ever a `release` promise, so it
-     * cannot reject and one failed boundary cannot wedge every boundary behind
-     * it — the property the two `tail` chains this replaced got from resetting
-     * themselves to a never-rejecting version.
+     * The shared holder whose chain the caller is on. An object per holder, not
+     * `true`: work a read started can outlive it (a `waitUntil` promise), and
+     * a stale store must not pass for a live holder, or a boundary requested
+     * from it would wait to upgrade a holder that has already left.
      */
-    let boundaryTail: Promise<void> = Promise.resolve();
+    const sharedScope = new AsyncLocalStorage<{ active: boolean }>();
+
+    /**
+     * A reader/writer lock: `runShared` closures are the readers, boundaries
+     * the writer. Queued requests are admitted in call order, readers in a run
+     * together, a writer only once no reader is running, and a reader that
+     * arrives while a writer waits queues behind it, so a stream of reads
+     * cannot starve a mutation.
+     */
+    const waiting: { admit: () => void; exclusive: boolean }[] = [];
+    let readers = 0;
+    let writing = false;
+    /** A reader waiting to take the writer lock, with the holder it upgrades; it goes before everything queued. */
+    let upgrading: { admit: () => void; holder: { active: boolean } } | undefined;
+
+    /**
+     * An upgrade whose read returned without awaiting the operation it started has no reader left to wait for: it
+     * becomes an ordinary writer at the head of the queue, where it would have run anyway.
+     */
+    const dropOrphanedUpgrade = (): void => {
+        if (upgrading?.holder.active === false) {
+            waiting.unshift({ admit: upgrading.admit, exclusive: true });
+            upgrading = undefined;
+        }
+    };
+
+    const admitWaiting = (): void => {
+        dropOrphanedUpgrade();
+
+        if (writing) {
+            return;
+        }
+
+        if (upgrading !== undefined) {
+            // The upgrader is itself a reader, so it runs once it is the only one.
+            if (readers === 1) {
+                const { admit } = upgrading;
+
+                upgrading = undefined;
+                writing = true;
+                admit();
+            }
+
+            return;
+        }
+
+        while (waiting.length > 0) {
+            const next = waiting[0] as { admit: () => void; exclusive: boolean };
+
+            if (next.exclusive) {
+                if (readers === 0) {
+                    waiting.shift();
+                    writing = true;
+                    next.admit();
+                }
+
+                return;
+            }
+
+            waiting.shift();
+            readers += 1;
+            next.admit();
+        }
+    };
+
+    const enqueue = (exclusive: boolean): Promise<void> =>
+        new Promise<void>((resolve) => {
+            waiting.push({ admit: resolve, exclusive });
+            admitWaiting();
+        });
+
+    const releaseWriter = (): void => {
+        writing = false;
+        admitWaiting();
+    };
+
+    /**
+     * Take the writer lock from inside a reader's chain (a query path that
+     * reaches `runSerialized`, such as a cold module load): wait until this
+     * reader is the only one, then run. Only one reader may wait to upgrade at a
+     * time: two would each wait for the other to leave, forever, so the second
+     * is refused with the same retryable error `assertOwnTurn` throws.
+     */
+    const upgrade = async (holder: { active: boolean }): Promise<void> => {
+        dropOrphanedUpgrade();
+
+        if (upgrading !== undefined) {
+            throw new LunoraError("SHARD_UNAVAILABLE", "shard busy: another read on this shard is already waiting to take its writer lock");
+        }
+
+        await new Promise<void>((resolve) => {
+            upgrading = { admit: resolve, holder };
+            admitWaiting();
+        });
+    };
 
     /**
      * Hold the shard's single-writer lock for `function_`, or run it in place
@@ -955,23 +1052,16 @@ const composeNodeShardHost = (database: Database.Database, options: NodeShardHos
      *
      * The re-entrant branch takes no queue slot at all, so it cannot deadlock on
      * the lock its own caller is holding. The queueing branch claims its slot
-     * synchronously — everything up to `await previous` runs on the calling tick
-     * — so boundaries are admitted in call order.
+     * synchronously, inside `enqueue`, so boundaries are admitted in call order.
      */
     const withBoundary = async <T>(function_: () => Promise<T>): Promise<T> => {
         if (insideBoundary.getStore() === true) {
             return await function_();
         }
 
-        const previous = boundaryTail;
+        const holder = sharedScope.getStore();
 
-        let release: () => void = () => {};
-
-        boundaryTail = new Promise<void>((resolve) => {
-            release = resolve;
-        });
-
-        await previous;
+        await (holder?.active === true ? upgrade(holder) : enqueue(true));
 
         try {
             // `return await`, not a bare `return`: the rejection has to reach
@@ -980,7 +1070,35 @@ const composeNodeShardHost = (database: Database.Database, options: NodeShardHos
             // identity, which `ShardHost`'s error-identity requirement pins.
             return await insideBoundary.run(true, function_);
         } finally {
-            release();
+            releaseWriter();
+        }
+    };
+
+    /**
+     * Run a read under the shared side of the lock. In place on a chain that
+     * already holds either side: inside a boundary it may read the
+     * transaction's own rows, as the mutation itself can.
+     */
+    const runShared = async <T>(function_: () => Promise<T>): Promise<T> => {
+        if (insideBoundary.getStore() === true || sharedScope.getStore()?.active === true) {
+            return await function_();
+        }
+
+        // Uncontended reads take the lock synchronously, so an idle shard pays no extra tick per query.
+        if (writing || upgrading !== undefined || waiting.length > 0) {
+            await enqueue(false);
+        } else {
+            readers += 1;
+        }
+
+        const holder = { active: true };
+
+        try {
+            return await sharedScope.run(holder, function_);
+        } finally {
+            holder.active = false;
+            readers -= 1;
+            admitWaiting();
         }
     };
 
@@ -1023,6 +1141,7 @@ const composeNodeShardHost = (database: Database.Database, options: NodeShardHos
     const host: ShardHost = {
         alarms,
         runSerialized,
+        runShared,
         shardKey: options.shardKey,
         sql,
         transaction,
