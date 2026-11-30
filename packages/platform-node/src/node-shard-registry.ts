@@ -251,7 +251,9 @@ export interface NodeShard {
     /**
      * Register a synchronous check asked before the registry closes this shard for being idle: answering `true` keeps it
      * open. The place for a Durable Object instance holding state in memory between requests (an open response stream) to say
-     * so. A check that throws counts as `true` and is logged once for the shard.
+     * so. A check that throws counts as `true` and is logged once for the shard. The Durable Object factory registers one that
+     * keeps the shard open unless the instance implements `hasOpenStreams` and it answers false, so a class must implement it
+     * to take part in idle closing.
      */
     keepOpen: (check: () => boolean) => void;
     /** Durable key-value storage on this shard's database. */
@@ -401,37 +403,6 @@ export const createCappedShardRegistry = (options: NodeShardRegistryOptions, max
      */
     const inFlight = new Map<string, Set<Promise<unknown>>>();
 
-    const track = async <T>(shardKey: string, work: () => Promise<T> | T): Promise<T> => {
-        const running = Promise.resolve().then(work);
-        // Tracking only: the caller still receives `running` and its rejection.
-        const settled = running.then(
-            () => undefined,
-            () => undefined,
-        );
-        let calls = inFlight.get(shardKey);
-
-        if (calls === undefined) {
-            calls = new Set();
-            inFlight.set(shardKey, calls);
-        }
-
-        calls.add(settled);
-
-        settled
-            .finally(() => {
-                calls.delete(settled);
-
-                if (calls.size === 0 && inFlight.get(shardKey) === calls) {
-                    inFlight.delete(shardKey);
-                }
-
-                touch(shardKey);
-            })
-            .catch(() => undefined);
-
-        return running;
-    };
-
     /**
      * Keys known to exist, whether or not their shard is currently live.
      *
@@ -519,7 +490,7 @@ export const createCappedShardRegistry = (options: NodeShardRegistryOptions, max
      * registry may stay above the cap; it never refuses to open a shard. An in-memory registry never closes one, since that
      * would destroy its data.
      */
-    const closeIdleShards = (opened: string): void => {
+    const closeIdleShards = (opened?: string): void => {
         if (options.directory === undefined || state !== "open" || live.size <= maxOpenShards) {
             return;
         }
@@ -556,6 +527,44 @@ export const createCappedShardRegistry = (options: NodeShardRegistryOptions, max
                 touch(key);
             }
         }
+    };
+
+    const track = async <T>(shardKey: string, work: () => Promise<T> | T): Promise<T> => {
+        const running = Promise.resolve().then(work);
+        // Tracking only: the caller still receives `running` and its rejection.
+        const settled = running.then(
+            () => undefined,
+            () => undefined,
+        );
+        let calls = inFlight.get(shardKey);
+
+        if (calls === undefined) {
+            calls = new Set();
+            inFlight.set(shardKey, calls);
+        }
+
+        calls.add(settled);
+
+        settled
+            .finally(() => {
+                calls.delete(settled);
+
+                if (calls.size === 0 && inFlight.get(shardKey) === calls) {
+                    inFlight.delete(shardKey);
+                }
+
+                touch(shardKey);
+
+                // A burst that left shards open past the cap because they were busy is trimmed as they settle, not only when a
+                // new key opens. The size check keeps the common case free. Closing this very shard here is safe: its in-flight
+                // entry is gone, `onFetch` has returned, and a response body still streaming is what keepOpen checks report.
+                if (live.size > maxOpenShards) {
+                    closeIdleShards();
+                }
+            })
+            .catch(() => undefined);
+
+        return running;
     };
 
     const shardFor = (key: string): NodeShard => {

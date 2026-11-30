@@ -313,6 +313,11 @@ describe("shard registry idle cap", () => {
             public fetch(): Response {
                 return new Response(this.#key);
             }
+
+            // eslint-disable-next-line class-methods-use-this -- the host calls it as an instance method
+            public hasOpenStreams(): boolean {
+                return false;
+            }
         }
 
         const instanceFor = createNodeDurableObjectFactory(Counter, {});
@@ -384,5 +389,74 @@ describe("shard registry idle cap", () => {
         registry.shardFor("second");
 
         expect(isClosed(streamingShard)).toBe(true);
+    });
+
+    it("never closes the shard of an instance that cannot say whether it is streaming, and closes one that says it is not", async () => {
+        expect.assertions(2);
+
+        class Silent {
+            // eslint-disable-next-line class-methods-use-this -- the host calls it as an instance method
+            public fetch(): Response {
+                return new Response("silent");
+            }
+        }
+
+        class Answering {
+            // eslint-disable-next-line class-methods-use-this -- the host calls it as an instance method
+            public fetch(): Response {
+                return new Response("answering");
+            }
+
+            // eslint-disable-next-line class-methods-use-this -- the host calls it as an instance method
+            public hasOpenStreams(): boolean {
+                return false;
+            }
+        }
+
+        const silentFor = createNodeDurableObjectFactory(Silent, {});
+        const answeringFor = createNodeDurableObjectFactory(Answering, {});
+        const registry = open(1, {
+            onFetch: async (request, shard) => {
+                const instance = await (shard.shardKey.startsWith("silent") ? silentFor(shard) : answeringFor(shard));
+
+                return instance.fetch(request);
+            },
+        });
+
+        await registry.directory.getByName("silent").fetch(new Request("https://shard/"));
+        await registry.directory.getByName("answering").fetch(new Request("https://shard/"));
+
+        const silent = registry.shardFor("silent");
+        const answering = registry.shardFor("answering");
+
+        // "silent" is the least recently used, so this pass looks at it first.
+        registry.shardFor("silent");
+        registry.shardFor("third");
+
+        expect(isClosed(silent)).toBe(false);
+        expect(isClosed(answering)).toBe(true);
+    });
+
+    it("trims back to the cap as busy shards settle, without another key opening", async () => {
+        expect.assertions(1);
+
+        const gate = deferred();
+        const shards: NodeShard[] = [];
+        const registry = open(2, {
+            onFetch: async (_request, shard) => {
+                shards.push(shard);
+                await gate.promise;
+
+                return new Response(shard.shardKey);
+            },
+        });
+        const responses = ["a", "b", "c", "d", "e", "f", "g"].map(async (key) => registry.directory.getByName(key).fetch(new Request("https://shard/")));
+
+        gate.release();
+        await Promise.all(responses);
+        // Resolves after every request's settle handler, where the trim runs, has run.
+        await registry.drain();
+
+        expect(shards.filter((shard) => !isClosed(shard))).toHaveLength(2);
     });
 });

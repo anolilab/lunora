@@ -697,14 +697,18 @@ drain would wait for is running, and `drainTogether(parts, options)` drains
 several registries or platforms under one deadline until all are idle in the same
 pass, since work on one can start work on another after it drained.
 
-A file-backed registry keeps at most 256 shards open. Opening one more closes idle
-shards, least recently used first, running each shard's `beforeClose` flush first;
+A file-backed registry keeps at most 256 shards open. Opening one more, or a
+request settling while more are open, closes idle shards, least recently used
+first, running each shard's `beforeClose` flush first;
 the file stays, the key stays in `listShardKeys()`, and the next request reopens
 the shard with a fresh Durable Object instance. A shard is not idle while it has a
 request in flight, a running alarm, `waitUntil` work, a socket close handler
 running, an accepted socket, an armed alarm, or a `keepOpen` check answering true
 (the Durable Object factory registers one that asks the instance's
-`hasOpenStreams()`, so an open SSE stream keeps its shard open). When nothing is
+`hasOpenStreams()`, so an open SSE stream keeps its shard open). A Durable Object
+class must implement `hasOpenStreams()` to take part: without it the host cannot
+tell whether a response body it returned is still being read, so its shards are
+never closed as idle. `ShardDO` implements it. When nothing is
 idle the registry goes above the cap rather than refusing a shard. An in-memory
 registry never closes a shard, since that would destroy its data.
 

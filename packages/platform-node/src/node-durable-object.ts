@@ -17,7 +17,11 @@ interface NodeDurableObjectInstance {
     fetch: (request: Request) => Promise<Response> | Response;
     /** Write what the instance buffers in memory; the host calls it right before closing the shard's database. */
     flushBeforeClose?: () => void;
-    /** Whether a response body the instance created is still streaming; while it is, the host does not close the shard as idle. */
+
+    /**
+     * Whether a response body the instance created is still streaming; while it is, the host does not close the shard as idle.
+     * A class without it never has its shard closed as idle: the host cannot tell whether a body it returned is still read.
+     */
     hasOpenStreams?: () => boolean;
     webSocketClose?: (socket: unknown, code: number, reason: string, wasClean: boolean) => Promise<void> | void;
     webSocketMessage?: (socket: unknown, data: ArrayBuffer | string) => Promise<void> | void;
@@ -94,7 +98,9 @@ const createNodeDurableObjectFactory = (
                         return true;
                     }
 
-                    return current.instance.hasOpenStreams?.() ?? false;
+                    // A request settles once its Response is returned, while its body may still stream: only an instance that
+                    // can answer for its bodies is closable.
+                    return current.instance.hasOpenStreams?.() ?? true;
                 });
             }
 
