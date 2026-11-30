@@ -15,7 +15,7 @@ import { sql as dsql } from "drizzle-orm";
 
 import type { SqlExec } from "./ctx-db";
 import { runDrizzle } from "./do-exec";
-import { jsonPathSql } from "./do-sql";
+import { jsonPathSql } from "./do-sql-drizzle";
 
 /** The sweep's "expired at `now`" predicate, shared by the page scan and the per-row recheck so the two cannot drift. */
 const expiredConditions = (spec: TtlSweepSpec, now: number): SQL[] => {
@@ -69,15 +69,6 @@ export const isTtlExpired = (sql: SqlExec, spec: TtlSweepSpec, id: string, now: 
 
     return runDrizzle<{ hit: number }>(sql, query).toArray().length > 0;
 };
-
-/**
- * The column list of a TTL table's expression index, built from the same
- * {@link jsonPathSql} the sweep's WHERE uses so SQLite matches the two. A
- * soft-delete table leads with its marker: `marker IS NULL` is then an equality
- * prefix, and neither the sweep nor {@link nextTtlExpiry} walks tombstones.
- */
-export const ttlIndexColumns = (field: string, softDeleteField: string | undefined): SQL =>
-    softDeleteField === undefined ? jsonPathSql(field) : dsql`${jsonPathSql(softDeleteField)}, ${jsonPathSql(field)}`;
 
 /**
  * The earliest expiry instant (`field + after`) among `spec.table`'s live rows,

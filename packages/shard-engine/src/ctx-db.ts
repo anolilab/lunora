@@ -64,20 +64,14 @@ import { isMemoryTable } from "./ctx-db-memory";
 import type { RankPageDeps } from "./ctx-db-rank-page";
 import { computeRankPage } from "./ctx-db-rank-page";
 import { PRIMARY_READ, SCAN_DEP } from "./dependency-tracker";
-import { runDrizzle, runSql } from "./do-exec";
+import { runDrizzle } from "./do-exec";
 import {
-    AGG_COUNT,
-    AGG_KEY,
-    AGG_VALUE,
     decodeGroupKeyValue,
     DOC_COLUMN,
-    doWhereSqlStrategy,
     encodeDocJson,
     geoTableName,
     isFtsAvailable,
-    jsonPathSql,
     qualifiedJsonPath,
-    qualifiedJsonPathSql,
     quoteIdentifier,
     rowToDocument,
     serializeSqlValue,
@@ -86,13 +80,15 @@ import {
     unwrapSql,
     WRAPPED_SQL,
 } from "./do-sql";
-import { renderSql, unionAll, WORKERD_SQLITE_LIMITS } from "./drizzle";
+import { AGG_COUNT, AGG_KEY, AGG_VALUE, doWhereSqlStrategy, jsonPathSql, qualifiedJsonPathSql } from "./do-sql-drizzle";
+import { renderSql, unionAll } from "./drizzle";
 import { estimateUtf8Bytes, utf8ByteLength } from "./estimate-bytes";
 import { boundingBoxGeohashes, coveringGeohashes, haversineMeters, pointInBoundingBox } from "./geo";
 import { NotFoundError } from "./not-found-error";
 import { assertPatchAllowed, operatorFields, readPatchField, resolvePatch } from "./patch-operators";
 import { applySelect, softDeleteScope } from "./query-args";
-import { encodePartitionKey, RANK_TIEBREAK, rankPivotConditionSql, rankTableName, resolveRankPartition, sortColumnName } from "./rank";
+import { encodePartitionKey, RANK_TIEBREAK, rankTableName, resolveRankPartition, sortColumnName } from "./rank";
+import rankPivotConditionSql from "./rank-sql";
 import type { ReactiveCache } from "./reactive-cache";
 import { UNVOUCHABLE_DEP } from "./read-footprint";
 import type { IndexKeyEntry, KeyRange } from "./read-write-set";
@@ -123,6 +119,7 @@ import {
 } from "./relations";
 import { guardWriter } from "./rls-guard";
 import { CHANGES_PROBE_SQL, deleteRowSql, insertRowSql, patchRowSql, replaceRowSql, rowProbeParams, rowProbeSql } from "./row-statements";
+import runSql from "./run-sql";
 import type {
     BroadcastDelta,
     DatabaseWriterLike,
@@ -147,6 +144,7 @@ import type {
     TableReaderLike,
     WithInput,
 } from "./schema-types";
+import { WORKERD_SQLITE_LIMITS } from "./sql-engine";
 import { mayHoldProjectedValue } from "./sql-projection";
 import type { SystemDatabaseReader, SystemReaderSchedulerLike, SystemReaderStorageLike } from "./system-reader";
 import { createSystemReader } from "./system-reader";

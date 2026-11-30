@@ -25,7 +25,7 @@ import { LunoraError } from "@lunora/errors";
 import { decodeWire, encodeWire } from "@lunora/wire";
 
 import type { SqlExec } from "./ctx-db";
-import { runSql } from "./do-exec";
+import runSql from "./run-sql";
 
 const IMPORT_STAGE_TABLE = "__lunora_import_stage__";
 const IMPORT_SESSION_TABLE = "__lunora_import_session__";

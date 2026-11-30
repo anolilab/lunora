@@ -33,7 +33,7 @@ import { sql as dsql } from "drizzle-orm";
 
 import type { SqlExec } from "./ctx-db";
 import { runDrizzle } from "./do-exec";
-import { WORKERD_SQLITE_LIMITS } from "./drizzle";
+import { WORKERD_SQLITE_LIMITS } from "./sql-engine";
 
 const SHAPE_POKE_CURSOR_TABLE = "__shape_poke_cursor";
 

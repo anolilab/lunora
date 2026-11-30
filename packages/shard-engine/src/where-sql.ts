@@ -20,7 +20,8 @@ import { sql } from "drizzle-orm";
 
 import type { RangeOperandType } from "../../../shared/json-field-path";
 import { isFieldPath, rangeOperandType } from "../../../shared/json-field-path";
-import { isJsonSafe, WORKERD_SQLITE_LIMITS } from "./drizzle";
+import { isJsonSafe } from "./drizzle";
+import { WORKERD_SQLITE_LIMITS } from "./sql-engine";
 import type { WhereFragments } from "./where-fragments";
 import { drizzleFragments } from "./where-fragments";
 import type { FieldOperators, WhereInput } from "./where-types";

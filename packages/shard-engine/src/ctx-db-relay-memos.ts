@@ -37,7 +37,7 @@ import { sql as dsql } from "drizzle-orm";
 
 import type { SqlExec } from "./ctx-db";
 import { runDrizzle } from "./do-exec";
-import { WORKERD_SQLITE_LIMITS } from "./drizzle";
+import { WORKERD_SQLITE_LIMITS } from "./sql-engine";
 
 const RELAY_MEMO_TABLE = "__lunora_relay_memos";
 

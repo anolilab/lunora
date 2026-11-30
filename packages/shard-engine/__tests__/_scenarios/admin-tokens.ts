@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ADMIN_TOKEN_TABLE, createAdminTokenRecord, listAdminTokens, revokeAdminTokenRecord, verifyAdminTokenDigest } from "../../src/admin-tokens";
-import { runSql } from "../../src/do-exec";
+import runSql from "../../src/run-sql";
 import type { SqlHarness } from "../_helpers/sql-harness";
 
 const DIGEST = "a".repeat(64);

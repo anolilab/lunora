@@ -52,7 +52,6 @@ import type {
     TriggerOpLike,
     TriggerTimingLike,
     WhereInput,
-    WhereSqlStrategy,
 } from "@lunora/shard-engine";
 import {
     aggregateSqlFunction,
@@ -70,7 +69,6 @@ import {
     cdcForkedError,
     cdcTrimmedError,
     coerceAggregateNumber,
-    compileWhereSql,
     composeReadPredicate,
     ConflictError,
     CountRlsUnsupportedError,
@@ -95,7 +93,6 @@ import {
     nullsOrderSuffix,
     patchDependsOnRow,
     RANK_TIEBREAK,
-    rankPivotConditionSql,
     rankTableName,
     readAggregateValue,
     relationHooks,
@@ -109,16 +106,16 @@ import {
     selectIndexForAggregate,
     selectIndexForCount,
     selectIndexForGroupBy,
-    serverInList,
     softDeleteScope,
     sortColumnName,
     stripReservedPatchFields,
     throwingScheduler,
     tiebreakDirectionFor,
-    unionAll,
     whereOfFilter,
     WORKERD_SQLITE_LIMITS,
 } from "@lunora/shard-engine";
+import type { WhereSqlStrategy } from "@lunora/shard-engine/sql";
+import { compileWhereSql, rankPivotConditionSql, serverInList, unionAll } from "@lunora/shard-engine/sql";
 import { decodeWire, encodeWire, needsWireEncoding, parseWire } from "@lunora/wire";
 import { SQL, sql } from "drizzle-orm";
 

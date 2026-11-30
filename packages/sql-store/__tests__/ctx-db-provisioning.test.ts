@@ -1,5 +1,5 @@
 import type { SchemaLike, ValidatorLike } from "@lunora/shard-engine";
-import { renderSql } from "@lunora/shard-engine";
+import { renderSql } from "@lunora/shard-engine/sql";
 import { sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 

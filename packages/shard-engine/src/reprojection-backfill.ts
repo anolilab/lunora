@@ -30,8 +30,8 @@ import { quoteIdentifier } from "../../../shared/quote-identifier";
 import { reprojectionMigrationTable } from "../../../shared/reprojection-id";
 import type { SqlExec } from "./ctx-db";
 import type { DataMigrationLike } from "./data-migration";
-import { runSql } from "./do-exec";
 import { DOC_COLUMN, encodeDocJson as encodeDocumentJson } from "./do-sql";
+import runSql from "./run-sql";
 import type { SchemaLike, TableDefinitionLike } from "./schema-types";
 import { mayHoldProjectedValue } from "./sql-projection";
 

@@ -30,7 +30,8 @@ import { SCAN_DEP } from "./dependency-tracker";
 import { runDrizzle } from "./do-exec";
 import { sqliteInList } from "./drizzle";
 import { CURSOR_PREFIX, decodeCursor, toBase64 } from "./query-args";
-import { encodePartitionKey, RANK_TIEBREAK, rankPivotConditionSql, rankTableName, resolveRankPartition, sortColumnName } from "./rank";
+import { encodePartitionKey, RANK_TIEBREAK, rankTableName, resolveRankPartition, sortColumnName } from "./rank";
+import rankPivotConditionSql from "./rank-sql";
 import type { RankDirection, RankIndexDefinitionLike, RankPageOptions, RankPageRowKey } from "./schema-types";
 
 const DOC_COLUMN = "__doc__";

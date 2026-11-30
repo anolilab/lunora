@@ -38,8 +38,8 @@ import { LunoraError } from "@lunora/errors";
 import { stableWireKey } from "@lunora/wire";
 
 import type { SqlExec } from "./ctx-db";
-import { runSql } from "./do-exec";
 import { CURSOR_PREFIX, encodeCursor } from "./query-args";
+import runSql from "./run-sql";
 import type { DatabaseWriterLike, OrderKey } from "./schema-types";
 import { ConflictError } from "./transaction";
 

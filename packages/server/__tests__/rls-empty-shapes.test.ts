@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 
-import type { WhereSqlStrategy } from "@lunora/shard-engine";
-import { compileWhereSql, renderSql } from "@lunora/shard-engine";
+import type { WhereSqlStrategy } from "@lunora/shard-engine/sql";
+import { compileWhereSql, renderSql } from "@lunora/shard-engine/sql";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 

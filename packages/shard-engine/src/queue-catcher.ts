@@ -17,7 +17,8 @@
  * dev), so a production consumer pays nothing unless the operator turns it on.
  */
 import type { SqlExec } from "./ctx-db";
-import { decodeJsonColumn, orNull, runSql } from "./do-exec";
+import { decodeJsonColumn, orNull } from "./do-exec";
+import runSql from "./run-sql";
 
 /** Reserved consumed-message table. Auto-hidden from the data browser by the `__lunora` prefix. */
 const QUEUE_TABLE = "__lunora_queue_messages";

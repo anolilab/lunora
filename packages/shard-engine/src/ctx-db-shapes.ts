@@ -25,7 +25,8 @@ import { sql as dsql } from "drizzle-orm";
 
 import type { SqlExec } from "./ctx-db";
 import { runDrizzle } from "./do-exec";
-import { DOC_COLUMN, doWhereSqlStrategy, rowToDocument } from "./do-sql";
+import { DOC_COLUMN, rowToDocument } from "./do-sql";
+import { doWhereSqlStrategy } from "./do-sql-drizzle";
 import { sqliteInList } from "./drizzle";
 import { compileWhereSql } from "./where-sql";
 import type { WhereInput } from "./where-types";

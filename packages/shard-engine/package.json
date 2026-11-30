@@ -42,6 +42,10 @@
             "types": "./dist/conformance/index.d.ts",
             "import": "./dist/conformance/index.mjs"
         },
+        "./sql": {
+            "types": "./dist/sql.d.ts",
+            "import": "./dist/sql.mjs"
+        },
         "./package.json": "./package.json"
     },
     "publishConfig": {

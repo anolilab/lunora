@@ -15,7 +15,7 @@
  */
 
 import type { SqlExec } from "./ctx-db";
-import { runSql } from "./do-exec";
+import runSql from "./run-sql";
 
 /** Reserved append-only table backing the studio Audit tab. Auto-hidden from the data browser by the `__lunora` prefix. */
 const AUDIT_LOG_TABLE = "__lunora_audit__";

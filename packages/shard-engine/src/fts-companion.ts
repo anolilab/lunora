@@ -43,16 +43,13 @@ import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
 import { sqliteInList } from "./drizzle";
+import { ftsRowidMapName } from "./fts-rowid-map";
 
 /** Rowids bound one per parameter before the list goes as one JSON array; leaves room for the statement's other parameters. */
 const IN_LIST_BUDGET = 50;
 
 /** The mapped FTS5 rowid column in {@link ftsRowidMapName}. */
 const FTS_ROWID_COLUMN = "__rowid__";
-
-/** The ordinary table mapping a document id to its FTS5 rowid. */
-const ftsRowidMapName = (companion: string): string => `${companion}__ids`;
-
 /** `<table>.<column>`, qualified so an unknown name is an error on engines built with double-quoted strings. */
 const column = (table: string, name: string): SQL => sql`${sql.identifier(table)}.${sql.identifier(name)}`;
 
@@ -137,19 +134,5 @@ const ftsPurgeDocument = (companion: string, id: string, options: FtsWriteOption
  */
 const ftsUnmappedPage = (companion: string, limit: number, after = 0): SQL =>
     sql`SELECT ${column(companion, "rowid")} AS ${sql.identifier("rowid")}, ${column(companion, FTS_ID_COLUMN)} AS ${sql.identifier("id")} FROM ${sql.identifier(companion)} WHERE ${column(companion, "rowid")} > ${sql.param(Math.max(0, after))} AND ${column(companion, FTS_ID_COLUMN)} IS NOT NULL ORDER BY ${column(companion, "rowid")} ASC LIMIT ${sql.raw(String(limit))}`;
-
-/** Group a {@link ftsUnmappedPage} result by document id. */
-const groupUnmappedRows = (rows: ReadonlyArray<Record<string, unknown>>): Map<string, number[]> => {
-    const byId = new Map<string, number[]>();
-
-    for (const row of rows) {
-        const id = String(row["id"]);
-
-        byId.set(id, [...(byId.get(id) ?? []), Number(row["rowid"])]);
-    }
-
-    return byId;
-};
-
 export type { FtsWriteOptions };
-export { ftsCompanionDdl, ftsPurgeDocument, ftsRowidMapName, ftsUnmappedPage, ftsWriteDocument, groupUnmappedRows };
+export { ftsCompanionDdl, ftsPurgeDocument, ftsUnmappedPage, ftsWriteDocument };

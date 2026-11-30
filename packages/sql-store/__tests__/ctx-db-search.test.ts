@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 
 import type { SchemaLike, SearchIndexDefinitionLike, TableDefinitionLike, ValidatorLike } from "@lunora/shard-engine";
-import { renderSql } from "@lunora/shard-engine";
+import { renderSql } from "@lunora/shard-engine/sql";
 import { sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 

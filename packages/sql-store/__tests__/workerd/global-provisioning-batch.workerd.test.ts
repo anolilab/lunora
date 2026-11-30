@@ -11,7 +11,7 @@
  * the batched route actually ran rather than quietly deferring everything.
  */
 import type { SchemaLike, ValidatorLike } from "@lunora/shard-engine";
-import { renderSql } from "@lunora/shard-engine";
+import { renderSql } from "@lunora/shard-engine/sql";
 import { env } from "cloudflare:test";
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";

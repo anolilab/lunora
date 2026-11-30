@@ -12,7 +12,7 @@
  * re-export it for the CLI migration emitter, and so the Postgres/MySQL dialects
  * in `@lunora/hyperdrive/global` have a concrete template to mirror.
  */
-import { renderSql } from "@lunora/shard-engine";
+import { renderSql } from "@lunora/shard-engine/sql";
 import type { SqlDialect } from "@lunora/sql-store";
 import { sql } from "drizzle-orm";
 
