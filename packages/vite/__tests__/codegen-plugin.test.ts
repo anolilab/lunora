@@ -941,7 +941,55 @@ export const schema = defineSchema({
             expect(clientSend).toHaveBeenCalledTimes(2);
         });
 
-        it("a generated file the post-codegen hook rewrote at the same size still reloads the worker", async () => {
+        it("a generated file the post-codegen hook rewrote at the same size and mtime still reloads the worker", async () => {
+            expect.assertions(3);
+
+            writeFixture(workdir);
+
+            const schemaPath = join(workdir, "lunora", "schema.ts");
+            const generatedFile = join(workdir, "lunora", "_generated", "api.ts");
+            // A whole second, so restoring it through `utimesSync` reproduces the
+            // notified mtime exactly instead of rounding off its nanoseconds.
+            const pinnedMtime = new Date("2001-01-01T00:00:00Z");
+            const plugin = codegenPlugin(makeOptions(workdir));
+            const { clientSend, server, workerSend } = makeStubServer();
+
+            wireServer(plugin, server);
+
+            const changeListener = codegenChangeListener(server);
+
+            vi.mocked(runPostCodegenHook).mockImplementationOnce(async () => {
+                utimesSync(generatedFile, pinnedMtime, pinnedMtime);
+
+                return { ran: false };
+            });
+            changeListener(schemaPath);
+            await vi.runAllTimersAsync();
+
+            expect(workerSend).toHaveBeenCalledTimes(1);
+
+            // Different bytes, same length, the original mtime put back: what a coarse
+            // mtime clock or a timestamp-preserving hook leaves behind.
+            vi.mocked(runPostCodegenHook).mockImplementationOnce(async () => {
+                const source = readFileSync(generatedFile, "utf8");
+
+                writeFileSync(
+                    generatedFile,
+                    source.replace(/.$/su, (last) => (last === "\n" ? " " : "\n")),
+                    "utf8",
+                );
+                utimesSync(generatedFile, pinnedMtime, pinnedMtime);
+
+                return { ran: false };
+            });
+            changeListener(schemaPath);
+            await vi.runAllTimersAsync();
+
+            expect(workerSend).toHaveBeenCalledTimes(2);
+            expect(clientSend).toHaveBeenCalledTimes(2);
+        });
+
+        it("a generated file the post-codegen hook rewrote to identical bytes sends no reload", async () => {
             expect.assertions(3);
 
             writeFixture(workdir);
@@ -957,21 +1005,12 @@ export const schema = defineSchema({
 
             changeListener(schemaPath);
             await vi.runAllTimersAsync();
-            changeListener(schemaPath);
-            await vi.runAllTimersAsync();
 
             expect(workerSend).toHaveBeenCalledTimes(1);
 
-            // A formatter-style hook: different bytes, same length, and an mtime set
-            // explicitly so the test does not depend on the clock's resolution.
+            // The worker's input did not change, whatever the timestamp says.
             vi.mocked(runPostCodegenHook).mockImplementationOnce(async () => {
-                const source = readFileSync(generatedFile, "utf8");
-
-                writeFileSync(
-                    generatedFile,
-                    source.replace(/.$/su, (last) => (last === "\n" ? " " : "\n")),
-                    "utf8",
-                );
+                writeFileSync(generatedFile, readFileSync(generatedFile));
                 utimesSync(generatedFile, new Date("2001-01-01T00:00:00Z"), new Date("2001-01-01T00:00:00Z"));
 
                 return { ran: false };
@@ -979,8 +1018,43 @@ export const schema = defineSchema({
             changeListener(schemaPath);
             await vi.runAllTimersAsync();
 
-            expect(workerSend).toHaveBeenCalledTimes(2);
-            expect(clientSend).toHaveBeenCalledTimes(2);
+            expect(workerSend).toHaveBeenCalledTimes(1);
+            expect(clientSend).toHaveBeenCalledTimes(1);
+        });
+
+        it("the first unchanged save after a startup hook rewrote the generated output sends no reload", async () => {
+            expect.assertions(2);
+
+            writeFixture(workdir);
+
+            const schemaPath = join(workdir, "lunora", "schema.ts");
+            const generatedFile = join(workdir, "lunora", "_generated", "api.ts");
+            const plugin = codegenPlugin(makeOptions(workdir));
+            const { clientSend, server, workerSend } = makeStubServer();
+            // A formatter: codegen's own output differs from the finished file, and
+            // formatting the finished file again changes nothing.
+            const format = async (): Promise<{ ran: boolean }> => {
+                const source = readFileSync(generatedFile, "utf8");
+
+                if (!source.startsWith("// formatted\n")) {
+                    writeFileSync(generatedFile, `// formatted\n${source}`, "utf8");
+                }
+
+                return { ran: false };
+            };
+
+            vi.mocked(runPostCodegenHook).mockImplementationOnce(format).mockImplementationOnce(format);
+
+            wireServer(plugin, server);
+            // `buildStart` generates and runs the startup hook after `configureServer`,
+            // and the worker first evaluates what it left on disk.
+            await settleConfigBaseline(plugin);
+
+            codegenChangeListener(server)(schemaPath);
+            await vi.runAllTimersAsync();
+
+            expect(workerSend).not.toHaveBeenCalled();
+            expect(clientSend).not.toHaveBeenCalled();
         });
 
         it("a save whose generated output is unchanged still checks for binding drift", async () => {

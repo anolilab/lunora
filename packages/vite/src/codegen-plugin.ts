@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import {
@@ -237,10 +238,13 @@ const runCodegenSafely = (
 };
 
 /**
- * A stat fingerprint of everything under the generated directory: relative path,
- * size and nanosecond mtime per file. No content hashing: `writeIfChanged` leaves
- * an unchanged file's mtime alone, while a `postcodegen` hook that rewrites a file
- * moves it, and that rewrite is a change the worker has to see.
+ * A content hash of everything under the generated directory: the directory, then
+ * each file's relative path and bytes, sorted by path (the construction
+ * `fingerprintSchemaSources` in `@lunora/codegen` uses). Content rather than
+ * size and mtime: a same-length rewrite inside one tick of a coarse mtime clock,
+ * or by a hook that preserves timestamps, must still read as a change. So a hook
+ * that rewrites a file to identical bytes does not notify, which is right: the
+ * worker's input did not change.
  */
 const fingerprintGeneratedOutput = (directory: string): string => {
     let entries;
@@ -251,25 +255,23 @@ const fingerprintGeneratedOutput = (directory: string): string => {
         return "absent";
     }
 
-    const files: string[] = [];
+    const paths = entries
+        .filter((entry) => entry.isFile())
+        .map((entry) => relative(directory, join(entry.parentPath, entry.name)))
+        .toSorted((left, right) => left.localeCompare(right));
+    const hash = createHash("sha256").update(directory);
 
-    for (const entry of entries) {
-        if (!entry.isFile()) {
-            continue;
-        }
-
-        const path = join(entry.parentPath, entry.name);
-
+    for (const path of paths) {
         try {
-            const stats = statSync(path, { bigint: true });
-
-            files.push(`${relative(directory, path)}:${String(stats.size)}:${String(stats.mtimeNs)}`);
+            hash.update(path)
+                .update("\u0000")
+                .update(readFileSync(join(directory, path)));
         } catch {
-            // Removed between the walk and the stat: it is not part of the output.
+            // Removed between the walk and the read: it is not part of the output.
         }
     }
 
-    return [directory, ...files.toSorted((left, right) => left.localeCompare(right))].join("\n");
+    return hash.digest("hex");
 };
 
 /**
@@ -414,6 +416,11 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
     // `configureServer` has to ignore what that one wrote.
     let hookSettledAt = 0;
     let hookRunning = false;
+
+    // The generated output the dev environments were last told about, so a save
+    // that leaves it unchanged sends no reload. Plugin-scoped because both
+    // `configureServer` and `buildStart` seed it.
+    let notifiedGenerated: string | undefined;
 
     // Captured in configureServer and used to push overlay events. Undefined in
     // build mode (vite build) — the overlay callbacks are never wired up then.
@@ -663,6 +670,11 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
             if (devServer !== undefined) {
                 configFingerprint = computeConfigFingerprint(options.projectRoot);
                 configBaselineSettled = true;
+                // The worker first evaluates the output as this start's codegen and
+                // `postcodegen` left it (`@cloudflare/vite-plugin` awaits the
+                // client's `buildStart` before it loads the worker entry), not as
+                // `configureServer` saw it.
+                notifiedGenerated = fingerprintGeneratedOutput(absoluteGeneratedDirectory);
             }
         },
         configureServer(server: ViteDevServer) {
@@ -751,9 +763,9 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
             // whenever a tsconfig changes, and on server close.
             let cachedProject: Project | undefined = primedCodegen?.project;
 
-            // The generated output the environments were last told about. Seeded
-            // from disk: the worker that is starting evaluates exactly this output.
-            let notifiedGenerated = fingerprintGeneratedOutput(absoluteGeneratedDirectory);
+            // Seeded from disk: the worker that is starting evaluates this output,
+            // unless `buildStart` (which re-seeds) changes it first.
+            notifiedGenerated = fingerprintGeneratedOutput(absoluteGeneratedDirectory);
 
             // Invalidate generated modules across every environment's module graph
             // so the dev server picks up new types/values. `@cloudflare/vite-plugin`
