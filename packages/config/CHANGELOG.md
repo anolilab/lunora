@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.477](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.476...@lunora/config@1.0.0-alpha.477) (2026-11-30)
+
+- perf(cli): warn about export gaps without the capability scan (#1782)
+
 ## @lunora/config [1.0.0-alpha.476](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.475...@lunora/config@1.0.0-alpha.476) (2026-11-30)
 
 - perf(cli): print help without loading the sdk generators (#1779)
