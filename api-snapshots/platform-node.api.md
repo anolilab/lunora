@@ -91,6 +91,7 @@ interface NodeAppHostOptions {
     dataDirectory?: string;
     durableObjects: ReadonlyArray<NodeAppDurableObjectBinding>;
     env?: Record<string, unknown>;
+    maxOpenShards?: number;
     shardBinding?: string;
     worker: Record<string, unknown>;
 }
@@ -487,6 +488,7 @@ interface NodeShardRegistry {
 ```ts
 interface NodeShardRegistryOptions {
     directory?: string;
+    maxOpenShards?: number;
     onAlarm?: (shard: NodeShard) => Promise<void> | void;
     onFetch?: (request: Request, shard: NodeShard) => Promise<Response> | Response;
 }
