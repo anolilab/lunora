@@ -164,6 +164,8 @@ __pycache__/
 # into. They live beside the fixtures (not in os.tmpdir()) so codegen resolves
 # types through the workspace tsconfig + node_modules the way a real app does.
 packages/codegen/__tests__/fixtures/.workdir-*/
+# The codegen bench's large-fixture workdirs, kept in the repository for the same reason.
+packages/codegen/__bench__/.tmp-*/
 
 # vis release subsystem
 .vis/release/.state.json
