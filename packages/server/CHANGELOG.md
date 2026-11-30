@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.288](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.287...@lunora/server@1.0.0-alpha.288) (2026-11-30)
+
+- perf(server): skip the rls pre-read for tables without a policy (#1778)
+
 ## @lunora/server [1.0.0-alpha.287](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.286...@lunora/server@1.0.0-alpha.287) (2026-11-29)
 
 - perf(server)!: install ctx.db table accessors from one shared map (#1770)
