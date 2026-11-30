@@ -514,8 +514,8 @@ catalogs:
       specifier: 0.49.0
       version: 0.49.0
     autumn-js:
-      specifier: 1.6.71
-      version: 1.6.71
+      specifier: 1.6.67
+      version: 1.6.67
     creem:
       specifier: 1.14.0
       version: 1.14.0
@@ -4806,7 +4806,7 @@ importers:
         version: 4.1.12(vitest@4.1.12)
       autumn-js:
         specifier: catalog:payment
-        version: 1.6.71
+        version: 1.6.67
       creem:
         specifier: catalog:payment
         version: 1.14.0(@cfworker/json-schema@4.1.7)(supports-color@10.2.2)
@@ -17427,8 +17427,8 @@ packages:
     peerDependencies:
       postcss: ^8.5.28
 
-  autumn-js@1.6.71:
-    resolution: {integrity: sha512-NuBcjeMXUoh6Zm05IiGefY4OM5/waQqIarHQGH0E0orZK2TuLqZSGSKdkdGv7KyyQ1M4CyJ0JVolDktqvnljnQ==}
+  autumn-js@1.6.67:
+    resolution: {integrity: sha512-Uo/0cDz63Ry8f0IDkCzHbtIG42WsLizmoDAPPYQqke0jtnUOmlK0Xji4pt8zii5A2BuGiFxBJ00qZKZEmFW72A==}
     engines: {node: '>=20'}
     peerDependencies:
       '@aws-sdk/client-sts': ^3.935.0
@@ -38674,7 +38674,7 @@ snapshots:
       postcss: 8.5.34
       postcss-value-parser: 4.2.0
 
-  autumn-js@1.6.71:
+  autumn-js@1.6.67:
     dependencies:
       fzstd: 0.1.1
       zod: 4.6.7

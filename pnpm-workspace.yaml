@@ -852,7 +852,9 @@ catalogs:
   # arithmetic in the shipped surface.
   payment:
     "@polar-sh/sdk": 0.49.0
-    autumn-js: 1.6.71
+    # Held at 1.6.67: from 1.6.68 the SDK requires `currency` on the customer response, which
+    # the autumn e2e fixture (packages/payment/__tests__/e2e) does not send.
+    autumn-js: 1.6.67
     creem: 1.14.0
     dinero.js: 2.0.2
     dodopayments: 2.63.1
