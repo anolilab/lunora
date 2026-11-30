@@ -35,8 +35,8 @@ const ENTRIES = [
     ["@lunora/server", "."],
 ];
 
-/** lunorash entries that are drizzle by design: they re-export `@lunora/server/drizzle`. */
-const UMBRELLA_DRIZZLE_ENTRIES = new Set(["./server/drizzle"]);
+/** lunorash entries that are drizzle by design: they re-export a drizzle-only subpath. */
+const UMBRELLA_DRIZZLE_ENTRIES = new Set(["./do/drizzle", "./server/drizzle"]);
 
 const isDrizzle = (specifier) => specifier === "drizzle-orm" || specifier.startsWith("drizzle-orm/");
 

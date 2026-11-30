@@ -82,6 +82,10 @@
             "types": "./dist/do.d.ts",
             "import": "./dist/do.mjs"
         },
+        "./do/drizzle": {
+            "types": "./dist/do/drizzle.d.ts",
+            "import": "./dist/do/drizzle.mjs"
+        },
         "./platform": {
             "types": "./dist/platform.d.ts",
             "import": "./dist/platform.mjs"

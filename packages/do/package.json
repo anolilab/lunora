@@ -40,6 +40,10 @@
             "types": "./dist/index.d.ts",
             "import": "./dist/index.mjs"
         },
+        "./drizzle": {
+            "types": "./dist/drizzle.d.ts",
+            "import": "./dist/drizzle.mjs"
+        },
         "./package.json": "./package.json"
     },
     "publishConfig": {
