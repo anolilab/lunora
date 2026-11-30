@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import {
@@ -234,6 +234,42 @@ const runCodegenSafely = (
     } catch (error: unknown) {
         return { failure: reportCodegenFailure(error, logger, overlay) };
     }
+};
+
+/**
+ * A stat fingerprint of everything under the generated directory: relative path,
+ * size and nanosecond mtime per file. No content hashing: `writeIfChanged` leaves
+ * an unchanged file's mtime alone, while a `postcodegen` hook that rewrites a file
+ * moves it, and that rewrite is a change the worker has to see.
+ */
+const fingerprintGeneratedOutput = (directory: string): string => {
+    let entries;
+
+    try {
+        entries = readdirSync(directory, { recursive: true, withFileTypes: true });
+    } catch {
+        return "absent";
+    }
+
+    const files: string[] = [];
+
+    for (const entry of entries) {
+        if (!entry.isFile()) {
+            continue;
+        }
+
+        const path = join(entry.parentPath, entry.name);
+
+        try {
+            const stats = statSync(path, { bigint: true });
+
+            files.push(`${relative(directory, path)}:${String(stats.size)}:${String(stats.mtimeNs)}`);
+        } catch {
+            // Removed between the walk and the stat: it is not part of the output.
+        }
+    }
+
+    return [directory, ...files.toSorted((left, right) => left.localeCompare(right))].join("\n");
 };
 
 /**
@@ -715,6 +751,10 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
             // whenever a tsconfig changes, and on server close.
             let cachedProject: Project | undefined = primedCodegen?.project;
 
+            // The generated output the environments were last told about. Seeded
+            // from disk: the worker that is starting evaluates exactly this output.
+            let notifiedGenerated = fingerprintGeneratedOutput(absoluteGeneratedDirectory);
+
             // Invalidate generated modules across every environment's module graph
             // so the dev server picks up new types/values. `@cloudflare/vite-plugin`
             // runs the worker (and SSR) in their own Vite environments, each with
@@ -860,14 +900,27 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
                         return;
                     }
 
-                    invalidateGenerated();
+                    // Compared against the last NOTIFIED output, not the one before
+                    // this run: a run whose hook failed returned above without
+                    // notifying, so the next run still owes the reload.
+                    const generated = fingerprintGeneratedOutput(absoluteGeneratedDirectory);
 
-                    // Scope the reload: evict the workerd runner's module cache
-                    // (invalidateModule alone doesn't reach it) and nudge the
-                    // client with a custom event instead of a destructive browser
-                    // reload — unless we're recovering from an error overlay.
-                    notifyEnvironmentsAfterCodegen(server, changedFile, hadErrorOverlay);
-                    hadErrorOverlay = false;
+                    // Vite already reloads the worker for the saved source file
+                    // itself; a second reload for unchanged generated output only
+                    // evaluates the worker twice. A studio write (`codegen: false`)
+                    // wrote its files before this ran, and recovery from an error
+                    // overlay must reload to clear it, so both always notify.
+                    if (!codegen || hadErrorOverlay || generated !== notifiedGenerated) {
+                        invalidateGenerated();
+
+                        // Scope the reload: evict the workerd runner's module cache
+                        // (invalidateModule alone doesn't reach it) and nudge the
+                        // client with a custom event instead of a destructive browser
+                        // reload — unless we're recovering from an error overlay.
+                        notifyEnvironmentsAfterCodegen(server, changedFile, hadErrorOverlay);
+                        hadErrorOverlay = false;
+                        notifiedGenerated = generated;
+                    }
 
                     // After the client is told, so the binding scan never delays the reload.
                     bindingDrift.noteSave();
