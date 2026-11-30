@@ -55,6 +55,9 @@ const DEFAULT_SHUTDOWN_TIMEOUT_MS = 8000;
 /** The variable that overrides {@link DEFAULT_SHUTDOWN_TIMEOUT_MS}. */
 const SHUTDOWN_TIMEOUT_VARIABLE = ["LUNORA", "SHUTDOWN", "TIMEOUT", "MS"].join("_");
 
+/** The variable that sets each Durable Object binding's open-shard cap; unset, the registry's own default applies. */
+const MAX_OPEN_SHARDS_VARIABLE = ["LUNORA", "MAX", "OPEN", "SHARDS"].join("_");
+
 /** The port the server listens on when `PORT` is unset or empty, matching `wrangler dev`'s default. */
 const DEFAULT_PORT = 8787;
 
@@ -358,6 +361,12 @@ const nodeDeployEnv = (project: NodeDeployProject): NodeDeployEnvVariable[] => [
         name: "LUNORA_DATA_DIR",
         required: false,
     },
+    {
+        description:
+            "How many shard databases each Durable Object binding may keep open before idle ones are closed, a whole number from 1 (default `256`). Busy shards can keep a binding above it. Each open shard holds about 3 file descriptors; raise it together with the container's descriptor limit.",
+        name: MAX_OPEN_SHARDS_VARIABLE,
+        required: false,
+    },
     ...(project.hyperdrive === undefined
         ? []
         : [
@@ -499,6 +508,18 @@ if (rawPort !== undefined && !(/^\\d+$/u.test(rawPort) && Number(rawPort) >= 1 &
 
 const port = rawPort === undefined ? ${String(DEFAULT_PORT)} : Number(rawPort);
 
+// Empty is unset, as for PORT; Number() would read it as 0. Checked before any database opens, so a typo fails startup rather
+// than every shard's first request.
+const maxOpenShardsName = ${JSON.stringify(MAX_OPEN_SHARDS_VARIABLE)};
+const rawMaxOpenShards = readEnvironment(maxOpenShardsName) === "" ? undefined : readEnvironment(maxOpenShardsName);
+
+if (rawMaxOpenShards !== undefined && !(/^\\d+$/u.test(rawMaxOpenShards) && Number.isSafeInteger(Number(rawMaxOpenShards)) && Number(rawMaxOpenShards) >= 1)) {
+    console.error("lunora: refusing to start, %s must be a whole number of shards from 1 (the default is 256), and it is %j", maxOpenShardsName, rawMaxOpenShards);
+    process.exit(1);
+}
+
+const maxOpenShards = rawMaxOpenShards === undefined ? undefined : Number(rawMaxOpenShards);
+
 const DURABLE_OBJECT_CLASSES = { ${classTable} };
 
 if (typeof handler?.fetch !== "function") {
@@ -574,8 +595,10 @@ for (const binding of CONFIG.durableObjects) {
         throw new Error(\`lunora: Durable Object binding \${JSON.stringify(binding.name)} would store shards outside \${dataDirectory}\`);
     }
 
+    // Shared by both builders below: the primary binding's createNodePlatform and every other binding's createNodeShardRegistry.
     const handlers = {
         directory: shardDirectory,
+        maxOpenShards,
         // The platform's own host fires this with no shard; only registry shards carry a Durable Object.
         onAlarm: async (shard) => {
             if (shard !== undefined) {
@@ -899,6 +922,10 @@ Without Docker: \`npm install\` here, then \`node server.mjs\`.
 Every shard, the scheduler, the crons and queued mail (\`mail.sqlite3\`, when the app queues mail) live in SQLite
 files under \`LUNORA_DATA_DIR\` (\`/data\` in the image, declared as a volume). Mount a persistent volume there; a container without one loses every row when
 it is removed. Run one container per volume: two processes on the same files both fire every cron.
+
+Once a Durable Object binding has more than \`${MAX_OPEN_SHARDS_VARIABLE}\` shard databases open (default 256), it closes idle ones,
+least recently used first, and reopens each on its next request; busy shards stay open, so a binding can sit above it for a while. Each open shard holds about 3 file descriptors; a host with more shards than that in
+steady use closes and reopens them continuously, so raise the variable and the container's descriptor limit together.
 
 The image runs as its \`node\` user (uid 1000). A named volume inherits the image's \`/data\` ownership; a
 bind-mounted host directory must be writable by uid 1000, or the server fails at startup.

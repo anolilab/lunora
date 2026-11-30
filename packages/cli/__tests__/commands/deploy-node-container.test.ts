@@ -602,6 +602,45 @@ describe("lunora deploy --target node", () => {
             expect(run.stderr()).not.toContain(value);
         });
 
+        it.each(["0", "-1", "1.5", "many", "9007199254740993"])("refuses to start when LUNORA_MAX_OPEN_SHARDS is %j", async (value) => {
+            expect.assertions(2);
+
+            const run = startServer(artifact, dataDirectory(), { ...RUN_ENV, LUNORA_MAX_OPEN_SHARDS: value });
+            const outcome = await Promise.race([run.listening.then(() => "listening"), run.exited.then((code) => `exit ${String(code)}`)]);
+
+            run.child.kill("SIGKILL");
+            await run.exited;
+
+            expect(outcome).toBe("exit 1");
+            expect(run.stderr()).toContain(
+                `LUNORA_MAX_OPEN_SHARDS must be a whole number of shards from 1 (the default is 256), and it is ${JSON.stringify(value)}`,
+            );
+        });
+
+        it.each(["1", ""])("serves with LUNORA_MAX_OPEN_SHARDS set to %j", async (value) => {
+            expect.assertions(1);
+
+            const run = startServer(artifact, dataDirectory(), { ...RUN_ENV, LUNORA_MAX_OPEN_SHARDS: value });
+
+            try {
+                const origin = await run.listening;
+
+                await expect(callFunction(origin, "notes:greeting")).resolves.toStrictEqual({ result: "from the container" });
+            } finally {
+                run.child.kill("SIGTERM");
+                await run.exited;
+            }
+        });
+
+        it("documents LUNORA_MAX_OPEN_SHARDS in the README", () => {
+            expect.assertions(2);
+
+            const readme = readFileSync(join(artifact, "README.md"), "utf8");
+
+            expect(readme).toContain("| `LUNORA_MAX_OPEN_SHARDS` | no |");
+            expect(readme).toContain("Once a Durable Object binding has more than `LUNORA_MAX_OPEN_SHARDS` shard databases open (default 256)");
+        });
+
         it("treats an empty PORT as unset and listens on 8787, not on a random port", async () => {
             expect.assertions(2);
 

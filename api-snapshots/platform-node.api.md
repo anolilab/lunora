@@ -91,6 +91,7 @@ interface NodeAppHostOptions {
     dataDirectory?: string;
     durableObjects: ReadonlyArray<NodeAppDurableObjectBinding>;
     env?: Record<string, unknown>;
+    maxOpenShards?: number;
     shardBinding?: string;
     worker: Record<string, unknown>;
 }
@@ -160,6 +161,7 @@ interface NodeDurableObjectInstance {
     alarm?: () => Promise<void> | void;
     fetch: (request: Request) => Promise<Response> | Response;
     flushBeforeClose?: () => void;
+    hasUnfinishedWork?: () => boolean;
     webSocketClose?: (socket: unknown, code: number, reason: string, wasClean: boolean) => Promise<void> | void;
     webSocketMessage?: (socket: unknown, data: ArrayBuffer | string) => Promise<void> | void;
 }
@@ -425,6 +427,7 @@ interface NodeSecretBinding {
 interface NodeShard {
     beforeClose: (flush: () => void) => void;
     inbound: Pick<NodeSocketHost, "onClose" | "onMessage">;
+    keepOpen: (check: () => boolean) => void;
     kv: NodeShardKvStore;
     shard: ShardHost;
     shardKey: string;
@@ -485,6 +488,7 @@ interface NodeShardRegistry {
 ```ts
 interface NodeShardRegistryOptions {
     directory?: string;
+    maxOpenShards?: number;
     onAlarm?: (shard: NodeShard) => Promise<void> | void;
     onFetch?: (request: Request, shard: NodeShard) => Promise<Response> | Response;
 }

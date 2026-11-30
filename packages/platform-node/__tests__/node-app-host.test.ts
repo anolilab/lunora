@@ -676,4 +676,47 @@ describe(createNodeAppHost, () => {
             await host.close();
         }
     });
+
+    it("passes maxOpenShards to every binding's registry", async () => {
+        expect.assertions(1);
+
+        const constructed: string[] = [];
+
+        class Closable {
+            readonly #name: string;
+
+            public constructor(state: NodeShardState) {
+                this.#name = state.id.name ?? "";
+                constructed.push(this.#name);
+            }
+
+            public fetch(): Response {
+                return new Response(this.#name);
+            }
+
+            // eslint-disable-next-line class-methods-use-this -- holds nothing between requests, so its shard may close
+            public hasUnfinishedWork(): boolean {
+                return false;
+            }
+        }
+
+        const host = createNodeAppHost({
+            dataDirectory: join(directory, "state"),
+            durableObjects: [{ className: "Closable", name: "COUNTER" }],
+            maxOpenShards: 1,
+            worker: { ...worker, Closable },
+        });
+
+        try {
+            for (const tenant of ["tenant-a", "tenant-b", "tenant-a"]) {
+                // eslint-disable-next-line no-await-in-loop -- in order: the second request is what closes the first shard
+                await host.fetch(new Request(`https://app.local/${tenant}`));
+            }
+
+            // "tenant-a" was closed when "tenant-b" opened past the cap of one, so its second request built a new instance.
+            expect(constructed).toStrictEqual(["tenant-a", "tenant-b", "tenant-a"]);
+        } finally {
+            await host.close();
+        }
+    });
 });
