@@ -53,8 +53,9 @@ export interface SqlExec {
      * Absent, the store core falls back to its historical sequential `run()`
      * loop, so an exec that doesn't implement this keeps working unchanged.
      *
-     * D1's `client.batch` executes the whole array atomically (all-or-nothing)
-     * in one request, preserving array order — an actual atomicity improvement
+     * D1's own binding batch (`env.DB.batch(statements)`, the D1 exec's
+     * `batch`) executes the whole array atomically (all-or-nothing) in one
+     * request, preserving array order — an actual atomicity improvement
      * over the sequential fallback, not just a round-trip one. The Hyperdrive
      * `postgres`/`pg` adapters instead dispatch every statement concurrently
      * (`Promise.all`) over the same connection/pool rather than awaiting each

@@ -358,8 +358,8 @@ const nextRowVersion = {
  * reorder or parallelize across the array — the Hyperdrive Postgres and MySQL
  * adapters dispatch every element with `Promise.all` — so nothing here may rely
  * on array order between elements. A purge-then-insert pair belongs in separate
- * sequential {@link queryRun} calls, not one `queryBatch`. (D1's own
- * `client.batch` happens to preserve order and run atomically; that is one
+ * sequential {@link queryRun} calls, not one `queryBatch`. (D1's own binding
+ * `batch` happens to preserve order and run atomically; that is one
  * engine's guarantee, not this function's contract.)
  *
  * The one place that renders and dispatches a companion write batch — the

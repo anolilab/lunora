@@ -96,10 +96,14 @@ only entry whose declarations load drizzle-orm's typings.
 Writing a new engine adapter means supplying a `SqlDialect` value (see
 [`@lunora/d1`](../d1)'s `sqliteDialect` for the reference) and an `exec` that
 satisfies `SqlExec`/`SqlCtxExec`, then calling `createSqlCtxDb`. The dialect's
-members type SQL as `SqlFragment`, so the root declarations never import drizzle:
-return drizzle `sql` templates as they are, and pass a fragment the dialect
-receives (`render`'s query) to drizzle through `asSql` from
-`@lunora/sql-store/dialect`.
+members type SQL as `SqlFragment`, so the root declarations never import drizzle.
+Return drizzle `sql` templates as they are. The two members that receive a
+fragment, `render(query)` and `nativeTextSearch.indexDocument(..., guard)`, must
+not annotate it as drizzle's `SQL`: under `strictFunctionTypes` such an adapter
+no longer satisfies `SqlDialect`. Let `SqlDialect` infer the parameter types, or
+annotate them as `SqlFragment`, and wrap the value in `asSql` from
+`@lunora/sql-store/dialect` wherever drizzle needs a `SQL` (interpolating it into
+a drizzle `sql` template does not).
 
 ## Related
 
