@@ -245,8 +245,8 @@ If `httpRouter` is unsupported on a target, the consent server is unavailable th
 4. Which policy packs does the docs site need on day one? The current `offlinePolicy` is "opt-in everywhere".
 5. Does Studio's privacy tab show consent rows, or only requests? (Affects F.)
 6. Which user tools ship as examples: a `functionTool` only, or also MCP?
-7. Base path (D11): keep the default `/c15t`, or use `/privacy` as suggested? Recommendation: `/c15t`, because
-   `/privacy/*` already belongs to `@lunora/privacy`.
+7. Base path (D11): **decided 2026-11-30: `/c15t`**, served by option (a), a Cloudflare route to the consent
+   Worker. `/privacy/*` already belongs to `@lunora/privacy`. The route binding is still to verify in WS I.
 
 ## 10. Items needing legal (LR) review
 
