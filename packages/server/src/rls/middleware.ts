@@ -1143,9 +1143,16 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
     /**
      * Locate the policy-gated table that owns `id` (for the write gate). Thin
      * wrapper over {@link locateRow} that drops the unguarded-row case — a write
-     * to a row in no policy-gated table needs no policy check.
+     * to a row in no policy-gated table needs no policy check. A table without a
+     * policy is answered before the read: the gate takes the same branch whether
+     * or not its row exists, so the read would decide nothing and only cost a
+     * point read (a D1 round trip on a `.global()` table).
      */
     const findRowTable = async (table: string, id: string): Promise<undefined | { row: Record<string, unknown>; tableName: string }> => {
+        if (!policyTables.has(table)) {
+            return undefined;
+        }
+
         const located = await locateRow(table, id);
 
         return located.row && located.tableName !== undefined ? { row: located.row, tableName: located.tableName } : undefined;
