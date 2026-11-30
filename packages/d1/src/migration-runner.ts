@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import { ALLOW_DESTRUCTIVE_MARKER } from "../../../shared/allow-destructive-marker";
 import type { D1DatabaseLike } from "./d1-client";
 import { D1Client } from "./d1-client";
+import { d1Batch, d1Drizzle } from "./drizzle";
 
 interface Migration {
     /** Human-readable name, e.g. `001_init` (used in logs). */
@@ -565,7 +566,7 @@ class MigrationRunner {
 
     /** Does the tracking table carry the `version` column yet? One catalog read. */
     private async hasVersionColumn(): Promise<boolean> {
-        const rows = await this.client.drizzle.all<{ name: string }>(
+        const rows = await d1Drizzle(this.client).all<{ name: string }>(
             sql.raw(`SELECT name FROM pragma_table_info('${TRACKING_TABLE_NAME}') WHERE name = 'version'`),
         );
 
@@ -582,11 +583,11 @@ class MigrationRunner {
      * really is there — any other failure of the `ALTER` still surfaces.
      */
     private async ensureTrackingTable(): Promise<void> {
-        await this.client.drizzle.run(sql.raw(TRACKING_TABLE_DDL));
+        await d1Drizzle(this.client).run(sql.raw(TRACKING_TABLE_DDL));
 
         if (!(await this.hasVersionColumn())) {
             try {
-                await this.client.drizzle.run(sql.raw(`ALTER TABLE ${TRACKING_TABLE_NAME} ADD COLUMN version INTEGER`));
+                await d1Drizzle(this.client).run(sql.raw(`ALTER TABLE ${TRACKING_TABLE_NAME} ADD COLUMN version INTEGER`));
             } catch (error) {
                 if (!(await this.hasVersionColumn())) {
                     throw error;
@@ -594,7 +595,7 @@ class MigrationRunner {
             }
         }
 
-        await this.client.drizzle.run(sql.raw(TRACKING_VERSION_INDEX));
+        await d1Drizzle(this.client).run(sql.raw(TRACKING_VERSION_INDEX));
     }
 
     /**
@@ -605,7 +606,7 @@ class MigrationRunner {
      */
     private async readTrackingRows(hashes: ReadonlyArray<{ normalized: string; raw: string }>): Promise<TrackingRow[]> {
         const select = sql.raw(`SELECT id, hash, version FROM ${TRACKING_TABLE_NAME} ORDER BY id`);
-        const rows = await this.client.drizzle.all<TrackingRow>(select);
+        const rows = await d1Drizzle(this.client).all<TrackingRow>(select);
         // Both forms: a row an earlier build wrote recorded the raw text's hash.
         const versionByHash = new Map(
             this.migrations.flatMap((migration, index): [string, number][] => [
@@ -624,17 +625,17 @@ class MigrationRunner {
             }
 
             // eslint-disable-next-line no-await-in-loop -- one-off upgrade of a pre-version table, on the single D1 connection
-            await this.client.drizzle.run(sql`UPDATE ${sql.raw(TRACKING_TABLE_NAME)} SET version = ${version} WHERE id = ${row.id} AND version IS NULL`);
+            await d1Drizzle(this.client).run(sql`UPDATE ${sql.raw(TRACKING_TABLE_NAME)} SET version = ${version} WHERE id = ${row.id} AND version IS NULL`);
             taken.add(version);
             backfilled = true;
         }
 
-        return backfilled ? await this.client.drizzle.all<TrackingRow>(select) : rows;
+        return backfilled ? await d1Drizzle(this.client).all<TrackingRow>(select) : rows;
     }
 
     private async applyOne({ hash, migration, statementText }: PendingMigration): Promise<boolean> {
         // Apply the migration body AND write the tracking row in a single
-        // atomic `client.batch(...)` so they commit (or roll back) together —
+        // atomic `d1Batch(...)` so they commit (or roll back) together —
         // D1's `batch` runs as an implicit transaction. If they were two
         // separate statements, a body that committed before a failing tracking
         // INSERT would re-apply on the next run (bad for non-idempotent
@@ -653,10 +654,10 @@ class MigrationRunner {
 
         const trackingInsertSql = `INSERT INTO ${TRACKING_TABLE_NAME} (hash, created_at, version) VALUES ('${hash}', ${String(Date.now())}, ${String(migration.version)})`;
 
-        const items = [this.client.drizzle.run(sql.raw(statementText)), this.client.drizzle.run(sql.raw(trackingInsertSql))];
+        const items = [d1Drizzle(this.client).run(sql.raw(statementText)), d1Drizzle(this.client).run(sql.raw(trackingInsertSql))];
 
         try {
-            await this.client.batch(items as unknown as Parameters<typeof this.client.batch>[0]);
+            await d1Batch(this.client, items as unknown as Parameters<typeof d1Batch>[1]);
         } catch (error: unknown) {
             // A concurrent runner that raced us past the applied-hash read
             // inserted this tracking hash first; UNIQUE(hash) rejects ours and
