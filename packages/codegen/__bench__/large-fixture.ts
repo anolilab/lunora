@@ -29,7 +29,7 @@ const writeLargeFixture = (root: string, procedures: number, tables: number): vo
     writeFileSync(join(lunora, "lib", "shared.ts"), "export const shared = (): number => 1;\n");
 
     for (let made = 0; made < procedures; made += PROCEDURES_PER_MODULE) {
-        const lines = ['import { shared } from "./lib/shared";', 'import { mutation, query, v } from "@lunora/server";', ""];
+        const lines = ['import { shared } from "./lib/shared";', 'import { mutation, query, v } from "./_generated/server";', ""];
 
         for (let slot = 0; slot < PROCEDURES_PER_MODULE && made + slot < procedures; slot += 1) {
             const index = made + slot;
