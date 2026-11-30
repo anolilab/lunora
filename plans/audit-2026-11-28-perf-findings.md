@@ -136,7 +136,7 @@ No leak: heap after a forced GC flattens within about 50 saves (apps/cloud, save
     `any`, and an `any` flowing through a conditional type changes an emitted type silently) and
     limiting `types`/`lib` (changes the globals handlers compile against).
 
-### N1 design (not started)
+### N1 design (shipped, #1774)
 
 Idle shards on the Node host: a fixed cap on open shards (256, about 770 file descriptors), least
 recently used closed first, never one with a socket, an armed alarm, a live SSE stream, work in flight,
@@ -185,5 +185,44 @@ long-running watcher, and end-to-end timings of deploy, migrate, init and `sdk g
   and schema-info types). Getting the 50 MB on `apps/cloud` needs a types-only entry on
   `@lunora/codegen` that config's typings import instead: an owner decision.
 
-Still open: C4, C5 (check against #1752), C7, the rest of C2, G4, G6, W4, W5, D2, the D1 snapshot after a
-wake, N6–N9, and the drizzle typings restructure.
+## Fifth pass, 2026-11-30
+
+- **N1, shipped in #1774 with the cap as an option.** `maxOpenShards` on `createNodeShardRegistry`,
+  `createNodePlatform` and `createNodeAppHost` (per Durable Object binding, default 256), and
+  `LUNORA_MAX_OPEN_SHARDS` in the generated Node server. It is a target: busy shards keep the registry above it.
+- **G4, shipped in #1777.** `vite dev` compares a content hash of `_generated/` with the one it last notified and
+  sends no second worker reload when a save leaves it unchanged. The hash costs 0.6–1.0 ms per save
+  (0.3–1.4 MB of output); the saved worker evaluation was not timed in a live server.
+- **New: RLS pre-read, #1778.** A write by id to a table without a policy read the row first and threw the
+  result away: one point read per write, one D1 round trip per row on a `.global()` table. Now 0 reads.
+- **C7 and more of C2, #1779.** `--help` no longer evaluates the 8 SDK generators (391 → 303 ms).
+  `run`, `shards`, `admin-token` (and by graph walk `backup`, `export`, `import`, `insights`, `pause`,
+  `workflow`): 666 → 273 modules, about 430 → 260 ms, 65 → 25 MB heap. Not achieved: `link`, `logs`, `env`,
+  `prepare` still load codegen through helpers that need it (`resolveTargetOrThrow`, `resolveProjectTarget`,
+  binding inference, the deploy handler).
+- **D2, mapped, owner decision.** Every bulk write to a `.global()` table is a loop of single-row writes: 1–3
+  D1 trips per inserted row, 2–4 per deleted or patched row, plus one probe per relation pointing at a
+  deleted table; the cascade tree is read once by the shard (to notify subscriptions) and once by the D1
+  writer. A general batch is blocked by per-row triggers, per-row conflict errors (a missed compare does
+  not abort a D1 batch), `skipDuplicates`, and companion statements that need each row's before and after
+  image; Postgres `batch` is `Promise.all`. Feasible slice: `insertMany` on a table with no triggers,
+  companions or search index as multi-row `INSERT`s (about ⌊100 / columns⌋ rows each) in one D1 batch, CDC
+  rows included. Also seen: `insertManyUnsafe` on a global table runs validators and triggers, which its
+  documentation says it skips.
+
+Looked at and not recommended:
+
+- **N9** (`dead` scheduler rows on Node): the Cloudflare scheduler never prunes them either; retention of
+  dead letters is a product decision.
+- **N8**: one short string per terminated workflow run; the eager optional hosts cost start-up once.
+- **N6** (R2 `list` on Node): the walk already prunes by prefix and cursor; what is left is one
+  `readdir` and sort per directory per page. A listing cache would have to trust directory mtime.
+- **W4** (`rpc-batch` re-serialising): passing shard bodies through unparsed needs a new Worker-to-shard
+  framing, and the Worker strips the unredacted `errorDetail` on that path.
+- **W5** (middleware context copy): already per-key and tuned; the remaining 10 µs needs prototype
+  chaining, which changes what `Object.keys(ctx)` returns.
+- **Node metrics flush dropped on a host refusal**: documented as deliberate in `function-metrics.ts` (a
+  retry after a partial multi-statement write would double count).
+
+Still open: C4, C5, G6, the rest of C2 (the four commands above), the D1 snapshot after a wake, N7, and the
+drizzle typings restructure.
