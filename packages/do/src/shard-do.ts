@@ -8674,8 +8674,17 @@ abstract class ShardDO {
                       )
                     : this.handleRpc(payload.functionPath, handlerArgs, dispatchHeadroom, undefined, dispatchBookmark, sensitive);
             // Only the handler run takes the read gate: `prepareFunction` above may take the write gate, and a read
-            // already holding the read gate would have to upgrade for it.
-            const runHandler = this.isQueryFunction(payload.functionPath) ? async (): Promise<unknown> => this.runShared(invokeHandler) : invokeHandler;
+            // already holding the read gate would have to upgrade for it. The scope is re-pinned first, as the mutation
+            // gate below does: a query that waited for a mutation would otherwise build its ctx from the caller of
+            // whichever sibling's prologue ran during the wait. Uncontended, the callback runs synchronously.
+            const runHandler = this.isQueryFunction(payload.functionPath)
+                ? async (): Promise<unknown> =>
+                      this.runShared(async () => {
+                          this.restoreRequestScope(requestScope);
+
+                          return await invokeHandler();
+                      })
+                : invokeHandler;
 
             const dedupMutationId = requestScope.mutationId;
 

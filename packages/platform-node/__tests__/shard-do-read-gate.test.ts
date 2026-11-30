@@ -18,6 +18,12 @@ class ReadGateShardDO extends ShardDO {
 
     public readonly coldSeedStarted = Promise.withResolvers<undefined>();
 
+    /** Holds `rows:park` (an action) inside its handler, after its prologue has stamped its caller on the shared fields. */
+    public readonly actionPark = Promise.withResolvers<undefined>();
+
+    /** The caller `rows:read` saw through the same accessors the generated `buildCtx` reads, once per run. */
+    public readonly readCallers: { identity: Record<string, unknown> | undefined; userId: string | undefined }[] = [];
+
     private readonly mutationRelease = Promise.withResolvers<undefined>();
 
     private loaded = false;
@@ -51,7 +57,15 @@ class ReadGateShardDO extends ShardDO {
             });
         }
 
+        if (functionPath === "rows:park") {
+            await this.actionPark.promise;
+
+            return "parked action ran";
+        }
+
         if (functionPath === "rows:read") {
+            this.readCallers.push({ identity: this.getCurrentIdentity(), userId: this.getCurrentUserId() });
+
             return (sql.exec("SELECT id FROM rows_ ORDER BY id") as { toArray: () => { id: string }[] }).toArray().map((row) => row.id);
         }
 
@@ -84,11 +98,22 @@ class ReadGateShardDO extends ShardDO {
     }
 }
 
-const rpc = (functionPath: string): Request =>
+const rpc = (functionPath: string, headers: Record<string, string> = {}): Request =>
     new Request("https://shard.internal/rpc", {
         body: JSON.stringify({ args: {}, functionPath }),
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...headers },
         method: "POST",
+    });
+
+/** The identity headers the Worker forwards for a caller. */
+const caller = (userId: string, role: string): Record<string, string> => {
+    return { "x-lunora-identity": JSON.stringify({ role }), "x-lunora-userid": userId };
+};
+
+/** Let every already-queued microtask and immediate run, so a started dispatch reaches the gate it waits at. */
+const settle = async (): Promise<void> =>
+    new Promise((resolve) => {
+        setImmediate(resolve);
     });
 
 const withShard = async (gatesQueries: boolean, run: (shardDo: ReadGateShardDO) => Promise<void>): Promise<void> => {
@@ -251,6 +276,37 @@ describe("a subscription seed on a Node-backed shard", () => {
             shardDo.loadGate.resolve(undefined);
 
             await expect(Promise.all([leader, joiner])).resolves.toMatchObject([{ result: ["A"] }, { result: ["A"] }]);
+        });
+    }, 5000);
+});
+
+describe("a gated query's caller", () => {
+    it("runs a query that waited for a mutation under its own caller, not whoever ran meanwhile", async () => {
+        expect.assertions(2);
+
+        await withShard(true, async (shardDo) => {
+            const mutation = shardDo.fetch(rpc("rows:write", caller("user-admin", "admin")));
+
+            await shardDo.mutationEntered.promise;
+
+            // The member's query runs its prologue, then waits at the read gate for the mutation.
+            const query = shardDo.fetch(rpc("rows:read", caller("user-member", "member")));
+
+            await settle();
+
+            // The viewer's action is not gated: its prologue stamps the viewer on the shared fields and it parks there.
+            const action = shardDo.fetch(rpc("rows:park", caller("user-viewer", "viewer")));
+
+            await settle();
+            shardDo.releaseMutation();
+
+            const answered = await query;
+
+            expect(answered.status).toBe(200);
+            expect(shardDo.readCallers).toStrictEqual([{ identity: { role: "member" }, userId: "user-member" }]);
+
+            shardDo.actionPark.resolve(undefined);
+            await Promise.all([mutation, action]);
         });
     }, 5000);
 });
