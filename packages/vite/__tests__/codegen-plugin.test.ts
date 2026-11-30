@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -816,6 +816,272 @@ export const schema = defineSchema({
 
             // The old blanket browser `full-reload` on the server-level channel is gone.
             expect(send.mock.calls.some((call) => (call[0] as { type?: string }).type === "full-reload")).toBe(false);
+        });
+
+        /** The codegen watcher's `change` listener: the first one the plugin registers. */
+        const codegenChangeListener = (server: import("vite").ViteDevServer): ((file: string) => void) =>
+            (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls.find((args) => args[0] === "change")?.[1] as (file: string) => void;
+
+        /** Seed the worker graph with one generated module, so a test can see whether it was invalidated. */
+        const trackGeneratedModule = (server: import("vite").ViteDevServer): ReturnType<typeof vi.fn> => {
+            const graph = server.environments.worker!.moduleGraph as unknown as {
+                idToModuleMap: Map<string, unknown>;
+                invalidateModule: ReturnType<typeof vi.fn>;
+            };
+            const id = join(workdir, "lunora", "_generated", "api.ts");
+
+            graph.idToModuleMap.set(id, { id });
+
+            return graph.invalidateModule;
+        };
+
+        it("a second save whose generated output is unchanged sends no reload and invalidates nothing", async () => {
+            expect.assertions(6);
+
+            writeFixture(workdir);
+
+            const schemaPath = join(workdir, "lunora", "schema.ts");
+            const plugin = codegenPlugin(makeOptions(workdir));
+            const { clientSend, send, server, workerSend } = makeStubServer();
+            const invalidateModule = trackGeneratedModule(server);
+
+            wireServer(plugin, server);
+
+            const changeListener = codegenChangeListener(server);
+
+            changeListener(schemaPath);
+            await vi.runAllTimersAsync();
+
+            expect(workerSend).toHaveBeenCalledTimes(1);
+            expect(clientSend).toHaveBeenCalledTimes(1);
+
+            const invalidations = invalidateModule.mock.calls.length;
+
+            // Vite reloads the worker for the saved source file itself; the plugin's
+            // own reload is only owed when `_generated/` moved.
+            changeListener(schemaPath);
+            await vi.runAllTimersAsync();
+
+            expect(workerSend).toHaveBeenCalledTimes(1);
+            expect(clientSend).toHaveBeenCalledTimes(1);
+            expect(send).not.toHaveBeenCalled();
+            expect(invalidateModule).toHaveBeenCalledTimes(invalidations);
+        });
+
+        it("a second save that changes the generated output reloads the worker and tells the client again", async () => {
+            expect.assertions(4);
+
+            writeFixture(workdir);
+
+            const schemaPath = join(workdir, "lunora", "schema.ts");
+            const plugin = codegenPlugin(makeOptions(workdir));
+            const { clientSend, server, workerSend } = makeStubServer();
+
+            wireServer(plugin, server);
+
+            const changeListener = codegenChangeListener(server);
+
+            changeListener(schemaPath);
+            await vi.runAllTimersAsync();
+            changeListener(schemaPath);
+            await vi.runAllTimersAsync();
+
+            // The unchanged save above sent nothing; a new table changes `_generated/`.
+            expect(workerSend).toHaveBeenCalledTimes(1);
+
+            writeFileSync(
+                schemaPath,
+                SCHEMA_SOURCE.replace("users: defineTable({", "notes: defineTable({ body: v.string() }),\n\n    users: defineTable({"),
+                "utf8",
+            );
+            changeListener(schemaPath);
+            await vi.runAllTimersAsync();
+
+            expect(workerSend).toHaveBeenCalledTimes(2);
+            expect(workerSend.mock.calls[1]?.[0]).toMatchObject({ path: "*", type: "full-reload" });
+            expect(clientSend.mock.calls[1]?.[0]).toMatchObject({ event: "lunora:api-updated", type: "custom" });
+        });
+
+        it("recovery from an error overlay reloads even when the output equals the last notified one", async () => {
+            expect.assertions(5);
+
+            writeFixture(workdir);
+
+            const schemaPath = join(workdir, "lunora", "schema.ts");
+            const plugin = codegenPlugin(makeOptions(workdir));
+            const { clientSend, send, server, workerSend } = makeStubServer();
+
+            wireServer(plugin, server);
+
+            const changeListener = codegenChangeListener(server);
+
+            changeListener(schemaPath);
+            await vi.runAllTimersAsync();
+
+            writeFileSync(schemaPath, `export const broken = true;`, "utf8");
+            changeListener(schemaPath);
+            await vi.runAllTimersAsync();
+
+            expect(send.mock.calls[0]?.[0]).toMatchObject({ type: "error" });
+
+            // Restoring the original file regenerates exactly what the worker last saw,
+            // but the overlay still has to be cleared.
+            writeFileSync(schemaPath, SCHEMA_SOURCE, "utf8");
+            changeListener(schemaPath);
+            await vi.runAllTimersAsync();
+
+            expect(workerSend).toHaveBeenCalledTimes(2);
+            expect(clientSend.mock.calls[1]?.[0]).toMatchObject({ type: "full-reload" });
+
+            // Once recovered, an unchanged save is quiet again.
+            changeListener(schemaPath);
+            await vi.runAllTimersAsync();
+
+            expect(workerSend).toHaveBeenCalledTimes(2);
+            expect(clientSend).toHaveBeenCalledTimes(2);
+        });
+
+        it("a generated file the post-codegen hook rewrote at the same size and mtime still reloads the worker", async () => {
+            expect.assertions(3);
+
+            writeFixture(workdir);
+
+            const schemaPath = join(workdir, "lunora", "schema.ts");
+            const generatedFile = join(workdir, "lunora", "_generated", "api.ts");
+            // A whole second, so restoring it through `utimesSync` reproduces the
+            // notified mtime exactly instead of rounding off its nanoseconds.
+            const pinnedMtime = new Date("2001-01-01T00:00:00Z");
+            const plugin = codegenPlugin(makeOptions(workdir));
+            const { clientSend, server, workerSend } = makeStubServer();
+
+            wireServer(plugin, server);
+
+            const changeListener = codegenChangeListener(server);
+
+            vi.mocked(runPostCodegenHook).mockImplementationOnce(async () => {
+                utimesSync(generatedFile, pinnedMtime, pinnedMtime);
+
+                return { ran: false };
+            });
+            changeListener(schemaPath);
+            await vi.runAllTimersAsync();
+
+            expect(workerSend).toHaveBeenCalledTimes(1);
+
+            // Different bytes, same length, the original mtime put back: what a coarse
+            // mtime clock or a timestamp-preserving hook leaves behind.
+            vi.mocked(runPostCodegenHook).mockImplementationOnce(async () => {
+                const source = readFileSync(generatedFile, "utf8");
+
+                writeFileSync(
+                    generatedFile,
+                    source.replace(/.$/su, (last) => (last === "\n" ? " " : "\n")),
+                    "utf8",
+                );
+                utimesSync(generatedFile, pinnedMtime, pinnedMtime);
+
+                return { ran: false };
+            });
+            changeListener(schemaPath);
+            await vi.runAllTimersAsync();
+
+            expect(workerSend).toHaveBeenCalledTimes(2);
+            expect(clientSend).toHaveBeenCalledTimes(2);
+        });
+
+        it("a generated file the post-codegen hook rewrote to identical bytes sends no reload", async () => {
+            expect.assertions(3);
+
+            writeFixture(workdir);
+
+            const schemaPath = join(workdir, "lunora", "schema.ts");
+            const generatedFile = join(workdir, "lunora", "_generated", "api.ts");
+            const plugin = codegenPlugin(makeOptions(workdir));
+            const { clientSend, server, workerSend } = makeStubServer();
+
+            wireServer(plugin, server);
+
+            const changeListener = codegenChangeListener(server);
+
+            changeListener(schemaPath);
+            await vi.runAllTimersAsync();
+
+            expect(workerSend).toHaveBeenCalledTimes(1);
+
+            // The worker's input did not change, whatever the timestamp says.
+            vi.mocked(runPostCodegenHook).mockImplementationOnce(async () => {
+                writeFileSync(generatedFile, readFileSync(generatedFile));
+                utimesSync(generatedFile, new Date("2001-01-01T00:00:00Z"), new Date("2001-01-01T00:00:00Z"));
+
+                return { ran: false };
+            });
+            changeListener(schemaPath);
+            await vi.runAllTimersAsync();
+
+            expect(workerSend).toHaveBeenCalledTimes(1);
+            expect(clientSend).toHaveBeenCalledTimes(1);
+        });
+
+        it("the first unchanged save after a startup hook rewrote the generated output sends no reload", async () => {
+            expect.assertions(2);
+
+            writeFixture(workdir);
+
+            const schemaPath = join(workdir, "lunora", "schema.ts");
+            const generatedFile = join(workdir, "lunora", "_generated", "api.ts");
+            const plugin = codegenPlugin(makeOptions(workdir));
+            const { clientSend, server, workerSend } = makeStubServer();
+            // A formatter: codegen's own output differs from the finished file, and
+            // formatting the finished file again changes nothing.
+            const format = async (): Promise<{ ran: boolean }> => {
+                const source = readFileSync(generatedFile, "utf8");
+
+                if (!source.startsWith("// formatted\n")) {
+                    writeFileSync(generatedFile, `// formatted\n${source}`, "utf8");
+                }
+
+                return { ran: false };
+            };
+
+            vi.mocked(runPostCodegenHook).mockImplementationOnce(format).mockImplementationOnce(format);
+
+            wireServer(plugin, server);
+            // `buildStart` generates and runs the startup hook after `configureServer`,
+            // and the worker first evaluates what it left on disk.
+            await settleConfigBaseline(plugin);
+
+            codegenChangeListener(server)(schemaPath);
+            await vi.runAllTimersAsync();
+
+            expect(workerSend).not.toHaveBeenCalled();
+            expect(clientSend).not.toHaveBeenCalled();
+        });
+
+        it("a save whose generated output is unchanged still checks for binding drift", async () => {
+            expect.assertions(3);
+
+            writeFixture(workdir);
+
+            const schemaPath = join(workdir, "lunora", "schema.ts");
+            const plugin = codegenPlugin(makeOptions(workdir));
+            const { clientSend, server } = makeStubServer();
+            const warn = vi.fn<(message: string) => void>();
+
+            server.config.logger.warn = warn;
+            vi.mocked(pendingBindingChanges).mockClear().mockResolvedValueOnce([]).mockResolvedValueOnce(["QUEUE_EMAILS (Queue)"]);
+
+            wireServer(plugin, server);
+
+            const changeListener = codegenChangeListener(server);
+
+            changeListener(schemaPath);
+            await vi.runAllTimersAsync();
+            changeListener(schemaPath);
+            await vi.runAllTimersAsync();
+
+            expect(clientSend).toHaveBeenCalledTimes(1);
+            expect(pendingBindingChanges).toHaveBeenCalledTimes(2);
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining("QUEUE_EMAILS (Queue) — not in the running worker yet"));
         });
 
         it("a save that needs a binding the worker was not started with says so once, after the client is told", async () => {

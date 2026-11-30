@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import {
@@ -237,6 +238,43 @@ const runCodegenSafely = (
 };
 
 /**
+ * A content hash of everything under the generated directory: the directory, then
+ * each file's relative path and bytes, sorted by path (the construction
+ * `fingerprintSchemaSources` in `@lunora/codegen` uses). Content rather than
+ * size and mtime: a same-length rewrite inside one tick of a coarse mtime clock,
+ * or by a hook that preserves timestamps, must still read as a change. So a hook
+ * that rewrites a file to identical bytes does not notify, which is right: the
+ * worker's input did not change.
+ */
+const fingerprintGeneratedOutput = (directory: string): string => {
+    let entries;
+
+    try {
+        entries = readdirSync(directory, { recursive: true, withFileTypes: true });
+    } catch {
+        return "absent";
+    }
+
+    const paths = entries
+        .filter((entry) => entry.isFile())
+        .map((entry) => relative(directory, join(entry.parentPath, entry.name)))
+        .toSorted((left, right) => left.localeCompare(right));
+    const hash = createHash("sha256").update(directory);
+
+    for (const path of paths) {
+        try {
+            hash.update(path)
+                .update("\u0000")
+                .update(readFileSync(join(directory, path)));
+        } catch {
+            // Removed between the walk and the read: it is not part of the output.
+        }
+    }
+
+    return hash.digest("hex");
+};
+
+/**
  * Notify the dev environments after a successful codegen run — replacing the old
  * single, blanket browser `full-reload` that dropped every open WebSocket
  * subscription, optimistic-mutation layer, offline-queue entry, and form field
@@ -378,6 +416,11 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
     // `configureServer` has to ignore what that one wrote.
     let hookSettledAt = 0;
     let hookRunning = false;
+
+    // The generated output the dev environments were last told about, so a save
+    // that leaves it unchanged sends no reload. Plugin-scoped because both
+    // `configureServer` and `buildStart` seed it.
+    let notifiedGenerated: string | undefined;
 
     // Captured in configureServer and used to push overlay events. Undefined in
     // build mode (vite build) — the overlay callbacks are never wired up then.
@@ -627,6 +670,11 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
             if (devServer !== undefined) {
                 configFingerprint = computeConfigFingerprint(options.projectRoot);
                 configBaselineSettled = true;
+                // The worker first evaluates the output as this start's codegen and
+                // `postcodegen` left it (`@cloudflare/vite-plugin` awaits the
+                // client's `buildStart` before it loads the worker entry), not as
+                // `configureServer` saw it.
+                notifiedGenerated = fingerprintGeneratedOutput(absoluteGeneratedDirectory);
             }
         },
         configureServer(server: ViteDevServer) {
@@ -714,6 +762,10 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
             // `runWatchCodegen`. Dropped (rebuilt next run) when a refresh throws,
             // whenever a tsconfig changes, and on server close.
             let cachedProject: Project | undefined = primedCodegen?.project;
+
+            // Seeded from disk: the worker that is starting evaluates this output,
+            // unless `buildStart` (which re-seeds) changes it first.
+            notifiedGenerated = fingerprintGeneratedOutput(absoluteGeneratedDirectory);
 
             // Invalidate generated modules across every environment's module graph
             // so the dev server picks up new types/values. `@cloudflare/vite-plugin`
@@ -860,14 +912,27 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
                         return;
                     }
 
-                    invalidateGenerated();
+                    // Compared against the last NOTIFIED output, not the one before
+                    // this run: a run whose hook failed returned above without
+                    // notifying, so the next run still owes the reload.
+                    const generated = fingerprintGeneratedOutput(absoluteGeneratedDirectory);
 
-                    // Scope the reload: evict the workerd runner's module cache
-                    // (invalidateModule alone doesn't reach it) and nudge the
-                    // client with a custom event instead of a destructive browser
-                    // reload — unless we're recovering from an error overlay.
-                    notifyEnvironmentsAfterCodegen(server, changedFile, hadErrorOverlay);
-                    hadErrorOverlay = false;
+                    // Vite already reloads the worker for the saved source file
+                    // itself; a second reload for unchanged generated output only
+                    // evaluates the worker twice. A studio write (`codegen: false`)
+                    // wrote its files before this ran, and recovery from an error
+                    // overlay must reload to clear it, so both always notify.
+                    if (!codegen || hadErrorOverlay || generated !== notifiedGenerated) {
+                        invalidateGenerated();
+
+                        // Scope the reload: evict the workerd runner's module cache
+                        // (invalidateModule alone doesn't reach it) and nudge the
+                        // client with a custom event instead of a destructive browser
+                        // reload — unless we're recovering from an error overlay.
+                        notifyEnvironmentsAfterCodegen(server, changedFile, hadErrorOverlay);
+                        hadErrorOverlay = false;
+                        notifiedGenerated = generated;
+                    }
 
                     // After the client is told, so the binding scan never delays the reload.
                     bindingDrift.noteSave();
