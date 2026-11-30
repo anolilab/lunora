@@ -3,6 +3,10 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-11-30T10:03:52.357Z",
+      "key": "@lunora/server@1.0.0-alpha.288"
+    },
+    {
       "at": "2026-11-30T09:33:22.675Z",
       "key": "@lunora/platform-node@1.0.0-alpha.231"
     },
@@ -397,12 +401,8 @@
     {
       "at": "2026-11-24T07:34:58.943Z",
       "key": "@lunora/agent@1.0.0-alpha.287"
-    },
-    {
-      "at": "2026-11-24T07:34:58.943Z",
-      "key": "@lunora/codegen@1.0.0-alpha.440"
     }
   ],
-  "updatedAt": "2026-11-30T09:33:22.676Z",
+  "updatedAt": "2026-11-30T10:03:52.357Z",
   "version": 1
 }
