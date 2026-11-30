@@ -430,8 +430,8 @@ export const createCappedShardRegistry = (options: NodeShardRegistryOptions, max
         }
     }
 
-    /** Dispose one shard. A shard whose dispose throws stays live, so a later close() tries it again; returns the error. */
-    const disposeEntry = (key: string, entry: LiveShard): unknown => {
+    /** Run a shard's beforeClose callbacks, so an instance writes what it buffers while the database is still open. */
+    const runBeforeClose = (key: string, entry: LiveShard): void => {
         for (const flush of entry.beforeClose) {
             // One failing flush loses only what it buffered: the database must still close, and the other callbacks still run.
             try {
@@ -441,7 +441,13 @@ export const createCappedShardRegistry = (options: NodeShardRegistryOptions, max
                 console.error("[@lunora/platform-node] shard %s failed to flush before closing", key, error);
             }
         }
+    };
 
+    /**
+     * Close one shard's database, its beforeClose callbacks already run. A shard whose dispose throws stays live, so a later
+     * pass or close() tries it again; returns the error.
+     */
+    const closeFlushedEntry = (key: string, entry: LiveShard): unknown => {
         try {
             entry.dispose();
         } catch (error: unknown) {
@@ -451,6 +457,16 @@ export const createCappedShardRegistry = (options: NodeShardRegistryOptions, max
         live.delete(key);
 
         return undefined;
+    };
+
+    /**
+     * Dispose one shard: run its beforeClose callbacks, then close it. Used by close() and the deferred dispose, which close
+     * even if a callback started new work: a shutdown must not wait on work its own flush began.
+     */
+    const disposeEntry = (key: string, entry: LiveShard): unknown => {
+        runBeforeClose(key, entry);
+
+        return closeFlushedEntry(key, entry);
     };
 
     /** Shards whose keepOpen check has thrown, so a broken check is logged once rather than on every pass. */
@@ -524,7 +540,17 @@ export const createCappedShardRegistry = (options: NodeShardRegistryOptions, max
                 continue;
             }
 
-            const error = disposeEntry(key, entry);
+            runBeforeClose(key, entry);
+
+            // A flush can start work of its own (a retried request-log row starts a subscription refresh through waitUntil),
+            // and closing now would run it on a closed database. Unlike close(), an idle close can wait for a later pass.
+            if (!isIdle(key, entry)) {
+                touch(key);
+
+                continue;
+            }
+
+            const error = closeFlushedEntry(key, entry);
 
             if (error !== undefined) {
                 // Left live, as a failed close() leaves it; a later pass or close() tries it again.

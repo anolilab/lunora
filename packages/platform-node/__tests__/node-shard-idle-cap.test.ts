@@ -583,4 +583,35 @@ describe("shard registry idle cap", () => {
         // Back at the cap in the pass the open triggered: no timer was needed.
         expect([isClosed(idle), vi.getTimerCount()]).toStrictEqual([true, 0]);
     });
+
+    it("leaves a shard open when its beforeClose flush starts background work, and closes it once that settles", async () => {
+        expect.assertions(3);
+
+        const registry = open(1);
+        const flushing = registry.shardFor("flushing");
+        const started = deferred();
+        let flushes = 0;
+
+        flushing.beforeClose(() => {
+            flushes += 1;
+
+            // Only the first flush starts work, as a retried request-log row does once.
+            if (flushes === 1) {
+                flushing.shard.waitUntil?.(started.promise);
+            }
+        });
+
+        registry.shardFor("first");
+
+        expect(isClosed(flushing)).toBe(false);
+
+        started.release();
+        // Resolves once the host no longer counts the work as pending.
+        await registry.drain();
+        registry.shardFor("second");
+
+        expect(isClosed(flushing)).toBe(true);
+        // The idle pass ran the callbacks once per attempt and the dispose did not run them again.
+        expect(flushes).toBe(2);
+    });
 });
