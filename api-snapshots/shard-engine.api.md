@@ -136,24 +136,6 @@ const ADMIN_WILDCARD = "*";
 const AGGREGATE_SQL_FUNCTION: Record<string, string>;
 ```
 
-### `AGG_COUNT` (const)
-
-```ts
-const AGG_COUNT: Name;
-```
-
-### `AGG_KEY` (const)
-
-```ts
-const AGG_KEY: Name;
-```
-
-### `AGG_VALUE` (const)
-
-```ts
-const AGG_VALUE: Name;
-```
-
 ### `AUDIT_LOG_TABLE` (const)
 
 ```ts
@@ -1082,15 +1064,6 @@ interface FlagsResult {
 }
 ```
 
-### `FtsWriteOptions` (interface)
-
-```ts
-interface FtsWriteOptions {
-    guard?: SQL;
-    unmappedRowids?: ReadonlyArray<number>;
-}
-```
-
 ### `FunctionCallStat` (interface)
 
 ```ts
@@ -1245,7 +1218,7 @@ interface GroupByOptions extends RestrictableQueryOptions {
 ### `GuardableSchema` (interface)
 
 ```ts
-interface GuardableSchema$1 {
+interface GuardableSchema {
     readonly rlsMode?: "required";
     readonly tables: Record<string, {
         readonly isPublic?: boolean;
@@ -3794,19 +3767,6 @@ interface WhereInput {
 }
 ```
 
-### `WhereSqlStrategy` (interface)
-
-```ts
-interface WhereSqlStrategy<T = SQL> {
-    containsExpr?: (reference: T, term: T) => T;
-    fieldRef: FieldRefSql<T>;
-    inList?: (reference: T, items: ReadonlyArray<unknown>, negated: boolean, budget?: number) => T;
-    rangeTypeGuard: (field: string, type: RangeOperandType) => T;
-    relationExists?: (request: unknown) => T;
-    serialize: SerializeValue;
-}
-```
-
 ### `WithInput` (interface)
 
 ```ts
@@ -3888,12 +3848,6 @@ const advanceClientWatermark: (sql: SqlExec, identity: string, clientId: string,
 
 ```ts
 const advanceImportManifest: (sql: SqlExec, session: string, change: ManifestChange, now: number) => ImportManifest;
-```
-
-### `aggUpsertSql` (const)
-
-```ts
-const aggUpsertSql: (aggTable: string, key: unknown, value: unknown, count: unknown, set: SQL) => SQL;
 ```
 
 ### `aggregateSqlFunction` (const)
@@ -4216,12 +4170,6 @@ const coerceAggregateNumber: (value: unknown) => number | undefined;
 const compactCdcDocs: (sql: SqlExec, throughSeq: number, maxRows: number) => void;
 ```
 
-### `compileWhereSql` (const)
-
-```ts
-const compileWhereSql: <T = SQL>(where: WhereInput | undefined, strategy: WhereSqlStrategy<T>, fragments?: WhereFragments<T>, reservedParams?: number) => T | undefined;
-```
-
 ### `composeReadPredicate` (const)
 
 ```ts
@@ -4291,12 +4239,6 @@ const createFanoutCounters: () => FanoutPathCounters;
 
 ```ts
 const createGlobalPollCounters: () => GlobalPollCounters;
-```
-
-### `createIndexSql` (const)
-
-```ts
-const createIndexSql: (name: string, table: string, columns: SQL, unique: boolean) => SQL;
 ```
 
 ### `createReadFootprint` (const)
@@ -4610,34 +4552,10 @@ const foldAggregateTally: (tallies: Map<string, AggregateTally>, encoded: string
 const forgetScheduleOutbox: (sql: SqlExec, id: string) => void;
 ```
 
-### `ftsCompanionDdl` (const)
-
-```ts
-const ftsCompanionDdl: (companion: string) => SQL[];
-```
-
-### `ftsPurgeDocument` (const)
-
-```ts
-const ftsPurgeDocument: (companion: string, id: string, options?: FtsWriteOptions) => SQL[];
-```
-
 ### `ftsRowidMapName` (const)
 
 ```ts
 const ftsRowidMapName: (companion: string) => string;
-```
-
-### `ftsUnmappedPage` (const)
-
-```ts
-const ftsUnmappedPage: (companion: string, limit: number, after?: number) => SQL;
-```
-
-### `ftsWriteDocument` (const)
-
-```ts
-const ftsWriteDocument: (companion: string, id: string, text: string, options?: FtsWriteOptions) => SQL[];
 ```
 
 ### `gateReplicaDispatch` (const)
@@ -4779,12 +4697,6 @@ const isVacuousFilterClause: (clause: FilterClause) => boolean;
 
 ```ts
 const jsonPath: (field: string) => string;
-```
-
-### `jsonPathSql` (const)
-
-```ts
-const jsonPathSql: (field: string) => SQL;
 ```
 
 ### `keysTouchRanges` (const)
@@ -5036,12 +4948,6 @@ const nullsOrderSuffix: (nullsFirst: boolean) => string;
 const operatorFields: (definition: TableDefinitionLike, patch: Record<string, unknown>) => ReadonlySet<string>;
 ```
 
-### `param` (const)
-
-```ts
-const param: (value: unknown) => SQL;
-```
-
 ### `parkScheduleOutbox` (const)
 
 ```ts
@@ -5113,12 +5019,6 @@ const pullExternalSourceTick: (sql: SqlExec, writer: DatabaseWriterLike, client:
 const qualifiedJsonPath: (table: string, field: string) => string;
 ```
 
-### `qualifiedJsonPathSql` (const)
-
-```ts
-const qualifiedJsonPathSql: (table: string, field: string) => SQL;
-```
-
 ### `quoteIdentifier` (const)
 
 ```ts
@@ -5133,12 +5033,6 @@ const rankKeyFromDocument: (index: RankIndexDefinitionLike, document_: Record<st
     rowId: string;
     sortValues: unknown[];
 };
-```
-
-### `rankPivotConditionSql` (const)
-
-```ts
-const rankPivotConditionSql: (column: string, value: unknown, direction: "asc" | "desc", wantLater: boolean) => SQL | undefined;
 ```
 
 ### `rankTableName` (const)
@@ -5459,12 +5353,6 @@ const relationHooks: (args: Pick<QueryArgs, "relationBaseWhere" | "relationMask"
 const relayCountFor: (subscribers: number, perRelayCapacity: number, maxRelays: number) => number;
 ```
 
-### `renderSql` (const)
-
-```ts
-const renderSql: (engine: SqlEngine, query: SQL) => RenderedSql;
-```
-
 ### `replaceRefusal` (const)
 
 ```ts
@@ -5544,12 +5432,6 @@ const rowToDocument: (row: Record<string, unknown> | undefined) => Record<string
 
 ```ts
 const runDataMigration: (options: RunDataMigrationOptions) => Promise<MigrationRunResult>;
-```
-
-### `runDrizzle` (const)
-
-```ts
-const runDrizzle: <Row = Record<string, unknown>>(exec: SqlExec, query: SQL) => SqlCursor<Row>;
 ```
 
 ### `runExternalSourceTick` (const)
@@ -5673,12 +5555,6 @@ const selectShapeRows: (sql: SqlExec, table: string, effectiveWhere: WhereInput 
 const serializeSqlValue: (value: unknown) => unknown;
 ```
 
-### `serverInList` (const)
-
-```ts
-const serverInList: (engine: "mysql" | "postgres") => (reference: SQL, items: ReadonlyArray<unknown>, negated: boolean, budget?: number) => SQL;
-```
-
 ### `shapeRoutingKey` (const)
 
 ```ts
@@ -5709,12 +5585,6 @@ const softDeleteScope: (softDeleteMode: {
 
 ```ts
 const sortColumnName: (i: number) => string;
-```
-
-### `sqliteInList` (const)
-
-```ts
-const sqliteInList: (reference: SQL, items: ReadonlyArray<unknown>, negated: boolean, budget?: number) => SQL;
 ```
 
 ### `stableStringify` (const)
@@ -5876,12 +5746,6 @@ const tryRowToDocument: (row: Record<string, unknown> | undefined) => Record<str
 const trySendFrame: (ws: FrameSink, frame: string) => boolean;
 ```
 
-### `unionAll` (const)
-
-```ts
-const unionAll: (branches: ReadonlyArray<SQL>) => SQL;
-```
-
 ### `uniqueIndexFields` (const)
 
 ```ts
@@ -6016,6 +5880,144 @@ interface EngineVitestApi {
 
 ```ts
 const defineEngineContractSuite: (name: string, factory: EngineHostFactory, vitest: EngineVitestApi) => void;
+```
+
+## `@lunora/shard-engine/sql`
+
+### `AGG_COUNT` (const)
+
+```ts
+const AGG_COUNT: Name;
+```
+
+### `AGG_KEY` (const)
+
+```ts
+const AGG_KEY: Name;
+```
+
+### `AGG_VALUE` (const)
+
+```ts
+const AGG_VALUE: Name;
+```
+
+### `FtsWriteOptions` (interface)
+
+```ts
+interface FtsWriteOptions {
+    guard?: SQL;
+    unmappedRowids?: ReadonlyArray<number>;
+}
+```
+
+### `WhereSqlStrategy` (interface)
+
+```ts
+interface WhereSqlStrategy<T = SQL> {
+    containsExpr?: (reference: T, term: T) => T;
+    fieldRef: FieldRefSql<T>;
+    inList?: (reference: T, items: ReadonlyArray<unknown>, negated: boolean, budget?: number) => T;
+    rangeTypeGuard: (field: string, type: RangeOperandType) => T;
+    relationExists?: (request: unknown) => T;
+    serialize: SerializeValue;
+}
+```
+
+### `aggUpsertSql` (const)
+
+```ts
+const aggUpsertSql: (aggTable: string, key: unknown, value: unknown, count: unknown, set: SQL) => SQL;
+```
+
+### `compileWhereSql` (const)
+
+```ts
+const compileWhereSql: <T = SQL>(where: WhereInput | undefined, strategy: WhereSqlStrategy<T>, fragments?: WhereFragments<T>, reservedParams?: number) => T | undefined;
+```
+
+### `createIndexSql` (const)
+
+```ts
+const createIndexSql: (name: string, table: string, columns: SQL, unique: boolean) => SQL;
+```
+
+### `ftsCompanionDdl` (const)
+
+```ts
+const ftsCompanionDdl: (companion: string) => SQL[];
+```
+
+### `ftsPurgeDocument` (const)
+
+```ts
+const ftsPurgeDocument: (companion: string, id: string, options?: FtsWriteOptions) => SQL[];
+```
+
+### `ftsUnmappedPage` (const)
+
+```ts
+const ftsUnmappedPage: (companion: string, limit: number, after?: number) => SQL;
+```
+
+### `ftsWriteDocument` (const)
+
+```ts
+const ftsWriteDocument: (companion: string, id: string, text: string, options?: FtsWriteOptions) => SQL[];
+```
+
+### `jsonPathSql` (const)
+
+```ts
+const jsonPathSql: (field: string) => SQL;
+```
+
+### `param` (const)
+
+```ts
+const param: (value: unknown) => SQL;
+```
+
+### `qualifiedJsonPathSql` (const)
+
+```ts
+const qualifiedJsonPathSql: (table: string, field: string) => SQL;
+```
+
+### `rankPivotConditionSql` (const)
+
+```ts
+const rankPivotConditionSql: (column: string, value: unknown, direction: "asc" | "desc", wantLater: boolean) => SQL | undefined;
+```
+
+### `renderSql` (const)
+
+```ts
+const renderSql: (engine: SqlEngine, query: SQL) => RenderedSql;
+```
+
+### `runDrizzle` (const)
+
+```ts
+const runDrizzle: <Row = Record<string, unknown>>(exec: SqlExec, query: SQL) => SqlCursor<Row>;
+```
+
+### `serverInList` (const)
+
+```ts
+const serverInList: (engine: "mysql" | "postgres") => (reference: SQL, items: ReadonlyArray<unknown>, negated: boolean, budget?: number) => SQL;
+```
+
+### `sqliteInList` (const)
+
+```ts
+const sqliteInList: (reference: SQL, items: ReadonlyArray<unknown>, negated: boolean, budget?: number) => SQL;
+```
+
+### `unionAll` (const)
+
+```ts
+const unionAll: (branches: ReadonlyArray<SQL>) => SQL;
 ```
 
 ## Referenced internal declarations
