@@ -57,4 +57,4 @@
             # knows schema 1-3; tool 0.7.6 emits schema 3.
             - "uses": "millionco/react-doctor@938008119a288f2fb47c66a69cd9279a21f31784" # v2.2.7
               "with":
-                  "version": "0.9.14"
+                  "version": "0.9.23"
