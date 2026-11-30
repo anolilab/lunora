@@ -377,8 +377,8 @@ catalogs:
       specifier: 2.0.3
       version: 2.0.3
     '@anolilab/prettier-config':
-      specifier: 10.0.4
-      version: 10.0.4
+      specifier: 11.0.0
+      version: 11.0.0
     '@eslint-community/eslint-plugin-eslint-comments':
       specifier: 4.8.1
       version: 4.8.1
@@ -761,8 +761,8 @@ catalogs:
       specifier: 28.0.1
       version: 28.0.1
     '@anolilab/prettier-config':
-      specifier: 10.0.4
-      version: 10.0.4
+      specifier: 11.0.0
+      version: 11.0.0
     '@babel/core':
       specifier: ^8.1.4
       version: 8.1.4
@@ -1218,7 +1218,7 @@ importers:
         version: 2.0.3(@visulima/yaml@2.0.0)(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(ini@7.0.0)(json5@2.2.3)(oxlint-tsgolint@7.0.2009)(oxlint@1.95.0(oxlint-tsgolint@7.0.2009))(smol-toml@1.9.1)
       '@anolilab/prettier-config':
         specifier: catalog:lint
-        version: 10.0.4(prettier@3.10.1)
+        version: 11.0.0(prettier@3.10.1)
       '@babel/core':
         specifier: catalog:build
         version: 8.1.4
@@ -1896,7 +1896,7 @@ importers:
         version: 28.0.1(c594e0e15a10598c960e6b78ef91f9f7)
       '@anolilab/prettier-config':
         specifier: catalog:web
-        version: 10.0.4(prettier@3.10.1)
+        version: 11.0.0(prettier@3.10.1)
       '@cloudflare/vite-plugin':
         specifier: catalog:vite
         version: 1.63.1(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1))(wrangler@4.156.2(@types/node@26.6.11))
@@ -6909,8 +6909,8 @@ packages:
       oxlint: 1.89.0
       oxlint-tsgolint: 7.0.2005
 
-  '@anolilab/prettier-config@10.0.4':
-    resolution: {integrity: sha512-N4NI74CNxoJcl+9TyPMuOFF27JO88vgKqF0AiBdQP3wJKmLNVbgAwv+GE6aWzAR2zPNqDbUQ9mVCBaCfKC1AWw==}
+  '@anolilab/prettier-config@11.0.0':
+    resolution: {integrity: sha512-Wb116DSuYk91sIKDW2FCS5cb7ukXhWOznDItBrtr/jx+LCnEdYFwTGZuVEZ/vKt8KR7Y7+bGgAzQXNqQcxCEyQ==}
     engines: {node: '>=22.12.0 <=25.*'}
     hasBin: true
     peerDependencies:
@@ -26344,7 +26344,7 @@ snapshots:
       - json5
       - smol-toml
 
-  '@anolilab/prettier-config@10.0.4(prettier@3.10.1)':
+  '@anolilab/prettier-config@11.0.0(prettier@3.10.1)':
     dependencies:
       prettier: 3.10.1
 
