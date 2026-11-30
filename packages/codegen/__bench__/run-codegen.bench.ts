@@ -101,17 +101,25 @@ const largeProject = (root: string): ReturnType<typeof createCodegenProject> => 
 
 /**
  * Each call rewrites `module` to the other of its original text and `edit` of it,
- * so every save differs from the one before, as a developer's does.
+ * so every save differs from the one before, as a developer's does. A new root
+ * (re-primed after `afterAll`) holds the original again, so the alternation restarts there.
  * @param module the module file under `lunora/`
  * @param edit turns the original text into the edited one
  * @returns writes the next text of `module` into `root`
  */
 const alternatingSave = (module: string, edit: (source: string) => string): ((root: string) => void) => {
+    let savedRoot: string | undefined;
     let texts: [string, string] | undefined;
     let showsEdit = false;
 
     return (root) => {
         const path = join(root, "lunora", module);
+
+        if (root !== savedRoot) {
+            savedRoot = root;
+            texts = undefined;
+            showsEdit = false;
+        }
 
         texts ??= (() => {
             const original = readFileSync(path, "utf8");
