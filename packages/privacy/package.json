@@ -69,11 +69,13 @@
         "test:coverage": "vitest run --coverage"
     },
     "dependencies": {
+        "@c15t/schema": "catalog:consent",
         "@cantoo/pdf-lib": "catalog:privacy",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
         "@lunora/server": "^1.0.0-alpha.291",
         "@lunora/wire": "^1.0.0-alpha.7",
-        "fflate": "catalog:privacy"
+        "fflate": "catalog:privacy",
+        "valibot": "catalog:consent"
     },
     "devDependencies": {
         "@cloudflare/vitest-plugin": "catalog:cloudflare",

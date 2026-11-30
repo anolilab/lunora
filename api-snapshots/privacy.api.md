@@ -514,6 +514,17 @@ const toRequestRow: (record: RequestRecord) => RequestRow;
 
 ## `@lunora/privacy/consent`
 
+### `ConsentApiOptions` (interface)
+
+```ts
+interface ConsentApiOptions {
+    readonly basePath?: string;
+    readonly latestPolicyId: string;
+    readonly now?: () => number;
+    readonly store: ConsentStore;
+}
+```
+
 ### `ConsentAudit` (interface)
 
 ```ts
@@ -525,22 +536,43 @@ interface ConsentAudit {
 }
 ```
 
+### `ConsentDomain` (interface)
+
+```ts
+interface ConsentDomain {
+    readonly domainId: string;
+    readonly host: string;
+}
+```
+
 ### `ConsentInput` (type)
 
 ```ts
-type ConsentInput = Omit<ConsentRecord, "consentId">;
+type ConsentInput = Omit<ConsentRecord, "consentId" | "domainId"> & {
+    readonly host: string;
+};
 ```
 
 ### `ConsentRecord` (interface)
 
 ```ts
 interface ConsentRecord {
+    readonly choice?: JsonObject;
+    readonly consentAction?: string;
     readonly consentId: string;
+    readonly country?: string;
     readonly domainId: string;
+    readonly fingerprint?: string;
     readonly givenAt: number;
+    readonly gpc?: boolean;
+    readonly language?: string;
+    readonly metadata?: JsonObject;
     readonly policyId: string;
     readonly preferences: Readonly<Record<string, boolean>>;
+    readonly region?: string;
     readonly subjectId: string;
+    readonly type: string;
+    readonly uiSource?: string;
 }
 ```
 
@@ -548,10 +580,33 @@ interface ConsentRecord {
 
 ```ts
 interface ConsentStore {
+    readonly findDomain: (domainId: string) => Promise<ConsentDomain | undefined>;
     readonly findRecord: (consentId: string) => Promise<ConsentRecord | undefined>;
+    readonly findSubject: (subjectId: string) => Promise<ConsentSubject | undefined>;
     readonly insertAudit: (entry: ConsentAudit) => Promise<void>;
+    readonly insertDomain: (domain: ConsentDomain) => Promise<void>;
     readonly insertRecord: (record: ConsentRecord) => Promise<void>;
+    readonly insertSubject: (subject: ConsentSubject) => Promise<void>;
+    readonly listRecords: (subjectId: string) => Promise<ReadonlyArray<ConsentRecord>>;
 }
+```
+
+### `ConsentSubject` (interface)
+
+```ts
+interface ConsentSubject {
+    readonly createdAt: number;
+    readonly externalId?: string;
+    readonly identityProvider?: string;
+    readonly linkedAt?: number;
+    readonly subjectId: string;
+}
+```
+
+### `JsonObject` (type)
+
+```ts
+type JsonObject = Readonly<Record<string, unknown>>;
 ```
 
 ### `RecordConsentResult` (interface)
@@ -573,6 +628,18 @@ const consentExtension: SchemaExtension<Record<"audit" | "domain" | "policy" | "
 
 ```ts
 const consentIdFor: (input: Pick<ConsentRecord, "domainId" | "givenAt" | "policyId" | "subjectId">) => Promise<string>;
+```
+
+### `createConsentApi` (const)
+
+```ts
+const createConsentApi: (options: ConsentApiOptions) => Handler;
+```
+
+### `domainIdFor` (const)
+
+```ts
+const domainIdFor: (host: string) => Promise<string>;
 ```
 
 ### `recordConsent` (const)
@@ -703,6 +770,12 @@ interface ErasureSettings {
     readonly freshAgeMs: number;
     readonly graceDays: number;
 }
+```
+
+### `Handler` (type)
+
+```ts
+type Handler = (request: Request) => Promise<Response>;
 ```
 
 ### `REQUEST_STATUSES` (const)

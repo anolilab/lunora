@@ -1,81 +1,77 @@
 import { describe, expect, it } from "vitest";
 
-import type { ConsentAudit, ConsentInput, ConsentRecord, ConsentStore } from "../src/consent";
-import { consentExtension, consentIdFor, recordConsent } from "../src/consent";
+import type { ConsentInput } from "../src/consent";
+import { consentExtension, consentIdFor, domainIdFor, recordConsent } from "../src/consent";
+import memoryConsentStore from "./consent-store";
 
 const CONSENT_ID_SHAPE = /^cns_[0-9a-f]{32}$/u;
+const DOMAIN_ID_SHAPE = /^dom_[0-9a-f]{32}$/u;
 
 const DECISION: ConsentInput = {
-    domainId: "dom_example",
     givenAt: 1_800_000_000_000,
+    host: "Example.com",
     policyId: "europe_opt_in",
     preferences: { marketing: false, necessary: true },
     subjectId: "sub_2jv6z8n4q9",
+    type: "cookie_banner",
 };
 
-/** An in-memory store that keeps every operation, so a test can see whether a row was ever rewritten. */
-const memoryStore = () => {
-    const rows = new Map<string, ConsentRecord>();
-    const audits: ConsentAudit[] = [];
-    const operations: string[] = [];
+describe(domainIdFor, () => {
+    it("is the same for one host in any letter case", async () => {
+        await expect(domainIdFor("Example.com")).resolves.toBe(await domainIdFor("example.COM"));
+    });
 
-    const store: ConsentStore = {
-        findRecord: async (consentId) => {
-            operations.push("find");
-
-            return rows.get(consentId);
-        },
-        insertAudit: async (entry) => {
-            operations.push("audit");
-            audits.push(entry);
-        },
-        insertRecord: async (record) => {
-            operations.push("insert");
-
-            if (rows.has(record.consentId)) {
-                throw new Error(`insert over existing ${record.consentId}: the store must never rewrite a record`);
-            }
-
-            rows.set(record.consentId, record);
-        },
-    };
-
-    return { audits, operations, rows, store };
-};
+    it("has the dom_ prefix and 32 hex characters", async () => {
+        await expect(domainIdFor("example.com")).resolves.toMatch(DOMAIN_ID_SHAPE);
+    });
+});
 
 describe(consentIdFor, () => {
+    const fields = { domainId: "dom_a", givenAt: DECISION.givenAt, policyId: DECISION.policyId, subjectId: DECISION.subjectId };
+
     it("is the same for the same decision", async () => {
-        await expect(consentIdFor(DECISION)).resolves.toBe(await consentIdFor({ ...DECISION }));
+        await expect(consentIdFor(fields)).resolves.toBe(await consentIdFor({ ...fields }));
     });
 
     it("changes with each field that names a decision", async () => {
-        const base = await consentIdFor(DECISION);
+        const base = await consentIdFor(fields);
 
-        await expect(consentIdFor({ ...DECISION, givenAt: DECISION.givenAt + 1 })).resolves.not.toBe(base);
-        await expect(consentIdFor({ ...DECISION, domainId: "dom_other" })).resolves.not.toBe(base);
-        await expect(consentIdFor({ ...DECISION, policyId: "other_policy" })).resolves.not.toBe(base);
-        await expect(consentIdFor({ ...DECISION, subjectId: "sub_other" })).resolves.not.toBe(base);
+        await expect(consentIdFor({ ...fields, givenAt: fields.givenAt + 1 })).resolves.not.toBe(base);
+        await expect(consentIdFor({ ...fields, domainId: "dom_b" })).resolves.not.toBe(base);
+        await expect(consentIdFor({ ...fields, policyId: "other_policy" })).resolves.not.toBe(base);
+        await expect(consentIdFor({ ...fields, subjectId: "sub_other" })).resolves.not.toBe(base);
     });
 
     it("has the cns_ prefix and 32 hex characters", async () => {
-        await expect(consentIdFor(DECISION)).resolves.toMatch(CONSENT_ID_SHAPE);
+        await expect(consentIdFor(fields)).resolves.toMatch(CONSENT_ID_SHAPE);
     });
 });
 
 describe(recordConsent, () => {
-    it("stores a new decision once and audits it", async () => {
-        const { audits, rows, store } = memoryStore();
+    it("creates the subject and the domain on first use, stores the record once, and audits it", async () => {
+        const { audits, domains, records, store, subjects } = memoryConsentStore();
 
         const result = await recordConsent(store, DECISION, 42);
 
         expect(result.created).toBe(true);
-        expect(result.record.consentId).toBe(await consentIdFor(DECISION));
-        expect(rows.get(result.record.consentId)).toStrictEqual(result.record);
+        expect(result.record.consentId).toMatch(CONSENT_ID_SHAPE);
+        expect(result.record.domainId).toBe(await domainIdFor("Example.com"));
+        expect(records.get(result.record.consentId)).toStrictEqual(result.record);
+        expect(subjects.get(DECISION.subjectId)).toStrictEqual({ createdAt: 42, subjectId: DECISION.subjectId });
+        expect([...domains.values()]).toStrictEqual([{ domainId: result.record.domainId, host: "example.com" }]);
         expect(audits).toStrictEqual([{ action: "consent.recorded", at: 42, detail: result.record.consentId, subjectId: DECISION.subjectId }]);
     });
 
+    it("keeps the request's own fields on the stored record", async () => {
+        const { store } = memoryConsentStore();
+
+        const result = await recordConsent(store, { ...DECISION, choice: { version: 3 }, country: "DE", gpc: true, uiSource: "banner" }, 1);
+
+        expect(result.record).toMatchObject({ choice: { version: 3 }, country: "DE", gpc: true, type: "cookie_banner", uiSource: "banner" });
+    });
+
     it("returns the stored record on a retry and writes nothing", async () => {
-        const { audits, operations, store } = memoryStore();
+        const { audits, operations, store } = memoryConsentStore();
 
         const first = await recordConsent(store, DECISION, 42);
         operations.length = 0;
@@ -83,12 +79,12 @@ describe(recordConsent, () => {
 
         expect(retry.created).toBe(false);
         expect(retry.record).toStrictEqual(first.record);
-        expect(operations).toStrictEqual(["find"]);
+        expect(operations.filter((operation) => operation.startsWith("insert"))).toStrictEqual([]);
         expect(audits).toHaveLength(1);
     });
 
     it("keeps an earlier grant when a later withdrawal is recorded", async () => {
-        const { rows, store } = memoryStore();
+        const { records, store } = memoryConsentStore();
 
         const grant = await recordConsent(store, { ...DECISION, preferences: { marketing: true, necessary: true } }, 1);
         const withdrawal = await recordConsent(
@@ -99,8 +95,8 @@ describe(recordConsent, () => {
 
         expect(withdrawal.created).toBe(true);
         expect(withdrawal.record.consentId).not.toBe(grant.record.consentId);
-        expect(rows.size).toBe(2);
-        expect(rows.get(grant.record.consentId)?.preferences).toStrictEqual({ marketing: true, necessary: true });
+        expect(records.size).toBe(2);
+        expect(records.get(grant.record.consentId)?.preferences).toStrictEqual({ marketing: true, necessary: true });
     });
 });
 

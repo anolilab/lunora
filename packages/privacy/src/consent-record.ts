@@ -1,65 +1,121 @@
 /**
  * Append-only consent records. The store port has no update and no delete: a changed choice is a new record
  * at a later `givenAt`, and a record that already exists is returned unchanged. The app implements the port
- * over `consent_record` and `consent_audit`.
+ * over the `consent_*` tables.
  */
 
+/** A JSON object the request sent as is. The schema check happens before a value reaches this module. */
+type JsonObject = Readonly<Record<string, unknown>>;
+
 /** One decision. `preferences` maps each category to whether it was granted. */
-export interface ConsentRecord {
+interface ConsentRecord {
+    readonly choice?: JsonObject;
+    readonly consentAction?: string;
     readonly consentId: string;
+    readonly country?: string;
     readonly domainId: string;
+    readonly fingerprint?: string;
     readonly givenAt: number;
+    readonly gpc?: boolean;
+    readonly language?: string;
+    readonly metadata?: JsonObject;
     readonly policyId: string;
     readonly preferences: Readonly<Record<string, boolean>>;
+    readonly region?: string;
+    readonly subjectId: string;
+    readonly type: string;
+    readonly uiSource?: string;
+}
+
+/** What the request states. The host is resolved to a domain row, so the input carries it instead of `domainId`. */
+type ConsentInput = Omit<ConsentRecord, "consentId" | "domainId"> & { readonly host: string };
+
+interface ConsentSubject {
+    readonly createdAt: number;
+    readonly externalId?: string;
+    readonly identityProvider?: string;
+    readonly linkedAt?: number;
     readonly subjectId: string;
 }
 
-export interface ConsentAudit {
+interface ConsentDomain {
+    readonly domainId: string;
+    readonly host: string;
+}
+
+interface ConsentAudit {
     readonly action: string;
     readonly at: number;
     readonly detail?: string;
     readonly subjectId: string;
 }
 
-export interface ConsentStore {
+interface ConsentStore {
+    readonly findDomain: (domainId: string) => Promise<ConsentDomain | undefined>;
     readonly findRecord: (consentId: string) => Promise<ConsentRecord | undefined>;
+    readonly findSubject: (subjectId: string) => Promise<ConsentSubject | undefined>;
     readonly insertAudit: (entry: ConsentAudit) => Promise<void>;
+    readonly insertDomain: (domain: ConsentDomain) => Promise<void>;
     readonly insertRecord: (record: ConsentRecord) => Promise<void>;
+    readonly insertSubject: (subject: ConsentSubject) => Promise<void>;
+    /** Every record of the subject, oldest first. */
+    readonly listRecords: (subjectId: string) => Promise<ReadonlyArray<ConsentRecord>>;
 }
 
-export interface RecordConsentResult {
+interface RecordConsentResult {
     /** `false` when the same decision was already stored, so the request wrote nothing. */
     readonly created: boolean;
     readonly record: ConsentRecord;
 }
 
-export type ConsentInput = Omit<ConsentRecord, "consentId">;
+/** The first 16 bytes of SHA-256, hex. A collision between two decisions is not a realistic path. */
+const digestHex = async (value: string): Promise<string> => {
+    // eslint-disable-next-line n/no-unsupported-features/node-builtins -- WebCrypto is a global on Node 22 and workerd; the rule reads the bare name as the experimental node:crypto module
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
+
+    return [...digest.subarray(0, 16)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+};
+
+/** A domain's id depends only on its host, so every request from one host maps to one row. */
+const domainIdFor = async (host: string): Promise<string> => `dom_${await digestHex(JSON.stringify(["domain", host.toLowerCase()]))}`;
 
 /**
  * The id hashes the four fields that name one decision. Two different choices with the same `givenAt` for the
  * same subject, domain and policy collide by design: the first one stored is the one kept.
  */
-export const consentIdFor = async (input: Pick<ConsentRecord, "domainId" | "givenAt" | "policyId" | "subjectId">): Promise<string> => {
-    const bytes = new TextEncoder().encode(JSON.stringify([input.subjectId, input.domainId, input.policyId, input.givenAt]));
-    // eslint-disable-next-line n/no-unsupported-features/node-builtins -- WebCrypto is a global on Node 22 and workerd; the rule reads the bare name as the experimental node:crypto module
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+const consentIdFor = async (input: Pick<ConsentRecord, "domainId" | "givenAt" | "policyId" | "subjectId">): Promise<string> =>
+    `cns_${await digestHex(JSON.stringify([input.subjectId, input.domainId, input.policyId, input.givenAt]))}`;
 
-    return `cns_${[...digest.subarray(0, 16)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
-};
+/**
+ * Store one decision. The subject and the domain are created on first use. Retrying the same decision returns
+ * the stored record and writes no audit entry.
+ */
+const recordConsent = async (store: ConsentStore, input: ConsentInput, now: number): Promise<RecordConsentResult> => {
+    const { host, ...fields } = input;
+    const domainId = await domainIdFor(host);
 
-/** Store one decision. Retrying the same decision returns the stored record and writes no audit entry. */
-export const recordConsent = async (store: ConsentStore, input: ConsentInput, now: number): Promise<RecordConsentResult> => {
-    const consentId = await consentIdFor(input);
+    if ((await store.findSubject(input.subjectId)) === undefined) {
+        await store.insertSubject({ createdAt: now, subjectId: input.subjectId });
+    }
+
+    if ((await store.findDomain(domainId)) === undefined) {
+        await store.insertDomain({ domainId, host: host.toLowerCase() });
+    }
+
+    const consentId = await consentIdFor({ domainId, givenAt: input.givenAt, policyId: input.policyId, subjectId: input.subjectId });
     const existing = await store.findRecord(consentId);
 
     if (existing !== undefined) {
         return { created: false, record: existing };
     }
 
-    const record: ConsentRecord = { ...input, consentId };
+    const record: ConsentRecord = { ...fields, consentId, domainId };
 
     await store.insertRecord(record);
     await store.insertAudit({ action: "consent.recorded", at: now, detail: consentId, subjectId: input.subjectId });
 
     return { created: true, record };
 };
+
+export type { ConsentAudit, ConsentDomain, ConsentInput, ConsentRecord, ConsentStore, ConsentSubject, JsonObject, RecordConsentResult };
+export { consentIdFor, domainIdFor, recordConsent };

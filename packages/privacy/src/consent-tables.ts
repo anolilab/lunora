@@ -19,8 +19,9 @@ const consentExtension: SchemaExtension<Record<"audit" | "domain" | "policy" | "
             }).index("bySubject", ["subjectId"]),
 
             domain: defineTable({
+                domainId: v.string(),
                 host: v.string(),
-            }).index("byHost", ["host"]),
+            }).index("byDomainId", ["domainId"]),
 
             /** `categories` is a JSON array of category names, so the policy row holds its own purposes. */
             policy: defineTable({
@@ -32,15 +33,26 @@ const consentExtension: SchemaExtension<Record<"audit" | "domain" | "policy" | "
 
             /**
              * One row per decision. `consentId` is derived from the subject, domain, policy and `givenAt`, so a
-             * retried request writes nothing new. `preferences` is a JSON object of category to boolean.
+             * retried request writes nothing new. `preferences`, `choice` and `metadata` are JSON text. The rest are
+             * the request's own fields, kept as sent: the schema's contract, not an interpretation of it.
              */
             record: defineTable({
+                choice: v.optional(v.string()),
+                consentAction: v.optional(v.string()),
                 consentId: v.string(),
+                country: v.optional(v.string()),
                 domainId: v.string(),
+                fingerprint: v.optional(v.string()),
                 givenAt: v.number(),
+                gpc: v.optional(v.boolean()),
+                language: v.optional(v.string()),
+                metadata: v.optional(v.string()),
                 policyId: v.string(),
                 preferences: v.string(),
+                region: v.optional(v.string()),
                 subjectId: v.string(),
+                type: v.string(),
+                uiSource: v.optional(v.string()),
             })
                 .index("byConsentId", ["consentId"])
                 .index("bySubject", ["subjectId", "givenAt"]),
@@ -50,7 +62,10 @@ const consentExtension: SchemaExtension<Record<"audit" | "domain" | "policy" | "
                 externalId: v.optional(v.string()),
                 identityProvider: v.optional(v.string()),
                 linkedAt: v.optional(v.number()),
-            }).index("byExternalId", ["externalId"]),
+                subjectId: v.string(),
+            })
+                .index("bySubjectId", ["subjectId"])
+                .index("byExternalId", ["externalId"]),
         },
     },
 );
