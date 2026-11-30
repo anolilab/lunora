@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.453](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.452...@lunora/codegen@1.0.0-alpha.453) (2026-11-30)
+
+- perf(cli): print help without loading the sdk generators (#1779)
+
 ## @lunora/codegen [1.0.0-alpha.452](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.451...@lunora/codegen@1.0.0-alpha.452) (2026-11-30)
 
 - perf(do): remember that a shard has no changelog (#1773)

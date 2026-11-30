@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.518](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.517...@lunora/cli@1.0.0-alpha.518) (2026-11-30)
+
+- perf(cli): print help without loading the sdk generators (#1779)
+
 ## @lunora/cli [1.0.0-alpha.517](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.516...@lunora/cli@1.0.0-alpha.517) (2026-11-30)
 
 - perf(platform-node)!: close idle shards beyond a configurable cap (#1774)

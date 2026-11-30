@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.476](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.475...@lunora/config@1.0.0-alpha.476) (2026-11-30)
+
+- perf(cli): print help without loading the sdk generators (#1779)
+
 ## @lunora/config [1.0.0-alpha.475](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.474...@lunora/config@1.0.0-alpha.475) (2026-11-29)
 
 - perf(cli): keep light commands and dev status off the codegen and deploy graphs (#1772)
