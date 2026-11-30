@@ -4,7 +4,7 @@
  * a dev worker, another environment — can fit a tightening that production's
  * rows break, and the gate would then wave the change through to production.
  */
-import { readLinkedProject } from "@lunora/config";
+import { readLinkedProject } from "@lunora/config/cli";
 import { findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 
 import { normalizeAdminBaseUrl } from "./admin-url";

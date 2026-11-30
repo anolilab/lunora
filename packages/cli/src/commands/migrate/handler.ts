@@ -34,7 +34,7 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, 
 import { tmpdir } from "node:os";
 
 import { discoverMigrations, discoverSchema, readPackageDependencies } from "@lunora/codegen";
-import { isInteractive, promptSelect, promptText } from "@lunora/config";
+import { isInteractive, promptSelect, promptText } from "@lunora/config/cli";
 import { LunoraError } from "@lunora/errors";
 import { join } from "@visulima/path";
 import { Project } from "ts-morph";

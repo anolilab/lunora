@@ -42,7 +42,7 @@ import {
     refreshCodegenProject,
     runCodegen,
 } from "@lunora/codegen";
-import { resolveLazyFunctions } from "@lunora/config";
+import { resolveLazyFunctions } from "@lunora/config/cli";
 import { reconcileStudioAssets, WRANGLER_FILES, wranglerCodegenInputs } from "@lunora/config/cloudflare";
 import { consumeStudioWrite, STUDIO_WRITE_TEMP_SUFFIX } from "@lunora/config/studio-host";
 import { LunoraError } from "@lunora/errors";

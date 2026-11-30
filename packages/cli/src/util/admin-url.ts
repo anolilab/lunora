@@ -1,4 +1,4 @@
-import { readLiveDevServerState } from "@lunora/config";
+import { readLiveDevServerState } from "@lunora/config/cli";
 import { LunoraError } from "@lunora/errors";
 
 import type { Logger } from "./logger";

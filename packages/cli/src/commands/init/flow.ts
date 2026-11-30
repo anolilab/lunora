@@ -6,7 +6,7 @@
  * sign-off — keeping both render paths reading from `./theme`.
  */
 import type { StepBadgeName } from "@lunora/config";
-import { BADGES, isInteractive, LUNA_ART, LUNA_NAME, LUNA_SIGNOFF, paintAnswer } from "@lunora/config";
+import { BADGES, isInteractive, LUNA_ART, LUNA_NAME, LUNA_SIGNOFF, paintAnswer } from "@lunora/config/cli";
 
 import type { Logger } from "../../util/logger";
 import { logStep } from "../../util/logger";

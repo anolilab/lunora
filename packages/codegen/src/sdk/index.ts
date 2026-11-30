@@ -41,9 +41,6 @@ const SDK_TARGETS: Readonly<Record<string, SdkTarget>> = {
     swift: swiftTarget,
 };
 
-/** The accepted `--lang` values, sorted — for help text and error messages. */
-const SDK_LANGUAGES: ReadonlyArray<string> = Object.keys(SDK_TARGETS).toSorted((a, b) => a.localeCompare(b));
-
 /** The files a generation run writes, keyed by path relative to the output directory. */
 type SdkFiles = Record<string, string>;
 
@@ -99,7 +96,8 @@ const generateSdk = async (document: OpenRpcDocument, target: SdkTarget): Promis
     };
 };
 
-export { generateSdk, SDK_LANGUAGES, SDK_TARGETS };
+export { default as SDK_LANGUAGES } from "./languages";
+export { generateSdk, SDK_TARGETS };
 export type { SdkFiles, SdkResult };
 export type { OpenRpcDocument, OpenRpcMethod, RuntimeVerb, SdkMethod, SdkNamespace } from "./spec";
 export { isTypedSchema } from "./spec";

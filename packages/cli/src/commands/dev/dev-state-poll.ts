@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
 import type { DevServerState } from "@lunora/config";
-import { readLiveDevServerState } from "@lunora/config";
+import { readLiveDevServerState } from "@lunora/config/cli";
 
 /**
  * Re-read the live `.lunora/dev.json` record every `intervalMs` until `pick`

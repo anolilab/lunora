@@ -44,6 +44,10 @@
             "types": "./dist/sdk/index.d.ts",
             "import": "./dist/sdk/index.mjs"
         },
+        "./sdk/languages": {
+            "types": "./dist/sdk/languages.d.ts",
+            "import": "./dist/sdk/languages.mjs"
+        },
         "./package.json": "./package.json"
     },
     "publishConfig": {

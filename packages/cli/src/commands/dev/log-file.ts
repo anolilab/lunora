@@ -3,7 +3,7 @@ import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import type { DevServerState } from "@lunora/config";
-import { DEV_LOG_FILE } from "@lunora/config";
+import { DEV_LOG_FILE } from "@lunora/config/cli";
 
 /** Upper bound on how much of the capture log is read back — a long-lived run's log can grow unbounded. */
 const LOG_TAIL_MAX_BYTES = 256 * 1024;

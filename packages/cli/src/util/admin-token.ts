@@ -17,7 +17,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { DEV_VARS_FILE, parseDevVariableEntries } from "@lunora/config";
+import { DEV_VARS_FILE, parseDevVariableEntries } from "@lunora/config/cli";
 
 /** The `.dev.vars` key holding the worker's admin bearer. */
 const ADMIN_TOKEN_KEY = "LUNORA_ADMIN_TOKEN";

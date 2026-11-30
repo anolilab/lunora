@@ -14,7 +14,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { DEV_STATE_DIR, devServerPhase, isDevServerReady, readLiveDevServerState } from "@lunora/config";
+import { DEV_STATE_DIR, devServerPhase, isDevServerReady, readLiveDevServerState } from "@lunora/config/cli";
 import type { McpTool, ToolResult } from "@lunora/mcp";
 
 import isInsideDirectory from "../../util/path-containment";

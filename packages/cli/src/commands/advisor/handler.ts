@@ -4,7 +4,7 @@ import { isAbsolute, join } from "node:path";
 import type { AdvisorMap, BaselineComparison, Finding } from "@lunora/advisor";
 import { compareToBaseline, parseAdvisorMap, scoreAdvisor } from "@lunora/advisor";
 import { runCodegen } from "@lunora/codegen";
-import { resolveLazyFunctions } from "@lunora/config";
+import { resolveLazyFunctions } from "@lunora/config/cli";
 import { wranglerCodegenInputs } from "@lunora/config/cloudflare";
 
 import type { CommandHandler } from "../../util/command";

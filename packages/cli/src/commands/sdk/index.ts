@@ -1,4 +1,4 @@
-import { SDK_LANGUAGES } from "@lunora/codegen/sdk";
+import SDK_LANGUAGES from "@lunora/codegen/sdk/languages";
 import type { Command, CommandExecute, CreateOptions, Toolbox } from "@visulima/cerebro";
 
 const sdkCommand: Command = {
@@ -18,8 +18,10 @@ const sdkCommand: Command = {
         }),
     name: "sdk",
     options: [
-        // The accepted values come from the target registry rather than a
-        // second list here — a new target must not need this file edited too.
+        // The accepted values come from codegen's language list, which a test
+        // holds equal to the target registry — a new target must not need this
+        // file edited too. The list, not the registry: registration runs on
+        // every invocation, and the registry evaluates all eight generators.
         { description: `Target language: ${SDK_LANGUAGES.join(" | ")}`, name: "lang", type: String },
         { description: "Output directory (default ./sdk/<lang>)", name: "out", type: String },
         {

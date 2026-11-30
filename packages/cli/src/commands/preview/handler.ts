@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { readServiceBindings, SCHEMA_SNAPSHOT_FILENAME } from "@lunora/codegen";
-import { generateSecretValue } from "@lunora/config";
+import { generateSecretValue } from "@lunora/config/cli";
 import { applyModify, findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 
 import { cloudflareRestRequest } from "../../../../../shared/cloudflare-rest";

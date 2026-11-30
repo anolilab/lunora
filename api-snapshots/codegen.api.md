@@ -2023,6 +2023,12 @@ const generateSdk: (document: OpenRpcDocument, target: SdkTarget) => Promise<Sdk
 const isTypedSchema: (schema: Record<string, unknown> | undefined) => boolean;
 ```
 
+## `@lunora/codegen/sdk/languages`
+
+### `default` (const)
+
+Re-exported from `@lunora/codegen/sdk` — signature tracked in that section.
+
 ## Referenced internal declarations
 
 Not exported, and reachable only through a signature above. Their members

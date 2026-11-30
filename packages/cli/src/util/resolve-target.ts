@@ -12,7 +12,7 @@
  * The admin token is intentionally NOT read from the link file — links carry
  * only public identifiers, never secrets.
  */
-import { readLinkedProject } from "@lunora/config";
+import { readLinkedProject } from "@lunora/config/cli";
 
 interface ResolveWorkerUrlInputs {
     cwd: string;

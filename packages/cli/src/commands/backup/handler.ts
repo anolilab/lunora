@@ -24,7 +24,7 @@
  */
 import { join } from "node:path";
 
-import { isInteractive, promptYesNo } from "@lunora/config";
+import { isInteractive, promptYesNo } from "@lunora/config/cli";
 import type { BackupManifestEntry, BackupRetentionPreview, PrunedBackups } from "@lunora/runtime";
 import { backupObjectKeyOfManifest } from "@lunora/runtime";
 

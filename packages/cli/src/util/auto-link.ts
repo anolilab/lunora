@@ -13,7 +13,7 @@
  * The parser is Cloudflare-shaped (`*.workers.dev`, `wrangler deploy` stdout)
  * and lives behind the Cloudflare deploy path; it is not a target-neutral seam.
  */
-import { readLinkedProject, writeLinkedProject } from "@lunora/config";
+import { readLinkedProject, writeLinkedProject } from "@lunora/config/cli";
 
 import type { Logger } from "./logger";
 import readWranglerName from "./wrangler-name";

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { SchemaIR } from "@lunora/codegen";
 import { discoverSchema } from "@lunora/codegen";
 import type { LinkedProject } from "@lunora/config";
-import { readLinkedProject, readProjectManifest } from "@lunora/config";
+import { readLinkedProject, readProjectManifest } from "@lunora/config/cli";
 import type { BindingManifest } from "@lunora/config/cloudflare";
 import { findWranglerFile } from "@lunora/config/cloudflare";
 import { parse as parseJsonc } from "jsonc-parser";

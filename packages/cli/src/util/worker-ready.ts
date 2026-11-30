@@ -14,7 +14,7 @@
  */
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { readDevServerState, updateDevServerState } from "@lunora/config";
+import { readDevServerState, updateDevServerState } from "@lunora/config/cli";
 
 import type { ReadinessProbe } from "./dev-probe";
 import { defaultProbe, POLL_INTERVAL_MS, resolveReadyTimeoutMs } from "./dev-probe";

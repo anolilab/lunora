@@ -7,7 +7,7 @@
  * It is purely informational logging — it never fails a deploy — and is skipped
  * in `--format json` mode by the caller so it can't corrupt the JSON document.
  */
-import { readLinkedProject } from "@lunora/config";
+import { readLinkedProject } from "@lunora/config/cli";
 
 import type { Logger } from "./logger";
 import readWranglerName from "./wrangler-name";

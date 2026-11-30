@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import type { DevProcessSpawner } from "@lunora/config";
-import { DEFAULT_BUNDLE_META_PATH, resolveLazyFunctions } from "@lunora/config";
+import { DEFAULT_BUNDLE_META_PATH, resolveLazyFunctions } from "@lunora/config/cli";
 
 import type { ApiSpec } from "../../util/api-spec";
 import { parseApiSpec } from "../../util/api-spec";

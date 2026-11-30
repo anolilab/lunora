@@ -2345,11 +2345,27 @@ Re-exported from `@lunora/config` — signature tracked in that section.
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
+### `BADGES` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
 ### `BADGE_COLUMN_WIDTH` (const)
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
+### `DEFAULT_BUNDLE_META_PATH` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
 ### `DEFAULT_DEPLOY_TARGET` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `DEV_LOG_FILE` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `DEV_STATE_DIR` (const)
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
@@ -2425,6 +2441,10 @@ Re-exported from `@lunora/config` — signature tracked in that section.
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
+### `clearDevServerState` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
 ### `deployTargetIds` (const)
 
 Re-exported from `@lunora/config` — signature tracked in that section.
@@ -2441,7 +2461,19 @@ Re-exported from `@lunora/config` — signature tracked in that section.
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
+### `devServerPhase` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `ensureGitignoreEntries` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
 ### `execArgsFor` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `formatLunoraEvent` (const)
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
@@ -2453,11 +2485,19 @@ Re-exported from `@lunora/config` — signature tracked in that section.
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
+### `isDevServerReady` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
 ### `isInteractive` (const)
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
 ### `isPlaceholderValue` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `isRecordedProcessCurrent` (const)
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
@@ -2477,7 +2517,31 @@ Re-exported from `@lunora/config` — signature tracked in that section.
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
+### `paintAnswer` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
 ### `parseDevVariableEntries` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `promptSelect` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `promptText` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `promptYesNo` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `readDevServerState` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `readDevVariablesRecord` (const)
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
@@ -2486,6 +2550,10 @@ Re-exported from `@lunora/config` — signature tracked in that section.
 Re-exported from `@lunora/config` — signature tracked in that section.
 
 ### `readLiveDevServerState` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `readProjectDependencies` (const)
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 
@@ -2518,6 +2586,10 @@ Re-exported from `@lunora/config` — signature tracked in that section.
 Re-exported from `@lunora/config` — signature tracked in that section.
 
 ### `toolchainExecArgs` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `updateDevServerState` (const)
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 

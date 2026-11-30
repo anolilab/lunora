@@ -2,7 +2,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
 import type { DevServerState } from "@lunora/config";
-import { clearDevServerState, devServerPhase, isRecordedProcessCurrent, readDevServerState } from "@lunora/config";
+import { clearDevServerState, devServerPhase, isRecordedProcessCurrent, readDevServerState } from "@lunora/config/cli";
 
 import { heapExhaustedAdvice } from "../../util/dev-heap";
 import type { ReadinessProbe } from "../../util/dev-probe";

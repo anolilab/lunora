@@ -7,7 +7,8 @@
  * reconcile against and `env diff` needs to compare. The command runner is
  * injectable so tests can stub the wrangler invocation.
  */
-import { resolveDeployDriver, resolveProjectTarget } from "@lunora/config";
+import { resolveProjectTarget } from "@lunora/config";
+import { resolveDeployDriver } from "@lunora/config/cli";
 
 import { detectPackageManager, toolchainExecArgs } from "./detect-package-manager";
 import { defaultSpawner } from "./spawn";
