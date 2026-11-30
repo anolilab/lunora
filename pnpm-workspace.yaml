@@ -426,7 +426,7 @@ catalogs:
     fflate: 0.8.3
     csv-parse: 7.0.3
     "@anolilab/commitlint-config": 11.0.0
-    "@anolilab/textlint-config": 13.0.6
+    "@anolilab/textlint-config": 14.0.0
     "@commitlint/cli": ^21.3.0
     "@commitlint/config-conventional": ^21.3.0
     cz-conventional-changelog: ^3.3.0
