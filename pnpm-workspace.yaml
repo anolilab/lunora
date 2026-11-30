@@ -76,16 +76,16 @@ overrides:
   # BetterAuthOptions", pointing at two .pnpm paths). Keep this in lockstep with
   # `catalogs.auth.jose`; better-auth peers `^6.1.0`, so a 6.x catalog bump is safe
   # to mirror here.
-  jose: 6.2.15
+  jose: 6.2.18
   # One copy of `@opentelemetry/api` across the graph. `@better-auth/core` declares it
   # as an optional peer (`^1.9.0`), and with autoInstallPeers pnpm fills that peer at
   # the newest matching release (1.10.0), so drizzle and better-auth then resolve
   # against two different `@opentelemetry/api` instances and their types diverge.
-  "@opentelemetry/api": 1.9.1
+  "@opentelemetry/api": 1.10.0
   # One copy of `kysely`. `@better-auth/core` takes it as a peer, and one consumer still
   # resolves 0.29.6 while the `sql` catalog is 0.29.8; the two instances give
   # `@better-auth/core` two peer contexts whose types do not unify in @lunora/auth.
-  kysely: 0.29.8
+  kysely: 0.29.9
   # One copy of `postgres`. `drizzle-orm` 1.0 takes it as an optional peer, and with
   # autoInstallPeers pnpm fills the peer at 4.0.0 in one context while `@lunora/hyperdrive`
   # uses 3.x, so the two drizzle instances' `SQL` types stop unifying.
@@ -306,31 +306,31 @@ catalogs:
     # peers on them. A version still inside the 1440-minute maturity window needs
     # an exact name@version entry in `minimumReleaseAgeExclude`, dropped once it
     # ages out.
-    ai: 7.0.127
-    "@ai-sdk/provider-utils": 5.0.53
-    workers-ai-provider: 4.0.0
-    "@ai-sdk/anthropic": 4.0.71
-    # 4.0.87 is the google release pinned to the same `@ai-sdk/provider` 4.0.21 /
-    # `provider-utils` 5.0.53 as `@ai-sdk/openai` 4.0.83 — any other google
+    ai: 7.0.184
+    "@ai-sdk/provider-utils": 5.0.85
+    workers-ai-provider: 4.0.1
+    "@ai-sdk/anthropic": 4.0.111
+    # 4.0.128 is the google release pinned to the same `@ai-sdk/provider` 4.0.39 /
+    # `provider-utils` 5.0.85 as `@ai-sdk/openai` 4.0.125 — any other google
     # version installs a second copy of both.
-    "@ai-sdk/google": 4.0.87
-    "@ai-sdk/openai": 4.0.83
+    "@ai-sdk/google": 4.0.128
+    "@ai-sdk/openai": 4.0.125
   build:
-    "@babel/core": ^8.1.0
+    "@babel/core": ^8.1.4
     "@babel/preset-react": ^8.0.1
     # Types-and-tests only for `@lunora/rspack`, which declares both as optional
     # peers and speaks their plugin APIs structurally — nothing here is bundled.
-    "@rsbuild/core": ^2.3.0
-    "@rspack/core": ^2.3.0
-    "@visulima/packem": 4.0.4
+    "@rsbuild/core": ^2.3.5
+    "@rspack/core": ^2.3.4
+    "@visulima/packem": 4.0.6
     "babel-plugin-react-compiler": 1.0.0
-    "babel-preset-solid": ^1.9.16
+    "babel-preset-solid": ^1.9.19
     esbuild: ^0.28.2
     "rollup-plugin-svelte": ^7.2.3
     "unplugin-vue": ^8.0.1
   dev:
     "@total-typescript/ts-reset": ^0.6.1
-    "@tsconfig/node24": ^24.0.5
+    "@tsconfig/node24": ^24.0.6
     cross-env: ^10.1.0
   lint:
     # Held at 28.0.1: 28.1.x turns on ~20 new `unicorn/*` rules (filename-case,
@@ -344,29 +344,29 @@ catalogs:
     # thousands of findings, none of them in code this change touches. Adopting it is
     # its own sweep, not a dep bump.
     "@anolilab/eslint-config": 28.0.1
-    "@anolilab/prettier-config": 10.0.3
-    "@typescript-eslint/parser": 8.71.0
-    "@eslint-react/eslint-plugin": 5.24.4
+    "@anolilab/prettier-config": 10.0.4
+    "@typescript-eslint/parser": 8.74.0
+    "@eslint-react/eslint-plugin": 5.30.7
     "@ospm/eslint-plugin-react-unhookify": ^1.0.2
-    eslint: 10.12.0
+    eslint: 10.16.0
     eslint-plugin-jsx-a11y: ^6.10.2
     eslint-plugin-react: ^7.37.5
     eslint-plugin-react-compiler: ^19.1.0-rc.2
     eslint-plugin-react-hooks: 7.1.1
     eslint-plugin-react-perf: ^3.4.0
-    eslint-plugin-react-refresh: 0.5.7
-    eslint-plugin-svelte: ^3.23.1
-    eslint-plugin-vue: ^10.12.0
-    svelte-eslint-parser: ^1.10.0
-    vue-eslint-parser: ^10.4.1
-    "@tanstack/eslint-plugin-query": 5.104.1
-    eslint-plugin-react-you-might-not-need-an-effect: 1.0.2
-    eslint-plugin-testing-library: 7.16.2
+    eslint-plugin-react-refresh: 0.5.8
+    eslint-plugin-svelte: ^3.24.1
+    eslint-plugin-vue: ^10.12.1
+    svelte-eslint-parser: ^1.13.0
+    vue-eslint-parser: ^10.4.2
+    "@tanstack/eslint-plugin-query": 5.108.4
+    eslint-plugin-react-you-might-not-need-an-effect: 1.3.3
+    eslint-plugin-testing-library: 7.16.3
     eslint-plugin-validate-jsx-nesting: ^0.1.1
-    fallow: 3.34.0
+    fallow: 3.51.0
     husky: ^9.1.7
-    "@anolilab/oxfmt-config": 1.0.8
-    "@anolilab/oxlint-config": 2.0.2
+    "@anolilab/oxfmt-config": 1.0.9
+    "@anolilab/oxlint-config": 2.0.3
     # Pinned to the versions @anolilab/oxlint-config uses. oxlint resolves jsPlugins from
     # the root node_modules, so without these it loads the older copy @anolilab/eslint-config
     # brings in (sonarjs 4.0.3 has no `vitest-mock-at-module-scope`) and fails at config load.
@@ -374,16 +374,16 @@ catalogs:
     eslint-plugin-no-secrets: 2.3.3
     eslint-plugin-regexp: 3.3.1
     eslint-plugin-sonarjs: 4.2.2
-    oxlint-plugin-react-doctor: 0.9.18
+    oxlint-plugin-react-doctor: 0.9.21
     oxfmt: 0.74.0
-    oxlint: 1.89.0
-    oxlint-tsgolint: 7.0.2004
-    prettier: 3.9.9
-    prettier-plugin-svelte: 4.1.1
+    oxlint: 1.95.0
+    oxlint-tsgolint: 7.0.2009
+    prettier: 3.10.1
+    prettier-plugin-svelte: 4.2.0
     # Bump `version` in .github/workflows/react-doctor.yml to match. Nothing
     # enforces the pair, and CI running an older tool than the repo installs
     # reports findings a contributor cannot reproduce locally.
-    react-doctor: 0.9.14
+    react-doctor: 0.9.23
   node:
     # Exact-pinned (no caret): apps/cloud's build box ships a byte-for-byte copy
     # of this version's `dist/acorn.mjs` in `containers/build/vendor/` (the box
@@ -402,30 +402,30 @@ catalogs:
     # parity fixtures in
     # `packages/config/__tests__/dev-variables-format.test.ts` are the tripwire)
     # rather than floated in on a range.
-    dotenv: 18.0.5
+    dotenv: 18.0.10
     # Exact-pinned for the same reason as dotenv: the expansion wrangler's
     # `loadDotEnv` applies to `.env` values in dev (4.156 bundles 12.0.2), which
     # `@lunora/config`'s dev env check repeats to see the values the worker sees.
     dotenv-expand: 12.0.2
     fast-glob: ^3.3.3
     picomatch: ^4.0.7
-    rimraf: 6.1.3
-    semver: ^7.8.5
+    rimraf: 6.1.4
+    semver: ^7.8.6
   prod:
     adm-zip: 0.6.1
     fflate: 0.8.3
     csv-parse: 7.0.3
-    "@anolilab/commitlint-config": 10.1.3
+    "@anolilab/commitlint-config": 10.1.5
     "@anolilab/textlint-config": 13.0.6
-    "@commitlint/cli": ^21.2.4
-    "@commitlint/config-conventional": ^21.2.4
+    "@commitlint/cli": ^21.3.0
+    "@commitlint/config-conventional": ^21.3.0
     cz-conventional-changelog: ^3.3.0
     # Exact-pinned: patches/@visulima__vis@6.6.0.patch makes the release publish the manifest the
     # version step wrote, not the pre-version one with every internal range still at its old
     # floor (#1666). On a bump, check upstream fixed it, else regenerate the patch.
     "@visulima/vis": 6.6.0
     "@visulima/tabular": 4.1.0
-    "@visulima/error": 6.1.0
+    "@visulima/error": 6.1.1
   test:
     "@codspeed/vitest-plugin": 5.7.1
     # Held at 4.x. Vitest 5 moved benchmarks off the top-level `bench` export onto
@@ -437,12 +437,12 @@ catalogs:
     # 5.7.1 and the 6.0.0 betas all declare `vitest: ^3.2 || ^4`. Locally the plugin
     # is a pass-through so this fails only in CodSpeed CI. Move all four together
     # once the plugin ships vitest 5 support (and `@vitest/expect` with them).
-    "@vitest/coverage-v8": 4.1.10
-    "@vitest/expect": 4.1.10
-    "@vitest/ui": 4.1.10
-    fake-indexeddb: 6.2.5
-    fast-check: 4.10.2
-    vitest: 4.1.11
+    "@vitest/coverage-v8": 4.1.12
+    "@vitest/expect": 4.1.12
+    "@vitest/ui": 4.1.12
+    fake-indexeddb: 6.2.8
+    fast-check: 4.11.0
+    vitest: 4.1.12
   tsc:
     # Pinned to 6.0.3 — see the `typescript` override above. Bumping this to 7.x
     # installs nothing (the override wins) and only makes the catalog lie.
@@ -453,7 +453,7 @@ catalogs:
   types:
     "@standard-schema/spec": 1.1.0
     "@types/dockerode": ^4.0.2
-    "@types/node": 26.6.4
+    "@types/node": 26.6.11
     "@types/picomatch": ^4.0.3
     "@types/semver": ^7.8.0
     "@types/ws": ^8.18.2
@@ -477,7 +477,7 @@ catalogs:
     # That leg has never been run — it was outstanding at 1.3.5 too, so 1.3.6 does not
     # cross a line 1.3.5 was on the safe side of. Types and the 89 local specs pass.
     "@cloudflare/playwright": 1.3.6
-    "@cloudflare/vitest-plugin": ^1.4.12
+    "@cloudflare/vitest-plugin": ^1.10.1
     # PATCHED (patches/@cloudflare__workers-types@5.20261004.1.patch), and the patch
     # is version-pinned in `patchedDependencies` — so this range must be exact, not a
     # caret: upstream publishes daily, and any drift makes the patch unused, which is
@@ -527,21 +527,21 @@ catalogs:
     # has `@opentelemetry/api` keeps exactly one copy: the API relies on a
     # module-global registry, and two instances mean a library's spans register
     # against a provider nobody reads.
-    "@opentelemetry/api": 1.9.1
+    "@opentelemetry/api": 1.10.0
   tooling:
     # Sqlite driver shared by @lunora/auth (Kysely test adapter) and
     # @lunora/platform-node (the Node host's durable storage).
     "@types/better-sqlite3": ^9.6.0
-    "better-sqlite3": ^13.0.3
+    "better-sqlite3": ^13.2.0
     # WebSocket upgrades on the Node host (`@lunora/platform-node`). Pinned at the
     # patched 8.21 line the `ws@>=8.0.0 <8.21.0` override above already resolves to.
-    ws: ^8.22.1
+    ws: ^8.23.1
     # Cron expression parsing shared by @lunora/scheduler and
     # @lunora/platform-node's scheduler host. `@visulima/cron-parser` is a
     # zero-dependency ESM parser with a `cloudflare` dialect, so one parser
     # serves the runtime validator, codegen and the Node host — and replaces the
     # CommonJS `cron-parser` + its `luxon` dependency everywhere.
-    "@visulima/cron-parser": 2.0.0
+    "@visulima/cron-parser": 2.0.1
     dockerode: ^5.0.1
     # Model-layer renderer for `lunora sdk generate`: JSON Schema -> dataclasses
     # in 19 languages. Only the generated SDK's *models* come from quicktype —
@@ -552,20 +552,20 @@ catalogs:
     jiti: ^2.7.0
     # pprof protobuf encode/decode (DataDog, pure JS, MIT) for @lunora/platform-node's
     # on-demand Node profiler. Pinned to a release more than two weeks old.
-    pprof-format: 2.3.1
+    pprof-format: 2.4.0
     quicktype-core: ^26.0.0
     ts-morph: ^28.0.0
   # Terminal runtime for the `lunora` binary (@lunora/cli) and the scaffolding it
   # shares with @lunora/config. All @visulima/* are exact-pinned per the repo
   # convention; react-reconciler is the custom renderer behind @visulima/tui.
   cli:
-    "@bomb.sh/tab": 0.0.22
-    "@visulima/cerebro": 4.0.1
+    "@bomb.sh/tab": 0.0.23
+    "@visulima/cerebro": 4.0.2
     "@visulima/colorize": 3.0.0
     "@visulima/find-ai-runner": 1.0.2
-    "@visulima/fs": 7.0.0
-    "@visulima/package": 6.0.0
-    "@visulima/pail": 6.0.0
+    "@visulima/fs": 7.0.1
+    "@visulima/package": 6.0.1
+    "@visulima/pail": 6.0.1
     "@visulima/path": 5.0.0
     "@visulima/spinner": 1.0.1
     # v4 split the library: `@visulima/tui` keeps the runtime (`render`) plus the
@@ -574,7 +574,7 @@ catalogs:
     # prompts import CommandPalette/ConfirmInput/SelectInput/Spinner/TextInput from
     # there now. tui-kit peers `@visulima/tui` EXACTLY, so bump the two together.
     "@visulima/tui": 5.0.0
-    "@visulima/tui-kit": 1.0.34
+    "@visulima/tui-kit": 1.0.35
     giget: 3.3.1
     # The runtime TypeScript loader `lunora eval` uses to execute a discovered
     # `*.eval.ts` (and everything it imports) on plain Node. Pure JavaScript, no
@@ -583,7 +583,7 @@ catalogs:
     jiti: ^2.7.0
     magic-string: ^1.4.5
     react-reconciler: ^0.33.0
-    smol-toml: 1.9.0
+    smol-toml: 1.9.1
   vite:
     # Exact-pinned: this plugin has shipped dev-runner regressions before (1.40.0 threw
     # from `getWorkerEntryExportTypes` on the Worker entry, unmentioned in its
@@ -604,14 +604,14 @@ catalogs:
     # `ctx.exports` path needs (issue #956). 1.62.x pinned workerd 1.20261001.1, which
     # has none. `pnpm run e2e` on 1.63.1 is the check that the Workflows path still runs.
     "@cloudflare/vite-plugin": 1.63.1
-    "@tailwindcss/cli": ^4.3.3
-    "@tailwindcss/vite": ^4.3.3
-    "@visulima/vite-overlay": 2.0.41
+    "@tailwindcss/cli": ^4.3.5
+    "@tailwindcss/vite": ^4.3.5
+    "@visulima/vite-overlay": 2.0.42
     es-module-lexer: ^2.3.2
     jsonc-parser: ^3.3.1
-    tailwindcss: ^4.3.3
+    tailwindcss: ^4.3.5
     tw-animate-css: ^1.4.0
-    vite: ^8.3.5
+    vite: ^8.4.0
   data:
     # EXACT-pinned, and not because of a patch. `@lunora/seed`'s public contract is
     # that `copycat.email("alice")` yields the same string forever -- re-seeding a
@@ -640,10 +640,10 @@ catalogs:
     # apps/docs). That one is docs tooling; this is the declared runtime dep.
     yaml: ^2.9.1
   i18n:
-    "@lingui/core": ^6.11.0
-    "@lingui/message-utils": ^6.11.0
+    "@lingui/core": ^6.12.0
+    "@lingui/message-utils": ^6.12.0
   ui:
-    "@base-ui/react": 1.8.0
+    "@base-ui/react": 1.9.0
     "@fontsource-variable/geist": ^5.3.0
     "@fontsource-variable/geist-mono": ^5.3.0
     "@fontsource/geist": ^5.3.0
@@ -652,7 +652,7 @@ catalogs:
     "@hugeicons/react": ^1.1.10
     class-variance-authority: ^0.7.1
     clsx: ^2.1.1
-    shadcn: ^4.23.0
+    shadcn: ^4.23.1
     # Markdown renderer for the Studio assistant's replies. Chosen over
     # `react-markdown` (whose API it is deliberately compatible with) for the
     # hardening it ships — `rehype-harden` + `rehype-sanitize` — which matters
@@ -663,16 +663,16 @@ catalogs:
     # It pulls mermaid and shiki, both of which its build code-splits into their
     # own chunks, so a panel that renders neither a diagram nor a highlighted
     # block does not download them.
-    streamdown: ^2.7.1
-    tailwind-merge: ^3.7.0
+    streamdown: ^2.8.1
+    tailwind-merge: ^3.7.1
   frontend:
     # Meta-frameworks the `@lunora/astro` / `@lunora/nuxt` integrations build against.
-    astro: 7.4.7
-    "@nuxt/kit": ^4.6.3
+    astro: 7.4.13
+    "@nuxt/kit": ^4.7.0
     diff: ^9.0.0
     html-to-image: ^1.11.13
-    motion: ^14.9.0
-    recharts: ^3.10.1
+    motion: ^14.14.0
+    recharts: ^3.11.3
     "@solidjs/testing-library": ^0.8.10
     # Held as a set. `@tanstack/db` and `@tanstack/react-db` are pre-1.0, so their
     # minors are breaking: 0.6 -> 0.8 and 0.1 -> 0.3 are four breaking bumps between
@@ -696,32 +696,32 @@ catalogs:
     # Exact, not a caret: 5.102.8 satisfies `^5.101.4`, so only an exact pin holds.
     "@tanstack/react-query": 5.101.4
     "@tanstack/react-router": ^1.170.46
-    "@tanstack/react-start": ^1.169.4
+    "@tanstack/react-start": ^1.170.0
     # Held at v8: v9 rewrote the row-model API (`getCoreRowModel()` /
     # `getSortedRowModel()` as options are gone, replaced by table-core 9 +
     # @tanstack/react-store features). @lunora/studio's data browser is built on
     # the v8 shape, so moving is a migration, not a dep bump.
     "@tanstack/react-table": ^9.3.1
-    "@tanstack/react-virtual": ^3.14.25
-    "@sveltejs/vite-plugin-svelte": ^7.3.1
+    "@tanstack/react-virtual": ^3.14.29
+    "@sveltejs/vite-plugin-svelte": ^7.3.2
     svelte-check: ^4.7.8
     "@testing-library/dom": ^10.4.2
     "@testing-library/jest-dom": ^7.0.1
     "@testing-library/react": ^16.3.3
     "@testing-library/svelte": ^5.4.2
     "@testing-library/vue": ^8.1.0
-    "@vitejs/plugin-vue": ^6.0.10
+    "@vitejs/plugin-vue": ^6.0.11
     vue-tsc: ^3.3.14
-    "@types/react": ^19.3.0
+    "@types/react": ^19.3.3
     "@types/react-dom": ^19.3.0
     "@xyflow/react": ^12.12.1
     jsdom: ^30.1.3
     react: ^19.3.1
     react-dom: ^19.3.1
-    solid-js: ^1.9.18
-    svelte: ^5.57.3
-    vite-plugin-solid: ^2.11.15
-    vue: ^3.5.44
+    solid-js: ^1.9.20
+    svelte: ^5.59.2
+    vite-plugin-solid: ^2.11.17
+    vue: ^3.5.46
   # Solid 2.0 RC toolchain, kept OUT of the `frontend` catalog so the two majors move
   # independently: `@lunora/solid` peers `^1.9.0 || ^2.0.0-rc.0` and is tested on both.
   #
@@ -748,11 +748,11 @@ catalogs:
   # registry/auth-ui-angular/). Pinned at the higher of the two versions that
   # had drifted apart before this catalog existed.
   angular:
-    "@angular/common": ^22.2.4
-    "@angular/compiler": ^22.2.4
-    "@angular/compiler-cli": ^22.2.4
-    "@angular/core": ^22.2.4
-    "@angular/platform-browser": ^22.2.4
+    "@angular/common": ^22.3.0
+    "@angular/compiler": ^22.3.0
+    "@angular/compiler-cli": ^22.3.0
+    "@angular/core": ^22.3.0
+    "@angular/platform-browser": ^22.3.0
     rxjs: ^7.8.2
     zone.js: ^0.16.3
   # Expo SDK 57 native stack for examples/expo (the @lunora/react-native demo).
@@ -761,29 +761,29 @@ catalogs:
   # react-native@1000.0.0 placeholder.
   expo:
     "@react-native-async-storage/async-storage": 3.1.1
-    expo: ~57.0.26
-    expo-constants: ~57.0.20
-    expo-dev-client: ~57.0.19
-    expo-linking: ~57.0.11
-    expo-modules-core: ~57.0.20
-    expo-network: ~57.0.2
+    expo: ~57.0.34
+    expo-constants: ~57.0.25
+    expo-dev-client: ~57.0.22
+    expo-linking: ~57.0.14
+    expo-modules-core: ~57.0.26
+    expo-network: ~57.0.3
     expo-secure-store: ~57.0.4
     expo-status-bar: ~57.0.1
     expo-web-browser: ~57.0.3
     react-native: 0.86.3
-    react-native-safe-area-context: ~5.10.1
+    react-native-safe-area-context: ~5.11.1
   mail:
-    "@visulima/email": 4.2.0
+    "@visulima/email": 4.2.1
     "@react-email/render": 2.1.0
-    "postal-mime": 4.0.8
+    "postal-mime": 4.2.1
   notify:
-    "@visulima/notification": 2.0.2
+    "@visulima/notification": 2.0.3
   mcp:
     "@modelcontextprotocol/sdk": ^1.32.2
     # The SDK's eval-free JSON Schema provider (`sdk/validation/cfworker`) needs
     # this optional SDK peer; the Ajv default compiles with `new Function`, which
     # workerd refuses. Keep in the SDK's peer range.
-    "@cfworker/json-schema": ^4.1.4
+    "@cfworker/json-schema": ^4.1.7
   # Client-side upload SDK (@lunora/storage /upload handler + framework upload
   # hooks). `@visulima/storage` is the server-side resumable upload handler
   # (TUS / chunked-REST / multipart over R2 via its aws-light provider);
@@ -794,7 +794,7 @@ catalogs:
     # Incremental SHA-256 for @lunora/runtime's restore: WebCrypto digests only a
     # whole buffer, and a multipart-assembled object never sits in memory whole.
     "@noble/hashes": 2.4.0
-    "@visulima/storage": 3.0.0
+    "@visulima/storage": 3.0.1
     "@visulima/storage-client": 1.0.9
     # aws4fetch is @visulima/storage's Workers-friendly S3 signer, an optional
     # peer pulled in by the `aws-light` provider that backs `createR2UploadStorage`.
@@ -825,25 +825,25 @@ catalogs:
   # helper — both optional peer + devDep (mirrors @cloudflare/playwright on
   # @lunora/browser), loaded lazily so neither is required for raw-key custody.
   web3:
-    "@coinbase/cdp-sdk": 1.57.1
-    "@solana/kit": 8.4.0
-    "@x402/core": 2.28.0
-    "@x402/evm": 2.28.0
-    "@x402/fetch": 2.28.0
-    "@x402/svm": 2.28.0
+    "@coinbase/cdp-sdk": 1.62.0
+    "@solana/kit": 8.6.0
+    "@x402/core": 2.32.0
+    "@x402/evm": 2.32.0
+    "@x402/fetch": 2.32.0
+    "@x402/svm": 2.32.0
     "@coinbase/x402": 2.1.0
-    viem: 2.57.2
+    viem: 2.58.8
   # Payment provider SDKs (@lunora/payment). Stripe is the first-class adapter and
   # the only one an example app installs; the rest are devDeps the provider
   # adapters type against and take as optional peers. dinero.js is the money
   # arithmetic in the shipped surface.
   payment:
     "@polar-sh/sdk": 0.49.0
-    autumn-js: 1.3.51
-    creem: 1.13.0
+    autumn-js: 1.6.71
+    creem: 1.14.0
     dinero.js: 2.0.2
-    dodopayments: 2.52.0
-    stripe: 23.0.0
+    dodopayments: 2.63.1
+    stripe: 23.2.0
   # Docs site (apps/docs) — TanStack Start + Vite + fumadocs marketing/docs app.
   # Isolated catalog so the heavy web stack (three.js, fumadocs 17, radix, …)
   # never perturbs the framework packages' version pins.
@@ -856,56 +856,56 @@ catalogs:
     # thousands of findings, none of them in code this change touches. Adopting it is
     # its own sweep, not a dep bump.
     "@anolilab/eslint-config": 28.0.1
-    "@anolilab/prettier-config": 10.0.3
-    "@babel/core": ^8.1.0
-    "@c15t/react": 2.3.0
-    "@eslint-react/eslint-plugin": 5.24.4
-    "@eslint/css": 2.0.0
+    "@anolilab/prettier-config": 10.0.4
+    "@babel/core": ^8.1.4
+    "@c15t/react": 2.4.1
+    "@eslint-react/eslint-plugin": 5.30.7
+    "@eslint/css": 2.0.1
     "@fuma-comment/react": 1.6.0
-    "@icons-pack/react-simple-icons": 13.15.1
+    "@icons-pack/react-simple-icons": 13.16.0
     "@marsidev/react-turnstile": 1.6.3
     "@radix-ui/react-icons": 1.3.2
     "@radix-ui/react-presence": ^1.1.11
     "@radix-ui/react-slot": ^1.5.0
-    "@react-three/fiber": 9.8.1
+    "@react-three/fiber": 9.8.2
     "@rolldown/plugin-babel": 0.2.4
-    "@secretlint/secretlint-rule-preset-recommend": 13.0.7
-    "@tailwindcss/vite": ^4.3.3
+    "@secretlint/secretlint-rule-preset-recommend": 13.1.0
+    "@tailwindcss/vite": ^4.3.5
     "@tanstack/eslint-plugin-router": 1.162.0
     "@tanstack/react-router": ^1.170.46
-    "@tanstack/react-router-devtools": 1.167.2
-    "@tanstack/react-start": ^1.169.4
-    "@tanstack/react-virtual": ^3.14.25
+    "@tanstack/react-router-devtools": 1.167.4
+    "@tanstack/react-start": ^1.170.0
+    "@tanstack/react-virtual": ^3.14.29
     "@tanstack/start-static-server-functions": 1.167.44
     "@testing-library/jest-dom": ^7.0.1
     "@testing-library/react": ^16.3.3
     "@types/babel__core": ^7.20.5
     "@types/mdx": ^2.0.14
-    "@types/node": 26.6.4
-    "@types/react": ^19.3.0
+    "@types/node": 26.6.11
+    "@types/react": ^19.3.3
     "@types/react-dom": ^19.3.0
     "@types/three": 0.186.0
     "@unpic/react": 1.0.2
-    "@vidstack/react": 1.15.6
-    "@vitejs/plugin-react": 6.1.1
-    "@vitest/ui": 4.1.10
+    "@vidstack/react": 1.15.7
+    "@vitejs/plugin-react": 6.3.0
+    "@vitest/ui": 4.1.12
     babel-plugin-react-compiler: 1.0.0
     class-variance-authority: ^0.7.1
     clsx: ^2.1.1
     cmdk: ^1.1.1
     date-fns: ^4.4.0
     embla-carousel-react: 8.6.0
-    eslint: 10.12.0
+    eslint: 10.16.0
     eslint-plugin-jsx-a11y: ^6.10.2
     eslint-plugin-react: ^7.37.5
     eslint-plugin-react-compiler: ^19.1.0-rc.2
     eslint-plugin-react-hooks: 7.1.1
     eslint-plugin-react-perf: ^3.4.0
-    eslint-plugin-react-refresh: 0.5.7
-    eslint-plugin-react-you-might-not-need-an-effect: 1.0.2
-    eslint-plugin-testing-library: 7.16.2
+    eslint-plugin-react-refresh: 0.5.8
+    eslint-plugin-react-you-might-not-need-an-effect: 1.3.3
+    eslint-plugin-testing-library: 7.16.3
     eslint-plugin-validate-jsx-nesting: ^0.1.1
-    eslint-plugin-zod: 5.0.0
+    eslint-plugin-zod: 5.4.0
     fast-glob: ^3.3.3
     # 17.0.0 exists on npm for `fumadocs-core` and `fumadocs-ui` but is deprecated
     # upstream -- "accidentally published due to a bug in Changesets CLI, do not use
@@ -921,53 +921,53 @@ catalogs:
     # `minimumReleaseAge` window. That window is also why a `--latest` sweep lands
     # on the deprecated 17.0.0 in the first place -- 17.0.0 is old enough to pass the
     # gate while the real latest is not.
-    fumadocs-core: 16.16.1
-    fumadocs-mdx: 15.4.6
-    fumadocs-twoslash: 4.0.1
-    fumadocs-ui: 16.16.1
+    fumadocs-core: 16.19.7
+    fumadocs-mdx: 15.6.4
+    fumadocs-twoslash: 4.0.5
+    fumadocs-ui: 16.19.7
     # Exact-pinned: patches/gray-matter@4.0.3.patch is version-pinned, so a caret
     # would make the patch unused and fail the install.
     gray-matter: 4.0.3
     happy-dom: 21.0.4
-    lucide-react: 1.52.0
-    lucide-static: 1.52.0
+    lucide-react: 1.84.0
+    lucide-static: 1.84.0
     media-icons: 1.1.5
-    motion: ^14.9.0
+    motion: ^14.14.0
     next-themes: ^0.4.6
     ogl: 1.0.11
-    posthog-js: 1.435.8
-    prettier: 3.9.9
+    posthog-js: 1.455.4
+    prettier: 3.10.1
     radix-ui: ^1.8.1
     react: ^19.3.1
     react-dom: ^19.3.1
-    react-hook-inview: 4.5.1
+    react-hook-inview: 4.6.0
     react-icon-cloud: 4.1.7
     react-remove-scroll: 2.7.2
     # OG-image renderer, run in Node at docs build time (apps/docs/scripts/generate-og-images.mjs):
     # satori lays out the card -> SVG, resvg-wasm rasterises it.
     satori: 0.35.0
     "@resvg/resvg-wasm": 2.6.2
-    rimraf: 6.1.3
-    secretlint: 13.0.7
+    rimraf: 6.1.4
+    secretlint: 13.1.0
     shiki: ^4.6.0
-    tailwind-csstree: 0.4.1
-    tailwind-merge: ^3.7.0
-    tailwindcss: ^4.3.3
+    tailwind-csstree: 0.4.2
+    tailwind-merge: ^3.7.1
+    tailwindcss: ^4.3.5
     tailwindcss-animate: 1.0.7
     three: 0.186.1
     # Pinned to 6.0.3 — see the `typescript` override at the top of this file.
     typescript: 6.0.3
-    unplugin-fonts: 2.0.0
+    unplugin-fonts: 2.1.0
     use-count-up: 3.0.1
-    vite: ^8.3.5
-    vite-imagetools: 12.0.1
+    vite: ^8.4.0
+    vite-imagetools: 12.0.2
     vite-plugin-svgr: 5.2.0
-    vitest: 4.1.11
-    zod: 4.6.6
+    vitest: 4.1.12
+    zod: 4.6.7
   auth:
     # External identity providers' React SDKs, used by examples/clerk-auth and
     # examples/workos-auth. authkit-react is pre-1.0, so a minor can break: exact.
-    "@clerk/react": 6.18.0
+    "@clerk/react": 6.19.7
     "@workos-inc/authkit-react": 0.16.3
     # EXACT-pinned (no caret). The whole better-auth family versions in lockstep —
     # the plugin packages peer on an exact `better-auth`/`@better-auth/core`
@@ -1022,7 +1022,7 @@ catalogs:
     "@better-auth/scim": 1.7.28
     "@better-auth/sso": 1.7.28
     "better-auth": 1.7.28
-    jose: ^6.2.15
+    jose: ^6.2.18
   drizzle:
     # Exact-pinned to the `rc` dist-tag: caret ranges also match the suffixed
     # rc.5 canary builds (e.g. 1.0.0-rc.5-ab785fc) that drizzle keeps moving,
@@ -1038,8 +1038,8 @@ catalogs:
     "@electric-sql/pglite-pgvector": 0.0.9
     "@electric-sql/pglite-socket": 0.2.11
     "@types/pg": ^8.23.1
-    kysely: ^0.29.8
-    mysql-memory-server: 1.17.0
+    kysely: ^0.29.9
+    mysql-memory-server: 1.18.0
     mysql2: ^3.24.6
     pg: ^8.23.1
     postgres: ^3.4.9
@@ -1062,13 +1062,13 @@ catalogs:
     # release — a `--latest` sweep put one here, and only the `h3: ^1.15.11`
     # override in `overrides` kept v1 installed while this entry said otherwise.
     h3: ^1.15.11
-    hono: ^4.13.16
+    hono: ^4.13.23
   redact:
     "@visulima/redact": 5.0.0
   email:
-    "@visulima/disposable-email-domains": 2.0.10
+    "@visulima/disposable-email-domains": 2.0.40
     "@visulima/free-email-domains": 2.0.0
-    "@visulima/email-verifier": 1.0.54
+    "@visulima/email-verifier": 1.0.84
 
 # The release rewrites every intra-repo dependency from `workspace:*` to the
 # exact released version (e.g. "@lunora/errors": "1.0.0-alpha.9") and commits
