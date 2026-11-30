@@ -53,6 +53,12 @@ export interface NodeShardState {
     id: { name?: string };
     /** Open a connection pair. Read by `@lunora/platform-cloudflare`'s socket host, which has no `WebSocketPair` here. */
     openSocketPair: () => { client: unknown; server: unknown };
+
+    /**
+     * The shard host's read gate, which `@lunora/platform-cloudflare`'s `createShardHost` passes through as
+     * `ShardHost.runShared`: one shared connection has no input gate, so a query has to wait for an open mutation here.
+     */
+    runShared?: <T>(function_: () => Promise<T>) => Promise<T>;
     storage: {
         delete: (key: string) => Promise<boolean>;
         deleteAlarm: () => Promise<void>;
@@ -141,6 +147,7 @@ export const createNodeShardState = (shard: NodeShard, onBlockConcurrency?: (wor
             shard.shard.waitUntil?.(promise);
         },
         openSocketPair: () => shard.sockets.newPair(),
+        ...(shard.shard.runShared === undefined ? {} : { runShared: shard.shard.runShared }),
         upgradeResponse: (client) => shard.sockets.upgradeResponse(client),
     };
 };

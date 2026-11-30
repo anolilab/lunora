@@ -235,9 +235,14 @@ const createShardHost = (state: DurableObjectState): ShardHost => {
         return function_();
     };
 
+    // Supplied by the Node DO-state projection (`@lunora/platform-node`), whose shared connection has no input gate;
+    // Cloudflare's input gate already holds a read back while a mutation runs, so the real state has none.
+    const { runShared } = state as { runShared?: ShardHost["runShared"] };
+
     return {
         alarms,
         runSerialized,
+        ...(typeof runShared === "function" ? { runShared } : {}),
         // `state.id.name` is populated only for objects addressed by name
         // (`idFromName`); a `newUniqueId()` object has none, which is exactly
         // the `undefined` the contract allows.

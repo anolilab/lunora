@@ -5878,6 +5878,23 @@ abstract class ShardDO {
     }
 
     /**
+     * Whether `functionPath` names a registered `query`, whose dispatch runs
+     * through the host's read gate ({@link ShardHost.runShared}): on a host
+     * without an input gate (Node) it then waits for an open mutation instead of
+     * being refused by it, and a mutation waits for it.
+     *
+     * The base class has no function registry, so the default is `false`: an
+     * unknown function is never gated, which keeps a subclass without the
+     * registry dispatching exactly as it did. Gating an action by mistake would
+     * hold every mutation on the shard for the length of its outbound I/O. The
+     * codegen-generated subclass overrides it with the `LUNORA_FUNCTIONS` lookup.
+     */
+    // eslint-disable-next-line class-methods-use-this -- base-class override hook: the codegen subclass overrides this to consult `LUNORA_FUNCTIONS`
+    protected isQueryFunction(_functionPath: string): boolean {
+        return false;
+    }
+
+    /**
      * Classify an in-flight custom-mutator push against the shard's stored
      * high-watermark for `currentRequestClientId`. The watermark is the highest
      * per-client sequence the DO has applied, so the push is exactly one of:
@@ -8637,7 +8654,7 @@ abstract class ShardDO {
             // `ArrayBuffer`/`bigint` values. `payload.args` stays in wire form for
             // the request log/metrics below (JSON-safe — a raw `bigint` there
             // would throw `JSON.stringify`).
-            const runHandler = async (): Promise<unknown> =>
+            const invokeHandler = async (): Promise<unknown> =>
                 // A registered `query` goes through the reactive cache when one
                 // is configured; every other kind dispatches straight through. The
                 // decoded args are what get keyed (`stableWireKey` handles the
@@ -8656,6 +8673,9 @@ abstract class ShardDO {
                           dispatchAttribution,
                       )
                     : this.handleRpc(payload.functionPath, handlerArgs, dispatchHeadroom, undefined, dispatchBookmark, sensitive);
+            // Only the handler run takes the read gate: `prepareFunction` above may take the write gate, and a read
+            // already holding the read gate would have to upgrade for it.
+            const runHandler = this.isQueryFunction(payload.functionPath) ? async (): Promise<unknown> => this.runShared(invokeHandler) : invokeHandler;
 
             const dedupMutationId = requestScope.mutationId;
 
@@ -13731,6 +13751,19 @@ abstract class ShardDO {
     }
 
     /**
+     * Run a read-only dispatch under the host's read gate, or directly on a host
+     * with an input gate, which has none.
+     *
+     * The gated read must never wait on same-shard work that needs the write
+     * gate (a self-fetch to a mutation on this shard, say): that work waits for
+     * the read to finish, and the two deadlock. The host lets a read upgrade
+     * only for work in its own async chain.
+     */
+    private runShared<T>(function_: () => Promise<T>): Promise<T> {
+        return this.shardHost.runShared?.(function_) ?? function_();
+    }
+
+    /**
      * Single-flight for subscription seeds: identical seeds (same key as the
      * refresh dedup) that start while one is in flight join it, so a reconnect
      * storm runs each distinct query once instead of once per socket.
@@ -13754,8 +13787,9 @@ abstract class ShardDO {
         attachment: SocketAttachment,
         stamp: string,
     ): Promise<SubscriptionOutcome | null> {
+        // A seed only ever runs a query, so it always takes the host's read gate (see {@link ShardDO.isQueryFunction}).
         if (this.deliveryAuthorization) {
-            return this.resolveReactiveOutcome(functionPath, handedArgs(), isAdmin, socketIdentity(attachment));
+            return this.runShared(async () => this.resolveReactiveOutcome(functionPath, handedArgs(), isAdmin, socketIdentity(attachment)));
         }
 
         // Keyed by stamp too rather than one map per stamp: admin seeds stamp no
@@ -13765,15 +13799,12 @@ abstract class ShardDO {
         const inFlight = this.seedRuns.get(key);
 
         if (inFlight !== undefined) {
-            return this.joinReactiveRun(inFlight, functionPath, handedArgs, isAdmin, attachment);
+            return this.runShared(async () => this.joinReactiveRun(inFlight, functionPath, handedArgs, isAdmin, attachment));
         }
 
         // Every caller, leader included, awaits the `finally` chain, so a rejection reaches each of them and none dangles.
-        const shared: Promise<SubscriptionOutcome | null> = this.resolveReactiveOutcome(
-            functionPath,
-            handedArgs(),
-            isAdmin,
-            socketIdentity(attachment),
+        const shared: Promise<SubscriptionOutcome | null> = this.runShared(async () =>
+            this.resolveReactiveOutcome(functionPath, handedArgs(), isAdmin, socketIdentity(attachment)),
         ).finally(() => {
             if (this.seedRuns.get(key)?.pending === shared) {
                 this.seedRuns.delete(key);
