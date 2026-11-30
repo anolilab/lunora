@@ -730,6 +730,7 @@ type ShardDirectory = DirectShardDirectory | TwoStepShardDirectory;
 interface ShardHost {
     alarms: ShardAlarms;
     runSerialized: <T>(function_: () => Promise<T>) => Promise<T>;
+    runShared?: <T>(function_: () => Promise<T>) => Promise<T>;
     readonly shardKey?: string;
     sql: ShardSqlExec;
     transaction: <T>(function_: () => Promise<T>) => Promise<T>;
