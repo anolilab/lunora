@@ -697,8 +697,9 @@ drain would wait for is running, and `drainTogether(parts, options)` drains
 several registries or platforms under one deadline until all are idle in the same
 pass, since work on one can start work on another after it drained.
 
-A file-backed registry keeps at most `maxOpenShards` shards open, 256 by default.
-Set it with `maxOpenShards` on `createNodeShardRegistry`, `createNodePlatform` or
+A file-backed registry aims to keep no more than `maxOpenShards` shards open, 256
+by default; it is a target rather than a hard limit, since busy shards keep the
+registry above it until a later pass finds them idle. Set it with `maxOpenShards` on `createNodeShardRegistry`, `createNodePlatform` or
 `createNodeAppHost` (which applies it to each Durable Object binding), or with
 `LUNORA_MAX_OPEN_SHARDS` in the server `lunora deploy --target node` generates;
 anything but a positive whole number is refused at construction. Opening one more

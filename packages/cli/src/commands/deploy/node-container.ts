@@ -363,7 +363,7 @@ const nodeDeployEnv = (project: NodeDeployProject): NodeDeployEnvVariable[] => [
     },
     {
         description:
-            "Most shard databases each Durable Object binding keeps open before idle ones are closed, a whole number from 1 (default `256`). Each open shard holds about 3 file descriptors; raise it together with the container's descriptor limit.",
+            "How many shard databases each Durable Object binding may keep open before idle ones are closed, a whole number from 1 (default `256`). Busy shards can keep a binding above it. Each open shard holds about 3 file descriptors; raise it together with the container's descriptor limit.",
         name: MAX_OPEN_SHARDS_VARIABLE,
         required: false,
     },
@@ -923,8 +923,8 @@ Every shard, the scheduler, the crons and queued mail (\`mail.sqlite3\`, when th
 files under \`LUNORA_DATA_DIR\` (\`/data\` in the image, declared as a volume). Mount a persistent volume there; a container without one loses every row when
 it is removed. Run one container per volume: two processes on the same files both fire every cron.
 
-Each Durable Object binding keeps at most \`${MAX_OPEN_SHARDS_VARIABLE}\` shard databases open (default 256), closing idle ones and
-reopening them on their next request. Each open shard holds about 3 file descriptors; a host with more shards than that in
+Once a Durable Object binding has more than \`${MAX_OPEN_SHARDS_VARIABLE}\` shard databases open (default 256), it closes idle ones,
+least recently used first, and reopens each on its next request; busy shards stay open, so a binding can sit above it for a while. Each open shard holds about 3 file descriptors; a host with more shards than that in
 steady use closes and reopens them continuously, so raise the variable and the container's descriptor limit together.
 
 The image runs as its \`node\` user (uid 1000). A named volume inherits the image's \`/data\` ownership; a

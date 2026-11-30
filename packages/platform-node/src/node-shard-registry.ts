@@ -280,8 +280,9 @@ export interface NodeShardRegistryOptions {
     directory?: string;
 
     /**
-     * Most file-backed shards kept open before idle ones are closed, least recently used first (default 256). Applies per
-     * registry, so per Durable Object binding. An in-memory registry ignores it: closing one of its shards would destroy its
+     * How many file-backed shards may stay open before idle ones are closed, least recently used first (default 256). A target,
+     * not a hard limit: busy shards keep the registry above it, and later passes close them once idle. Applies per registry,
+     * so per Durable Object binding. An in-memory registry ignores it: closing one of its shards would destroy its
      * data. A positive safe integer; anything else throws at construction.
      */
     maxOpenShards?: number;

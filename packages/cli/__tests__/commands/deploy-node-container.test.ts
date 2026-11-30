@@ -638,7 +638,7 @@ describe("lunora deploy --target node", () => {
             const readme = readFileSync(join(artifact, "README.md"), "utf8");
 
             expect(readme).toContain("| `LUNORA_MAX_OPEN_SHARDS` | no |");
-            expect(readme).toContain("Each Durable Object binding keeps at most `LUNORA_MAX_OPEN_SHARDS` shard databases open (default 256)");
+            expect(readme).toContain("Once a Durable Object binding has more than `LUNORA_MAX_OPEN_SHARDS` shard databases open (default 256)");
         });
 
         it("treats an empty PORT as unset and listens on 8787, not on a random port", async () => {
