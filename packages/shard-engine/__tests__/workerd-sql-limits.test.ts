@@ -7,9 +7,10 @@ import { describe, expect, it } from "vitest";
 
 import type { SchemaLike, SqlExec } from "../src/ctx-db";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
-import { runSql } from "../src/do-exec";
-import { renderSql, sqliteInList, unionAll, WORKERD_SQLITE_LIMITS } from "../src/drizzle";
+import { renderSql, sqliteInList, unionAll } from "../src/drizzle";
 import { buildSeekBeforeWhere, buildSeekWhere } from "../src/query-args";
+import runSql from "../src/run-sql";
+import { WORKERD_SQLITE_LIMITS } from "../src/sql-engine";
 import { rawText, textFragments } from "../src/where-fragments";
 import { compileWhereSql } from "../src/where-sql";
 import createSqliteExec from "./_helpers/node-sqlite";

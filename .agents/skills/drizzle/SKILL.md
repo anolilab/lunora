@@ -24,11 +24,11 @@ Read this section first in a Lunora app. The rest of this file describes generic
 
 - Lunora pins `drizzle-orm` to `1.0.0-rc.5` in the pnpm catalog. Pin the same version exactly (`-E`). Do not use `@rc` or caret ranges, which float to newer rc builds.
 - Drizzle is the SQL layer under Lunora's own ORM. App code reads and writes through `ctx.db` in queries and mutations, not through Drizzle.
-- A `ShardDO` subclass reaches Drizzle through `this.db`, a `drizzle-orm/durable-sqlite` handle over the Durable Object's SQLite storage. It is built without a `relations` option, so `this.db.query.*` is not available. Use the query builder (`this.db.select()`, `this.db.insert()`, ...) against the generated tables.
+- A `ShardDO` subclass reaches Drizzle through `shardDrizzle(this.state.storage)`, the default export of `@lunora/do/drizzle` (`lunorash/do/drizzle`), a `drizzle-orm/durable-sqlite` handle over the Durable Object's SQLite storage, memoised per storage object. `ShardDO` has no `db` getter: drizzle's typings stay out of apps that do not import that subpath. The handle is built without a `relations` option, so `db.query.*` is not available. Use the query builder (`db.select()`, `db.insert()`, ...) against the generated tables.
 - Tables come from `_generated/drizzle.shard.ts` and `_generated/drizzle.global.ts`, which codegen writes with `sqliteTable` re-exported from `lunorash/server/drizzle`. Do not edit them by hand. Run `lunora codegen`.
 - Lunora owns schema codegen and migrations. Do not add a `drizzle.config.ts` or run `drizzle-kit` against a Lunora app. The drizzle-kit sections below do not apply there.
 - Lunora declares relations with `defineTable(...).relations(...)`. Do not use Drizzle's `defineRelations` for Lunora tables.
-- rc.5 behaviour that reaches `this.db`: `.get()` on the durable-sqlite handle returns the first row, or `undefined` when there are no rows. It no longer throws when the row count is not exactly one, so a call that expected exactly one row can now get the first of several. Check for `undefined` and use `.all()` when you need every row.
+- rc.5 behaviour that reaches `shardDrizzle(...)`: `.get()` on the durable-sqlite handle returns the first row, or `undefined` when there are no rows. It no longer throws when the row count is not exactly one, so a call that expected exactly one row can now get the first of several. Check for `undefined` and use `.all()` when you need every row.
 
 ## Quick Start
 

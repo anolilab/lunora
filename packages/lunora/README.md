@@ -114,11 +114,12 @@ pnpm exec lunora deploy
 
 Granular subpaths are forwarded too:
 
+- `@lunora/do/*` — `lunorash/do/drizzle` (default export `shardDrizzle`, a drizzle handle over a Durable Object's storage)
 - `@lunora/server/*` — `lunorash/server/types`, `lunorash/server/data-model`, `lunorash/server/drizzle`, `lunorash/server/rls/testing`, `lunorash/server/otel`
 - `@lunora/client/*` — `lunorash/client/query`, `lunorash/client/auth`, `lunorash/client/pagination`, `lunorash/client/ssr`, `lunorash/client/upload`, `lunorash/client/service`
 - `@lunora/flags/*` — `lunorash/flags/env`, `lunorash/flags/flagship`, `lunorash/flags/memory` (the three providers) and `lunorash/flags/web`
 
-That is the complete map — 26 subpaths in all. `packages/lunora/package.json`'s `exports` is the source of truth, and `__tests__/exports-map.test.ts` holds it, the built `dist/`, and the sources together.
+That is the complete map — 27 subpaths in all. `packages/lunora/package.json`'s `exports` is the source of truth, and `__tests__/exports-map.test.ts` holds it, the built `dist/`, and the sources together.
 
 Codegen targets these subpaths automatically: a project with `lunorash` installed gets `_generated/*` files that import from `lunorash/server`, `lunorash/server/data-model`, `lunorash/do`, `lunorash/client`, etc.
 

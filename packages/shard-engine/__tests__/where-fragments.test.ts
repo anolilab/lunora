@@ -1,7 +1,8 @@
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
-import { jsonPath, jsonPathSql, serializeSqlValue } from "../src/do-sql";
+import { jsonPath, serializeSqlValue } from "../src/do-sql";
+import { jsonPathSql } from "../src/do-sql-drizzle";
 import { renderSql } from "../src/drizzle";
 import type { TextFragment } from "../src/where-fragments";
 import { rawText, textFragments } from "../src/where-fragments";

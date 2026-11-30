@@ -8,7 +8,6 @@
  * `IS NULL` here for every terminal, as it does for `findMany({ where: { f: null } })`.
  */
 import type { SqlExec } from "./ctx-db";
-import { runSql } from "./do-exec";
 import { DOC_COLUMN, jsonPath, jsonTypeGuard, quoteIdentifier, rowToDocument, serializeSqlValue } from "./do-sql";
 import {
     buildSeekBeforeWhere,
@@ -20,6 +19,7 @@ import {
     tiebreakDirectionFor,
     uniqueIndexFields,
 } from "./query-args";
+import runSql from "./run-sql";
 import type { NullPlacement, OrderKey, PaginationOptions, QueryPage, TableDefinitionLike } from "./schema-types";
 import type { TextFragment } from "./where-fragments";
 import { joinText, rawText, textFragments } from "./where-fragments";

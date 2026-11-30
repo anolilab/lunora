@@ -30,7 +30,7 @@ import {
     tokenizeSearch,
 } from "@lunora/search-core";
 import type { SchemaLike, SearchIndexDefinitionLike, TableDefinitionLike } from "@lunora/shard-engine";
-import { ftsCompanionDdl, ftsPurgeDocument, ftsWriteDocument, unionAll } from "@lunora/shard-engine";
+import { ftsCompanionDdl, ftsPurgeDocument, ftsWriteDocument, unionAll } from "@lunora/shard-engine/sql";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 

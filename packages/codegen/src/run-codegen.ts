@@ -83,7 +83,7 @@ import { setStandardTypeResolver } from "./parse-validator";
 import { gateAdminTokenRevocation, platformFeatureAvailable, resolveCodegenTarget } from "./platform-target";
 import { readMergeDurableObjects, readProjectLazyFunctions, readProjectSecurityHeaders, readProjectStudioCompanion } from "./project-config-file";
 import assertValidProjectConfigs from "./project-config-validate";
-import { projectFileMatches, syncProjectFile, writeGeneratedFiles, writeIfChanged, writeStudioAssets } from "./run-codegen-files";
+import { DRIZZLE_GENERATED_FILES, projectFileMatches, syncProjectFile, writeGeneratedFiles, writeIfChanged, writeStudioAssets } from "./run-codegen-files";
 import type { CodegenOptions, CodegenResult } from "./run-codegen-types";
 import { buildSchemaSnapshot, indexReferencesOf } from "./schema-drift";
 import { buildSpecArtifacts } from "./spec-artifacts";
@@ -974,8 +974,8 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
               { content: shardContent, kind: "always", name: "shard.ts" },
               { content: cronsContent, kind: "always", name: "crons.ts" },
               { content: vectorsContent, kind: "always", name: "vectors.ts" },
-              { content: drizzleFiles.global, kind: "always", name: "drizzle.global.ts" },
-              { content: drizzleFiles.shard, kind: "always", name: "drizzle.shard.ts" },
+              { content: drizzleFiles.global, kind: "always", name: DRIZZLE_GENERATED_FILES.global },
+              { content: drizzleFiles.shard, kind: "always", name: DRIZZLE_GENERATED_FILES.shard },
               // Conditionally-emitted files: each is written only when its feature is in use
               // (the `emit*` helper returns `""` otherwise), so projects that don't use them
               // keep a clean `_generated/` and never import the package.

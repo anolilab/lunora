@@ -6,6 +6,7 @@
  * per-shard state, OCC, CDC, reactive subscriptions, and the poke protocol.
  */
 
+export type { RangeOperandType } from "../../../shared/json-field-path";
 // Relocated from `@lunora/do`: host-neutral admin/ops, external-source ingest and
 // dev catchers — they touch only SQL and the schema, never a Durable Object.
 // Exactly the names `@lunora/do` published, so its frozen surface is unchanged.
@@ -157,27 +158,17 @@ export type {
 export { DATA_MIGRATION_STATE_TABLE, readMigrationStatus, runDataMigration } from "./data-migration";
 export type { DependencyTracker } from "./dependency-tracker";
 export { createDependencyTracker, depKey, SCAN_DEP, tableFromDepKey } from "./dependency-tracker";
-export { runDrizzle, runSql } from "./do-exec";
 export {
-    AGG_COUNT,
-    AGG_KEY,
-    AGG_VALUE,
-    aggUpsertSql,
-    createIndexSql,
     DOC_COLUMN,
     geoTableName,
     isFtsAvailable,
     jsonPath,
-    jsonPathSql,
     qualifiedJsonPath,
-    qualifiedJsonPathSql,
     quoteIdentifier,
     rowToDocument,
     tableColumns,
     tryRowToDocument,
 } from "./do-sql";
-export type { RenderedSql, SqlEngine } from "./drizzle";
-export { param, renderSql, sqliteInList, unionAll, WORKERD_SQLITE_LIMITS } from "./drizzle";
 export type { DurableStreamRun } from "./durable-stream";
 export {
     appendStreamChunk,
@@ -199,8 +190,7 @@ export type { IncrementalMaterializeResult, MaterializeResult } from "./external
 export { materializeExternalRows, materializeExternalRowsIncremental, readExternalSourceBaseline, runExternalSourceTick } from "./external-source-materialize";
 export type { ExternalSourceLike, SourceClientLike, SourceCursorLike, SourceRefresh } from "./external-source-pull";
 export { isSoftDeleted, isSourceDue, pullExternalSourceIncrementalTick, pullExternalSourceTick } from "./external-source-pull";
-export type { FtsWriteOptions } from "./fts-companion";
-export { ftsCompanionDdl, ftsPurgeDocument, ftsRowidMapName, ftsUnmappedPage, ftsWriteDocument, groupUnmappedRows } from "./fts-companion";
+export { ftsRowidMapName, groupUnmappedRows } from "./fts-rowid-map";
 export type { GeoBoundingBox, GeoPoint } from "./geo";
 export { boundingBoxCenter, boundingBoxGeohashes, coveringGeohashes, encodeGeohash, GEO_DEFAULT_PRECISION, haversineMeters, pointInBoundingBox } from "./geo";
 export { default as GlobalPollTick } from "./global-poll-tick";
@@ -335,16 +325,7 @@ export {
 // part of `@lunora/do`'s frozen surface and it does not re-export them.
 export type { QueueMessageOutcome, QueueMessageRow, RecordQueueMessageInput } from "./queue-catcher";
 export { clearQueueMessages, isLossyBody, QUEUE_TABLE, readQueueMessageById, readQueueMessages, recordQueueMessages } from "./queue-catcher";
-export {
-    encodePartitionKey,
-    matchesRankStaticWhere,
-    RANK_TIEBREAK,
-    rankKeyFromDoc,
-    rankPivotConditionSql,
-    rankTableName,
-    resolveRankPartition,
-    sortColumnName,
-} from "./rank";
+export { encodePartitionKey, matchesRankStaticWhere, RANK_TIEBREAK, rankKeyFromDoc, rankTableName, resolveRankPartition, sortColumnName } from "./rank";
 export type { CacheEntry, ReactiveCacheOptions } from "./reactive-cache";
 export { ReactiveCache, reactiveCacheKey, stableStringify, stableWireKey } from "./reactive-cache";
 export type { ReactorDispatchResult, ReactorState, ReactorStats } from "./reactor-state";
@@ -401,6 +382,7 @@ export {
     reprojectionTables,
 } from "./reprojection-backfill";
 export { guardWriter, RLS_UNWRAP_SYMBOL, RlsRequiredError } from "./rls-guard";
+export { default as runSql } from "./run-sql";
 export { readSchemaHistory, readSchemaVersion, recordSchemaVersion, SCHEMA_HISTORY_MAX_VERSIONS } from "./schema-history";
 export type {
     AggregateIndexDefinitionLike,
@@ -490,6 +472,8 @@ export type { SqlConsoleResult } from "./sql-console";
 export type { SqlLintResult } from "./sql-console";
 export { assertReadonly, MAX_SQL_ROWS, runReadonlySql } from "./sql-console";
 export { lintReadonlySql } from "./sql-console";
+export type { RenderedSql, SqlEngine } from "./sql-engine";
+export { WORKERD_SQLITE_LIMITS } from "./sql-engine";
 // The canonical order-preserving bigint and float64 codecs. `@lunora/sql-store`
 // builds and reverses the same keys for the `.global()` plane and the two are
 // compared by a parity test, so there must be exactly one encoder and one
@@ -534,7 +518,5 @@ export type {
 } from "./types";
 export type { VectorBackfillProgress } from "./vector-backfill";
 export { backfillVectorIndexes, VECTOR_BACKFILL_MAX_PAGES } from "./vector-backfill";
-export type { RangeOperandType, WhereSqlStrategy } from "./where-sql";
-export { compileWhereSql, serverInList } from "./where-sql";
 export type { FieldOperators, WhereInput } from "./where-types";
 export { RELATION_EXISTS_KEY } from "./where-types";

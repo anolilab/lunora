@@ -36,14 +36,14 @@ import { migrateScheduleOutbox } from "./ctx-db-schedule-outbox";
 import { migrateSearchState } from "./ctx-db-search-state";
 import { migrateShapePokeCursor } from "./ctx-db-shape-poke-cursor";
 import { runAll, runDrizzle } from "./do-exec";
-import { AGG_COUNT, AGG_KEY, AGG_VALUE, createIndexSql, DOC_COLUMN, geoTableName, isFtsAvailable, jsonPathSql, tableColumns } from "./do-sql";
+import { DOC_COLUMN, geoTableName, isFtsAvailable, tableColumns } from "./do-sql";
+import { AGG_COUNT, AGG_KEY, AGG_VALUE, createIndexSql, jsonPathSql } from "./do-sql-drizzle";
 import { renderSql } from "./drizzle";
 import { migrateDurableStreams } from "./durable-stream";
 import { ftsCompanionDdl } from "./fts-companion";
 import { rankTableName, sortColumnName } from "./rank";
 import { migrateReactorState } from "./reactor-state";
 import { recordSchemaVersion } from "./schema-history";
-import { ttlIndexColumns } from "./ttl-sweep";
 
 /**
  * Every filtered read this store emits ends `ORDER BY _creationTime ASC, id ASC`
@@ -468,6 +468,20 @@ const dropUndeclaredIndexes = (pass: IndexPass, tableName: string, declared: Rea
         pass.ledger.delete(folded);
     }
 };
+
+/**
+ * The column list of a TTL table's expression index, built from the same
+ * `jsonPathSql` the sweep's WHERE in `ttl-sweep.ts` uses so SQLite matches the
+ * two. A soft-delete table leads with its marker: `marker IS NULL` is then an
+ * equality prefix, and neither the sweep nor `nextTtlExpiry` walks tombstones.
+ *
+ * Kept here, not exported from `ttl-sweep.ts`: an exported `SQL`-typed member
+ * there leaves a bare `import "drizzle-orm"` in the root entry's bundled
+ * declarations, which loads every drizzle-orm declaration file into the program
+ * of every app.
+ */
+const ttlIndexColumns = (field: string, softDeleteField: string | undefined): SQL =>
+    softDeleteField === undefined ? jsonPathSql(field) : dsql`${jsonPathSql(softDeleteField)}, ${jsonPathSql(field)}`;
 
 /**
  * Create the expression index behind a `.ttl()` table's sweep (see

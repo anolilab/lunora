@@ -3263,6 +3263,12 @@ Re-exported from `@lunora/do` — signature tracked at its source.
 
 Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
+## `lunorash/do/drizzle`
+
+### `default` (const)
+
+Re-exported from `@lunora/do` — signature tracked at its source.
+
 ## `lunorash/errors`
 
 ### `CLOUDFLARE_PLATFORM_ERRORS` (const)

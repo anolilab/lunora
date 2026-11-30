@@ -65,7 +65,7 @@
     "dependencies": {
         "@lunora/errors": ">=1.0.0-alpha.89 <2.0.0-0",
         "@lunora/platform": "^1.0.0-alpha.83",
-        "@lunora/shard-engine": "^1.0.0-alpha.205",
+        "@lunora/shard-engine": "^1.0.0-alpha.214",
         "@lunora/sql-store": "^1.0.0-alpha.244",
         "@lunora/wire": "1.0.0-alpha.6",
         "drizzle-orm": "catalog:drizzle"

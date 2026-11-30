@@ -1,5 +1,5 @@
 import type { ValidatorLike } from "@lunora/shard-engine";
-import { renderSql } from "@lunora/shard-engine";
+import { renderSql } from "@lunora/shard-engine/sql";
 import { env } from "cloudflare:test";
 import { sql } from "drizzle-orm";
 

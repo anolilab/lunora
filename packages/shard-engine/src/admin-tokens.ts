@@ -14,7 +14,7 @@ import { isAdminTokenScope } from "../../../shared/admin-token-scope";
 import { ADMIN_TOKEN_TABLE } from "../../../shared/admin-token-table";
 import { constantTimeEqual } from "../../../shared/constant-time-equal";
 import type { SqlExec } from "./ctx-db";
-import { runSql } from "./do-exec";
+import runSql from "./run-sql";
 
 /** A used token rewrites `last_used_at` at most this often, so a busy CI token costs one write a minute rather than one per request. */
 const LAST_USED_WRITE_INTERVAL_MS = 60_000;

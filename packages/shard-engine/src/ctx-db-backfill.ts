@@ -26,7 +26,8 @@ import { migrateSearchState, readSearchBackfillState, readSearchIndexCoverage, w
 import { runAll, runDrizzle } from "./do-exec";
 import { DOC_COLUMN, isFtsAvailable, tryRowToDocument } from "./do-sql";
 import { sqliteInList } from "./drizzle";
-import { ftsPurgeDocument, ftsUnmappedPage, ftsWriteDocument, groupUnmappedRows } from "./fts-companion";
+import { ftsPurgeDocument, ftsUnmappedPage, ftsWriteDocument } from "./fts-companion";
+import { groupUnmappedRows } from "./fts-rowid-map";
 
 /** One page's outcome: whether the index is now complete, and how many rows it walked. */
 interface SearchBackfillPass {

@@ -475,7 +475,6 @@ abstract class ShardDO {
     protected dispatchShardInit(): Promise<void>;
     protected runRelationFanoutRead(_functionPath: string, _args: Record<string, unknown>): Promise<unknown>;
     protected get sql(): unknown;
-    protected get db(): DrizzleSqliteDODatabase;
     protected isInTransaction(): boolean;
     protected deferPastResponse(work: Promise<unknown>): Promise<void>;
     protected deferAfterCommit(work: () => Promise<void> | void): Promise<void>;
@@ -1019,6 +1018,14 @@ const serveRelationFanout: (schema: SchemaLike, database: DatabaseWriterLike, fu
 ### `subscriptionListDeltas` (const)
 
 Re-exported from `@lunora/shard-engine` — signature tracked at its source.
+
+## `@lunora/do/drizzle`
+
+### `default` (const)
+
+```ts
+const shardDrizzle: (storage: ShardDOState["storage"]) => DrizzleSqliteDODatabase;
+```
 
 ## Referenced internal declarations
 

@@ -1,5 +1,5 @@
 import type { RenderedSql } from "@lunora/shard-engine";
-import { renderSql } from "@lunora/shard-engine";
+import { renderSql } from "@lunora/shard-engine/sql";
 import type { SQL } from "drizzle-orm";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { PgDialect } from "drizzle-orm/pg-core";

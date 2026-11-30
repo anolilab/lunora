@@ -23,7 +23,8 @@
  */
 
 import type { SqlExec } from "@lunora/shard-engine";
-import { DOC_COLUMN, renderSql, sqliteInList } from "@lunora/shard-engine";
+import { DOC_COLUMN } from "@lunora/shard-engine";
+import { renderSql, sqliteInList } from "@lunora/shard-engine/sql";
 import type { SQL } from "drizzle-orm";
 import { sql as dsql } from "drizzle-orm";
 

@@ -15,8 +15,9 @@ import { sql as dsql } from "drizzle-orm";
 
 import { quoteIdentifier } from "../../../shared/quote-identifier";
 import type { DatabaseWriterLike, SqlExec } from "./ctx-db";
-import { runDrizzle, runSql } from "./do-exec";
+import { runDrizzle } from "./do-exec";
 import { decodeDocJson, encodeDocJson } from "./do-sql";
+import runSql from "./run-sql";
 import { ConflictError } from "./transaction";
 
 /** Reserved append-only changelog table backing CDC streaming export and replay-PITR. */

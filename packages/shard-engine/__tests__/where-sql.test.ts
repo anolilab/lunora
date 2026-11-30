@@ -4,8 +4,8 @@ import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 
-import type { SqlEngine } from "../src/drizzle";
 import { renderSql } from "../src/drizzle";
+import type { SqlEngine } from "../src/sql-engine";
 import type { WhereSqlStrategy } from "../src/where-sql";
 import { compileWhereSql } from "../src/where-sql";
 

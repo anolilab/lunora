@@ -32,6 +32,13 @@ const sweepUnlisted = (directory: string, files: Record<string, string>): void =
     }
 };
 
+/**
+ * The `_generated/` drizzle schema files. They are written for an app to import, and codegen never
+ * reads them: loaded into its Project they would pull every drizzle-orm declaration (about 400
+ * files) into the program of an app that does not use drizzle.
+ */
+export const DRIZZLE_GENERATED_FILES = { global: "drizzle.global.ts", shard: "drizzle.shard.ts" } as const;
+
 export const writeIfChanged = (filePath: string, content: string): void => {
     // Avoid spurious writes (and downstream HMR reloads) when the rendered
     // content is identical to what's on disk.

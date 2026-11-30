@@ -28,7 +28,7 @@
 
 import { quoteIdentifier } from "../../../shared/quote-identifier";
 import type { SqlExec } from "./ctx-db";
-import { runSql } from "./do-exec";
+import runSql from "./run-sql";
 
 /** Reserved table name. Auto-hidden from the data browser by the `__lunora` prefix. */
 const SCHEMA_HISTORY_TABLE = "__lunora_schema_history";

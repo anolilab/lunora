@@ -1,4 +1,3 @@
-import type { DurableObjectStorage } from "@cloudflare/workers-types";
 import type { ErrorBody } from "@lunora/errors";
 import { isLunoraError, LunoraError, toErrorBody } from "@lunora/errors";
 import type {
@@ -252,8 +251,6 @@ import {
     writeTouchesMemo,
 } from "@lunora/shard-engine";
 import { decodeWire, encodeWire, isPlainObject, needsWireEncoding } from "@lunora/wire";
-import type { DrizzleSqliteDODatabase } from "drizzle-orm/durable-sqlite";
-import { drizzle as drizzleDO } from "drizzle-orm/durable-sqlite";
 
 import { ADMIN_SIGNAL_HEADER, isValidAdminTokenName, verifyAdminSignal } from "../../../shared/admin-token";
 import { ADMIN_TOKEN_SCOPES, isAdminTokenScope } from "../../../shared/admin-token-scope";
@@ -2463,14 +2460,6 @@ abstract class ShardDO {
     private readonly socketHost: SocketHost;
 
     /**
-     * Lazily-built drizzle handle over `state.storage`. Memoised so a single
-     * DO instance reuses the same dialect across handler calls. The drizzle
-     * DO driver only touches `storage.sql`, so test doubles only need to
-     * supply that field — see {@link ShardDOState}.
-     */
-    private drizzleHandle: DrizzleSqliteDODatabase | undefined;
-
-    /**
      * Tracks transaction nesting so we can reject nested transactions —
      * SQLite-in-DO does not support them and the runtime would crash with
      * "cannot start a transaction within a transaction".
@@ -4368,26 +4357,6 @@ abstract class ShardDO {
     }
 
     /**
-     * Drizzle handle scoped to this Durable Object's SQLite storage. Use this
-     * for typed queries against generated `sqliteTable` schemas. The handle
-     * participates in `runInTransaction` via drizzle's own `transaction`
-     * helper — there is no need to call `db.transaction(...)` directly from
-     * subclasses; wrap your work in `runInTransaction` and use `this.db`
-     * inside the handler instead.
-     */
-    protected get db(): DrizzleSqliteDODatabase {
-        if (this.drizzleHandle) {
-            return this.drizzleHandle;
-        }
-
-        // The drizzle DO driver introspects `storage.sql` only; the structural
-        // projection here matches what tests already supply.
-        this.drizzleHandle = drizzleDO(this.state.storage as unknown as DurableObjectStorage, { logger: false });
-
-        return this.drizzleHandle;
-    }
-
-    /**
      * Run `handler` inside a SQLite transaction. Commits if it resolves;
      * rolls back if it throws. The `ConflictError` re-throw lets the
      * runtime translate optimistic-concurrency failures into a 409 response.
@@ -4396,15 +4365,17 @@ abstract class ShardDO {
      * in Durable Objects does not support nested transactions, so we fail
      * loudly rather than silently flattening them.
      *
-     * Drizzle queries issued via `db` inside the handler participate
-     * in this transaction implicitly — drizzle writes through the same
+     * Drizzle queries issued inside the handler through
+     * `shardDrizzle(this.state.storage)` (`@lunora/do/drizzle`) participate in
+     * this transaction implicitly — drizzle writes through the same
      * `state.storage.sql` handle the transaction below is opened on, and that
      * transaction is connection-scoped, so the boundary is shared without any
-     * handle being threaded through. Do **not** call `this.db.transaction(...)`
-     * from inside a handler; that would attempt a nested SQLite transaction.
+     * handle being threaded through. Do **not** call that handle's
+     * `transaction(...)` from inside a handler; that would attempt a nested
+     * SQLite transaction.
      *
      * Why `state.storage.transaction(closure)` and not raw BEGIN/COMMIT SQL, and
-     * not `this.db.transaction(handler)` either:
+     * not drizzle's `transaction(handler)` either:
      *
      * 1. workerd FORBIDS raw `BEGIN`/`COMMIT`/`SAVEPOINT` inside a Durable Object
      * — it answers "please use the state.storage.transaction() … APIs

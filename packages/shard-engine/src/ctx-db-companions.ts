@@ -36,26 +36,16 @@ import { aggregateTableName, coerceAggregateNumber, encodeAggregateKey, foldAggr
 import type { SchemaLike, SqlExec } from "./ctx-db";
 import { aggregateSignature, rankSignature, readCompanionSignature, writeCompanionSignature } from "./ctx-db-companion-state";
 import { runAll, runDrizzle } from "./do-exec";
-import {
-    AGG_COUNT,
-    AGG_KEY,
-    AGG_VALUE,
-    aggUpsertSql,
-    DOC_COLUMN,
-    geoTableName,
-    isFtsAvailable,
-    jsonPathSql,
-    rowToDocument,
-    serializeSqlValue,
-    unwrapSql,
-} from "./do-sql";
+import { DOC_COLUMN, geoTableName, isFtsAvailable, rowToDocument, serializeSqlValue, unwrapSql } from "./do-sql";
+import { AGG_COUNT, AGG_KEY, AGG_VALUE, aggUpsertSql, jsonPathSql } from "./do-sql-drizzle";
 // eslint-disable-next-line unicorn/prevent-abbreviations -- `param` is ./drizzle's exported bind-value helper; aliasing it here would hide which helper binds
-import { param, WORKERD_SQLITE_LIMITS } from "./drizzle";
+import { param } from "./drizzle";
 import { ftsPurgeDocument, ftsWriteDocument } from "./fts-companion";
 import { encodeGeohash, GEO_DEFAULT_PRECISION } from "./geo";
 import { isLiveForCompanion } from "./query-args";
 import { encodePartitionKey, matchesRankStaticWhere, rankTableName, sortColumnName } from "./rank";
 import type { AggregateIndexDefinitionLike, RankIndexDefinitionLike } from "./schema-types";
+import { WORKERD_SQLITE_LIMITS } from "./sql-engine";
 import { mayHoldProjectedValue } from "./sql-projection";
 import type { MutationDelta } from "./types";
 

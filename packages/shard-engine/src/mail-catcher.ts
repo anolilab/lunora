@@ -21,7 +21,8 @@
 // therefore hand-maintained copies of mail's `SendPayload` / `CapturedMail`;
 // keep them in sync manually (the studio consumer imports mail's type directly).
 import type { SqlExec } from "./ctx-db";
-import { decodeJsonColumn, orNull, runSql } from "./do-exec";
+import { decodeJsonColumn, orNull } from "./do-exec";
+import runSql from "./run-sql";
 
 /** Reserved captured-mail table. Auto-hidden from the data browser by the `__lunora` prefix. */
 const MAIL_TABLE = "__lunora_mail";
