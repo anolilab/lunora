@@ -430,8 +430,7 @@ describe("shard registry idle cap", () => {
         const silent = registry.shardFor("silent");
         const answering = registry.shardFor("answering");
 
-        // "silent" is the least recently used, so this pass looks at it first.
-        registry.shardFor("silent");
+        // Opening "answering" already asked "silent" and left it open; this pass closes "answering".
         registry.shardFor("third");
 
         expect(isClosed(silent)).toBe(false);

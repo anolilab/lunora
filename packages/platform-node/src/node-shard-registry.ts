@@ -504,14 +504,14 @@ export const createCappedShardRegistry = (options: NodeShardRegistryOptions, max
         entry.shard.shard.alarms.get() === null &&
         !keptOpen(key, entry);
 
+    /** True when a pass could close something: file-backed, open, and above the cap. */
+    const overCap = (): boolean => options.directory !== undefined && state === "open" && live.size > maxOpenShards;
+
     /**
      * Close idle shards, least recently used first, until no more than the cap are open. Busy ones are left open, so the
      * registry may stay above the cap; it never refuses to open a shard. An in-memory registry never closes one, since that
      * would destroy its data.
      */
-    /** True when a pass could close something: file-backed, open, and above the cap. */
-    const overCap = (): boolean => options.directory !== undefined && state === "open" && live.size > maxOpenShards;
-
     const trimIdleShards = (opened?: string): void => {
         if (!overCap()) {
             return;
