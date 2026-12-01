@@ -1,0 +1,13 @@
+diff --git a/index.d.ts b/index.d.ts
+--- a/index.d.ts
++++ b/index.d.ts
+@@ -424,8 +424,7 @@
+ declare const performance: Performance;
+ declare const Cloudflare: Cloudflare;
+ declare const origin: string;
+-declare var Buffer: any;
+-declare var process: any;
++// `Buffer` and `process` intentionally omitted — see patches/@cloudflare__workers-types@5.20261129.1.patch.
+ declare var global: ServiceWorkerGlobalScope;
+ declare function setImmediate(
+   $function: (...param0: any[]) => void,

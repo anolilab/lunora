@@ -22,13 +22,13 @@
         "solid-js": "^1.9.13"
     },
     "devDependencies": {
-        "@cloudflare/vite-plugin": "^1.63.1",
-        "@cloudflare/workers-types": "^5.20261004.1",
+        "@cloudflare/vite-plugin": "^1.70.2",
+        "@cloudflare/workers-types": "^5.20261129.1",
         "@lunora/studio": "^0.0.0",
         "@lunora/vite": "^0.0.0",
         "typescript": "^6.0.3",
         "vite": "^8.3.5",
         "vite-plugin-solid": "^2.11.12",
-        "wrangler": "^4.156.1"
+        "wrangler": "^4.169.1"
     }
 }
