@@ -34,6 +34,9 @@ type Handler = (request: Request) => Promise<Response>;
 /** The c15t wire version this handler implements. */
 const API_VERSION = "3.3.0";
 
+/** The c15t backend's tolerance for a client clock running ahead of the server (`DECISION_CLOCK_TOLERANCE_SECONDS`). */
+const CLOCK_TOLERANCE_MS = 600_000;
+
 const SUBJECT_ROUTE = /^\/subjects\/(?<id>[^/]+)$/u;
 
 const failure = (status: number, message: string, code: string): Response => Response.json({ cause: { code }, message }, { status });
@@ -92,6 +95,16 @@ const postSubject = async (request: Request, store: ConsentStore, policies: Cons
     // The consent model is opt-in in v1. The IAB and other models need their own policy handling.
     if (input.model !== undefined && input.model !== "opt-in") {
         return failure(400, `The consent model "${input.model}" is not supported yet`, "MODEL_UNSUPPORTED");
+    }
+
+    // A receipt is recorded as the client sent it. A clock more than ten minutes ahead of the server is refused, so
+    // a retry of the same decision keeps the same consent id.
+    if (input.givenAt > now + CLOCK_TOLERANCE_MS) {
+        return failure(
+            400,
+            "givenAt is more than 10 minutes later than the server clock; receipts are recorded as sent, never adjusted",
+            "INPUT_VALIDATION_FAILED",
+        );
     }
 
     // A client that names no policy is recorded under the pack its location gets, as `GET /init` would serve it.

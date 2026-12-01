@@ -32,7 +32,7 @@ describe("the consent api on workerd", () => {
         const exchange = firstExchange();
 
         const { records, store } = memoryConsentStore();
-        const api = createConsentApi({ now: () => 1_796_000_000_000, store });
+        const api = createConsentApi({ now: () => 1_796_040_000_000, store });
 
         const response = await api(
             new Request("https://docs.example/c15t/subjects", {

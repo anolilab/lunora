@@ -6,7 +6,8 @@ import { createConsentApi } from "../src/consent";
 import memoryConsentStore from "./consent-store";
 import { bannerExchanges, capturedInits, expectContract, readWire, required } from "./consent-wire";
 
-const NOW = 1_796_000_000_000;
+// Later than every captured decision (2026-11-30 09:47 UTC), so the server clock is not behind the client's.
+const NOW = 1_796_040_000_000;
 
 const get = (path: string, headers: Record<string, string> = {}): Request => new Request(`https://docs.example${path}`, { headers });
 

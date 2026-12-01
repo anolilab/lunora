@@ -7,7 +7,8 @@ import { bannerExchanges, captured, expectContract, readWire, required } from ".
 
 const iabExchange = captured.exchanges.find((exchange) => exchange.body.model === "iab");
 
-const NOW = 1_796_000_000_000;
+// Later than every captured decision (2026-11-30 09:47 UTC), so the server clock is not behind the client's.
+const NOW = 1_796_040_000_000;
 
 const setup = () => {
     const memory = memoryConsentStore();
@@ -120,6 +121,25 @@ describe("post /c15t/subjects validation", () => {
         expect(response.status).toBe(400);
         await expect(readWire(response)).resolves.toMatchObject({ cause: { code: "INVALID_JSON" } });
         expect(records.size).toBe(0);
+    });
+
+    it("refuses a givenAt more than ten minutes ahead of the server clock, and stores nothing", async () => {
+        const { api, records } = setup();
+        const ahead = { ...required(bannerExchanges[0]).body, givenAt: NOW + 11 * 60_000 };
+
+        const response = await api(postJson(ahead));
+
+        expect(response.status).toBe(400);
+        await expect(readWire(response)).resolves.toMatchObject({ cause: { code: "INPUT_VALIDATION_FAILED" } });
+        expect(records.size).toBe(0);
+    });
+
+    it("accepts a givenAt nine minutes ahead of the server clock", async () => {
+        const { api } = setup();
+
+        const response = await api(postJson({ ...required(bannerExchanges[0]).body, givenAt: NOW + 9 * 60_000 }));
+
+        expect(response.status).toBe(200);
     });
 });
 
