@@ -168,7 +168,7 @@ audit does not re-report them:
 ## Perf audit 2026-11-28
 
 Speed and memory in the CLI, codegen and bundler plugins, the Worker request path, the Durable Object
-and data layer, and the Node host. Plans 690 to 698 shipped; so did the fourth wave (#1769 to #1774), the fifth (#1777 to #1779) and the sixth (#1781 to #1784, #1787). No performance plan is waiting. All findings with their measurements are in
+and data layer, and the Node host. Plans 690 to 698 shipped; so did the fourth wave (#1769 to #1774), the fifth (#1777 to #1779) the sixth (#1781 to #1784, #1787) and the seventh (plans 717 to 731 and 733: #1790 to #1806). No performance plan is waiting. All findings with their measurements are in
 [`audit-2026-11-28-perf-findings.md`](./audit-2026-11-28-perf-findings.md); rows without a plan there are
 the backlog. celld is out of scope.
 

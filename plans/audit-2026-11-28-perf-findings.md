@@ -272,3 +272,35 @@ Looked at and not recommended:
 Still open: the rest of C2 (`link`, `logs`, `env`, `prepare`), D2 (owner decision), the wake snapshot above,
 wiring `dts:check` into CI, and on the Node host the paths that still rely on the 503 (subscription refresh,
 alarms, request log).
+
+## Seventh pass, 2026-12-01
+
+- **CI and leftovers.** `dts:check` runs in the api-surface lint job (#1790). On Node, a subscription refresh waits for an open
+  mutation instead of sending a `SHARD_UNAVAILABLE` frame and losing the change (#1792). A PNG export in Studio is bounded
+  at 30 s and refuses a second one while the first still rasterises (#1791, #1797). `html-to-image` is patched so a failed
+  decode rejects at once (#1802; upstream fix in the PR body).
+- **D2, shipped (#1793, #1803).** On D1, a `.global()` table with no per-row hook (trigger, aggregate, rank or search
+  index; for deletes no cascading relation or soft delete; for patches plain values only and no unique column a hook
+  writes) is written in batches of at most 100 statements. 50 rows: `insertMany` 50/100 → 1 call, `deleteMany` 100/150 →
+  1, `patchMany` 100/150 → 2 (one read, one batch). A patch whose version check misses aborts its batch through a
+  sentinel error, and that batch is re-run per row, so conflict semantics are unchanged. Rows are announced as each
+  batch commits. Not covered: calls through the RLS middleware in `@lunora/server` still loop per id.
+- **D1, snapshot after a wake, shipped (#1801)** after the owner chose to build it. A keyed 64-bit digest of the last
+  delivered result per subscription sits in the socket attachment; a re-run after a wake that matches sends `settled`.
+  At most two attachment writes per socket per changed flush (remove before the sends, write after), none when nothing
+  changes; 32 subscriptions grow the attachment 7.8 → 8.7 KB.
+- **Dependencies.** pglite 0.6, es-module-lexer 3, creem 2 (#1794, which also fixed Creem credit moves that never sent the
+  required idempotency key), Polar SDK 1 on API 2026-10 (#1800), cross-spawn patched, OpenTelemetry 1.10, better-auth,
+  postgres 4 and the Cloudflare toolchain (#1796), vitest 5 with CodSpeed 6 (#1804), `@lunora/ai` on the Agents SDK with
+  `agents` as an optional peer that codegen requires for `ctx.ai` and agent apps (#1805). CI runs Node 22.23.4 and 24.15.0
+  so astro 7 and nuxt 4 build (#1799).
+- **Release blocked for a day.** From #1785 until #1806 every release run failed: building `@lunora/x402` regenerated its
+  `LICENSE.md` and the release job requires a clean tree. Nothing published between 2026-11-28 and 2026-12-01 15:03.
+- **Review findings.** A check of every Qodo finding on the merged PRs found seven unanswered ones; they are fixed in
+  #1798 or answered on their PRs. The check used to gate merges had been reading Qodo's comment wrong for part of the
+  session.
+
+Still open: `minimatch` (moderate, blocked upstream), expo 58, tsrs, detached reads inside a mutation on the Node host
+(possible, not shown reachable), the RLS middleware bypassing the batched global writes, and alarms and the request log
+on Node still relying on the 503 by design. neore moved to creem 2 and the current Lunora set in anolilab/neore#1117
+(not merged here).
