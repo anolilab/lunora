@@ -897,12 +897,20 @@ export interface DatabaseWriterLike {
 
     /**
      * `allowExplicitId` is the trusted-import opt-in `insert` takes, honoured by the `.global()` writer, which
-     * `insertManyUnsafe` hands a whole global batch to. The shard writer's own `insertMany` does not read it.
+     * `insertManyUnsafe` hands a whole global batch to.
+     *
+     * `onStored` is called synchronously each time rows are durably stored, with their ids and the input index of
+     * the first: after each committed batch, or after each row on a per-row path (never for a skipped duplicate).
+     * A call can store some rows and then fail; the caller announces rows as they land, or the ones that stay
+     * stored would never reach its subscribers. A throw from it propagates as the call's failure.
+     *
+     * The shard writer's own `insertMany` reads neither: its rows roll back with the DO transaction and announce
+     * themselves through its per-row write path.
      */
     insertMany?: (
         tableName: string,
         documents: ReadonlyArray<Record<string, unknown>>,
-        options?: { allowExplicitId?: boolean; limit?: number; skipDuplicates?: boolean },
+        options?: { allowExplicitId?: boolean; limit?: number; onStored?: (ids: ReadonlyArray<string>, startIndex: number) => void; skipDuplicates?: boolean },
     ) => Promise<(string | null)[]>;
 
     /**

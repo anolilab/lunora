@@ -3096,7 +3096,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     /**
      * The `.global()` half of a bulk insert, after its caller charged every row: hand the whole batch to the global
      * writer's `insertMany` in one call when it has one (D1 then writes an eligible table as one batch), else
-     * `insert` row by row. Either way each stored row is broadcast, in input order.
+     * `insert` row by row. Either way each row is broadcast, in input order, as soon as it is stored.
      */
     const insertGlobalRows = async (
         global: DatabaseWriterLike,
@@ -3115,18 +3115,35 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             return ids;
         }
 
-        // The caller already held the batch to its own cap, which may be above the global writer's default.
-        const ids = await global.insertMany(tableName, documents, { allowExplicitId, limit: Number.POSITIVE_INFINITY });
+        const ids = await global.insertMany(tableName, documents, {
+            allowExplicitId,
+            // The caller already held the batch to its own cap, which may be above the global writer's default.
+            limit: Number.POSITIVE_INFINITY,
+            // Broadcast rows as they land, not once the call returns: a later batch or row can fail with these
+            // already stored in D1, where the DO's transaction cannot take them back.
+            onStored: (stored, startIndex) => {
+                for (const [offset, id] of stored.entries()) {
+                    const document = documents[startIndex + offset];
 
-        return documents.map((document, index) => {
+                    if (document === undefined) {
+                        throw new LunoraError(
+                            "INTERNAL",
+                            `insertMany on global table '${tableName}' reported row ${String(startIndex + offset)} of ${String(documents.length)}`,
+                        );
+                    }
+
+                    broadcastGlobalInsert(tableName, document, id);
+                }
+            },
+        });
+
+        return documents.map((_document, index) => {
             const id = ids[index];
 
             // Only `skipDuplicates` leaves a slot empty, and it is never passed here.
             if (typeof id !== "string") {
                 throw new LunoraError("INTERNAL", `insertMany on global table '${tableName}' returned no id for row ${String(index)}`);
             }
-
-            broadcastGlobalInsert(tableName, document, id);
 
             return id;
         });

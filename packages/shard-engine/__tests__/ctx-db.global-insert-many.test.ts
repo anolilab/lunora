@@ -37,14 +37,21 @@ const setup = (globalDb: Partial<DatabaseWriterLike>, maxWrittenRows?: number): 
 };
 
 type InsertStub = (table: string, document: Record<string, unknown>) => Promise<string>;
-type InsertManyStub = (table: string, documents: ReadonlyArray<Record<string, unknown>>) => Promise<string[]>;
+type InsertManyStub = NonNullable<DatabaseWriterLike["insertMany"]>;
 
 const idOf = (document: Record<string, unknown>): string => `id-${String(document["name"])}`;
 
 const batchingGlobal = (): { insert: Mock<InsertStub>; insertMany: Mock<InsertManyStub> } => {
     return {
         insert: vi.fn<InsertStub>(async () => "unused"),
-        insertMany: vi.fn<InsertManyStub>(async (_table, documents) => documents.map((document) => idOf(document))),
+        // Reports the whole batch as stored once, as the D1 writer does for a batch that commits.
+        insertMany: vi.fn<InsertManyStub>(async (_table, documents, options) => {
+            const ids = documents.map((document) => idOf(document));
+
+            options?.onStored?.(ids, 0);
+
+            return ids;
+        }),
     };
 };
 
@@ -62,7 +69,11 @@ describe("bulk inserts into a .global() table", () => {
 
         await expect(writer.insertMany?.("profiles", rows)).resolves.toStrictEqual(["id-a", "id-b", "id-c"]);
 
-        expect(global.insertMany).toHaveBeenCalledExactlyOnceWith("profiles", rows, { allowExplicitId: undefined, limit: Number.POSITIVE_INFINITY });
+        expect(global.insertMany).toHaveBeenCalledExactlyOnceWith(
+            "profiles",
+            rows,
+            expect.objectContaining({ allowExplicitId: undefined, limit: Number.POSITIVE_INFINITY }),
+        );
         expect(global.insert).not.toHaveBeenCalled();
         expect(deltas).toStrictEqual(inserted(["id-a", "id-b", "id-c"]));
     });
@@ -75,9 +86,34 @@ describe("bulk inserts into a .global() table", () => {
 
         await expect(writer.insertManyUnsafe?.("profiles", rows, { allowExplicitId: true })).resolves.toStrictEqual(["id-a", "id-b", "id-c"]);
 
-        expect(global.insertMany).toHaveBeenCalledExactlyOnceWith("profiles", rows, { allowExplicitId: true, limit: Number.POSITIVE_INFINITY });
+        expect(global.insertMany).toHaveBeenCalledExactlyOnceWith(
+            "profiles",
+            rows,
+            expect.objectContaining({ allowExplicitId: true, limit: Number.POSITIVE_INFINITY }),
+        );
         expect(global.insert).not.toHaveBeenCalled();
         expect(deltas).toStrictEqual(inserted(["id-a", "id-b", "id-c"]));
+    });
+
+    it.each(["insertMany", "insertManyUnsafe"] as const)("%s broadcasts the rows stored before the global writer fails", async (method) => {
+        expect.assertions(2);
+
+        const failing = batchingGlobal();
+
+        failing.insertMany.mockImplementation(async (_table, documents, options) => {
+            options?.onStored?.(
+                documents.slice(0, 2).map((document) => idOf(document)),
+                0,
+            );
+
+            throw new Error("third row lost");
+        });
+
+        const { deltas, writer } = setup(failing);
+
+        await expect(writer[method]?.("profiles", rows)).rejects.toThrow("third row lost");
+
+        expect(deltas).toStrictEqual(inserted(["id-a", "id-b"]));
     });
 
     it("keeps skipDuplicates on the per-row loop, with a null in the skipped row's slot", async () => {

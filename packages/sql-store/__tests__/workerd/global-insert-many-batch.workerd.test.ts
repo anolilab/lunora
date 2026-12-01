@@ -137,7 +137,7 @@ describe("batched .global() insertMany on D1 in workerd", () => {
     });
 
     it("stores every row of a call split into two batches", async () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const table = "im_split";
         const { calls, exec } = countingExec();
@@ -146,10 +146,13 @@ describe("batched .global() insertMany on D1 in workerd", () => {
 
         calls.batch = 0;
 
-        // 5 columns: 20 rows per INSERT. 120 rows are 6 INSERTs and 120 records, past one batch of 100 statements.
-        const ids = (await writer.insertMany?.(table, documents(120))) ?? [];
+        const starts: number[] = [];
+        // 5 columns: 20 rows per INSERT. 120 rows are 6 INSERTs and 120 records, past one batch of 100 statements:
+        // the first batch holds 4 INSERTs (80 rows), the second the other 40.
+        const ids = (await writer.insertMany?.(table, documents(120), { onStored: (_ids, start) => starts.push(start) })) ?? [];
 
         expect(calls.batch).toBe(2);
+        expect(starts).toStrictEqual([0, 80]);
         await expect(storedIds(table)).resolves.toStrictEqual(ids);
         await expect(loggedIds(table, [warm])).resolves.toStrictEqual(ids);
     });

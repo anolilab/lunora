@@ -1570,25 +1570,74 @@ const MAX_INSERT_BATCH_STATEMENTS = 100;
 const batchLimitError = (message: string): LunoraError => new LunoraError("BATCH_LIMIT_EXCEEDED", message, { status: 400 });
 
 /**
- * Pack `units` (each one INSERT followed by its rows' change records) into batches of at most
- * {@link MAX_INSERT_BATCH_STATEMENTS} statements, never splitting a unit: every batch holds its inserts first, then
- * their records in row order.
+ * `insertMany`'s per-row path: `insert` each document in order, reporting each stored row through `onStored`. Under
+ * `skipDuplicates` a unique conflict leaves `null` in its slot and the rows after it go on; any other failure stops
+ * the call with the rows before it stored.
  */
-const packInsertBatches = (units: ReadonlyArray<{ cdc: SQL[]; insert: SQL }>): SQL[][] => {
-    const batches: { cdc: SQL[]; inserts: SQL[] }[] = [];
+const insertEachRow = async (
+    insert: (document: Record<string, unknown>) => Promise<string>,
+    documents: ReadonlyArray<Record<string, unknown>>,
+    skipDuplicates: boolean,
+    onStored: ((ids: ReadonlyArray<string>, startIndex: number) => void) | undefined,
+): Promise<(string | null)[]> => {
+    const ids: (string | null)[] = [];
 
-    for (const { cdc, insert } of units) {
+    for (const [index, document] of documents.entries()) {
+        let id: string | null;
+
+        try {
+            // eslint-disable-next-line no-await-in-loop -- sequential by design: preserves insert order, and a failed row stops the rows after it
+            id = await insert(document);
+        } catch (error) {
+            if (!(skipDuplicates && error instanceof ConflictError && error.kind === "unique")) {
+                throw error;
+            }
+
+            // eslint-disable-next-line unicorn/no-null -- a skipped duplicate keeps its input slot
+            id = null;
+        }
+
+        ids.push(id);
+
+        if (id !== null) {
+            onStored?.([id], index);
+        }
+    }
+
+    return ids;
+};
+
+/** One INSERT of consecutive rows, the change records of those rows, their ids and the input index of the first. */
+interface InsertUnit {
+    cdc: SQL[];
+    ids: string[];
+    insert: SQL;
+    start: number;
+}
+
+/**
+ * Pack `units` into batches of at most {@link MAX_INSERT_BATCH_STATEMENTS} statements, never splitting a unit: every
+ * batch holds its inserts first, then their records in row order, and names the rows it stores so the caller can
+ * announce them once it commits.
+ */
+const packInsertBatches = (units: ReadonlyArray<InsertUnit>): { ids: string[]; start: number; statements: SQL[] }[] => {
+    const batches: { cdc: SQL[]; ids: string[]; inserts: SQL[]; start: number }[] = [];
+
+    for (const { cdc, ids, insert, start } of units) {
         const current = batches.at(-1);
 
         if (current !== undefined && current.inserts.length + current.cdc.length + 1 + cdc.length <= MAX_INSERT_BATCH_STATEMENTS) {
             current.inserts.push(insert);
             current.cdc.push(...cdc);
+            current.ids.push(...ids);
         } else {
-            batches.push({ cdc: [...cdc], inserts: [insert] });
+            batches.push({ cdc: [...cdc], ids: [...ids], inserts: [insert], start });
         }
     }
 
-    return batches.map((batch) => [...batch.inserts, ...batch.cdc]);
+    return batches.map((batch) => {
+        return { ids: batch.ids, start: batch.start, statements: [...batch.inserts, ...batch.cdc] };
+    });
 };
 
 /**
@@ -3696,11 +3745,12 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
      * Write prepared rows as multi-row INSERTs, each batch followed by its rows' change records, in batches of at
      * most {@link MAX_INSERT_BATCH_STATEMENTS} statements. Each batch is one D1 transaction: its rows and records
      * land together or not at all. Atomicity is per batch, so a failure in a later batch leaves the earlier ones
-     * stored.
+     * stored; each batch is announced through `onWrite` and `onStored` as it commits, so those are not lost.
      */
     const insertRowsBatched = async (
         tableName: string,
         rows: ReadonlyArray<{ columns: string[]; documentWithMeta: Record<string, unknown>; id: string; values: unknown[] }>,
+        onStored: ((ids: ReadonlyArray<string>, startIndex: number) => void) | undefined,
     ): Promise<void> => {
         const [first] = rows;
 
@@ -3718,7 +3768,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
         const rowsPerStatement = Math.max(1, Math.floor(MAX_BOUND_PARAMETERS / columns.length));
         // A unit is one INSERT with the change records of its rows; units are never split across batches.
-        const units: { cdc: SQL[]; insert: SQL }[] = [];
+        const units: InsertUnit[] = [];
 
         for (let start = 0; start < rows.length; start += rowsPerStatement) {
             const chunk = rows.slice(start, start + rowsPerStatement);
@@ -3726,32 +3776,25 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
             units.push({
                 cdc: chunk.flatMap((row) => cdcStatements(tableName, row.id, "insert", row.documentWithMeta)),
+                ids: chunk.map((row) => row.id),
                 insert: sql`INSERT INTO ${sql.identifier(tableName)} (${identifierList(columns)}) VALUES ${sql.join(tuples, sql`, `)}`,
+                start,
             });
         }
-
-        let committed = false;
 
         for (const batch of packInsertBatches(units)) {
             try {
                 // eslint-disable-next-line no-await-in-loop -- batches commit in input order, each one D1 transaction
-                await runInOrder(exec, dialect, batch);
+                await runInOrder(exec, dialect, batch.statements);
             } catch (error) {
                 // Like a lone row write outside a transaction: an abandoned batch may still land, and is announced then.
                 settleAbandonedWrite(error, tableName, true);
-
-                // The batches before this one are stored; nothing else would announce them.
-                if (committed) {
-                    options.onWrite?.(tableName);
-                }
-
                 mapWriteError(dialect, error, tableName);
             }
 
-            committed = true;
+            options.onWrite?.(tableName);
+            onStored?.(batch.ids, batch.start);
         }
-
-        options.onWrite?.(tableName);
     };
 
     const relationWrites = describeRelationWrites(schema);
@@ -4443,23 +4486,12 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             const insertOptions = batchOptions?.allowExplicitId === true ? { allowExplicitId: true } : undefined;
 
             if (batchOptions?.skipDuplicates === true || documents.length < 2 || !insertBatchEligible(tableName)) {
-                const ids: (string | null)[] = [];
-
-                for (const document of documents) {
-                    try {
-                        // eslint-disable-next-line no-await-in-loop -- sequential by design: preserves insert order, and a failed row stops the rows after it
-                        ids.push(await writer.insert(tableName, document, insertOptions));
-                    } catch (error) {
-                        if (batchOptions?.skipDuplicates === true && error instanceof ConflictError && error.kind === "unique") {
-                            // eslint-disable-next-line unicorn/no-null -- a skipped duplicate keeps its input slot
-                            ids.push(null);
-                        } else {
-                            throw error;
-                        }
-                    }
-                }
-
-                return ids;
+                return insertEachRow(
+                    async (document) => writer.insert(tableName, document, insertOptions),
+                    documents,
+                    batchOptions?.skipDuplicates === true,
+                    batchOptions?.onStored,
+                );
             }
 
             const rows: { columns: string[]; documentWithMeta: Record<string, unknown>; id: string; values: unknown[] }[] = [];
@@ -4471,7 +4503,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 rows.push({ ...columnTuple(definition, id, creationTime, withDefaults), documentWithMeta, id });
             }
 
-            await insertRowsBatched(tableName, rows);
+            await insertRowsBatched(tableName, rows, batchOptions?.onStored);
 
             const ids = rows.map((row) => row.id);
 

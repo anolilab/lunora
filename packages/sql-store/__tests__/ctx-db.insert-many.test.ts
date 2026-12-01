@@ -148,7 +148,7 @@ describe("createSqlCtxDb insertMany", () => {
     });
 
     it("splits a call past the statement cap into consecutive batches, each row with its change record", async () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const { calls, exec, reset } = recording(harness.exec);
         const writer = createSqlCtxDb({ cdc: true, clock: () => 1, dialect, exec, schema: notes() });
@@ -156,16 +156,101 @@ describe("createSqlCtxDb insertMany", () => {
         await writer.insert("notes", { body: "warm", n: -1, slug: "warm" });
         reset();
 
-        // 5 columns: 20 rows per INSERT. 120 rows are 6 INSERTs and 120 records, past one batch of 100.
-        const ids = (await writer.insertMany?.("notes", documents(120))) ?? [];
+        const stored: [ReadonlyArray<string>, number][] = [];
+        // 5 columns: 20 rows per INSERT. 120 rows are 6 INSERTs and 120 records, past one batch of 100: the first
+        // holds 4 INSERTs (84 statements), the second the other 2.
+        const ids =
+            (await writer.insertMany?.("notes", documents(120), {
+                onStored: (batch, start) => {
+                    stored.push([batch, start]);
+                },
+            })) ?? [];
 
         expect(calls).toStrictEqual({ all: 0, batch: 2, run: 0 });
+        expect(stored).toStrictEqual([
+            [ids.slice(0, 80), 0],
+            [ids.slice(80), 80],
+        ]);
         expect(rowsOf(harness.database, `SELECT "id" FROM "notes" WHERE "slug" != 'warm' ORDER BY "n"`).map((row) => row["id"])).toStrictEqual(ids);
         expect(
             rowsOf(harness.database, `SELECT "id" FROM "${CDC_LOG_TABLE}" ORDER BY "seq"`)
                 .slice(1)
                 .map((row) => row["id"]),
         ).toStrictEqual(ids);
+    });
+
+    it("reports the first batch as stored when the second one fails, and keeps its rows", async () => {
+        expect.assertions(3);
+
+        let batches = 0;
+        const writer = createSqlCtxDb({
+            cdc: true,
+            clock: () => 1,
+            dialect,
+            exec: {
+                ...harness.exec,
+                batch: async (statements) => {
+                    batches += 1;
+
+                    if (batches === 3) {
+                        throw new Error("second insert batch lost");
+                    }
+
+                    await (harness.exec.batch as NonNullable<SqlCtxExec["batch"]>)(statements);
+                },
+            },
+            schema: notes(),
+        });
+
+        // Provisioning and the change record of this row take the first batch call.
+        await writer.insert("notes", { body: "warm", n: -1, slug: "warm" });
+        batches = 1;
+
+        const stored: [ReadonlyArray<string>, number][] = [];
+
+        await expect(
+            writer.insertMany?.("notes", documents(120), {
+                onStored: (batch, start) => {
+                    stored.push([batch, start]);
+                },
+            }),
+        ).rejects.toThrow("second insert batch lost");
+
+        expect(stored.map(([batch, start]) => [batch.length, start])).toStrictEqual([[80, 0]]);
+        expect(rowsOf(harness.database, `SELECT "id" FROM "notes" WHERE "slug" != 'warm' ORDER BY "n"`).map((row) => row["id"])).toStrictEqual(stored[0]?.[0]);
+    });
+
+    it("reports each row as stored on the per-row path, up to the row that fails", async () => {
+        expect.assertions(3);
+
+        const refusing = notes({
+            triggerMap: {
+                refuseFourth: {
+                    handler: async (_context: unknown, event: { doc: Record<string, unknown> }) => {
+                        if (event.doc["n"] === 3) {
+                            throw new Error("row 3 refused");
+                        }
+                    },
+                    op: "insert",
+                    timing: "before",
+                },
+            },
+        });
+        const writer = createSqlCtxDb({ clock: () => 1, dialect, exec: harness.exec, schema: refusing });
+        const stored: [ReadonlyArray<string>, number][] = [];
+
+        await expect(
+            writer.insertMany?.("notes", documents(5), {
+                onStored: (batch, start) => {
+                    stored.push([batch, start]);
+                },
+            }),
+        ).rejects.toThrow("row 3 refused");
+
+        const ids = rowsOf(harness.database, `SELECT "id" FROM "notes" ORDER BY "n"`).map((row) => row["id"]);
+
+        expect(ids).toHaveLength(3);
+        expect(stored).toStrictEqual(ids.map((id, index) => [[id], index]));
     });
 
     it("stores none of the batch when row 30 breaks a unique index", async () => {
