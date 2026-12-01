@@ -49,6 +49,3 @@ export type {
 // them a Workers AI model (via `ctx.ai.model(...)`) or any other AI SDK model.
 export type { EmbeddingModel, LanguageModel } from "ai";
 export { embed, embedMany, generateObject, generateText, hasToolCall, jsonSchema, streamObject, streamText, tool } from "ai";
-// The Workers AI provider factory, for callers who want to build/configure the
-// provider themselves before handing it to `createAi({ provider })`.
-export { createWorkersAI } from "workers-ai-provider";

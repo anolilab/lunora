@@ -20,23 +20,10 @@ const chatCompletion = (text: string): Record<string, unknown> => {
     };
 };
 
-/** An Anthropic Messages body — the gateway passes Anthropic through in its native format. */
-const anthropicMessage = (text: string): Record<string, unknown> => {
-    return {
-        content: [{ text, type: "text" }],
-        id: "msg_1",
-        model: "claude-sonnet-5",
-        role: "assistant",
-        stop_reason: "end_turn",
-        type: "message",
-        usage: { input_tokens: 12, output_tokens: 5 },
-    };
-};
-
 /**
- * A fake `env.AI` binding. `@cf/…` calls get a Workers AI shaped result; any other
- * id is a gateway catalog call on the run path, which asks for the raw upstream
- * response (`returnRawResponse`) and gets an OpenAI chat completion back.
+ * A fake `env.AI` binding. The provider asks every language-model call for the raw
+ * response (`returnRawResponse`): `@cf/…` ids get a Workers AI shaped body, and any
+ * other id is a gateway catalog call answered as an OpenAI chat completion.
  */
 const fakeBinding = (): AiBindingLike & { runCalls: RunCall[] } => {
     const runCalls: RunCall[] = [];
@@ -45,11 +32,11 @@ const fakeBinding = (): AiBindingLike & { runCalls: RunCall[] } => {
         run: async (model, inputs, options) => {
             runCalls.push([model, inputs, options]);
 
-            if (options?.returnRawResponse === true) {
-                return Response.json(model.startsWith("anthropic/") ? anthropicMessage(`hello from ${model}`) : chatCompletion(`hello from ${model}`));
+            if (model.startsWith("@cf/")) {
+                return Response.json({ response: `ran ${model}`, usage: { completion_tokens: 3, prompt_tokens: 7 } });
             }
 
-            return { response: `ran ${model}`, usage: { completion_tokens: 3, prompt_tokens: 7 } };
+            return Response.json(chatCompletion(`hello from ${model}`));
         },
         runCalls,
     };
@@ -174,14 +161,15 @@ describe("gateway catalog models", () => {
         expect(options?.gateway).toStrictEqual({ id: "default", metadata: { functionPath: "chat:send", traceId: "a".repeat(32) } });
     });
 
-    it("parses an `anthropic/…` slug in Anthropic's native wire format", async () => {
-        expect.assertions(2);
+    it("asks for an `anthropic/…` slug in the chat-completions shape the run path unifies", async () => {
+        expect.assertions(3);
 
         const binding = fakeBinding();
         const { text } = await generateText({ model: createAi({ binding }).model("anthropic/claude-sonnet-5"), prompt: "hi" });
 
         expect(text).toBe("hello from anthropic/claude-sonnet-5");
         expect((binding.runCalls[0] as RunCall)[0]).toBe("anthropic/claude-sonnet-5");
+        expect((binding.runCalls[0] as RunCall)[2]?.openaiEndpoint).toBe("/v1/chat/completions");
     });
 
     it("selects the gateway by LUNORA_AI_GATEWAY_ID alone on the binding path", async () => {
@@ -227,7 +215,64 @@ describe("gateway catalog models", () => {
         const { text } = await generateText({ model: ai.model("@cf/meta/llama-3.1-8b-instruct"), prompt: "hi" });
 
         expect(text).toBe("ran @cf/meta/llama-3.1-8b-instruct");
-        expect((binding.runCalls[0] as RunCall)[2]?.returnRawResponse).toBeUndefined();
+        expect((binding.runCalls[0] as RunCall)[2]?.openaiEndpoint).toBeUndefined();
+    });
+
+    it("routes a `@cf/…` id through the account's `default` gateway when none is configured", async () => {
+        expect.assertions(1);
+
+        const binding = fakeBinding();
+
+        await generateText({ model: createAi({ binding }).model("@cf/meta/llama-3.1-8b-instruct"), prompt: "hi" });
+
+        expect((binding.runCalls[0] as RunCall)[2]?.gateway).toStrictEqual({ id: "default" });
+    });
+});
+
+describe("binding.run options the provider does not read", () => {
+    const CF_ID = "@cf/meta/llama-3.1-8b-instruct";
+
+    it("passes rejectIfBusy to binding.run", async () => {
+        expect.assertions(1);
+
+        const binding = fakeBinding();
+
+        await generateText({ model: createAi({ binding }).model(CF_ID, { rejectIfBusy: true }), prompt: "hi" });
+
+        expect((binding.runCalls[0] as RunCall)[2]).toMatchObject({ rejectIfBusy: true });
+    });
+
+    it("passes an unknown ctx.ai.workersai setting to binding.run", async () => {
+        expect.assertions(1);
+
+        const binding = fakeBinding();
+
+        await generateText({ model: createAi({ binding }).workersai(CF_ID, { safePrompt: true }), prompt: "hi" });
+
+        expect((binding.runCalls[0] as RunCall)[2]).toMatchObject({ safePrompt: true });
+    });
+
+    it("keeps the provider's own run options over a caller's", async () => {
+        expect.assertions(2);
+
+        const binding = fakeBinding();
+        const { text } = await generateText({
+            model: createAi({ binding }).workersai(CF_ID, { rejectIfBusy: true, returnRawResponse: false }),
+            prompt: "hi",
+        });
+
+        expect(text).toBe(`ran ${CF_ID}`);
+        expect((binding.runCalls[0] as RunCall)[2]).toMatchObject({ gateway: { id: "default" }, rejectIfBusy: true, returnRawResponse: true });
+    });
+
+    it("leaves binding.run options alone for a model without such settings", async () => {
+        expect.assertions(1);
+
+        const binding = fakeBinding();
+
+        await generateText({ model: createAi({ binding }).model(CF_ID), prompt: "hi" });
+
+        expect((binding.runCalls[0] as RunCall)[2]).not.toHaveProperty("rejectIfBusy");
     });
 });
 

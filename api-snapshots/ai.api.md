@@ -218,10 +218,6 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
-### `createWorkersAI` (function)
-
-Re-exported from `workers-ai-provider` — signature tracked at its source.
-
 ### `embed` (function)
 
 Re-exported from `ai` — signature tracked at its source.

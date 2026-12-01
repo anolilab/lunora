@@ -9,7 +9,7 @@ related:
 ---
 
 `@lunora/ai` is a small helper over the [Vercel AI SDK](https://ai-sdk.dev) and
-Cloudflare's [`workers-ai-provider`](https://github.com/cloudflare/ai). Call
+the Workers AI provider from Cloudflare's [Agents SDK](https://developers.cloudflare.com/agents/models/ai-sdk/). Call
 `generateText` / `streamText` / `generateObject` / `embed` / `tool` from any
 function. **Workers AI is the zero-config default**, but every call is
 provider-agnostic: pass a Workers AI model id (a string) or any AI SDK model
@@ -92,7 +92,9 @@ route](https://developers.cloudflare.com/ai-gateway/features/dynamic-routing/) �
 the place to configure fallback models, per-model budgets and spend limits
 without a code change.
 
-`@cf/…` ids stay on Workers AI, exactly as before.
+`@cf/…` ids stay on Workers AI and go through the same gateway as slugs.
+An embedding model id must be an `@cf/…` id; for another provider's
+embeddings, pass that provider's AI SDK model or use the proxy below.
 
 ### Your own proxy (celld, or no Cloudflare)
 

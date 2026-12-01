@@ -480,7 +480,7 @@ describe("createAi", () => {
             expect.assertions(2);
 
             const binding = fakeBinding();
-            // No `provider` → createAi must construct one via createWorkersAI and
+            // No `provider` → createAi must construct one via the Agents SDK and
             // expose it. We only assert it produced a callable provider; the real
             // provider's model objects are opaque AI SDK internals.
             const ai = createAi({ binding });

@@ -69,14 +69,13 @@
         "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@ai-sdk/anthropic": "catalog:ai",
         "@ai-sdk/google": "catalog:ai",
         "@ai-sdk/openai": "catalog:ai",
         "@ai-sdk/provider-utils": "catalog:ai",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
         "@lunora/wire": "^1.0.0-alpha.7",
-        "ai": "catalog:ai",
-        "workers-ai-provider": "catalog:ai"
+        "agents": "catalog:ai",
+        "ai": "catalog:ai"
     },
     "devDependencies": {
         "@lunora/search-core": "workspace:*",

@@ -154,13 +154,14 @@ export interface AiImageGenerateResult {
 }
 
 /**
- * A Workers AI provider instance — the value returned by `createWorkersAI(...)`.
- * Calling it with a model id yields an AI SDK {@link LanguageModel}; the
- * optional `textEmbeddingModel` factory yields an {@link EmbeddingModel}.
- * Typed structurally so `@lunora/ai` neither re-declares the provider's full
- * surface nor hard-pins its exact type across minor releases. It is the shape of
- * the lazy delegate `ctx.ai.workersai` exposes, so only the callable factory and
- * `textEmbeddingModel` are part of it.
+ * A Workers AI provider: calling it with a model id yields an AI SDK
+ * {@link LanguageModel}; the optional `textEmbeddingModel` factory yields an
+ * {@link EmbeddingModel}. Typed structurally so `@lunora/ai` neither re-declares
+ * the provider's full surface nor hard-pins its exact type across minor releases.
+ * It is the shape of the lazy delegate `ctx.ai.workersai` exposes, so only the
+ * callable factory and `textEmbeddingModel` are part of it. `settings` the
+ * Agents SDK provider does not read (`rejectIfBusy`, …) are passed to
+ * `binding.run`'s options.
  * @experimental
  */
 export interface WorkersAiProviderLike {
@@ -169,7 +170,7 @@ export interface WorkersAiProviderLike {
 }
 
 /**
- * AI Gateway options forwarded to `createWorkersAI`. Lets inference route
+ * AI Gateway options forwarded to the Workers AI provider. Lets inference route
  * through a Cloudflare AI Gateway for caching, rate-limiting, and observability.
  * @experimental
  */
@@ -324,9 +325,8 @@ export interface LunoraAiOptions {
 
     /**
      * Pre-built Workers AI provider. When omitted, one is constructed from
-     * `binding` via `createWorkersAI`. Supplying it directly is the seam used by
-     * tests and advanced setups; it also lets callers configure the provider
-     * (e.g. `safePrompt`) before handing it to `@lunora/ai`.
+     * `binding` with `createAI` from `agents/models/ai-sdk`. Supplying it
+     * directly is the seam used by tests and advanced setups.
      */
     provider?: WorkersAiProviderLike;
 
@@ -473,8 +473,8 @@ export interface LunoraAi {
      * `ai.workersai("@cf/…")` for a raw language model, or use
      * `ai.workersai.textEmbeddingModel("@cf/…")` for embeddings. The provider
      * module loads on first use, so only the callable factory and
-     * `textEmbeddingModel` are exposed — the rest of the `createWorkersAI`
-     * factories (image, transcription, speech, …) are not part of this surface.
+     * `textEmbeddingModel` are exposed — the provider's other factories (image,
+     * transcription, speech, …) are not part of this surface.
      */
     workersai: WorkersAiProviderLike;
 }

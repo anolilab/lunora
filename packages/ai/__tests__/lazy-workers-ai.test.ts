@@ -6,7 +6,7 @@ const loaded = vi.hoisted(() => vi.fn<() => void>());
 
 // The real package, but recording when it is first evaluated.
 // eslint-disable-next-line vitest/prefer-import-in-mock -- importOriginal keeps the real module
-vi.mock("workers-ai-provider", async (importOriginal) => {
+vi.mock("agents/models/ai-sdk", async (importOriginal) => {
     loaded();
 
     return importOriginal();
@@ -29,7 +29,7 @@ interface Callable {
 const MODEL_ID = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const EMBEDDING_ID = "@cf/baai/bge-base-en-v1.5";
 
-describe("lazy workers-ai-provider", () => {
+describe("lazy Agents SDK provider", () => {
     it("does not evaluate the package until a model is called, and reports identity synchronously", async () => {
         expect.assertions(6);
 
@@ -45,20 +45,20 @@ describe("lazy workers-ai-provider", () => {
         await model.doGenerate({ prompt: [] }).catch(() => {});
 
         expect(loaded).toHaveBeenCalledTimes(1);
-        expect(model.provider).toBe("workersai.chat");
+        expect(model.provider).toBe("cloudflare");
         expect(ai.workersai).toBeTypeOf("function");
     });
 
     it("reports the same identity fields as the real provider", async () => {
         expect.assertions(8);
 
-        const { createWorkersAI } = await import("workers-ai-provider");
-        const real = createWorkersAI({ binding });
+        const { createAI } = await import("agents/models/ai-sdk");
+        const real = createAI({ binding });
         const ai = createAi({ binding });
         const chat = ai.model(MODEL_ID) as unknown as Record<string, unknown>;
         const embedding = ai.embeddingModel(EMBEDDING_ID) as unknown as Record<string, unknown>;
         const realChat = real(MODEL_ID) as unknown as Record<string, unknown>;
-        const realEmbedding = real.textEmbeddingModel(EMBEDDING_ID) as unknown as Record<string, unknown>;
+        const realEmbedding = real.embedding(EMBEDDING_ID) as unknown as Record<string, unknown>;
 
         expect(chat.modelId).toBe(realChat.modelId);
         expect(chat.provider).toBe(realChat.provider);

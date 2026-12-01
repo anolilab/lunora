@@ -1,6 +1,6 @@
 import { LunoraError } from "@lunora/errors";
+import type { AI, AISettings, CloudflareEmbeddingModelId, createAI, GatewayOptions, ModelOptions } from "agents/models/ai-sdk";
 import type { EmbeddingModel, ImageModel, LanguageModel } from "ai";
-import type { createWorkersAI } from "workers-ai-provider";
 
 import { fromBase64, toBase64 } from "../../../shared/base64";
 import { isPrivateHost } from "../../../shared/ssrf-host";
@@ -19,6 +19,7 @@ import {
 } from "./gateway";
 import instrumentModel from "./telemetry";
 import type {
+    AiBindingLike,
     AiGatewayOptions,
     AiImage,
     AiImageGenerateInput,
@@ -43,31 +44,21 @@ type LanguageModelV4 = Extract<LanguageModel, { specificationVersion: "v4" }>;
 type EmbeddingModelV4 = Extract<EmbeddingModel, { specificationVersion: "v4" }>;
 
 /**
- * Wire-format plugins for AI Gateway catalog models, plus `createOpenAI` for the
- * proxy path. `openai` parses every OpenAI-compatible provider (OpenAI, Google and
- * xAI on the run path, Groq, DeepSeek, Mistral, …) and dynamic routes; `anthropic`
- * is needed because the gateway passes Anthropic through in its native format.
- *
- * They pull ~590 KB of provider code and ~40 zod schemas, so they load on the first
- * gateway/proxy model rather than at module load: a Worker that only runs `@cf/…`
- * models never evaluates them.
+ * `createOpenAI` for the proxy path. `@ai-sdk/openai` pulls ~400 KB of provider code
+ * and its zod schemas, so it loads on the first proxy model rather than at module
+ * load: a Worker that never configures a proxy never evaluates it.
  */
-let gatewayProviders: Promise<{ createOpenAI: typeof import("@ai-sdk/openai").createOpenAI; plugins: unknown[] }> | undefined;
+let openAiSdk: Promise<{ createOpenAI: typeof import("@ai-sdk/openai").createOpenAI }> | undefined;
 
-const loadGatewayProviders = (): NonNullable<typeof gatewayProviders> => {
-    gatewayProviders ??= Promise.all([import("@ai-sdk/openai"), import("workers-ai-provider/openai"), import("workers-ai-provider/anthropic")]).then(
-        ([sdk, { openai }, { anthropic }]) => {
-            return { createOpenAI: sdk.createOpenAI, plugins: [openai, anthropic] };
-        },
-        (error: unknown) => {
-            // A failed import (a flaky chunk fetch) must not poison the isolate.
-            gatewayProviders = undefined;
+const loadOpenAiSdk = (): NonNullable<typeof openAiSdk> => {
+    openAiSdk ??= import("@ai-sdk/openai").catch((error: unknown) => {
+        // A failed import (a flaky chunk fetch) must not poison the isolate.
+        openAiSdk = undefined;
 
-            throw error;
-        },
-    );
+        throw error;
+    });
 
-    return gatewayProviders;
+    return openAiSdk;
 };
 
 /**
@@ -111,46 +102,131 @@ const lazyEmbeddingModel = (
 };
 
 /**
- * `workers-ai-provider` imports the whole `ai` root (~1.7 MB), so it loads on the first
- * Workers AI model call rather than with this module: `@lunora/ai/create` stays a leaf.
+ * The Agents SDK provider (`agents/models/ai-sdk`) loads on the first Workers AI model
+ * call rather than with this module, so `@lunora/ai/create` stays a leaf and a Worker
+ * that never calls a model never evaluates it.
  */
-let workersAiModule: Promise<{ createWorkersAI: typeof createWorkersAI }> | undefined;
+let cloudflareAiModule: Promise<{ createAI: typeof createAI }> | undefined;
 
-const loadWorkersAi = (): NonNullable<typeof workersAiModule> => {
-    workersAiModule ??= import("workers-ai-provider").catch((error: unknown) => {
-        workersAiModule = undefined;
+const loadCloudflareAi = (): NonNullable<typeof cloudflareAiModule> => {
+    cloudflareAiModule ??= import("agents/models/ai-sdk").catch((error: unknown) => {
+        cloudflareAiModule = undefined;
 
         throw error;
     });
 
-    return workersAiModule;
+    return cloudflareAiModule;
 };
+
+/** What every model of the Agents SDK provider reports as its `provider`. */
+const CLOUDFLARE_PROVIDER = "cloudflare";
 
 /**
  * A `"<provider>/<model>"` catalog slug or a `dynamic/<route>` — anything slashed
- * that is not a Workers AI id (`@cf/…`, `@hf/…`). Mirrors `workers-ai-provider`'s
- * own routing test, which is what actually sends these through AI Gateway.
+ * that is not a Workers AI id (`@cf/…`, `@hf/…`). The provider sends these to AI
+ * Gateway's `/run` instead of Workers AI.
  */
 const isGatewayModelId = (modelId: string): boolean => !modelId.startsWith("@") && modelId.includes("/");
 
 /**
- * The binding-backed provider as synchronous V4 delegates. `modelId`, `provider` and the
- * Workers AI embedding limits match what `createWorkersAI(…)` reports, so nothing needs the
- * import until a model is actually called. `resolve` picks the instance per model id:
- * gateway slugs need the one carrying the wire-format plugins.
+ * The per-model option keys the provider reads (`ModelOptions` and its gateway
+ * fields). Its option parser drops every other key, so those are handed to
+ * `binding.run` instead — see {@link withRunOptions}.
  */
-const lazyWorkersAi = (resolve: (modelId: string) => Promise<WorkersAiProviderLike>): WorkersAiProviderLike => {
-    const provider = (modelId: string, settings?: Record<string, unknown>): LanguageModel =>
-        lazyLanguageModel(modelId, "workersai.chat", async () => resolve(modelId).then((real) => real(modelId, settings) as LanguageModelV4));
+const PROVIDER_MODEL_OPTIONS: ReadonlySet<string> = new Set([
+    "byokAlias",
+    "cacheKey",
+    "cacheTtl",
+    "chatTemplateKwargs",
+    "collectLog",
+    "eventId",
+    "fallback",
+    "gateway",
+    "headers",
+    "id",
+    "metadata",
+    "reasoningEffort",
+    "requestTimeoutMs",
+    "retries",
+    "sessionAffinity",
+    "skipCache",
+    "zdr",
+]);
 
-    // Gateway slugs keep promise-valued limits resolved from the real model.
-    provider.textEmbeddingModel = (modelId: string): EmbeddingModel =>
-        lazyEmbeddingModel(
+/** Split model settings into what the provider reads and the `binding.run` options it would drop. */
+const splitSettings = (settings: Record<string, unknown> | undefined): { modelOptions?: ModelOptions; runOptions?: Record<string, unknown> } => {
+    if (settings === undefined) {
+        return {};
+    }
+
+    const modelOptions: Record<string, unknown> = {};
+    const runOptions: Record<string, unknown> = {};
+
+    for (const [key, value] of Object.entries(settings)) {
+        (PROVIDER_MODEL_OPTIONS.has(key) ? modelOptions : runOptions)[key] = value;
+    }
+
+    return {
+        ...(Object.keys(modelOptions).length > 0 ? { modelOptions } : {}),
+        ...(Object.keys(runOptions).length > 0 ? { runOptions } : {}),
+    };
+};
+
+/**
+ * `binding` with `runOptions` (`rejectIfBusy`, …) merged into the third argument of
+ * every `run`. The provider's own keys (`gateway`, `signal`, `extraHeaders`,
+ * `returnRawResponse`, `openaiEndpoint`) win: it parses the response by the shape
+ * it asked for, so a caller's `returnRawResponse: false` would break every call.
+ *
+ * A `Proxy` so every other member the provider reads (`fetch`, `aiGatewayLogId`, and
+ * any the binding gains) reaches the real binding. Members are read and methods
+ * bound on the target, not the proxy: workerd's native objects reject a Proxy as
+ * the receiver ("Illegal invocation").
+ */
+const withRunOptions = (binding: AiBindingLike, runOptions: Record<string, unknown>): AiBindingLike =>
+    new Proxy(binding, {
+        get: (target, property) => {
+            if (property === "run") {
+                return async (model: string, inputs: Record<string, unknown>, options?: Record<string, unknown>) =>
+                    target.run(model, inputs, { ...runOptions, ...options });
+            }
+
+            const value: unknown = Reflect.get(target, property, target);
+
+            return typeof value === "function" ? (value as (...arguments_: unknown[]) => unknown).bind(target) : value;
+        },
+    });
+
+/**
+ * The binding-backed provider as synchronous V4 delegates. `modelId`, `provider` and the
+ * Workers AI embedding limits match what the real models report, so nothing needs the
+ * import until a model is actually called. `resolve` builds the provider for a model's
+ * `binding.run` options, or returns the shared one when it has none.
+ */
+const lazyWorkersAi = (resolve: (runOptions?: Record<string, unknown>) => Promise<AI>): WorkersAiProviderLike => {
+    const provider = (modelId: string, settings?: Record<string, unknown>): LanguageModel => {
+        const { modelOptions, runOptions } = splitSettings(settings);
+
+        return lazyLanguageModel(modelId, CLOUDFLARE_PROVIDER, async () => resolve(runOptions).then((ai) => ai.languageModel(modelId, modelOptions)));
+    };
+
+    provider.textEmbeddingModel = (modelId: string): EmbeddingModel => {
+        // The provider's embedding model speaks only the Workers AI run path; a catalog
+        // slug would be posted to the gateway's chat-completions endpoint.
+        if (isGatewayModelId(modelId)) {
+            throw new LunoraError(
+                "BAD_REQUEST",
+                `@lunora/ai: "${modelId}" is not a Workers AI embedding model — pass an \`@cf/…\` id, an AI SDK EmbeddingModel (e.g. from @ai-sdk/openai), or set ${AI_PROXY_URL_ENV} to an OpenAI-compatible proxy`,
+            );
+        }
+
+        return lazyEmbeddingModel(
             modelId,
-            "workersai.embedding",
-            async () => resolve(modelId).then((real) => real.textEmbeddingModel?.(modelId) as EmbeddingModelV4),
-            isGatewayModelId(modelId) ? undefined : WORKERS_AI_EMBEDDING_LIMITS,
+            CLOUDFLARE_PROVIDER,
+            async () => resolve().then((ai) => ai.embedding(modelId as CloudflareEmbeddingModelId)),
+            WORKERS_AI_EMBEDDING_LIMITS,
         );
+    };
 
     return provider;
 };
@@ -182,7 +258,7 @@ const CAPACITY_EXCEEDED_MESSAGE = /^(?:[A-Z]\w*:\s*)?3040\s*:/iu;
 const isCapacityExceeded = (error: unknown): boolean =>
     (error as { code?: unknown } | null)?.code === CAPACITY_EXCEEDED_CODE || (error instanceof Error && CAPACITY_EXCEEDED_MESSAGE.test(error.message));
 
-/** The AI Gateway every Cloudflare account has, which `workers-ai-provider` also falls back to for catalog slugs. */
+/** The AI Gateway every Cloudflare account has, which the provider also falls back to for catalog slugs. */
 const DEFAULT_GATEWAY_ID = "default";
 
 /**
@@ -263,7 +339,7 @@ const resolveProxy = (env: Record<string, unknown> | undefined): ProxyProvider |
     let proxy: Promise<OpenAIProvider> | undefined;
 
     const load = (): Promise<OpenAIProvider> => {
-        proxy ??= loadGatewayProviders().then(
+        proxy ??= loadOpenAiSdk().then(
             ({ createOpenAI }) => createOpenAI({ apiKey: token ?? "", baseURL: proxyURL, name: "lunora-proxy" }),
             (error: unknown) => {
                 proxy = undefined;
@@ -298,7 +374,8 @@ const withEnvironmentTags = (env: Record<string, unknown> | undefined, metadata:
  * {@link LunoraAiOptions.gateway} always wins; otherwise, when `env` configures
  * a Cloudflare AI Gateway (`LUNORA_AI_GATEWAY_*`), route through it by its id so
  * the gateway computes token + dollar-cost telemetry. Returns `undefined` when
- * neither applies — the direct-to-Workers-AI path, unchanged.
+ * neither applies: the raw `ai.run()` path then calls Workers AI directly, and the
+ * provider sends models through the account's `default` gateway.
  *
  * When correlation `metadata` (`{ functionPath, traceId }`) is supplied and a
  * gateway is active, its defined fields are folded into the gateway option's
@@ -339,7 +416,7 @@ const resolveGatewayOption = (
 /**
  * The AI SDK provider factories the image path needs, loaded on the first
  * `images.generate` for an `"openai/…"` or `"google/…"` slug. Same lazy,
- * self-clearing memo as {@link loadGatewayProviders}: a Worker that never
+ * self-clearing memo as {@link loadOpenAiSdk}: a Worker that never
  * generates images never evaluates them.
  */
 let imageProviders:
@@ -650,7 +727,7 @@ const createAi = (options: LunoraAiOptions): LunoraAi => {
     // A caller-supplied provider wins; otherwise construct one from the binding,
     // and with neither every Workers AI call throws a directed error. An explicit
     // `gateway` wins; else an env-configured AI Gateway routes Workers AI through
-    // it (opt-in), so token + dollar-cost telemetry is computed by the gateway.
+    // it, so token + dollar-cost telemetry is computed by the gateway.
     // Resolved once so the raw `ai.run()` path below routes through the same gateway.
     const effectiveMetadata = withEnvironmentTags(env, metadata);
     const resolvedGateway = resolveGatewayOption(gateway, env, effectiveMetadata);
@@ -671,48 +748,37 @@ const createAi = (options: LunoraAiOptions): LunoraAi => {
     // option still wins.
     const effectiveDefaultModel = defaultModel ?? readEnv(env, AI_DEFAULT_MODEL_ENV);
     const effectiveDefaultEmbeddingModel = defaultEmbeddingModel ?? readEnv(env, AI_DEFAULT_EMBEDDING_MODEL_ENV);
-    // `providers` routes `"<provider>/<model>"` slugs through AI Gateway over the
-    // same binding (Unified Billing for unified-catalog providers, a key stored on
-    // the gateway for gateway-path-only ones), defaulting to
-    // the account's `default` gateway when none is configured. `@cf/…` ids are
-    // unaffected.
-    // A failed import must not poison the facade: each memo clears itself on rejection.
-    let bindingWorkersAi: Promise<WorkersAiProviderLike> | undefined;
+    // One provider serves `@cf/…` ids, `"<provider>/<model>"` catalog slugs and
+    // `dynamic/<route>` ids over the same binding; slugs go through AI Gateway
+    // (Unified Billing for unified-catalog providers, a key stored on the gateway for
+    // gateway-path-only ones), defaulting to the account's `default` gateway when
+    // none is configured.
+    const settingsFor = (aiBinding: AiBindingLike): AISettings => {
+        return { binding: aiBinding, gateway: resolvedGateway as GatewayOptions | undefined };
+    };
 
-    const loadBindingWorkersAi = (): Promise<WorkersAiProviderLike> => {
-        bindingWorkersAi ??= loadWorkersAi()
-            .then(({ createWorkersAI: create }) => create({ binding, gateway: resolvedGateway }) as WorkersAiProviderLike)
+    // A failed import must not poison the facade: the memo clears itself on rejection.
+    let sharedAi: Promise<AI> | undefined;
+
+    const loadAi = async (aiBinding: AiBindingLike, runOptions: Record<string, unknown> | undefined): Promise<AI> => {
+        // Only a model with `binding.run` options gets its own provider over a wrapped
+        // binding; every other model shares one built over the real binding.
+        if (runOptions !== undefined) {
+            return loadCloudflareAi().then(({ createAI: create }) => create(settingsFor(withRunOptions(aiBinding, runOptions))));
+        }
+
+        sharedAi ??= loadCloudflareAi()
+            .then(({ createAI: create }) => create(settingsFor(aiBinding)))
             .catch((error: unknown) => {
-                bindingWorkersAi = undefined;
+                sharedAi = undefined;
 
                 throw error;
             });
 
-        return bindingWorkersAi;
+        return sharedAi;
     };
 
-    // Gateway slugs need the wire-format plugins, so they go through a second
-    // instance built once the plugins have loaded; `@cf/…` ids never wait on it.
-    let gatewayWorkersAi: Promise<WorkersAiProviderLike> | undefined;
-
-    const loadGatewayWorkersAi = (): Promise<WorkersAiProviderLike> => {
-        gatewayWorkersAi ??= Promise.all([loadWorkersAi(), loadGatewayProviders()])
-            .then(
-                ([{ createWorkersAI: create }, { plugins }]) =>
-                    create({ binding, gateway: resolvedGateway, providers: plugins as never }) as WorkersAiProviderLike,
-            )
-            .catch((error: unknown) => {
-                gatewayWorkersAi = undefined;
-
-                throw error;
-            });
-
-        return gatewayWorkersAi;
-    };
-
-    const workersai: WorkersAiProviderLike =
-        provider ??
-        (binding ? lazyWorkersAi(async (modelId) => (isGatewayModelId(modelId) ? loadGatewayWorkersAi() : loadBindingWorkersAi())) : workersAiUnavailable);
+    const workersai: WorkersAiProviderLike = provider ?? (binding ? lazyWorkersAi(async (runOptions) => loadAi(binding, runOptions)) : workersAiUnavailable);
 
     const resolveModelId = (modelId: string, modelOptions: AiModelOptions | undefined): LanguageModel => {
         if (!isGatewayModelId(modelId)) {
