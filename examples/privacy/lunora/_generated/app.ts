@@ -392,6 +392,11 @@ class AppBuilder<Env extends object> {
             ["privacy_archive", { mode: { kind: "root" } }],
             ["privacy_events", { mode: { kind: "root" } }],
             ["privacy_requests", { mode: { kind: "root" } }],
+            ["consent_audit", { mode: { kind: "root" } }],
+            ["consent_domain", { mode: { kind: "root" } }],
+            ["consent_policy", { mode: { kind: "root" } }],
+            ["consent_record", { mode: { kind: "root" } }],
+            ["consent_subject", { mode: { kind: "root" } }],
         ]);
 
         options.listSchemaTables = () => [...tableSharding.keys()];

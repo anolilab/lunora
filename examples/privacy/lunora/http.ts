@@ -1,6 +1,7 @@
 import { httpAction, httpRouter } from "lunorash/server";
 
 import { internal } from "./_generated/internal.js";
+import { consentApiFor } from "./consent";
 import { FILE_ROUTE, fileResponse } from "./privacy-files";
 
 export const app = httpRouter();
@@ -19,4 +20,13 @@ app.get(
             ctx.runQuery(internal.requests.exportFile, { key }),
         );
     }),
+);
+
+/**
+ * The c15t consent API under `/c15t`, the same-origin path the docs client calls. The handler checks each request
+ * against the c15t contract before it writes, so this route only binds it to the action's runners.
+ */
+app.all(
+    "/c15t/*",
+    httpAction(async (ctx, request) => consentApiFor(ctx)(request)),
 );

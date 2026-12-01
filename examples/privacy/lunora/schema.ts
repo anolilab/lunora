@@ -1,4 +1,5 @@
 import { privacyExtension } from "@lunora/privacy";
+import { consentExtension } from "@lunora/privacy/consent";
 import { defineSchema, defineTable, v } from "lunorash/server";
 
 import { ratelimit } from "./ratelimit/schema.js";
@@ -33,4 +34,5 @@ export default defineSchema({
     }).index("byRequestAndName", ["requestId", "name"]),
 })
     .extend(ratelimit.extension)
-    .extend(privacyExtension);
+    .extend(privacyExtension)
+    .extend(consentExtension);

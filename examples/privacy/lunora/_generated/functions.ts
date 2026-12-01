@@ -2,8 +2,9 @@
 // Run `lunora codegen` to regenerate.
 
 import * as lunora_admin_0 from "../admin.js";
-import * as lunora_requests_1 from "../requests.js";
-import * as lunora_tasks_2 from "../tasks.js";
+import * as lunora_consent_1 from "../consent.js";
+import * as lunora_requests_2 from "../requests.js";
+import * as lunora_tasks_3 from "../tasks.js";
 
 import { DEFER_VALIDATION as DEFER, installCompiledValidatorMap } from "lunorash/values";
 import { LunoraError } from "lunorash/server";
@@ -64,17 +65,27 @@ export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = {
     "admin:listOpenPrivacyRequests": lunora_admin_0.listOpenPrivacyRequests as unknown as RegisteredLunoraFunction,
     "admin:restorePrivacyErasures": lunora_admin_0.restorePrivacyErasures as unknown as RegisteredLunoraFunction,
     "admin:retryPrivacyRequest": lunora_admin_0.retryPrivacyRequest as unknown as RegisteredLunoraFunction,
-    "requests:cancelRequest": lunora_requests_1.cancelRequest as unknown as RegisteredLunoraFunction,
-    "requests:downloadLink": lunora_requests_1.downloadLink as unknown as RegisteredLunoraFunction,
-    "requests:exportFile": lunora_requests_1.exportFile as unknown as RegisteredLunoraFunction,
-    "requests:myRequests": lunora_requests_1.myRequests as unknown as RegisteredLunoraFunction,
-    "requests:privacyPort": lunora_requests_1.privacyPort as unknown as RegisteredLunoraFunction,
-    "requests:privacySweep": lunora_requests_1.privacySweep as unknown as RegisteredLunoraFunction,
-    "requests:privacyTick": lunora_requests_1.privacyTick as unknown as RegisteredLunoraFunction,
-    "requests:requestErasure": lunora_requests_1.requestErasure as unknown as RegisteredLunoraFunction,
-    "requests:requestExport": lunora_requests_1.requestExport as unknown as RegisteredLunoraFunction,
-    "tasks:addTask": lunora_tasks_2.addTask as unknown as RegisteredLunoraFunction,
-    "tasks:myTasks": lunora_tasks_2.myTasks as unknown as RegisteredLunoraFunction,
+    "consent:findDomain": lunora_consent_1.findDomain as unknown as RegisteredLunoraFunction,
+    "consent:findRecord": lunora_consent_1.findRecord as unknown as RegisteredLunoraFunction,
+    "consent:findSubject": lunora_consent_1.findSubject as unknown as RegisteredLunoraFunction,
+    "consent:findSubjectsByExternalId": lunora_consent_1.findSubjectsByExternalId as unknown as RegisteredLunoraFunction,
+    "consent:insertAudit": lunora_consent_1.insertAudit as unknown as RegisteredLunoraFunction,
+    "consent:insertDomain": lunora_consent_1.insertDomain as unknown as RegisteredLunoraFunction,
+    "consent:insertRecord": lunora_consent_1.insertRecord as unknown as RegisteredLunoraFunction,
+    "consent:insertSubject": lunora_consent_1.insertSubject as unknown as RegisteredLunoraFunction,
+    "consent:linkSubject": lunora_consent_1.linkSubject as unknown as RegisteredLunoraFunction,
+    "consent:listRecords": lunora_consent_1.listRecords as unknown as RegisteredLunoraFunction,
+    "requests:cancelRequest": lunora_requests_2.cancelRequest as unknown as RegisteredLunoraFunction,
+    "requests:downloadLink": lunora_requests_2.downloadLink as unknown as RegisteredLunoraFunction,
+    "requests:exportFile": lunora_requests_2.exportFile as unknown as RegisteredLunoraFunction,
+    "requests:myRequests": lunora_requests_2.myRequests as unknown as RegisteredLunoraFunction,
+    "requests:privacyPort": lunora_requests_2.privacyPort as unknown as RegisteredLunoraFunction,
+    "requests:privacySweep": lunora_requests_2.privacySweep as unknown as RegisteredLunoraFunction,
+    "requests:privacyTick": lunora_requests_2.privacyTick as unknown as RegisteredLunoraFunction,
+    "requests:requestErasure": lunora_requests_2.requestErasure as unknown as RegisteredLunoraFunction,
+    "requests:requestExport": lunora_requests_2.requestExport as unknown as RegisteredLunoraFunction,
+    "tasks:addTask": lunora_tasks_3.addTask as unknown as RegisteredLunoraFunction,
+    "tasks:myTasks": lunora_tasks_3.myTasks as unknown as RegisteredLunoraFunction,
 };
 
 /**
@@ -89,35 +100,136 @@ if (typeof source["requestId"] !== "string") return DEFER;
 if (source["requestId"].length > 64) return DEFER;
 return { "requestId": source["requestId"] };
 });
-installCompiledValidatorMap(lunora_requests_1.cancelRequest.args, (source) => {
+installCompiledValidatorMap(lunora_consent_1.findDomain.args, (source) => {
+if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
+if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
+if (typeof source["domainId"] !== "string") return DEFER;
+return { "domainId": source["domainId"] };
+});
+installCompiledValidatorMap(lunora_consent_1.findRecord.args, (source) => {
+if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
+if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
+if (typeof source["consentId"] !== "string") return DEFER;
+return { "consentId": source["consentId"] };
+});
+installCompiledValidatorMap(lunora_consent_1.findSubject.args, (source) => {
+if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
+if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
+if (typeof source["subjectId"] !== "string") return DEFER;
+return { "subjectId": source["subjectId"] };
+});
+installCompiledValidatorMap(lunora_consent_1.findSubjectsByExternalId.args, (source) => {
+if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
+if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
+if (typeof source["externalId"] !== "string") return DEFER;
+return { "externalId": source["externalId"] };
+});
+installCompiledValidatorMap(lunora_consent_1.insertAudit.args, (source) => {
+if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
+if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
+if (typeof source["entry"] !== "object" || source["entry"] === null || Array.isArray(source["entry"])) return DEFER;
+if (Object.getPrototypeOf(source["entry"]) !== Object.prototype && Object.getPrototypeOf(source["entry"]) !== null) return DEFER;
+if (typeof source["entry"]["action"] !== "string") return DEFER;
+if (typeof source["entry"]["at"] !== "number" || !Number.isFinite(source["entry"]["at"])) return DEFER;
+let __has1 = false;
+let __val1;
+if (source["entry"]["detail"] !== undefined) {
+if (typeof source["entry"]["detail"] !== "string") return DEFER;
+__val1 = source["entry"]["detail"];
+__has1 = true;
+}
+if (typeof source["entry"]["subjectId"] !== "string") return DEFER;
+const __obj2 = { "action": source["entry"]["action"], "at": source["entry"]["at"], ...(__has1 ? { "detail": __val1 } : {}), "subjectId": source["entry"]["subjectId"] };
+return { "entry": __obj2 };
+});
+installCompiledValidatorMap(lunora_consent_1.insertDomain.args, (source) => {
+if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
+if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
+if (typeof source["domain"] !== "object" || source["domain"] === null || Array.isArray(source["domain"])) return DEFER;
+if (Object.getPrototypeOf(source["domain"]) !== Object.prototype && Object.getPrototypeOf(source["domain"]) !== null) return DEFER;
+if (typeof source["domain"]["domainId"] !== "string") return DEFER;
+if (typeof source["domain"]["host"] !== "string") return DEFER;
+const __obj1 = { "domainId": source["domain"]["domainId"], "host": source["domain"]["host"] };
+return { "domain": __obj1 };
+});
+installCompiledValidatorMap(lunora_consent_1.insertSubject.args, (source) => {
+if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
+if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
+if (typeof source["subject"] !== "object" || source["subject"] === null || Array.isArray(source["subject"])) return DEFER;
+if (Object.getPrototypeOf(source["subject"]) !== Object.prototype && Object.getPrototypeOf(source["subject"]) !== null) return DEFER;
+if (typeof source["subject"]["createdAt"] !== "number" || !Number.isFinite(source["subject"]["createdAt"])) return DEFER;
+let __has1 = false;
+let __val1;
+if (source["subject"]["externalId"] !== undefined) {
+if (typeof source["subject"]["externalId"] !== "string") return DEFER;
+__val1 = source["subject"]["externalId"];
+__has1 = true;
+}
+let __has2 = false;
+let __val2;
+if (source["subject"]["identityProvider"] !== undefined) {
+if (typeof source["subject"]["identityProvider"] !== "string") return DEFER;
+__val2 = source["subject"]["identityProvider"];
+__has2 = true;
+}
+let __has3 = false;
+let __val3;
+if (source["subject"]["linkedAt"] !== undefined) {
+if (typeof source["subject"]["linkedAt"] !== "number" || !Number.isFinite(source["subject"]["linkedAt"])) return DEFER;
+__val3 = source["subject"]["linkedAt"];
+__has3 = true;
+}
+if (typeof source["subject"]["subjectId"] !== "string") return DEFER;
+const __obj4 = { "createdAt": source["subject"]["createdAt"], ...(__has1 ? { "externalId": __val1 } : {}), ...(__has2 ? { "identityProvider": __val2 } : {}), ...(__has3 ? { "linkedAt": __val3 } : {}), "subjectId": source["subject"]["subjectId"] };
+return { "subject": __obj4 };
+});
+installCompiledValidatorMap(lunora_consent_1.linkSubject.args, (source) => {
+if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
+if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
+if (typeof source["link"] !== "object" || source["link"] === null || Array.isArray(source["link"])) return DEFER;
+if (Object.getPrototypeOf(source["link"]) !== Object.prototype && Object.getPrototypeOf(source["link"]) !== null) return DEFER;
+if (typeof source["link"]["externalId"] !== "string") return DEFER;
+if (typeof source["link"]["identityProvider"] !== "string") return DEFER;
+if (typeof source["link"]["linkedAt"] !== "number" || !Number.isFinite(source["link"]["linkedAt"])) return DEFER;
+const __obj1 = { "externalId": source["link"]["externalId"], "identityProvider": source["link"]["identityProvider"], "linkedAt": source["link"]["linkedAt"] };
+if (typeof source["subjectId"] !== "string") return DEFER;
+return { "link": __obj1, "subjectId": source["subjectId"] };
+});
+installCompiledValidatorMap(lunora_consent_1.listRecords.args, (source) => {
+if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
+if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
+if (typeof source["subjectId"] !== "string") return DEFER;
+return { "subjectId": source["subjectId"] };
+});
+installCompiledValidatorMap(lunora_requests_2.cancelRequest.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["requestId"] !== "string") return DEFER;
 if (source["requestId"].length > 64) return DEFER;
 return { "requestId": source["requestId"] };
 });
-installCompiledValidatorMap(lunora_requests_1.downloadLink.args, (source) => {
+installCompiledValidatorMap(lunora_requests_2.downloadLink.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["requestId"] !== "string") return DEFER;
 if (source["requestId"].length > 64) return DEFER;
 return { "requestId": source["requestId"] };
 });
-installCompiledValidatorMap(lunora_requests_1.exportFile.args, (source) => {
+installCompiledValidatorMap(lunora_requests_2.exportFile.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["key"] !== "string") return DEFER;
 if (source["key"].length > 256) return DEFER;
 return { "key": source["key"] };
 });
-installCompiledValidatorMap(lunora_requests_1.privacyPort.args, (source) => {
+installCompiledValidatorMap(lunora_requests_2.privacyPort.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["method"] !== "string") return DEFER;
 if (typeof source["payload"] !== "string") return DEFER;
 return { "method": source["method"], "payload": source["payload"] };
 });
-installCompiledValidatorMap(lunora_tasks_2.addTask.args, (source) => {
+installCompiledValidatorMap(lunora_tasks_3.addTask.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["title"] !== "string") return DEFER;
@@ -190,6 +302,18 @@ export interface Caller {
         restorePrivacyErasures: (args?: {}) => Promise<{ id: string; subjects: number; }>;
         retryPrivacyRequest: (args: { requestId: string }) => Promise<{ requestId: string; status: "restarted"; }>;
     };
+    consent: {
+        findDomain: (args: { domainId: string }) => Promise<import("@lunora/privacy/consent").ConsentDomain | null>;
+        findRecord: (args: { consentId: string }) => Promise<import("@lunora/privacy/consent").ConsentRecord | null>;
+        findSubject: (args: { subjectId: string }) => Promise<import("@lunora/privacy/consent").ConsentSubject | null>;
+        findSubjectsByExternalId: (args: { externalId: string }) => Promise<import("@lunora/privacy/consent").ConsentSubject[]>;
+        insertAudit: (args: { entry: { action: string; at: number; detail?: string; subjectId: string } }) => Promise<void>;
+        insertDomain: (args: { domain: { domainId: string; host: string } }) => Promise<void>;
+        insertRecord: (args: { record: { choice?: Record<string, unknown>; consentAction?: string; consentId: string; country?: string; domainId: string; fingerprint?: string; givenAt: number; gpc?: boolean; language?: string; metadata?: Record<string, unknown>; policyId: string; preferences: Record<string, boolean>; region?: string; subjectId: string; type: string; uiSource?: string } }) => Promise<void>;
+        insertSubject: (args: { subject: { createdAt: number; externalId?: string; identityProvider?: string; linkedAt?: number; subjectId: string } }) => Promise<void>;
+        linkSubject: (args: { link: { externalId: string; identityProvider: string; linkedAt: number }; subjectId: string }) => Promise<void>;
+        listRecords: (args: { subjectId: string }) => Promise<import("@lunora/privacy/consent").ConsentRecord[]>;
+    };
     requests: {
         cancelRequest: (args: { requestId: string }) => Promise<{ dueAt: number; expiresAt?: number; id: string; receivedAt: number; status: "cancelled" | "completed" | "expired" | "failed" | "grace" | "processing" | "ready" | "received" | "restored"; type: import("@lunora/privacy").RequestType }>;
         downloadLink: (args: { requestId: string }) => Promise<string>;
@@ -248,6 +372,18 @@ export const createCaller = (context: CallerCtx): Caller => ({
         listOpenPrivacyRequests: (args) => callRegistered(context, "admin:listOpenPrivacyRequests", args),
         restorePrivacyErasures: (args) => callRegistered(context, "admin:restorePrivacyErasures", args),
         retryPrivacyRequest: (args) => callRegistered(context, "admin:retryPrivacyRequest", args),
+    },
+    consent: {
+        findDomain: (args) => callRegistered(context, "consent:findDomain", args),
+        findRecord: (args) => callRegistered(context, "consent:findRecord", args),
+        findSubject: (args) => callRegistered(context, "consent:findSubject", args),
+        findSubjectsByExternalId: (args) => callRegistered(context, "consent:findSubjectsByExternalId", args),
+        insertAudit: (args) => callRegistered(context, "consent:insertAudit", args),
+        insertDomain: (args) => callRegistered(context, "consent:insertDomain", args),
+        insertRecord: (args) => callRegistered(context, "consent:insertRecord", args),
+        insertSubject: (args) => callRegistered(context, "consent:insertSubject", args),
+        linkSubject: (args) => callRegistered(context, "consent:linkSubject", args),
+        listRecords: (args) => callRegistered(context, "consent:listRecords", args),
     },
     requests: {
         cancelRequest: (args) => callRegistered(context, "requests:cancelRequest", args),
