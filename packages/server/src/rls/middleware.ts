@@ -430,11 +430,12 @@ type RlsDatabase = DatabaseWriterLike;
 const batchLimitError = (message: string): LunoraError => new LunoraError("BATCH_LIMIT_EXCEEDED", message, { status: 400 });
 
 /**
- * The writer's batch-write cap, re-checked here. The middleware's `deleteMany` /
- * `patchMany` loop per id (locating + policy-checking each row routes some ids
- * through `raw` and others through `base`), so they never delegate to the
- * underlying writer's batch method — meaning that writer's own cap check never
- * runs.
+ * The writer's batch-write cap, checked here before any row is located. The
+ * middleware's `deleteMany` / `patchMany` locate + policy-check every id first and
+ * only then hand each writer its group (some ids route through `raw`, others
+ * through `base`, and a patch carrying a per-row store verdict is written alone),
+ * so the cap must hold for the whole call, not per group; the groups go to the
+ * writer with an `Infinity` limit so it does not re-reject them.
  */
 const assertBatchLimit = (count: number, limit: number | undefined, op: string): void => {
     assertWithinBatchCap(count, resolveBatchCap(limit, op, batchLimitError), op, batchLimitError);
@@ -1159,11 +1160,12 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
     };
 
     /**
-     * Locate the row + table, evaluate the matching write policy against the
-     * pre-write row (and the post-image for updates), then perform the
-     * underlying mutation. Shared by `delete`/`patch`/`replace` so the three
-     * id-keyed write paths agree on deny semantics and on the "no policy →
-     * pass through" fast path.
+     * Locate the row + table and evaluate the matching write policy against the
+     * pre-write row (and the post-image for updates), choosing the writer that
+     * performs the mutation; `gateById` then performs it. Split from the write so
+     * `deleteMany`/`patchMany` can decide every id before writing any. Shared by
+     * `delete`/`patch`/`replace` so the three id-keyed write paths agree on deny
+     * semantics and on the "no policy → pass through" fast path.
      *
      * `computeNextRow`, when supplied (patch/replace), yields the WITH-CHECK
      * post-image so a policy can't be satisfied by the old row while the write
@@ -1177,13 +1179,12 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
      * against the pre-write snapshot. A fully atomic check requires a storage
      * transaction primitive the generic writer interface does not expose.
      */
-    const gateById = async <R>(
+    const decideById = async (
         table: string,
         id: string,
         op: Exclude<Policy["on"], "insert" | "read">,
-        perform: (writer: RlsDatabase, tableName?: string) => Promise<R>,
         computeNextRow?: (preRow: Record<string, unknown>) => Record<string, unknown>,
-    ): Promise<R> => {
+    ): Promise<{ owner: string | undefined; writer: RlsDatabase }> => {
         const located = await findRowTable(table, id);
 
         if (!located) {
@@ -1192,7 +1193,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
             // is denied (secure-by-default) and a `.public()` / absent one passes
             // through. For a non-guarded schema `base === raw`, so this is a
             // plain write.
-            return perform(base);
+            return { owner: undefined, writer: base };
         }
 
         const nextRow = computeNextRow ? computeNextRow(located.row) : undefined;
@@ -1209,7 +1210,19 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
 
         // Policy table, write authorized: perform on the UNGUARDED `raw` writer
         // (the guard would otherwise deny this protected table).
-        return perform(raw, located.tableName);
+        return { owner: located.tableName, writer: raw };
+    };
+
+    const gateById = async <R>(
+        table: string,
+        id: string,
+        op: Exclude<Policy["on"], "insert" | "read">,
+        perform: (writer: RlsDatabase, tableName?: string) => Promise<R>,
+        computeNextRow?: (preRow: Record<string, unknown>) => Record<string, unknown>,
+    ): Promise<R> => {
+        const { owner, writer } = await decideById(table, id, op, computeNextRow);
+
+        return perform(writer, owner);
     };
 
     /**
@@ -1337,21 +1350,35 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
      * the two can differ, and an atomic operator (`{ increment: 1 }`) or a retry makes the post-image depend on
      * which. Without the second check a policy could approve one post-image while a different one lands.
      */
-    const gatePatchById = <R>(
+    const decidePatchById = async (table: string, id: string, patch: Record<string, unknown>): Promise<{ options: PatchWriteOptions; writer: RlsDatabase }> => {
+        const { owner, writer } = await decideById(table, id, "update", (preRow) => {
+            return { ...preRow, ...previewPatch(patch, preRow) };
+        });
+
+        return { options: { verify: owner === undefined ? undefined : (previous, next) => allowsWrite(owner, "update", previous, next) }, writer };
+    };
+
+    const gatePatchById = async <R>(
         table: string,
         id: string,
         patch: Record<string, unknown>,
         write: (writer: RlsDatabase, options: PatchWriteOptions) => Promise<R>,
-    ): Promise<R> =>
-        gateById(
-            table,
-            id,
-            "update",
-            (writer, owner) => write(writer, { verify: owner === undefined ? undefined : (previous, next) => allowsWrite(owner, "update", previous, next) }),
-            (preRow) => {
-                return { ...preRow, ...previewPatch(patch, preRow) };
-            },
-        );
+    ): Promise<R> => {
+        const { options, writer } = await decidePatchById(table, id, patch);
+
+        return write(writer, options);
+    };
+
+    /**
+     * Decided rows grouped by the writer that performs them, input order kept within each group. `base` comes
+     * first: its guard still takes a table-level secure-by-default verdict at write time, and running it before
+     * `raw` means that refusal, like a policy denial, lands before any write. Under a non-guarded schema
+     * `base === raw`, so every row is one group.
+     */
+    const groupByWriter = <T>(decided: ReadonlyArray<{ item: T; writer: RlsDatabase }>): [RlsDatabase, T[]][] =>
+        [...new Set([base, raw])]
+            .map((writer): [RlsDatabase, T[]] => [writer, decided.filter((row) => row.writer === writer).map((row) => row.item)])
+            .filter(([, items]) => items.length > 0);
 
     /**
      * Fail a count-of-partition read (`rank`/`rankBefore`/`rankPage`) closed
@@ -1451,15 +1478,30 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
         async deleteMany(table, ids, options) {
             assertBatchLimit(ids.length, options?.limit, "deleteMany");
 
-            // Per-id gate: each id is located + policy-checked and routed to the
-            // writer that should service it (raw for a policy table, base for a
-            // guarded/public one). A denial throws; in a mutation the DO's
-            // BEGIN/COMMIT span rolls the whole batch back, in an action
-            // (no span) prior deletes persist. Sequential to match the per-row
-            // semantics of N `delete()` calls; `table` scopes each id.
+            // Every id is located + policy-checked before any is deleted, so a denial throws the first denied
+            // id's FORBIDDEN with nothing written, in an action too. Each row is then deleted after its own
+            // check exactly as a single `delete()` is: the batch adds no read-then-write window a single
+            // delete does not have (see `decideById`'s TOCTOU note). `table` scopes each id.
+            const decided: { item: string; writer: RlsDatabase }[] = [];
+
             for (const id of ids) {
-                // eslint-disable-next-line no-await-in-loop -- sequential per-row policy gate, mirrors looped single deletes
-                await gateById(table, id, "delete", (writer) => writer.delete(table, id));
+                // eslint-disable-next-line no-await-in-loop -- sequential per-row policy gate, so the first denied id is the one reported
+                const { writer } = await decideById(table, id, "delete");
+
+                decided.push({ item: id, writer });
+            }
+
+            for (const [writer, group] of groupByWriter(decided)) {
+                // The type requires a batch delete, but a structural writer handed in at runtime may omit it.
+                if (typeof writer.deleteMany === "function") {
+                    // eslint-disable-next-line no-await-in-loop -- at most two groups, base before raw (see `groupByWriter`)
+                    await writer.deleteMany(table, group, { limit: Number.POSITIVE_INFINITY });
+                } else {
+                    for (const id of group) {
+                        // eslint-disable-next-line no-await-in-loop -- sequential, mirrors looped single deletes
+                        await writer.delete(table, id);
+                    }
+                }
             }
 
             return { deleted: ids.length };
@@ -1740,13 +1782,45 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
         async patchMany(table, patches, options) {
             assertBatchLimit(patches.length, options?.limit, "patchMany");
 
-            // Per-id update gate, same WITH-CHECK post-image semantics as the
-            // single patch. Sequential; in a mutation the DO's BEGIN/COMMIT span
-            // rolls the whole batch back on a denial, in an action (no
-            // span) prior patches persist. `table` scopes each id.
+            // Every row passes the update gate (WITH-CHECK post-image, as a single patch) before any is
+            // written, so a denial throws the first denied id's FORBIDDEN with nothing written, in an action
+            // too. The batch adds no read-then-write window a single patch does not have (see `decideById`'s
+            // TOCTOU note). `table` scopes each id.
+            const decided: { entry: { id: string; patch: Record<string, unknown> }; options: PatchWriteOptions; writer: RlsDatabase }[] = [];
+
             for (const entry of patches) {
-                // eslint-disable-next-line no-await-in-loop -- sequential per-row policy gate, mirrors looped single patches
-                await gatePatchById(table, entry.id, entry.patch, (writer, writeOptions) => writer.patch(table, entry.id, entry.patch, writeOptions));
+                // eslint-disable-next-line no-await-in-loop -- sequential per-row policy gate, so the first denied id is the one reported
+                const { options: writeOptions, writer } = await decidePatchById(table, entry.id, entry.patch);
+
+                decided.push({ entry, options: writeOptions, writer });
+            }
+
+            // A policy row carries a `verify` the store re-takes on the row it reads, and the writer's
+            // `patchMany` has no per-row options to carry it: those rows keep the single-patch path.
+            const batchable = decided
+                .filter((row) => row.options.verify === undefined)
+                .map((row) => {
+                    return { item: row.entry, writer: row.writer };
+                });
+
+            for (const [writer, group] of groupByWriter(batchable)) {
+                // As for `deleteMany`: a structural writer may omit its batch patch despite the type.
+                if (typeof writer.patchMany === "function") {
+                    // eslint-disable-next-line no-await-in-loop -- at most two groups, base before raw (see `groupByWriter`)
+                    await writer.patchMany(table, group, { limit: Number.POSITIVE_INFINITY });
+                } else {
+                    for (const entry of group) {
+                        // eslint-disable-next-line no-await-in-loop -- sequential, mirrors looped single patches
+                        await writer.patch(table, entry.id, entry.patch);
+                    }
+                }
+            }
+
+            for (const row of decided) {
+                if (row.options.verify !== undefined) {
+                    // eslint-disable-next-line no-await-in-loop -- sequential, mirrors looped single patches
+                    await row.writer.patch(table, row.entry.id, row.entry.patch, row.options);
+                }
             }
 
             return { patched: patches.length };
