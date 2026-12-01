@@ -1,4 +1,4 @@
-import { useConsentManager } from "@c15t/react";
+import { useConsent, useExplicitChoice } from "@c15t/react";
 import type { FC, PropsWithChildren } from "react";
 import { useEffect } from "react";
 
@@ -15,9 +15,10 @@ import { applyMeasurementConsent } from "@/lib/posthog";
  * would never be applied and consent would have no effect on what is captured.
  */
 const AnalyticsProvider: FC<PropsWithChildren> = ({ children }) => {
-    const { consents, hasConsented } = useConsentManager();
+    const explicitChoice = useExplicitChoice();
+    const measurement = useConsent("measurement");
 
-    const measurementConsent = hasConsented() ? consents.measurement : undefined;
+    const measurementConsent = explicitChoice === null ? undefined : measurement;
 
     useEffect(() => {
         // No explicit choice yet — the init defaults (no capture, no device

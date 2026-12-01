@@ -13,7 +13,6 @@ import { controlPlaneExport } from "../backup/control-plane-export";
 import { offsiteBucket } from "../backup/offsite";
 import { runBackupSweep } from "../backup/sweep";
 import { runTenantBackupSweep } from "../backup/tenant-sweep";
-import type { CreemCreditsClientLike } from "../billing/creem-credits";
 import { createCreemCreditsLedger } from "../billing/creem-credits";
 import { reconcileAllOverages } from "../billing/overage";
 import { buildOverageReconcileData, overageFleetPorts } from "../billing/reconcile";
@@ -164,8 +163,7 @@ const sweepOverageReconciliation = async (database: ControlPlaneStore, env: Cont
 
     const creem = new Creem({ apiKey: env.CREEM_API_KEY, ...(env.CREEM_TEST_MODE === "true" ? { server: "test" as const } : {}) });
     const ledger = createCreemCreditsLedger({
-        // The SDK's client is structurally wider than the ledger's port.
-        client: creem as unknown as CreemCreditsClientLike,
+        client: creem,
         resolveAccountId: (organizationId) => Promise.resolve(accounts.get(organizationId) ?? null),
     });
 

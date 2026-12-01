@@ -1,3 +1,4 @@
+import { Creem, HTTPClient } from "creem";
 import { describe, expect, it } from "vitest";
 
 import type { CreemCreditsClientLike } from "../src/billing/creem-credits";
@@ -19,17 +20,17 @@ const clientWith = (balance: string): { calls: string[]; client: CreemCreditsCli
 
                     return Promise.resolve({ id: "acct_new" });
                 },
-                creditAccount: (id, request) => {
-                    calls.push(`credit:${id}:${request.amount}:${request.reference}`);
+                creditAccount: ({ creditDebitRequestDto: request, id }) => {
+                    calls.push(`credit:${id}:${request.amount}:${request.reference}:${request.idempotencyKey}`);
 
                     return Promise.resolve({});
                 },
-                debitAccount: (id, request) => {
-                    calls.push(`debit:${id}:${request.amount}:${request.reference}`);
+                debitAccount: ({ debitRequestDto: request, id }) => {
+                    calls.push(`debit:${id}:${request.amount}:${request.reference}:${request.idempotencyKey}`);
 
                     return Promise.resolve({});
                 },
-                getAccountBalance: (id) => {
+                getAccountBalance: ({ id }) => {
                     calls.push(`balance:${id}`);
 
                     return Promise.resolve({ balance });
@@ -39,7 +40,47 @@ const clientWith = (balance: string): { calls: string[]; client: CreemCreditsCli
     };
 };
 
+/**
+ * A real `Creem` client whose HTTP layer is stubbed, so the SDK's own input
+ * validation runs and the request body it would send can be read back.
+ */
+const realClientCapturing = (): { bodies: unknown[]; client: Creem } => {
+    const bodies: unknown[] = [];
+    const httpClient = new HTTPClient({
+        fetcher: async (input, init) => {
+            const request = new Request(input, init);
+            const body = JSON.parse(await request.text()) as { idempotency_key: string; reference: string };
+
+            bodies.push(body);
+
+            return Response.json(
+                {
+                    created_at: "2026-12-01T00:00:00.000Z",
+                    entries: [],
+                    id: "txn_1",
+                    idempotency_key: body.idempotency_key,
+                    moderation_id: null,
+                    reference: body.reference,
+                    store_id: "sto_1",
+                },
+                { status: 201 },
+            );
+        },
+    });
+
+    return { bodies, client: new Creem({ apiKey: "test", httpClient, serverURL: "https://creem.invalid" }) };
+};
+
 describe(createCreemCreditsLedger, () => {
+    it("debits through a real Creem client with the reference as the idempotency key", async () => {
+        const { bodies, client } = realClientCapturing();
+        const ledger = createCreemCreditsLedger({ client, resolveAccountId: () => Promise.resolve("acct_1") });
+
+        await expect(ledger.debit("org_1", 100, "overage:org_1:1000:100")).resolves.toBeUndefined();
+
+        expect(bodies).toStrictEqual([{ amount: "100", idempotency_key: "overage:org_1:1000:100", reference: "overage:org_1:1000:100" }]);
+    });
+
     it("reads balances through the resolved account and debits with the idempotent reference", async () => {
         const { calls, client } = clientWith("500");
         const ledger = createCreemCreditsLedger({ client, resolveAccountId: () => Promise.resolve("acct_1") });
@@ -48,7 +89,7 @@ describe(createCreemCreditsLedger, () => {
 
         await ledger.debit("org_1", 100, "overage:org_1:1000:100");
 
-        expect(calls).toStrictEqual(["balance:acct_1", "debit:acct_1:100:overage:org_1:1000:100"]);
+        expect(calls).toStrictEqual(["balance:acct_1", "debit:acct_1:100:overage:org_1:1000:100:overage:org_1:1000:100"]);
     });
 
     it("resolves a missing account to a null balance and refuses to debit into it", async () => {
@@ -61,6 +102,16 @@ describe(createCreemCreditsLedger, () => {
 });
 
 describe(applyCreditPurchase, () => {
+    it("credits an existing account through a real Creem client with the payment id as the idempotency key", async () => {
+        const { bodies, client } = realClientCapturing();
+
+        await expect(applyCreditPurchase(client, { accountId: "acct_1", credits: 500, customerId: "cust_1", reference: "pay_2" })).resolves.toStrictEqual({
+            accountId: "acct_1",
+        });
+
+        expect(bodies).toStrictEqual([{ amount: "500", idempotency_key: "pay_2", reference: "pay_2" }]);
+    });
+
     it("creates the account seeded with the purchase on first buy", async () => {
         const { calls, client } = clientWith("0");
         const result = await applyCreditPurchase(client, { credits: 1000, customerId: "cust_1", reference: "pay_1" });
@@ -74,7 +125,7 @@ describe(applyCreditPurchase, () => {
         const result = await applyCreditPurchase(client, { accountId: "acct_1", credits: 500, customerId: "cust_1", reference: "pay_2" });
 
         expect(result).toStrictEqual({ accountId: "acct_1" });
-        expect(calls).toStrictEqual(["credit:acct_1:500:pay_2"]);
+        expect(calls).toStrictEqual(["credit:acct_1:500:pay_2:pay_2"]);
     });
 });
 

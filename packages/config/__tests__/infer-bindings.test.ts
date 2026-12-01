@@ -478,6 +478,22 @@ export { SupportAgentWorkflow } from "../../lunora/_generated/agents.js";
         expect(result.durableObjects.map((object) => object.binding)).toEqual(["SHARD"]);
     });
 
+    it.each([
+        ["a type-only re-export", 'export type { SchedulerDO } from "./scheduler-types.js";'],
+        ["an exported type alias", "export type SchedulerDO = unknown;"],
+        ["an exported interface", "export interface SchedulerDO { id: string }"],
+    ])("does NOT bind a class that is only exported as a type (%s)", async (_form, typeExport) => {
+        expect.assertions(1);
+
+        // The lexer lists these and flags them type-only; binding one would break `wrangler deploy`.
+        write("wrangler.jsonc", WRANGLER);
+        write("src/server/index.ts", `${ENTRY_SHARD_ONLY}\n${typeExport}`);
+
+        const result = await inferLunoraBindings({ projectRoot: root });
+
+        expect(result.durableObjects.map((object) => object.binding)).toEqual(["SHARD"]);
+    });
+
     it("binds a class the entry also names in a type-only IMPORT", async () => {
         expect.assertions(1);
 

@@ -36,7 +36,7 @@
 
 import { execFileSync } from "node:child_process";
 
-import { init, parse } from "es-module-lexer";
+import { init, parse } from "es-module-lexer/minimal";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -282,7 +282,7 @@ const edgeUnsafeReason = (specifier) => {
  * Missing one lets an unsafe chunk hide a hop behind it.
  */
 const chunkGraph = async (entry) => {
-    await init;
+    await init();
 
     const seen = new Set();
     const queue = [entry];

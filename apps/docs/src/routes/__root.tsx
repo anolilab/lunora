@@ -1,7 +1,7 @@
 import "@/lib/posthog";
 import "unfonts.css";
 
-import { ConsentBanner, ConsentDialog, ConsentManagerProvider } from "@c15t/react";
+import { ConsentBanner, ConsentDialog, ConsentProvider, local } from "@c15t/react";
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
 import { RootProvider } from "fumadocs-ui/provider/tanstack";
 import type { FC, PropsWithChildren } from "react";
@@ -25,6 +25,15 @@ const TanStackRouterDevtools =
                   };
               }),
           );
+
+// One opt-in policy for every visitor. Without it c15t picks a model from the visitor's
+// jurisdiction, and for regions with no opt-in rule it auto-grants `measurement` and never
+// shows the banner, so PostHog would run unasked.
+const consentMode = local({
+    // No `categories`: every optional category is in scope and opt-in. A partial list would
+    // also need a `scopeMode`, which c15t validates. `fallback` keeps the rule when geo fails.
+    policyRules: [{ id: "opt-in-everywhere", match: { fallback: true, isDefault: true }, model: "opt-in", prompt: "choice" }],
+});
 
 const RootDocument: FC<PropsWithChildren> = ({ children }) => {
     const overrides = Route.useLoaderData();
@@ -56,25 +65,12 @@ const RootDocument: FC<PropsWithChildren> = ({ children }) => {
                 />
             </head>
             <body>
-                <ConsentManagerProvider
+                <ConsentProvider
                     options={{
                         colorScheme: "dark",
                         consentCategories: ["measurement", "necessary"],
                         legalLinks: { privacyPolicy: { href: "/privacy", target: "_self" } },
-                        mode: "offline",
-                        // One opt-in policy for every visitor. Without it c15t picks a model from the
-                        // visitor's jurisdiction, and for regions with no opt-in rule it auto-grants
-                        // `measurement` and never shows the banner, so PostHog would run unasked.
-                        offlinePolicy: {
-                            policyPacks: [
-                                {
-                                    consent: { categories: ["necessary", "measurement"], model: "opt-in" },
-                                    id: "opt-in-everywhere",
-                                    match: { isDefault: true },
-                                    ui: { mode: "banner" },
-                                },
-                            ],
-                        },
+                        mode: consentMode,
                         overrides,
                     }}
                 >
@@ -118,7 +114,7 @@ const RootDocument: FC<PropsWithChildren> = ({ children }) => {
                             <Footer />
                         </div>
                     </AnalyticsProvider>
-                </ConsentManagerProvider>
+                </ConsentProvider>
                 <Suspense>
                     <TanStackRouterDevtools position="bottom-right" />
                 </Suspense>
