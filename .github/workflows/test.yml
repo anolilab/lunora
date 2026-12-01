@@ -65,7 +65,8 @@
         "strategy":
             "fail-fast": false
             "matrix":
-                # The legs are the Astro-compatible 22.22 pin and 24.11, both with FTS5.
+                # The legs are 22.23.4 (astro 7 refuses anything older) and 24.15.0 (the first 24
+                # release nuxt 4 accepts), both with FTS5.
                 #
                 # `fts5` declares whether the leg's `node:sqlite` carries the FTS5 module,
                 # which is a property of the Node build, not of SQLite: it was switched on
@@ -73,9 +74,9 @@
                 # itself. The step below probes the real build and fails on any
                 # disagreement with what is declared here.
                 "include":
-                    - "node_version": "22.22"
+                    - "node_version": "22.23.4"
                       "fts5": "present"
-                    - "node_version": "24.11"
+                    - "node_version": "24.15.0"
                       "fts5": "present"
         "steps":
             - "name": "Harden Runner"
@@ -169,14 +170,14 @@
             # when `CI` was set — so a local run tripped a 10s timeout that read as a
             # hang. The budget is unconditional now (apps/playground/vitest.config.ts)
             # and the suite runs here, on the leg without coverage. It has no
-            # `test:coverage` script, so the 22.22 leg simply has nothing to run for it.
+            # `test:coverage` script, so the 22.23.4 leg simply has nothing to run for it.
             #
             # Coverage on PRs only; the merge queue re-tests what the PR already reported.
             # The excluded projects must match the `test-coverage-shards` matrix.
             - "name": "Run affected tests"
               "shell": "bash"
               "env":
-                  "COVERAGE": "${{ matrix.node_version == '22.22' && github.event_name != 'merge_group' }}"
+                  "COVERAGE": "${{ matrix.node_version == '22.23.4' && github.event_name != 'merge_group' }}"
               "run": |
                   if [ "${COVERAGE}" = "true" ]; then
                       pnpm exec vis affected test:coverage --if-present --query "project!=lunora-e2e && project!=codegen && project!=cli && project!=hyperdrive"
@@ -197,7 +198,7 @@
 
             - "name": "Upload coverage to Codecov"
               # Same-repo PRs only: forks have no token.
-              "if": "matrix.node_version == '22.22' && github.event.pull_request.head.repo.full_name == github.repository"
+              "if": "matrix.node_version == '22.23.4' && github.event.pull_request.head.repo.full_name == github.repository"
               "continue-on-error": true
               "uses": "codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5" # v7.1.1
               "with":
@@ -240,7 +241,7 @@
             - "name": "Setup resources and environment"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.22"
+                  "node-version": "22.23.4"
                   # Per leg: the vis cache key has the job id but not the matrix.
                   "cache-prefix": "test-coverage-${{ matrix.project }}-${{ matrix.shard }}"
                   "install-node-gyp": "true"
@@ -357,7 +358,7 @@
               "if": "hashFiles('blob-reports/**') != ''"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.22"
+                  "node-version": "22.23.4"
                   "cache-prefix": "test"
                   "install-node-gyp": "true"
                   "skip-playwright": "true"
@@ -445,7 +446,7 @@
             - "name": "Setup resources and environment"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.22"
+                  "node-version": "22.23.4"
                   "cache-prefix": "test-workerd"
                   "install-node-gyp": "true"
                   "skip-playwright": "true"
@@ -545,7 +546,7 @@
             - "name": "Setup resources and environment"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.22"
+                  "node-version": "22.23.4"
                   "cache-prefix": "test-celld"
                   "install-node-gyp": "true"
                   "skip-playwright": "true"
@@ -753,7 +754,7 @@
             - "name": "Setup resources and environment"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.22"
+                  "node-version": "22.23.4"
                   "cache-prefix": "test-mysql"
                   "install-node-gyp": "true"
                   "skip-playwright": "true"
@@ -855,7 +856,7 @@
             - "name": "Setup resources and environment"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.22"
+                  "node-version": "22.23.4"
                   "cache-prefix": "e2e"
                   "install-node-gyp": "true"
                   "skip-playwright": "true"
@@ -975,7 +976,7 @@
             - "name": "Setup resources and environment"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.22"
+                  "node-version": "22.23.4"
                   "cache-prefix": "build-dev"
                   "install-node-gyp": "true"
                   "skip-playwright": "true"
@@ -1034,7 +1035,7 @@
             - "name": "Setup resources and environment"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.22"
+                  "node-version": "22.23.4"
                   "cache-prefix": "build-prod"
                   "install-node-gyp": "true"
                   "skip-playwright": "true"
@@ -1189,7 +1190,7 @@
             - "name": "Setup resources and environment"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.22"
+                  "node-version": "22.23.4"
                   "cache-prefix": "templates-expo"
                   "install-node-gyp": "true"
                   "skip-playwright": "true"
@@ -1246,7 +1247,7 @@
             - "name": "Setup resources and environment"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.22"
+                  "node-version": "22.23.4"
                   "cache-prefix": "worker-size"
                   "install-node-gyp": "true"
                   "skip-playwright": "true"
@@ -1290,7 +1291,7 @@
             - "name": "Setup resources and environment"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.22"
+                  "node-version": "22.23.4"
                   "cache-prefix": "client-size"
                   "install-node-gyp": "true"
                   "skip-playwright": "true"
@@ -1335,7 +1336,7 @@
             - "name": "Setup resources and environment"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.22"
+                  "node-version": "22.23.4"
                   "cache-prefix": "studio-size"
                   "install-node-gyp": "true"
                   "skip-playwright": "true"
@@ -1386,7 +1387,7 @@
             - "name": "Setup resources and environment"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.22"
+                  "node-version": "22.23.4"
                   "cache-prefix": "worker-startup"
                   "install-node-gyp": "true"
                   "skip-playwright": "true"
@@ -1630,7 +1631,7 @@
             - "name": "Setup node"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.22"
+                  "node-version": "22.23.4"
                   "cache-prefix": "sdk-generate"
                   "skip-playwright": "true"
                   "enable-nx-cache": "false"
