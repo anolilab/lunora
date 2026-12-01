@@ -110,7 +110,7 @@
     "peerDependencies": {
         "@polar-sh/sdk": "^0.48.0",
         "autumn-js": "^1.2.0",
-        "creem": "^1.5.0",
+        "creem": "^2.0.0",
         "dodopayments": "^2.41.0",
         "stripe": "^23.0.0"
     },

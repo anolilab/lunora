@@ -517,8 +517,8 @@ catalogs:
       specifier: 1.6.67
       version: 1.6.67
     creem:
-      specifier: 1.14.0
-      version: 1.14.0
+      specifier: 2.1.0
+      version: 2.1.0
     dinero.js:
       specifier: 2.0.2
       version: 2.0.2
@@ -1585,7 +1585,7 @@ importers:
         version: 2.1.1
       creem:
         specifier: catalog:payment
-        version: 1.14.0(@cfworker/json-schema@4.1.7)(supports-color@10.2.2)
+        version: 2.1.0(@cfworker/json-schema@4.1.7)(supports-color@10.2.2)
       fflate:
         specifier: catalog:prod
         version: 0.8.3
@@ -4809,7 +4809,7 @@ importers:
         version: 1.6.67
       creem:
         specifier: catalog:payment
-        version: 1.14.0(@cfworker/json-schema@4.1.7)(supports-color@10.2.2)
+        version: 2.1.0(@cfworker/json-schema@4.1.7)(supports-color@10.2.2)
       dodopayments:
         specifier: catalog:payment
         version: 2.63.1
@@ -18335,8 +18335,8 @@ packages:
     resolution: {integrity: sha512-IBWsY8xznyQrcHn8h4bC8/4ErNke5elzgG8GcqF4RFPw6aHkWWRc7Tgw6upjaTX/CT/yQgqYENkxYsTYN+hW2g==}
     engines: {node: '>=18'}
 
-  creem@1.14.0:
-    resolution: {integrity: sha512-0RIZcCXE040j4usbWHfHWDmpmRE68tq3Oxxfap3j9uZWWH4ux0EGopP0OJIWo6zDU9ZeOvKahfatcgqTzRRQ+Q==}
+  creem@2.1.0:
+    resolution: {integrity: sha512-GOrywzqUpE4kBLlxDsX+/B516k8RUTZ301fl2QLhr/pTcnLlW+VVVC7nHd4Va1N8O84f5/MaNbRYbGXMbhNhbA==}
     hasBin: true
 
   croner@10.0.1:
@@ -39735,7 +39735,7 @@ snapshots:
       crc-32: 1.2.2
       readable-stream: 4.7.0
 
-  creem@1.14.0(@cfworker/json-schema@4.1.7)(supports-color@10.2.2):
+  creem@2.1.0(@cfworker/json-schema@4.1.7)(supports-color@10.2.2):
     dependencies:
       '@modelcontextprotocol/sdk': 1.32.2(@cfworker/json-schema@4.1.7)(supports-color@10.2.2)(zod@4.6.7)
       jsonpath-rfc9535: 1.1.0

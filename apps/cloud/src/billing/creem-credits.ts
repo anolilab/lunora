@@ -23,9 +23,9 @@ interface CreditDebitRequest {
 export interface CreemCreditsClientLike {
     customerCredits: {
         createAccount: (request: { customerId: string; initialBalance?: string }) => Promise<{ id: string }>;
-        creditAccount: (id: string, request: CreditDebitRequest) => Promise<unknown>;
-        debitAccount: (id: string, request: CreditDebitRequest) => Promise<unknown>;
-        getAccountBalance: (id: string) => Promise<{ balance: string }>;
+        creditAccount: (request: { creditDebitRequestDto: CreditDebitRequest; id: string }) => Promise<unknown>;
+        debitAccount: (request: { debitRequestDto: CreditDebitRequest; id: string }) => Promise<unknown>;
+        getAccountBalance: (request: { id: string }) => Promise<{ balance: string }>;
     };
 }
 
@@ -45,7 +45,7 @@ export const createCreemCreditsLedger = (options: CreemCreditsLedgerOptions): Cr
                 return null;
             }
 
-            const { balance } = await options.client.customerCredits.getAccountBalance(accountId);
+            const { balance } = await options.client.customerCredits.getAccountBalance({ id: accountId });
             const parsed = Number.parseInt(balance, 10);
 
             return Number.isFinite(parsed) ? parsed : 0;
@@ -57,7 +57,7 @@ export const createCreemCreditsLedger = (options: CreemCreditsLedgerOptions): Cr
                 throw new Error(`no credits account for organization ${organizationId}`);
             }
 
-            await options.client.customerCredits.debitAccount(accountId, { amount: String(credits), reference });
+            await options.client.customerCredits.debitAccount({ debitRequestDto: { amount: String(credits), reference }, id: accountId });
         },
     };
 };
@@ -84,7 +84,10 @@ export const applyCreditPurchase = async (client: CreemCreditsClientLike, purcha
         return { accountId: account.id };
     }
 
-    await client.customerCredits.creditAccount(purchase.accountId, { amount: String(purchase.credits), reference: purchase.reference });
+    await client.customerCredits.creditAccount({
+        creditDebitRequestDto: { amount: String(purchase.credits), reference: purchase.reference },
+        id: purchase.accountId,
+    });
 
     return { accountId: purchase.accountId };
 };

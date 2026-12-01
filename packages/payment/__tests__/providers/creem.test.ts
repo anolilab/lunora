@@ -22,7 +22,7 @@ interface RecordedCall {
 /** Pages of a customer's subscriptions, as `customers.listSubscriptions` returns them. */
 const subscriptionPages =
     (...pages: ReadonlyArray<ReadonlyArray<Record<string, unknown>>>) =>
-    async (_customerId: string, page = 1) => {
+    async ({ pageNumber: page = 1 }: { id: string; pageNumber?: number; pageSize?: number }) => {
         return { items: pages[page - 1] ?? [], pagination: { nextPage: page < pages.length ? page + 1 : null } };
     };
 
@@ -34,7 +34,7 @@ const makeClient = (calls: RecordedCall[] = [], subscriptions = subscriptionPage
 
                 return { checkout_url: "https://creem.test/checkout", id: "ch_1", status: "pending" };
             },
-            retrieve: async (id: string) => {
+            retrieve: async ({ checkoutId: id }: { checkoutId: string }) => {
                 return { id, order: { amount: 2500, currency: "EUR", status: "paid" }, status: "completed" };
             },
         },
@@ -52,21 +52,27 @@ const makeClient = (calls: RecordedCall[] = [], subscriptions = subscriptionPage
             listSubscriptions: subscriptions,
         },
         subscriptions: {
-            cancel: async (id: string, request?: Record<string, unknown>) => {
-                calls.push({ args: [id, request], name: "cancel" });
+            cancel: async (request: { cancelSubscriptionRequestEntity?: Record<string, unknown>; id: string }) => {
+                const { id } = request;
+
+                calls.push({ args: [request], name: "cancel" });
 
                 return { canceled_at: "2026-07-05T00:00:00Z", id, product: "prod_pro", status: "scheduled_cancel" };
             },
-            get: async (id: string) => {
+            get: async ({ subscriptionId: id }: { subscriptionId: string }) => {
                 return { id, product: { id: "prod_pro" }, status: "active" };
             },
-            resume: async (id: string) => {
-                calls.push({ args: [id], name: "resume" });
+            resume: async (request: { id: string }) => {
+                const { id } = request;
+
+                calls.push({ args: [request], name: "resume" });
 
                 return { id, product: "prod_pro", status: "active" };
             },
-            upgrade: async (id: string, request: Record<string, unknown>) => {
-                calls.push({ args: [id, request], name: "upgrade" });
+            upgrade: async (request: { id: string; upgradeSubscriptionRequestEntity: Record<string, unknown> }) => {
+                const { id } = request;
+
+                calls.push({ args: [request], name: "upgrade" });
 
                 return { id, product: "prod_enterprise", status: "active" };
             },
@@ -171,7 +177,10 @@ describe("creem adapter", () => {
         const subscription = await adapter.cancelSubscription("sub_1", { atPeriodEnd: true });
 
         // atPeriodEnd must be threaded through as Creem's `mode`, not dropped.
-        expect((calls.find((call) => call.name === "cancel")?.args[1] as Record<string, unknown>).mode).toBe("scheduled");
+        expect(
+            (calls.find((call) => call.name === "cancel")?.args[0] as { cancelSubscriptionRequestEntity: Record<string, unknown> })
+                .cancelSubscriptionRequestEntity.mode,
+        ).toBe("scheduled");
         // scheduled_cancel is still entitling (active until period end) but flagged cancelAtPeriodEnd.
         expect(subscription.state).toBe("active");
         expect(subscription.cancelAtPeriodEnd).toBe(true);
@@ -186,7 +195,10 @@ describe("creem adapter", () => {
         await adapter.cancelSubscription("sub_1");
 
         // No atPeriodEnd → immediate, matching the other adapters (not left to the store default).
-        expect((calls.find((call) => call.name === "cancel")?.args[1] as Record<string, unknown>).mode).toBe("immediate");
+        expect(
+            (calls.find((call) => call.name === "cancel")?.args[0] as { cancelSubscriptionRequestEntity: Record<string, unknown> })
+                .cancelSubscriptionRequestEntity.mode,
+        ).toBe("immediate");
     });
 
     it("upgrades the plan on update, then reflects the new product", async () => {
@@ -199,7 +211,10 @@ describe("creem adapter", () => {
 
         expect(subscription.priceId).toBe("prod_enterprise");
         expect(subscription.state).toBe("active");
-        expect((calls.find((call) => call.name === "upgrade")?.args[1] as Record<string, unknown>).productId).toBe("prod_enterprise");
+        expect(
+            (calls.find((call) => call.name === "upgrade")?.args[0] as { upgradeSubscriptionRequestEntity: Record<string, unknown> })
+                .upgradeSubscriptionRequestEntity.productId,
+        ).toBe("prod_enterprise");
     });
 
     describe("seat (quantity) and plan updates", () => {
@@ -208,16 +223,20 @@ describe("creem adapter", () => {
             const client = makeClient(calls);
 
             (client as { subscriptions: unknown }).subscriptions = {
-                get: async (id: string) => {
+                get: async ({ subscriptionId: id }: { subscriptionId: string }) => {
                     return { id, items, product: "prod_pro", status: "active" };
                 },
-                update: async (id: string, request: Record<string, unknown>) => {
-                    calls.push({ args: [id, request], name: "update" });
+                update: async (request: { id: string; updateSubscriptionRequestEntity: Record<string, unknown> }) => {
+                    const { id } = request;
+
+                    calls.push({ args: [request], name: "update" });
 
                     return { id, items: [{ id: "item_pro", productId: "prod_pro", units: 3 }], product: "prod_pro", status: "active" };
                 },
-                upgrade: async (id: string, request: Record<string, unknown>) => {
-                    calls.push({ args: [id, request], name: "upgrade" });
+                upgrade: async (request: { id: string; upgradeSubscriptionRequestEntity: Record<string, unknown> }) => {
+                    const { id } = request;
+
+                    calls.push({ args: [request], name: "upgrade" });
 
                     return { id, product: "prod_enterprise", status: "active" };
                 },
@@ -242,8 +261,10 @@ describe("creem adapter", () => {
             const subscription = await adapter.updateSubscription("sub_1", { quantity: 3 });
 
             expect(calls.find((call) => call.name === "update")?.args).toStrictEqual([
-                "sub_1",
-                { items: [{ id: "item_pro", units: 3 }], updateBehavior: "proration-charge-immediately" },
+                {
+                    id: "sub_1",
+                    updateSubscriptionRequestEntity: { items: [{ id: "item_pro", units: 3 }], updateBehavior: "proration-charge-immediately" },
+                },
             ]);
             expect(subscription.quantity).toBe(3);
             expect(calls.some((call) => call.name === "upgrade")).toBe(false);
@@ -260,7 +281,10 @@ describe("creem adapter", () => {
 
             await adapter.updateSubscription("sub_1", { proration: "next-invoice", quantity: 3 });
 
-            expect((calls.find((call) => call.name === "update")?.args[1] as Record<string, unknown>).updateBehavior).toBe("proration-charge");
+            expect(
+                (calls.find((call) => call.name === "update")?.args[0] as { updateSubscriptionRequestEntity: Record<string, unknown> })
+                    .updateSubscriptionRequestEntity.updateBehavior,
+            ).toBe("proration-charge");
         });
 
         it("throws instead of reporting success when no item matches the current product", async () => {
@@ -296,10 +320,10 @@ describe("creem adapter", () => {
             const client = makeClient();
 
             (client as { subscriptions: unknown }).subscriptions = {
-                get: async (id: string) => {
+                get: async ({ subscriptionId: id }: { subscriptionId: string }) => {
                     return { id, items: [{ id: "item_pro", productId: "prod_pro", units: 1 }], product: "prod_pro", status: "active" };
                 },
-                update: async (id: string) => {
+                update: async ({ id }: { id: string }) => {
                     return { id, items: [{ id: "item_pro", productId: "prod_pro", units: 1 }], product: "prod_pro", status: "active" };
                 },
             };
@@ -332,7 +356,10 @@ describe("creem adapter", () => {
 
             await adapter.updateSubscription("sub_1", { priceId: "prod_enterprise", proration: "none" });
 
-            expect((calls.find((call) => call.name === "upgrade")?.args[1] as Record<string, unknown>).updateBehavior).toBe("proration-none");
+            expect(
+                (calls.find((call) => call.name === "upgrade")?.args[0] as { upgradeSubscriptionRequestEntity: Record<string, unknown> })
+                    .upgradeSubscriptionRequestEntity.updateBehavior,
+            ).toBe("proration-none");
         });
     });
 
@@ -439,7 +466,7 @@ describe("creem adapter", () => {
 
         // The real SDK zod-parses date fields into `Date`s and carries units on `items[]`.
         (client as { subscriptions: { get: unknown } }).subscriptions = {
-            get: async (id: string) => {
+            get: async ({ subscriptionId: id }: { subscriptionId: string }) => {
                 return {
                     canceledAt: new Date("2026-07-05T00:00:00Z"),
                     currentPeriodEndDate: new Date("2026-08-01T00:00:00Z"),
@@ -586,8 +613,8 @@ describe("creem adapter", () => {
                 generateBillingLinks: async () => {
                     return {};
                 },
-                retrieve: async (customerId?: string, email?: string) => {
-                    calls.push({ args: [customerId, email], name: "retrieve" });
+                retrieve: async (request: { customerId?: string; email?: string }) => {
+                    calls.push({ args: [request], name: "retrieve" });
 
                     // The existing customer was minted for the SAME reference (an idempotent retry).
                     return { email: "a@b.test", id: "cust_existing", metadata: { referenceId: "user_1" } };
@@ -600,8 +627,8 @@ describe("creem adapter", () => {
 
         expect(customer?.id).toBe("cust_existing");
         expect(calls.some((call) => call.name === "create")).toBe(true);
-        // Creem's retrieve is positional `(customerId?, email?)` — the email lands in the second arg.
-        expect(calls.find((call) => call.name === "retrieve")?.args[1]).toBe("a@b.test");
+        // Looked up by email alone: no customer id is known on this path.
+        expect(calls.find((call) => call.name === "retrieve")?.args[0]).toStrictEqual({ email: "a@b.test" });
     });
 
     it("never binds a foreign reference's Creem customer on a shared-email conflict, reporting none instead (security regression)", async () => {
@@ -617,8 +644,8 @@ describe("creem adapter", () => {
                 generateBillingLinks: async () => {
                     return {};
                 },
-                retrieve: async (customerId?: string, email?: string) => {
-                    calls.push({ args: [customerId, email], name: "retrieve" });
+                retrieve: async (request: { customerId?: string; email?: string }) => {
+                    calls.push({ args: [request], name: "retrieve" });
 
                     // The email already belongs to a DIFFERENT reference (e.g. a second org/user
                     // sharing an inbox). Adopting this customer would leak org_a's billing portal
@@ -650,8 +677,8 @@ describe("creem adapter", () => {
                 generateBillingLinks: async () => {
                     return {};
                 },
-                retrieve: async (customerId?: string, email?: string) => {
-                    calls.push({ args: [customerId, email], name: "retrieve" });
+                retrieve: async (request: { customerId?: string; email?: string }) => {
+                    calls.push({ args: [request], name: "retrieve" });
 
                     return { email: "a@b.test", id: "cust_existing" };
                 },

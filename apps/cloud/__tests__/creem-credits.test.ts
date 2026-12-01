@@ -19,17 +19,17 @@ const clientWith = (balance: string): { calls: string[]; client: CreemCreditsCli
 
                     return Promise.resolve({ id: "acct_new" });
                 },
-                creditAccount: (id, request) => {
+                creditAccount: ({ creditDebitRequestDto: request, id }) => {
                     calls.push(`credit:${id}:${request.amount}:${request.reference}`);
 
                     return Promise.resolve({});
                 },
-                debitAccount: (id, request) => {
+                debitAccount: ({ debitRequestDto: request, id }) => {
                     calls.push(`debit:${id}:${request.amount}:${request.reference}`);
 
                     return Promise.resolve({});
                 },
-                getAccountBalance: (id) => {
+                getAccountBalance: ({ id }) => {
                     calls.push(`balance:${id}`);
 
                     return Promise.resolve({ balance });

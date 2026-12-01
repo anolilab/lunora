@@ -301,7 +301,10 @@ export const createCreemAdapter = (options: CreemAdapterOptions): PaymentAdapter
             // to the store's configured default, so pass it explicitly. Default (no `atPeriodEnd`) is
             // immediate, matching the other adapters. Creem reports the resulting state, which we return.
             return subscriptionFromCreem(
-                await client.subscriptions.cancel(subscriptionId, { mode: cancelOptions?.atPeriodEnd === true ? "scheduled" : "immediate" }),
+                await client.subscriptions.cancel({
+                    cancelSubscriptionRequestEntity: { mode: cancelOptions?.atPeriodEnd === true ? "scheduled" : "immediate" },
+                    id: subscriptionId,
+                }),
             );
         },
 
@@ -340,7 +343,7 @@ export const createCreemAdapter = (options: CreemAdapterOptions): PaymentAdapter
             // without a recorded reference (created outside this app) do not block.
             for (let page = 1; ; page += 1) {
                 // eslint-disable-next-line no-await-in-loop -- pages are fetched in order until one names another owner
-                const { items, pagination } = await client.customers.listSubscriptions(input.customerId, page, 100);
+                const { items, pagination } = await client.customers.listSubscriptions({ id: input.customerId, pageNumber: page, pageSize: 100 });
                 const foreign = items.find((subscription) => {
                     const owner = referenceFromMetadata(asRecord(subscription));
 
@@ -379,7 +382,7 @@ export const createCreemAdapter = (options: CreemAdapterOptions): PaymentAdapter
 
             // Creem's `customers.create` is NOT idempotent by email — it returns 400 when a customer with
             // that email already exists, so a retried/raced first checkout would fail. Recover by looking
-            // the existing customer up by email (Creem's `retrieve(customerId?, email?)` is positional).
+            // the existing customer up by email (`customers.retrieve({ email })`).
             // The facade also gates this behind a store lookup first.
             try {
                 return toCustomer(
@@ -400,7 +403,7 @@ export const createCreemAdapter = (options: CreemAdapterOptions): PaymentAdapter
                 // blip, quota error, or auth failure must propagate, not get reinterpreted as "go find the
                 // existing customer" (which could silently adopt an unrelated one).
                 if (ref.email !== undefined && isDuplicateCustomerError(error)) {
-                    const existing = asRecord(await client.customers.retrieve(undefined, ref.email));
+                    const existing = asRecord(await client.customers.retrieve({ email: ref.email }));
                     const existingReferenceId = referenceFromMetadata(existing);
 
                     // SECURITY: never bind this reference to a Creem customer minted for a DIFFERENT
@@ -425,13 +428,13 @@ export const createCreemAdapter = (options: CreemAdapterOptions): PaymentAdapter
         getPaymentStatus: async (sessionId) => {
             const client = await loadClient();
 
-            return checkoutToSession(await client.checkouts.retrieve(sessionId));
+            return checkoutToSession(await client.checkouts.retrieve({ checkoutId: sessionId }));
         },
 
         getSubscriptionStatus: async (subscriptionId) => {
             const client = await loadClient();
 
-            return subscriptionFromCreem(await client.subscriptions.get(subscriptionId));
+            return subscriptionFromCreem(await client.subscriptions.get({ subscriptionId }));
         },
 
         identifier: "creem",
@@ -459,7 +462,7 @@ export const createCreemAdapter = (options: CreemAdapterOptions): PaymentAdapter
         resumeSubscription: async (subscriptionId) => {
             const client = await loadClient();
 
-            return subscriptionFromCreem(await client.subscriptions.resume(subscriptionId));
+            return subscriptionFromCreem(await client.subscriptions.resume({ id: subscriptionId }));
         },
 
         updateSubscription: async (subscriptionId, patch: SubscriptionPatch) => {
@@ -490,11 +493,13 @@ export const createCreemAdapter = (options: CreemAdapterOptions): PaymentAdapter
             // after an applied upgrade charges the proration again. Seat changes below are absolute, so
             // a retry of an applied one is a no-op.
             if (patch.priceId) {
-                return subscriptionFromCreem(await client.subscriptions.upgrade(subscriptionId, { productId: patch.priceId, updateBehavior }));
+                return subscriptionFromCreem(
+                    await client.subscriptions.upgrade({ id: subscriptionId, upgradeSubscriptionRequestEntity: { productId: patch.priceId, updateBehavior } }),
+                );
             }
 
             if (patch.quantity !== undefined) {
-                const current = asRecord(await client.subscriptions.get(subscriptionId));
+                const current = asRecord(await client.subscriptions.get({ subscriptionId }));
                 const productId = idOf(current.product);
                 const items = Array.isArray(current.items) ? current.items.map((item) => asRecord(item)) : [];
                 // Units belong to the item for the current product; an add-on item carries its own count.
@@ -507,7 +512,10 @@ export const createCreemAdapter = (options: CreemAdapterOptions): PaymentAdapter
                 }
 
                 const subscription = subscriptionFromCreem(
-                    await client.subscriptions.update(subscriptionId, { items: [{ id: itemId, units: patch.quantity }], updateBehavior }),
+                    await client.subscriptions.update({
+                        id: subscriptionId,
+                        updateSubscriptionRequestEntity: { items: [{ id: itemId, units: patch.quantity }], updateBehavior },
+                    }),
                 );
 
                 // Confirm the unit count landed rather than trusting the call: a silent no-op would read back
@@ -522,7 +530,7 @@ export const createCreemAdapter = (options: CreemAdapterOptions): PaymentAdapter
                 return subscription;
             }
 
-            return subscriptionFromCreem(await client.subscriptions.get(subscriptionId));
+            return subscriptionFromCreem(await client.subscriptions.get({ subscriptionId }));
         },
     };
 };
