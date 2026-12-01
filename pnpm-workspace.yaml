@@ -1055,9 +1055,9 @@ catalogs:
   # @lunora/auth tests better-auth against. pglite / mysql-memory-server are the
   # in-process servers those suites boot.
   sql:
-    "@electric-sql/pglite": 0.5.8
-    "@electric-sql/pglite-pgvector": 0.0.9
-    "@electric-sql/pglite-socket": 0.2.11
+    "@electric-sql/pglite": 0.6.1
+    "@electric-sql/pglite-pgvector": 0.1.1
+    "@electric-sql/pglite-socket": 0.3.1
     "@types/pg": ^8.23.1
     kysely: ^0.29.9
     mysql-memory-server: 1.18.0
