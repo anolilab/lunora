@@ -1,12 +1,15 @@
 import { LunoraError } from "@lunora/errors";
 import type { SchemaLike } from "@lunora/shard-engine";
+import type { SqlFragment } from "@lunora/sql-store";
 import { globalColumnBackfill } from "@lunora/sql-store";
+import { asSql } from "@lunora/sql-store/dialect";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 
 import type { D1DatabaseLike } from "./d1-client";
 import { D1Client } from "./d1-client";
+import { d1Batch, d1Drizzle } from "./drizzle";
 import { firstDestructive, isTransactionControl, normalizeMigrationText, scanStatement, sha256Hex } from "./migration-runner";
 
 /**
@@ -270,7 +273,7 @@ const changedTable = (statementText: string): string | undefined => {
  */
 const columnExists = async (client: D1Client, table: string, column: string): Promise<boolean> => {
     const quoted = `"${table.replaceAll('"', '""')}"`;
-    const rows = await client.drizzle.all<{ name: string }>(sql.raw(`PRAGMA table_info(${quoted})`));
+    const rows = await d1Drizzle(client).all<{ name: string }>(sql.raw(`PRAGMA table_info(${quoted})`));
     const wanted = foldIdentifier(column);
 
     return rows.some((row) => foldIdentifier(row.name) === wanted);
@@ -430,7 +433,7 @@ const assertRunnable = (file: SqlMigrationFile, scan: ReturnType<typeof scanStat
  * The `UPDATE` that fills the rows a column this statement adds predates, when the schema gives that column a value. It
  * runs in the same batch straight after the `ALTER`, so a column the runtime would have backfilled is never left NULL.
  */
-const fillForAddedColumn = (statementText: string, schema: SchemaLike | undefined): SQL | undefined => {
+const fillForAddedColumn = (statementText: string, schema: SchemaLike | undefined): SqlFragment | undefined => {
     const added = addedColumn(statementText);
 
     return added === undefined || schema === undefined ? undefined : globalColumnBackfill(schema, added.table, added.column);
@@ -453,7 +456,7 @@ const noteStatement = (statementText: string, observed: PresenceChange[], tableW
 const runsOf = (statementText: string, schema: SchemaLike | undefined): (SQL | string)[] => {
     const fill = fillForAddedColumn(statementText, schema);
 
-    return fill === undefined ? [statementText] : [statementText, fill];
+    return fill === undefined ? [statementText] : [statementText, asSql(fill)];
 };
 
 /** Split one pending file into the statements to run, the ones left out, and the destructive and root-only ones. */
@@ -545,7 +548,7 @@ const assertFileNames = (files: ReadonlyArray<SqlMigrationFile>): void => {
  */
 const readRecorded = async (client: D1Client, dryRun: boolean): Promise<{ fresh: boolean; recorded: Map<string, RecordedRow> }> => {
     if (dryRun) {
-        const tables = await client.drizzle.all<{ name: string }>(
+        const tables = await d1Drizzle(client).all<{ name: string }>(
             sql.raw(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = '${SQL_TRACKING_TABLE}'`),
         );
 
@@ -553,10 +556,10 @@ const readRecorded = async (client: D1Client, dryRun: boolean): Promise<{ fresh:
             return { fresh: true, recorded: new Map() };
         }
     } else {
-        await client.drizzle.run(sql.raw(SQL_TRACKING_DDL));
+        await d1Drizzle(client).run(sql.raw(SQL_TRACKING_DDL));
     }
 
-    const rows = await client.drizzle.all<{ name: string; sha256: string; written_by: WrittenBy }>(
+    const rows = await d1Drizzle(client).all<{ name: string; sha256: string; written_by: WrittenBy }>(
         sql.raw(`SELECT name, sha256, written_by FROM ${SQL_TRACKING_TABLE}`),
     );
 
@@ -804,7 +807,7 @@ const assertAdditiveOnly = (planned: ReadonlyArray<PlannedFile>, additiveOnly: b
 
 /** The tracking row for one file, read after an insert lost the race to a concurrent runner. */
 const recordedRow = async (client: D1Client, name: string): Promise<{ baselined: number; sha256: string } | undefined> => {
-    const rows = await client.drizzle.all<{ baselined: number; sha256: string }>(
+    const rows = await d1Drizzle(client).all<{ baselined: number; sha256: string }>(
         sql.raw(`SELECT sha256, baselined FROM ${SQL_TRACKING_TABLE} WHERE name = '${name}'`),
     );
 
@@ -826,18 +829,18 @@ const commitFile = async (
     write: { origin: "applied" | "baselined"; writtenBy: WrittenBy },
 ): Promise<SqlMigrationState> => {
     const baselined = write.origin === "baselined" ? 1 : 0;
-    const record = client.drizzle.run(
+    const record = d1Drizzle(client).run(
         sql.raw(
             `INSERT INTO ${SQL_TRACKING_TABLE} (name, sha256, applied_at, baselined, written_by) VALUES ('${file.name}', '${hash}', ${String(Date.now())}, ${String(baselined)}, '${write.writtenBy}')`,
         ),
     );
     const items: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
         record,
-        ...runs.map((statement) => client.drizzle.run(typeof statement === "string" ? sql.raw(statement) : statement)),
+        ...runs.map((statement) => d1Drizzle(client).run(typeof statement === "string" ? sql.raw(statement) : statement)),
     ];
 
     try {
-        await client.batch(items);
+        await d1Batch(client, items);
 
         return "ran";
     } catch (error: unknown) {

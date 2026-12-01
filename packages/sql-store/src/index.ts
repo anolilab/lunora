@@ -29,7 +29,7 @@ export { runSqlAggregateMigrations, runSqlRankMigrations } from "./ctx-db-migrat
 export type { SqlSearchBackfillResult } from "./ctx-db-search";
 export { backfillSqlSearchIndexes, runSqlSearchMigrations } from "./ctx-db-search";
 export { migrateSearchState, SEARCH_STATE_TABLE } from "./ctx-db-search-state";
-export type { SqlDialect, SqlExec, SqlRunResult } from "./dialect";
+export type { SqlDialect, SqlExec, SqlRunResult } from "./dialect-types";
 export type {
     FacetGlobalColumnOptions,
     GlobalFacetResult,
@@ -42,4 +42,5 @@ export type {
 export { facetSqlGlobalColumn, listSqlGlobalTables, readSqlGlobalTablePage } from "./introspect";
 export type { QueryTimer } from "./query-timeout";
 export { DEFAULT_QUERY_TIMEOUT_MS, SqlQueryTimeoutError } from "./query-timeout";
+export type { SqlFragment } from "./sql-fragment";
 export { decodeBigint, effectiveColumnKind, sqliteDecode, sqliteEncode, tryJsonParse } from "./value-codec";

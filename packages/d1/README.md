@@ -73,9 +73,10 @@ const bookmark = session.getBookmark();
 ```
 
 `session.run` / `all` / `first` take the SQL string followed by positional bind
-values (variadic, not an array). `D1Client` also exposes drizzle handles
-(`client.drizzle`, `client.drizzleSession(bookmark)`) and a typed `client.batch([...])`
-for building queries against generated `sqliteTable` schemas instead of raw SQL.
+values (variadic, not an array). For building queries against generated `sqliteTable`
+schemas instead of raw SQL, `@lunora/d1/drizzle` takes a client and returns drizzle handles
+(`d1Drizzle(client)`, `d1DrizzleSession(client, bookmark)`) or runs a typed
+`d1Batch(client, [...])`.
 
 > This README covers the basics. For the full API, options, and guides, see the **[documentation](https://lunora.sh/docs/api/d1)**.
 

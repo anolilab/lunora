@@ -21,7 +21,7 @@ import { sql } from "drizzle-orm";
 
 import { validatorAcceptsNull } from "../../../shared/accepts-null";
 import { addColumnIfMissing, alterGlobalTableDrift, globalColumnAffinity, relaxNullAcceptingColumns } from "./column-provisioning";
-import type { SqlDialect } from "./dialect";
+import type { SqlDialect } from "./dialect-types";
 import type { SqlCtxExec } from "./sql-exec";
 import { columnRefSql, createIndexIfNotExists, MAX_BOUND_PARAMETERS, OCC_VERSION_COLUMN, queryAll, queryBatch, queryRun, tableColumns } from "./sql-exec";
 import {

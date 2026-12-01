@@ -44,6 +44,10 @@
             "types": "./dist/dialect.d.ts",
             "import": "./dist/dialect.mjs"
         },
+        "./drizzle": {
+            "types": "./dist/drizzle.d.ts",
+            "import": "./dist/drizzle.mjs"
+        },
         "./package.json": "./package.json"
     },
     "publishConfig": {

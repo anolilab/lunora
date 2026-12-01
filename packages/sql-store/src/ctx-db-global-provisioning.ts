@@ -45,7 +45,7 @@ import {
     recordIndexStatement,
     undeclaredFrameworkIndexes,
 } from "./ctx-db-migrations";
-import type { SqlDialect } from "./dialect";
+import type { SqlDialect } from "./dialect-types";
 import type { SqlCtxExec } from "./sql-exec";
 import { queryAll, runInOrder } from "./sql-exec";
 

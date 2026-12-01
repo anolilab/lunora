@@ -228,17 +228,17 @@ interface SqlDialect {
     maxTableColumns?: number;
     readonly name: "mysql" | "postgres" | "sqlite";
     nativeTextSearch?: {
-        createCompanion: (companion: string, keyType: string) => SQL;
-        createIndexes: (companion: string) => SQL[];
-        indexDocument: (companion: string, id: string, analyzed: string, guard: SQL) => SQL;
-        matches: (companion: string, terms: ReadonlyArray<string>) => SQL;
-        rank: (companion: string, terms: ReadonlyArray<string>) => SQL;
+        createCompanion: (companion: string, keyType: string) => SqlFragment;
+        createIndexes: (companion: string) => SqlFragment[];
+        indexDocument: (companion: string, id: string, analyzed: string, guard: SqlFragment) => SqlFragment;
+        matches: (companion: string, terms: ReadonlyArray<string>) => SqlFragment;
+        rank: (companion: string, terms: ReadonlyArray<string>) => SqlFragment;
     };
-    render: (query: SQL) => RenderedSql;
+    render: (query: SqlFragment) => RenderedSql;
     searchBackfillHint?: string;
     supportsFts5: boolean;
     supportsReturning: boolean;
-    tableExists: (table: string) => SQL;
+    tableExists: (table: string) => SqlFragment;
     textPatternOperatorClass?: string;
 }
 ```
@@ -254,6 +254,14 @@ interface SqlExec {
     }>) => Promise<void>;
     run: (sql: string, params: ReadonlyArray<unknown>) => Promise<SqlRunResult>;
     transaction?: <T>(work: (tx: SqlExec) => Promise<T>) => Promise<T>;
+}
+```
+
+### `SqlFragment` (interface)
+
+```ts
+interface SqlFragment {
+    readonly queryChunks: ReadonlyArray<unknown>;
 }
 ```
 
@@ -328,7 +336,7 @@ const facetSqlGlobalColumn: (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlD
 ### `globalColumnBackfill` (const)
 
 ```ts
-const globalColumnBackfill: (schema: SchemaLike, tableName: string, column: string) => SQL | undefined;
+const globalColumnBackfill: (schema: SchemaLike, tableName: string, column: string) => SqlFragment | undefined;
 ```
 
 ### `importSqlGlobalRows` (const)
@@ -464,9 +472,19 @@ Re-exported from `@lunora/sql-store` — signature tracked in that section.
 
 Re-exported from `@lunora/sql-store` — signature tracked in that section.
 
+### `SqlFragment` (interface)
+
+Re-exported from `@lunora/sql-store` — signature tracked in that section.
+
 ### `SqlRunResult` (interface)
 
 Re-exported from `@lunora/sql-store` — signature tracked in that section.
+
+### `asSql` (const)
+
+```ts
+const asSql: (fragment: SqlFragment) => SQL;
+```
 
 ## Referenced internal declarations
 

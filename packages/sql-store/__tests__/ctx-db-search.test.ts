@@ -5,6 +5,7 @@ import { renderSql } from "@lunora/shard-engine/sql";
 import { sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import asSql from "../src/as-sql";
 import { createSqlCtxDb } from "../src/ctx-db";
 import type { SearchStage } from "../src/ctx-db-search";
 import { backfillSqlSearchIndexes, createSearchSync, runSqlSearch, runSqlSearchMigrations } from "../src/ctx-db-search";
@@ -61,7 +62,7 @@ const dialect: SqlDialect = {
     ],
     isUniqueViolation: (error) => error instanceof Error && /unique constraint failed/iu.test(error.message),
     name: "sqlite",
-    render: (query) => renderSql("sqlite", query),
+    render: (query) => renderSql("sqlite", asSql(query)),
     // The portable layout, so the companion's rows can be read back directly.
     supportsFts5: false,
     supportsReturning: true,

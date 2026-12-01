@@ -20,7 +20,8 @@
  * can't infer from a dynamic, column-per-field schema.
  */
 import type { RenderedSql } from "@lunora/shard-engine";
-import type { SqlDialect } from "@lunora/sql-store";
+import type { SqlDialect, SqlFragment } from "@lunora/sql-store";
+import { asSql } from "@lunora/sql-store/dialect";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
@@ -32,8 +33,8 @@ const MYSQL_DIALECT = new MySqlDialect();
 /** Render through this engine's own drizzle dialect, so a bundle without it never loads the other. */
 const renderWith =
     (dialect: PgDialect | MySqlDialect) =>
-    (query: SQL): RenderedSql => {
-        const { params, sql: text } = dialect.sqlToQuery(query);
+    (query: SqlFragment): RenderedSql => {
+        const { params, sql: text } = dialect.sqlToQuery(asSql(query));
 
         return { params, sql: text };
     };

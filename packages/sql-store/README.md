@@ -71,8 +71,9 @@ backend stores the row.
 
 ## Public exports
 
-Both subpaths resolve to the same symbols (`./dialect` re-exports the dialect
-seam from the root); consumers import everything from the root `@lunora/sql-store`.
+Consumers import from the root `@lunora/sql-store`. The `./dialect` subpath is for
+dialect authors: it carries the dialect seam's types plus `asSql`, and it is the
+only entry whose declarations load drizzle-orm's typings.
 
 - `createSqlCtxDb(options: SqlCtxDbOptions): DatabaseWriterLike` — builds the
   store writer. `options` requires `dialect` and `exec` (the async SQL surface)
@@ -90,11 +91,19 @@ seam from the root); consumers import everything from the root `@lunora/sql-stor
   `sqliteEncode`, `sqliteDecode`, `decodeBigint`, `tryJsonParse`,
   `effectiveColumnKind`.
 - Types: `SqlCtxDbOptions`, `SqlCtxExec`, `SqlDialect`, `SqlExec`,
-  `SqlRunResult`.
+  `SqlFragment`, `SqlRunResult`.
 
 Writing a new engine adapter means supplying a `SqlDialect` value (see
 [`@lunora/d1`](../d1)'s `sqliteDialect` for the reference) and an `exec` that
-satisfies `SqlExec`/`SqlCtxExec`, then calling `createSqlCtxDb`.
+satisfies `SqlExec`/`SqlCtxExec`, then calling `createSqlCtxDb`. The dialect's
+members type SQL as `SqlFragment`, so the root declarations never import drizzle.
+Return drizzle `sql` templates as they are. The two members that receive a
+fragment, `render(query)` and `nativeTextSearch.indexDocument(..., guard)`, must
+not annotate it as drizzle's `SQL`: under `strictFunctionTypes` such an adapter
+no longer satisfies `SqlDialect`. Let `SqlDialect` infer the parameter types, or
+annotate them as `SqlFragment`, and wrap the value in `asSql` from
+`@lunora/sql-store/dialect` wherever drizzle needs a `SQL` (interpolating it into
+a drizzle `sql` template does not).
 
 ## Related
 

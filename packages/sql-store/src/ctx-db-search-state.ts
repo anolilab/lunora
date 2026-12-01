@@ -19,7 +19,7 @@ import type { BackfillState } from "@lunora/search-core";
 import { searchCoverageSurvives } from "@lunora/search-core";
 import { sql } from "drizzle-orm";
 
-import type { SqlDialect } from "./dialect";
+import type { SqlDialect } from "./dialect-types";
 import type { SqlCtxExec } from "./sql-exec";
 import { columnRefSql, nullSafeEqualsSql, queryAll, queryRun } from "./sql-exec";
 

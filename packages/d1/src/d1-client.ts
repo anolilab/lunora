@@ -1,8 +1,5 @@
 // eslint-disable-next-line max-classes-per-file -- the client mints sessions: D1Session and D1Client are one Sessions-API surface
 import type { D1DatabaseLike, D1PreparedStatementLike, D1SessionLike } from "@lunora/platform";
-import type { BatchItem, BatchResponse } from "drizzle-orm/batch";
-import type { AnyD1Database, DrizzleD1Database } from "drizzle-orm/d1";
-import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 
 import { evictOldestEntry } from "../../../shared/evict-oldest";
 import { isReadOnlyD1Sql, withD1Retry } from "./retry";
@@ -13,9 +10,9 @@ import { isReadOnlyD1Sql, withD1Retry } from "./retry";
  * writes consistency across replicas; callers should echo the bookmark
  * returned by {@link D1Session.getBookmark} via the `x-d1-bookmark` header.
  *
- * The class also exposes drizzle-typed accessors (`drizzle`, `drizzleSession`,
- * `batch`) for callers that want to build queries against generated
- * `sqliteTable` schemas instead of raw SQL strings.
+ * Drizzle handles over a client (`d1Drizzle`, `d1DrizzleSession`, `d1Batch`)
+ * live on the `@lunora/d1/drizzle` entry, for callers that want to build
+ * queries against generated `sqliteTable` schemas instead of raw SQL strings.
  */
 
 /**
@@ -148,11 +145,10 @@ class D1Session {
 }
 
 /**
- * A D1 handle: prepared-statement caching, Sessions-API sessions, and the
- * drizzle-typed accessors.
+ * A D1 handle: prepared-statement caching and Sessions-API sessions.
  *
- * **Nothing on this class retries.** `prepare`, `drizzle`, `drizzleSession`,
- * `batch` and `raw` all hand back the underlying D1 surface untouched. The
+ * **Nothing on this class retries.** `prepare` and `raw` hand back the
+ * underlying D1 surface untouched, as do the `@lunora/d1/drizzle` handles. The
  * automatic retry lives on {@link D1Session.all} / {@link D1Session.first} and
  * on `retryingExec` (the seam `.global()` tables read through); wrap anything
  * else in {@link withD1Retry} yourself, and only when it is safe to run twice.
@@ -170,12 +166,6 @@ class D1Client {
      * {@link STMT_CACHE_CAPACITY} via LRU eviction.
      */
     private readonly stmtCache = new Map<string, D1PreparedStatementLike>();
-
-    /**
-     * Lazily-built drizzle handle over the bare binding. Memoised so a single
-     * `D1Client` reuses the same dialect/session machinery across calls.
-     */
-    private drizzleHandle: DrizzleD1Database | undefined;
 
     public constructor(database: D1DatabaseLike) {
         this.db = database;
@@ -208,60 +198,11 @@ class D1Client {
         return prepareCached(this.stmtCache, (text) => this.db.prepare(text), sql);
     }
 
-    /**
-     * Drizzle handle over the bare `env.DB` binding. Used for typed queries
-     * against generated `sqliteTable` schemas; does **not** participate in the
-     * D1 Sessions API (no bookmark pinning). For bookmark-scoped reads, use
-     * {@link drizzleSession} instead.
-     */
-    public get drizzle(): DrizzleD1Database {
-        if (this.drizzleHandle) {
-            return this.drizzleHandle;
-        }
-
-        // Structural cast: `D1DatabaseLike` projects exactly the methods
-        // `drizzle-orm/d1` introspects (`prepare`, `batch`). The runtime
-        // binding ships the full D1 shape; tests pass doubles that match the
-        // projection.
-        //
-        // Cast to drizzle's own `AnyD1Database` rather than to
-        // `@cloudflare/workers-types`' `D1Database`: the cast only has to satisfy
-        // the driver's parameter, and naming the provider type here was this
-        // package's last Cloudflare import (plan 114 §5.1's ambient-types scrub).
-        this.drizzleHandle = drizzleD1(this.db as unknown as AnyD1Database, { logger: false });
-
-        return this.drizzleHandle;
-    }
-
-    /**
-     * Drizzle handle scoped to a D1 Sessions-API session. The bookmark, when
-     * supplied, opts into read-your-writes consistency for follow-up reads on
-     * the same session.
-     *
-     * A `D1DatabaseSession` exposes the same `prepare` / `batch` surface
-     * drizzle calls into, so a single `unknown` cast lets us hand the session to
-     * the driver.
-     */
-    public drizzleSession(bookmark?: string): DrizzleD1Database {
-        const session = this.db.withSession(bookmark ?? D1_FIRST_UNCONSTRAINED);
-
-        return drizzleD1(session as unknown as AnyD1Database, { logger: false });
-    }
-
-    /**
-     * Atomic batch over the drizzle d1 driver. Mirrors `db.batch([...])`
-     * exactly; exposed on the client so callers don't need to hold a drizzle
-     * handle just to run a typed batch.
-     */
-    public async batch<U extends BatchItem<"sqlite">, T extends Readonly<[U, ...U[]]>>(items: T): Promise<BatchResponse<T>> {
-        return this.drizzle.batch(items);
-    }
-
     /** Direct access to the underlying binding (advanced use only). */
     public get raw(): D1DatabaseLike {
         return this.db;
     }
 }
 
-export { D1Client, D1Session };
+export { D1_FIRST_UNCONSTRAINED, D1Client, D1Session };
 export { type D1DatabaseLike, type D1PreparedStatementLike, type D1SessionLike } from "@lunora/platform";
