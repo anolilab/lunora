@@ -139,7 +139,11 @@ interface GuardableWriter {
     ) => unknown;
     lookupById?: (id: string, expectedTable?: string) => Promise<null | { row: Record<string, unknown>; tableName: string }>;
     patch: (table: string, id: string, patch: unknown, options?: unknown) => unknown;
-    patchMany: (table: string, patches: ReadonlyArray<{ id: string; patch: Record<string, unknown> }>, options?: { limit?: number }) => unknown;
+    patchMany: (
+        table: string,
+        patches: ReadonlyArray<{ id: string; options?: unknown; patch: Record<string, unknown> }>,
+        options?: { limit?: number },
+    ) => unknown;
     patchWhere?: (tableName: string, args: { patch: Record<string, unknown>; where: Record<string, unknown> }, options?: { limit?: number }) => unknown;
     query: (tableName: string) => unknown;
     rank: (tableName: string, indexName: string, options: unknown) => unknown;
@@ -495,7 +499,11 @@ const guardWriter = <W>(raw: W, schema: GuardableSchema, tableOfId: TableOfId, r
 
             return await base.patch(table, id, patch, options);
         },
-        patchMany: async (table: string, patches: ReadonlyArray<{ id: string; patch: Record<string, unknown> }>, options?: { limit?: number }) => {
+        patchMany: async (
+            table: string,
+            patches: ReadonlyArray<{ id: string; options?: unknown; patch: Record<string, unknown> }>,
+            options?: { limit?: number },
+        ) => {
             guardTable(table);
 
             return await base.patchMany(table, patches, options);

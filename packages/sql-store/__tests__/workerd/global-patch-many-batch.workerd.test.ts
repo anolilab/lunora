@@ -139,4 +139,49 @@ describe("batched .global() patchMany on D1 in workerd", () => {
         await expect(bodies(table)).resolves.toStrictEqual(edits(ids).map((entry) => entry.patch["body"]));
         await expect(updateRecords(table)).resolves.toStrictEqual(ids);
     });
+
+    it("takes an RLS-shaped verify on each row the batch read: all allowed is one batch, one denied writes nothing", async () => {
+        expect.assertions(4);
+
+        const table = "pm_verify";
+        const schema = {
+            tables: { [table]: { indexes: [], shape: { body: col("string"), n: col("number"), ownerId: col("string") }, shardMode: { kind: "global" } } },
+        } as never as SchemaLike;
+        const { calls, exec } = countingExec();
+        const writer = createSqlCtxDb({ cdc: true, dialect: d1Dialect, exec, schema });
+        const ids = ((await writer.insertMany?.(
+            table,
+            documents(10).map((document, index) => {
+                return { ...document, ownerId: index === 7 ? "u2" : "u1" };
+            }),
+        )) ?? []) as string[];
+        // The update policy "owner is the caller", as the RLS gate hands it to the store: taken on the row it reads.
+        const ownedByU1 = {
+            verify: (previous: Record<string, unknown>, next: Record<string, unknown>) => previous["ownerId"] === "u1" && next["ownerId"] === "u1",
+        };
+        const allowed = ids.filter((_id, index) => index !== 7);
+
+        calls.batch = 0;
+        await writer.patchMany?.(
+            table,
+            edits(allowed).map((entry) => {
+                return { ...entry, options: ownedByU1 };
+            }),
+        );
+
+        expect(calls.batch).toBe(1);
+        await expect(updateRecords(table)).resolves.toStrictEqual(allowed);
+
+        const before = await bodies(table);
+
+        await expect(
+            writer.patchMany?.(
+                table,
+                edits(ids).map((entry) => {
+                    return { ...entry, patch: { body: "again" }, options: ownedByU1 };
+                }),
+            ),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await expect(bodies(table)).resolves.toStrictEqual(before);
+    });
 });

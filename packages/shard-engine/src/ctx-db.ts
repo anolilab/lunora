@@ -129,6 +129,7 @@ import type {
     IndexRangeBuilderLike,
     NestedWith,
     PaginationOptions,
+    PatchWriteOptions,
     QueryArgs,
     QueryPage,
     RankIndexDefinitionLike,
@@ -3157,7 +3158,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     const patchGlobalRows = async (
         global: DatabaseWriterLike,
         tableName: string,
-        patches: ReadonlyArray<{ id: string; patch: Record<string, unknown> }>,
+        patches: ReadonlyArray<{ id: string; options?: PatchWriteOptions; patch: Record<string, unknown> }>,
     ): Promise<{ patched: number }> => {
         if (global.patchMany === undefined) {
             throw new LunoraError("INTERNAL", `patchMany on global table '${tableName}' needs a global writer with patchMany`);
@@ -5277,7 +5278,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // throw; in an action (no span) prior patches persist.
             for (const entry of patches) {
                 // eslint-disable-next-line no-await-in-loop -- sequential by design: single-threaded SQLite transaction
-                await writer.patch(table, entry.id, entry.patch);
+                await writer.patch(table, entry.id, entry.patch, entry.options);
             }
 
             return { patched: patches.length };

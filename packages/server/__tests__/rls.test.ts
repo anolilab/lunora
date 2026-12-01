@@ -1506,8 +1506,18 @@ describe("rls — batch write path", () => {
 
         await handler.handler(makeContext(database, "u1"), {});
 
-        expect(database.calls.filter((call) => call.method === "patch")).toHaveLength(2);
-        expect(database.calls.some((call) => call.method === "patchMany")).toBe(false);
+        // One batch, each row carrying the policy's verdict for the store to take again on the row it reads.
+        expect(database.calls.some((call) => call.method === "patch")).toBe(false);
+        expect(
+            database.calls
+                .filter((call) => call.method === "patchMany")
+                .map((call) => (call.args as { id: string; options?: { verify?: unknown } }[]).map((entry) => [entry.id, typeof entry.options?.verify])),
+        ).toStrictEqual([
+            [
+                ["d1", "function"],
+                ["d2", "function"],
+            ],
+        ]);
     });
 
     it("patchMany denies the batch (FORBIDDEN) when a row fails its policy, before patching it", async () => {
@@ -2165,8 +2175,8 @@ describe("rls — batch writes reach the writer as one call", () => {
         expect(writeCalls(database).map((call) => [call.method, call.args])).toStrictEqual([["patchMany", patches]]);
     });
 
-    it("patchMany keeps policy rows, which carry a per-row store verdict, on the single-patch path and batches the rest", async () => {
-        expect.assertions(3);
+    it("patchMany sends policy rows in the same batch as the rest, each carrying its per-row store verdict", async () => {
+        expect.assertions(2);
 
         // d1/d2 exist in the policy table (verified per row); "absent" is in no policy table, so it routes like
         // a policy-less id and carries no verdict.
@@ -2184,16 +2194,107 @@ describe("rls — batch writes reach the writer as one call", () => {
         );
 
         await expect(handler.handler(makeContext(database, "u1"), {})).resolves.toStrictEqual({ patched: 3 });
-        expect(writeCalls(database).map((call) => [call.method, call.method === "patch" ? call.tableOrId : call.args])).toStrictEqual([
-            ["patchMany", [{ id: "absent", patch: { title: "b" } }]],
-            ["patch", "d1"],
-            ["patch", "d2"],
-        ]);
         expect(
-            writeCalls(database)
-                .filter((call) => call.method === "patch")
-                .every((call) => typeof call.verify === "function"),
-        ).toBe(true);
+            writeCalls(database).map((call) => [
+                call.method,
+                (call.args as { id: string; options?: { verify?: unknown }; patch: unknown }[]).map((entry) => [
+                    entry.id,
+                    entry.patch,
+                    typeof entry.options?.verify,
+                ]),
+            ]),
+        ).toStrictEqual([
+            [
+                "patchMany",
+                [
+                    ["d1", { title: "a" }, "function"],
+                    ["absent", { title: "b" }, "undefined"],
+                    ["d2", { title: "c" }, "function"],
+                ],
+            ],
+        ]);
+    });
+
+    it("patchMany gates a repeated id on the row its earlier patch leaves, as a single patch after another would", async () => {
+        expect.assertions(3);
+
+        // Claimable rows may be patched by anyone; owned rows only by their owner.
+        const claimOrOwn = definePolicy<TestContext>({
+            on: "update",
+            table: "documents",
+            when: ({ auth, row }) => row?.["ownerId"] === auth.userId || row?.["claimable"] === true,
+        });
+        const rows = [
+            { _id: "d1", claimable: true, ownerId: "u2", table: "documents" },
+            { _id: "d2", ownerId: "u1", table: "documents" },
+        ];
+        const database = createFakeDatabase(rows);
+        const recordPatch = database.writer.patch;
+
+        // This fake applies a single patch, so the next gate reads what it left.
+        database.writer.patch = async (table, id, patchValue, writeOptions) => {
+            Object.assign(rows.find((row) => row._id === id) ?? {}, patchValue);
+
+            return recordPatch(table, id, patchValue, writeOptions);
+        };
+
+        const handler = lunora.mutation.use(rlsForTest<TestContext>([claimOrOwn])).mutation(async ({ ctx }) =>
+            ctx.db.patchMany("documents", [
+                { id: "d1", patch: { ownerId: "u1" } },
+                { id: "d2", patch: { title: "t" } },
+                // Against the stored row this hands an unowned row back unclaimable: denied. After the first patch it is u1's own.
+                { id: "d1", patch: { claimable: false } },
+            ]),
+        );
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).resolves.toStrictEqual({ patched: 3 });
+        expect(writeCalls(database).map((call) => [call.method, call.method === "patch" ? [call.tableOrId, call.args] : call.args])).toStrictEqual([
+            ["patchMany", [{ id: "d2", options: expect.any(Object), patch: { title: "t" } }]],
+            ["patch", ["d1", { ownerId: "u1" }]],
+            ["patch", ["d1", { claimable: false }]],
+        ]);
+        expect(rows[0]).toMatchObject({ claimable: false, ownerId: "u1" });
+    });
+
+    it("patchMany of 50 allowed policy rows is one writer patchMany, each entry carrying the policy's verdict", async () => {
+        expect.assertions(4);
+
+        const rows = fiftyRows(() => "u1");
+        const patches = rows.map((row, index) => {
+            return { id: row._id, patch: { title: String(index) } };
+        });
+        const database = createFakeDatabase(rows);
+
+        const handler = lunora.mutation.use(rlsForTest<TestContext>([updateOwn])).mutation(async ({ ctx }) => ctx.db.patchMany("documents", patches));
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).resolves.toStrictEqual({ patched: 50 });
+
+        const calls = writeCalls(database);
+        const entries = (calls[0]?.args ?? []) as { id: string; options?: { verify?: (previous: unknown, next: unknown) => boolean }; patch: unknown }[];
+
+        expect(calls.map((call) => call.method)).toStrictEqual(["patchMany"]);
+        expect(entries.map((entry) => [entry.id, entry.patch])).toStrictEqual(patches.map((entry) => [entry.id, entry.patch]));
+        // The verdict the store takes on the row it reads: a post-image handing the row to someone else fails.
+        expect(
+            entries.map((entry) => [
+                entry.options?.verify?.({ ownerId: "u1" }, { ownerId: "u1", title: "x" }),
+                entry.options?.verify?.({ ownerId: "u1" }, { ownerId: "u2", title: "x" }),
+            ]),
+        ).toStrictEqual(entries.map(() => [true, false]));
+    });
+
+    it("patchMany refuses a row whose post-image the update policy rejects, before any write", async () => {
+        expect.assertions(2);
+
+        const database = createFakeDatabase(fiftyRows(() => "u1"));
+        const patches = fiftyRows(() => "u1").map((row, index) => {
+            return { id: row._id, patch: index === 30 ? { ownerId: "u2" } : { title: String(index) } };
+        });
+
+        const handler = lunora.mutation.use(rlsForTest<TestContext>([updateOwn])).mutation(async ({ ctx }) => ctx.db.patchMany("documents", patches));
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "FORBIDDEN", name: "LunoraError" });
+        expect(writeCalls(database)).toStrictEqual([]);
     });
 
     it("deleteMany sends ids the guard serves and ids the policy serves to their own writer, base first", async () => {

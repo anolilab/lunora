@@ -4034,9 +4034,9 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
     const patchRowsBatched = async (
         tableName: string,
         definition: TableDefinitionLike,
-        patches: ReadonlyArray<{ id: string; patch: Record<string, unknown> }>,
+        patches: ReadonlyArray<{ id: string; options?: PatchWriteOptions; patch: Record<string, unknown> }>,
         onStored: ((ids: ReadonlyArray<string>) => void) | undefined,
-        patchRow: (id: string, patch: Record<string, unknown>) => Promise<void>,
+        patchRow: (entry: { id: string; options?: PatchWriteOptions; patch: Record<string, unknown> }) => Promise<void>,
     ): Promise<void> => {
         const snapshots = new Map<string, Record<string, unknown>>();
 
@@ -4054,9 +4054,11 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             }
         }
 
-        // Every row is prepared before the first is sent, so a missing row or a refused value sends nothing.
-        const units: WriteUnit[] = patches.map(({ id, patch }) => {
-            const { merged, snapshot } = preparePatchRow(tableName, definition, id, patch, snapshots.get(id), undefined);
+        // Every row is prepared before the first is sent, so a missing row, a refused value or a `verify` that says no
+        // (taken, as `patch` takes it, on the row this read returned and the post-image built from it) sends nothing.
+        // The version guard then holds each row to that read, so the verdict is about the row that lands.
+        const units: WriteUnit[] = patches.map(({ id, options: patchOptions, patch }) => {
+            const { merged, snapshot } = preparePatchRow(tableName, definition, id, patch, snapshots.get(id), patchOptions);
 
             return {
                 ids: [id],
@@ -4066,7 +4068,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 ],
             };
         });
-        const patchOf = new Map(patches.map(({ id, patch }) => [id, patch]));
+        const entryOf = new Map(patches.map((entry) => [entry.id, entry]));
 
         for (const batch of packWriteBatches(units)) {
             try {
@@ -4080,7 +4082,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
                 for (const id of batch.ids) {
                     // eslint-disable-next-line no-await-in-loop -- the per-row path, in order: a conflict stops at its row
-                    await patchRow(id, patchOf.get(id) as Record<string, unknown>);
+                    await patchRow(entryOf.get(id) as { id: string; options?: PatchWriteOptions; patch: Record<string, unknown> });
                     onStored?.([id]);
                 }
 
@@ -4890,7 +4892,8 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
          * Patch each row of `patches` in input order. On a table and patch set {@link patchBatchEligible} admits, every
          * row is read in one round trip and prepared first (so a missing row or a refused value sends nothing), then
          * written with its change record in one D1 batch, or several past {@link MAX_INSERT_BATCH_STATEMENTS}
-         * statements. Anywhere else it runs `patch` per row. `onStored` names each row once it is stored.
+         * statements. Anywhere else it runs `patch` per row. `onStored` names each row once it is stored. An entry's
+         * `verify` is taken as `patch` takes it; on the batched path every row's verdict comes before the first write.
          */
         async patchMany(table, patches, batchOptions) {
             assertWithinBatchCap(patches.length, resolveBatchCap(batchOptions?.limit, "patchMany", batchLimitError), "patchMany", batchLimitError);
@@ -4899,9 +4902,9 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             const definition = tableName === undefined ? undefined : schema.tables[tableName];
 
             if (tableName === undefined || definition === undefined || patches.length === 0 || !patchBatchEligible(tableName, patches)) {
-                for (const { id, patch } of patches) {
+                for (const { id, options: patchOptions, patch } of patches) {
                     // eslint-disable-next-line no-await-in-loop -- sequential by design: a failed row stops the rows after it
-                    await writer.patch(table, id, patch);
+                    await writer.patch(table, id, patch, patchOptions);
                     batchOptions?.onStored?.([id]);
                 }
 
@@ -4912,7 +4915,9 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 assertNoExplicitUndefined("patch", patch);
             }
 
-            await patchRowsBatched(tableName, definition, patches, batchOptions?.onStored, async (id, patch) => writer.patch(tableName, id, patch));
+            await patchRowsBatched(tableName, definition, patches, batchOptions?.onStored, async (entry) =>
+                writer.patch(tableName, entry.id, entry.patch, entry.options),
+            );
             await afterBaseRowCommitted(tableName, patches.at(-1)?.id as string, sweepCdcRetention);
 
             return { patched: patches.length };

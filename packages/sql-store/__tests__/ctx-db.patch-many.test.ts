@@ -358,6 +358,112 @@ describe("createSqlCtxDb patchMany", () => {
         expect(calls.batch).toBe(0);
     });
 
+    describe("with a per-row verify", () => {
+        /** A verify that admits a row only while its stored `n` is the one the caller expects, recording what it saw. */
+        const expecting = (seen: unknown[][], expected: number) => {
+            return {
+                verify: (previous: Record<string, unknown>, next: Record<string, unknown>): boolean => {
+                    seen.push([previous["n"], previous["body"], next["body"]]);
+
+                    return previous["n"] === expected;
+                },
+            };
+        };
+
+        it("takes each row's verify on the row the batch read and its post-image, then writes one batch", async () => {
+            expect.assertions(3);
+
+            const { calls, exec, reset } = recording(harness.exec);
+            const writer = make(exec);
+            const ids = ((await writer.insertMany?.("notes", documents(50))) ?? []) as string[];
+            const seen: unknown[][] = [];
+
+            reset();
+            await writer.patchMany?.(
+                "notes",
+                edits(ids).map((entry, index) => {
+                    return { ...entry, options: expecting(seen, index) };
+                }),
+            );
+
+            expect(calls).toStrictEqual({ all: 1, batch: 1, run: 0 });
+            expect(seen).toStrictEqual(documents(50).map((document, index) => [index, document["body"], `edited-${String(index)}`]));
+            expect(bodies(harness.database)).toStrictEqual(edits(ids).map((entry) => entry.patch["body"]));
+        });
+
+        it("refuses the whole call with patch's error when one row's verify says no, before writing any row", async () => {
+            expect.assertions(4);
+
+            const { calls, exec, reset } = recording(harness.exec);
+            const writer = make(exec);
+            const ids = ((await writer.insertMany?.("notes", documents(50))) ?? []) as string[];
+            const patches = edits(ids).map((entry, index) => {
+                return { ...entry, options: expecting([], index === 30 ? -1 : index) };
+            });
+
+            reset();
+
+            const batched = await writer.patchMany?.("notes", patches).catch((error: unknown) => error);
+            const single = await writer.patch("notes", ids[30] as string, { body: "x" }, expecting([], -1)).catch((error: unknown) => error);
+
+            expect(batched).toMatchObject({ code: "FORBIDDEN" });
+            expect(String(batched)).toBe(String(single));
+            expect(calls.batch).toBe(0);
+            expect(bodies(harness.database)).toStrictEqual(documents(50).map((document) => document["body"]));
+        });
+
+        it("takes the verify again on the re-read row when a moved row sends its batch through patch", async () => {
+            expect.assertions(2);
+
+            let moved = false;
+            let target = "";
+            const { exec, reset } = recording(harness.exec, {}, (batch) => {
+                if (!moved && batch.length > 1 && touches(batch, target)) {
+                    moved = true;
+                    moveRow(harness.database, target);
+                }
+            });
+            const writer = make(exec);
+            const ids = ((await writer.insertMany?.("notes", documents(10))) ?? []) as string[];
+            const seen: unknown[][] = [];
+
+            target = ids[5] as string;
+
+            reset();
+            await writer.patchMany?.(
+                "notes",
+                edits(ids).map((entry, index) => {
+                    return { ...entry, options: index === 5 ? expecting(seen, 5) : undefined };
+                }),
+            );
+
+            // Once on the batch's read, once on patch's re-read, which sees the concurrent write.
+            expect(seen).toStrictEqual([
+                [5, "b5", "edited-5"],
+                [5, "concurrent", "edited-5"],
+            ]);
+            expect(bodies(harness.database)).toStrictEqual(edits(ids).map((entry) => entry.patch["body"]));
+        });
+
+        it("passes the verify to patch on the per-row path", async () => {
+            expect.assertions(2);
+
+            const writer = make(harness.exec);
+            const ids = ((await writer.insertMany?.("notes", documents(3))) ?? []) as string[];
+
+            // An operator patch is never batched.
+            await expect(
+                writer.patchMany?.(
+                    "notes",
+                    ids.map((id, index) => {
+                        return { id, options: expecting([], index === 1 ? -1 : index), patch: { n: { increment: 0 } } };
+                    }),
+                ),
+            ).rejects.toMatchObject({ code: "FORBIDDEN" });
+            expect(rowsOf(harness.database, `SELECT "_version" FROM "notes" ORDER BY "n"`).map((row) => row["_version"])).toStrictEqual([1, null, null]);
+        });
+    });
+
     it("keeps the first row patched when an onUpdate hook on a unique column makes the second collide, as patch per row does", async () => {
         expect.assertions(2);
 

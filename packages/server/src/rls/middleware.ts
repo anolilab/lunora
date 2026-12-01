@@ -336,9 +336,10 @@ interface DatabaseWriterLike {
         id: string,
         args: { patch: Record<string, unknown>; verify?: PatchVerifier; where: WhereInput },
     ) => Promise<{ applied: boolean; doc: Record<string, unknown> | null }>;
+    /** An entry's `options.verify` is taken by the store on the row it reads, as `patch`'s is. */
     patchMany: (
         table: string,
-        patches: ReadonlyArray<{ id: string; patch: Record<string, unknown> }>,
+        patches: ReadonlyArray<{ id: string; options?: PatchWriteOptions; patch: Record<string, unknown> }>,
         options?: { limit?: number },
     ) => Promise<{ patched: number }>;
     patchWhere?: (tableName: string, args: { patch: Record<string, unknown>; where: WhereInput }, options?: { limit?: number }) => Promise<{ patched: number }>;
@@ -1786,24 +1787,34 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
             // written, so a denial throws the first denied id's FORBIDDEN with nothing written, in an action
             // too. The batch adds no read-then-write window a single patch does not have (see `decideById`'s
             // TOCTOU note). `table` scopes each id.
-            const decided: { entry: { id: string; patch: Record<string, unknown> }; options: PatchWriteOptions; writer: RlsDatabase }[] = [];
+            const decided: { item: { id: string; options?: PatchWriteOptions; patch: Record<string, unknown> }; writer: RlsDatabase }[] = [];
+            const occurrences = new Map<string, number>();
 
-            for (const entry of patches) {
-                // eslint-disable-next-line no-await-in-loop -- sequential per-row policy gate, so the first denied id is the one reported
-                const { options: writeOptions, writer } = await decidePatchById(table, entry.id, entry.patch);
-
-                decided.push({ entry, options: writeOptions, writer });
+            for (const { id } of patches) {
+                occurrences.set(id, (occurrences.get(id) ?? 0) + 1);
             }
 
-            // A policy row carries a `verify` the store re-takes on the row it reads, and the writer's
-            // `patchMany` has no per-row options to carry it: those rows keep the single-patch path.
-            const batchable = decided
-                .filter((row) => row.options.verify === undefined)
-                .map((row) => {
-                    return { item: row.entry, writer: row.writer };
-                });
+            // A later patch of a repeated id is decided on the row the earlier one leaves, which a gate run up front
+            // cannot see: those entries keep the single-patch path, gated and written one at a time, after the batch.
+            const repeated = patches.filter((entry) => (occurrences.get(entry.id) ?? 0) > 1);
 
-            for (const [writer, group] of groupByWriter(batchable)) {
+            for (const entry of patches.filter((candidate) => (occurrences.get(candidate.id) ?? 0) === 1)) {
+                // eslint-disable-next-line no-await-in-loop -- sequential per-row policy gate, so the first denied id is the one reported
+                const { options: writeOptions, writer } = await decidePatchById(table, entry.id, entry.patch);
+                // The policy's verdict rides on the entry, for the store to take again on the row it reads; a
+                // caller's own (an outer `rls()` step's) has to pass too, as on a single `patch`.
+                const verify = bothVerify(entry.options?.verify, writeOptions.verify);
+
+                decided.push({
+                    item:
+                        verify === undefined
+                            ? { id: entry.id, patch: entry.patch }
+                            : { id: entry.id, options: { ...entry.options, verify }, patch: entry.patch },
+                    writer,
+                });
+            }
+
+            for (const [writer, group] of groupByWriter(decided)) {
                 // As for `deleteMany`: a structural writer may omit its batch patch despite the type.
                 if (typeof writer.patchMany === "function") {
                     // eslint-disable-next-line no-await-in-loop -- at most two groups, base before raw (see `groupByWriter`)
@@ -1811,16 +1822,16 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                 } else {
                     for (const entry of group) {
                         // eslint-disable-next-line no-await-in-loop -- sequential, mirrors looped single patches
-                        await writer.patch(table, entry.id, entry.patch);
+                        await writer.patch(table, entry.id, entry.patch, entry.options);
                     }
                 }
             }
 
-            for (const row of decided) {
-                if (row.options.verify !== undefined) {
-                    // eslint-disable-next-line no-await-in-loop -- sequential, mirrors looped single patches
-                    await row.writer.patch(table, row.entry.id, row.entry.patch, row.options);
-                }
+            for (const entry of repeated) {
+                // eslint-disable-next-line no-await-in-loop -- in input order: each repeat is gated on the row the one before it left
+                await gatePatchById(table, entry.id, entry.patch, async (writer, writeOptions) =>
+                    writer.patch(table, entry.id, entry.patch, { ...entry.options, verify: bothVerify(entry.options?.verify, writeOptions.verify) }),
+                );
             }
 
             return { patched: patches.length };

@@ -990,10 +990,13 @@ export interface DatabaseWriterLike {
     /**
      * `onStored` is called synchronously with the ids of rows durably patched: after each committed batch, or after
      * each row on a per-row path, as `deleteMany`'s is. The shard writer's own `patchMany` does not read it.
+     *
+     * An entry's `options` are what `patch` takes for that row: its `verify` is taken on the row the store reads,
+     * exactly as for a single `patch`, on the batched path and on the per-row one.
      */
     patchMany?: (
         table: string,
-        patches: ReadonlyArray<{ id: string; patch: Record<string, unknown> }>,
+        patches: ReadonlyArray<{ id: string; options?: PatchWriteOptions; patch: Record<string, unknown> }>,
         options?: { limit?: number; onStored?: (ids: ReadonlyArray<string>) => void },
     ) => Promise<{ patched: number }>;
     patchWhere?: (tableName: string, args: { patch: Record<string, unknown>; where: WhereInput }, options?: { limit?: number }) => Promise<{ patched: number }>;
