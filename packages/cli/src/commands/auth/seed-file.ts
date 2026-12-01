@@ -43,6 +43,12 @@ const slugify = (value: string): string =>
         .replaceAll(/[^\da-z]+/g, "-")
         .replaceAll(/^-|-$/g, "");
 
+/**
+ * The address form the auth plane matches accounts by (`canonicalEmail` in `@lunora/auth`, which the CLI does not depend
+ * on). Duplicate and membership checks must use it: two spellings it folds together are one account on the worker.
+ */
+const canonicalEmail = (email: string): string => email.trim().normalize("NFC").toLowerCase().normalize("NFC");
+
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 const text = (value: unknown): string | undefined => (typeof value === "string" && value.trim() !== "" ? value.trim() : undefined);
@@ -73,7 +79,8 @@ const parseUser = (value: unknown, index: number): { error: string } | { user: S
         return { error: unknown };
     }
 
-    const email = text(value["email"])?.toLowerCase();
+    const rawEmail = text(value["email"]);
+    const email = rawEmail === undefined ? undefined : canonicalEmail(rawEmail);
     const name = text(value["name"]);
 
     if (!email?.includes("@")) {
@@ -120,7 +127,8 @@ const parseMember = (value: unknown, where: string): { error: string } | { membe
     }
 
     const unknown = unknownKey(value, MEMBER_KEYS, where);
-    const email = text(value["email"])?.toLowerCase();
+    const rawEmail = text(value["email"]);
+    const email = rawEmail === undefined ? undefined : canonicalEmail(rawEmail);
     const role = text(value["role"]);
 
     if (unknown !== undefined) {
@@ -181,7 +189,8 @@ const parseOrganization = (value: unknown, index: number, users: ReadonlySet<str
 
     const slug = text(value["slug"]);
     const name = text(value["name"]);
-    const owner = text(value["owner"])?.toLowerCase();
+    const rawOwner = text(value["owner"]);
+    const owner = rawOwner === undefined ? undefined : canonicalEmail(rawOwner);
 
     if (slug === undefined || name === undefined || owner === undefined) {
         return { error: `${where}: \`slug\`, \`name\` and \`owner\` are required` };

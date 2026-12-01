@@ -127,6 +127,16 @@ describe("lunora auth seed — the accounts file", () => {
             },
             /listed twice/u,
         ],
+        [
+            "one address spelled precomposed and with a combining accent",
+            {
+                users: [
+                    { email: "jos\u00E9@b.c", name: "A" },
+                    { email: "jose\u0301@b.c", name: "B" },
+                ],
+            },
+            /listed twice/u,
+        ],
         ["an invalid env name", { users: [{ email: "a@b.c", name: "A", passwordEnv: "not valid" }] }, /environment variable name/u],
         [
             "a slug the plane would rewrite",
@@ -162,6 +172,19 @@ describe("lunora auth seed — the accounts file", () => {
         expect.assertions(1);
 
         expect(parseSeedFile(JSON.stringify(content))).toMatchObject({ error: expect.stringMatching(message) });
+    });
+
+    it("matches an owner and a member spelled with a combining accent to the precomposed user", () => {
+        expect.assertions(1);
+
+        const parsed = parseSeedFile(
+            JSON.stringify({
+                organizations: [{ members: [{ email: "JOSE\u0301@b.c", role: "owner" }], name: "A", owner: "jose\u0301@b.c", slug: "a" }],
+                users: [{ email: "jos\u00E9@b.c", name: "A" }],
+            }),
+        );
+
+        expect(parsed).toMatchObject({ file: { organizations: [{ members: [{ email: "jos\u00E9@b.c" }], owner: "jos\u00E9@b.c" }] } });
     });
 
     it("refuses text that is not JSON", () => {
