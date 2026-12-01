@@ -82,7 +82,7 @@ const fakePlane = (state: {
         }
 
         if (path === "/organizations/create") {
-            state.organizations.push({ id: "org-1", slug: body?.["slug"] });
+            state.organizations.push({ id: "org-1", name: body?.["name"], slug: body?.["slug"] });
             state.members.push({ id: "m-owner", role: "owner", userId: body?.["ownerId"] });
 
             return reply({ id: "org-1" });
@@ -257,8 +257,30 @@ describe("lunora auth seed — the command", () => {
         const result = await runAuthCommand({ ...base(logger, { passwordEnv: "SHARED_PW" }), fetchImpl: second.fetchImpl });
 
         expect(result.code).toBe(0);
-        expect(second.calls.some((call) => call.path === "/organizations/create")).toBe(false);
+        expect(second.calls.some((call) => call.path === "/organizations/create" || call.path === "/organizations/update")).toBe(false);
         expect(second.calls.filter((call) => call.path.startsWith("/organizations/members/") && call.method === "POST")).toStrictEqual([]);
+    });
+
+    it("renames an existing organization whose name changed in the file, without creating it again", async () => {
+        expect.assertions(3);
+
+        const state = {
+            members: [
+                { id: "m-owner", role: "owner", userId: "id-ada@example.com" },
+                { id: "m-bob", role: "member", userId: "id-bob@example.com" },
+            ],
+            organizations: [{ id: "org-1", name: "Acme Old", slug: "acme" }],
+        };
+        const { calls, fetchImpl } = fakePlane(state);
+        const { logger } = capturingLogger();
+
+        const result = await runAuthCommand({ ...base(logger, { passwordEnv: "SHARED_PW" }), fetchImpl });
+
+        expect(calls.some((call) => call.path === "/organizations/create")).toBe(false);
+        expect(calls.filter((call) => call.path === "/organizations/update").map((call) => call.body)).toStrictEqual([
+            { name: "Acme", organizationId: "org-1" },
+        ]);
+        expect(result.data?.organizations).toStrictEqual([{ created: false, membersAdded: 0, renamed: true, rolesChanged: 0, slug: "acme" }]);
     });
 
     it("corrects a member's role instead of adding a second row", async () => {

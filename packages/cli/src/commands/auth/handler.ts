@@ -49,6 +49,8 @@ interface SeededUser {
 interface SeededOrganization {
     created: boolean;
     membersAdded: number;
+    /** The organization existed under this slug with another name, and was given the file's. */
+    renamed: boolean;
     rolesChanged: number;
     slug: string;
 }
@@ -202,6 +204,7 @@ const ensureOrganization = async (plane: Plane, organization: SeedOrganization, 
     const existing = organizations.find((row) => row["slug"] === organization.slug);
     let organizationId: string;
     let created = false;
+    let renamed = false;
 
     if (existing === undefined) {
         const row = await plane.call<{ id: string }>("/organizations/create", "POST", { name: organization.name, ownerId, slug: organization.slug });
@@ -210,6 +213,12 @@ const ensureOrganization = async (plane: Plane, organization: SeedOrganization, 
         created = true;
     } else {
         organizationId = existing["id"] as string;
+
+        // The slug is the lookup key, so a name changed in the file is an update to the row it finds.
+        if (existing["name"] !== organization.name) {
+            await plane.call("/organizations/update", "POST", { name: organization.name, organizationId });
+            renamed = true;
+        }
     }
 
     const members = await plane.listAll("/organizations/members", `organizationId=${encodeURIComponent(organizationId)}&`);
@@ -233,7 +242,7 @@ const ensureOrganization = async (plane: Plane, organization: SeedOrganization, 
         }
     }
 
-    return { created, membersAdded, rolesChanged, slug: organization.slug };
+    return { created, membersAdded, renamed, rolesChanged, slug: organization.slug };
 };
 
 /** Tallies a run: the rows it produced, the failures it hit, and the exit code the first of them maps to. */
@@ -323,11 +332,13 @@ const ensureOrganizations = async (plane: Plane, organizations: SeedOrganization
             // eslint-disable-next-line no-await-in-loop -- organizations are written one at a time so a failure names the organization
             const result = await ensureOrganization(plane, organization, userIds);
 
+            const renamed = result.renamed ? "renamed, " : "";
+
             run.data.organizations.push(result);
             run.say(
                 result.created
                     ? `created organization ${result.slug}`
-                    : `organization ${result.slug}: ${String(result.membersAdded)} member(s) added, ${String(result.rolesChanged)} role(s) changed`,
+                    : `organization ${result.slug}: ${renamed}${String(result.membersAdded)} member(s) added, ${String(result.rolesChanged)} role(s) changed`,
             );
         } catch (error) {
             run.fail(`organization ${organization.slug}`, error);
