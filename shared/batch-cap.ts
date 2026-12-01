@@ -1,7 +1,7 @@
 /**
  * The row cap on one batch write, shared by the shard writer (`@lunora/shard-engine`)
- * and the RLS middleware (`@lunora/server`), which re-checks it because its
- * `deleteMany`/`patchMany` loop per id instead of delegating to the writer's batch method.
+ * and the RLS middleware (`@lunora/server`), which checks it before it locates and
+ * policy-checks each row, then passes the writer an `Infinity` limit for the groups it hands on.
  */
 
 /**
