@@ -327,6 +327,18 @@ const requestedIds = (input: unknown): Record<string, string> => {
     return ids;
 };
 
+/**
+ * `ensureUser` answers `{ created, user }`; every other op answers the row itself, which is what the audit row reads. One
+ * ensure event covers a create, a password rewrite and a no-op, so its flags tell them apart, never carrying the password.
+ */
+const unwrapEnsured = (answer: unknown, input: unknown): { flags: Record<string, boolean>; result: unknown } => {
+    if (typeof answer !== "object" || answer === null || !("created" in answer) || !("user" in answer)) {
+        return { flags: {}, result: answer };
+    }
+
+    return { flags: { created: answer.created === true, passwordSet: stringField(input, "password") !== undefined }, result: answer.user };
+};
+
 /** How the audited operation ended: with the plane's result, or refused with an error code. */
 type AuditSettlement = { code: string | undefined; outcome: "failure" } | { outcome: "success"; result: unknown };
 
@@ -361,9 +373,9 @@ const buildAuditEntry = (
         return { ...base, outcome: "failure" };
     }
 
-    // `ensureUser` answers `{ created, user }`; every other op answers the row itself, which is what the rest reads.
-    const { result: answer } = settlement;
-    const result = typeof answer === "object" && answer !== null && "created" in answer && "user" in answer ? answer.user : answer;
+    const { flags, result } = unwrapEnsured(settlement.result, input);
+
+    Object.assign(detail, flags);
 
     // A team, member or custom-role update names only its item; the row it returns carries the organization.
     const resultOrganizationId = audit.event.startsWith("org-") && detail["organizationId"] === undefined ? stringField(result, "organizationId") : undefined;

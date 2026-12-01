@@ -155,6 +155,33 @@ describe("createWorker — POST /_lunora/admin/auth/users/ensure", () => {
         expect(rows[0]).toMatchObject({ detail: { role: "member", targetUserId: "u1" }, targetEmail: "ada@example.com" });
     });
 
+    it("records whether the user was created and whether a password was set, so a rotation is told apart from a no-op", async () => {
+        expect.assertions(1);
+
+        const rows: AuthAuditWrite[] = [];
+        const writer: AuthAuditWriter = {
+            write: async (entry) => {
+                rows.push(entry);
+            },
+        };
+        const plane = ensuring(
+            vi.fn(async () => {
+                return { created: false, user: USER };
+            }),
+        );
+        const worker = createWorker({ adminToken: ADMIN_TOKEN, authAdmin: plane, authAuditWriter: writer, shardDO: noopNamespace });
+
+        await worker.fetch(post({ email: "ada@example.com", name: "Ada", password: FIXTURE_SECRET }), {}, fakeContext);
+        await worker.fetch(post({ email: "ada@example.com", name: "Ada" }), {}, fakeContext);
+        await worker.fetch(post({ email: "ada@example.com", name: "Ada", password: "" }), {}, fakeContext);
+
+        expect(rows.map((row) => [row.detail?.["created"], row.detail?.["passwordSet"]])).toStrictEqual([
+            [false, true],
+            [false, false],
+            [false, false],
+        ]);
+    });
+
     it("records one audit row naming the user and the role, and never the password", async () => {
         expect.assertions(3);
 
@@ -170,7 +197,7 @@ describe("createWorker — POST /_lunora/admin/auth/users/ensure", () => {
 
         expect(rows).toHaveLength(1);
         expect(rows[0]).toMatchObject({
-            detail: { path: "/_lunora/admin/auth/users/ensure", role: "admin", targetUserId: "u1" },
+            detail: { created: true, passwordSet: true, path: "/_lunora/admin/auth/users/ensure", role: "admin", targetUserId: "u1" },
             event: "admin-user-ensure",
             outcome: "success",
             targetEmail: "ada@example.com",
