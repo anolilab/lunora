@@ -1,0 +1,26 @@
+diff --git a/es/util.js b/es/util.js
+index 90a3cd19a6bcc763d98cbd476fde17f4bc0428fa..392b121eb4d6c4ae6f16317941e2c07a3c21d47e 100644
+--- a/es/util.js
++++ b/es/util.js
+@@ -151,7 +151,7 @@ export function createImage(url) {
+         img.onload = () => {
+             img.decode().then(() => {
+                 requestAnimationFrame(() => resolve(img));
+-            });
++            }, reject);
+         };
+         img.onerror = reject;
+         img.crossOrigin = 'anonymous';
+diff --git a/lib/util.js b/lib/util.js
+index 6a6ae9c8bd15b276d46773d853c2182aaba8326e..a91bc447e41228ed542bb60ed1c08f1c4ef3b8bb 100644
+--- a/lib/util.js
++++ b/lib/util.js
+@@ -204,7 +204,7 @@ function createImage(url) {
+         img.onload = function () {
+             img.decode().then(function () {
+                 requestAnimationFrame(function () { return resolve(img); });
+-            });
++            }, reject);
+         };
+         img.onerror = reject;
+         img.crossOrigin = 'anonymous';
