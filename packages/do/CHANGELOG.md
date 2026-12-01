@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.306](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.305...@lunora/do@1.0.0-alpha.306) (2026-12-01)
+
+- perf(do): send settled instead of an unchanged snapshot after a wake (#1801)
+
 ## @lunora/do [1.0.0-alpha.305](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.304...@lunora/do@1.0.0-alpha.305) (2026-12-01)
 
 - deps!: patch cross-spawn and update the Cloudflare toolchain, postgres, better-auth and OpenTelemetry (#1796)

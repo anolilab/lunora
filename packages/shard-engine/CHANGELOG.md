@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.216](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.215...@lunora/shard-engine@1.0.0-alpha.216) (2026-12-01)
+
+- perf(do): send settled instead of an unchanged snapshot after a wake (#1801)
+
 ## @lunora/shard-engine [1.0.0-alpha.215](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.214...@lunora/shard-engine@1.0.0-alpha.215) (2026-12-01)
 
 - perf(sql-store): insert eligible global rows as one d1 batch (#1793)
