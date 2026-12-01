@@ -326,7 +326,7 @@ catalogs:
       specifier: ^9.0.0
       version: 9.0.0
     html-to-image:
-      specifier: ^1.11.13
+      specifier: 1.11.13
       version: 1.11.13
     jsdom:
       specifier: ^31.0.1
@@ -1199,6 +1199,7 @@ patchedDependencies:
   '@cloudflare/workers-types@5.20261129.1': 8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd
   '@visulima/vis@6.6.0': 894c9fa1641911a2028aba8be11623f27f0aff11598b381b1579f655f863dcae
   gray-matter@4.0.3: 6867093d18e007f9f610b1c4c6871b64734503b546ffcd3bc7a3675dd11f2188
+  html-to-image@1.11.13: de4c243797d302bc8026cbb0655110b55be97f4f8cef02eb9c785adba61fc51f
   recast@0.23.11: 1afc7b5721808dfc4a9f0d5129cac96093c3d92cd182e7ed5e1df4087f2e68c0
 
 importers:
@@ -6068,7 +6069,7 @@ importers:
         version: 9.0.0
       html-to-image:
         specifier: catalog:frontend
-        version: 1.11.13
+        version: 1.11.13(patch_hash=de4c243797d302bc8026cbb0655110b55be97f4f8cef02eb9c785adba61fc51f)
       motion:
         specifier: catalog:frontend
         version: 14.14.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -42411,7 +42412,7 @@ snapshots:
       vscode-css-languageservice: 6.3.10
       vscode-languageserver-textdocument: 1.0.12
 
-  html-to-image@1.11.13: {}
+  html-to-image@1.11.13(patch_hash=de4c243797d302bc8026cbb0655110b55be97f4f8cef02eb9c785adba61fc51f): {}
 
   html-to-text@10.0.1:
     dependencies:

@@ -697,7 +697,11 @@ catalogs:
     astro: 7.4.13
     "@nuxt/kit": ^4.7.0
     diff: ^9.0.0
-    html-to-image: ^1.11.13
+    # Exact-pinned: patches/html-to-image@1.11.13.patch is version-pinned, so a caret
+    # would make the patch unused and fail the install. The patch makes `createImage`
+    # reject when `img.decode()` rejects (upstream leaves the promise pending); drop it
+    # once upstream handles that rejection.
+    html-to-image: 1.11.13
     motion: ^14.14.0
     recharts: ^3.11.3
     "@solidjs/testing-library": ^0.8.10
@@ -1394,6 +1398,7 @@ patchedDependencies:
   '@cloudflare/workers-types@5.20261129.1': patches/@cloudflare__workers-types@5.20261129.1.patch
   '@visulima/vis@6.6.0': patches/@visulima__vis@6.6.0.patch
   gray-matter@4.0.3: patches/gray-matter@4.0.3.patch
+  html-to-image@1.11.13: patches/html-to-image@1.11.13.patch
   recast@0.23.11: patches/recast@0.23.11.patch
 
 auditConfig:
