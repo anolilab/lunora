@@ -91,9 +91,10 @@ overrides:
   # `@better-auth/core` two peer contexts whose types do not unify in @lunora/auth.
   kysely: 0.29.9
   # One copy of `postgres`. `drizzle-orm` 1.0 takes it as an optional peer, and with
-  # autoInstallPeers pnpm fills the peer at 4.0.0 in one context while `@lunora/hyperdrive`
-  # uses 3.x, so the two drizzle instances' `SQL` types stop unifying.
-  postgres: ^3.4.9
+  # autoInstallPeers pnpm fills the peer at the newest release in one context while
+  # `@lunora/hyperdrive` uses the `sql` catalog's, so the two drizzle instances' `SQL` types
+  # stop unifying. Keep in lockstep with `catalogs.sql.postgres`.
+  postgres: ^4.2.0
   # h3 stays on v1. v2 is a different framework (srvx/rou3 core, `event.req` instead
   # of `toWebRequest`), Nuxt 4 / Nitro 2 run v1, and @lunora/nuxt peers `h3: ^1.15.0`.
   # 2.0.0 is deprecated upstream and 2.0.1 is rc-only, so there is nothing stable to
@@ -1068,7 +1069,7 @@ catalogs:
     mysql-memory-server: 1.18.0
     mysql2: ^3.24.6
     pg: ^8.23.1
-    postgres: ^3.4.9
+    postgres: ^4.2.0
     # Pinned to the sqlite-vec celld embeds (its `sqlite_vec` flag), so the
     # @lunora/ai vec0 tests run the same extension a celld cell loads.
     sqlite-vec: 0.1.9
