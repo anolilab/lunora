@@ -219,7 +219,7 @@ const CAPABILITY_ROWS = [
         // generated `createAi` import bundles the provider's lazy import either way.
         requiredPeer: {
             name: "agents",
-            reason: "`ctx.ai` usage bundles `@lunora/ai`'s Workers AI provider, which loads `agents/models/ai-sdk`, an optional peer of @lunora/ai; without it the Worker build cannot resolve that import. Install it (`pnpm add agents`, or your package manager's equivalent)",
+            reason: "`ctx.ai` usage bundles `@lunora/ai`'s Workers AI provider, which loads `agents/models/ai-sdk`, an optional peer of @lunora/ai and @lunora/agent; without it the Worker build cannot resolve that import. Install it (`pnpm add agents`, or your package manager's equivalent)",
         },
         serverCtxField: `\n    readonly ai: import("@lunora/ai").LunoraAi;`,
         shardBinding: "bespoke",

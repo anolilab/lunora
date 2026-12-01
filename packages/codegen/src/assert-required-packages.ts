@@ -5,6 +5,10 @@ import type { FeatureUsage } from "./discover/feature-usage";
 import { isD1GlobalTable, isHyperdriveGlobalTable } from "./global-backend";
 import type { SchemaIR } from "./ir";
 
+/** The `ai` capability row's `requiredPeer` reason, from "loads" on, for a declared agent that reaches the same provider. */
+const AGENTS_PEER_REASON =
+    "loads `agents/models/ai-sdk`, an optional peer of @lunora/ai and @lunora/agent; without it the Worker build cannot resolve that import. Install it (`pnpm add agents`, or your package manager's equivalent)";
+
 /** One package the emitted `_generated/` will import, and the schema feature that pulls it in. */
 interface RequiredPackage {
     /** The npm package name as the generated import spells it. */
@@ -19,6 +23,13 @@ interface RequiredPackage {
  * is read off `schema` instead.
  */
 interface RequiredPackageSignals {
+    /**
+     * A declared agent. Its model runtime in `@lunora/agent` reaches
+     * `@lunora/ai/create`, so the bundle carries the provider's import of the
+     * `agents` optional peer whether or not anything reads `ctx.ai`.
+     */
+    agents?: boolean;
+
     /**
      * The platform gate's `vectorStore` verdict. `false` means the emitted output
      * withholds the Vectorize wiring, so the binding package it would have
@@ -74,7 +85,7 @@ interface RequiredPackageSignals {
  * @param signals the emit signals the schema cannot answer — see {@link RequiredPackageSignals}.
  */
 const requiredPackagesFor = (schema: SchemaIR, signals: RequiredPackageSignals = {}): RequiredPackage[] => {
-    const { hasVectors = true, scheduler = false, storage = false, usage } = signals;
+    const { agents = false, hasVectors = true, scheduler = false, storage = false, usage } = signals;
     const required: RequiredPackage[] = [];
     if (schema.tables.some((table) => isD1GlobalTable(table))) {
         required.push({
@@ -147,6 +158,10 @@ const requiredPackagesFor = (schema: SchemaIR, signals: RequiredPackageSignals =
                 required.push(capability.requiredPeer);
             }
         }
+    }
+
+    if (agents) {
+        required.push({ name: "agents", reason: `a declared agent bundles \`@lunora/agent\`'s model runtime, which ${AGENTS_PEER_REASON}` });
     }
 
     // Several capabilities share one package (`@lunora/bindings` backs `/kv`,

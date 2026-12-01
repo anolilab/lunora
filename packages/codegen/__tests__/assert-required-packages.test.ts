@@ -165,6 +165,12 @@ describe("requiredPackagesFor — ctx.* usage", () => {
         ]);
     });
 
+    it("requires agents for a declared agent without any ctx.ai read", () => {
+        expect.assertions(1);
+
+        expect(names(...requiredPackagesFor(schemaWith(), { agents: true, usage: usageWith({}) }))).toStrictEqual(["agents"]);
+    });
+
     it("requires nothing when no capability is used", () => {
         expect.assertions(1);
 
