@@ -224,6 +224,8 @@ const materialize = (appDirectory, { procedures, tables }) => {
         "@lunora/queue": "^0.0.0",
         "@lunora/sql-store": "^0.0.0",
         "@lunora/workflow": "^0.0.0",
+        // The agent's model runtime bundles @lunora/ai's provider, whose optional peer codegen requires.
+        agents: "*",
         ...Object.fromEntries(INTEGRATION_SDKS.map(([, name]) => [name, "*"])),
     };
     writeFileSync(manifestPath, `${JSON.stringify(manifest, undefined, 4)}\n`, "utf8");
@@ -282,6 +284,8 @@ const materialize = (appDirectory, { procedures, tables }) => {
             symlinkSync(join(rootDir, "packages", owner, "node_modules", name), join(modules, name));
         }
     }
+
+    symlinkSync(join(rootDir, "packages", "ai", "node_modules", "agents"), join(modules, "agents"));
 
     mkdirSync(join(modules, ".bin"), { recursive: true });
     symlinkSync(join(host, ".bin", "wrangler"), join(modules, ".bin", "wrangler"));
