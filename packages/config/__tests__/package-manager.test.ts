@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +7,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { PackageManagerProbe } from "../src/package-manager";
 import { addArgsFor, detectInstalledManagers, detectPackageManager, execArgsFor, runScriptCommand } from "../src/package-manager";
+
+// Passes through to the real spawn unless a test swaps the implementation, so the probe can be counted.
+vi.mock(import("node:child_process"), async (importOriginal) => {
+    const actual = await importOriginal();
+
+    const passThrough = actual.spawnSync as unknown as (...arguments_: unknown[]) => { status: number | null };
+
+    return { ...actual, spawnSync: vi.fn<(...arguments_: unknown[]) => { status: number | null }>(passThrough) as unknown as typeof actual.spawnSync };
+});
 
 describe(detectInstalledManagers, () => {
     it("keeps INSTALL_PREFERENCE order and drops managers the probe rejects", () => {
@@ -51,6 +61,66 @@ describe(detectPackageManager, () => {
             // deterministically to "pnpm" — never the bogus agent name, and never
             // a throw for "nothing installed".
             expect(detectPackageManager(cwd)).toBe("pnpm");
+        } finally {
+            rmSync(cwd, { force: true, recursive: true });
+        }
+    });
+});
+
+describe("detectPackageManager's PATH probe", () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.mocked(spawnSync).mockReset();
+    });
+
+    it("probes with PATH unset when nothing is cached yet", async () => {
+        expect.assertions(2);
+
+        // A fresh module instance: the cache starts empty, as in a new process.
+        vi.resetModules();
+
+        const fresh = await import("../src/package-manager");
+        const cwd = mkdtempSync(join(tmpdir(), "lunora-cli-detect-pm-nopath-"));
+
+        try {
+            vi.stubEnv("npm_config_user_agent", "");
+            vi.stubEnv("PATH", undefined);
+            vi.mocked(spawnSync).mockImplementation((() => {
+                return { status: 0 };
+            }) as unknown as typeof spawnSync);
+
+            expect(fresh.detectPackageManager(cwd)).toBe("pnpm");
+            expect(spawnSync).toHaveBeenCalledWith("pnpm", ["--version"], expect.anything());
+        } finally {
+            rmSync(cwd, { force: true, recursive: true });
+        }
+    });
+
+    it("probes again when PATH changes and reuses the answer while it does not", () => {
+        expect.assertions(4);
+
+        const cwd = mkdtempSync(join(tmpdir(), "lunora-cli-detect-pm-path-"));
+
+        try {
+            // No lock file and no initiating manager, so only the PATH probe can answer.
+            vi.stubEnv("npm_config_user_agent", "");
+            vi.mocked(spawnSync).mockImplementation((() => {
+                return { status: 0 };
+            }) as unknown as typeof spawnSync);
+            vi.stubEnv("PATH", "/first/bin");
+
+            expect(detectPackageManager(cwd)).toBe("pnpm");
+
+            const afterFirst = vi.mocked(spawnSync).mock.calls.length;
+
+            detectPackageManager(cwd);
+
+            expect(spawnSync).toHaveBeenCalledTimes(afterFirst);
+
+            vi.stubEnv("PATH", "/second/bin");
+
+            expect(detectPackageManager(cwd)).toBe("pnpm");
+            expect(vi.mocked(spawnSync).mock.calls.length).toBeGreaterThan(afterFirst);
         } finally {
             rmSync(cwd, { force: true, recursive: true });
         }

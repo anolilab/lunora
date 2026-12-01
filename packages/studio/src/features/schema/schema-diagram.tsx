@@ -244,8 +244,9 @@ const FitOnSeed = ({ containerRef, seedKey }: { readonly containerRef: React.Ref
             // 1:1 by default, so a small schema fitted to a large canvas sat as a
             // postage stamp in the middle of it — which is what this looked like
             // even once the fit itself was correct. Capped at 1.6 so a two-table
-            // schema does not render as billboard text.
-            fireAndForget(fitView({ duration: 0, maxZoom: 1.6, padding: 0.14 }));
+            // schema does not render as billboard text. The padding is a string:
+            // React Flow 13 reads a bare number as pixels.
+            fireAndForget(fitView({ duration: 0, maxZoom: 1.6, padding: "14%" }));
         };
 
         fit();
