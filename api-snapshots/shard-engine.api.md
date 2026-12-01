@@ -3135,6 +3135,7 @@ interface SocketAttachment {
     shapes?: Record<string, ShapeSubscriptionQuery>;
     socketFunction?: string;
     socketPath?: string;
+    subResults?: Record<string, string>;
     subs: Record<string, SubscriptionQuery>;
     subTables?: Record<string, string[]>;
     userId?: string;
