@@ -868,7 +868,17 @@ export interface DatabaseWriterLike {
 
     deleteAll?: (tableName: string, options?: { chunkSize?: number; hard?: boolean }) => Promise<{ deleted: number }>;
 
-    deleteMany?: (table: string, ids: ReadonlyArray<string>, options?: { limit?: number }) => Promise<{ deleted: number }>;
+    /**
+     * `onStored` is called synchronously with ids whose delete has settled (removed, or found absent): after each
+     * committed batch, or after each row on a per-row path. A call can remove some rows and then fail; the caller
+     * announces ids as they settle, or rows that stay removed would never reach its subscribers. The shard writer's
+     * own `deleteMany` does not read it: its rows roll back with the DO transaction and announce themselves.
+     */
+    deleteMany?: (
+        table: string,
+        ids: ReadonlyArray<string>,
+        options?: { limit?: number; onStored?: (ids: ReadonlyArray<string>) => void },
+    ) => Promise<{ deleted: number }>;
 
     /**
      * Tables whose rows can change under a chunked delete between the page read and the delete: `.global()` tables
@@ -977,10 +987,14 @@ export interface DatabaseWriterLike {
         args: { patch: Record<string, unknown>; verify?: PatchVerifier; where: WhereInput },
     ) => Promise<{ applied: boolean; doc: Record<string, unknown> | null }>;
 
+    /**
+     * `onStored` is called synchronously with the ids of rows durably patched: after each committed batch, or after
+     * each row on a per-row path, as `deleteMany`'s is. The shard writer's own `patchMany` does not read it.
+     */
     patchMany?: (
         table: string,
         patches: ReadonlyArray<{ id: string; patch: Record<string, unknown> }>,
-        options?: { limit?: number },
+        options?: { limit?: number; onStored?: (ids: ReadonlyArray<string>) => void },
     ) => Promise<{ patched: number }>;
     patchWhere?: (tableName: string, args: { patch: Record<string, unknown>; where: WhereInput }, options?: { limit?: number }) => Promise<{ patched: number }>;
     query: (tableName: string) => TableReaderLike;
