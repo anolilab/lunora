@@ -1,4 +1,4 @@
-import type { Overrides } from "@c15t/react";
+import type { KernelOverrides } from "@c15t/react";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 
@@ -36,9 +36,9 @@ const firstHeader = (headers: Headers, names: ReadonlyArray<string>): string | u
  * dehydrated to the client and both sides initialize the consent store with the
  * same jurisdiction — c15t decides from the country whether the banner must show.
  */
-export const getConsentOverrides = createServerFn({ method: "GET" }).handler((): Overrides => {
+export const getConsentOverrides = createServerFn({ method: "GET" }).handler((): KernelOverrides => {
     const headers: Headers = getRequestHeaders();
-    const overrides: Overrides = {};
+    const overrides: KernelOverrides = {};
 
     const rawCountry = firstHeader(headers, COUNTRY_HEADERS)?.trim().toUpperCase();
     const country = rawCountry && ISO_COUNTRY.test(rawCountry) && !PLACEHOLDER_COUNTRIES.has(rawCountry) ? rawCountry : undefined;

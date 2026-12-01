@@ -880,7 +880,7 @@ catalogs:
     "@anolilab/eslint-config": 28.0.1
     "@anolilab/prettier-config": 11.0.0
     "@babel/core": ^8.1.4
-    "@c15t/react": 2.4.1
+    "@c15t/react": 3.3.0
     "@eslint-react/eslint-plugin": 5.30.7
     "@eslint/css": 2.0.1
     "@fuma-comment/react": 1.6.0

@@ -767,8 +767,8 @@ catalogs:
       specifier: ^8.1.4
       version: 8.1.4
     '@c15t/react':
-      specifier: 2.4.1
-      version: 2.4.1
+      specifier: 3.3.0
+      version: 3.3.0
     '@eslint-react/eslint-plugin':
       specifier: 5.30.7
       version: 5.30.7
@@ -1691,7 +1691,7 @@ importers:
         version: 8.1.4
       '@c15t/react':
         specifier: catalog:web
-        version: 2.4.1(@types/react@19.3.3)(immer@11.1.8)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@6.0.3)(use-sync-external-store@1.6.0(react@19.3.1))
+        version: 3.3.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@6.0.3)
       '@fuma-comment/react':
         specifier: catalog:web
         version: 1.6.0(@floating-ui/dom@1.8.0)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(highlight.js@11.11.1)(lucide-react@1.84.0(@types/react@19.3.3)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@6.0.3)
@@ -7972,20 +7972,34 @@ packages:
   '@bufbuild/protobuf@2.17.0':
     resolution: {integrity: sha512-hcPkSz6D7MiTU/5VBBhK+kxaYDoOdQ6yJRFJ3kS8Nydp+VZXfg1vrpABKPNod8bXMufsVCmiUJVIKFzCzta4uw==}
 
-  '@c15t/react@2.4.1':
-    resolution: {integrity: sha512-FAsIkYCStIkFWVbt+Qs35QBVbhEsqbg9Y/XM+V3RzbxD0X3eEIpCur6PPCJKqiufoMopmGzKdcmqVB4d+2Y6ig==}
+  '@c15t/core@3.3.0':
+    resolution: {integrity: sha512-kHhGEXObi6+oag7sY7KRXU2pArPVSrhkm8PnAw4JlJz8q/6uVC46bjm1m2G7USbAqORbyeg4o305WNTgq8oA7w==}
+
+  '@c15t/dev-tools@3.3.0':
+    resolution: {integrity: sha512-3Yn+DFxZ8h1NPtlOOHGv4E0ZLD+dyFpo4Kr9v5764deL1UsKK+il/HufqOyb6XX9R7EhBLdulhuBC21yvCZWuQ==}
+
+  '@c15t/iab@3.3.0':
+    resolution: {integrity: sha512-siEjNFZzWtn/o5G6gzXGZ+z7dIzXlZD6usfgwCiX02sg1SnTyK3Yzqka5BVRRcRTKuQpFz9r79jjXfjiWTY86g==}
+
+  '@c15t/react@3.3.0':
+    resolution: {integrity: sha512-lJLVVTjT9DkVgsF6Tue4mQJtMxVtTQyrqFfJNfXq7tEEcfGsgTZMVDEJF86CSmDPwlhPXa0P6hLd8h2q8eDMwg==}
     peerDependencies:
       react: 19.3.1
       react-dom: 19.3.1
+    peerDependenciesMeta:
+      react:
+        optional: true
+      react-dom:
+        optional: true
 
-  '@c15t/schema@2.3.0':
-    resolution: {integrity: sha512-n7K5GYp+F1y4qJeAB0SiXT2XtVDzKX3Xbc1YferNeWClrVyFRYj//28Dxou8irocR1A/z9m40lZLb9xMqwvMHA==}
+  '@c15t/schema@3.2.0':
+    resolution: {integrity: sha512-nID9YMb1cta+UUvqAiq4khyU8eszqc9oCD66Qfz3ISabwghVhRgP8+pfeeno8f0183DAZnjf115JUfJIFrtxng==}
 
-  '@c15t/translations@2.3.0':
-    resolution: {integrity: sha512-siriyyINJ5+mPEdvQ54tzf+DTbKr8KLmpYVlMsdQWRWeXeogZInSA6ujlXoga+MbP4MvageAXAyLeAlYR2OKcg==}
+  '@c15t/translations@3.2.2':
+    resolution: {integrity: sha512-hjtwHbyOFtbG0iEIBmgiyZH1fQpxxnKR4voQTywZD+uKd0Vb1asgzb27WcL+Dua3pBcNFw0nbH6KTxwe+d3vHg==}
 
-  '@c15t/ui@2.2.4':
-    resolution: {integrity: sha512-UhC4bl01aKkhxMT2Gwzk+zWcgJQ4dtFWRTM19Og5VdPQ+lw2go5AT6PqNbzBMLVYSJqkl6VjMEgKWxO11/R1hg==}
+  '@c15t/ui@3.2.0':
+    resolution: {integrity: sha512-xyVRSVs4F1UvU3T/5nWJD5wcAZsHfcq6pX4LgAzGnfiopbelYHDWpEV1/sd8+1Krj/xrNyoZUrxQThksuAshEQ==}
 
   '@cacheable/memory@2.2.0':
     resolution: {integrity: sha512-CTLKqLItRCEixEAewD3/j9DB3/o96gpTPD4eJ1v+DGOlxZRZncRQkGYqqnAGCscYd6RNeXfGeiuCphsPtqyIfQ==}
@@ -9432,6 +9446,9 @@ packages:
   '@humanwhocodes/retry@0.4.3':
     resolution: {integrity: sha512-bV0Tgo9K4hfPCek+aMAn81RppFKv2ySDQeMoSZuvTASywNTnVJCArCZE2FWqpvIatKu7VMRLWlR1EazvVhDyhQ==}
     engines: {node: '>=18.18'}
+
+  '@iabtechlabtcf/core@1.5.22':
+    resolution: {integrity: sha512-Iaz42mXXflxLL19nU7S7RBV1hjELln32mettVVTxdzFFqxVPze6dOzgaNMHP/L9a2Anr017D7yFAcPzMgnfchw==}
 
   '@iarna/toml@2.2.5':
     resolution: {integrity: sha512-trnsAYxU3xnS1gPHPyU961coFyLkh4gAD/0zQ5mymY4yOZ+CYvsPqUbOFSw0aDM4y0tV7tiFxL/1XfXPNC6IPg==}
@@ -17847,9 +17864,6 @@ packages:
     peerDependenciesMeta:
       magicast:
         optional: true
-
-  c15t@2.4.1:
-    resolution: {integrity: sha512-NIPFTRq9ryFPcVWzP9siUTGsjxUv52obAYj2ryHIUoyqLwDsKLXVFi+d4bgFworLq3BNUvKQsmcywoE2g2nswg==}
 
   cac@7.1.1:
     resolution: {integrity: sha512-8zc+h51HxpodKsA7L4PpBNd+9qlrfuUcyUDE5a793BJfN4NZgwk7v9NmrY3ptZ+Sk0+ToigxSzkb47AsEgyizw==}
@@ -27733,37 +27747,58 @@ snapshots:
 
   '@bufbuild/protobuf@2.17.0': {}
 
-  '@c15t/react@2.4.1(@types/react@19.3.3)(immer@11.1.8)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@6.0.3)(use-sync-external-store@1.6.0(react@19.3.1))':
+  '@c15t/core@3.3.0(typescript@6.0.3)':
     dependencies:
-      '@c15t/ui': 2.2.4(@types/react@19.3.3)(immer@11.1.8)(react@19.3.1)(typescript@6.0.3)(use-sync-external-store@1.6.0(react@19.3.1))
+      '@c15t/schema': 3.2.0(typescript@6.0.3)
+      '@c15t/translations': 3.2.2
+    transitivePeerDependencies:
+      - typescript
+
+  '@c15t/dev-tools@3.3.0(typescript@6.0.3)':
+    dependencies:
+      '@c15t/core': 3.3.0(typescript@6.0.3)
+    transitivePeerDependencies:
+      - typescript
+
+  '@c15t/iab@3.3.0(typescript@6.0.3)':
+    dependencies:
+      '@c15t/core': 3.3.0(typescript@6.0.3)
+      '@c15t/schema': 3.2.0(typescript@6.0.3)
+      '@iabtechlabtcf/core': 1.5.22
+    transitivePeerDependencies:
+      - typescript
+
+  '@c15t/react@3.3.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@6.0.3)':
+    dependencies:
+      '@c15t/core': 3.3.0(typescript@6.0.3)
+      '@c15t/dev-tools': 3.3.0(typescript@6.0.3)
+      '@c15t/iab': 3.3.0(typescript@6.0.3)
+      '@c15t/schema': 3.2.0(typescript@6.0.3)
+      '@c15t/translations': 3.2.2
+      '@c15t/ui': 3.2.0(typescript@6.0.3)
       '@types/google.maps': 3.65.3
-      c15t: 2.4.1(@types/react@19.3.3)(immer@11.1.8)(react@19.3.1)(typescript@6.0.3)(use-sync-external-store@1.6.0(react@19.3.1))
+    optionalDependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
     transitivePeerDependencies:
-      - '@types/react'
-      - immer
       - typescript
-      - use-sync-external-store
 
-  '@c15t/schema@2.3.0(typescript@6.0.3)':
+  '@c15t/schema@3.2.0(typescript@6.0.3)':
     dependencies:
+      '@c15t/translations': 3.2.2
+      base-x: 5.0.1
       valibot: 1.4.2(typescript@6.0.3)
     transitivePeerDependencies:
       - typescript
 
-  '@c15t/translations@2.3.0': {}
+  '@c15t/translations@3.2.2': {}
 
-  '@c15t/ui@2.2.4(@types/react@19.3.3)(immer@11.1.8)(react@19.3.1)(typescript@6.0.3)(use-sync-external-store@1.6.0(react@19.3.1))':
+  '@c15t/ui@3.2.0(typescript@6.0.3)':
     dependencies:
-      '@c15t/translations': 2.3.0
-      c15t: 2.4.1(@types/react@19.3.3)(immer@11.1.8)(react@19.3.1)(typescript@6.0.3)(use-sync-external-store@1.6.0(react@19.3.1))
+      '@c15t/core': 3.3.0(typescript@6.0.3)
+      '@c15t/translations': 3.2.2
     transitivePeerDependencies:
-      - '@types/react'
-      - immer
-      - react
       - typescript
-      - use-sync-external-store
 
   '@cacheable/memory@2.2.0':
     dependencies:
@@ -29400,6 +29435,8 @@ snapshots:
   '@humanwhocodes/module-importer@1.0.1': {}
 
   '@humanwhocodes/retry@0.4.3': {}
+
+  '@iabtechlabtcf/core@1.5.22': {}
 
   '@iarna/toml@2.2.5': {}
 
@@ -39267,18 +39304,6 @@ snapshots:
       rc9: 3.1.0
     optionalDependencies:
       magicast: 0.5.5
-
-  c15t@2.4.1(@types/react@19.3.3)(immer@11.1.8)(react@19.3.1)(typescript@6.0.3)(use-sync-external-store@1.6.0(react@19.3.1)):
-    dependencies:
-      '@c15t/schema': 2.3.0(typescript@6.0.3)
-      '@c15t/translations': 2.3.0
-      zustand: 5.0.14(@types/react@19.3.3)(immer@11.1.8)(react@19.3.1)(use-sync-external-store@1.6.0(react@19.3.1))
-    transitivePeerDependencies:
-      - '@types/react'
-      - immer
-      - react
-      - typescript
-      - use-sync-external-store
 
   cac@7.1.1: {}
 
