@@ -8,6 +8,6 @@
         // Svelte 5 runes (`$props`, `$state`, `$derived`) come from these ambient types.
         "verbatimModuleSyntax": false
     },
-    "include": ["src/svelte/**/*", "src/core/**/*", "__tests__/svelte/**/*"],
+    "include": ["src/svelte/**/*", "src/core/**/*", "__tests__/svelte/**/*", "__tests__/jest-dom-vitest.d.ts"],
     "exclude": []
 }
