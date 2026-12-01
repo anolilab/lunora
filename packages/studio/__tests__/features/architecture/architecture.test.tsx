@@ -151,6 +151,11 @@ describe("linkFor", () => {
 });
 
 describe("architecture diagram interactions", () => {
+    // A test that fails before its export runs would leave its queued `toBlob` answer for the next one.
+    afterEach(() => {
+        toBlobSpy.mockReset();
+    });
+
     it("navigates to a table's rows when its node is clicked", async () => {
         expect.assertions(1);
 
@@ -185,6 +190,24 @@ describe("architecture diagram interactions", () => {
 
         expect(error.textContent).toBe("Export failed: rasteriser unavailable");
     });
+
+    it("shows an error when the rasteriser produces no image", async () => {
+        expect.assertions(2);
+
+        toBlobSpy.mockResolvedValueOnce(null);
+
+        render(renderPanel(createMockClient({}), MANIFEST));
+
+        fireEvent.click(await screen.findByTestId("architecture-export-trigger"));
+        fireEvent.click(await screen.findByTestId("architecture-export-png"));
+
+        const error = await screen.findByTestId("architecture-export-error");
+
+        expect(error.textContent).toBe("Export failed: html-to-image produced no blob");
+        // The settled rasterisation is released: the next export reaches the rasteriser instead of
+        // being refused as still running.
+        await expect(exportDiagramAsPng(globalThis.document.createElement("div"), [])).rejects.toThrow("html-to-image produced no blob");
+    });
 });
 
 describe("png export bound", () => {
@@ -209,7 +232,8 @@ describe("png export bound", () => {
         await Promise.all(left.map(({ promise }) => promise));
         vi.useRealTimers();
         vi.restoreAllMocks();
-        toBlobSpy.mockClear();
+        // A reset, not a clear: a clear keeps the answers a test queued but never consumed.
+        toBlobSpy.mockReset();
     });
 
     it("rejects an export whose rasteriser never settles once the limit passes", async () => {
