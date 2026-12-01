@@ -311,27 +311,23 @@ overrides:
 
 catalogs:
   ai:
-    # Vercel AI SDK v7 core + Cloudflare's official Workers AI provider. The
-    # provider peers `ai ^7.0.0` / `@ai-sdk/provider ^4.0.0` as of its v4.0.0
-    # (a peer-range-only major: no API change). Workers AI is the
-    # zero-config default; the `@ai-sdk/*` providers below are optional
-    # bring-your-own (declared as optional peers on @lunora/ai) so an app stays
+    # Vercel AI SDK v7 core + Cloudflare's Agents SDK, whose `agents/models/ai-sdk`
+    # entry is the Workers AI / AI Gateway provider (successor of the deprecated
+    # `workers-ai-provider`). It peers `ai ^6 || ^7` and `@ai-sdk/provider ^4`
+    # (optional) and requires `@modelcontextprotocol/client` and `zod` as peers,
+    # which that entry never imports. Workers AI is the zero-config default; the
+    # `@ai-sdk/*` providers below are bring-your-own, so an app stays
     # Workers-AI-only unless it opts into another provider.
     #
     # EXACT-pinned (no caret), and bumped together: `ai` and the `@ai-sdk/*`
     # providers each pin exact `@ai-sdk/provider` / `provider-utils` versions, so
-    # moving one alone installs a second copy of both. `workers-ai-provider` only
-    # peers on them. A version still inside the 1440-minute maturity window needs
-    # an exact name@version entry in `minimumReleaseAgeExclude`, dropped once it
-    # ages out.
+    # moving one alone installs a second copy of both. `agents` only peers on
+    # them, and is pre-1.0: read its changelog for each bump. A version still
+    # inside the 1440-minute maturity window needs an exact name@version entry in
+    # `minimumReleaseAgeExclude`, dropped once it ages out.
     ai: 7.0.184
     "@ai-sdk/provider-utils": 5.0.85
-    # Held at 4.0.0: 4.0.1 deprecates the package and marks `createWorkersAI` @deprecated (fails
-    # sonarjs/deprecation in @lunora/ai). Its successor, `createAI` from the Agents SDK
-    # (`agents/models/ai-sdk`), is a different factory in another package, so moving is a
-    # migration of packages/ai/src/create-ai.ts, not a dep bump.
-    workers-ai-provider: 4.0.0
-    "@ai-sdk/anthropic": 4.0.111
+    agents: 0.34.1
     # 4.0.128 is the google release pinned to the same `@ai-sdk/provider` 4.0.39 /
     # `provider-utils` 5.0.85 as `@ai-sdk/openai` 4.0.125 — any other google
     # version installs a second copy of both.
@@ -1163,6 +1159,9 @@ allowBuilds:
   '@parcel/watcher': true
   better-sqlite3: true
   core-js: false
+  # Reached through agents → mimetext → @babel/runtime-corejs3; like core-js, its
+  # only build hook is a postinstall banner.
+  core-js-pure: false
   cpu-features: true
   esbuild: true
   msgpackr-extract: true

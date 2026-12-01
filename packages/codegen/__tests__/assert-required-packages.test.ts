@@ -109,10 +109,21 @@ describe("requiredPackagesFor — ctx.* usage", () => {
         expect(names(...requiredPackagesFor(schemaWith(), { usage: usageWith({ kv: true }) }))).toStrictEqual(["@lunora/bindings"]);
     });
 
-    it("requires @lunora/ai for a bare ctx.ai read", () => {
+    it("requires @lunora/ai and its optional peer agents for a bare ctx.ai read", () => {
         expect.assertions(1);
 
-        expect(names(...requiredPackagesFor(schemaWith(), { usage: usageWith({ ai: true }) }))).toStrictEqual(["@lunora/ai"]);
+        // The generated `createAi` import pulls `@lunora/ai/create` into the Worker
+        // bundle, and with it the lazy `import("agents/models/ai-sdk")`, which a
+        // bundler cannot resolve when the optional peer is not installed.
+        expect(names(...requiredPackagesFor(schemaWith(), { usage: usageWith({ ai: true }) }))).toStrictEqual(["@lunora/ai", "agents"]);
+    });
+
+    it("names agents, its install command and the reason when only @lunora/ai is declared", () => {
+        expect.assertions(1);
+
+        expect(() => {
+            assertRequiredPackages(schemaWith(), new Set(["@lunora/ai", "lunorash"]), { usage: usageWith({ ai: true }) });
+        }).toThrow(/ {2}- agents — .*optional peer.*pnpm add agents/u);
     });
 
     it("collapses the @lunora/bindings subpaths to one entry", () => {
@@ -150,7 +161,14 @@ describe("requiredPackagesFor — ctx.* usage", () => {
             "@lunora/hyperdrive",
             "@lunora/payment",
             "@lunora/x402",
+            "agents",
         ]);
+    });
+
+    it("requires agents for a declared agent without any ctx.ai read", () => {
+        expect.assertions(1);
+
+        expect(names(...requiredPackagesFor(schemaWith(), { agents: true, usage: usageWith({}) }))).toStrictEqual(["agents"]);
     });
 
     it("requires nothing when no capability is used", () => {

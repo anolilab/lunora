@@ -64,6 +64,8 @@ interface RegistryManifest {
     envVars?: ReadonlyArray<RegistryEnvVariable>;
     files: ReadonlyArray<RegistryFile>;
     name: string;
+    /** Packages whose install scripts `lunora registry add` denies in a pnpm project's `allowBuilds`. */
+    pnpmDeniedBuilds?: ReadonlyArray<string>;
     /** Other registry items this one depends on (resolved transitively, deps first). */
     requires?: ReadonlyArray<string>;
     /** Short human-readable label (distinct from the longer `description`). */

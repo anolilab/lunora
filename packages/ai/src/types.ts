@@ -154,22 +154,27 @@ export interface AiImageGenerateResult {
 }
 
 /**
- * A Workers AI provider instance — the value returned by `createWorkersAI(...)`.
- * Calling it with a model id yields an AI SDK {@link LanguageModel}; the
- * optional `textEmbeddingModel` factory yields an {@link EmbeddingModel}.
- * Typed structurally so `@lunora/ai` neither re-declares the provider's full
- * surface nor hard-pins its exact type across minor releases. It is the shape of
- * the lazy delegate `ctx.ai.workersai` exposes, so only the callable factory and
- * `textEmbeddingModel` are part of it.
+ * A Workers AI provider: calling it with a model id yields an AI SDK
+ * {@link LanguageModel}; the optional `embedding` (or `textEmbeddingModel`) factory yields an
+ * {@link EmbeddingModel}. Typed structurally so `@lunora/ai` neither re-declares
+ * the provider's full surface nor hard-pins its exact type across minor releases.
+ * It is the shape of the lazy delegate `ctx.ai.workersai` exposes, so only the
+ * callable factory and `textEmbeddingModel` are part of it. On the provider
+ * `@lunora/ai` builds, `settings` the Agents SDK provider does not read
+ * (`rejectIfBusy`, …) are passed to `binding.run`'s options. A provider supplied
+ * through {@link LunoraAiOptions.provider} receives them as plain settings: the
+ * Agents SDK's own `createAI` ignores `rejectIfBusy`.
  * @experimental
  */
 export interface WorkersAiProviderLike {
     (modelId: string, settings?: Record<string, unknown>): LanguageModel;
+    /** The Agents SDK provider's name for the embedding factory; preferred over `textEmbeddingModel`. */
+    embedding?: (modelId: string) => EmbeddingModel;
     textEmbeddingModel?: (modelId: string) => EmbeddingModel;
 }
 
 /**
- * AI Gateway options forwarded to `createWorkersAI`. Lets inference route
+ * AI Gateway options forwarded to the Workers AI provider. Lets inference route
  * through a Cloudflare AI Gateway for caching, rate-limiting, and observability.
  * @experimental
  */
@@ -324,9 +329,13 @@ export interface LunoraAiOptions {
 
     /**
      * Pre-built Workers AI provider. When omitted, one is constructed from
-     * `binding` via `createWorkersAI`. Supplying it directly is the seam used by
-     * tests and advanced setups; it also lets callers configure the provider
-     * (e.g. `safePrompt`) before handing it to `@lunora/ai`.
+     * `binding` with `createAI` from `agents/models/ai-sdk`. Supplying it
+     * directly is the seam used by tests and advanced setups.
+     *
+     * Only the built-in provider passes `rejectIfBusy` on to `binding.run`. A
+     * supplied provider receives it as a model setting and must handle it itself;
+     * the Agents SDK's `createAI` ignores it, so to use `rejectIfBusy`, leave this
+     * out and let `@lunora/ai` build the provider.
      */
     provider?: WorkersAiProviderLike;
 
@@ -473,8 +482,8 @@ export interface LunoraAi {
      * `ai.workersai("@cf/…")` for a raw language model, or use
      * `ai.workersai.textEmbeddingModel("@cf/…")` for embeddings. The provider
      * module loads on first use, so only the callable factory and
-     * `textEmbeddingModel` are exposed — the rest of the `createWorkersAI`
-     * factories (image, transcription, speech, …) are not part of this surface.
+     * `textEmbeddingModel` are exposed — the provider's other factories (image,
+     * transcription, speech, …) are not part of this surface.
      */
     workersai: WorkersAiProviderLike;
 }

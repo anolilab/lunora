@@ -2225,6 +2225,10 @@ const CAPABILITY_ROWS: readonly [
         readonly key: "ai";
         readonly moduleSpecifier: "@lunora/ai";
         readonly requiredPackage: "@lunora/ai";
+        readonly requiredPeer: {
+            readonly name: "agents";
+            readonly reason: "`ctx.ai` usage bundles `@lunora/ai`'s Workers AI provider, which loads `agents/models/ai-sdk`, an optional peer of @lunora/ai and @lunora/agent; without it the Worker build cannot resolve that import. Install it (`pnpm add agents`, or your package manager's equivalent)";
+        };
         readonly serverCtxField: "\n    readonly ai: import(\"@lunora/ai\").LunoraAi;";
         readonly shardBinding: "bespoke";
         readonly tier: "action";

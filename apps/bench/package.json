@@ -46,6 +46,7 @@
         "@lunora/workflow": "workspace:*",
         "@lunora/x402": "workspace:*",
         "@x402/evm": "catalog:web3",
+        "agents": "catalog:ai",
         "better-auth": "catalog:auth",
         "e2b": "2.66.0",
         "lunorash": "workspace:*",

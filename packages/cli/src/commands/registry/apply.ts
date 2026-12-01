@@ -6,9 +6,11 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 import { DEV_VARS_FILE, parseDevVariableEntries, writeDevVariablesFileAtomically } from "@lunora/config/cli";
-import { join } from "@visulima/path";
+import { dirname, join } from "@visulima/path";
 import { applyEdits, modify, parse } from "jsonc-parser";
+import { isMap, isScalar, parseDocument } from "yaml";
 
+import { detectPackageManager } from "../../util/detect-package-manager";
 import type { Logger } from "../../util/logger";
 import { resolveDistTag, resolveTagVersions } from "../../util/source-ref";
 import { tuiConfirm } from "../../util/tui-prompts";
@@ -502,6 +504,133 @@ const applyBindings = (bindings: ReadonlyArray<RegistryBinding>, projectRoot: st
     return applied;
 };
 
+/** File pnpm reads its settings, `allowBuilds` among them, from. */
+const PNPM_WORKSPACE_FILE = "pnpm-workspace.yaml";
+
+/** Whether a directory above `cwd` holds a `pnpm-workspace.yaml`, making `cwd` a member of that workspace. */
+const hasAncestorPnpmWorkspace = (cwd: string): boolean => {
+    for (let directory = dirname(cwd); ; directory = dirname(directory)) {
+        if (existsSync(join(directory, PNPM_WORKSPACE_FILE))) {
+            return true;
+        }
+
+        if (dirname(directory) === directory) {
+            return false;
+        }
+    }
+};
+
+/** Whether `cwd`'s project is managed by pnpm; `false` when no manager can be detected. */
+const isPnpmProject = (cwd: string): boolean => {
+    try {
+        return detectPackageManager(cwd) === "pnpm";
+    } catch {
+        return false;
+    }
+};
+
+/** An `allowBuilds` key pinned to a version or range: `name@<spec>`, the name keeping a leading `@scope/`. */
+const VERSION_QUALIFIED_KEY = /^(?<name>@?[^@]+)@.+$/u;
+
+/**
+ * Package name → the version-qualified `allowBuilds` key that already decides it.
+ * pnpm applies such a key like a plain one, so adding `name: false` beside
+ * `name@3.47.0: true` would override the user's decision.
+ */
+const versionQualifiedKeys = (keys: ReadonlyArray<unknown>): Map<string, string> => {
+    const qualified = new Map<string, string>();
+
+    for (const key of keys) {
+        const name = typeof key === "string" ? VERSION_QUALIFIED_KEY.exec(key)?.groups?.name : undefined;
+
+        if (name !== undefined && !qualified.has(name)) {
+            qualified.set(name, key as string);
+        }
+    }
+
+    return qualified;
+};
+
+/** The first indented line of a YAML file. */
+const FIRST_INDENT = /^( +)\S/mu;
+
+/** The indentation the file already uses for nested keys, so the rewrite does not reindent it. */
+const indentOf = (text: string): number => FIRST_INDENT.exec(text)?.[1]?.length ?? 4;
+
+/**
+ * Deny `names`' install scripts in the project's own `pnpm-workspace.yaml`, so the
+ * next `pnpm install` does not stop with `ERR_PNPM_IGNORED_BUILDS` on a script pnpm
+ * 11 refuses until the project decides on it.
+ *
+ * Only the file in `cwd`, and only for a pnpm project: a parent workspace's file
+ * belongs to the user, and creating one in a workspace member would make it a
+ * workspace root of its own, so a member gets a warning instead. Edited as a
+ * YAML document, which keeps comments, quoting and order; a key already present
+ * (however it is quoted) keeps the user's value. Only ever writes `false`, so a
+ * registry item cannot use this to run a script.
+ * @returns the names newly denied.
+ */
+const applyPnpmDeniedBuilds = (names: ReadonlyArray<string>, itemName: string, cwd: string, logger: Logger): string[] => {
+    const path = join(cwd, PNPM_WORKSPACE_FILE);
+    const exists = existsSync(path);
+    const manual = `add ${names.map((name) => `${name}: false`).join(", ")} under allowBuilds yourself`;
+
+    if (!isPnpmProject(cwd)) {
+        return [];
+    }
+
+    if (!exists && hasAncestorPnpmWorkspace(cwd)) {
+        logger.warn(`${itemName}: this project is a member of a pnpm workspace; in the workspace root's ${PNPM_WORKSPACE_FILE}, ${manual}`);
+
+        return [];
+    }
+
+    const text = exists ? readFileSync(path, "utf8") : "";
+    const document = parseDocument(text);
+    const current = document.get("allowBuilds", true);
+
+    if (document.errors.length > 0 || (current !== undefined && (!isMap(current) || current.flow === true))) {
+        logger.warn(`${itemName}: ${PNPM_WORKSPACE_FILE} has no editable allowBuilds block, so it was left alone; ${manual}`);
+
+        return [];
+    }
+
+    const allowBuilds = current ?? document.createNode({});
+    const qualified = versionQualifiedKeys(allowBuilds.items.map((pair) => (isScalar(pair.key) ? pair.key.value : pair.key)));
+    const fresh = names.filter((name, index) => {
+        if (names.indexOf(name) !== index || allowBuilds.has(name)) {
+            return false;
+        }
+
+        const decided = qualified.get(name);
+
+        if (decided !== undefined) {
+            logger.warn(`${itemName}: ${PNPM_WORKSPACE_FILE} already decides ${name}'s install script as "${decided}", so it was left alone`);
+
+            return false;
+        }
+
+        return true;
+    });
+
+    if (fresh.length === 0) {
+        return [];
+    }
+
+    for (const name of fresh) {
+        allowBuilds.set(name, false);
+    }
+
+    if (current === undefined) {
+        document.set("allowBuilds", allowBuilds);
+    }
+
+    writeFileSync(path, document.toString({ indent: indentOf(text), lineWidth: 0 }), "utf8");
+    logger.success(`denied the install script of ${fresh.join(", ")} in ${PNPM_WORKSPACE_FILE}`);
+
+    return fresh;
+};
+
 /**
  * Apply one item's non-file resources (deps, devDeps, bindings, env vars).
  * Returns the deps + bindings added. `useUmbrella` routes base-package deps
@@ -531,6 +660,10 @@ const applyItemResources = (
 
     if (manifest.envVars) {
         applyEnvVariables(manifest.envVars, cwd, logger);
+    }
+
+    if (manifest.pnpmDeniedBuilds) {
+        applyPnpmDeniedBuilds(manifest.pnpmDeniedBuilds, manifest.name, cwd, logger);
     }
 
     return { bindings, deps };

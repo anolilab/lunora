@@ -70,6 +70,11 @@
                 }
             }
         },
+        "pnpmDeniedBuilds": {
+            "type": "array",
+            "items": { "type": "string", "pattern": "^(?:@[a-z0-9][\\w.~-]*/)?[a-z0-9][\\w.~-]*$" },
+            "description": "Packages in this item's dependency tree whose install scripts the project does not need. In a pnpm project, `lunora registry add` lists each as `false` under `allowBuilds` in pnpm-workspace.yaml (unless already listed), so pnpm 11 does not stop with ERR_PNPM_IGNORED_BUILDS."
+        },
         "docs": {
             "type": "string",
             "description": "Post-install guidance printed after the item is added."

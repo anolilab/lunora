@@ -4,19 +4,9 @@ import { AI_PROXY_URL_ENV } from "../src/gateway";
 import type { AiBindingLike } from "../src/types";
 
 const loaded = vi.hoisted(() => {
-    return { anthropic: vi.fn<() => void>(), openai: vi.fn<() => void>(), sdk: vi.fn<() => void>() };
+    return { sdk: vi.fn<() => void>() };
 });
 
-vi.mock(import("workers-ai-provider/openai"), () => {
-    loaded.openai();
-
-    return { openai: { wireFormat: "openai" } } as never;
-});
-vi.mock(import("workers-ai-provider/anthropic"), () => {
-    loaded.anthropic();
-
-    return { anthropic: { wireFormat: "anthropic" } } as never;
-});
 vi.mock(import("@ai-sdk/openai"), () => {
     loaded.sdk();
 
@@ -47,14 +37,15 @@ const binding: AiBindingLike = {
     },
 };
 
-describe("lazy gateway providers", () => {
-    it("does not evaluate the provider packages for a Workers AI model id", () => {
-        expect.assertions(3);
+describe("lazy proxy provider", () => {
+    it("does not evaluate the OpenAI SDK for a Workers AI id or a gateway slug on the binding", () => {
+        expect.assertions(1);
 
-        createAi({ binding }).model("@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+        const ai = createAi({ binding });
 
-        expect(loaded.openai).not.toHaveBeenCalled();
-        expect(loaded.anthropic).not.toHaveBeenCalled();
+        ai.model("@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+        ai.model("openai/gpt-5");
+
         expect(loaded.sdk).not.toHaveBeenCalled();
     });
 

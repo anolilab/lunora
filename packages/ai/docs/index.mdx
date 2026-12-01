@@ -9,14 +9,31 @@ related:
 ---
 
 `@lunora/ai` is a small helper over the [Vercel AI SDK](https://ai-sdk.dev) and
-Cloudflare's [`workers-ai-provider`](https://github.com/cloudflare/ai). Call
+the Workers AI provider from Cloudflare's [Agents SDK](https://developers.cloudflare.com/agents/models/ai-sdk/). Call
 `generateText` / `streamText` / `generateObject` / `embed` / `tool` from any
 function. **Workers AI is the zero-config default**, but every call is
 provider-agnostic: pass a Workers AI model id (a string) or any AI SDK model
 object (`@ai-sdk/openai`, `@ai-sdk/anthropic`, OpenRouter, …).
 
 ```sh
-pnpm add @lunora/ai
+pnpm add @lunora/ai agents
+```
+
+Model ids (`@cf/…`, `"<provider>/<model>"` slugs and `dynamic/<route>`) resolve
+through the Workers AI provider in Cloudflare's `agents` package, an optional peer
+of `@lunora/ai`. Any app that uses `ctx.ai` or declares an agent needs it, even if
+it only calls `ctx.ai.run`: the generated `ctx.ai` puts that provider in the
+Worker bundle, and the bundler cannot resolve it otherwise. `lunora codegen` stops
+with an error naming the package when it is missing. Only an app that builds
+`createAi` itself and never makes a model call can do without it; such an app gets
+an `ENV_INVALID` error naming the package if it calls a model anyway.
+
+`agents` depends on `core-js-pure`, whose install script pnpm 11 refuses until
+you decide on it. It is a donation banner, so deny it in `pnpm-workspace.yaml`:
+
+```yaml
+allowBuilds:
+    core-js-pure: false
 ```
 
 When a function uses AI, the dev server / `lunora prepare` reconciles the `ai`
@@ -92,7 +109,9 @@ route](https://developers.cloudflare.com/ai-gateway/features/dynamic-routing/) �
 the place to configure fallback models, per-model budgets and spend limits
 without a code change.
 
-`@cf/…` ids stay on Workers AI, exactly as before.
+`@cf/…` ids stay on Workers AI and go through the same gateway as slugs.
+An embedding model id must be an `@cf/…` id; for another provider's
+embeddings, pass that provider's AI SDK model or use the proxy below.
 
 ### Your own proxy (celld, or no Cloudflare)
 
@@ -963,6 +982,12 @@ import { createAi } from "@lunora/ai";
 
 const ai = createAi({ binding: env.AI });
 ```
+
+`createAi` also takes a ready-made Workers AI provider as `provider`, in place
+of building one from the binding. Only the provider `@lunora/ai` builds passes
+`rejectIfBusy` on to the binding: a supplied provider receives it as a model
+setting and must handle it itself, and the Agents SDK's `createAI` ignores it.
+To use `rejectIfBusy`, pass `binding` and let `@lunora/ai` build the provider.
 
 The raw binding escape hatch, `ctx.ai.run(model, inputs)` (or `ai.run(...)`),
 covers Workers-AI-only model families (image, ASR, translation) that aren't

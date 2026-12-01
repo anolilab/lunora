@@ -190,6 +190,30 @@ describe("run-codegen", () => {
             expect(shard).toContain("withAgentScheduleShard(");
         });
 
+        it("requires agents for a declared agent even without a ctx.ai read", () => {
+            expect.assertions(2);
+
+            writeFileSync(
+                join(workdir, "lunora", "agents.ts"),
+                `import { defineAgent } from "@lunora/agent";\nexport const support = defineAgent({ model: "m" });\n`,
+            );
+            writeFileSync(
+                join(workdir, "package.json"),
+                JSON.stringify({ dependencies: { "@lunora/agent": "*", "@lunora/d1": "*", "@lunora/storage": "*" }, name: "agent-app" }),
+            );
+
+            // The agent's model runtime bundles `@lunora/ai/create`, whose provider
+            // import a bundler cannot resolve without the optional peer.
+            expect(() => runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] })).toThrow(/ {2}- agents — .*optional peer.*pnpm add agents/u);
+
+            writeFileSync(
+                join(workdir, "package.json"),
+                JSON.stringify({ dependencies: { "@lunora/agent": "*", "@lunora/d1": "*", "@lunora/storage": "*", agents: "*" }, name: "agent-app" }),
+            );
+
+            expect(() => runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] })).not.toThrow();
+        });
+
         it("narrows ctx.db.asId to a real TableName", () => {
             expect.assertions(5);
 

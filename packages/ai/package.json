@@ -69,25 +69,32 @@
         "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@ai-sdk/anthropic": "catalog:ai",
         "@ai-sdk/google": "catalog:ai",
         "@ai-sdk/openai": "catalog:ai",
         "@ai-sdk/provider-utils": "catalog:ai",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
         "@lunora/wire": "^1.0.0-alpha.7",
-        "ai": "catalog:ai",
-        "workers-ai-provider": "catalog:ai"
+        "ai": "catalog:ai"
     },
     "devDependencies": {
         "@lunora/search-core": "workspace:*",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",
+        "agents": "catalog:ai",
         "esbuild": "catalog:build",
         "fallow": "catalog:lint",
         "sqlite-vec": "catalog:sql",
         "typescript": "catalog:tsc",
         "vitest": "catalog:test"
+    },
+    "peerDependencies": {
+        "agents": ">=0.34.1 <0.35.0"
+    },
+    "peerDependenciesMeta": {
+        "agents": {
+            "optional": true
+        }
     },
     "engines": {
         "node": "^22.15.0 || >=24.11.0"

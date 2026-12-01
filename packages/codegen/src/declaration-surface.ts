@@ -380,6 +380,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
     // emitter's `hasScheduler` / `hasStorage` — minus its `dependencies.has(...)`
     // arm, which is the very question being asked here.
     assertRequiredPackages(schema, declaredDependencies, {
+        agents: agents.length > 0,
         hasVectors: vectorStoreSupported,
         scheduler: featureUsage.scheduler || crons.length > 0,
         storage: featureUsage.storage || storageRulesMetadata.rules.length > 0 || Object.keys(buildStorageColumns(schema)).length > 0,

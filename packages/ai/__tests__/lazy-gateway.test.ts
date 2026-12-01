@@ -4,59 +4,50 @@ import type { AiBindingLike } from "../src/types";
 
 const state = vi.hoisted(() => {
     return {
+        created: 0,
         evaluated: [] as string[],
         failNextCreate: false,
     };
 });
 
-vi.mock(import("workers-ai-provider"), (() => {
-    state.evaluated.push("workers-ai-provider");
+vi.mock(import("agents/models/ai-sdk"), (() => {
+    state.evaluated.push("agents/models/ai-sdk");
 
     return {
-        createWorkersAI: (settings: { providers?: unknown }) => {
+        createAI: () => {
             if (state.failNextCreate) {
                 state.failNextCreate = false;
 
                 throw new Error("create failed");
             }
 
-            const tag = settings.providers === undefined ? "plain" : "gateway";
-            const provider = (modelId: string) => {
-                return {
-                    doGenerate: async () => {
-                        return { via: tag };
-                    },
-                    modelId,
-                    provider: `${tag}.chat`,
-                };
-            };
+            state.created += 1;
 
-            provider.textEmbeddingModel = (modelId: string) => {
-                return {
-                    doEmbed: async () => {
-                        return { via: tag };
-                    },
-                    maxEmbeddingsPerCall: tag === "gateway" ? 2048 : 3000,
-                    modelId,
-                    supportsParallelCalls: true,
-                };
-            };
+            const instance = state.created;
 
-            return provider;
+            return {
+                embedding: (modelId: string) => {
+                    return {
+                        doEmbed: async () => {
+                            return { instance };
+                        },
+                        maxEmbeddingsPerCall: 3000,
+                        modelId,
+                        supportsParallelCalls: true,
+                    };
+                },
+                languageModel: (modelId: string) => {
+                    return {
+                        doGenerate: async () => {
+                            return { instance, modelId };
+                        },
+                        modelId,
+                        provider: "cloudflare",
+                    };
+                },
+            };
         },
     };
-}) as never);
-
-vi.mock(import("workers-ai-provider/openai"), (() => {
-    state.evaluated.push("openai-plugin");
-
-    return { openai: {} };
-}) as never);
-
-vi.mock(import("workers-ai-provider/anthropic"), (() => {
-    state.evaluated.push("anthropic-plugin");
-
-    return { anthropic: {} };
 }) as never);
 
 vi.mock(import("@ai-sdk/openai"), (() => {
@@ -80,13 +71,13 @@ const binding: AiBindingLike = {
 interface Callable {
     doEmbed: (options: unknown) => Promise<unknown>;
     doGenerate: (options: unknown) => Promise<unknown>;
-    maxEmbeddingsPerCall: unknown;
 }
 
 const CF_ID = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
-describe("lazy gateway routing", () => {
+describe("lazy provider loading", () => {
     beforeEach(() => {
+        state.created = 0;
         state.failNextCreate = false;
     });
 
@@ -106,45 +97,49 @@ describe("lazy gateway routing", () => {
 
         await (ai.model("openai/gpt-4o") as unknown as Callable).doGenerate({});
 
-        expect(state.evaluated).toContain("workers-ai-provider");
-        expect(state.evaluated).toContain("openai-plugin");
+        expect(state.evaluated).toContain("agents/models/ai-sdk");
+        // A catalog slug runs on the binding's gateway path: no vendor SDK loads for it.
+        expect(state.evaluated).not.toContain("@ai-sdk/openai");
     });
 
-    it("routes a gateway slug through ctx.ai.workersai to the plugin-equipped instance", async () => {
+    it("serves Workers AI ids and gateway slugs from one provider instance", async () => {
+        expect.assertions(3);
+
+        const ai = createAi({ binding });
+
+        await expect((ai.workersai("openai/gpt-4o") as unknown as Callable).doGenerate({})).resolves.toStrictEqual({ instance: 1, modelId: "openai/gpt-4o" });
+        await expect((ai.workersai(CF_ID) as unknown as Callable).doGenerate({})).resolves.toStrictEqual({ instance: 1, modelId: CF_ID });
+        expect(state.created).toBe(1);
+    });
+
+    it("refuses a gateway slug as an embedding model, which the provider would send to a chat endpoint", () => {
         expect.assertions(2);
 
         const ai = createAi({ binding });
 
-        await expect((ai.workersai("openai/gpt-4o") as unknown as Callable).doGenerate({})).resolves.toStrictEqual({ via: "gateway" });
-        await expect((ai.workersai(CF_ID) as unknown as Callable).doGenerate({})).resolves.toStrictEqual({ via: "plain" });
+        expect(() => ai.embeddingModel("openai/text-embedding-3-small")).toThrow(/not a Workers AI embedding model/);
+        expect(state.created).toBe(0);
     });
 
-    it("resolves gateway embedding limits from the real model rather than the Workers AI constants", async () => {
-        expect.assertions(4);
+    it("reports Workers AI embedding limits without loading the provider", async () => {
+        expect.assertions(3);
 
         const ai = createAi({ binding });
-        const gateway = ai.embeddingModel("openai/text-embedding-3-small") as unknown as Callable;
-        const workersAi = ai.embeddingModel("@cf/baai/bge-base-en-v1.5") as unknown as Callable;
+        const embedding = ai.embeddingModel("@cf/baai/bge-base-en-v1.5") as unknown as Callable & { maxEmbeddingsPerCall: unknown };
 
-        expect(workersAi.maxEmbeddingsPerCall).toBe(3000);
-        expect(gateway.maxEmbeddingsPerCall).not.toBe(3000);
-        await expect(gateway.maxEmbeddingsPerCall).resolves.toBe(2048);
-        await expect(gateway.doEmbed({})).resolves.toStrictEqual({ via: "gateway" });
+        expect(embedding.maxEmbeddingsPerCall).toBe(3000);
+        expect(state.created).toBe(0);
+        await expect(embedding.doEmbed({})).resolves.toStrictEqual({ instance: 1 });
     });
 
     it("does not keep a rejected load: the next call through the same facade succeeds", async () => {
-        expect.assertions(4);
+        expect.assertions(2);
 
         const ai = createAi({ binding });
 
         state.failNextCreate = true;
 
         await expect((ai.workersai(CF_ID) as unknown as Callable).doGenerate({})).rejects.toThrow("create failed");
-        await expect((ai.workersai(CF_ID) as unknown as Callable).doGenerate({})).resolves.toStrictEqual({ via: "plain" });
-
-        state.failNextCreate = true;
-
-        await expect((ai.workersai("openai/gpt-4o") as unknown as Callable).doGenerate({})).rejects.toThrow("create failed");
-        await expect((ai.workersai("openai/gpt-4o") as unknown as Callable).doGenerate({})).resolves.toStrictEqual({ via: "gateway" });
+        await expect((ai.workersai(CF_ID) as unknown as Callable).doGenerate({})).resolves.toStrictEqual({ instance: 1, modelId: CF_ID });
     });
 });

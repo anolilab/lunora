@@ -416,7 +416,13 @@ const PNPM_BUILT_DEPENDENCIES: ReadonlyArray<string> = [
  * pnpm v11 errors on any unlisted build script when an `allowBuilds` map exists —
  * so denying (`false`) keeps `pnpm install` non-interactive AND compiler-free.
  */
-const PNPM_DENIED_BUILD_DEPENDENCIES: ReadonlyArray<string> = ["cpu-features", "protobufjs", "ssh2"];
+const PNPM_DENIED_BUILD_DEPENDENCIES: ReadonlyArray<string> = [
+    // The AI add-on's `agents` dependency ships core-js-pure, whose install script is a banner it does not need.
+    "core-js-pure",
+    "cpu-features",
+    "protobufjs",
+    "ssh2",
+];
 
 /** File pnpm reads its settings from. */
 const PNPM_WORKSPACE_FILENAME = "pnpm-workspace.yaml";

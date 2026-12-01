@@ -94,6 +94,23 @@ describe("createAi", () => {
             expect(settingsCalls).toStrictEqual([{ rejectIfBusy: true }, undefined, undefined]);
         });
 
+        it("adds no gateway metadata to a supplied provider's settings", () => {
+            expect.assertions(1);
+
+            const settingsCalls: unknown[] = [];
+            const provider = ((modelId: string, settings?: Record<string, unknown>) => {
+                settingsCalls.push(settings);
+
+                return { __model: modelId } as unknown as LanguageModel;
+            }) as WorkersAiProviderLike;
+            const ai = createAi({ metadata: { functionPath: "chat:send", traceId: "a".repeat(32) }, provider });
+
+            ai.model("@cf/meta/llama-3.1-8b-instruct", { rejectIfBusy: true });
+            ai.model("@cf/meta/llama-3.1-8b-instruct");
+
+            expect(settingsCalls).toStrictEqual([{ rejectIfBusy: true }, undefined]);
+        });
+
         it("passes a bring-your-own AI SDK model straight through (no provider call)", () => {
             expect.assertions(2);
 
@@ -178,7 +195,7 @@ describe("createAi", () => {
             expect(provider.embedCalls).toStrictEqual([]);
         });
 
-        it("throws a clear LunoraError when the provider has no textEmbeddingModel", () => {
+        it("throws a clear LunoraError when the provider has no embedding factory", () => {
             expect.assertions(2);
 
             const provider = ((modelId: string) => ({ __model: modelId }) as unknown as LanguageModel) as WorkersAiProviderLike;
@@ -186,7 +203,7 @@ describe("createAi", () => {
 
             // A LunoraError (not a raw TypeError) so the runtime's toErrorBody and the
             // CLI's renderLunoraError surface the curated catalog title/hint.
-            expect(() => ai.embeddingModel("@cf/baai/bge-base-en-v1.5")).toThrow(/does not expose `textEmbeddingModel`/);
+            expect(() => ai.embeddingModel("@cf/baai/bge-base-en-v1.5")).toThrow(/exposes neither `embedding` nor `textEmbeddingModel`/);
 
             let caught: unknown;
 
@@ -480,7 +497,7 @@ describe("createAi", () => {
             expect.assertions(2);
 
             const binding = fakeBinding();
-            // No `provider` → createAi must construct one via createWorkersAI and
+            // No `provider` → createAi must construct one via the Agents SDK and
             // expose it. We only assert it produced a callable provider; the real
             // provider's model objects are opaque AI SDK internals.
             const ai = createAi({ binding });

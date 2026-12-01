@@ -97,7 +97,8 @@
         "react": "catalog:frontend",
         "react-reconciler": "catalog:cli",
         "smol-toml": "catalog:cli",
-        "ts-morph": "catalog:tooling"
+        "ts-morph": "catalog:tooling",
+        "yaml": "catalog:content"
     },
     "devDependencies": {
         "@codspeed/vitest-plugin": "catalog:test",

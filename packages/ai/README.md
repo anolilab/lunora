@@ -36,23 +36,25 @@
 
 ---
 
-A small AI helper for Lunora, built on the [Vercel AI SDK](https://ai-sdk.dev) v7 core and Cloudflare's official [`workers-ai-provider`](https://github.com/cloudflare/ai). Call `generateText`/`streamText`/`generateObject`/`embed`/`tool` from any function handler. **Cloudflare Workers AI is the zero-config default**, but the helper is provider-agnostic: every call takes either a Workers AI model id (a string) or any AI SDK model object — `@ai-sdk/openai`, `@ai-sdk/anthropic`, OpenRouter, … — so apps are never locked to Workers AI. Pair `embed` with [`@lunora/bindings/vectors`](https://www.npmjs.com/package/@lunora/bindings) for RAG.
+A small AI helper for Lunora, built on the [Vercel AI SDK](https://ai-sdk.dev) v7 core and the Workers AI provider from Cloudflare's [Agents SDK](https://developers.cloudflare.com/agents/models/ai-sdk/) (`agents/models/ai-sdk`). Call `generateText`/`streamText`/`generateObject`/`embed`/`tool` from any function handler. **Cloudflare Workers AI is the zero-config default**, but the helper is provider-agnostic: every call takes either a Workers AI model id (a string) or any AI SDK model object — `@ai-sdk/openai`, `@ai-sdk/anthropic`, OpenRouter, … — so apps are never locked to Workers AI. Pair `embed` with [`@lunora/bindings/vectors`](https://www.npmjs.com/package/@lunora/bindings) for RAG.
 
 Part of the [Lunora](https://github.com/anolilab/lunora) framework — a type-safe, real-time backend on Cloudflare Workers + Durable Objects with a Vite-first DX.
 
 ## Install
 
 ```sh
-npm install @lunora/ai
+npm install @lunora/ai agents
 ```
 
 ```sh
-yarn add @lunora/ai
+yarn add @lunora/ai agents
 ```
 
 ```sh
-pnpm add @lunora/ai
+pnpm add @lunora/ai agents
 ```
+
+`agents` (Cloudflare's Agents SDK) is an optional peer that carries the Workers AI provider. Any app that uses `ctx.ai` or declares an agent needs it, even for `ctx.ai.run` alone, because the generated `ctx.ai` puts that provider in the Worker bundle; `lunora codegen` stops with an error naming the package when it is missing. Under pnpm 11, deny its `core-js-pure` install script (a donation banner) with `allowBuilds: { core-js-pure: false }` in `pnpm-workspace.yaml`.
 
 Other providers need no extra install: `ctx.ai.model("anthropic/claude-sonnet-5")` routes through Cloudflare AI Gateway (see below).
 
