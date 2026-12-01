@@ -2215,6 +2215,35 @@ describe("rls — batch writes reach the writer as one call", () => {
         ]);
     });
 
+    it("deleteMany hands each policy row's delete verdict to the writer, for the store to take on the row it deletes", async () => {
+        expect.assertions(3);
+
+        const database = createFakeDatabase([
+            { _id: "d1", ownerId: "u1", table: "documents" },
+            { _id: "d2", ownerId: "u1", table: "documents" },
+        ]);
+        const received: (ReadonlyMap<string, (row: Record<string, unknown>) => boolean> | undefined)[] = [];
+        const recordDeleteMany = database.writer.deleteMany;
+
+        database.writer.deleteMany = async (table, ids, options) => {
+            received.push((options as { verify?: ReadonlyMap<string, (row: Record<string, unknown>) => boolean> } | undefined)?.verify);
+
+            return recordDeleteMany(table, ids, options);
+        };
+
+        const handler = lunora.mutation
+            .use(rlsForTest<TestContext>([deleteOwn]))
+            .mutation(async ({ ctx }) => ctx.db.deleteMany("documents", ["d1", "absent", "d2"]));
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).resolves.toStrictEqual({ deleted: 3 });
+
+        const verify = received[0];
+
+        expect([...(verify?.keys() ?? [])]).toStrictEqual(["d1", "d2"]);
+        // A row handed to someone else between the gate and the delete fails its verdict there.
+        expect([verify?.get("d2")?.({ ownerId: "u1" }), verify?.get("d2")?.({ ownerId: "u2" })]).toStrictEqual([true, false]);
+    });
+
     it("patchMany gates a repeated id on the row its earlier patch leaves, as a single patch after another would", async () => {
         expect.assertions(3);
 

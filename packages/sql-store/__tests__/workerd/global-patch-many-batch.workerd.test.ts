@@ -130,7 +130,7 @@ describe("batched .global() patchMany on D1 in workerd", () => {
 
         await writer.patchMany?.(table, edits(ids));
 
-        expect(seen.message).toContain("__lunora_patch_batch_conflict__");
+        expect(seen.message).toContain("__lunora_batch_version_conflict__");
         // Nothing of the aborted batch landed: rows 0-5, whose guards passed, were rolled back with it.
         expect({ bodies: seen.atAbort, records: seen.recordsAtAbort }).toStrictEqual({
             bodies: documents(10).map((document, index) => (index === 6 ? "concurrent" : document["body"])),

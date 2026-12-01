@@ -94,6 +94,45 @@ interface PatchWriteOptions {
     verify?: PatchVerifier;
 }
 
+/** Structural mirror of `@lunora/shard-engine`'s `DeleteVerifier`: a delete verdict the store takes on the row it reads. */
+type DeleteVerifier = (row: Record<string, unknown>) => boolean;
+
+/** Both delete verdicts have to pass, as {@link bothVerify} requires of patch verdicts. */
+const bothDeleteVerify = (caller: DeleteVerifier | undefined, policy: DeleteVerifier | undefined): DeleteVerifier | undefined =>
+    caller === undefined || policy === undefined ? (caller ?? policy) : (row) => caller(row) && policy(row);
+
+/** The verdicts of `ids` that carry one, as `deleteMany` options; none when no id does. */
+const verdictsOf = (ids: ReadonlyArray<string>, verify: ReadonlyMap<string, DeleteVerifier>): { verify?: ReadonlyMap<string, DeleteVerifier> } => {
+    const picked = new Map<string, DeleteVerifier>();
+
+    for (const id of ids) {
+        const verdict = verify.get(id);
+
+        if (verdict !== undefined) {
+            picked.set(id, verdict);
+        }
+    }
+
+    return picked.size > 0 ? { verify: picked } : {};
+};
+
+/** Delete one writer's group of decided ids, each policy row with its verdict for the store to take again. */
+const deleteGroup = async (writer: RlsDatabase, table: string, group: ReadonlyArray<string>, verify: ReadonlyMap<string, DeleteVerifier>): Promise<void> => {
+    // The type requires a batch delete, but a structural writer handed in at runtime may omit it.
+    if (typeof writer.deleteMany === "function") {
+        await writer.deleteMany(table, group, { limit: Number.POSITIVE_INFINITY, ...verdictsOf(group, verify) });
+
+        return;
+    }
+
+    for (const id of group) {
+        const verdict = verify.get(id);
+
+        // eslint-disable-next-line no-await-in-loop -- sequential, mirrors looped single deletes
+        await writer.delete(table, id, verdict === undefined ? undefined : { verify: verdict });
+    }
+};
+
 /** A caller's own post-image check and the policy's both have to pass; either alone must not replace the other. */
 const bothVerify = (caller: PatchVerifier | undefined, policy: PatchVerifier | undefined): PatchVerifier | undefined =>
     caller === undefined || policy === undefined ? (caller ?? policy) : (previous, next) => caller(previous, next) && policy(previous, next);
@@ -269,10 +308,15 @@ interface DatabaseWriterLike {
     assertPatchAllowed?: (table: string, id: string) => Promise<void>;
     count: (tableName: string, whereOrArgs?: CountArgs | WhereInput) => Promise<number>;
 
-    delete: (table: string, id: string, options?: { hard?: boolean }) => Promise<void>;
+    delete: (table: string, id: string, options?: { hard?: boolean; verify?: DeleteVerifier }) => Promise<void>;
     /** Uncapped, chunked erase of a whole table. The RLS wrapper gates each row like a single delete. */
     deleteAll?: (tableName: string, options?: { chunkSize?: number; hard?: boolean }) => Promise<{ deleted: number }>;
-    deleteMany: (table: string, ids: ReadonlyArray<string>, options?: { limit?: number }) => Promise<{ deleted: number }>;
+    /** `verify` maps an id to the delete verdict the store takes on the row it reads, as `delete`'s is. */
+    deleteMany: (
+        table: string,
+        ids: ReadonlyArray<string>,
+        options?: { limit?: number; verify?: ReadonlyMap<string, DeleteVerifier> },
+    ) => Promise<{ deleted: number }>;
 
     /**
      * Tables a chunked delete cannot trust a page-wide row image for: `.global()` tables and tables whose delete can
@@ -1480,29 +1524,29 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
             assertBatchLimit(ids.length, options?.limit, "deleteMany");
 
             // Every id is located + policy-checked before any is deleted, so a denial throws the first denied
-            // id's FORBIDDEN with nothing written, in an action too. Each row is then deleted after its own
-            // check exactly as a single `delete()` is: the batch adds no read-then-write window a single
-            // delete does not have (see `decideById`'s TOCTOU note). `table` scopes each id.
+            // id's FORBIDDEN with nothing written, in an action too. A policy row's verdict then goes with its id
+            // for the store to take again on the row it reads just before deleting it: the row can change after
+            // this check, and the batched delete holds each such row to the read it decided on. `table` scopes
+            // each id.
             const decided: { item: string; writer: RlsDatabase }[] = [];
+            const verify = new Map<string, DeleteVerifier>();
 
             for (const id of ids) {
                 // eslint-disable-next-line no-await-in-loop -- sequential per-row policy gate, so the first denied id is the one reported
-                const { writer } = await decideById(table, id, "delete");
+                const { owner, writer } = await decideById(table, id, "delete");
+                // An outer `rls()` step's verdict has to pass too, as on a single patch.
+                const verdict = bothDeleteVerify(options?.verify?.get(id), owner === undefined ? undefined : (row) => allowsWrite(owner, "delete", row));
+
+                if (verdict !== undefined) {
+                    verify.set(id, verdict);
+                }
 
                 decided.push({ item: id, writer });
             }
 
             for (const [writer, group] of groupByWriter(decided)) {
-                // The type requires a batch delete, but a structural writer handed in at runtime may omit it.
-                if (typeof writer.deleteMany === "function") {
-                    // eslint-disable-next-line no-await-in-loop -- at most two groups, base before raw (see `groupByWriter`)
-                    await writer.deleteMany(table, group, { limit: Number.POSITIVE_INFINITY });
-                } else {
-                    for (const id of group) {
-                        // eslint-disable-next-line no-await-in-loop -- sequential, mirrors looped single deletes
-                        await writer.delete(table, id);
-                    }
-                }
+                // eslint-disable-next-line no-await-in-loop -- at most two groups, base before raw (see `groupByWriter`)
+                await deleteGroup(writer, table, group, verify);
             }
 
             return { deleted: ids.length };

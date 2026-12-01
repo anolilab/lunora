@@ -32,6 +32,7 @@ import type {
     CrossShardCountArgs,
     CrossShardReadArgs,
     DatabaseWriterLike,
+    DeleteVerifier,
     GroupByEntry,
     GroupByOptions,
     NullPlacement,
@@ -1603,22 +1604,29 @@ const packWriteBatches = (units: ReadonlyArray<WriteUnit>): WriteUnit[] => {
 };
 
 /**
- * The JSON path a batched patch row's guard hands `json_extract` when the row's UPDATE missed its version check
+ * The JSON path a batched row's guard hands `json_extract` when its guarded UPDATE or DELETE missed its version check
  * (`changes()` is not 1). It is not a valid path, so the statement fails with an error that names it ("bad JSON path:
  * '…'") and the batch's transaction rolls back whole; the writer tells that abort from any other failure by this name.
  * `changes()` is not a constant, so SQLite cannot evaluate the expression ahead of the statement that holds it.
  */
-const PATCH_BATCH_CONFLICT = "__lunora_patch_batch_conflict__";
+const BATCH_VERSION_CONFLICT = "__lunora_batch_version_conflict__";
 
-/** Whether `error`, or an error it wraps, is the abort a batched patch's guard raised on a missed version check. */
-const isPatchBatchConflict = (error: unknown): boolean => {
+/** Whether `error`, or an error it wraps, is the abort a batched row's guard raised on a missed version check. */
+const isBatchVersionConflict = (error: unknown): boolean => {
     for (let current: unknown = error, depth = 0; current instanceof Error && depth < 5; current = current.cause, depth += 1) {
-        if (current.message.includes(PATCH_BATCH_CONFLICT)) {
+        if (current.message.includes(BATCH_VERSION_CONFLICT)) {
             return true;
         }
     }
 
     return false;
+};
+
+/** The caller's delete verdict on the row as read; `false`, or a row that cannot be decoded, refuses like the RLS gate. */
+const assertDeleteAllowed = (verify: DeleteVerifier | undefined, row: Record<string, unknown> | null | undefined): void => {
+    if (verify !== undefined && (row === null || row === undefined || !verify(row))) {
+        throw new LunoraError("FORBIDDEN", "delete denied by policy");
+    }
 };
 
 /** A refused batch is a `400`, as on the shard writer, so the caller sees a clear failure rather than a silent slow path. */
@@ -3910,24 +3918,99 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
     };
 
     /**
+     * The statement after a batched row's guarded UPDATE or DELETE: its change record when CDC is on, else a bare
+     * check. Either way it fails with {@link BATCH_VERSION_CONFLICT} unless the write changed exactly one row, aborting
+     * the batch, so a record is only ever written for a row whose version check held.
+     */
+    const batchRowGuard = (tableName: string, id: string, op: "delete" | "update", doc: Record<string, unknown> | undefined): SQL => {
+        const check = sql`json_extract('{}', CASE WHEN changes() = 1 THEN '$' ELSE ${sql.raw(`'${BATCH_VERSION_CONFLICT}'`)} END) IS NOT NULL`;
+
+        if (!cdcEnabled) {
+            return sql`SELECT 1 WHERE ${check}`;
+        }
+
+        // eslint-disable-next-line unicorn/no-null -- SQL NULL is a delete's post-image, as `cdcAppendSql` writes it.
+        const postImage = doc === undefined ? null : encodeCdcDocJson(doc);
+
+        return sql`INSERT INTO ${sql.identifier(CDC_LOG_TABLE)} (${identifierList(["ts", "table", "id", "op", "doc"])}) SELECT ${clock()}, ${tableName}, ${id}, ${op}, ${postImage} WHERE ${check}`;
+    };
+
+    /**
+     * Read `ids` once and take each one's `verify` on the row read, as `delete` takes it; then one guarded
+     * `DELETE … WHERE id IS ? AND _version IS ?` per row, followed by {@link batchRowGuard}, which aborts the batch
+     * should the row have moved since this read. An id with no row is a no-op, as for `delete`.
+     */
+    const checkedDeleteUnits = async (
+        tableName: string,
+        ids: ReadonlyArray<string>,
+        verify: ReadonlyMap<string, DeleteVerifier> | undefined,
+    ): Promise<WriteUnit[]> => {
+        const definition = schema.tables[tableName];
+
+        if (ids.length === 0 || definition === undefined) {
+            return [];
+        }
+
+        const snapshots = new Map<string, Record<string, unknown>>();
+
+        for (let start = 0; start < ids.length; start += MAX_BOUND_PARAMETERS) {
+            const chunk = ids.slice(start, start + MAX_BOUND_PARAMETERS);
+            // eslint-disable-next-line no-await-in-loop -- one read per chunk under the bind limit, before anything is written
+            const rows = await queryAll(
+                writeSnapshotExec,
+                dialect,
+                sql`SELECT * FROM ${sql.identifier(tableName)} WHERE ${sql.identifier("id")} IN (${bindList(chunk)})`,
+            );
+
+            for (const row of rows) {
+                snapshots.set(String(row["id"]), row);
+            }
+        }
+
+        return ids.flatMap((id) => {
+            const snapshot = snapshots.get(id);
+
+            if (snapshot === undefined) {
+                return [];
+            }
+
+            assertDeleteAllowed(verify?.get(id), decodeRow(definition, snapshot));
+
+            return [
+                {
+                    ids: [id],
+                    statements: [guardedWriteSql(tableName, "DELETE", undefined, snapshot, undefined), batchRowGuard(tableName, id, "delete", undefined)],
+                },
+            ];
+        });
+    };
+
+    /**
      * Delete `ids` (distinct) as `DELETE … WHERE id IN (…)` statements in batches of at most
      * {@link MAX_INSERT_BATCH_STATEMENTS} statements. With CDC on, each DELETE is preceded by an `INSERT … SELECT`
      * of the change records of the rows it is about to remove: within the batch's transaction that is exactly the
      * rows that exist, so an unknown id gets no record, without a read first. The records keep input order.
+     * An id `verify` names goes through {@link checkedDeleteUnits} instead: read, decided, and deleted under its
+     * version; a moved row aborts its batch, whose rows then take `deleteRow` one by one.
      * Each batch is announced through `onWrite` and `onStored` as it commits.
      */
     const deleteRowsBatched = async (
         tableName: string,
         ids: ReadonlyArray<string>,
+        verify: ReadonlyMap<string, DeleteVerifier> | undefined,
         onStored: ((ids: ReadonlyArray<string>) => void) | undefined,
+        deleteRow: (id: string) => Promise<void>,
     ): Promise<void> => {
         const table = sql.identifier(tableName);
         // A record statement binds its timestamp, table name and op besides the ids.
         const perStatement = MAX_BOUND_PARAMETERS - 3;
-        const units: WriteUnit[] = [];
+        const checked = ids.filter((id) => verify?.has(id) === true);
+        // Checked rows are read and decided before anything is sent, so a refusal deletes nothing.
+        const units: WriteUnit[] = await checkedDeleteUnits(tableName, checked, verify);
+        const unchecked = ids.filter((id) => verify?.has(id) !== true);
 
-        for (let start = 0; start < ids.length; start += perStatement) {
-            const chunk = ids.slice(start, start + perStatement);
+        for (let start = 0; start < unchecked.length; start += perStatement) {
+            const chunk = unchecked.slice(start, start + perStatement);
             const statements: SQL[] = [];
 
             if (cdcEnabled) {
@@ -3950,8 +4033,20 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 // eslint-disable-next-line no-await-in-loop -- batches commit in input order, each one D1 transaction
                 await runInOrder(exec, dialect, batch.statements);
             } catch (error) {
-                settleAbandonedWrite(error, tableName, true);
-                mapWriteError(dialect, error, tableName);
+                if (!isBatchVersionConflict(error)) {
+                    settleAbandonedWrite(error, tableName, true);
+                    mapWriteError(dialect, error, tableName);
+                }
+
+                // A checked row moved since its read: the batch rolled back whole, and its rows take `delete` one by
+                // one, which reads each again and takes its verdict on that read.
+                for (const id of batch.ids) {
+                    // eslint-disable-next-line no-await-in-loop -- the per-row path, in order: a refusal stops at its row
+                    await deleteRow(id);
+                    onStored?.([id]);
+                }
+
+                continue;
             }
 
             options.onWrite?.(tableName);
@@ -4012,21 +4107,8 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
     };
 
     /**
-     * The statement after a batched row's guarded UPDATE: its change record when CDC is on, else a bare check. Either
-     * way it fails with {@link PATCH_BATCH_CONFLICT} unless the UPDATE changed exactly one row, aborting the batch, so
-     * a record is only ever written for a row whose version check held.
-     */
-    const patchBatchGuard = (tableName: string, id: string, merged: Record<string, unknown>): SQL => {
-        const check = sql`json_extract('{}', CASE WHEN changes() = 1 THEN '$' ELSE ${sql.raw(`'${PATCH_BATCH_CONFLICT}'`)} END) IS NOT NULL`;
-
-        return cdcEnabled
-            ? sql`INSERT INTO ${sql.identifier(CDC_LOG_TABLE)} (${identifierList(["ts", "table", "id", "op", "doc"])}) SELECT ${clock()}, ${tableName}, ${id}, ${"update"}, ${encodeCdcDocJson(merged)} WHERE ${check}`
-            : sql`SELECT 1 WHERE ${check}`;
-    };
-
-    /**
      * Read every row of `patches` once, prepare each as `patch` would, then write them as guarded UPDATEs, each
-     * followed by {@link patchBatchGuard}, in batches of at most {@link MAX_INSERT_BATCH_STATEMENTS} statements. A row
+     * followed by {@link batchRowGuard}, in batches of at most {@link MAX_INSERT_BATCH_STATEMENTS} statements. A row
      * that moved since the read aborts its batch whole (D1 runs a batch as one transaction); that batch's rows then go
      * through `patch` one by one, which re-reads each and raises `ConflictError` exactly where `patch` would. Each
      * committed batch is announced through `onWrite` and `onStored`.
@@ -4064,7 +4146,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 ids: [id],
                 statements: [
                     guardedWriteSql(tableName, "UPDATE", patchAssignments(definition, merged), snapshot, undefined),
-                    patchBatchGuard(tableName, id, merged),
+                    batchRowGuard(tableName, id, "update", merged),
                 ],
             };
         });
@@ -4075,7 +4157,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 // eslint-disable-next-line no-await-in-loop -- batches commit in input order, each one D1 transaction
                 await runInOrder(exec, dialect, batch.statements);
             } catch (error) {
-                if (!isPatchBatchConflict(error)) {
+                if (!isBatchVersionConflict(error)) {
                     settleAbandonedWrite(error, tableName, true);
                     mapWriteError(dialect, error, tableName);
                 }
@@ -4320,6 +4402,10 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 return;
             }
 
+            // The caller's verdict, taken on the row this delete is guarded on: the version check below holds the
+            // delete to this read, so the verdict is about the row that goes.
+            assertDeleteAllowed(deleteOptions?.verify, existing);
+
             // `before` fires ahead of cascade resolution so a throwing guard
             // aborts the delete before any holder rows are touched.
             if (hasMatchingTrigger(tableName, "before", "delete")) {
@@ -4451,10 +4537,16 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
             const tableName = await resolveGlobalTable(table);
 
+            const verifyOf = (id: string): { verify: DeleteVerifier } | undefined => {
+                const verify = batchOptions?.verify?.get(id);
+
+                return verify === undefined ? undefined : { verify };
+            };
+
             if (tableName === undefined || !deleteBatchEligible(tableName)) {
                 for (const id of ids) {
                     // eslint-disable-next-line no-await-in-loop -- sequential by design: each row's cascade and companions land before the next
-                    await writer.delete(table, id);
+                    await writer.delete(table, id, verifyOf(id));
                     batchOptions?.onStored?.([id]);
                 }
 
@@ -4468,7 +4560,9 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 return { deleted: 0 };
             }
 
-            await deleteRowsBatched(tableName, distinct, batchOptions?.onStored);
+            await deleteRowsBatched(tableName, distinct, batchOptions?.verify, batchOptions?.onStored, async (id) =>
+                writer.delete(tableName, id, verifyOf(id)),
+            );
             await afterBaseRowCommitted(tableName, distinct.at(-1) as string, sweepCdcRetention);
 
             return { deleted: ids.length };
