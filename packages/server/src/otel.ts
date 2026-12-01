@@ -42,7 +42,6 @@
  * so a second copy in the tree would silently split it.
  */
 import type {
-    AnyValue,
     Attributes,
     Context,
     Exception,
@@ -348,7 +347,9 @@ class BridgeSpan implements Span {
         });
     }
 
-    public setAttribute(key: string, value: AnyValue): this {
+    // `unknown`, not the API's `AnyValue`: that name only exists from 1.10, and `unknown` is
+    // what it aliases there, so the bridge still type-checks for an app on 1.9.
+    public setAttribute(key: string, value: unknown): this {
         this.write((handle) => {
             handle.setAttribute(key, toSpanAttributeValue(value));
         });
