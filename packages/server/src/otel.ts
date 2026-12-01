@@ -42,8 +42,8 @@
  * so a second copy in the tree would silently split it.
  */
 import type {
+    AnyValue,
     Attributes,
-    AttributeValue,
     Context,
     Exception,
     Link,
@@ -280,7 +280,7 @@ class BridgeSpan implements Span {
         });
     }
 
-    public setAttribute(key: string, value: AttributeValue): this {
+    public setAttribute(key: string, value: AnyValue): this {
         this.write((handle) => {
             handle.setAttribute(key, Array.isArray(value) ? value.map(String).join(",") : value);
         });

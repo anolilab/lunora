@@ -81,9 +81,11 @@ overrides:
   jose: 6.2.18
   # One copy of `@opentelemetry/api` across the graph. `@better-auth/core` declares it
   # as an optional peer (`^1.9.0`), and with autoInstallPeers pnpm fills that peer at
-  # the newest matching release (1.10.0), so drizzle and better-auth then resolve
-  # against two different `@opentelemetry/api` instances and their types diverge.
-  "@opentelemetry/api": 1.9.1
+  # the newest matching release, so drizzle and better-auth then resolve against two
+  # different `@opentelemetry/api` instances and their types diverge. The OTel SDK 2.x line
+  # (via @netlify/otel and @sentry/node) still peers `<1.10.0`; the override rewrites those
+  # peers too. Keep in lockstep with `catalogs.otel`.
+  "@opentelemetry/api": 1.10.0
   # One copy of `kysely`. `@better-auth/core` takes it as a peer, and one consumer still
   # resolves 0.29.6 while the `sql` catalog is 0.29.8; the two instances give
   # `@better-auth/core` two peer contexts whose types do not unify in @lunora/auth.
@@ -549,10 +551,8 @@ catalogs:
     # has `@opentelemetry/api` keeps exactly one copy: the API relies on a
     # module-global registry, and two instances mean a library's spans register
     # against a provider nobody reads.
-    # Held at 1.9.1, with the override above: 1.10.0 deprecates `AttributeValue` for `AnyValue`,
-    # which only exists from 1.10.0, while @lunora/server peers `^1.9.0`. Switching means raising
-    # that peer floor.
-    "@opentelemetry/api": 1.9.1
+    # @lunora/server uses `AnyValue`, which only exists from 1.10.0, so its peer floor is `^1.10.0`.
+    "@opentelemetry/api": 1.10.0
   tooling:
     # Sqlite driver shared by @lunora/auth (Kysely test adapter) and
     # @lunora/platform-node (the Node host's durable storage).
