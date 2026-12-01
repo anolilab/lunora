@@ -915,7 +915,8 @@ export interface DatabaseWriterLike {
      * companions and write report; inside one, the throw rolls the whole batch back unless the caller
      * catches it, and the rows already written get their companions either way (a write report sent
      * for one of them is not taken back if the transaction then rolls back). A `.global()`
-     * table's rows go to D1 one at a time, outside any transaction, so earlier rows stay either way.
+     * table's rows go to D1 outside the DO's transaction: as one atomic batch per at most 100 statements
+     * where the D1 writer can batch the table, else one row at a time, so rows already stored stay either way.
      */
     insertManyUnsafe?: (
         tableName: string,
