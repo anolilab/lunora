@@ -54,7 +54,7 @@ yarn add @lunora/ai agents
 pnpm add @lunora/ai agents
 ```
 
-`agents` (Cloudflare's Agents SDK) is an optional peer that carries the Workers AI provider: install it for any model id, `@cf/…` or `"<provider>/<model>"`. Without it a model call throws an `ENV_INVALID` error naming the package. Under pnpm 11, deny its `core-js-pure` install script (a donation banner) with `allowBuilds: { core-js-pure: false }` in `pnpm-workspace.yaml`.
+`agents` (Cloudflare's Agents SDK) is an optional peer that carries the Workers AI provider. Any app that uses `ctx.ai` or declares an agent needs it, even for `ctx.ai.run` alone, because the generated `ctx.ai` puts that provider in the Worker bundle; `lunora codegen` stops with an error naming the package when it is missing. Under pnpm 11, deny its `core-js-pure` install script (a donation banner) with `allowBuilds: { core-js-pure: false }` in `pnpm-workspace.yaml`.
 
 Other providers need no extra install: `ctx.ai.model("anthropic/claude-sonnet-5")` routes through Cloudflare AI Gateway (see below).
 

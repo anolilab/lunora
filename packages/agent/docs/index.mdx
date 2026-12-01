@@ -15,8 +15,9 @@ pnpm add @lunora/agent agents
 ```
 
 An agent's model calls go through `@lunora/ai`, whose Workers AI provider comes
-from `agents` (Cloudflare's Agents SDK), an optional peer of both packages, so
-install it alongside.
+from `agents` (Cloudflare's Agents SDK), an optional peer of both packages.
+Install it alongside: every declared agent puts that provider in the Worker
+bundle, so `lunora codegen` stops with an error naming the package without it.
 
 ## Declaring an agent
 

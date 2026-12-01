@@ -21,10 +21,12 @@ pnpm add @lunora/ai agents
 
 Model ids (`@cf/…`, `"<provider>/<model>"` slugs and `dynamic/<route>`) resolve
 through the Workers AI provider in Cloudflare's `agents` package, an optional peer
-of `@lunora/ai`. Install it for model calls; without it a model call throws an
-`ENV_INVALID` error naming the package. An AI SDK model object you build yourself,
-the `LUNORA_AI_PROXY_URL` proxy, `ctx.ai.run`, `ctx.ai.websearch` and
-`ctx.ai.toMarkdown` do not need it.
+of `@lunora/ai`. Any app that uses `ctx.ai` or declares an agent needs it, even if
+it only calls `ctx.ai.run`: the generated `ctx.ai` puts that provider in the
+Worker bundle, and the bundler cannot resolve it otherwise. `lunora codegen` stops
+with an error naming the package when it is missing. Only an app that builds
+`createAi` itself and never makes a model call can do without it; such an app gets
+an `ENV_INVALID` error naming the package if it calls a model anyway.
 
 `agents` depends on `core-js-pure`, whose install script pnpm 11 refuses until
 you decide on it. It is a donation banner, so deny it in `pnpm-workspace.yaml`:

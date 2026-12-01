@@ -141,7 +141,7 @@ const loadCloudflareAi = (): NonNullable<typeof cloudflareAiModule> => {
         if (isPackageMissing(error, "agents")) {
             throw new LunoraError(
                 "ENV_INVALID",
-                `@lunora/ai: Workers AI models need the \`agents\` package (${AGENTS_PEER_RANGE}), an optional peer of @lunora/ai — install it with \`pnpm add agents\``,
+                `@lunora/ai: the Workers AI provider comes from the \`agents\` package (${AGENTS_PEER_RANGE}), an optional peer of @lunora/ai that an app using \`ctx.ai\` or an agent must install — install it with \`pnpm add agents\``,
                 { cause: error },
             );
         }
