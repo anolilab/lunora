@@ -1,12 +1,13 @@
 import { LunoraProvider } from "@lunora/react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ArchitectureManifest } from "../../../../../shared/architecture-manifest";
 import { EDGE_KINDS } from "../../../../../shared/architecture-manifest";
 import { layoutArchitecture, linkFor, parseArchitecture } from "../../../src/features/architecture/architecture-model";
 import ArchitecturePanel from "../../../src/features/architecture/architecture-panel";
+import { exportDiagramAsPng, PNG_EXPORT_TIMEOUT_MS } from "../../../src/features/schema/diagram-export";
 import type { MockClientHooks } from "../../mock-client";
 import { createMockClient } from "../../mock-client";
 
@@ -183,5 +184,76 @@ describe("architecture diagram interactions", () => {
         const error = await screen.findByTestId("architecture-export-error");
 
         expect(error.textContent).toBe("Export failed: rasteriser unavailable");
+    });
+});
+
+describe("png export bound", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    it("rejects an export whose rasteriser never settles once the limit passes", async () => {
+        expect.assertions(1);
+
+        vi.useFakeTimers();
+        toBlobSpy.mockReturnValueOnce(new Promise<never>(() => {}));
+
+        let outcome: unknown = "pending";
+        exportDiagramAsPng(globalThis.document.createElement("div"), []).catch((error: unknown) => {
+            outcome = error;
+        });
+
+        await vi.advanceTimersByTimeAsync(PNG_EXPORT_TIMEOUT_MS);
+
+        // Read the outcome instead of awaiting the export: an export that never settles must fail here, not hang.
+        expect(outcome).toStrictEqual(expect.objectContaining({ message: "PNG export timed out" }));
+    });
+
+    it("leaves only the revoke timer behind when the rasteriser finishes in time", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers();
+        // jsdom answers a download-link click with a navigation timer of its own; keep it out of the count.
+        vi.spyOn(globalThis.HTMLAnchorElement.prototype, "click").mockReturnValue(undefined);
+        vi.spyOn(globalThis.URL, "createObjectURL").mockReturnValue("blob:fake");
+        const revokeObjectURL = vi.spyOn(globalThis.URL, "revokeObjectURL").mockReturnValue(undefined);
+
+        toBlobSpy.mockResolvedValueOnce(new Blob(["png"]));
+
+        await exportDiagramAsPng(globalThis.document.createElement("div"), []);
+
+        // The one timer left is the 0 ms object-URL revoke the export schedules after the download.
+        expect(vi.getTimerCount()).toBe(1);
+
+        vi.runOnlyPendingTimers();
+
+        expect(revokeObjectURL).toHaveBeenCalledWith("blob:fake");
+    });
+
+    it("shows the timeout in the panel's export error", async () => {
+        expect.assertions(1);
+
+        toBlobSpy.mockReturnValueOnce(new Promise<never>(() => {}));
+
+        render(renderPanel(createMockClient({}), MANIFEST));
+
+        fireEvent.click(await screen.findByTestId("architecture-export-trigger"));
+
+        const png = await screen.findByTestId("architecture-export-png");
+
+        // Fake only the timeout pair, so React's scheduler and the queries below keep real timers.
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        fireEvent.click(png);
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(PNG_EXPORT_TIMEOUT_MS);
+        });
+
+        vi.useRealTimers();
+
+        const error = await screen.findByTestId("architecture-export-error");
+
+        expect(error.textContent).toBe("Export failed: PNG export timed out");
     });
 });
