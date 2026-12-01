@@ -135,6 +135,14 @@ await ctx.db.messages.deleteMany([ids[0]]);
   chunk larger sets yourself. An over-cap call is rejected before any write.
 - `deleteMany` returns `{ deleted }`, the number of ids **requested** (an unknown
   id is a no-op, not an error). `insertMany` returns the minted ids in input order.
+- **`.global()` tables on D1.** `insertMany`, `deleteMany` and `patchMany` send a table's rows
+  to D1 as one batch of at most 100 statements (consecutive batches past that) when the table has
+  no trigger for that write and no aggregate, rank or search index; for `deleteMany`, no soft
+  delete and no relation `onDelete` pointing at it; for `patchMany`, plain values only (no
+  operator or field path), each row once, and no unique column or soft-delete marker in a patch.
+  Each batch is atomic, but D1 does not roll back with the mutation, so batches already committed
+  stay. A row that changed since `patchMany` read it sends its batch through `patch` row by row,
+  which raises the same conflict `patch` would. Any other table writes row by row.
 - The per-table form (`ctx.db.<table>.deleteMany`) scopes every id to that table,
   the same way `ctx.db.<table>.delete` does: a foreign id resolves to nothing.
 
