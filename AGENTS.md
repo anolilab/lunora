@@ -51,6 +51,7 @@ pnpm --filter "@lunora/runtime" run test    # single package
 # Gates with their own CI jobs that lint/test do NOT cover
 pnpm run api:check                # public API vs api-snapshots/*.api.md (api:update to accept)
 pnpm run dist:check               # built dist/ is production-clean
+pnpm run dts:check                # no root entry's .d.ts reaches drizzle-orm (needs a build)
 pnpm run lint:package-json        # package.json key order (:fix)
 pnpm run lint:registry:sync       # registry/auth-ui-* and the vendored ratelimit copies in sync
 pnpm run test:templates           # templates/* scaffold, install, build, typecheck
