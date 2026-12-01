@@ -60,13 +60,15 @@ const detectInstalledManagers = (probe: PackageManagerProbe = isManagerInstalled
 const firstInstalledManager = (): PackageManager | undefined => INSTALL_PREFERENCE.find((manager) => isManagerInstalled(manager));
 
 /**
- * The PATH probe's answer, kept for the life of the process. Only this step is
- * cached: a lock file or `packageManager` field can appear mid-run (`init`
- * re-detects after its install offer wrote one) and reading it is a file walk,
- * not a spawn. A miss is not cached. A manager installed mid-run goes unseen;
- * no command installs one.
+ * The PATH probe's answer, kept with the `PATH` it was probed under and reused
+ * only while `PATH` still has that value: a process that edits its own `PATH`
+ * (a test, a version manager's shim) must not get a manager found on the old one.
+ * Only this step is cached: a lock file or `packageManager` field can appear
+ * mid-run (`init` re-detects after its install offer wrote one) and reading it
+ * is a file walk, not a spawn. A miss is not cached. A manager installed mid-run
+ * under an unchanged `PATH` goes unseen; no command installs one.
  */
-let installedManager: PackageManager | undefined;
+let installedManager: { manager: PackageManager; path: string | undefined } | undefined;
 
 /** The argv that installs a project's dependencies with `manager` (`<manager> install`). */
 const installArgsFor = (manager: PackageManager): { args: string[]; command: string } => {
@@ -136,10 +138,16 @@ const detectPackageManager = (startDirectory: string): PackageManager => {
         }
     }
 
-    installedManager ??= firstInstalledManager();
+    const path = process.env["PATH"];
+
+    if (installedManager?.path !== path) {
+        const manager = firstInstalledManager();
+
+        installedManager = manager === undefined ? undefined : { manager, path };
+    }
 
     if (installedManager !== undefined) {
-        return installedManager;
+        return installedManager.manager;
     }
 
     throw new LunoraError(
