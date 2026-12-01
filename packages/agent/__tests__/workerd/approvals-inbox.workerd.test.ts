@@ -161,7 +161,8 @@ describe("approvals inbox on real workerd storage", () => {
     });
 
     it("clamps the limit to [1, 200] and returns threads newest first", async () => {
-        const { inbox, park } = store("limit");
+        const { call, inbox, park } = store("limit");
+        const seeded = Array.from({ length: 205 }, (_, index) => `t-${String(index).padStart(3, "0")}`);
 
         // Newest first is by `updatedAt`, a millisecond stamp: on the real clock several threads parked within one
         // millisecond tie, and their order is then unspecified. Each thread gets its own millisecond instead.
@@ -179,6 +180,14 @@ describe("approvals inbox on real workerd storage", () => {
         } finally {
             vi.useRealTimers();
         }
+
+        // The stamps are written by the Durable Object's handler, so check they landed distinct: a tie there
+        // would make the order below unspecified again.
+        const stamps = await Promise.all(
+            seeded.map(async (key) => ((await call("agentThread", { key }, { userId: "user-a" })) as { updatedAt: number }).updatedAt),
+        );
+
+        expect(new Set(stamps).size).toBe(seeded.length);
 
         const defaulted = await inbox("user-a");
         const capped = await inbox("user-a", 1000);
