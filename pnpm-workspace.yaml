@@ -135,6 +135,11 @@ overrides:
   brace-expansion@>=2.0.0 <2.1.4: ^2.1.7
   brace-expansion@>=4.0.0 <5.0.9: ^5.0.12
   compression@<1.8.2: ^1.8.2
+  # eslint (via @anolilab/eslint-config and every eslint plugin) resolves cross-spawn 7.0.6;
+  # 7.1.0 patches GHSA-ghv9-86vm-4v8m (command injection on Windows when spawning batch files).
+  # eslint's own `^7.0.6` range already admits it, so this stays inside the major. Drop when
+  # eslint ships it.
+  cross-spawn@>=7.0.0 <7.1.0: ^7.1.2
   # query-string (via autumn-js) resolves decode-uri-component 0.4.1
   # (GHSA-vcc3-ghjq-m6fr). There is no 0.4.3; 0.5.0 is the fix and keeps 0.4's
   # ESM default export.
