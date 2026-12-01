@@ -157,7 +157,11 @@ const subjectView = (subject: ConsentSubject) =>
         identityProvider: subject.identityProvider,
     });
 
-const getSubject = async (subjectId: string, store: ConsentStore, policies: ConsentPolicies): Promise<Response> => {
+/**
+ * `isValid` is true when every requested type has a decision under a pack being served. With no type requested it
+ * is true, as the c15t backend answers it.
+ */
+const getSubject = async (subjectId: string, store: ConsentStore, policies: ConsentPolicies, types: ReadonlyArray<string>): Promise<Response> => {
     const id = safeParse(subjectIdSchema, subjectId);
 
     if (!id.success) {
@@ -171,10 +175,11 @@ const getSubject = async (subjectId: string, store: ConsentStore, policies: Cons
     }
 
     const records = await store.listRecords(subjectId);
+    const consents = records.filter((record) => types.length === 0 || types.includes(record.type)).map((record) => consentItem(record, policies.ids));
 
     return Response.json({
-        consents: records.map((record) => consentItem(record, policies.ids)),
-        isValid: records.length > 0,
+        consents,
+        isValid: types.every((type) => consents.some((consent) => consent.type === type && consent.isLatestPolicy)),
         subject: subjectView(subject),
     });
 };
@@ -316,6 +321,13 @@ const queryValue = (searchParams: URLSearchParams, name: string): string | undef
     return value === "" ? undefined : value;
 };
 
+/** The comma-separated `type` parameter, trimmed. Empty when the caller names no type. */
+const typeFilter = (searchParams: URLSearchParams): string[] =>
+    (queryValue(searchParams, "type") ?? "")
+        .split(",")
+        .map((type) => type.trim())
+        .filter((type) => type !== "");
+
 const unauthorized = (): Response => failure(401, "The API key is required", "UNAUTHORIZED");
 
 const notFound = (): Response => failure(404, "Not found", "NOT_FOUND");
@@ -338,10 +350,7 @@ const checkRoute = async (searchParams: URLSearchParams, store: ConsentStore, po
         return failure(400, "externalId is required", "EXTERNAL_ID_REQUIRED");
     }
 
-    const types = (queryValue(searchParams, "type") ?? "")
-        .split(",")
-        .map((type) => type.trim())
-        .filter((type) => type !== "");
+    const types = typeFilter(searchParams);
 
     if (types.length === 0) {
         return failure(400, "type is required", "TYPE_REQUIRED");
@@ -362,7 +371,7 @@ interface RouteDeps {
 
 const subjectRoute = async (request: Request, subjectId: string, deps: RouteDeps): Promise<Response> => {
     if (request.method === "GET") {
-        return getSubject(subjectId, deps.store, deps.policies);
+        return getSubject(subjectId, deps.store, deps.policies, typeFilter(new URL(request.url).searchParams));
     }
 
     if (request.method === "PATCH") {

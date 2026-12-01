@@ -142,6 +142,36 @@ describe("get /c15t/subjects/:id", () => {
         expect(required(consents[0]).isLatestPolicy).toBe(true);
     });
 
+    it("is valid for a requested type with a decision under a pack being served", async () => {
+        const { api } = setup();
+        const exchange = required(bannerExchanges[0]);
+        await api(postJson(exchange.body));
+
+        const body = await readWire(await api(get(`/c15t/subjects/${exchange.body.subjectId}?type=cookie_banner`)));
+
+        expect(body).toMatchObject({ isValid: true, consents: [{ type: "cookie_banner" }] });
+    });
+
+    it("is not valid for a requested type with no decision, and lists only the requested types", async () => {
+        const { api } = setup();
+        const exchange = required(bannerExchanges[0]);
+        await api(postJson(exchange.body));
+
+        const body = await readWire(await api(get(`/c15t/subjects/${exchange.body.subjectId}?type=marketing_survey`)));
+
+        expect(body).toMatchObject({ isValid: false, consents: [] });
+    });
+
+    it("is not valid for a requested type whose decision is under a pack no longer served", async () => {
+        const { api } = setup();
+        const exchange = required(bannerExchanges[0]);
+        await api(postJson({ ...exchange.body, policyId: "retired_pack" }));
+
+        const body = await readWire(await api(get(`/c15t/subjects/${exchange.body.subjectId}?type=cookie_banner`)));
+
+        expect(body).toMatchObject({ isValid: false, consents: [{ isLatestPolicy: false }] });
+    });
+
     it("answers 404 for a subject that was never stored", async () => {
         const { api } = setup();
 
