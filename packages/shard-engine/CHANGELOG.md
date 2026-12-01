@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.215](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.214...@lunora/shard-engine@1.0.0-alpha.215) (2026-12-01)
+
+- perf(sql-store): insert eligible global rows as one d1 batch (#1793)
+
 ## @lunora/shard-engine [1.0.0-alpha.214](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.213...@lunora/shard-engine@1.0.0-alpha.214) (2026-11-30)
 
 - perf(codegen)!: keep drizzle typings out of apps that do not use drizzle (#1783)

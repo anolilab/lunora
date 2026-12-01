@@ -1,3 +1,8 @@
+## @lunora/do [1.0.0-alpha.305](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.304...@lunora/do@1.0.0-alpha.305) (2026-12-01)
+
+- deps!: patch cross-spawn and update the Cloudflare toolchain, postgres, better-auth and OpenTelemetry (#1796)
+- fix(do): wait for an open mutation before a subscription refresh (#1792)
+
 ## @lunora/do [1.0.0-alpha.304](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.303...@lunora/do@1.0.0-alpha.304) (2026-11-30)
 
 - perf(codegen)!: keep drizzle typings out of apps that do not use drizzle (#1783)

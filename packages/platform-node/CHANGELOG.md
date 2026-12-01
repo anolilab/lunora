@@ -1,3 +1,7 @@
+## @lunora/platform-node [1.0.0-alpha.233](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.232...@lunora/platform-node@1.0.0-alpha.233) (2026-12-01)
+
+- fix(do): wait for an open mutation before a subscription refresh (#1792)
+
 ## @lunora/platform-node [1.0.0-alpha.232](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.231...@lunora/platform-node@1.0.0-alpha.232) (2026-11-30)
 
 - fix(platform-node): let queries wait for an open mutation instead of failing with 503 (#1784)

@@ -1,3 +1,8 @@
+## @lunora/sql-store [1.0.0-alpha.249](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.248...@lunora/sql-store@1.0.0-alpha.249) (2026-12-01)
+
+- perf(sql-store): insert eligible global rows as one d1 batch (#1793)
+- perf(codegen)!: keep drizzle typings out of apps with global tables (#1787)
+
 ## @lunora/sql-store [1.0.0-alpha.248](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.247...@lunora/sql-store@1.0.0-alpha.248) (2026-11-30)
 
 - perf(codegen)!: keep drizzle typings out of apps that do not use drizzle (#1783)

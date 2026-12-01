@@ -1,3 +1,9 @@
+## @lunora/config [1.0.0-alpha.478](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.477...@lunora/config@1.0.0-alpha.478) (2026-12-01)
+
+- fix: close the review findings left open on merged pull requests (#1798)
+- deps!: patch cross-spawn and update the Cloudflare toolchain, postgres, better-auth and OpenTelemetry (#1796)
+- deps!: update pglite, es-module-lexer, creem and @c15t/react to their latest majors (#1794)
+
 ## @lunora/config [1.0.0-alpha.477](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.476...@lunora/config@1.0.0-alpha.477) (2026-11-30)
 
 - perf(cli): warn about export gaps without the capability scan (#1782)

@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.456](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.455...@lunora/codegen@1.0.0-alpha.456) (2026-12-01)
+
+- perf(codegen)!: keep drizzle typings out of apps with global tables (#1787)
+
 ## @lunora/codegen [1.0.0-alpha.455](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.454...@lunora/codegen@1.0.0-alpha.455) (2026-11-30)
 
 - perf(codegen)!: keep drizzle typings out of apps that do not use drizzle (#1783)

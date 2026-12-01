@@ -1,3 +1,8 @@
+## @lunora/hyperdrive [1.0.0-alpha.234](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.233...@lunora/hyperdrive@1.0.0-alpha.234) (2026-12-01)
+
+- deps!: update pglite, es-module-lexer, creem and @c15t/react to their latest majors (#1794)
+- perf(codegen)!: keep drizzle typings out of apps with global tables (#1787)
+
 ## @lunora/hyperdrive [1.0.0-alpha.233](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.232...@lunora/hyperdrive@1.0.0-alpha.233) (2026-11-26)
 
 - fix: accept null in where on optional columns; fix the nightly suite (#1711)

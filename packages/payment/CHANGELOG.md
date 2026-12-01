@@ -1,3 +1,8 @@
+## @lunora/payment [1.0.0-alpha.284](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.283...@lunora/payment@1.0.0-alpha.284) (2026-12-01)
+
+- deps(payment)!: move the Polar adapter to @polar-sh/sdk 1 (#1800)
+- deps!: update pglite, es-module-lexer, creem and @c15t/react to their latest majors (#1794)
+
 ## @lunora/payment [1.0.0-alpha.283](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.282...@lunora/payment@1.0.0-alpha.283) (2026-11-28)
 
 - fix(payment)!: count a refund once by naming it on the payment row (#1734)

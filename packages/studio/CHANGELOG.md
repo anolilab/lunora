@@ -1,3 +1,10 @@
+## @lunora/studio [1.0.0-alpha.393](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.392...@lunora/studio@1.0.0-alpha.393) (2026-12-01)
+
+- fix(studio): reject a png export when the image fails to decode (#1802)
+- fix: close the review findings left open on merged pull requests (#1798)
+- fix(studio): refuse a second png export while one is still rasterising (#1797)
+- fix(studio): report a png export that never finishes (#1791)
+
 ## @lunora/studio [1.0.0-alpha.392](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.391...@lunora/studio@1.0.0-alpha.392) (2026-11-27)
 
 - security(auth)!: digest a failed sign-in's typed identifier (#1718)

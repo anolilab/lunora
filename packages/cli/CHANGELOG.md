@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.520](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.519...@lunora/cli@1.0.0-alpha.520) (2026-12-01)
+
+- fix: close the review findings left open on merged pull requests (#1798)
+
 ## @lunora/cli [1.0.0-alpha.519](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.518...@lunora/cli@1.0.0-alpha.519) (2026-11-30)
 
 - perf(cli): warn about export gaps without the capability scan (#1782)
