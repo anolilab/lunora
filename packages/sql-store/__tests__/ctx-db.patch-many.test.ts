@@ -358,6 +358,43 @@ describe("createSqlCtxDb patchMany", () => {
         expect(calls.batch).toBe(0);
     });
 
+    it("keeps the first row patched when an onUpdate hook on a unique column makes the second collide, as patch per row does", async () => {
+        expect.assertions(2);
+
+        // The patch never names `slug`; its hook writes the same value into every row it updates.
+        const hooked = notes({}, { slug: col("string", { onUpdateFn: () => "same", unique: true }) });
+        const run = async (
+            database: Harness["database"],
+            exec: SqlCtxExec,
+            write: (writer: ReturnType<typeof createSqlCtxDb>, patches: { id: string; patch: Record<string, unknown> }[]) => Promise<unknown>,
+        ): Promise<unknown> => {
+            const writer = make(exec, hooked);
+            const ids = ((await writer.insertMany?.("notes", [
+                { body: "b0", n: 0, slug: "s0" },
+                { body: "b1", n: 1, slug: "s1" },
+            ])) ?? []) as string[];
+            const error = await write(writer, edits(ids)).catch((error_: unknown) => error_);
+
+            return { bodies: bodies(database), conflict: error instanceof ConflictError ? error.kind : error };
+        };
+        const batched = await run(harness.database, harness.exec, async (writer, patches) => writer.patchMany?.("notes", patches));
+        const single = createSqliteBatchHarness();
+
+        try {
+            const reference = await run(single.database, single.exec, async (writer, patches) => {
+                for (const entry of patches) {
+                    // eslint-disable-next-line no-await-in-loop -- the per-row reference, in order
+                    await writer.patch("notes", entry.id, entry.patch);
+                }
+            });
+
+            expect(batched).toStrictEqual({ bodies: ["edited-0", "b1"], conflict: "unique" });
+            expect(batched).toStrictEqual(reference);
+        } finally {
+            single.close();
+        }
+    });
+
     const updateTrigger = (timing: string): Record<string, unknown> => {
         return { triggerMap: { t: { handler: async () => undefined, op: "update", timing } } };
     };

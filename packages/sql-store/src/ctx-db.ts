@@ -3983,7 +3983,16 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             return false;
         }
 
-        const guarded = new Set(uniqueIndexFields(definition.indexes, definition.shape).flat());
+        const unique = uniqueIndexFields(definition.indexes, definition.shape).flat();
+        const hooked = new Set(tableColumns(definition).flatMap(([field, column]) => (column.onUpdateFn === undefined ? [] : [field])));
+
+        // An `onUpdate` hook rewrites its column on every patch that leaves it out, so a unique one can collide on a
+        // row whose patch never names it, and a collision would abort the batch rather than stop at its row.
+        if (unique.some((field) => hooked.has(field))) {
+            return false;
+        }
+
+        const guarded = new Set(unique);
 
         if (definition.softDeleteMode !== undefined) {
             guarded.add(definition.softDeleteMode.field);
