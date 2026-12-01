@@ -471,8 +471,8 @@ catalogs:
       version: 10.4.2
   mail:
     '@react-email/render':
-      specifier: 2.1.0
-      version: 2.1.0
+      specifier: 2.3.1
+      version: 2.3.1
     '@visulima/email':
       specifier: 4.2.1
       version: 4.2.1
@@ -4543,10 +4543,10 @@ importers:
         version: link:../wire
       '@react-email/render':
         specifier: catalog:mail
-        version: 2.1.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 2.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@visulima/email':
         specifier: catalog:mail
-        version: 4.2.1(@opentelemetry/api@1.10.0)(@react-email/render@2.1.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/node@26.6.11)(asn1js@3.0.10)(dayjs@1.11.21)(fast-xml-parser@5.12.1)(handlebars@4.7.10)(luxon@3.7.2)(moment@2.31.0)(unstorage@1.17.6(@netlify/blobs@11.0.3(supports-color@10.2.2))(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.1)(better-sqlite3@13.2.0)(drizzle-orm@0.45.3(@cloudflare/workers-types@5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd))(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.10.0)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(kysely@0.29.9)(mysql2@3.24.6(@types/node@26.6.11))(pg@8.23.1)(postgres@4.2.0)(sql.js@1.14.1))(mysql2@3.24.6(@types/node@26.6.11)))(ioredis@5.11.1(supports-color@10.2.2)))
+        version: 4.2.1(@opentelemetry/api@1.10.0)(@react-email/render@2.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/node@26.6.11)(asn1js@3.0.10)(dayjs@1.11.21)(fast-xml-parser@5.12.1)(handlebars@4.7.10)(luxon@3.7.2)(moment@2.31.0)(unstorage@1.17.6(@netlify/blobs@11.0.3(supports-color@10.2.2))(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.1)(better-sqlite3@13.2.0)(drizzle-orm@0.45.3(@cloudflare/workers-types@5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd))(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.10.0)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(kysely@0.29.9)(mysql2@3.24.6(@types/node@26.6.11))(pg@8.23.1)(postgres@4.2.0)(sql.js@1.14.1))(mysql2@3.24.6(@types/node@26.6.11)))(ioredis@5.11.1(supports-color@10.2.2)))
       postal-mime:
         specifier: catalog:mail
         version: 4.2.1
@@ -12205,13 +12205,6 @@ packages:
   '@radix-ui/rect@1.1.3':
     resolution: {integrity: sha512-JtyZR+mqgBibTo8xea3B6ZRmzZiM/YeVBtUkas6zMuXjAlfIFIW2FgqeM9eLyvEaYX66vr6DJMK+4U6LV0KhNw==}
 
-  '@react-email/render@2.1.0':
-    resolution: {integrity: sha512-F+zE3O6d6sW6Aj2UjvZAA17R7tJKM7kcq2mgV6k4HCT8jeLLFaVP2txMtH1lgqYFRMZ0Gxsd37q2PRyiXLXXxA==}
-    engines: {node: '>=20.0.0'}
-    peerDependencies:
-      react: 19.3.1
-      react-dom: 19.3.1
-
   '@react-email/render@2.3.1':
     resolution: {integrity: sha512-suLxph30AiKy40PPSLQvpZIoQAz5wZ9Vucj+3XlAS1GWWa//TAqysqaa7rorKWNw18I7UxqvjCOj/TFPJeF6nA==}
     engines: {node: '>=20.19.0'}
@@ -13089,9 +13082,6 @@ packages:
   '@secretlint/walker@14.1.0':
     resolution: {integrity: sha512-kIfmc/eB2xJqc2gezwQPqAtlojfYjHrUzuKTa4BJX0uWnkKtsqnaklIXeJCndLW9LdYKz0/bRWTWud1Xtu+6qw==}
     engines: {node: '>=22.0.0'}
-
-  '@selderee/plugin-htmlparser2@0.11.0':
-    resolution: {integrity: sha512-P33hHGdldxGabLFjPPpaTxVolMrzrcegejx+0GxjrIb9Zv48D8yAIA/QTDR2dFl7Uz7urX8aX6+5bCZslr+gWQ==}
 
   '@selderee/plugin-htmlparser2@0.12.0':
     resolution: {integrity: sha512-oELmoyA6ML9jDRMV3kgcMQFKxUfBU0yFVn6yTctVaLT5ygXnxH52I3TZEgV9EhXJC68/uFvE5Daj1/25c0Xa/A==}
@@ -20772,10 +20762,6 @@ packages:
     resolution: {integrity: sha512-GiVhRI1BatGARSCmlXWNCjDT0cWrwBWoeduLoV0WSKAgaV/wa+hUWy5LiQLUs4UwiUrE52ZCMfBGiKD87TDPrg==}
     engines: {node: '>=20.19.0'}
 
-  html-to-text@9.0.5:
-    resolution: {integrity: sha512-qY60FjREgVZL03vJU6IfMV4GDjGBIoOyvuFdpBDIX9yTlDw0TjxVBQp+P8NvpdIXNJvfWBTNul7fsAQJq2FNpg==}
-    engines: {node: '>=14'}
-
   html-url-attributes@3.0.1:
     resolution: {integrity: sha512-ol6UPyBWqsrO6EJySPz2O7ZSr856WDrEzM5zMqp+FJJLGMW35cLYmmZnl0vztAZxRUoNZJFTCohfjuIJ8I4QBQ==}
 
@@ -20787,9 +20773,6 @@ packages:
 
   htmlparser2@10.1.0:
     resolution: {integrity: sha512-VTZkM9GWRAtEpveh7MSF6SjjrpNVNNVJfFup7xTY3UpFtm67foy9HDVXneLtFVt4pMz5kZtgNcvCniNFb1hlEQ==}
-
-  htmlparser2@8.0.2:
-    resolution: {integrity: sha512-GYdjWKDkbRLkZ5geuHs5NY1puJ+PXwP7+fHPRz06Eirsb9ugf6d8kkXav6ADhcODhFFPMIXyxkxSuMf3D6NCFA==}
 
   http-cache-semantics@4.3.0:
     resolution: {integrity: sha512-M5t5LlJpS1UHMjvwRQVdFHvPISGeLAxNcrWuJkeGh0KxsqCHZ1O3NXZU/8x7cD0BDcGW8kapxMKTvwlqrNkHkA==}
@@ -21511,9 +21494,6 @@ packages:
   lazystream@1.0.1:
     resolution: {integrity: sha512-b94GiNHQNy6JNTrt5w6zNyffMrNkXZb3KTkCZJb2V1xaEGCk093vkZ2jk3tpaeP33/OiXC+WvK9AxUebnf5nbw==}
     engines: {node: '>= 0.6.3'}
-
-  leac@0.6.0:
-    resolution: {integrity: sha512-y+SqErxb8h7nE/fiEX07jsbuhrpO9lL8eca7/Y1nuWV2moNlXhyd59iDGcRf6moVyDMbmTNzL40SUyrFU/yDpg==}
 
   leac@0.7.0:
     resolution: {integrity: sha512-qMrZeyEekgdRQ9o6a4NAB2EQZrv827GJdn1vnapwSJ90hWRB4TzUSunvacPkxQ2TnNqHNI1/zSt0hlo0crG8Jw==}
@@ -22840,9 +22820,6 @@ packages:
   parse5@8.1.1:
     resolution: {integrity: sha512-EcR/6WDcU7b2N3vQSxKALCk9lXGtUMQxXio008OEMBE0kavu/7JLfBEeFPzi43nMqVDSbEn3QCK+BMCc9zO//w==}
 
-  parseley@0.12.1:
-    resolution: {integrity: sha512-e6qHKe3a9HWr0oMRVDTRhKce+bRO8VGQR3NyVwcjwrbhMmFCX9KszEV35+rn4AdilFAq9VPxP/Fe1wC9Qjd2lw==}
-
   parseley@0.13.1:
     resolution: {integrity: sha512-uNBJZzmb60l6p6VWLTmevizNAGnE0xoSf1n0B4q3ntegDNzcS68NRCcBDZTcyXHxt2XhBChsCuqj4M+nChvE/A==}
 
@@ -22899,9 +22876,6 @@ packages:
 
   peberminta@0.10.0:
     resolution: {integrity: sha512-80B2AsU+I4Qdb0ZAPSfe9UwvGzwkM37IKIFEvdS3D/3Ndgv2bsuJ0bfG1+iEYO+l7Gfd4EUJmuRyq7efLgRMzQ==}
-
-  peberminta@0.9.0:
-    resolution: {integrity: sha512-XIxfHpEuSJbITd1H3EeQwpcZbTLHc+VVr8ANI9t5sit565tsI4/xK3KWTUFE2e6QiangUkh3B0jihzmGnNrRsQ==}
 
   perfect-debounce@2.1.0:
     resolution: {integrity: sha512-LjgdTytVFXeUgtHZr9WYViYSM/g8MkcTPYDlPa3cDqMirHjKiSZPYd6DoL7pK8AJQr+uWkQvCjHNdiMqsrJs+g==}
@@ -23905,9 +23879,6 @@ packages:
   section-matter@1.0.0:
     resolution: {integrity: sha512-vfD3pmTzGpufjScBh50YHKzEu2lxBWhVEHsNGoEXmCmn2hKGfeNLYMzCJpe8cD7gqX7TJluOVpBkAequ6dgMmA==}
     engines: {node: '>=4'}
-
-  selderee@0.11.0:
-    resolution: {integrity: sha512-5TF+l7p4+OsnP8BCCvSyZiSPc4x4//p5uPwK8TCnVPJYRmU2aYKMpOXvw8zM5a5JvuuCGN1jmsMwuU2W02ukfA==}
 
   selderee@0.12.0:
     resolution: {integrity: sha512-b1YMh3+DHZp59DLna3qVwQ5iOla/nrI6mLBNW02XxU77M3046Df6VLkoaJyFz20VsGIG5kkp+FK0kg4K4HnUFw==}
@@ -32321,15 +32292,6 @@ snapshots:
 
   '@radix-ui/rect@1.1.3': {}
 
-  '@react-email/render@2.1.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
-    dependencies:
-      entities: 4.5.0
-      html-to-text: 9.0.5
-      html5parser: 3.0.0
-      prettier: 3.10.1
-      react: 19.3.1
-      react-dom: 19.3.1(react@19.3.1)
-
   '@react-email/render@2.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       entities: 4.5.0
@@ -32338,7 +32300,6 @@ snapshots:
       prettier: 3.10.1
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
-    optional: true
 
   '@react-native-async-storage/async-storage@3.1.1(react-native@0.86.3(@babel/core@8.1.4)(@types/react@19.3.3)(react@19.3.1)(supports-color@10.2.2))(react@19.3.1)':
     dependencies:
@@ -33029,11 +32990,6 @@ snapshots:
   '@secretlint/walker@14.1.0':
     dependencies:
       picomatch: 4.0.7
-
-  '@selderee/plugin-htmlparser2@0.11.0':
-    dependencies:
-      domhandler: 5.0.3
-      selderee: 0.11.0
 
   '@selderee/plugin-htmlparser2@0.12.0(selderee@0.12.0)':
     dependencies:
@@ -36553,30 +36509,6 @@ snapshots:
       '@visulima/free-email-domains': 2.0.0
       lru-cache: 11.5.3
 
-  '@visulima/email@4.2.1(@opentelemetry/api@1.10.0)(@react-email/render@2.1.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/node@26.6.11)(asn1js@3.0.10)(dayjs@1.11.21)(fast-xml-parser@5.12.1)(handlebars@4.7.10)(luxon@3.7.2)(moment@2.31.0)(unstorage@1.17.6(@netlify/blobs@11.0.3(supports-color@10.2.2))(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.1)(better-sqlite3@13.2.0)(drizzle-orm@0.45.3(@cloudflare/workers-types@5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd))(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.10.0)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(kysely@0.29.9)(mysql2@3.24.6(@types/node@26.6.11))(pg@8.23.1)(postgres@4.2.0)(sql.js@1.14.1))(mysql2@3.24.6(@types/node@26.6.11)))(ioredis@5.11.1(supports-color@10.2.2)))':
-    dependencies:
-      html-to-text: 10.0.1
-      ical-generator: 11.1.3(@types/node@26.6.11)(dayjs@1.11.21)(luxon@3.7.2)(moment@2.31.0)
-      lru-cache: 11.5.3
-      mime: 4.1.2
-    optionalDependencies:
-      '@opentelemetry/api': 1.10.0
-      '@react-email/render': 2.1.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      asn1js: 3.0.10
-      fast-xml-parser: 5.12.1
-      handlebars: 4.7.10
-      unstorage: 1.17.6(@netlify/blobs@11.0.3(supports-color@10.2.2))(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.1)(better-sqlite3@13.2.0)(drizzle-orm@0.45.3(@cloudflare/workers-types@5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd))(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.10.0)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(kysely@0.29.9)(mysql2@3.24.6(@types/node@26.6.11))(pg@8.23.1)(postgres@4.2.0)(sql.js@1.14.1))(mysql2@3.24.6(@types/node@26.6.11)))(ioredis@5.11.1(supports-color@10.2.2))
-    transitivePeerDependencies:
-      - '@touch4it/ical-timezones'
-      - '@types/luxon'
-      - '@types/mocha'
-      - '@types/node'
-      - dayjs
-      - luxon
-      - moment
-      - moment-timezone
-      - rrule
-
   '@visulima/email@4.2.1(@opentelemetry/api@1.10.0)(@react-email/render@2.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/node@26.6.11)(asn1js@3.0.10)(dayjs@1.11.21)(fast-xml-parser@5.12.1)(handlebars@4.7.10)(luxon@3.7.2)(moment@2.31.0)(unstorage@1.17.6(@netlify/blobs@11.0.3(supports-color@10.2.2))(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.1)(better-sqlite3@13.2.0)(drizzle-orm@0.45.3(@cloudflare/workers-types@5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd))(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.10.0)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(kysely@0.29.9)(mysql2@3.24.6(@types/node@26.6.11))(pg@8.23.1)(postgres@4.2.0)(sql.js@1.14.1))(mysql2@3.24.6(@types/node@26.6.11)))(ioredis@5.11.1(supports-color@10.2.2)))':
     dependencies:
       html-to-text: 10.0.1
@@ -36600,7 +36532,6 @@ snapshots:
       - moment
       - moment-timezone
       - rrule
-    optional: true
 
   '@visulima/error@6.1.0(ai@7.0.184(zod@4.6.6))':
     optionalDependencies:
@@ -42490,14 +42421,6 @@ snapshots:
       htmlparser2: 10.1.0
       selderee: 0.12.0
 
-  html-to-text@9.0.5:
-    dependencies:
-      '@selderee/plugin-htmlparser2': 0.11.0
-      deepmerge: 4.3.1
-      dom-serializer: 2.0.0
-      htmlparser2: 8.0.2
-      selderee: 0.11.0
-
   html-url-attributes@3.0.1: {}
 
   html-void-elements@3.0.0: {}
@@ -42510,13 +42433,6 @@ snapshots:
       domhandler: 5.0.3
       domutils: 3.2.2
       entities: 7.0.1
-
-  htmlparser2@8.0.2:
-    dependencies:
-      domelementtype: 2.3.0
-      domhandler: 5.0.3
-      domutils: 3.2.2
-      entities: 4.5.0
 
   http-cache-semantics@4.3.0: {}
 
@@ -43195,8 +43111,6 @@ snapshots:
   lazystream@1.0.1:
     dependencies:
       readable-stream: 2.3.8
-
-  leac@0.6.0: {}
 
   leac@0.7.0: {}
 
@@ -45294,11 +45208,6 @@ snapshots:
     dependencies:
       entities: 9.0.0
 
-  parseley@0.12.1:
-    dependencies:
-      leac: 0.6.0
-      peberminta: 0.9.0
-
   parseley@0.13.1:
     dependencies:
       leac: 0.7.0
@@ -45336,8 +45245,6 @@ snapshots:
   pathe@2.0.3: {}
 
   peberminta@0.10.0: {}
-
-  peberminta@0.9.0: {}
 
   perfect-debounce@2.1.0: {}
 
@@ -46707,10 +46614,6 @@ snapshots:
     dependencies:
       extend-shallow: 2.0.1
       kind-of: 6.0.3
-
-  selderee@0.11.0:
-    dependencies:
-      parseley: 0.12.1
 
   selderee@0.12.0:
     dependencies:
