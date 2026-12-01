@@ -11,8 +11,12 @@ subscribes to the thread query and watches the conversation stream in live, so
 there is no new transport and no HTTP streaming infrastructure to run.
 
 ```sh
-pnpm add @lunora/agent
+pnpm add @lunora/agent agents
 ```
+
+An agent's model calls go through `@lunora/ai`, whose Workers AI provider comes
+from `agents` (Cloudflare's Agents SDK), an optional peer of both packages, so
+install it alongside.
 
 ## Declaring an agent
 

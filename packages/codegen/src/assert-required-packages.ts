@@ -142,6 +142,10 @@ const requiredPackagesFor = (schema: SchemaIR, signals: RequiredPackageSignals =
                 name: capability.requiredPackage,
                 reason: `\`ctx.${capability.contextProperty ?? capability.key}\` usage makes \`_generated/\` import \`${capability.moduleSpecifier}\``,
             });
+
+            if (capability.requiredPeer !== undefined) {
+                required.push(capability.requiredPeer);
+            }
         }
     }
 
