@@ -159,9 +159,11 @@ export interface AiImageGenerateResult {
  * {@link EmbeddingModel}. Typed structurally so `@lunora/ai` neither re-declares
  * the provider's full surface nor hard-pins its exact type across minor releases.
  * It is the shape of the lazy delegate `ctx.ai.workersai` exposes, so only the
- * callable factory and `textEmbeddingModel` are part of it. `settings` the
- * Agents SDK provider does not read (`rejectIfBusy`, …) are passed to
- * `binding.run`'s options.
+ * callable factory and `textEmbeddingModel` are part of it. On the provider
+ * `@lunora/ai` builds, `settings` the Agents SDK provider does not read
+ * (`rejectIfBusy`, …) are passed to `binding.run`'s options. A provider supplied
+ * through {@link LunoraAiOptions.provider} receives them as plain settings: the
+ * Agents SDK's own `createAI` ignores `rejectIfBusy`.
  * @experimental
  */
 export interface WorkersAiProviderLike {
@@ -329,6 +331,11 @@ export interface LunoraAiOptions {
      * Pre-built Workers AI provider. When omitted, one is constructed from
      * `binding` with `createAI` from `agents/models/ai-sdk`. Supplying it
      * directly is the seam used by tests and advanced setups.
+     *
+     * Only the built-in provider passes `rejectIfBusy` on to `binding.run`. A
+     * supplied provider receives it as a model setting and must handle it itself;
+     * the Agents SDK's `createAI` ignores it, so to use `rejectIfBusy`, leave this
+     * out and let `@lunora/ai` build the provider.
      */
     provider?: WorkersAiProviderLike;
 

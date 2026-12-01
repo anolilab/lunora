@@ -966,6 +966,12 @@ import { createAi } from "@lunora/ai";
 const ai = createAi({ binding: env.AI });
 ```
 
+`createAi` also takes a ready-made Workers AI provider as `provider`, in place
+of building one from the binding. Only the provider `@lunora/ai` builds passes
+`rejectIfBusy` on to the binding: a supplied provider receives it as a model
+setting and must handle it itself, and the Agents SDK's `createAI` ignores it.
+To use `rejectIfBusy`, pass `binding` and let `@lunora/ai` build the provider.
+
 The raw binding escape hatch, `ctx.ai.run(model, inputs)` (or `ai.run(...)`),
 covers Workers-AI-only model families (image, ASR, translation) that aren't
 surfaced through the AI SDK provider.

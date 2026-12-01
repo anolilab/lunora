@@ -94,6 +94,23 @@ describe("createAi", () => {
             expect(settingsCalls).toStrictEqual([{ rejectIfBusy: true }, undefined, undefined]);
         });
 
+        it("adds no gateway metadata to a supplied provider's settings", () => {
+            expect.assertions(1);
+
+            const settingsCalls: unknown[] = [];
+            const provider = ((modelId: string, settings?: Record<string, unknown>) => {
+                settingsCalls.push(settings);
+
+                return { __model: modelId } as unknown as LanguageModel;
+            }) as WorkersAiProviderLike;
+            const ai = createAi({ metadata: { functionPath: "chat:send", traceId: "a".repeat(32) }, provider });
+
+            ai.model("@cf/meta/llama-3.1-8b-instruct", { rejectIfBusy: true });
+            ai.model("@cf/meta/llama-3.1-8b-instruct");
+
+            expect(settingsCalls).toStrictEqual([{ rejectIfBusy: true }, undefined]);
+        });
+
         it("passes a bring-your-own AI SDK model straight through (no provider call)", () => {
             expect.assertions(2);
 

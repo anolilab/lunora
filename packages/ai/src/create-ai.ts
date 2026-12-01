@@ -803,11 +803,12 @@ const createAi = (options: LunoraAiOptions): LunoraAi => {
     const resolveModelId = (modelId: string, modelOptions: AiModelOptions | undefined): LanguageModel => {
         if (!isGatewayModelId(modelId)) {
             // Unlisted provider settings are forwarded to `binding.run`'s options. The
-            // provider routes `@cf/…` ids through a gateway too, so they carry the same
-            // correlation fields a slug does.
+            // built-in provider routes `@cf/…` ids through a gateway too, so they carry
+            // the same correlation fields a slug does; a supplied provider gets only the
+            // settings it always got, as it may reject unknown ones.
             const settings = {
                 ...(modelOptions?.rejectIfBusy === undefined ? {} : { rejectIfBusy: modelOptions.rejectIfBusy }),
-                ...(gatewayMetadataFields === undefined ? {} : { metadata: gatewayMetadataFields }),
+                ...(provider !== undefined || gatewayMetadataFields === undefined ? {} : { metadata: gatewayMetadataFields }),
             };
 
             return Object.keys(settings).length === 0 ? workersai(modelId) : workersai(modelId, settings);
