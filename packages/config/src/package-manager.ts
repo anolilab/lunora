@@ -140,7 +140,7 @@ const detectPackageManager = (startDirectory: string): PackageManager => {
 
     const path = process.env["PATH"];
 
-    if (installedManager?.path !== path) {
+    if (installedManager === undefined || installedManager.path !== path) {
         const manager = firstInstalledManager();
 
         installedManager = manager === undefined ? undefined : { manager, path };

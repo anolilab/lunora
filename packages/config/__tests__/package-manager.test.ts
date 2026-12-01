@@ -73,6 +73,29 @@ describe("detectPackageManager's PATH probe", () => {
         vi.mocked(spawnSync).mockReset();
     });
 
+    it("probes with PATH unset when nothing is cached yet", async () => {
+        expect.assertions(2);
+
+        // A fresh module instance: the cache starts empty, as in a new process.
+        vi.resetModules();
+
+        const fresh = await import("../src/package-manager");
+        const cwd = mkdtempSync(join(tmpdir(), "lunora-cli-detect-pm-nopath-"));
+
+        try {
+            vi.stubEnv("npm_config_user_agent", "");
+            vi.stubEnv("PATH", undefined);
+            vi.mocked(spawnSync).mockImplementation((() => {
+                return { status: 0 };
+            }) as unknown as typeof spawnSync);
+
+            expect(fresh.detectPackageManager(cwd)).toBe("pnpm");
+            expect(spawnSync).toHaveBeenCalledWith("pnpm", ["--version"], expect.anything());
+        } finally {
+            rmSync(cwd, { force: true, recursive: true });
+        }
+    });
+
     it("probes again when PATH changes and reuses the answer while it does not", () => {
         expect.assertions(4);
 
