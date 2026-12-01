@@ -723,6 +723,7 @@ interface DatabaseWriterLike {
         clientId?: string;
     }) => Promise<string>;
     insertMany?: (tableName: string, documents: ReadonlyArray<Record<string, unknown>>, options?: {
+        allowExplicitId?: boolean;
         limit?: number;
         skipDuplicates?: boolean;
     }) => Promise<(string | null)[]>;
