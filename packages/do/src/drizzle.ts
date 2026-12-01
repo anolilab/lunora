@@ -1,4 +1,3 @@
-import type { DurableObjectStorage } from "@cloudflare/workers-types";
 import type { DrizzleSqliteDODatabase } from "drizzle-orm/durable-sqlite";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 
@@ -28,6 +27,8 @@ const shardDrizzle = (storage: ShardDOState["storage"]): DrizzleSqliteDODatabase
     let handle = handles.get(storage);
 
     if (handle === undefined) {
+        // The ambient `DurableObjectStorage`, which drizzle's parameter names: the module export's
+        // `SqlStorageCursor` extends that entry's own empty `Disposable`, so it lacks `[Symbol.dispose]`.
         handle = drizzle(storage as unknown as DurableObjectStorage, { logger: false });
         handles.set(storage, handle);
     }

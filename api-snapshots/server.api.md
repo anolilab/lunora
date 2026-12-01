@@ -6523,17 +6523,23 @@ interface AggregateArgs$1 {
 }
 ```
 
+### `AnyValue` (type)
+
+```ts
+type AnyValue = unknown;
+```
+
 ### `AttributeValue` (type)
 
 ```ts
-type AttributeValue = string | number | boolean | Array<null | undefined | string> | Array<null | undefined | number> | Array<null | undefined | boolean>;
+type AttributeValue = AnyValue;
 ```
 
 ### `Attributes` (interface)
 
 ```ts
 interface Attributes {
-    [attributeKey: string]: AttributeValue | undefined;
+    [attributeKey: string]: AnyValue;
 }
 ```
 

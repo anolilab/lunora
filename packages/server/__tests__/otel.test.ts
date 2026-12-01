@@ -226,6 +226,90 @@ describe(createOtelTracer, () => {
         expect(recorded[0]?.attributes?.["gen_ai.request.stop_sequences"]).toBe("\n,END");
     });
 
+    it("keeps primitive and primitive-array attribute values as they were", async () => {
+        expect.assertions(4);
+
+        const { ctx, recorded } = realContext();
+        const span = createOtelTracer(ctx).startSpan("call");
+
+        span.setAttribute("step", 1);
+        span.setAttribute("tags", ["a", "b"]);
+        span.setAttributes({ flag: true, mixed: [1, null, "x"] });
+        span.end();
+        await settle();
+
+        expect(recorded[0]?.attributes?.["step"]).toBe(1);
+        expect(recorded[0]?.attributes?.["tags"]).toBe("a,b");
+        expect(recorded[0]?.attributes?.["flag"]).toBe(true);
+        expect(recorded[0]?.attributes?.["mixed"]).toBe("1,null,x");
+    });
+
+    it("encodes an array of objects as JSON instead of joining it to [object Object]", async () => {
+        expect.assertions(2);
+
+        const { ctx, recorded } = realContext();
+        const span = createOtelTracer(ctx).startSpan("call");
+
+        span.setAttribute("gen_ai.input.messages", [{ content: "hi", role: "user" }]);
+        span.setAttributes({ "gen_ai.output.messages": [{ content: "hello", role: "assistant" }] });
+        span.end();
+        await settle();
+
+        expect(recorded[0]?.attributes?.["gen_ai.input.messages"]).toBe('[{"content":"hi","role":"user"}]');
+        expect(recorded[0]?.attributes?.["gen_ai.output.messages"]).toBe('[{"content":"hello","role":"assistant"}]');
+    });
+
+    it("encodes a nested object attribute as JSON", async () => {
+        expect.assertions(2);
+
+        const { ctx, recorded } = realContext();
+        const span = createOtelTracer(ctx).startSpan("call");
+
+        span.setAttribute("request", { headers: { accept: "json" }, retries: [1, 2] });
+        span.addEvent("retry", { cause: { code: 429 } });
+        span.end();
+        await settle();
+
+        expect(recorded[0]?.attributes?.["request"]).toBe('{"headers":{"accept":"json"},"retries":[1,2]}');
+        expect(recorded[0]?.events?.[0]?.attributes?.["cause"]).toBe('{"code":429}');
+    });
+
+    it("encodes a Uint8Array attribute as base64, as OTLP encodes bytes", async () => {
+        expect.assertions(1);
+
+        const { ctx, recorded } = realContext();
+        const span = createOtelTracer(ctx).startSpan("call");
+
+        span.setAttribute("payload", new Uint8Array([104, 105]));
+        span.end();
+        await settle();
+
+        expect(recorded[0]?.attributes?.["payload"]).toBe("aGk=");
+    });
+
+    it("does not throw on a cyclic or BigInt-bearing attribute value", async () => {
+        expect.assertions(3);
+
+        const { ctx, recorded } = realContext();
+        const span = createOtelTracer(ctx).startSpan("call");
+        const cyclic: Record<string, unknown> = { name: "loop" };
+        const shared = { id: 1 };
+
+        cyclic["self"] = cyclic;
+
+        expect(() => {
+            span.setAttribute("cyclic", cyclic);
+            span.setAttribute("big", { total: 10n });
+            span.setAttribute("twice", [shared, shared]);
+        }).not.toThrow();
+
+        span.end();
+        await settle();
+
+        expect(recorded[0]?.attributes?.["cyclic"]).toBe('{"name":"loop","self":"[Circular]"}');
+        expect([recorded[0]?.attributes?.["big"], recorded[0]?.attributes?.["twice"]]).toStrictEqual(['{"total":"10"}', '[{"id":1},{"id":1}]']);
+    });
+
     it("marks the Lunora span failed when the library sets an ERROR status", async () => {
         expect.assertions(1);
 

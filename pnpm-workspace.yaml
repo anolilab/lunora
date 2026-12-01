@@ -81,17 +81,20 @@ overrides:
   jose: 6.2.18
   # One copy of `@opentelemetry/api` across the graph. `@better-auth/core` declares it
   # as an optional peer (`^1.9.0`), and with autoInstallPeers pnpm fills that peer at
-  # the newest matching release (1.10.0), so drizzle and better-auth then resolve
-  # against two different `@opentelemetry/api` instances and their types diverge.
-  "@opentelemetry/api": 1.9.1
+  # the newest matching release, so drizzle and better-auth then resolve against two
+  # different `@opentelemetry/api` instances and their types diverge. The OTel SDK 2.x line
+  # (via @netlify/otel and @sentry/node) still peers `<1.10.0`; the override rewrites those
+  # peers too. Keep in lockstep with `catalogs.otel`.
+  "@opentelemetry/api": 1.10.0
   # One copy of `kysely`. `@better-auth/core` takes it as a peer, and one consumer still
   # resolves 0.29.6 while the `sql` catalog is 0.29.8; the two instances give
   # `@better-auth/core` two peer contexts whose types do not unify in @lunora/auth.
   kysely: 0.29.9
   # One copy of `postgres`. `drizzle-orm` 1.0 takes it as an optional peer, and with
-  # autoInstallPeers pnpm fills the peer at 4.0.0 in one context while `@lunora/hyperdrive`
-  # uses 3.x, so the two drizzle instances' `SQL` types stop unifying.
-  postgres: ^3.4.9
+  # autoInstallPeers pnpm fills the peer at the newest release in one context while
+  # `@lunora/hyperdrive` uses the `sql` catalog's, so the two drizzle instances' `SQL` types
+  # stop unifying. Keep in lockstep with `catalogs.sql.postgres`.
+  postgres: ^4.2.0
   # h3 stays on v1. v2 is a different framework (srvx/rou3 core, `event.req` instead
   # of `toWebRequest`), Nuxt 4 / Nitro 2 run v1, and @lunora/nuxt peers `h3: ^1.15.0`.
   # 2.0.0 is deprecated upstream and 2.0.1 is rc-only, so there is nothing stable to
@@ -135,6 +138,11 @@ overrides:
   brace-expansion@>=2.0.0 <2.1.4: ^2.1.7
   brace-expansion@>=4.0.0 <5.0.9: ^5.0.12
   compression@<1.8.2: ^1.8.2
+  # eslint (via @anolilab/eslint-config and every eslint plugin) resolves cross-spawn 7.0.6;
+  # 7.1.0 patches GHSA-ghv9-86vm-4v8m (command injection on Windows when spawning batch files).
+  # eslint's own `^7.0.6` range already admits it, so this stays inside the major. Drop when
+  # eslint ships it.
+  cross-spawn@>=7.0.0 <7.1.0: ^7.1.2
   # query-string (via autumn-js) resolves decode-uri-component 0.4.1
   # (GHSA-vcc3-ghjq-m6fr). There is no 0.4.3; 0.5.0 is the fix and keeps 0.4's
   # ESM default export.
@@ -421,7 +429,7 @@ catalogs:
     # rather than floated in on a range.
     dotenv: 18.0.10
     # Exact-pinned for the same reason as dotenv: the expansion wrangler's
-    # `loadDotEnv` applies to `.env` values in dev (4.156 bundles 12.0.2), which
+    # `loadDotEnv` applies to `.env` values in dev (4.169 bundles 12.0.2 for it), which
     # `@lunora/config`'s dev env check repeats to see the values the worker sees.
     dotenv-expand: 12.0.2
     fast-glob: ^3.3.3
@@ -495,17 +503,17 @@ catalogs:
     # cross a line 1.3.5 was on the safe side of. Types and the 89 local specs pass.
     "@cloudflare/playwright": 1.3.6
     "@cloudflare/vitest-plugin": ^1.10.1
-    # PATCHED (patches/@cloudflare__workers-types@5.20261004.1.patch), and the patch
+    # PATCHED (patches/@cloudflare__workers-types@5.20261129.1.patch), and the patch
     # is version-pinned in `patchedDependencies` — so this range must be exact, not a
     # caret: upstream publishes daily, and any drift makes the patch unused, which is
     # a hard install failure (ERR_PNPM_UNUSED_PATCH). Regenerate the patch when bumping.
-    # Upstream declares `declare const Buffer: any` / `declare const process: any`,
+    # Upstream declares `declare var Buffer: any` / `declare var process: any`,
     # which win over @types/node's `BufferConstructor` / `NodeJS.Process` in every
     # package that loads both type sets (33 of them here; none load workers-types
     # alone). That makes every `process.*` and `Buffer.*` read an untyped `any`,
     # silently disabling `no-unsafe-*` on exactly the two globals most likely to be
     # absent at runtime. The patch drops both declarations so @types/node wins.
-    "@cloudflare/workers-types": 5.20261004.1
+    "@cloudflare/workers-types": 5.20261129.1
     # Deploys the docs Worker from apps/docs/alchemy.run.ts, the same tool `lunora deploy` targets.
     alchemy: 0.94.0
     # >= 4.131.0 for the containers `durable_object` scheduling policy and its
@@ -514,7 +522,7 @@ catalogs:
     # that `ctx.analyticsSql` emits (older releases reject the key). Scaffolded
     # apps get their range from `CLOUDFLARE_TOOLCHAIN_VERSIONS` in
     # `@lunora/config/cloudflare`; bump it with this entry.
-    wrangler: ^4.156.1
+    wrangler: ^4.169.1
   e2e:
     # Flashwright (github.com/xcodebeast/flashwright) is a Playwright 1.64.1 fork
     # published under its own names, aliased so imports and the `playwright` CLI
@@ -544,10 +552,9 @@ catalogs:
     # has `@opentelemetry/api` keeps exactly one copy: the API relies on a
     # module-global registry, and two instances mean a library's spans register
     # against a provider nobody reads.
-    # Held at 1.9.1, with the override above: 1.10.0 deprecates `AttributeValue` for `AnyValue`,
-    # which only exists from 1.10.0, while @lunora/server peers `^1.9.0`. Switching means raising
-    # that peer floor.
-    "@opentelemetry/api": 1.9.1
+    # @lunora/server's bridge types attribute values as `unknown` (what 1.10's `AnyValue` aliases)
+    # and imports only values 1.9 has, so its peer stays `^1.9.0` for apps on the 1.9 SDK line.
+    "@opentelemetry/api": 1.10.0
   tooling:
     # Sqlite driver shared by @lunora/auth (Kysely test adapter) and
     # @lunora/platform-node (the Node host's durable storage).
@@ -618,12 +625,12 @@ catalogs:
     # worker is the backend — so `pnpm run e2e` covers it. (There is no
     # `@lunora/vite dev` script; an earlier revision of this note named one.)
     #
-    # 1.63.1 embeds wrangler 4.149.0 and miniflare 5.20261006.1-alpha (workerd
-    # 1.20261006.1). That workerd is past 1.20261002.1, the first with the
+    # 1.70.2 embeds wrangler 4.168.0 and miniflare 5.20261123.1-beta (workerd
+    # 1.20261123.1). The workerd must be past 1.20261002.1, the first with the
     # `Workflow.createBatch` object overload (cloudflare/workerd#beabc3d71), which the
-    # `ctx.exports` path needs (issue #956). 1.62.x pinned workerd 1.20261001.1, which
-    # has none. `pnpm run e2e` on 1.63.1 is the check that the Workflows path still runs.
-    "@cloudflare/vite-plugin": 1.63.1
+    # `ctx.exports` path needs (issue #956). `pnpm run e2e` is the check that the
+    # Workflows path still runs.
+    "@cloudflare/vite-plugin": 1.70.2
     "@tailwindcss/cli": ^4.3.5
     "@tailwindcss/vite": ^4.3.5
     "@visulima/vite-overlay": 2.0.42
@@ -994,7 +1001,7 @@ catalogs:
     # the plugin packages peer on an exact `better-auth`/`@better-auth/core`
     # version — so a caret on one member and not another resolves a split tree.
     #
-    # On 1.7.28, the latest 1.7 patch (the floor stays the 1.7.16 security release, which
+    # On 1.7.29, the latest 1.7 patch (the floor stays the 1.7.16 security release, which
     # fixes 12 advisories across the family). 1.7.2 and 1.7.3 reverted the `(issuer, accountId)` account
     # re-keying 1.7.0 introduced — see `packages/auth/src/legacy-issuer.ts`, which drops
     # the column a 1.7.0-1.7.2 database still carries.
@@ -1017,13 +1024,13 @@ catalogs:
     # API keys — programmatic, non-session credentials with their own rate limits,
     # expiry, and permissions. Shipped as its own package in the 1.7 line; there is
     # no `apiKey` in better-auth's own plugin barrel.
-    "@better-auth/api-key": 1.7.28
+    "@better-auth/api-key": 1.7.29
     # Client ID Metadata Documents — the client-registration path MCP 2026-07-28
     # pins (`metadataProfile: "mcp-2026-07-28"`), re-exported as `cimd` from
     # `@lunora/auth/plugins` (plan 461). Lockstep with the family like the rest; note
     # that 1.7.7 changes what `metadataFetchPolicy.minimumFetchInterval` means (a
     # pacing interval for failed fetches only), so re-read it on the family bump.
-    "@better-auth/cimd": 1.7.28
+    "@better-auth/cimd": 1.7.29
     # Direct dependency: the DO/D1 schema builders read better-auth's own table and
     # index resolution out of `@better-auth/core/db/internal`
     # (`getAuthTablesWithResolvedIndexes`, `getDatabaseFieldIndexName`), and
@@ -1032,17 +1039,17 @@ catalogs:
     #
     # (This note used to cite `createLocalAccountIssuer`, which 1.7.3 removed along with
     # the `issuer` column. The dependency outlived its original reason.)
-    "@better-auth/core": 1.7.28
-    "@better-auth/expo": 1.7.28
+    "@better-auth/core": 1.7.29
+    "@better-auth/expo": 1.7.29
     # `mcp` / `withMcpAuth` and `oidcProvider` left better-auth's core barrel in 1.7
     # (the latter was already `@deprecated` in 1.6 in favour of the oauth-provider
     # package). They live in these two packages now.
-    "@better-auth/mcp": 1.7.28
-    "@better-auth/oauth-provider": 1.7.28
-    "@better-auth/passkey": 1.7.28
-    "@better-auth/scim": 1.7.28
-    "@better-auth/sso": 1.7.28
-    "better-auth": 1.7.28
+    "@better-auth/mcp": 1.7.29
+    "@better-auth/oauth-provider": 1.7.29
+    "@better-auth/passkey": 1.7.29
+    "@better-auth/scim": 1.7.29
+    "@better-auth/sso": 1.7.29
+    "better-auth": 1.7.29
     jose: ^6.2.18
   drizzle:
     # Exact-pinned to the `rc` dist-tag: caret ranges also match the suffixed
@@ -1063,7 +1070,7 @@ catalogs:
     mysql-memory-server: 1.18.0
     mysql2: ^3.24.6
     pg: ^8.23.1
-    postgres: ^3.4.9
+    postgres: ^4.2.0
     # Pinned to the sqlite-vec celld embeds (its `sqlite_vec` flag), so the
     # @lunora/ai vec0 tests run the same extension a celld cell loads.
     sqlite-vec: 0.1.9
@@ -1384,7 +1391,7 @@ packageExtensions:
 
 patchedDependencies:
   '@cloudflare/containers@0.3.7': patches/@cloudflare__containers@0.3.7.patch
-  '@cloudflare/workers-types@5.20261004.1': patches/@cloudflare__workers-types@5.20261004.1.patch
+  '@cloudflare/workers-types@5.20261129.1': patches/@cloudflare__workers-types@5.20261129.1.patch
   '@visulima/vis@6.6.0': patches/@visulima__vis@6.6.0.patch
   gray-matter@4.0.3: patches/gray-matter@4.0.3.patch
   recast@0.23.11: patches/recast@0.23.11.patch

@@ -43,7 +43,6 @@
  */
 import type {
     Attributes,
-    AttributeValue,
     Context,
     Exception,
     Link,
@@ -56,6 +55,7 @@ import type {
 } from "@opentelemetry/api";
 import { SpanKind, SpanStatusCode, trace as otelTrace, TraceFlags } from "@opentelemetry/api";
 
+import { toBase64 } from "../../../shared/base64";
 import type { LunoraTracer, SpanHandle } from "./types";
 
 /**
@@ -116,14 +116,81 @@ const randomHex = (bytes: number): string => {
     return hex;
 };
 
+const isPrimitive = (value: unknown): value is boolean | number | string | null | undefined =>
+    value === null || value === undefined || typeof value === "boolean" || typeof value === "number" || typeof value === "string";
+
+/** A copy `JSON.stringify` cannot throw on: BigInt as its digits, bytes as base64, a cycle as a marker. */
+const toJsonSafe = (value: unknown, ancestors: Set<object>): unknown => {
+    if (typeof value === "bigint") {
+        return value.toString();
+    }
+
+    if (value instanceof Uint8Array) {
+        return toBase64(value);
+    }
+
+    if (typeof value !== "object" || value === null) {
+        return value;
+    }
+
+    // Ancestors, not every object seen: the same object twice in one value is not a cycle.
+    if (ancestors.has(value)) {
+        return "[Circular]";
+    }
+
+    ancestors.add(value);
+
+    try {
+        if (Array.isArray(value)) {
+            return value.map((item) => toJsonSafe(item, ancestors));
+        }
+
+        // A Date (or anything with its own `toJSON`) serializes itself.
+        if (typeof (value as { toJSON?: unknown }).toJSON === "function") {
+            return value;
+        }
+
+        return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, toJsonSafe(item, ancestors)]));
+    } finally {
+        ancestors.delete(value);
+    }
+};
+
 /**
- * Flatten OTel `Attributes` (whose values may be arrays) into the flat,
- * JSON-primitive bag Lunora's normalizer accepts.
+ * One OTel attribute value as the value Lunora's span normalizer records.
  *
- * Arrays are joined rather than dropped: an attribute like
- * `gen_ai.request.stop_sequences` is genuinely useful, and a silently missing
- * attribute is harder to debug than a stringified one.
+ * Since API 1.10 a value may be any `AnyValue` (`unknown`): nested maps, arrays of maps,
+ * bytes. Primitive arrays keep their comma join, so `gen_ai.request.stop_sequences` reads
+ * as before; anything structured is JSON-encoded whole, since joining it with `String`
+ * records `[object Object]`. A library's tracing call runs inside the request, so this
+ * never throws.
  */
+const toSpanAttributeValue = (value: unknown): unknown => {
+    if (isPrimitive(value)) {
+        return value;
+    }
+
+    if (Array.isArray(value) && value.every((item) => isPrimitive(item))) {
+        return value.map(String).join(",");
+    }
+
+    if (typeof value === "bigint" || value instanceof Uint8Array) {
+        return toJsonSafe(value, new Set());
+    }
+
+    if (typeof value === "function" || typeof value === "symbol") {
+        return value.toString();
+    }
+
+    try {
+        return JSON.stringify(toJsonSafe(value, new Set()));
+    } catch {
+        // A getter or `toJSON` that throws.
+        return "[unserializable]";
+    }
+};
+
+/** Flatten OTel `Attributes` into the bag Lunora's normalizer accepts, one value at a time. */
 const flattenAttributes = (attributes: Attributes | undefined): Record<string, unknown> => {
     const flat: Record<string, unknown> = {};
 
@@ -132,7 +199,7 @@ const flattenAttributes = (attributes: Attributes | undefined): Record<string, u
             continue;
         }
 
-        flat[key] = Array.isArray(value) ? value.map(String).join(",") : value;
+        flat[key] = toSpanAttributeValue(value);
     }
 
     return flat;
@@ -280,9 +347,11 @@ class BridgeSpan implements Span {
         });
     }
 
-    public setAttribute(key: string, value: AttributeValue): this {
+    // `unknown`, not the API's `AnyValue`: that name only exists from 1.10, and `unknown` is
+    // what it aliases there, so the bridge still type-checks for an app on 1.9.
+    public setAttribute(key: string, value: unknown): this {
         this.write((handle) => {
-            handle.setAttribute(key, Array.isArray(value) ? value.map(String).join(",") : value);
+            handle.setAttribute(key, toSpanAttributeValue(value));
         });
 
         return this;
