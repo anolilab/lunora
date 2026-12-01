@@ -9,7 +9,7 @@
  * covers the `node` project alone.
  */
 import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import approvalMarkerFields from "../approval-fixtures";
 
@@ -163,10 +163,21 @@ describe("approvals inbox on real workerd storage", () => {
     it("clamps the limit to [1, 200] and returns threads newest first", async () => {
         const { inbox, park } = store("limit");
 
-        // One more than the ceiling, so an unclamped limit would return all of them.
-        for (let index = 0; index < 205; index += 1) {
-            // eslint-disable-next-line no-await-in-loop -- one thread per iteration keeps the seeding order deterministic
-            await park(`t-${String(index).padStart(3, "0")}`, "user-a", `wf-${String(index)}`, `call_${String(index)}`);
+        // Newest first is by `updatedAt`, a millisecond stamp: on the real clock several threads parked within one
+        // millisecond tie, and their order is then unspecified. Each thread gets its own millisecond instead.
+        const start = Date.now();
+
+        vi.useFakeTimers({ toFake: ["Date"] });
+
+        try {
+            // One more than the ceiling, so an unclamped limit would return all of them.
+            for (let index = 0; index < 205; index += 1) {
+                vi.setSystemTime(start + index);
+                // eslint-disable-next-line no-await-in-loop -- one thread per iteration keeps the seeding order deterministic
+                await park(`t-${String(index).padStart(3, "0")}`, "user-a", `wf-${String(index)}`, `call_${String(index)}`);
+            }
+        } finally {
+            vi.useRealTimers();
         }
 
         const defaulted = await inbox("user-a");
