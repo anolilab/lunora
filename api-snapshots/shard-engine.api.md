@@ -725,6 +725,7 @@ interface DatabaseWriterLike {
     insertMany?: (tableName: string, documents: ReadonlyArray<Record<string, unknown>>, options?: {
         allowExplicitId?: boolean;
         limit?: number;
+        onStored?: (ids: ReadonlyArray<string>, startIndex: number) => void;
         skipDuplicates?: boolean;
     }) => Promise<(string | null)[]>;
     insertManyUnsafe?: (tableName: string, documents: ReadonlyArray<Record<string, unknown>>, options?: {
