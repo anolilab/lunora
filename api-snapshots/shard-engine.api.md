@@ -703,6 +703,7 @@ interface DatabaseWriterLike {
     }>;
     deleteMany?: (table: string, ids: ReadonlyArray<string>, options?: {
         limit?: number;
+        onStored?: (ids: ReadonlyArray<string>) => void;
     }) => Promise<{
         deleted: number;
     }>;
@@ -752,6 +753,7 @@ interface DatabaseWriterLike {
         patch: Record<string, unknown>;
     }>, options?: {
         limit?: number;
+        onStored?: (ids: ReadonlyArray<string>) => void;
     }) => Promise<{
         patched: number;
     }>;
