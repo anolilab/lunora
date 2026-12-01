@@ -1605,7 +1605,6 @@ const packInsertBatches = (units: ReadonlyArray<{ cdc: SQL[]; insert: SQL }>): S
  * `throwIfRowTooBig`: the two used to disagree, which is why the identical catch
  * body could not simply be lifted out.
  */
-
 const mapWriteError = (dialect: SqlDialect, error: unknown, table: string): never => {
     if (dialect.isUniqueViolation(error)) {
         throw new ConflictError(`unique constraint violation on "${table}"`, "unique");
