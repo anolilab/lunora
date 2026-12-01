@@ -1,10 +1,11 @@
 {
-    // Extends the config `svelte-kit sync` generates under `.svelte-kit/` (run by
-    // the `prepare` script + on every `vite build`). That base wires SvelteKit's
-    // `$app/*` paths, ambient types, and lib/target; this file layers the strict
-    // app-level options and widens `include` to the Lunora `lunora/` sources
-    // (schema, functions, and the generated `_generated/*`).
-    "extends": "./.svelte-kit/tsconfig.json",
+    // Extends the config `svelte-kit sync` generates as `node_modules/$app/tsconfig`
+    // (run by the `prepare` script + on every `vite build`). That base wires
+    // SvelteKit's `$app/*` paths, ambient types, and lib/target but sets no
+    // `include`; this file layers the strict app-level options and sets `include`
+    // to the app plus the Lunora `lunora/` sources (schema, functions, and the
+    // generated `_generated/*`).
+    "extends": "$app/tsconfig",
     "compilerOptions": {
         // `allowJs` so `src/worker.ts` can import the adapter-emitted
         // `.svelte-kit/cloudflare/_worker.js`. `checkJs` stays OFF because that
