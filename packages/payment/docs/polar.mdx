@@ -85,7 +85,9 @@ POLAR_WEBHOOK_SECRET=<your-polar-webhook-secret>
 ## Install
 
 Add the package and the Polar SDK (an optional peer, since the app loads the
-client itself):
+client itself). The adapter needs `@polar-sh/sdk` 1.3 or newer and speaks Polar's
+`2027-01` API version, so the client must come from the `@polar-sh/sdk/2027-01`
+entry; the 0.x SDK and its `Polar` class are not supported.
 
 <Tabs items={["pnpm","npm","yarn","bun"]}>
 
@@ -119,13 +121,12 @@ your Polar secrets, comes from a `payment(env)` thunk you pass to
 
 **Pass a loader for the Polar SDK client.** The adapter calls it on its first
 provider call and reuses the client, so `@polar-sh/sdk` stays out of the
-Worker's startup graph; a static `import { Polar } from "@polar-sh/sdk"` in the
-entry is evaluated at startup and defeats this. A real `Polar` instance satisfies
-the structural `PolarClientLike`; the cast keeps this package free of a hard
-`@polar-sh/sdk` dependency. Pass `server: "sandbox"` while developing.
+Worker's startup graph; a static `import { createPolar } from "@polar-sh/sdk/2027-01"`
+in the entry is evaluated at startup and defeats this. A `createPolar` client
+satisfies the structural `PolarClientLike` as it is, with no cast. Pass
+`environment: "sandbox"` while developing.
 
 ```ts title="lunora/server.ts"
-import type { PolarClientLike } from "@lunora/payment/polar";
 import { createPolarAdapter } from "@lunora/payment/polar";
 import { createShardDO } from "./_generated/shard";
 
@@ -133,13 +134,13 @@ export const ShardDO = createShardDO({
     payment: (env) => ({
         adapter: createPolarAdapter({
             client: async () => {
-                const { Polar } = await import("@polar-sh/sdk");
+                const { createPolar } = await import("@polar-sh/sdk/2027-01");
 
-                return new Polar({
+                return createPolar({
                     accessToken: env.POLAR_ACCESS_TOKEN,
-                    // Drop `server` (or set "production") for live mode.
-                    server: "sandbox",
-                }) as unknown as PolarClientLike;
+                    // Drop `environment` (or set "production") for live mode.
+                    environment: "sandbox",
+                });
             },
             webhookSecret: env.POLAR_WEBHOOK_SECRET,
             // Optional clock-skew tolerance for the signed webhook timestamp (seconds; default 300).
@@ -175,7 +176,7 @@ translator.
         client: {
             type: "() => PolarClientLike | Promise<PolarClientLike>",
             description:
-                "Loads an @polar-sh/sdk Polar instance (structural) on the first provider call; reused after. The package never imports the SDK itself.",
+                "Loads a createPolar client from @polar-sh/sdk/2027-01 (structural) on the first provider call; reused after. The package never imports the SDK itself.",
         },
         webhookSecret: {
             type: "string",
@@ -214,7 +215,7 @@ export const subscribe = action.input({ productId: v.string() }).action(async ({
 ```
 
 `createCheckout` reuses the reference's stored Polar customer, minting one via
-`customers.create` only on first checkout, keyed by `externalId` = your
+`customers.create` only on first checkout, keyed by `external_id` = your
 `referenceId`. It pins the framework-controlled `referenceId` into checkout
 metadata **last**, so caller-supplied metadata can never override the attributed
 owner. Redirect the browser to the returned `url`; Polar hosts the checkout.
@@ -238,9 +239,8 @@ const subs = await ctx.payments.listSubscriptions(ctx.auth.userId);
 ```
 
 Under the hood the adapter maps these onto Polar's SDK: `atPeriodEnd` →
-`subscriptions.update({ subscriptionUpdate: { cancelAtPeriodEnd: true } })`, an
-immediate cancel → `subscriptions.revoke(...)`, a plan change →
-`subscriptions.update({ subscriptionUpdate: { productId } })`.
+`subscriptions.update(id, { cancel_at_period_end: true })`, an immediate cancel →
+`subscriptions.revoke(id)`, a plan change → `subscriptions.update(id, { product_id })`.
 
 ## Entitlements: `check` and `track`
 
@@ -272,7 +272,7 @@ current billing period. Because Polar advertises `usageMetering`, each recorded
 delta is **also** forwarded to Polar's event ingestion
 ([`events.ingest`](https://polar.sh/docs/api-reference/events/ingest)): one
 event per usage record, `name` = your `featureId`, keyed to the Polar customer by
-`externalCustomerId` = your `referenceId`, with the amount carried in
+`external_customer_id` = your `referenceId`, with the amount carried in
 `metadata.value`. This forward is **best-effort**: a Polar reporting failure is
 observed, never thrown, and the local ledger `check` reads is always updated. Map
 `metadata.value` to a [Polar meter](https://polar.sh/docs/features/usage-based-billing/meters)
@@ -286,8 +286,10 @@ scheme (the same scheme svix uses): three headers (`webhook-id`,
 `base64(HMAC_SHA256(secret, "{id}.{timestamp}.{body}"))`. The adapter verifies
 them against `webhookSecret` with a replay-window check. The HMAC key is the
 secret's UTF-8 bytes exactly as Polar shows it, `polar_whs_` prefix included —
-the same key `@polar-sh/sdk`'s `validateEvent` uses. Unlike Dodo Payments and
-Autumn, Polar's secret is **not** base64-decoded.
+the key Polar signs with. Unlike Dodo Payments and Autumn, Polar's secret is
+**not** base64-decoded: the SDK's `webhooks.validateEvent` also accepts a
+signature made with the base64-decoded key, for generic Standard Webhooks senders,
+but the adapter accepts only the key Polar uses.
 
 ### Create the endpoint in Polar
 
@@ -443,7 +445,7 @@ await ctx.payments.refundPayment({ sessionId: orderId, amount: money(500n, "USD"
 ## Billing portal
 
 Polar ships a native hosted customer portal. `createPortalSession` mints a Polar
-customer session and returns its `customerPortalUrl`:
+customer session and returns its `customer_portal_url`:
 
 ```ts
 const { url } = await ctx.payments.createPortalSession(ctx.auth.userId, "https://app.test/account");

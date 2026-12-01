@@ -1300,13 +1300,31 @@ interface PolarAdapterOptions {
 
 ```ts
 interface PolarClientLike {
-    readonly checkouts: unknown;
-    readonly customers: unknown;
-    readonly customerSessions: unknown;
-    readonly events: unknown;
-    readonly orders: unknown;
-    readonly refunds: unknown;
-    readonly subscriptions: unknown;
+    readonly checkouts: {
+        create: (body: PolarArgument<"checkouts", "create">) => Promise<PolarCheckoutReply>;
+    };
+    readonly customers: {
+        create: (body: PolarArgument<"customers", "create">) => Promise<PolarCustomerReply>;
+        getExternal: (externalId: string) => Promise<PolarCustomerReply>;
+    };
+    readonly customerSessions: {
+        create: (body: PolarArgument<"customerSessions", "create">) => Promise<Pick<models.CustomerSession, "customer_portal_url">>;
+    };
+    readonly events: {
+        ingest: (body: PolarArgument<"events", "ingest">) => Promise<unknown>;
+    };
+    readonly orders: {
+        get: (id: string) => Promise<PolarOrderReply>;
+    };
+    readonly refunds: {
+        create: (body: PolarArgument<"refunds", "create">) => Promise<PolarRefundReply>;
+        iterList: (query: PolarArgument<"refunds", "iterList">) => AsyncIterable<Pick<models.Refund, "currency"> & PolarRefundReply>;
+    };
+    readonly subscriptions: {
+        get: (id: string) => Promise<PolarSubscriptionReply>;
+        revoke: (id: string) => Promise<PolarSubscriptionReply>;
+        update: (id: string, body: PolarArgument<"subscriptions", "update", 1>) => Promise<PolarSubscriptionReply>;
+    };
 }
 ```
 
@@ -1371,6 +1389,42 @@ interface CheckoutRequest {
     readonly referenceId: string;
     readonly successUrl: string;
 }
+```
+
+### `PolarArgument` (type)
+
+```ts
+type PolarArgument<S extends keyof Polar, M extends keyof Polar[S], Index extends number = 0> = Polar[S][M] extends ((...args: infer A) => unknown) ? A[Index] : never;
+```
+
+### `PolarCheckoutReply` (type)
+
+```ts
+type PolarCheckoutReply = Pick<models.Checkout, "id" | "seats" | "url">;
+```
+
+### `PolarCustomerReply` (type)
+
+```ts
+type PolarCustomerReply = Pick<models.Customer, "email" | "id">;
+```
+
+### `PolarOrderReply` (type)
+
+```ts
+type PolarOrderReply = Pick<models.Order, "currency" | "id" | "metadata" | "net_amount" | "refundable_amount" | "refunded_amount" | "refunded_tax_amount" | "status" | "tax_amount" | "total_amount">;
+```
+
+### `PolarRefundReply` (type)
+
+```ts
+type PolarRefundReply = Pick<models.Refund, "amount" | "id" | "status" | "tax_amount">;
+```
+
+### `PolarSubscriptionReply` (type)
+
+```ts
+type PolarSubscriptionReply = Pick<models.Subscription, "cancel_at_period_end" | "current_period_end" | "current_period_start" | "id" | "metadata" | "product_id" | "seats" | "status">;
 ```
 
 ### `RevisionGuard` (interface)

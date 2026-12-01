@@ -2,14 +2,16 @@
  * Polar adapter.
  *
  * Polar is a Merchant-of-Record: there is no manual authorize/capture, so those throw. The public
- * `client` loads the small structural {@link PolarClientLike} (a real `@polar-sh/sdk` `Polar`
- * instance satisfies it with no cast) on the first provider call, so the SDK stays out of the
- * startup graph; internally it is used as the real `Polar`, so every call is checked against the
- * SDK. Webhooks use the Standard Webhooks scheme (`webhook-id` / `webhook-timestamp` /
- * `webhook-signature`), verified by {@link verifyStandardWebhook}. Client responses are camelCase
- * (period fields are `Date`s); raw webhook bodies are snake_case — handled accordingly.
+ * `client` loads the structural {@link PolarClientLike} (a `createPolar` client from
+ * `@polar-sh/sdk/2027-01` satisfies it with no cast) on the first provider call, so the SDK stays out
+ * of the startup graph. Webhooks use the Standard Webhooks scheme (`webhook-id` / `webhook-timestamp`
+ * / `webhook-signature`), verified by {@link verifyStandardWebhook}. Client responses and webhook
+ * bodies are both Polar's snake_case wire shape, with ISO-8601 date strings.
  */
-import type { Polar } from "@polar-sh/sdk";
+// The Polar API version this adapter speaks, and the only place it is named: request and response
+// shapes are typed from this subpath. Moving it is a deliberate migration (Polar's models change per
+// version), not a routine dependency bump; the app must build its client from the same subpath.
+import type { models, Polar } from "@polar-sh/sdk/2027-01";
 
 import { lazyValue } from "../../../../shared/lazy-value";
 import type { PaymentAdapter, WebhookInput } from "../adapter";
@@ -36,19 +38,48 @@ import { verifyStandardWebhook } from "../webhook";
 import makeNotSupported from "./not-supported";
 import stateToEventType from "./subscription-event";
 
+/** The request argument at `index` of the SDK method `Polar[S][M]`. */
+type PolarArgument<S extends keyof Polar, M extends keyof Polar[S], Index extends number = 0> = Polar[S][M] extends (...args: infer A) => unknown
+    ? A[Index]
+    : never;
+
+type PolarCheckoutReply = Pick<models.Checkout, "id" | "seats" | "url">;
+type PolarCustomerReply = Pick<models.Customer, "email" | "id">;
+type PolarOrderReply = Pick<
+    models.Order,
+    "currency" | "id" | "metadata" | "net_amount" | "refundable_amount" | "refunded_amount" | "refunded_tax_amount" | "status" | "tax_amount" | "total_amount"
+>;
+type PolarRefundReply = Pick<models.Refund, "amount" | "id" | "status" | "tax_amount">;
+type PolarSubscriptionReply = Pick<
+    models.Subscription,
+    "cancel_at_period_end" | "current_period_end" | "current_period_start" | "id" | "metadata" | "product_id" | "seats" | "status"
+>;
+
 /**
- * The `@polar-sh/sdk` surface the adapter uses, as a structural type — a real `Polar` instance
- * satisfies it without a cast. Resources are `unknown` (the adapter re-types the client as the real
- * `Polar` internally); this keeps the SDK's full type out of the published declarations.
+ * The `@polar-sh/sdk` surface the adapter uses, as a structural type a real client satisfies without a
+ * cast. Request types are the SDK's own, so a field Polar makes required fails the type check here;
+ * replies are narrowed to the fields the adapter reads, so a test double need not build whole models.
  */
 interface PolarClientLike {
-    readonly checkouts: unknown;
-    readonly customers: unknown;
-    readonly customerSessions: unknown;
-    readonly events: unknown;
-    readonly orders: unknown;
-    readonly refunds: unknown;
-    readonly subscriptions: unknown;
+    readonly checkouts: { create: (body: PolarArgument<"checkouts", "create">) => Promise<PolarCheckoutReply> };
+    readonly customers: {
+        create: (body: PolarArgument<"customers", "create">) => Promise<PolarCustomerReply>;
+        getExternal: (externalId: string) => Promise<PolarCustomerReply>;
+    };
+    readonly customerSessions: {
+        create: (body: PolarArgument<"customerSessions", "create">) => Promise<Pick<models.CustomerSession, "customer_portal_url">>;
+    };
+    readonly events: { ingest: (body: PolarArgument<"events", "ingest">) => Promise<unknown> };
+    readonly orders: { get: (id: string) => Promise<PolarOrderReply> };
+    readonly refunds: {
+        create: (body: PolarArgument<"refunds", "create">) => Promise<PolarRefundReply>;
+        iterList: (query: PolarArgument<"refunds", "iterList">) => AsyncIterable<Pick<models.Refund, "currency"> & PolarRefundReply>;
+    };
+    readonly subscriptions: {
+        get: (id: string) => Promise<PolarSubscriptionReply>;
+        revoke: (id: string) => Promise<PolarSubscriptionReply>;
+        update: (id: string, body: PolarArgument<"subscriptions", "update", 1>) => Promise<PolarSubscriptionReply>;
+    };
 }
 
 interface PolarAdapterOptions {
@@ -89,12 +120,12 @@ const REFUND_STATUS_BY_POLAR_STATUS: Record<string, ProviderRefund["status"]> = 
  * The one Polar update a patch maps to: a seat count, a plan change, or nothing. The caller reads the
  * subscription instead of sending an empty update.
  */
-const polarSubscriptionUpdate = (patch: SubscriptionPatch): { productId: string } | { seats: number } => {
+const polarSubscriptionUpdate = (patch: SubscriptionPatch): PolarArgument<"subscriptions", "update", 1> => {
     if (patch.quantity !== undefined) {
         return { seats: patch.quantity };
     }
 
-    return { productId: patch.priceId ?? "" };
+    return { product_id: patch.priceId ?? "" };
 };
 
 /**
@@ -124,7 +155,7 @@ const assertSeatsApplied = (checkoutId: string, requested: number | undefined, a
     }
 };
 
-type PolarRefundReason = Parameters<Polar["refunds"]["create"]>[0]["reason"];
+type PolarRefundReason = PolarArgument<"refunds", "create">["reason"];
 
 /** `RefundCreate.reason` is a CLOSED enum — a free-form reason fails the SDK's validation outright. */
 const POLAR_REFUND_REASONS = new Set<string>(["customer_request", "duplicate", "fraudulent", "other", "satisfaction_guarantee", "service_disruption"]);
@@ -137,7 +168,7 @@ const polarRefundReason = (reason: string | undefined): PolarRefundReason => {
     return (POLAR_REFUND_REASONS.has(reason) ? reason : "other") as PolarRefundReason;
 };
 
-/** Whether a rejection carries the HTTP status Polar answers a uniqueness conflict with (`PolarError.statusCode`). */
+/** Whether a rejection carries the HTTP status Polar answers a uniqueness conflict with (`PolarClientError.statusCode`). */
 const isConflictError = (error: unknown): boolean => {
     const statusCode = error instanceof Error ? (error as { statusCode?: unknown }).statusCode : undefined;
 
@@ -149,12 +180,12 @@ const subscriptionFromPolar = (input: unknown): Subscription => {
     const now = Date.now();
 
     return {
-        cancelAtPeriodEnd: readBoolean(subscription, "cancelAtPeriodEnd") ?? false,
+        cancelAtPeriodEnd: readBoolean(subscription, "cancel_at_period_end") ?? false,
         createdAt: now,
-        currentPeriodEnd: readEpochMs(subscription, "currentPeriodEnd"),
-        currentPeriodStart: readEpochMs(subscription, "currentPeriodStart"),
+        currentPeriodEnd: readEpochMs(subscription, "current_period_end"),
+        currentPeriodStart: readEpochMs(subscription, "current_period_start"),
         id: readString(subscription, "id") ?? "",
-        priceId: readString(subscription, "productId") ?? "",
+        priceId: readString(subscription, "product_id") ?? "",
         provider: "polar",
         // `seats` is set only on seat-based subscriptions; anything else is a single unit.
         quantity: readNumber(subscription, "seats") ?? 1,
@@ -169,24 +200,24 @@ const orderToSession = (input: unknown): PaymentSession => {
     const order = asRecord(input);
     const now = Date.now();
     const currency = readString(order, "currency") ?? "usd";
-    const amount = moneyFromMinor(readNumber(order, "totalAmount") ?? readNumber(order, "amount") ?? 0, currency);
+    const amount = moneyFromMinor(readNumber(order, "total_amount") ?? 0, currency);
     const state = PAYMENT_STATE_BY_POLAR_ORDER_STATUS[readString(order, "status") ?? ""] ?? "initiated";
     const settled = state === "captured" || state === "partially_refunded" || state === "refunded";
 
-    // Polar's `Order` carries the refunded total (`refundedAmount`, `refunded_amount` on the raw
-    // shape), so read it rather than inferring one. Inferring left every PARTIALLY refunded order
-    // reporting zero refunded, and reconcile writes that: after a missed `refund.created` the ledger
-    // says a refunded order is unrefunded, and the next `refundPayment({ sessionId })` computes the
-    // remainder as the whole captured amount and asks Polar to move it a second time.
+    // Polar's `Order` carries the refunded total (`refunded_amount`), so read it rather than
+    // inferring one. Inferring left every PARTIALLY refunded order reporting zero refunded, and
+    // reconcile writes that: after a missed `refund.created` the ledger says a refunded order is
+    // unrefunded, and the next `refundPayment({ sessionId })` computes the remainder as the whole
+    // captured amount and asks Polar to move it a second time.
     //
-    // The full-refund fallback stands for a response that omits the field (an older API version, a
-    // partial test double) — without it those would regress from `amount` to zero.
+    // The full-refund fallback stands for a response that omits the field: the SDK does not validate
+    // responses, so a malformed one reaches this read as it came — without the fallback it would
+    // regress from `amount` to zero.
     //
     // Polar's refunded fields are NET, with the tax refunded alongside: add it back so the refunded
-    // total is on the same tax-inclusive basis as `totalAmount`, the captured amount.
-    const refundedNet = readNumber(order, "refundedAmount") ?? readNumber(order, "refunded_amount");
-    const refundedMinor =
-        refundedNet === undefined ? undefined : refundedNet + (readNumber(order, "refundedTaxAmount") ?? readNumber(order, "refunded_tax_amount") ?? 0);
+    // total is on the same tax-inclusive basis as `total_amount`, the captured amount.
+    const refundedNet = readNumber(order, "refunded_amount");
+    const refundedMinor = refundedNet === undefined ? undefined : refundedNet + (readNumber(order, "refunded_tax_amount") ?? 0);
     const inferredRefund = state === "refunded" ? amount : zeroMoney(currency);
 
     return {
@@ -204,7 +235,6 @@ const orderToSession = (input: unknown): PaymentSession => {
     };
 };
 
-// Webhook bodies are raw snake_case.
 const mapEvent = (eventId: string, eventType: string, object: Record<string, unknown>): WebhookAction => {
     const base = { eventId, provider: "polar" as const, raw: { object, type: eventType } };
     const currency = readString(object, "currency") ?? "usd";
@@ -307,8 +337,7 @@ const mapEvent = (eventId: string, eventType: string, object: Record<string, unk
 
 export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter => {
     const { webhookSecret } = options;
-    // Use the loaded client as the real `Polar` internally so every call is checked against the SDK.
-    const loadClient = lazyValue(async () => (await options.client()) as unknown as Polar);
+    const loadClient = lazyValue(async () => options.client());
 
     return {
         cancelPayment: () => notSupported("manual payment cancellation"),
@@ -317,8 +346,8 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
             const client = await loadClient();
 
             const subscription = cancelOptions?.atPeriodEnd
-                ? await client.subscriptions.update({ id: subscriptionId, subscriptionUpdate: { cancelAtPeriodEnd: true } })
-                : await client.subscriptions.revoke({ id: subscriptionId });
+                ? await client.subscriptions.update(subscriptionId, { cancel_at_period_end: true })
+                : await client.subscriptions.revoke(subscriptionId);
 
             return subscriptionFromPolar(subscription);
         },
@@ -334,18 +363,18 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
             const checkout = await client.checkouts.create({
                 // Bind the checkout to the customer the facade already reused/minted for this reference,
                 // else Polar mints a SECOND orphan customer at completion (leaving the stored customer
-                // with no subscription — its portal empty, its metered usage misrouted). `externalCustomerId`
-                // carries our reference for the direct-adapter path; `customerEmail` pre-fills when neither is known.
-                customerEmail: input.customerId ? undefined : input.email,
-                customerId: input.customerId,
-                externalCustomerId: input.referenceId,
+                // with no subscription — its portal empty, its metered usage misrouted). `external_customer_id`
+                // carries our reference for the direct-adapter path; `customer_email` pre-fills when neither is known.
+                customer_email: input.customerId ? undefined : input.email,
+                customer_id: input.customerId,
+                external_customer_id: input.referenceId,
                 // Pin the framework-controlled `referenceId` LAST so caller metadata can never override it.
                 metadata: { ...input.metadata, referenceId: input.referenceId },
                 products: [input.priceId],
                 // Polar shows a back button to this URL; map the caller's cancel URL onto it.
-                returnUrl: input.cancelUrl,
+                return_url: input.cancelUrl,
                 ...(seats === undefined ? {} : { seats }),
-                successUrl: input.successUrl,
+                success_url: input.successUrl,
             });
 
             assertSeatsApplied(checkout.id, seats, checkout.seats);
@@ -356,9 +385,9 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
         createPortalSession: async (input: PortalInput) => {
             const client = await loadClient();
 
-            const session = await client.customerSessions.create({ customerId: input.customerId });
+            const session = await client.customerSessions.create({ customer_id: input.customerId });
 
-            return { url: session.customerPortalUrl };
+            return { url: session.customer_portal_url };
         },
 
         getOrCreateCustomer: async (ref: CustomerRef): Promise<Customer> => {
@@ -367,14 +396,14 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
             // Polar requires an email to mint a customer (pass it on first checkout via `CheckoutInput.email`);
             // `type: "individual"` selects the individual variant of Polar's customer-create union.
             //
-            // `externalId` is unique per organization, so a customer minted earlier for this reference
+            // `external_id` is unique per organization, so a customer minted earlier for this reference
             // (a store upsert that failed after it, a raced first checkout) makes `create` fail on every
             // retry. Adopt that customer by OUR external id only — never by email, which another
             // reference could share.
             const customer = await client.customers
                 .create({
                     email: ref.email ?? "",
-                    externalId: ref.referenceId,
+                    external_id: ref.referenceId,
                     metadata: { ...ref.metadata, referenceId: ref.referenceId },
                     type: "individual",
                 })
@@ -385,7 +414,7 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
                         throw error;
                     }
 
-                    return client.customers.getExternal({ externalId: ref.referenceId }).catch(() => {
+                    return client.customers.getExternal(ref.referenceId).catch(() => {
                         throw error;
                     });
                 });
@@ -396,13 +425,13 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
         getPaymentStatus: async (sessionId) => {
             const client = await loadClient();
 
-            return orderToSession(await client.orders.get({ id: sessionId }));
+            return orderToSession(await client.orders.get(sessionId));
         },
 
         getSubscriptionStatus: async (subscriptionId) => {
             const client = await loadClient();
 
-            return subscriptionFromPolar(await client.subscriptions.get({ id: subscriptionId }));
+            return subscriptionFromPolar(await client.subscriptions.get(subscriptionId));
         },
 
         identifier: "polar",
@@ -411,15 +440,14 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
             const client = await loadClient();
             const refunds: ProviderRefund[] = [];
 
-            for await (const page of await client.refunds.list({ limit: 100, orderId: sessionId })) {
-                for (const refund of page.result.items) {
-                    refunds.push({
-                        // Net plus its tax, as the refund webhook and `refundPayment` book it.
-                        amount: moneyFromMinor(refund.amount + refund.taxAmount, refund.currency),
-                        refundId: refund.id,
-                        status: REFUND_STATUS_BY_POLAR_STATUS[refund.status] ?? "pending",
-                    });
-                }
+            // `iterList` fetches page after page until Polar's `max_page`, yielding single refunds.
+            for await (const refund of client.refunds.iterList({ limit: 100, order_id: sessionId })) {
+                refunds.push({
+                    // Net plus its tax, as the refund webhook and `refundPayment` book it.
+                    amount: moneyFromMinor(refund.amount + refund.tax_amount, refund.currency),
+                    refundId: refund.id,
+                    status: REFUND_STATUS_BY_POLAR_STATUS[refund.status] ?? "pending",
+                });
             }
 
             return refunds;
@@ -451,28 +479,28 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
             const client = await loadClient();
 
             // Polar refunds a NET amount and refunds the matching tax on top; the ledger (and so
-            // `input.amount`) is tax-inclusive, like the `totalAmount` a capture books. A full refund
+            // `input.amount`) is tax-inclusive, like the `total_amount` a capture books. A full refund
             // sends what is still refundable; a partial one converts gross to net at the order's ratio.
-            const order = await client.orders.get({ id: input.sessionId });
+            const order = await client.orders.get(input.sessionId);
             const currency = input.amount?.currency ?? order.currency;
             // ponytail: proportional gross→net can land a cent off Polar's own tax rounding; exact
             // would need Polar to accept a gross amount.
-            const gross = order.netAmount + order.taxAmount;
-            let amountMinor = order.refundableAmount;
+            const gross = order.net_amount + order.tax_amount;
+            let amountMinor = order.refundable_amount;
 
             if (input.amount !== undefined) {
-                const net = gross > 0 ? Math.round((Number(input.amount.minorUnits) * order.netAmount) / gross) : Number(input.amount.minorUnits);
+                const net = gross > 0 ? Math.round((Number(input.amount.minorUnits) * order.net_amount) / gross) : Number(input.amount.minorUnits);
 
                 // The proportional conversion (or a remainder the ledger computed against a stale
                 // total) can overshoot what Polar will still refund; never ask for more than that.
-                amountMinor = Math.min(net, order.refundableAmount);
+                amountMinor = Math.min(net, order.refundable_amount);
             }
 
-            const refund = await client.refunds.create({ amount: amountMinor, orderId: input.sessionId, reason: polarRefundReason(input.reason) });
+            const refund = await client.refunds.create({ amount: amountMinor, order_id: input.sessionId, reason: polarRefundReason(input.reason) });
 
             // What Polar actually refunded (net + its tax), not what was asked for — a full refund
             // moves the order's refundable remainder, which can differ from the ledger's gross figure.
-            const refundedAmount = moneyFromMinor(refund.amount + refund.taxAmount, currency);
+            const refundedAmount = moneyFromMinor(refund.amount + refund.tax_amount, currency);
             // Polar's `RefundStatus` is pending | succeeded | failed | canceled, so `refunds.create`
             // answering does not mean the money moved. Report an unsettled refund as `pending` (as the
             // Dodo adapter does) so the facade holds its ledger back: a refund that later fails
@@ -504,18 +532,18 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
             // Polar event ingestion: one event per usage record, keyed to the customer by its
             // external id (the reference id we set on customer creation). Metadata carries the value.
             //
-            // `externalId` is Polar's dedupe handle ("your unique identifier for this event"), so the
+            // `external_id` is Polar's dedupe handle ("your unique identifier for this event"), so the
             // engine's idempotency key goes there: a reconcile sweep retrying a forward that already
             // landed must not meter the same usage twice — on a provider that owns entitlements, a
             // double-counted event bills the customer twice and eats their remaining allowance.
             await client.events.ingest({
                 events: [
                     {
-                        externalCustomerId: input.referenceId,
-                        externalId: input.idempotencyKey,
+                        external_customer_id: input.referenceId,
+                        external_id: input.idempotencyKey,
                         metadata: { value: input.quantity },
                         name: input.featureId,
-                        timestamp: input.timestamp === undefined ? undefined : new Date(input.timestamp),
+                        timestamp: input.timestamp === undefined ? undefined : new Date(input.timestamp).toISOString(),
                     },
                 ],
             });
@@ -524,7 +552,7 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
         resumeSubscription: async (subscriptionId) => {
             const client = await loadClient();
 
-            const subscription = await client.subscriptions.update({ id: subscriptionId, subscriptionUpdate: { cancelAtPeriodEnd: false } });
+            const subscription = await client.subscriptions.update(subscriptionId, { cancel_at_period_end: false });
 
             return subscriptionFromPolar(subscription);
         },
@@ -532,7 +560,7 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
         updateSubscription: async (subscriptionId, patch: SubscriptionPatch) => {
             const client = await loadClient();
 
-            // Polar's plan change (`productId`) and seat change (`seats`) are separate update variants,
+            // Polar's plan change (`product_id`) and seat change (`seats`) are separate update variants,
             // so one call cannot carry both. Refuse the combined patch rather than drop one half.
             if (patch.priceId !== undefined && patch.quantity !== undefined) {
                 // A refusal before any request, so it is a VALIDATION_ERROR: the facade can tell nothing reached the provider.
@@ -551,12 +579,10 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
 
             // Nothing to change: read the subscription rather than send an empty update.
             if (patch.priceId === undefined && patch.quantity === undefined) {
-                return subscriptionFromPolar(await client.subscriptions.get({ id: subscriptionId }));
+                return subscriptionFromPolar(await client.subscriptions.get(subscriptionId));
             }
 
-            const subscription = subscriptionFromPolar(
-                await client.subscriptions.update({ id: subscriptionId, subscriptionUpdate: polarSubscriptionUpdate(patch) }),
-            );
+            const subscription = subscriptionFromPolar(await client.subscriptions.update(subscriptionId, polarSubscriptionUpdate(patch)));
 
             // Confirm the seat count landed: a non-seat subscription answers `seats: null`, which would
             // otherwise read back as one unit and look like success.

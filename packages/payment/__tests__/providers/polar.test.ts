@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 
-import { validateEvent, WebhookVerificationError } from "@polar-sh/sdk/webhooks";
+import { webhooks } from "@polar-sh/sdk/2027-01";
 import { describe, expect, it } from "vitest";
 
 import { LunoraPaymentError } from "../../src/errors";
@@ -11,37 +11,75 @@ import { createPolarAdapter } from "../../src/providers/polar";
 const SECRET = "MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"; // gitleaks:allow -- test fixture signing key, not a real secret
 
 /**
- * Sign a delivery the way Polar does. `@polar-sh/sdk`'s `validateEvent` base64-ENCODES the secret
- * and hands it to the Standard Webhooks verifier, which base64-decodes it straight back — so the
- * HMAC key is the secret's UTF-8 bytes, not its base64 decoding. The "Polar's own SDK accepts
- * this fixture" test below pins that, so the fixture cannot drift back to the wrong key.
+ * Sign a delivery the way Polar does: the HMAC key is the secret's UTF-8 bytes, not its base64
+ * decoding. The "Polar's own SDK accepts this fixture" test below pins that, so the fixture cannot
+ * drift to a key Polar never signs with.
  */
 const signWith = (secret: string, id: string, timestamp: string, body: string): string =>
     `v1,${createHmac("sha256", Buffer.from(secret, "utf8")).update(`${id}.${timestamp}.${body}`).digest("base64")}`;
 
 const sign = (id: string, timestamp: string, body: string): string => signWith(SECRET, id, timestamp, body);
 
-/** Whether Polar's SDK accepts the SIGNATURE (a toy body may still fail its schema parse afterwards). */
-const polarSdkAcceptsSignature = (body: string, headers: Record<string, string>, secret: string): boolean => {
+/** Whether Polar's SDK accepts the SIGNATURE (a toy body may still fail its event-type check afterwards). */
+const polarSdkAcceptsSignature = async (body: string, headers: Record<string, string>, secret: string): Promise<boolean> => {
     try {
-        validateEvent(body, headers, secret);
+        await webhooks.validateEvent(body, headers, secret);
     } catch (error) {
-        return !(error instanceof WebhookVerificationError);
+        return !(error instanceof webhooks.PolarWebhookVerificationError);
     }
 
     return true;
 };
 
-const headersFor = (id: string, timestamp: string, signature: string) => {
+const headersFrom = (headers: Record<string, string>) => {
     return {
-        get: (name: string): null | string => ({ "webhook-id": id, "webhook-signature": signature, "webhook-timestamp": timestamp })[name] ?? null,
+        get: (name: string): null | string => headers[name] ?? null,
     };
 };
+
+const headersFor = (id: string, timestamp: string, signature: string) =>
+    headersFrom({ "webhook-id": id, "webhook-signature": signature, "webhook-timestamp": timestamp });
 
 interface RecordedCall {
     args: unknown[];
     name: string;
 }
+
+type OrderReply = Awaited<ReturnType<PolarClientLike["orders"]["get"]>>;
+type RefundReply = Awaited<ReturnType<PolarClientLike["refunds"]["create"]>>;
+type SubscriptionReply = Awaited<ReturnType<PolarClientLike["subscriptions"]["get"]>>;
+
+/** An order as Polar's `Order` carries the fields the adapter reads: snake_case, minor units. */
+const orderReply = (overrides: Partial<OrderReply> = {}): OrderReply => {
+    return {
+        currency: "usd",
+        id: "ord_1",
+        metadata: {},
+        net_amount: 2500,
+        refundable_amount: 2500,
+        refunded_amount: 0,
+        refunded_tax_amount: 0,
+        status: "paid",
+        tax_amount: 0,
+        total_amount: 2500,
+        ...overrides,
+    };
+};
+
+/** A subscription as Polar's `Subscription` carries the fields the adapter reads; dates are ISO-8601 strings. */
+const subscriptionReply = (overrides: Partial<SubscriptionReply> = {}): SubscriptionReply => {
+    return {
+        cancel_at_period_end: false,
+        current_period_end: "2026-09-01T00:00:00Z",
+        current_period_start: "2026-08-01T00:00:00Z",
+        id: "sub_1",
+        metadata: { referenceId: "user_1" },
+        product_id: "prod_pro",
+        seats: null,
+        status: "active",
+        ...overrides,
+    };
+};
 
 /** `seatsFor` decides what Polar reports back as the checkout's seats; by default it echoes the request. */
 const makeClient = (
@@ -51,81 +89,68 @@ const makeClient = (
 ): PolarClientLike => {
     return {
         checkouts: {
-            create: async (parameters: Record<string, unknown>) => {
-                created.push(parameters);
+            create: async (body) => {
+                created.push({ ...body });
 
-                return { id: "co_1", seats: seatsFor(parameters.seats), url: "https://polar.test/co_1" };
-            },
-        },
-        customerSessions: {
-            create: async () => {
-                return { customerPortalUrl: "https://polar.test/portal" };
-            },
-        },
-        events: {
-            ingest: async (parameters: Record<string, unknown>) => {
-                created.push(parameters);
-
-                return { inserted: 1 };
+                return { id: "co_1", seats: seatsFor(body.seats), url: "https://polar.test/co_1" };
             },
         },
         customers: {
             create: async () => {
                 return { email: "a@b.test", id: "pcus_1" };
             },
+            getExternal: async () => {
+                return { email: "a@b.test", id: "pcus_1" };
+            },
+        },
+        customerSessions: {
+            create: async () => {
+                return { customer_portal_url: "https://polar.test/portal" };
+            },
+        },
+        events: {
+            ingest: async (body) => {
+                created.push({ ...body });
+
+                return { inserted: 1 };
+            },
         },
         orders: {
-            get: async (parameters: Record<string, unknown>) => {
-                calls.push({ args: [parameters], name: "order.get" });
+            get: async (id) => {
+                calls.push({ args: [id], name: "order.get" });
 
-                return {
-                    currency: "usd",
-                    id: "ord_1",
-                    netAmount: 2500,
-                    refundableAmount: 2500,
-                    refundableTaxAmount: 0,
-                    status: "paid",
-                    taxAmount: 0,
-                    totalAmount: 2500,
-                };
+                return orderReply();
             },
         },
         refunds: {
-            create: async (parameters: Record<string, unknown>) => {
-                calls.push({ args: [parameters], name: "refund" });
+            create: async (body) => {
+                calls.push({ args: [body], name: "refund" });
 
                 // `status` is required on Polar's `Refund`; the adapter reads it to tell a settled
                 // refund from a `pending` one it must not book yet.
-                return { amount: (parameters as { amount: number }).amount, id: "ref_1", status: "succeeded", taxAmount: 0 };
+                return { amount: body.amount, id: "ref_1", status: "succeeded", tax_amount: 0 };
             },
+            iterList: async function* noRefunds() {},
         },
         subscriptions: {
-            get: async () => {
-                return { id: "sub_1", metadata: { referenceId: "user_1" }, seats: null, status: "active" };
+            get: async () => subscriptionReply(),
+            revoke: async (id) => {
+                calls.push({ args: [id], name: "sub.revoke" });
+
+                return subscriptionReply({ status: "canceled" });
             },
-            revoke: async (parameters: Record<string, unknown>) => {
-                calls.push({ args: [parameters], name: "sub.revoke" });
+            update: async (id, body) => {
+                calls.push({ args: [id, body], name: "sub.update" });
 
-                return { id: "sub_1", metadata: { referenceId: "user_1" }, status: "canceled" };
-            },
-            update: async (parameters: Record<string, unknown>) => {
-                calls.push({ args: [parameters], name: "sub.update" });
+                const update = body as { cancel_at_period_end?: boolean; product_id?: string; seats?: number };
 
-                const update =
-                    (parameters as { subscriptionUpdate?: { cancelAtPeriodEnd?: boolean; productId?: string; seats?: number } }).subscriptionUpdate ?? {};
-
-                // Echo the update back onto the response (Date fields, as the real SDK returns) so tests
-                // can assert the mapped Subscription reflects it, not just the raw request payload.
-                return {
-                    cancelAtPeriodEnd: update.cancelAtPeriodEnd ?? false,
-                    currentPeriodEnd: new Date("2026-09-01T00:00:00Z"),
-                    currentPeriodStart: new Date("2026-08-01T00:00:00Z"),
-                    id: "sub_1",
-                    metadata: { referenceId: "user_1" },
-                    productId: update.productId ?? "prod_pro",
+                // Echo the update back onto the response so tests can assert the mapped Subscription
+                // reflects it, not just the raw request payload.
+                return subscriptionReply({
+                    cancel_at_period_end: update.cancel_at_period_end ?? false,
+                    product_id: update.product_id ?? "prod_pro",
                     seats: update.seats ?? null,
-                    status: "active",
-                };
+                });
             },
         },
     };
@@ -136,27 +161,27 @@ describe("polar adapter", () => {
         expect.assertions(2);
 
         const requests: unknown[] = [];
-        const pages = [
+        const pages: (RefundReply & { currency: string })[][] = [
             [
-                { amount: 1000, currency: "usd", id: "ref_ok", status: "succeeded", taxAmount: 190 },
-                { amount: 500, currency: "usd", id: "ref_wait", status: "pending", taxAmount: 0 },
+                { amount: 1000, currency: "usd", id: "ref_ok", status: "succeeded", tax_amount: 190 },
+                { amount: 500, currency: "usd", id: "ref_wait", status: "pending", tax_amount: 0 },
             ],
             [
-                { amount: 200, currency: "usd", id: "ref_cancel", status: "canceled", taxAmount: 0 },
-                { amount: 300, currency: "usd", id: "ref_fail", status: "failed", taxAmount: 0 },
+                { amount: 200, currency: "usd", id: "ref_cancel", status: "canceled", tax_amount: 0 },
+                { amount: 300, currency: "usd", id: "ref_fail", status: "failed", tax_amount: 0 },
             ],
         ];
-        const client = {
+        const client: PolarClientLike = {
             ...makeClient(),
             refunds: {
-                list: async (request: unknown) => {
-                    requests.push(request);
+                ...makeClient().refunds,
+                // `iterList` walks the pages itself and yields single refunds.
+                iterList: async function* listRefunds(query) {
+                    requests.push(query);
 
-                    return (async function* listPages() {
-                        for (const items of pages) {
-                            yield { result: { items } };
-                        }
-                    })();
+                    for (const items of pages) {
+                        yield* items;
+                    }
                 },
             },
         };
@@ -168,7 +193,7 @@ describe("polar adapter", () => {
             { amount: money(200, "USD"), refundId: "ref_cancel", status: "failed" },
             { amount: money(300, "USD"), refundId: "ref_fail", status: "failed" },
         ]);
-        expect(requests).toStrictEqual([{ limit: 100, orderId: "ord_1" }]);
+        expect(requests).toStrictEqual([{ limit: 100, order_id: "ord_1" }]);
     });
 
     it("is a merchant-of-record and rejects manual capture", () => {
@@ -311,24 +336,19 @@ describe("polar adapter", () => {
             successUrl: "https://x/ok",
         });
 
-        expect(created[0]?.customerId).toBe("pcus_1");
-        expect(created[0]?.externalCustomerId).toBe("user_1");
+        expect(created[0]?.customer_id).toBe("pcus_1");
+        expect(created[0]?.external_customer_id).toBe("user_1");
         // The cancel URL is wired onto Polar's return (back-button) URL rather than dropped.
-        expect(created[0]?.returnUrl).toBe("https://x/cancel");
+        expect(created[0]?.return_url).toBe("https://x/cancel");
         // With a customer already bound, email is not re-sent as a pre-fill.
-        expect(created[0]?.customerEmail).toBeUndefined();
+        expect(created[0]?.customer_email).toBeUndefined();
     });
 
     it("recovers the referenceId from order metadata in getPaymentStatus (reconcile must not orphan the row)", async () => {
         expect.assertions(1);
 
-        const client = makeClient();
         // Polar copies checkout metadata onto the order; the status read must surface it, not blank it.
-        (client as { orders: { get: unknown } }).orders = {
-            get: async () => {
-                return { currency: "usd", id: "ord_1", metadata: { referenceId: "user_1" }, status: "paid", totalAmount: 2500 };
-            },
-        };
+        const client: PolarClientLike = { ...makeClient(), orders: { get: async () => orderReply({ metadata: { referenceId: "user_1" } }) } };
         const adapter = createPolarAdapter({ client: () => client, webhookSecret: SECRET });
 
         const session = await adapter.getPaymentStatus("ord_1");
@@ -367,9 +387,10 @@ describe("polar adapter", () => {
             const timestamp = String(Math.floor(Date.now() / 1000));
             const signature = signWith(secret, "msg_sdk", timestamp, payload);
 
-            expect(polarSdkAcceptsSignature(payload, { "webhook-id": "msg_sdk", "webhook-signature": signature, "webhook-timestamp": timestamp }, secret)).toBe(
-                true,
-            );
+            // eslint-disable-next-line no-await-in-loop -- two independent cases, kept sequential for readable failures
+            await expect(
+                polarSdkAcceptsSignature(payload, { "webhook-id": "msg_sdk", "webhook-signature": signature, "webhook-timestamp": timestamp }, secret),
+            ).resolves.toBe(true);
             // eslint-disable-next-line no-await-in-loop -- two independent cases, kept sequential for readable failures
             await expect(adapter.parseWebhook({ headers: headersFor("msg_sdk", timestamp, signature), payload })).resolves.toMatchObject({
                 type: "subscription.canceled",
@@ -377,7 +398,7 @@ describe("polar adapter", () => {
         }
     });
 
-    it("rejects a delivery signed with the base64-decoded secret, as Polar's SDK does", async () => {
+    it("rejects a delivery signed with the base64-decoded secret, which Polar never signs with", async () => {
         expect.assertions(2);
 
         const adapter = createPolarAdapter({ client: () => makeClient(), webhookSecret: SECRET });
@@ -385,9 +406,11 @@ describe("polar adapter", () => {
         const timestamp = String(Math.floor(Date.now() / 1000));
         const wrongKey = `v1,${createHmac("sha256", Buffer.from(SECRET, "base64")).update(`msg_b64.${timestamp}.${payload}`).digest("base64")}`;
 
-        expect(polarSdkAcceptsSignature(payload, { "webhook-id": "msg_b64", "webhook-signature": wrongKey, "webhook-timestamp": timestamp }, SECRET)).toBe(
-            false,
-        );
+        // Polar signs with the secret's UTF-8 bytes. Its 1.x SDK also accepts the generic Standard
+        // Webhooks key (the base64 decoding) for other senders; the adapter takes only the key Polar uses.
+        await expect(
+            polarSdkAcceptsSignature(payload, { "webhook-id": "msg_b64", "webhook-signature": wrongKey, "webhook-timestamp": timestamp }, SECRET),
+        ).resolves.toBe(true);
         await expect(adapter.parseWebhook({ headers: headersFor("msg_b64", timestamp, wrongKey), payload })).rejects.toMatchObject({
             code: "WEBHOOK_SIGNATURE_INVALID",
         });
@@ -461,14 +484,14 @@ describe("polar adapter", () => {
 
         await adapter.reportUsage?.({ featureId: "api_calls", idempotencyKey: "usage_1", quantity: 3, referenceId: "user_1" });
 
-        const events = created[0]?.events as { externalCustomerId?: string; externalId?: string; metadata?: Record<string, unknown>; name?: string }[];
+        const events = created[0]?.events as { external_customer_id?: string; external_id?: string; metadata?: Record<string, unknown>; name?: string }[];
 
         expect(events[0]?.name).toBe("api_calls");
-        expect(events[0]?.externalCustomerId).toBe("user_1");
+        expect(events[0]?.external_customer_id).toBe("user_1");
         expect(events[0]?.metadata).toMatchObject({ value: 3 });
-        // Polar dedupes ingestion on `externalId`, so the engine's idempotency key has to travel on
+        // Polar dedupes ingestion on `external_id`, so the engine's idempotency key has to travel on
         // it — otherwise a retried usage forward meters (and bills) the same units twice.
-        expect(events[0]?.externalId).toBe("usage_1");
+        expect(events[0]?.external_id).toBe("usage_1");
     });
 
     it("rejects a bad signature", async () => {
@@ -492,12 +515,12 @@ describe("polar adapter", () => {
 
         const call = calls.find((entry) => entry.name === "sub.revoke");
 
-        expect((call?.args[0] as { id?: string }).id).toBe("sub_1");
+        expect(call?.args).toStrictEqual(["sub_1"]);
         expect(subscription.state).toBe("canceled");
     });
 
-    it("cancels at period end via subscriptions.update, threading cancelAtPeriodEnd", async () => {
-        expect.assertions(4);
+    it("cancels at period end via subscriptions.update, threading cancel_at_period_end", async () => {
+        expect.assertions(3);
 
         const calls: RecordedCall[] = [];
         const adapter = createPolarAdapter({ client: () => makeClient([], calls), webhookSecret: SECRET });
@@ -505,16 +528,14 @@ describe("polar adapter", () => {
         const subscription = await adapter.cancelSubscription("sub_1", { atPeriodEnd: true });
 
         const call = calls.find((entry) => entry.name === "sub.update");
-        const update = (call?.args[0] as { id?: string; subscriptionUpdate?: { cancelAtPeriodEnd?: boolean } }) ?? {};
 
-        expect(update.id).toBe("sub_1");
-        expect(update.subscriptionUpdate?.cancelAtPeriodEnd).toBe(true);
-        // The mapped Subscription reflects the toggle and the Date-typed period fields the SDK returns.
+        expect(call?.args).toStrictEqual(["sub_1", { cancel_at_period_end: true }]);
+        // The mapped Subscription reflects the toggle and the ISO-8601 period fields Polar returns.
         expect(subscription.cancelAtPeriodEnd).toBe(true);
         expect(subscription.currentPeriodEnd).toBe(new Date("2026-09-01T00:00:00Z").getTime());
     });
 
-    it("resumes a subscription by toggling cancelAtPeriodEnd back to false", async () => {
+    it("resumes a subscription by toggling cancel_at_period_end back to false", async () => {
         expect.assertions(2);
 
         const calls: RecordedCall[] = [];
@@ -525,11 +546,11 @@ describe("polar adapter", () => {
         const call = calls.find((entry) => entry.name === "sub.update");
 
         // The inverse toggle of cancelSubscription's atPeriodEnd path.
-        expect((call?.args[0] as { subscriptionUpdate?: { cancelAtPeriodEnd?: boolean } }).subscriptionUpdate?.cancelAtPeriodEnd).toBe(false);
+        expect(call?.args).toStrictEqual(["sub_1", { cancel_at_period_end: false }]);
         expect(subscription.cancelAtPeriodEnd).toBe(false);
     });
 
-    it("updates the plan by sending productId on the subscription update", async () => {
+    it("updates the plan by sending product_id on the subscription update", async () => {
         expect.assertions(2);
 
         const calls: RecordedCall[] = [];
@@ -539,7 +560,7 @@ describe("polar adapter", () => {
 
         const call = calls.find((entry) => entry.name === "sub.update");
 
-        expect(call?.args[0]).toStrictEqual({ id: "sub_1", subscriptionUpdate: { productId: "prod_enterprise" } });
+        expect(call?.args).toStrictEqual(["sub_1", { product_id: "prod_enterprise" }]);
         expect(subscription.priceId).toBe("prod_enterprise");
     });
 
@@ -553,7 +574,7 @@ describe("polar adapter", () => {
 
         const call = calls.find((entry) => entry.name === "sub.update");
 
-        expect(call?.args[0]).toStrictEqual({ id: "sub_1", subscriptionUpdate: { seats: 5 } });
+        expect(call?.args).toStrictEqual(["sub_1", { seats: 5 }]);
         expect(subscription.quantity).toBe(5);
         expect(subscription.priceId).toBe("prod_pro");
     });
@@ -603,15 +624,10 @@ describe("polar adapter", () => {
     it("throws when Polar answers with a different seat count than was requested, rather than reporting success", async () => {
         expect.assertions(1);
 
-        const client = makeClient();
-
-        (client as { subscriptions: unknown }).subscriptions = {
-            get: async () => {
-                return { id: "sub_1", metadata: { referenceId: "user_1" }, seats: 1, status: "active" };
-            },
-            update: async () => {
-                return { id: "sub_1", metadata: { referenceId: "user_1" }, seats: null, status: "active" };
-            },
+        const base = makeClient();
+        const client: PolarClientLike = {
+            ...base,
+            subscriptions: { ...base.subscriptions, get: async () => subscriptionReply({ seats: 1 }), update: async () => subscriptionReply({ seats: null }) },
         };
         const adapter = createPolarAdapter({ client: () => client, webhookSecret: SECRET });
 
@@ -652,9 +668,9 @@ describe("polar adapter", () => {
 
         const call = calls.find((entry) => entry.name === "refund");
 
-        // The base orders.get stub reports totalAmount: 2500.
-        expect((call?.args[0] as { amount?: number; orderId?: string }).amount).toBe(2500);
-        expect((call?.args[0] as { amount?: number; orderId?: string }).orderId).toBe("ord_1");
+        // The base orders.get stub reports refundable_amount: 2500.
+        expect((call?.args[0] as { amount?: number; order_id?: string }).amount).toBe(2500);
+        expect((call?.args[0] as { amount?: number; order_id?: string }).order_id).toBe("ord_1");
         // Polar has no partial-refund state on this path — pin the actual (always "refunded") result.
         expect(session.state).toBe("refunded");
         // Polar's `Refund.id` — the same id `refund.created` carries, so the facade's marker matches.
@@ -681,28 +697,21 @@ describe("polar adapter", () => {
         expect.assertions(3);
 
         const calls: RecordedCall[] = [];
-        const client = makeClient([], calls);
-
+        const base = makeClient([], calls);
         // A taxed order: Polar refunds NET amounts and refunds the matching tax on top.
-        (client as { orders: { get: unknown } }).orders = {
-            get: async () => {
-                return {
-                    currency: "usd",
-                    id: "ord_1",
-                    netAmount: 10_000,
-                    refundableAmount: 6000,
-                    refundableTaxAmount: 1200,
-                    status: "partially_refunded",
-                    taxAmount: 2000,
-                    totalAmount: 12_000,
-                };
+        const client: PolarClientLike = {
+            ...base,
+            orders: {
+                get: async () =>
+                    orderReply({ net_amount: 10_000, refundable_amount: 6000, status: "partially_refunded", tax_amount: 2000, total_amount: 12_000 }),
             },
-        };
-        (client as { refunds: { create: unknown } }).refunds = {
-            create: async (parameters: { amount: number }) => {
-                calls.push({ args: [parameters], name: "refund" });
+            refunds: {
+                ...base.refunds,
+                create: async (body) => {
+                    calls.push({ args: [body], name: "refund" });
 
-                return { amount: parameters.amount, id: "ref_1", status: "succeeded", taxAmount: Math.round(parameters.amount * 0.2) };
+                    return { amount: body.amount, id: "ref_1", status: "succeeded", tax_amount: Math.round(body.amount * 0.2) };
+                },
             },
         };
         const adapter = createPolarAdapter({ client: () => client, webhookSecret: SECRET });
@@ -722,12 +731,9 @@ describe("polar adapter", () => {
     it("books a refund webhook and the order's refunded total including tax (regression)", async () => {
         expect.assertions(2);
 
-        const client = makeClient();
-
-        (client as { orders: { get: unknown } }).orders = {
-            get: async () => {
-                return { currency: "usd", id: "ord_1", refundedAmount: 1000, refundedTaxAmount: 200, status: "partially_refunded", totalAmount: 12_000 };
-            },
+        const client: PolarClientLike = {
+            ...makeClient(),
+            orders: { get: async () => orderReply({ refunded_amount: 1000, refunded_tax_amount: 200, status: "partially_refunded", total_amount: 12_000 }) },
         };
         const adapter = createPolarAdapter({ client: () => client, webhookSecret: SECRET });
         const payload = JSON.stringify({
@@ -760,38 +766,40 @@ describe("polar adapter", () => {
     it("adopts the customer already holding our external id when create conflicts (regression)", async () => {
         expect.assertions(2);
 
-        const lookups: unknown[] = [];
-        const client = makeClient();
+        const lookups: string[] = [];
+        const client: PolarClientLike = {
+            ...makeClient(),
+            customers: {
+                create: async () => {
+                    // Polar answers a uniqueness conflict with a 422 validation error (`PolarClientError.statusCode`).
+                    throw Object.assign(new Error("customer with this external ID already exists"), { statusCode: 422 });
+                },
+                getExternal: async (externalId) => {
+                    lookups.push(externalId);
 
-        (client as { customers: unknown }).customers = {
-            create: async () => {
-                // Polar answers a uniqueness conflict with a 422 validation error (`PolarError.statusCode`).
-                throw Object.assign(new Error("customer with this external ID already exists"), { statusCode: 422 });
-            },
-            getExternal: async (request: { externalId: string }) => {
-                lookups.push(request);
-
-                return { email: "a@b.test", id: "pcus_existing" };
+                    return { email: "a@b.test", id: "pcus_existing" };
+                },
             },
         };
         const adapter = createPolarAdapter({ client: () => client, webhookSecret: SECRET });
 
         await expect(adapter.getOrCreateCustomer({ email: "a@b.test", referenceId: "user_1" })).resolves.toMatchObject({ id: "pcus_existing" });
         // Matched on OUR external id — never on the (shareable) email.
-        expect(lookups).toEqual([{ externalId: "user_1" }]);
+        expect(lookups).toEqual(["user_1"]);
     });
 
     it("rethrows the create error when no customer holds our external id", async () => {
         expect.assertions(1);
 
-        const client = makeClient();
-
-        (client as { customers: unknown }).customers = {
-            create: async () => {
-                throw Object.assign(new Error("customer with this external ID already exists"), { statusCode: 422 });
-            },
-            getExternal: async () => {
-                throw new Error("not found");
+        const client: PolarClientLike = {
+            ...makeClient(),
+            customers: {
+                create: async () => {
+                    throw Object.assign(new Error("customer with this external ID already exists"), { statusCode: 422 });
+                },
+                getExternal: async () => {
+                    throw new Error("not found");
+                },
             },
         };
         const adapter = createPolarAdapter({ client: () => client, webhookSecret: SECRET });
@@ -802,17 +810,18 @@ describe("polar adapter", () => {
     it("propagates a non-conflict create failure without looking the customer up (regression)", async () => {
         expect.assertions(2);
 
-        const lookups: unknown[] = [];
-        const client = makeClient();
+        const lookups: string[] = [];
+        const client: PolarClientLike = {
+            ...makeClient(),
+            customers: {
+                create: async () => {
+                    throw Object.assign(new Error("unauthorized"), { statusCode: 401 });
+                },
+                getExternal: async (externalId) => {
+                    lookups.push(externalId);
 
-        (client as { customers: unknown }).customers = {
-            create: async () => {
-                throw Object.assign(new Error("unauthorized"), { statusCode: 401 });
-            },
-            getExternal: async (request: unknown) => {
-                lookups.push(request);
-
-                return { email: "a@b.test", id: "pcus_existing" };
+                    return { email: "a@b.test", id: "pcus_existing" };
+                },
             },
         };
         const adapter = createPolarAdapter({ client: () => client, webhookSecret: SECRET });
@@ -825,26 +834,20 @@ describe("polar adapter", () => {
         expect.assertions(2);
 
         const calls: RecordedCall[] = [];
-        const client = makeClient([], calls);
-
-        (client as { orders: { get: unknown } }).orders = {
-            get: async () => {
-                return {
-                    currency: "usd",
-                    id: "ord_1",
-                    netAmount: 10_000,
-                    refundableAmount: 300,
-                    status: "partially_refunded",
-                    taxAmount: 2000,
-                    totalAmount: 12_000,
-                };
+        const base = makeClient([], calls);
+        const client: PolarClientLike = {
+            ...base,
+            orders: {
+                get: async () =>
+                    orderReply({ net_amount: 10_000, refundable_amount: 300, status: "partially_refunded", tax_amount: 2000, total_amount: 12_000 }),
             },
-        };
-        (client as { refunds: { create: unknown } }).refunds = {
-            create: async (parameters: { amount: number }) => {
-                calls.push({ args: [parameters], name: "refund" });
+            refunds: {
+                ...base.refunds,
+                create: async (body) => {
+                    calls.push({ args: [body], name: "refund" });
 
-                return { amount: parameters.amount, id: "ref_1", status: "succeeded", taxAmount: 60 };
+                    return { amount: body.amount, id: "ref_1", status: "succeeded", tax_amount: 60 };
+                },
             },
         };
         const adapter = createPolarAdapter({ client: () => client, webhookSecret: SECRET });
@@ -913,15 +916,12 @@ describe("polar adapter", () => {
     it("reads the order's refunded total instead of inferring zero for a partial refund (regression)", async () => {
         expect.assertions(3);
 
-        const client = makeClient();
-
-        // Polar's `Order` carries `refundedAmount`. Inferring it from the status alone reported ZERO
+        // Polar's `Order` carries `refunded_amount`. Inferring it from the status alone reported ZERO
         // refunded for every partially refunded order, and reconcile writes that: the next
         // `refundPayment({ sessionId })` then computes the remainder as the whole captured amount.
-        (client as { orders: { get: unknown } }).orders = {
-            get: async () => {
-                return { currency: "usd", id: "ord_1", refundedAmount: 4000, status: "partially_refunded", totalAmount: 10_000 };
-            },
+        const client: PolarClientLike = {
+            ...makeClient(),
+            orders: { get: async () => orderReply({ refunded_amount: 4000, status: "partially_refunded", total_amount: 10_000 }) },
         };
         const adapter = createPolarAdapter({ client: () => client, webhookSecret: SECRET });
 
@@ -932,14 +932,19 @@ describe("polar adapter", () => {
         expect(session.state).toBe("partially_refunded");
     });
 
-    it("still reports a full refund when the order omits refundedAmount (older API / partial double)", async () => {
+    it("still reports a full refund when the order omits refunded_amount (the SDK does not validate responses)", async () => {
         expect.assertions(1);
 
-        const client = makeClient();
+        const client: PolarClientLike = {
+            ...makeClient(),
+            orders: {
+                get: async () => {
+                    const order: Partial<OrderReply> = orderReply({ status: "refunded" });
 
-        (client as { orders: { get: unknown } }).orders = {
-            get: async () => {
-                return { currency: "usd", id: "ord_1", status: "refunded", totalAmount: 2500 };
+                    delete order.refunded_amount;
+
+                    return order as OrderReply;
+                },
             },
         };
         const adapter = createPolarAdapter({ client: () => client, webhookSecret: SECRET });
@@ -1000,11 +1005,14 @@ describe("polar adapter", () => {
     it("reports an unsettled refunds.create as pending so the facade holds its ledger back (regression)", async () => {
         expect.assertions(2);
 
-        const client = makeClient();
-
-        (client as { refunds: { create: unknown } }).refunds = {
-            create: async () => {
-                return { amount: 500, id: "ref_1", status: "pending", taxAmount: 0 };
+        const base = makeClient();
+        const client: PolarClientLike = {
+            ...base,
+            refunds: {
+                ...base.refunds,
+                create: async () => {
+                    return { amount: 500, id: "ref_1", status: "pending", tax_amount: 0 };
+                },
             },
         };
         const adapter = createPolarAdapter({ client: () => client, webhookSecret: SECRET });
@@ -1036,13 +1044,11 @@ describe("polar adapter", () => {
     it("fails closed on an unknown subscription status (regression)", async () => {
         expect.assertions(1);
 
-        const client = {
-            ...makeClient(),
-            subscriptions: {
-                get: async () => {
-                    return { id: "sub_1", metadata: { referenceId: "user_1" }, status: "some_future_status" };
-                },
-            },
+        const base = makeClient();
+        // The SDK does not validate responses, so a status newer than its `SubscriptionStatus` union arrives as-is.
+        const client: PolarClientLike = {
+            ...base,
+            subscriptions: { ...base.subscriptions, get: async () => subscriptionReply({ status: "some_future_status" as SubscriptionReply["status"] }) },
         };
         const adapter = createPolarAdapter({ client: () => client, webhookSecret: SECRET });
 
@@ -1050,5 +1056,89 @@ describe("polar adapter", () => {
 
         // An unrecognized status must map to non-entitling `past_due`, never `active`.
         expect(subscription.state).toBe("past_due");
+    });
+});
+
+describe("polar webhook rejection", () => {
+    const payload = JSON.stringify({ data: { id: "sub_1", metadata: { referenceId: "user_1" }, status: "active" }, type: "subscription.active" });
+    const nowSeconds = (): number => Math.floor(Date.now() / 1000);
+    const parse = async (headers: Record<string, string>, body = payload) =>
+        createPolarAdapter({ client: () => makeClient(), webhookSecret: SECRET }).parseWebhook({ headers: headersFrom(headers), payload: body });
+
+    it("accepts the untouched delivery every case below is derived from", async () => {
+        expect.assertions(1);
+
+        const timestamp = String(nowSeconds());
+
+        await expect(
+            parse({ "webhook-id": "msg_ok", "webhook-signature": sign("msg_ok", timestamp, payload), "webhook-timestamp": timestamp }),
+        ).resolves.toMatchObject({
+            type: "subscription.active",
+        });
+    });
+
+    it("rejects a signature made with another secret", async () => {
+        expect.assertions(1);
+
+        const timestamp = String(nowSeconds());
+        // pragma: allowlist nextline secret
+        const forged = signWith("some_other_signing_secret", "msg_forged", timestamp, payload);
+
+        await expect(parse({ "webhook-id": "msg_forged", "webhook-signature": forged, "webhook-timestamp": timestamp })).rejects.toMatchObject({
+            code: "WEBHOOK_SIGNATURE_INVALID",
+        });
+    });
+
+    it("rejects a body changed after it was signed", async () => {
+        expect.assertions(1);
+
+        const timestamp = String(nowSeconds());
+        const signature = sign("msg_tamper", timestamp, payload);
+        const tampered = payload.replace('"status":"active"', '"status":"trialing"');
+
+        await expect(parse({ "webhook-id": "msg_tamper", "webhook-signature": signature, "webhook-timestamp": timestamp }, tampered)).rejects.toMatchObject({
+            code: "WEBHOOK_SIGNATURE_INVALID",
+        });
+    });
+
+    it("rejects a delivery with no webhook-id, even when its signature matches an empty id", async () => {
+        expect.assertions(1);
+
+        // The id is the idempotency key, so a delivery without one must not be applied at all.
+        const timestamp = String(nowSeconds());
+
+        await expect(parse({ "webhook-signature": sign("", timestamp, payload), "webhook-timestamp": timestamp })).rejects.toMatchObject({
+            code: "WEBHOOK_SIGNATURE_INVALID",
+        });
+    });
+
+    it("rejects a delivery with no webhook-signature", async () => {
+        expect.assertions(1);
+
+        await expect(parse({ "webhook-id": "msg_unsigned", "webhook-timestamp": String(nowSeconds()) })).rejects.toMatchObject({
+            code: "WEBHOOK_SIGNATURE_INVALID",
+        });
+    });
+
+    it("rejects a delivery with no webhook-timestamp, even when its signature matches an empty one", async () => {
+        expect.assertions(1);
+
+        await expect(parse({ "webhook-id": "msg_untimed", "webhook-signature": sign("msg_untimed", "", payload) })).rejects.toBeInstanceOf(LunoraPaymentError);
+    });
+
+    it.each([
+        ["an hour old", -3600],
+        ["an hour ahead", 3600],
+    ])("rejects a correctly signed delivery whose timestamp is %s", async (_label, offsetSeconds) => {
+        expect.assertions(1);
+
+        // Signed correctly, so only the replay window can refuse it.
+        const timestamp = String(nowSeconds() + offsetSeconds);
+
+        await expect(
+            parse({ "webhook-id": "msg_replay", "webhook-signature": sign("msg_replay", timestamp, payload), "webhook-timestamp": timestamp }),
+        ).rejects.toMatchObject({
+            code: "WEBHOOK_TIMESTAMP_INVALID",
+        });
     });
 });
