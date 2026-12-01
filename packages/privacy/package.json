@@ -70,6 +70,7 @@
     },
     "dependencies": {
         "@c15t/schema": "catalog:consent",
+        "@c15t/translations": "catalog:consent",
         "@cantoo/pdf-lib": "catalog:privacy",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
         "@lunora/server": "^1.0.0-alpha.291",

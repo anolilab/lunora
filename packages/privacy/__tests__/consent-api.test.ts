@@ -8,11 +8,10 @@ import { bannerExchanges, captured, expectContract, readWire, required } from ".
 const iabExchange = captured.exchanges.find((exchange) => exchange.body.model === "iab");
 
 const NOW = 1_796_000_000_000;
-const LATEST_POLICY = "europe_opt_in";
 
 const setup = () => {
     const memory = memoryConsentStore();
-    const api = createConsentApi({ latestPolicyId: LATEST_POLICY, now: () => NOW, store: memory.store });
+    const api = createConsentApi({ now: () => NOW, store: memory.store });
 
     return { api, ...memory };
 };
@@ -203,7 +202,7 @@ describe("routing", () => {
 
     it("serves the same routes under a base path the app chooses", async () => {
         const memory = memoryConsentStore();
-        const api = createConsentApi({ basePath: "/api/consent", latestPolicyId: LATEST_POLICY, now: () => NOW, store: memory.store });
+        const api = createConsentApi({ basePath: "/api/consent", now: () => NOW, store: memory.store });
 
         const response = await api(postJson(required(bannerExchanges[0]).body, "/api/consent/subjects"));
 

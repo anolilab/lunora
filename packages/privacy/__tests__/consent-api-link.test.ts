@@ -18,14 +18,12 @@ const CHECK_POLICY_PATH = "/c15t/consents/check?externalId=user_123&type=privacy
 
 const API_KEY = "server-side-api-key-0123456789";
 const NOW = 1_796_000_000_000;
-const LATEST_POLICY = "europe_opt_in";
 
 const setup = (overrides: Partial<ConsentApiOptions> = {}) => {
     const memory = memoryConsentStore();
     const api = createConsentApi({
         apiKey: API_KEY,
         identitySigningKey: KEY,
-        latestPolicyId: LATEST_POLICY,
         now: () => NOW,
         store: memory.store,
         ...overrides,

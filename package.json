@@ -111,6 +111,7 @@
         "eslint": "catalog:lint",
         "eslint-plugin-jsx-a11y": "catalog:lint",
         "eslint-plugin-no-secrets": "catalog:lint",
+        "eslint-plugin-oxlint": "catalog:lint",
         "eslint-plugin-react": "catalog:lint",
         "eslint-plugin-react-compiler": "catalog:lint",
         "eslint-plugin-react-hooks": "catalog:lint",

@@ -521,8 +521,8 @@ interface ConsentApiOptions {
     readonly apiKey?: string;
     readonly basePath?: string;
     readonly identitySigningKey?: string;
-    readonly latestPolicyId: string;
     readonly now?: () => number;
+    readonly policyRules?: PolicyRules;
     readonly requireVerifiedLinks?: boolean;
     readonly store: ConsentStore;
 }
@@ -791,6 +791,12 @@ interface ErasureSettings {
 
 ```ts
 type Handler = (request: Request) => Promise<Response>;
+```
+
+### `PolicyRules` (type)
+
+```ts
+type PolicyRules = NonNullable<Parameters<typeof buildConsentManifestFromConfig>[0]["policyRules"]>;
 ```
 
 ### `REQUEST_STATUSES` (const)

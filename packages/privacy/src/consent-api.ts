@@ -9,6 +9,8 @@ import { safeParse } from "valibot";
 
 import type { IdentityVerifier } from "./consent-identity";
 import { bearerMatches, createIdentityVerifier } from "./consent-identity";
+import type { ConsentPolicies, PolicyRules } from "./consent-policy";
+import { createConsentPolicies, initBody, policyIdFor } from "./consent-policy";
 import type { ConsentRecord, ConsentStore, ConsentSubject, RecordConsentResult } from "./consent-record";
 import { recordConsent } from "./consent-record";
 
@@ -19,9 +21,9 @@ interface ConsentApiOptions {
     readonly basePath?: string;
     /** Signs the identity tokens the app issues on sign-in. At least 32 bytes. Without it, only an API key can link. */
     readonly identitySigningKey?: string;
-    /** The policy the server treats as current. A record made under another policy is not the latest. */
-    readonly latestPolicyId: string;
     readonly now?: () => number;
+    /** The policy packs `GET /init` serves. Default: the recommended set from `@c15t/schema`. */
+    readonly policyRules?: PolicyRules;
     /** Plan 695 D6: a link needs a verified token or the API key. Defaults to `true`. */
     readonly requireVerifiedLinks?: boolean;
     readonly store: ConsentStore;
@@ -71,7 +73,7 @@ const orUndefined = <T>(value: null | T | undefined): T | undefined => value ?? 
 const withoutUndefined = <T extends Record<string, unknown>>(fields: T): Partial<T> =>
     Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Partial<T>;
 
-const postSubject = async (request: Request, store: ConsentStore, latestPolicyId: string, now: number): Promise<Response> => {
+const postSubject = async (request: Request, store: ConsentStore, policies: ConsentPolicies, now: number): Promise<Response> => {
     const body = await readJson(request);
 
     if (body === undefined) {
@@ -92,11 +94,18 @@ const postSubject = async (request: Request, store: ConsentStore, latestPolicyId
         return failure(400, `The consent model "${input.model}" is not supported yet`, "MODEL_UNSUPPORTED");
     }
 
+    // A client that names no policy is recorded under the pack its location gets, as `GET /init` would serve it.
+    const policyId = input.policyId ?? (await policyIdFor(policies, request.headers));
+
+    if (policyId === undefined) {
+        return failure(400, "No policy pack applies to this request", "POLICY_UNRESOLVED");
+    }
+
     const result: RecordConsentResult = await recordConsent(
         store,
         {
             host: input.domain,
-            policyId: input.policyId ?? latestPolicyId,
+            policyId,
             preferences: input.preferences,
             subjectId: input.subjectId,
             type: input.type,
@@ -128,12 +137,12 @@ const postSubject = async (request: Request, store: ConsentStore, latestPolicyId
     });
 };
 
-const consentItem = (record: ConsentRecord, latestPolicyId: string) => {
+const consentItem = (record: ConsentRecord, ids: ReadonlySet<string>) => {
     return {
         choice: record.choice ?? null, // eslint-disable-line unicorn/no-null -- wire contract: c15t sends null for no recorded choice
         givenAt: new Date(record.givenAt).toISOString(),
         id: record.consentId,
-        isLatestPolicy: record.policyId === latestPolicyId,
+        isLatestPolicy: ids.has(record.policyId),
         policyId: record.policyId,
         preferences: record.preferences,
         type: record.type,
@@ -148,7 +157,7 @@ const subjectView = (subject: ConsentSubject) =>
         identityProvider: subject.identityProvider,
     });
 
-const getSubject = async (subjectId: string, store: ConsentStore, latestPolicyId: string): Promise<Response> => {
+const getSubject = async (subjectId: string, store: ConsentStore, policies: ConsentPolicies): Promise<Response> => {
     const id = safeParse(subjectIdSchema, subjectId);
 
     if (!id.success) {
@@ -164,7 +173,7 @@ const getSubject = async (subjectId: string, store: ConsentStore, latestPolicyId
     const records = await store.listRecords(subjectId);
 
     return Response.json({
-        consents: records.map((record) => consentItem(record, latestPolicyId)),
+        consents: records.map((record) => consentItem(record, policies.ids)),
         isValid: records.length > 0,
         subject: subjectView(subject),
     });
@@ -239,14 +248,14 @@ interface LinkDeps {
 }
 
 /** Every subject linked to the external user, with each one's decisions. Needs the API key. */
-const listSubjects = async (externalId: string, store: ConsentStore, latestPolicyId: string): Promise<Response> => {
+const listSubjects = async (externalId: string, store: ConsentStore, policies: ConsentPolicies): Promise<Response> => {
     const subjects = await store.findSubjectsByExternalId(externalId);
     const views = await Promise.all(
         subjects.map(async (subject) => {
             const records = await store.listRecords(subject.subjectId);
 
             return {
-                consents: records.map((record) => consentItem(record, latestPolicyId)),
+                consents: records.map((record) => consentItem(record, policies.ids)),
                 createdAt: new Date(subject.createdAt).toISOString(),
                 externalId,
                 id: subject.subjectId,
@@ -258,7 +267,7 @@ const listSubjects = async (externalId: string, store: ConsentStore, latestPolic
 };
 
 /** Whether the latest decision for each type grants a category other than `necessary`, which is always on. */
-const checkConsent = async (externalId: string, types: ReadonlyArray<string>, store: ConsentStore, latestPolicyId: string): Promise<Response> => {
+const checkConsent = async (externalId: string, types: ReadonlyArray<string>, store: ConsentStore, policies: ConsentPolicies): Promise<Response> => {
     const subjects = await store.findSubjectsByExternalId(externalId);
     const recordLists = await Promise.all(subjects.map(async (subject) => store.listRecords(subject.subjectId)));
     const records = recordLists.flat();
@@ -272,7 +281,7 @@ const checkConsent = async (externalId: string, types: ReadonlyArray<string>, st
                 ? { hasConsent: false, isLatestPolicy: false }
                 : {
                       hasConsent: Object.entries(latest.preferences).some(([category, granted]) => category !== "necessary" && granted),
-                      isLatestPolicy: latest.policyId === latestPolicyId,
+                      isLatestPolicy: policies.ids.has(latest.policyId),
                   };
     }
 
@@ -312,17 +321,17 @@ const unauthorized = (): Response => failure(401, "The API key is required", "UN
 const notFound = (): Response => failure(404, "Not found", "NOT_FOUND");
 
 /** The list and check routes read another user's decisions, so they answer only the API key. */
-const listRoute = async (searchParams: URLSearchParams, store: ConsentStore, latestPolicyId: string): Promise<Response> => {
+const listRoute = async (searchParams: URLSearchParams, store: ConsentStore, policies: ConsentPolicies): Promise<Response> => {
     const externalId = queryValue(searchParams, "externalId");
 
     if (externalId === undefined) {
         return failure(400, "externalId is required", "EXTERNAL_ID_REQUIRED");
     }
 
-    return listSubjects(externalId, store, latestPolicyId);
+    return listSubjects(externalId, store, policies);
 };
 
-const checkRoute = async (searchParams: URLSearchParams, store: ConsentStore, latestPolicyId: string): Promise<Response> => {
+const checkRoute = async (searchParams: URLSearchParams, store: ConsentStore, policies: ConsentPolicies): Promise<Response> => {
     const externalId = queryValue(searchParams, "externalId");
 
     if (externalId === undefined) {
@@ -338,14 +347,14 @@ const checkRoute = async (searchParams: URLSearchParams, store: ConsentStore, la
         return failure(400, "type is required", "TYPE_REQUIRED");
     }
 
-    return checkConsent(externalId, types, store, latestPolicyId);
+    return checkConsent(externalId, types, store, policies);
 };
 
 /** What every route reads. Built once per handler, so a request only adds its own clock reading. */
 interface RouteDeps {
     readonly apiKey?: string;
-    readonly latestPolicyId: string;
     readonly now: () => number;
+    readonly policies: ConsentPolicies;
     readonly requireVerifiedLinks: boolean;
     readonly store: ConsentStore;
     readonly verifier?: IdentityVerifier;
@@ -353,7 +362,7 @@ interface RouteDeps {
 
 const subjectRoute = async (request: Request, subjectId: string, deps: RouteDeps): Promise<Response> => {
     if (request.method === "GET") {
-        return getSubject(subjectId, deps.store, deps.latestPolicyId);
+        return getSubject(subjectId, deps.store, deps.policies);
     }
 
     if (request.method === "PATCH") {
@@ -373,19 +382,23 @@ const collectionRoute = async (request: Request, path: string, searchParams: URL
     const keyed = bearerMatches(request.headers.get("authorization"), deps.apiKey);
 
     if (request.method === "POST" && path === "/subjects") {
-        return postSubject(request, deps.store, deps.latestPolicyId, deps.now());
+        return postSubject(request, deps.store, deps.policies, deps.now());
     }
 
     if (request.method === "GET" && path === "/status") {
         return status(request, deps.now());
     }
 
+    if (request.method === "GET" && path === "/init") {
+        return Response.json(await initBody(deps.policies, request.headers));
+    }
+
     if (request.method === "GET" && path === "/subjects") {
-        return keyed ? listRoute(searchParams, deps.store, deps.latestPolicyId) : unauthorized();
+        return keyed ? listRoute(searchParams, deps.store, deps.policies) : unauthorized();
     }
 
     if (request.method === "GET" && path === "/consents/check") {
-        return keyed ? checkRoute(searchParams, deps.store, deps.latestPolicyId) : unauthorized();
+        return keyed ? checkRoute(searchParams, deps.store, deps.policies) : unauthorized();
     }
 
     return notFound();
@@ -395,8 +408,8 @@ const createConsentApi = (options: ConsentApiOptions): Handler => {
     const base = options.basePath ?? "/c15t";
     const deps: RouteDeps = {
         apiKey: options.apiKey,
-        latestPolicyId: options.latestPolicyId,
         now: options.now ?? Date.now,
+        policies: createConsentPolicies(options.policyRules),
         requireVerifiedLinks: options.requireVerifiedLinks ?? true,
         store: options.store,
         verifier: options.identitySigningKey === undefined ? undefined : createIdentityVerifier(options.identitySigningKey),

@@ -15,6 +15,14 @@ interface CapturedExchange {
 
 const captured = JSON.parse(readFileSync(new URL("fixtures/c15t-3.3.0-subjects.json", import.meta.url), "utf8")) as { exchanges: CapturedExchange[] };
 
+/** The `GET /init` bodies the docs client received from the backend, one per language. */
+const capturedInits = JSON.parse(readFileSync(new URL("fixtures/c15t-3.3.0-init.json", import.meta.url), "utf8")) as ReadonlyArray<{
+    readonly acceptLanguage: string;
+    readonly body: Record<string, unknown>;
+    readonly countryCode: string;
+    readonly scenario: string;
+}>;
+
 /** The captured client requests for the default cookie banner. The IAB request is checked on its own. */
 const bannerExchanges = captured.exchanges.filter((exchange) => exchange.body.model !== "iab");
 
@@ -44,4 +52,4 @@ const expectContract = (schema: GenericSchema, body: unknown): void => {
 };
 
 export type { CapturedExchange };
-export { bannerExchanges, captured, expectContract, readWire, required };
+export { bannerExchanges, captured, capturedInits, expectContract, readWire, required };
