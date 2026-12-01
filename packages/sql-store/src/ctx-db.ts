@@ -1566,6 +1566,41 @@ const PATCH_IF_MATCH_COLUMN = "__lunora_patch_if_match__";
  */
 const MAX_INSERT_BATCH_STATEMENTS = 100;
 
+/**
+ * Tables some relation declares an `onDelete` action on (cascade, set null or restrict). Deleting one of their rows
+ * runs that action per row, so a batched delete never takes them.
+ */
+const tablesWithOnDelete = (schema: SchemaLike): Set<string> =>
+    new Set(
+        Object.values(schema.tables).flatMap((definition) =>
+            Object.values(definition.relationMap ?? {}).flatMap((relation) => (relation.kind === "one" && relation.onDelete ? [relation.table] : [])),
+        ),
+    );
+
+/** One chunk of a batched delete: its ids, then the statements that delete them (the change records first). */
+interface DeleteUnit {
+    ids: string[];
+    statements: SQL[];
+}
+
+/** Pack `units` into batches of at most {@link MAX_INSERT_BATCH_STATEMENTS} statements, never splitting a unit. */
+const packDeleteBatches = (units: ReadonlyArray<DeleteUnit>): DeleteUnit[] => {
+    const batches: DeleteUnit[] = [];
+
+    for (const unit of units) {
+        const current = batches.at(-1);
+
+        if (current !== undefined && current.statements.length + unit.statements.length <= MAX_INSERT_BATCH_STATEMENTS) {
+            current.ids.push(...unit.ids);
+            current.statements.push(...unit.statements);
+        } else {
+            batches.push({ ids: [...unit.ids], statements: [...unit.statements] });
+        }
+    }
+
+    return batches;
+};
+
 /** A refused batch is a `400`, as on the shard writer, so the caller sees a clear failure rather than a silent slow path. */
 const batchLimitError = (message: string): LunoraError => new LunoraError("BATCH_LIMIT_EXCEEDED", message, { status: 400 });
 
@@ -3797,6 +3832,83 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         }
     };
 
+    const onDeleteTargets = tablesWithOnDelete(schema);
+
+    /**
+     * Whether `deleteMany` may remove `tableName`'s rows with `DELETE … IN` statements in one batch. The same
+     * ordered-transaction requirement as {@link insertBatchEligible}, and nothing that needs each row on its own: a
+     * delete trigger, an aggregate, rank or search companion, an `onDelete` action some relation declares on the table,
+     * or a soft delete (which stamps a marker through the update path). A new per-row hook on the delete path
+     * belongs in this check, or batched rows skip it.
+     */
+    const deleteBatchEligible = (tableName: string): boolean => {
+        const definition = schema.tables[tableName];
+
+        return (
+            definition !== undefined &&
+            dialect.name === "sqlite" &&
+            exec.batch !== undefined &&
+            exec.transaction === undefined &&
+            definition.softDeleteMode === undefined &&
+            !onDeleteTargets.has(tableName) &&
+            !hasMatchingTrigger(tableName, "before", "delete") &&
+            !hasMatchingTrigger(tableName, "after", "delete") &&
+            (definition.aggregateIndexes?.length ?? 0) === 0 &&
+            (definition.rankIndexes?.length ?? 0) === 0 &&
+            (definition.searchIndexes?.length ?? 0) === 0
+        );
+    };
+
+    /**
+     * Delete `ids` (distinct) as `DELETE … WHERE id IN (…)` statements in batches of at most
+     * {@link MAX_INSERT_BATCH_STATEMENTS} statements. With CDC on, each DELETE is preceded by an `INSERT … SELECT`
+     * of the change records of the rows it is about to remove: within the batch's transaction that is exactly the
+     * rows that exist, so an unknown id gets no record, without a read first. The records keep input order.
+     * Each batch is announced through `onWrite` and `onStored` as it commits.
+     */
+    const deleteRowsBatched = async (
+        tableName: string,
+        ids: ReadonlyArray<string>,
+        onStored: ((ids: ReadonlyArray<string>) => void) | undefined,
+    ): Promise<void> => {
+        const table = sql.identifier(tableName);
+        // A record statement binds its timestamp, table name and op besides the ids.
+        const perStatement = MAX_BOUND_PARAMETERS - 3;
+        const units: DeleteUnit[] = [];
+
+        for (let start = 0; start < ids.length; start += perStatement) {
+            const chunk = ids.slice(start, start + perStatement);
+            const statements: SQL[] = [];
+
+            if (cdcEnabled) {
+                const wanted = sql.join(
+                    chunk.map((id, index) => sql`(${sql.raw(String(index))}, ${id})`),
+                    sql`, `,
+                );
+
+                statements.push(
+                    sql`INSERT INTO ${sql.identifier(CDC_LOG_TABLE)} (${identifierList(["ts", "table", "id", "op", "doc"])}) SELECT ${clock()}, ${tableName}, ${table}.${sql.identifier("id")}, ${"delete"}, NULL FROM (VALUES ${wanted}) AS ${sql.identifier("wanted")}, ${table} WHERE ${table}.${sql.identifier("id")} = ${sql.identifier("wanted")}.${sql.identifier("column2")} ORDER BY ${sql.identifier("wanted")}.${sql.identifier("column1")}`,
+                );
+            }
+
+            statements.push(sql`DELETE FROM ${table} WHERE ${sql.identifier("id")} IN (${bindList(chunk)})`);
+            units.push({ ids: chunk, statements });
+        }
+
+        for (const batch of packDeleteBatches(units)) {
+            try {
+                // eslint-disable-next-line no-await-in-loop -- batches commit in input order, each one D1 transaction
+                await runInOrder(exec, dialect, batch.statements);
+            } catch (error) {
+                settleAbandonedWrite(error, tableName, true);
+                mapWriteError(dialect, error, tableName);
+            }
+
+            options.onWrite?.(tableName);
+            onStored?.(batch.ids);
+        }
+    };
+
     const relationWrites = describeRelationWrites(schema);
 
     // A `consistency: "primary"` read runs on a second ctx-db built over the exec's primary, so
@@ -4141,6 +4253,40 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                     await fireTriggers("after", "delete", { id, op: "delete", previous: existing ?? undefined, table: tableName });
                 }
             });
+        },
+
+        /**
+         * Delete `ids` of `table`; an id with no row is a no-op. On a table {@link deleteBatchEligible} admits, the
+         * rows go in one D1 batch (several past {@link MAX_INSERT_BATCH_STATEMENTS} statements) with their change
+         * records and no read; anywhere else it runs `delete` per id. `onStored` names each id once its delete has
+         * settled, so rows removed ahead of a failure are still announced. Returns the requested count.
+         */
+        async deleteMany(table, ids, batchOptions) {
+            assertWithinBatchCap(ids.length, resolveBatchCap(batchOptions?.limit, "deleteMany", batchLimitError), "deleteMany", batchLimitError);
+
+            const tableName = await resolveGlobalTable(table);
+
+            if (tableName === undefined || !deleteBatchEligible(tableName)) {
+                for (const id of ids) {
+                    // eslint-disable-next-line no-await-in-loop -- sequential by design: each row's cascade and companions land before the next
+                    await writer.delete(table, id);
+                    batchOptions?.onStored?.([id]);
+                }
+
+                return { deleted: ids.length };
+            }
+
+            // A repeated id is a no-op the second time, as on the per-row path.
+            const distinct = [...new Set(ids)];
+
+            if (distinct.length === 0) {
+                return { deleted: 0 };
+            }
+
+            await deleteRowsBatched(tableName, distinct, batchOptions?.onStored);
+            await afterBaseRowCommitted(tableName, distinct.at(-1) as string, sweepCdcRetention);
+
+            return { deleted: ids.length };
         },
 
         async findFirst(tableName, args = {}) {

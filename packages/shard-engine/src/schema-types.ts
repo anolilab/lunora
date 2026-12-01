@@ -868,7 +868,17 @@ export interface DatabaseWriterLike {
 
     deleteAll?: (tableName: string, options?: { chunkSize?: number; hard?: boolean }) => Promise<{ deleted: number }>;
 
-    deleteMany?: (table: string, ids: ReadonlyArray<string>, options?: { limit?: number }) => Promise<{ deleted: number }>;
+    /**
+     * `onStored` is called synchronously with ids whose delete has settled (removed, or found absent): after each
+     * committed batch, or after each row on a per-row path. A call can remove some rows and then fail; the caller
+     * announces ids as they settle, or rows that stay removed would never reach its subscribers. The shard writer's
+     * own `deleteMany` does not read it: its rows roll back with the DO transaction and announce themselves.
+     */
+    deleteMany?: (
+        table: string,
+        ids: ReadonlyArray<string>,
+        options?: { limit?: number; onStored?: (ids: ReadonlyArray<string>) => void },
+    ) => Promise<{ deleted: number }>;
 
     /**
      * Tables whose rows can change under a chunked delete between the page read and the delete: `.global()` tables

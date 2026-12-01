@@ -3657,15 +3657,15 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
      * `expectedTable` pins each id on the D1 side. Only the unpinned by-id
      * `delete` leaves it undefined; anything that knows the table pins it, since
      * an unpinned D1 delete resolves the id across every `.global()` table.
-     * `batch`, when given, sends the ids through the D1 writer's own batch delete
-     * if it has one.
+     * `batched` sends the ids through the D1 writer's own batch delete if it
+     * has one; its caller has already held them to its batch cap.
      */
     const deleteGlobalByIds = async (
         global: DatabaseWriterLike,
         expectedTable: string,
         ids: ReadonlyArray<string>,
         deleteOptions?: { hard?: boolean; skipOnDelete?: boolean },
-        batch?: { options: { limit?: number } | undefined },
+        batched = false,
     ): Promise<{ deleted: number }> => {
         for (let charged = 0; charged < ids.length; charged += 1) {
             meterWrite(undefined);
@@ -3678,12 +3678,27 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 : await globalCascadeEffects(global, expectedTable, ids, { announced: new Set(), expanded: new Set() }, deleteOptions?.hard === true);
 
         try {
-            if (batch !== undefined && global.deleteMany !== undefined) {
+            if (batched && global.deleteMany !== undefined) {
+                const announced = new Set<string>();
+
                 try {
-                    return await global.deleteMany(expectedTable, ids, batch.options);
+                    return await global.deleteMany(expectedTable, ids, {
+                        limit: Number.POSITIVE_INFINITY,
+                        // Announced as they settle: a later batch can fail with these already gone from D1, where the
+                        // DO's transaction cannot bring them back.
+                        onStored: (settled) => {
+                            for (const id of settled) {
+                                announced.add(id);
+                                broadcastGlobalWrite("delete", expectedTable, id);
+                            }
+                        },
+                    });
                 } finally {
-                    for (const id of ids) {
-                        broadcastGlobalWrite("delete", expectedTable, id);
+                    // A failed batch may still land (one abandoned at its deadline), so the rest are announced too.
+                    for (const id of new Set(ids)) {
+                        if (!announced.has(id)) {
+                            broadcastGlobalWrite("delete", expectedTable, id);
+                        }
                     }
                 }
             }
@@ -4276,6 +4291,14 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             assertSchemaTable(table, "ctx.db.deleteMany(table, ids)");
             assertBatchLimit(ids.length, batchOptions?.limit, "deleteMany");
 
+            // A global table's rows live in D1, never in this DO: hand the ids straight to its writer, which deletes an
+            // eligible table's rows as one batch.
+            const global = isGlobalTable(table) ? globalFallbackFor(table) : undefined;
+
+            if (global) {
+                return deleteGlobalByIds(global, table, ids, undefined, true);
+            }
+
             // Sequential loop over the single-row delete so each id reuses the
             // full delete pipeline (triggers, companion sync, CDC, broadcast,
             // global fallback). `table` (the facade's bound table) scopes
@@ -4304,7 +4327,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // A global table's rows live in D1, never in this DO: skip the local
             // by-id probe and hand the ids straight to the global writer.
             if (global) {
-                return deleteGlobalByIds(global, tableName, ids, undefined, { options: batchOptions });
+                return deleteGlobalByIds(global, tableName, ids, undefined, true);
             }
 
             // Reuse the id-based pipeline so triggers, companions, CDC, and
