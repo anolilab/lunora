@@ -68,6 +68,17 @@ const createFakeWebSocket = (): FakeWebSocket => {
     };
 };
 
+/**
+ * Drop the socket's result digests, then let the runtime take its attachment plus 8 characters: these cases
+ * are about table sets alone, and digests would otherwise be what a refused widening gives up first.
+ */
+const pinLimitWithoutDigests = (ws: FakeWebSocket): void => {
+    const socket = ws;
+
+    socket.serializeAttachment({ ...socket.attachment, subResults: undefined, subResultsSalt: undefined });
+    socket.limit = JSON.stringify(socket.attachment).length + 8;
+};
+
 const createFakeState = (): ShardDOState & { sockets: FakeWebSocket[] } => {
     const sockets: FakeWebSocket[] = [];
 
@@ -253,7 +264,7 @@ describe("subscription refresh after a hibernation wake", () => {
         expect(ws.attachment?.subTables).toEqual({ "sub-feed": ["a"] });
 
         // Room for the accepted attachment, not for one that also names the wide table.
-        ws.limit = JSON.stringify(ws.attachment).length + 8;
+        pinLimitWithoutDigests(ws);
         shard.outcomes.set("feed:list", outcome({ version: 2 }, "a", wideTable));
         await shard.write("a");
 
@@ -557,7 +568,7 @@ describe("subscription refresh after a hibernation wake", () => {
 
         expect(ws.attachment?.subTables).toEqual({ "sub-a": ["a"], "sub-b": ["b"] });
 
-        ws.limit = JSON.stringify(ws.attachment).length + 8;
+        pinLimitWithoutDigests(ws);
         shard.outcomes.set("b:get", outcome({ version: 2 }, "b", "t".repeat(64)));
         await shard.write("b");
 
@@ -663,7 +674,7 @@ describe("subscription refresh after a hibernation wake", () => {
         shard.registerSocket(ws);
         shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
         await subscribe(shard, ws, "sub-feed", "feed:list");
-        ws.limit = JSON.stringify(ws.attachment).length + 8;
+        pinLimitWithoutDigests(ws);
         shard.outcomes.set("feed:list", outcome({ version: 2 }, "a", wideTable));
         await shard.write("a");
 
@@ -685,15 +696,14 @@ describe("subscription refresh after a hibernation wake", () => {
         const state = createFakeState();
         const shard = new WakeShard(state, {});
         const ws = createFakeWebSocket();
-        // Wider than the digest the pre-send removal frees, so the widening still does not fit.
-        const wideTable = "t".repeat(60);
+        const wideTable = "t".repeat(30);
 
         shard.registerSocket(ws);
         shard.outcomes.set("a:get", outcome({ version: 1 }, "a"));
         shard.outcomes.set("b:get", outcome({ version: 1 }, "b"));
         await subscribe(shard, ws, "sub-a", "a:get");
         await subscribe(shard, ws, "sub-b", "b:get");
-        ws.limit = JSON.stringify(ws.attachment).length + 8;
+        pinLimitWithoutDigests(ws);
         shard.outcomes.set("a:get", outcome({ version: 2 }, "a", wideTable));
         await shard.write("a");
 
@@ -703,7 +713,8 @@ describe("subscription refresh after a hibernation wake", () => {
         shard.outcomes.set("a:get", outcome({ version: 3 }, "a", wideTable));
         await shard.write("a");
 
-        expect(ws.refused).toBe(1);
+        // The second refusal is the result digest, which gives the freed room up to the table set.
+        expect(ws.refused).toBe(2);
         expect(ws.attachment?.subTables).toEqual({ "sub-a": ["a", wideTable] });
     });
 
@@ -719,7 +730,7 @@ describe("subscription refresh after a hibernation wake", () => {
         shard.outcomes.set("b:get", outcome({ version: 1 }, "b"));
         await subscribe(shard, ws, "sub-a", "a:get");
         await subscribe(shard, ws, "sub-b", "b:get");
-        ws.limit = JSON.stringify(ws.attachment).length + 8;
+        pinLimitWithoutDigests(ws);
         shard.outcomes.set("b:get", outcome({ version: 2 }, "b", "t".repeat(64)));
         await shard.write("b");
 
@@ -817,8 +828,8 @@ describe("subscription refresh after a hibernation wake", () => {
         shard.outcomes.set("big:get", outcome({ version: 1 }, "b"));
         await subscribe(shard, ws, "sub-a", "a:get");
         await shard.driveMessage(ws, { id: "sub-big", query: { args: { pad: "x".repeat(200) }, functionPath: "big:get" }, type: "subscribe" });
-        ws.limit = JSON.stringify(ws.attachment).length + 8;
-        shard.outcomes.set("a:get", outcome({ version: 2 }, "a", "t".repeat(60)));
+        pinLimitWithoutDigests(ws);
+        shard.outcomes.set("a:get", outcome({ version: 2 }, "a", "t".repeat(30)));
         await shard.write("a");
 
         expect(ws.attachment?.subTables).toEqual({ "sub-big": ["b"] });
@@ -840,8 +851,8 @@ describe("subscription refresh after a hibernation wake", () => {
         shard.outcomes.set("x:get", outcome({ version: 1 }, "b"));
         await subscribe(shard, ws, "sub-a", "a:get");
         await subscribe(shard, ws, "sub-x", "x:get");
-        ws.limit = JSON.stringify(ws.attachment).length + 8;
-        shard.outcomes.set("x:get", outcome({ version: 2 }, "b", "u".repeat(60)));
+        pinLimitWithoutDigests(ws);
+        shard.outcomes.set("x:get", outcome({ version: 2 }, "b", "u".repeat(30)));
         await shard.write("b");
 
         expect(ws.attachment?.subTables).toEqual({ "sub-a": ["t".repeat(200)] });
@@ -914,7 +925,7 @@ describe("subscription refresh after a hibernation wake", () => {
         shard.registerSocket(refusing);
         shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
         await subscribe(shard, refusing, "sub-feed", "feed:list");
-        refusing.limit = JSON.stringify(refusing.attachment).length + 8;
+        pinLimitWithoutDigests(refusing);
         shard.outcomes.set("feed:list", outcome({ version: 2 }, "a", "u".repeat(64)));
         await shard.write("a");
         await shard.driveMessage(refusing, { id: "sub-other", type: "unsubscribe" });
@@ -1237,6 +1248,54 @@ describe("result digests after a hibernation wake", () => {
         expect(subFrames(first, "sub-feed")).toHaveLength(3);
         expect(first.attachment?.subResultsSalt).toBe(salt);
         expect(first.attachment?.subResults?.["sub-feed"]).toBe(digest);
+    });
+
+    it("drops the digests rather than the table sets when a widening only fits without them", async () => {
+        expect.assertions(3);
+
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+        const wideTable = "t".repeat(40);
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("a:get", outcome({ version: 1 }, "a"));
+        shard.outcomes.set("b:get", outcome({ version: 1 }, "b"));
+        await subscribe(shard, ws, "sub-a", "a:get");
+        await subscribe(shard, ws, "sub-b", "b:get");
+        // Room for the widened set only once `sub-b`'s digest and the salt are gone.
+        ws.limit = JSON.stringify(ws.attachment).length + 8;
+        shard.outcomes.set("a:get", outcome({ version: 2 }, "a", wideTable));
+        await shard.write("a");
+
+        expect(ws.attachment?.subTables).toEqual({ "sub-a": ["a", wideTable], "sub-b": ["b"] });
+        expect(ws.attachment?.subResults?.["sub-b"]).toBeUndefined();
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("records no new digest on a socket whose table sets the runtime refused", async () => {
+        expect.assertions(2);
+
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("a:get", outcome({ version: 1 }, "a"));
+        shard.outcomes.set("b:get", outcome({ version: 1 }, "b"));
+        await subscribe(shard, ws, "sub-a", "a:get");
+        await subscribe(shard, ws, "sub-b", "b:get");
+        // Too wide to fit even without the digests, so the socket is marked.
+        ws.limit = JSON.stringify(ws.attachment).length + 8;
+        shard.outcomes.set("a:get", outcome({ version: 2 }, "a", "t".repeat(200)));
+        await shard.write("a");
+
+        expect(ws.attachment?.subTables).toEqual({ "sub-b": ["b"] });
+        // The room a digest would take is left for the table sets the socket could not hold.
+        expect(ws.attachment?.subResults?.["sub-a"]).toBeUndefined();
     });
 
     it("removes the digest on unsubscribe and on a re-subscribe of the id", async () => {

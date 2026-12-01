@@ -993,6 +993,37 @@ const takeEntry = <T>(record: Record<string, T> | undefined, key: string): T | u
     return value;
 };
 
+/**
+ * Fold `digests` (`undefined`: remove) into `results`, every one a removal when `removalsOnly`, reporting
+ * whether anything changed. An id `subs` no longer holds is skipped, so an unsubscribed id never regains one.
+ */
+const applyResultDigests = (
+    results: Record<string, string>,
+    subs: SocketAttachment["subs"],
+    digests: ReadonlyMap<string, string | undefined>,
+    removalsOnly: boolean,
+): boolean => {
+    let changed = false;
+
+    for (const [subId, digest] of digests) {
+        const wanted = removalsOnly ? undefined : digest;
+
+        if (!Object.hasOwn(subs, subId) || ownEntry(results, subId) === wanted) {
+            continue;
+        }
+
+        changed = true;
+
+        if (wanted === undefined) {
+            takeEntry(results, subId);
+        } else {
+            setEntry(results, subId, wanted);
+        }
+    }
+
+    return changed;
+};
+
 /** Whether an attachment holds any of the optional per-subscription entries a refused write may shed. */
 const holdsSheddableEntries = (attachment: SocketAttachment): boolean =>
     Object.keys(attachment.subTables ?? {}).length > 0 || Object.keys(attachment.subResults ?? {}).length > 0;
@@ -17533,10 +17564,39 @@ abstract class ShardDO {
             // near the limit the next widening would shed them again.
             this.writeAttachment(ws, next, { shedTableSets: false });
         } catch {
+            if (this.widenWithoutResultDigests(ws, next)) {
+                return;
+            }
+
             this.markTableSetsRefused(ws);
 
             this.dropSubscriptionTables(ws, subId);
         }
+    }
+
+    /**
+     * Retry a refused widening without the result digests and their salt: a missing table set makes a
+     * write after a wake re-run a query, a missing digest only makes that re-run send in full.
+     */
+    private widenWithoutResultDigests(ws: ShardSocketLike, next: SocketAttachment): boolean {
+        if (next.subResults === undefined && next.subResultsSalt === undefined) {
+            return false;
+        }
+
+        const withoutDigests = { ...next };
+
+        delete withoutDigests.subResults;
+        delete withoutDigests.subResultsSalt;
+
+        try {
+            this.writeAttachment(ws, withoutDigests, { shedTableSets: false });
+        } catch {
+            return false;
+        }
+
+        this.pendingResultSalts.delete(ws);
+
+        return true;
     }
 
     /**
@@ -17847,9 +17907,7 @@ abstract class ShardDO {
                 }
             }
 
-            const stored = this.readAttachment(ws).subResults;
-
-            if ([...final].some(([subId, digest]) => ownEntry(stored, subId) !== digest)) {
+            if (final.size > 0) {
                 this.writeResultDigests(ws, final);
             }
         }
@@ -17865,25 +17923,23 @@ abstract class ShardDO {
         // attachment costs about three times the write itself on every changed flush.
         const current = this.readAttachment(ws);
         const salt = current.subResultsSalt ?? this.pendingResultSalts.get(ws);
+        // A socket that could not hold its table sets keeps the room for them: digests only go out.
+        const removalsOnly = salt === undefined || this.tableSetsRefused.has(ws);
         // Digests taken under no salt, or one since shed, are not comparable with new ones.
         const results: Record<string, string> = current.subResultsSalt === undefined ? {} : { ...current.subResults };
+        const reset = Object.keys(results).length !== Object.keys(current.subResults ?? {}).length;
 
-        for (const [subId, digest] of digests) {
-            // An unsubscribed id must not regain an entry.
-            if (!Object.hasOwn(current.subs, subId)) {
-                continue;
-            }
-
-            if (digest === undefined) {
-                takeEntry(results, subId);
-            } else {
-                setEntry(results, subId, digest);
-            }
+        if (!applyResultDigests(results, current.subs, digests, removalsOnly) && !reset) {
+            return true;
         }
 
         try {
             // Shedding the table sets to fit a digest would trade a re-run skipped after a wake for a settle.
-            this.writeAttachment(ws, { ...current, subResults: results, subResultsSalt: salt }, { shedTableSets: false });
+            this.writeAttachment(
+                ws,
+                { ...current, subResults: results, subResultsSalt: removalsOnly ? current.subResultsSalt : salt },
+                { shedTableSets: false },
+            );
             this.pendingResultSalts.delete(ws);
 
             return true;
