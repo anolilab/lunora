@@ -3706,6 +3706,9 @@ importers:
       ts-morph:
         specifier: catalog:tooling
         version: 28.0.0
+      yaml:
+        specifier: catalog:content
+        version: 2.9.1
     devDependencies:
       '@codspeed/vitest-plugin':
         specifier: catalog:test
