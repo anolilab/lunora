@@ -188,16 +188,35 @@ describe("architecture diagram interactions", () => {
 });
 
 describe("png export bound", () => {
-    afterEach(() => {
+    // The export module remembers an unsettled rasterisation; settle every one a test left hanging so
+    // the next test starts with no export in flight.
+    const hanging: { promise: Promise<Blob | null>; resolve: (blob: Blob | null) => void }[] = [];
+    const hangingToBlob = (): Promise<Blob | null> => {
+        const { promise, resolve } = Promise.withResolvers<Blob | null>();
+
+        hanging.push({ promise, resolve });
+
+        return promise;
+    };
+
+    afterEach(async () => {
+        const left = hanging.splice(0);
+
+        for (const { resolve } of left) {
+            resolve(null);
+        }
+
+        await Promise.all(left.map(({ promise }) => promise));
         vi.useRealTimers();
         vi.restoreAllMocks();
+        toBlobSpy.mockClear();
     });
 
     it("rejects an export whose rasteriser never settles once the limit passes", async () => {
         expect.assertions(1);
 
         vi.useFakeTimers();
-        toBlobSpy.mockReturnValueOnce(new Promise<never>(() => {}));
+        toBlobSpy.mockReturnValueOnce(hangingToBlob());
 
         let outcome: unknown = "pending";
         exportDiagramAsPng(globalThis.document.createElement("div"), []).catch((error: unknown) => {
@@ -234,7 +253,7 @@ describe("png export bound", () => {
     it("shows the timeout in the panel's export error", async () => {
         expect.assertions(1);
 
-        toBlobSpy.mockReturnValueOnce(new Promise<never>(() => {}));
+        toBlobSpy.mockReturnValueOnce(hangingToBlob());
 
         render(renderPanel(createMockClient({}), MANIFEST));
 
@@ -255,5 +274,77 @@ describe("png export bound", () => {
         const error = await screen.findByTestId("architecture-export-error");
 
         expect(error.textContent).toBe("Export failed: PNG export timed out");
+    });
+
+    it("refuses a second export while the timed-out rasterisation is still running", async () => {
+        expect.assertions(3);
+
+        vi.useFakeTimers();
+        toBlobSpy.mockReturnValueOnce(hangingToBlob());
+
+        const first = exportDiagramAsPng(globalThis.document.createElement("div"), []);
+        const firstOutcome = first.catch((error: unknown) => error);
+
+        await vi.advanceTimersByTimeAsync(PNG_EXPORT_TIMEOUT_MS);
+
+        await expect(firstOutcome).resolves.toStrictEqual(expect.objectContaining({ message: "PNG export timed out" }));
+
+        await expect(exportDiagramAsPng(globalThis.document.createElement("div"), [])).rejects.toThrow("A PNG export is still running");
+        expect(toBlobSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("starts a new export once the late rasterisation settles, without downloading the late blob", async () => {
+        expect.assertions(4);
+
+        vi.useFakeTimers();
+        vi.spyOn(globalThis.HTMLAnchorElement.prototype, "click").mockReturnValue(undefined);
+        const createObjectURL = vi.spyOn(globalThis.URL, "createObjectURL").mockReturnValue("blob:fake");
+
+        let resolveLate: (blob: Blob | null) => void = () => {};
+        const late = new Promise<Blob | null>((resolve) => {
+            resolveLate = resolve;
+        });
+
+        toBlobSpy.mockReturnValueOnce(late);
+
+        const first = exportDiagramAsPng(globalThis.document.createElement("div"), []);
+        const firstOutcome = first.catch((error: unknown) => error);
+
+        await vi.advanceTimersByTimeAsync(PNG_EXPORT_TIMEOUT_MS);
+
+        await expect(firstOutcome).resolves.toStrictEqual(expect.objectContaining({ message: "PNG export timed out" }));
+
+        await expect(exportDiagramAsPng(globalThis.document.createElement("div"), [])).rejects.toThrow("A PNG export is still running");
+
+        resolveLate(new Blob(["late"]));
+        await late;
+
+        expect(createObjectURL).not.toHaveBeenCalled();
+
+        toBlobSpy.mockResolvedValueOnce(new Blob(["png"]));
+
+        await exportDiagramAsPng(globalThis.document.createElement("div"), []);
+
+        expect(createObjectURL).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps refusing while an upstream html-to-image hang never settles the rasterisation", async () => {
+        expect.assertions(3);
+
+        vi.useFakeTimers();
+        toBlobSpy.mockReturnValueOnce(hangingToBlob());
+
+        const first = exportDiagramAsPng(globalThis.document.createElement("div"), []);
+        const firstOutcome = first.catch((error: unknown) => error);
+
+        await vi.advanceTimersByTimeAsync(PNG_EXPORT_TIMEOUT_MS);
+
+        await expect(firstOutcome).resolves.toStrictEqual(expect.objectContaining({ message: "PNG export timed out" }));
+
+        await expect(exportDiagramAsPng(globalThis.document.createElement("div"), [])).rejects.toThrow("A PNG export is still running");
+
+        await vi.advanceTimersByTimeAsync(PNG_EXPORT_TIMEOUT_MS * 10);
+
+        await expect(exportDiagramAsPng(globalThis.document.createElement("div"), [])).rejects.toThrow("A PNG export is still running");
     });
 });
