@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 import { recordMetricHistory } from "../src/metric-history";
@@ -30,7 +30,9 @@ describe("recordMetricHistory — hot in-minute repeat", () => {
     // the one-time table-create + first-insert + cap-scan + trim.
     recordMetricHistory(harness.sql, event);
 
-    bench("repeated same-(series, bucket) measurement", () => {
-        recordMetricHistory(harness.sql, event);
+    test("repeated same-(series, bucket) measurement", async ({ bench }) => {
+        await bench("repeated same-(series, bucket) measurement", () => {
+            recordMetricHistory(harness.sql, event);
+        }).run();
     });
 });

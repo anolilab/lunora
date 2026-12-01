@@ -1,6 +1,6 @@
 import type { AggregateIndexDefinitionLike, DatabaseWriterLike, SchemaLike } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "@lunora/shard-engine";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 
@@ -98,29 +98,41 @@ beforeAll(async () => {
 });
 
 describe("aggregate() — indexed vs scan", () => {
-    bench("indexed: aggregate(sum, seq) by projectId", async () => {
-        await indexedWriter.aggregate("todos", { field: "seq", op: "sum", where: { projectId: "p5" } });
+    test("indexed: aggregate(sum, seq) by projectId", async ({ bench }) => {
+        await bench("indexed: aggregate(sum, seq) by projectId", async () => {
+            await indexedWriter.aggregate("todos", { field: "seq", op: "sum", where: { projectId: "p5" } });
+        }).run();
     });
 
-    bench("scan: aggregate(sum, seq) by projectId", async () => {
-        await scanWriter.aggregate("todos", { field: "seq", op: "sum", where: { projectId: "p5" } });
+    test("scan: aggregate(sum, seq) by projectId", async ({ bench }) => {
+        await bench("scan: aggregate(sum, seq) by projectId", async () => {
+            await scanWriter.aggregate("todos", { field: "seq", op: "sum", where: { projectId: "p5" } });
+        }).run();
     });
 
-    bench("indexed: aggregate(max, seq) by projectId", async () => {
-        await indexedWriter.aggregate("todos", { field: "seq", op: "max", where: { projectId: "p5" } });
+    test("indexed: aggregate(max, seq) by projectId", async ({ bench }) => {
+        await bench("indexed: aggregate(max, seq) by projectId", async () => {
+            await indexedWriter.aggregate("todos", { field: "seq", op: "max", where: { projectId: "p5" } });
+        }).run();
     });
 
-    bench("scan: aggregate(max, seq) by projectId", async () => {
-        await scanWriter.aggregate("todos", { field: "seq", op: "max", where: { projectId: "p5" } });
+    test("scan: aggregate(max, seq) by projectId", async ({ bench }) => {
+        await bench("scan: aggregate(max, seq) by projectId", async () => {
+            await scanWriter.aggregate("todos", { field: "seq", op: "max", where: { projectId: "p5" } });
+        }).run();
     });
 });
 
 describe("groupBy() — indexed vs scan", () => {
-    bench("indexed: groupBy(projectId) — count (read every counter row)", async () => {
-        await indexedWriter.groupBy("todos", { by: ["projectId"] });
+    test("indexed: groupBy(projectId) — count (read every counter row)", async ({ bench }) => {
+        await bench("indexed: groupBy(projectId) — count (read every counter row)", async () => {
+            await indexedWriter.groupBy("todos", { by: ["projectId"] });
+        }).run();
     });
 
-    bench("scan: groupBy(projectId) — count (SQL GROUP BY)", async () => {
-        await scanWriter.groupBy("todos", { by: ["projectId"] });
+    test("scan: groupBy(projectId) — count (SQL GROUP BY)", async ({ bench }) => {
+        await bench("scan: groupBy(projectId) — count (SQL GROUP BY)", async () => {
+            await scanWriter.groupBy("todos", { by: ["projectId"] });
+        }).run();
     });
 });

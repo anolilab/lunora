@@ -1,4 +1,4 @@
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import type { RateLimitConfigMap } from "../src/index";
 import { RateLimiter } from "../src/index";
@@ -36,7 +36,9 @@ beforeAll(async () => {
 });
 
 describe("RateLimiter.getValue", () => {
-    bench("1 lookup + projection", async () => {
-        await limiter.getValue("hits", { key: "user-42" });
+    test("1 lookup + projection", async ({ bench }) => {
+        await bench("1 lookup + projection", async () => {
+            await limiter.getValue("hits", { key: "user-42" });
+        }).run();
     });
 });

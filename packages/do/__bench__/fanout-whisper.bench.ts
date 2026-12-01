@@ -1,4 +1,4 @@
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
@@ -103,8 +103,10 @@ const defineFanoutBench = (n: number): void => {
     });
 
     describe(`whisper fan-out — ${String(n)} subscribers`, () => {
-        bench(`broadcastWhisper to ${String(n)} members`, async () => {
-            await rig.shard.webSocketMessage(rig.next(), ENVELOPE);
+        test(`broadcastWhisper to ${String(n)} members`, async ({ bench }) => {
+            await bench(`broadcastWhisper to ${String(n)} members`, async () => {
+                await rig.shard.webSocketMessage(rig.next(), ENVELOPE);
+            }).run();
         });
     });
 };

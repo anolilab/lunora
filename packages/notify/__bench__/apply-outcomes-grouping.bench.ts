@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 /*
  * The D1 subscription store's applyOutcomes groups a broadcast page's failures by
@@ -15,25 +15,29 @@ const failed = Array.from({ length: 2000 }, (_, index) => {
 });
 
 describe("applyOutcomes: group failures by error (2000-row page, one error)", () => {
-    bench("spread per failure (old)", () => {
-        const byError = new Map<string | null, string[]>();
+    test("spread per failure (old)", async ({ bench }) => {
+        await bench("spread per failure (old)", () => {
+            const byError = new Map<string | null, string[]>();
 
-        for (const { error, id } of failed) {
-            byError.set(error ?? null, [...(byError.get(error ?? null) ?? []), id]);
-        }
+            for (const { error, id } of failed) {
+                byError.set(error ?? null, [...(byError.get(error ?? null) ?? []), id]);
+            }
+        }).run();
     });
 
-    bench("push onto group (new)", () => {
-        const byError = new Map<string | null, string[]>();
+    test("push onto group (new)", async ({ bench }) => {
+        await bench("push onto group (new)", () => {
+            const byError = new Map<string | null, string[]>();
 
-        for (const { error, id } of failed) {
-            const group = byError.get(error ?? null);
+            for (const { error, id } of failed) {
+                const group = byError.get(error ?? null);
 
-            if (group === undefined) {
-                byError.set(error ?? null, [id]);
-            } else {
-                group.push(id);
+                if (group === undefined) {
+                    byError.set(error ?? null, [id]);
+                } else {
+                    group.push(id);
+                }
             }
-        }
+        }).run();
     });
 });

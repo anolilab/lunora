@@ -1,5 +1,5 @@
 import type { QueryCacheNotifyEvent, QueryKey } from "@tanstack/react-query";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { lunoraQueryKey, serializeQueryKey } from "../src/query-key";
 
@@ -93,15 +93,19 @@ const newListener = (event: QueryCacheNotifyEvent): void => {
 };
 
 describe("cache-event listener (paginated/infinite hooks)", () => {
-    bench("old: serialize + page-scan on every cache event", () => {
-        for (const event of events) {
-            oldListener(event);
-        }
+    test("old: serialize + page-scan on every cache event", async ({ bench }) => {
+        await bench("old: serialize + page-scan on every cache event", () => {
+            for (const event of events) {
+                oldListener(event);
+            }
+        }).run();
     });
 
-    bench("new: early-return on non-updated events", () => {
-        for (const event of events) {
-            newListener(event);
-        }
+    test("new: early-return on non-updated events", async ({ bench }) => {
+        await bench("new: early-return on non-updated events", () => {
+            for (const event of events) {
+                newListener(event);
+            }
+        }).run();
     });
 });

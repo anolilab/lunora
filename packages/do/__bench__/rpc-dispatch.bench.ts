@@ -1,6 +1,6 @@
 import type { SchemaLike } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase } from "@lunora/shard-engine";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import type { QueryReadScope } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
@@ -80,17 +80,21 @@ beforeAll(async () => {
 });
 
 describe("ShardDO.fetch — /rpc dispatch", () => {
-    bench("query: 20-row indexed read, repeated args + identity", async () => {
-        const response = await shard.fetch(rpc("messages:list", { channelId: "c1" }));
+    test("query: 20-row indexed read, repeated args + identity", async ({ bench }) => {
+        await bench("query: 20-row indexed read, repeated args + identity", async () => {
+            const response = await shard.fetch(rpc("messages:list", { channelId: "c1" }));
 
-        await response.text();
+            await response.text();
+        }).run();
     });
 
-    bench("direct insert: one row, no subscribers", async () => {
-        sent += 1;
+    test("direct insert: one row, no subscribers", async ({ bench }) => {
+        await bench("direct insert: one row, no subscribers", async () => {
+            sent += 1;
 
-        const response = await shard.fetch(rpc("messages:send", { authorId: "user_1", channelId: "c1", text: `message ${String(sent)}` }));
+            const response = await shard.fetch(rpc("messages:send", { authorId: "user_1", channelId: "c1", text: `message ${String(sent)}` }));
 
-        await response.text();
+            await response.text();
+        }).run();
     });
 });

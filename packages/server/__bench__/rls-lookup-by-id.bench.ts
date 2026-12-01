@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import type { Middleware, Policy } from "../src/index";
 import { definePolicy, initLunora, rls } from "../src/index";
@@ -140,12 +140,16 @@ const fastWriters = { 1: makeWriter(1, true), 4: makeWriter(4, true), 16: makeWr
 
 describe("rls() get() — table discovery cost vs K policy tables", () => {
     for (const k of [1, 4, 16] as const) {
-        bench(`probe path K=${String(k)}: 1 get + ${String(k)} findFirst probes`, async () => {
-            await handlers[k].handler(buildContext(probeWriters[k]), {});
+        test(`probe path K=${String(k)}: 1 get + ${String(k)} findFirst probes`, async ({ bench }) => {
+            await bench(`probe path K=${String(k)}: 1 get + ${String(k)} findFirst probes`, async () => {
+                await handlers[k].handler(buildContext(probeWriters[k]), {});
+            }).run();
         });
 
-        bench(`lookupById fast path K=${String(k)}: single lookup`, async () => {
-            await handlers[k].handler(buildContext(fastWriters[k]), {});
+        test(`lookupById fast path K=${String(k)}: single lookup`, async ({ bench }) => {
+            await bench(`lookupById fast path K=${String(k)}: single lookup`, async () => {
+                await handlers[k].handler(buildContext(fastWriters[k]), {});
+            }).run();
         });
     }
 });
@@ -195,11 +199,15 @@ const eraseHandler = lunora.mutation
 const rereadEraseWriter: CountingWriter = { ...eraseWriter, deleteRereadTables: new Set(["t0"]) };
 
 describe("rls() deleteAll — 100 rows, 3 policy tables", () => {
-    bench("deleteAll 100 rows — local table (verdict on the read page)", async () => {
-        await eraseHandler.handler(buildContext(eraseWriter), {});
+    test("deleteAll 100 rows — local table (verdict on the read page)", async ({ bench }) => {
+        await bench("deleteAll 100 rows — local table (verdict on the read page)", async () => {
+            await eraseHandler.handler(buildContext(eraseWriter), {});
+        }).run();
     });
 
-    bench("deleteAll 100 rows — re-read table (global / cascade-reachable: re-locate per row)", async () => {
-        await eraseHandler.handler(buildContext(rereadEraseWriter), {});
+    test("deleteAll 100 rows — re-read table (global / cascade-reachable: re-locate per row)", async ({ bench }) => {
+        await bench("deleteAll 100 rows — re-read table (global / cascade-reachable: re-locate per row)", async () => {
+            await eraseHandler.handler(buildContext(rereadEraseWriter), {});
+        }).run();
     });
 });

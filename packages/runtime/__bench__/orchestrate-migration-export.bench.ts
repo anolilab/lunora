@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { createQueryCoordinator, createStaticShardRegistry } from "../src/query-coordinator";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
@@ -74,33 +74,41 @@ const export4 = buildExportSetup(4, 250);
 const export16 = buildExportSetup(16, 62);
 
 describe("orchestrateMigration — admin RPC fan-out", () => {
-    bench("4 shards", async () => {
-        await migrate4.coordinator.orchestrateMigration(migrate4.namespace, {
-            args: { direction: "up", id: "backfill" },
-            // The benched registries hold real shard keys; no fallback wanted.
-            defaultShardKey: null,
-            functionPath: "__lunora_admin__:runMigration",
-            table: "todos",
-        });
+    test("4 shards", async ({ bench }) => {
+        await bench("4 shards", async () => {
+            await migrate4.coordinator.orchestrateMigration(migrate4.namespace, {
+                args: { direction: "up", id: "backfill" },
+                // The benched registries hold real shard keys; no fallback wanted.
+                defaultShardKey: null,
+                functionPath: "__lunora_admin__:runMigration",
+                table: "todos",
+            });
+        }).run();
     });
 
-    bench("16 shards", async () => {
-        await migrate16.coordinator.orchestrateMigration(migrate16.namespace, {
-            args: { direction: "up", id: "backfill" },
-            // The benched registries hold real shard keys; no fallback wanted.
-            defaultShardKey: null,
-            functionPath: "__lunora_admin__:runMigration",
-            table: "todos",
-        });
+    test("16 shards", async ({ bench }) => {
+        await bench("16 shards", async () => {
+            await migrate16.coordinator.orchestrateMigration(migrate16.namespace, {
+                args: { direction: "up", id: "backfill" },
+                // The benched registries hold real shard keys; no fallback wanted.
+                defaultShardKey: null,
+                functionPath: "__lunora_admin__:runMigration",
+                table: "todos",
+            });
+        }).run();
     });
 });
 
 describe("orchestrateExport — admin RPC fan-out (1000 rows total)", () => {
-    bench("4 shards × 250 rows", async () => {
-        await export4.coordinator.orchestrateExport(export4.namespace, { defaultShardKey: null, tables: ["todos"] });
+    test("4 shards × 250 rows", async ({ bench }) => {
+        await bench("4 shards × 250 rows", async () => {
+            await export4.coordinator.orchestrateExport(export4.namespace, { defaultShardKey: null, tables: ["todos"] });
+        }).run();
     });
 
-    bench("16 shards × 62 rows", async () => {
-        await export16.coordinator.orchestrateExport(export16.namespace, { defaultShardKey: null, tables: ["todos"] });
+    test("16 shards × 62 rows", async ({ bench }) => {
+        await bench("16 shards × 62 rows", async () => {
+            await export16.coordinator.orchestrateExport(export16.namespace, { defaultShardKey: null, tables: ["todos"] });
+        }).run();
     });
 });

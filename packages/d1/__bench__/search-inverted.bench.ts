@@ -1,7 +1,7 @@
 import type { DatabaseWriterLike, SchemaLike, ValidatorLike } from "@lunora/do";
 import type { SqlDialect } from "@lunora/sql-store";
 import { backfillSqlSearchIndexes, createSqlCtxDb } from "@lunora/sql-store";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import { createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
 import type { D1Exec } from "../src/d1-ctx-db";
@@ -115,86 +115,108 @@ beforeAll(async () => {
 });
 
 describe("search — query cost vs term frequency (10k documents)", () => {
-    bench("rare term (one matching document)", async () => {
-        await corpus10k
-            .query("docs")
-            .withSearchIndex("by_body", (q) => q.search("body", rareToken(4242)))
-            .take(20);
+    test("rare term (one matching document)", async ({ bench }) => {
+        await bench("rare term (one matching document)", async () => {
+            await corpus10k
+                .query("docs")
+                .withSearchIndex("by_body", (q) => q.search("body", rareToken(4242)))
+                .take(20);
+        }).run();
     });
 
-    bench("frequent term (one in ten documents)", async () => {
-        await corpus10k
-            .query("docs")
-            .withSearchIndex("by_body", (q) => q.search("body", "frequent"))
-            .take(20);
+    test("frequent term (one in ten documents)", async ({ bench }) => {
+        await bench("frequent term (one in ten documents)", async () => {
+            await corpus10k
+                .query("docs")
+                .withSearchIndex("by_body", (q) => q.search("body", "frequent"))
+                .take(20);
+        }).run();
     });
 
-    bench("common term (every document — the pathological case)", async () => {
-        await corpus10k
-            .query("docs")
-            .withSearchIndex("by_body", (q) => q.search("body", "common"))
-            .take(20);
+    test("common term (every document — the pathological case)", async ({ bench }) => {
+        await bench("common term (every document — the pathological case)", async () => {
+            await corpus10k
+                .query("docs")
+                .withSearchIndex("by_body", (q) => q.search("body", "common"))
+                .take(20);
+        }).run();
     });
 
-    bench("common term narrowed by a rare one (AND intersection)", async () => {
-        await corpus10k
-            .query("docs")
-            .withSearchIndex("by_body", (q) => q.search("body", `common ${rareToken(4242)}`))
-            .take(20);
+    test("common term narrowed by a rare one (AND intersection)", async ({ bench }) => {
+        await bench("common term narrowed by a rare one (AND intersection)", async () => {
+            await corpus10k
+                .query("docs")
+                .withSearchIndex("by_body", (q) => q.search("body", `common ${rareToken(4242)}`))
+                .take(20);
+        }).run();
     });
 
     // A partial rare token, which is what the search box sends mid-word: it
     // prefix-matches the ten documents whose padded id extends it.
-    bench("prefix term (as-you-type)", async () => {
-        await corpus10k
-            .query("docs")
-            .withSearchIndex("by_body", (q) => q.search("body", "rare00424"))
-            .take(20);
+    test("prefix term (as-you-type)", async ({ bench }) => {
+        await bench("prefix term (as-you-type)", async () => {
+            await corpus10k
+                .query("docs")
+                .withSearchIndex("by_body", (q) => q.search("body", "rare00424"))
+                .take(20);
+        }).run();
     });
 
-    bench("common term with an .eq() filter", async () => {
-        await corpus10k
-            .query("docs")
-            .withSearchIndex("by_body", (q) => q.search("body", "common").eq("channel", "c1"))
-            .take(20);
+    test("common term with an .eq() filter", async ({ bench }) => {
+        await bench("common term with an .eq() filter", async () => {
+            await corpus10k
+                .query("docs")
+                .withSearchIndex("by_body", (q) => q.search("body", "common").eq("channel", "c1"))
+                .take(20);
+        }).run();
     });
 });
 
 // The same term, matching exactly one document in both corpora — so the delta
 // is the cost of the index being ten times larger and nothing else.
 describe("search — query cost vs corpus size (rare term, one match either way)", () => {
-    bench("1k documents", async () => {
-        await corpus1k
-            .query("docs")
-            .withSearchIndex("by_body", (q) => q.search("body", rareToken(424)))
-            .take(20);
+    test("1k documents", async ({ bench }) => {
+        await bench("1k documents", async () => {
+            await corpus1k
+                .query("docs")
+                .withSearchIndex("by_body", (q) => q.search("body", rareToken(424)))
+                .take(20);
+        }).run();
     });
 
-    bench("10k documents", async () => {
-        await corpus10k
-            .query("docs")
-            .withSearchIndex("by_body", (q) => q.search("body", rareToken(424)))
-            .take(20);
+    test("10k documents", async ({ bench }) => {
+        await bench("10k documents", async () => {
+            await corpus10k
+                .query("docs")
+                .withSearchIndex("by_body", (q) => q.search("body", rareToken(424)))
+                .take(20);
+        }).run();
     });
 });
 
 describe("search — write cost", () => {
-    bench("insert a document (indexes ~14 tokens)", async () => {
-        counter += 1;
+    test("insert a document (indexes ~14 tokens)", async ({ bench }) => {
+        await bench("insert a document (indexes ~14 tokens)", async () => {
+            counter += 1;
 
-        await insertTarget.insert("docs", { body: bodyFor(counter), channel: "c0", title: "t" });
+            await insertTarget.insert("docs", { body: bodyFor(counter), channel: "c0", title: "t" });
+        }).run();
     });
 
-    bench("patch the indexed field (re-indexes)", async () => {
-        counter += 1;
+    test("patch the indexed field (re-indexes)", async ({ bench }) => {
+        await bench("patch the indexed field (re-indexes)", async () => {
+            counter += 1;
 
-        await patchIndexedTarget.patch("docs", "d000001", { body: bodyFor(counter) });
+            await patchIndexedTarget.patch("docs", "d000001", { body: bodyFor(counter) });
+        }).run();
     });
 
-    bench("patch an unrelated field (should not re-index)", async () => {
-        counter += 1;
+    test("patch an unrelated field (should not re-index)", async ({ bench }) => {
+        await bench("patch an unrelated field (should not re-index)", async () => {
+            counter += 1;
 
-        await patchUnrelatedTarget.patch("docs", "d000002", { title: `t${String(counter)}` });
+            await patchUnrelatedTarget.patch("docs", "d000002", { title: `t${String(counter)}` });
+        }).run();
     });
 });
 
@@ -227,9 +249,8 @@ beforeAll(async () => {
 });
 
 describe("search — backfill throughput", () => {
-    bench(
-        "backfill 2k documents into an empty companion",
-        async () => {
+    test("backfill 2k documents into an empty companion", async ({ bench }) => {
+        await bench("backfill 2k documents into an empty companion", async () => {
             // Each iteration re-runs the walk; the state row is reset so the
             // work is real rather than an immediate "already done" return. The
             // two resets are inside the measurement — they are two statements
@@ -237,7 +258,6 @@ describe("search — backfill throughput", () => {
             await backfillExec.run(`DELETE FROM "__lunora_search_state"`, []);
             await backfillExec.run(`DELETE FROM "docs__fts_by_body"`, []);
             await backfillSqlSearchIndexes(backfillExec, searchSchema, invertedDialect);
-        },
-        { iterations: 3 },
-    );
+        }).run({ iterations: 3 });
+    });
 });

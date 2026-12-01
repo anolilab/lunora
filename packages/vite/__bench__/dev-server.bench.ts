@@ -1,5 +1,5 @@
 import { createServer } from "vite";
-import { afterAll, bench, describe } from "vitest";
+import { afterAll, describe, test } from "vitest";
 
 import { lunora } from "../src/index";
 import { createFixture, removeFixture } from "./fixture";
@@ -18,9 +18,8 @@ afterAll(() => {
 });
 
 describe("vite dev", () => {
-    bench.skipIf(skip)(
-        "createServer → listen → first worker response",
-        async () => {
+    test.skipIf(skip)("createServer → listen → first worker response", async ({ bench }) => {
+        await bench("createServer → listen → first worker response", async () => {
             const server = await createServer({
                 configFile: false,
                 logLevel: "silent",
@@ -43,7 +42,6 @@ describe("vite dev", () => {
             } finally {
                 await server.close();
             }
-        },
-        { iterations: 4, time: 0, warmupIterations: 1 },
-    );
+        }).run({ iterations: 4, time: 0, warmupIterations: 1 });
+    });
 });

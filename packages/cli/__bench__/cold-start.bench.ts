@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 // Cold-start cost of the built `lunora` bin — what users actually run.
 //
@@ -37,27 +37,21 @@ const runNode = (arguments_: ReadonlyArray<string>): void => {
 };
 
 describe("built lunora bin cold start", () => {
-    bench(
-        "node -e 0 (floor)",
-        () => {
+    test("node -e 0 (floor)", async ({ bench }) => {
+        await bench("node -e 0 (floor)", () => {
             runNode(["-e", "0"]);
-        },
-        { iterations: 20, time: 0, warmupIterations: 3 },
-    );
+        }).run({ iterations: 20, time: 0, warmupIterations: 3 });
+    });
 
-    bench(
-        "lunora --version",
-        () => {
+    test("lunora --version", async ({ bench }) => {
+        await bench("lunora --version", () => {
             runNode([builtBin, "--version"]);
-        },
-        { iterations: 20, time: 0, warmupIterations: 3 },
-    );
+        }).run({ iterations: 20, time: 0, warmupIterations: 3 });
+    });
 
-    bench(
-        "lunora --help",
-        () => {
+    test("lunora --help", async ({ bench }) => {
+        await bench("lunora --help", () => {
             runNode([builtBin, "--help"]);
-        },
-        { iterations: 20, time: 0, warmupIterations: 3 },
-    );
+        }).run({ iterations: 20, time: 0, warmupIterations: 3 });
+    });
 });

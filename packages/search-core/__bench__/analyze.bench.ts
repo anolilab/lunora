@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { createSearchAnalyzer } from "../src/analyzer";
 import { scoreTokens } from "../src/query";
@@ -38,46 +38,64 @@ const plain = createSearchAnalyzer(undefined);
 const english = createSearchAnalyzer("en");
 
 describe("analyzer.document — folding + tokenizing", () => {
-    bench("ascii, 35 B", () => {
-        plain.document(asciiShort);
+    test("ascii, 35 B", async ({ bench }) => {
+        await bench("ascii, 35 B", () => {
+            plain.document(asciiShort);
+        }).run();
     });
 
-    bench("ascii, ~540 B (comment body)", () => {
-        plain.document(asciiBody);
+    test("ascii, ~540 B (comment body)", async ({ bench }) => {
+        await bench("ascii, ~540 B (comment body)", () => {
+            plain.document(asciiBody);
+        }).run();
     });
 
-    bench("ascii, ~4 KiB (long-form)", () => {
-        plain.document(asciiLong);
+    test("ascii, ~4 KiB (long-form)", async ({ bench }) => {
+        await bench("ascii, ~4 KiB (long-form)", () => {
+            plain.document(asciiLong);
+        }).run();
     });
 
-    bench("accented latin, ~530 B", () => {
-        plain.document(accented);
+    test("accented latin, ~530 B", async ({ bench }) => {
+        await bench("accented latin, ~530 B", () => {
+            plain.document(accented);
+        }).run();
     });
 
-    bench("ascii ~540 B + en stopwords", () => {
-        english.document(asciiBody);
+    test("ascii ~540 B + en stopwords", async ({ bench }) => {
+        await bench("ascii ~540 B + en stopwords", () => {
+            english.document(asciiBody);
+        }).run();
     });
 });
 
 describe("analyzer.query — folding + tokenizing + de-dup", () => {
-    bench("short query", () => {
-        english.query("the quick brown fox");
+    test("short query", async ({ bench }) => {
+        await bench("short query", () => {
+            english.query("the quick brown fox");
+        }).run();
     });
 
-    bench("long query (~540 B)", () => {
-        english.query(asciiBody);
+    test("long query (~540 B)", async ({ bench }) => {
+        await bench("long query (~540 B)", () => {
+            english.query(asciiBody);
+        }).run();
     });
 
     // Nothing caps a query's length before it is analyzed (the term cap counts
     // the de-duplicated output), so a pasted document reaches `query()` whole.
-    bench("pasted document as query (~60 KiB)", () => {
-        english.query(asciiHuge);
+    test("pasted document as query (~60 KiB)", async ({ bench }) => {
+        await bench("pasted document as query (~60 KiB)", () => {
+            english.query(asciiHuge);
+        }).run();
     });
 
     // The de-dup's worst case: every term distinct, so no repeat sits near the
     // end of the stream for a backwards scan to find early.
-    bench("8,000 distinct terms as query (~50 KiB)", () => {
-        english.query(distinctTerms);
+    test("8,000 distinct terms as query (~50 KiB)", async ({ bench }) => {
+        await bench("8,000 distinct terms as query (~50 KiB)", () => {
+            english.query(distinctTerms);
+        }).run();
     });
 });
 
@@ -85,12 +103,16 @@ describe("write-path entry points", () => {
     const document = { body: asciiBody };
     const index = { field: "body", language: "en" };
 
-    bench("analyzedSearchText (FTS5 shadow row)", () => {
-        analyzedSearchText(document, index);
+    test("analyzedSearchText (FTS5 shadow row)", async ({ bench }) => {
+        await bench("analyzedSearchText (FTS5 shadow row)", () => {
+            analyzedSearchText(document, index);
+        }).run();
     });
 
-    bench("countSearchTokens (inverted rows)", () => {
-        countSearchTokens(document, index);
+    test("countSearchTokens (inverted rows)", async ({ bench }) => {
+        await bench("countSearchTokens (inverted rows)", () => {
+            countSearchTokens(document, index);
+        }).run();
     });
 });
 
@@ -120,16 +142,18 @@ describe("fallback search scan (no FTS5) — 200 candidate rows", () => {
     };
 
     for (const [label, queryTokens] of Object.entries(queries)) {
-        bench(`${label} over 200 rows`, () => {
-            let total = 0;
+        test(`${label} over 200 rows`, async ({ bench }) => {
+            await bench(`${label} over 200 rows`, () => {
+                let total = 0;
 
-            for (const record of corpus) {
-                total += scoreTokens(analyzedSearchTokens(record, scanIndex), queryTokens);
-            }
+                for (const record of corpus) {
+                    total += scoreTokens(analyzedSearchTokens(record, scanIndex), queryTokens);
+                }
 
-            if (total < 0) {
-                throw new Error("unreachable");
-            }
+                if (total < 0) {
+                    throw new Error("unreachable");
+                }
+            }).run();
         });
     }
 });

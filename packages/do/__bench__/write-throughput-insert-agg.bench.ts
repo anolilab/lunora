@@ -1,5 +1,5 @@
 import type { AggregateIndexDefinitionLike, SchemaLike } from "@lunora/shard-engine";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { makeWriter } from "./shared";
 
@@ -25,8 +25,10 @@ const writer = makeWriter(schema);
 let counter = 0;
 
 describe("write throughput — aggregateIndex insert", () => {
-    bench("+ aggregateIndex: insert (counter companion updates inline)", async () => {
-        counter += 1;
-        await writer.insert("todos", { _id: `a${String(counter)}`, projectId: "p1", seq: counter });
+    test("+ aggregateIndex: insert (counter companion updates inline)", async ({ bench }) => {
+        await bench("+ aggregateIndex: insert (counter companion updates inline)", async () => {
+            counter += 1;
+            await writer.insert("todos", { _id: `a${String(counter)}`, projectId: "p1", seq: counter });
+        }).run();
     });
 });

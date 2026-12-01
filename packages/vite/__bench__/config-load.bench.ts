@@ -3,7 +3,7 @@ import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { createBuilder, resolveConfig } from "vite";
-import { afterAll, bench, describe } from "vitest";
+import { afterAll, describe, test } from "vitest";
 
 import { lunora } from "../src/index";
 import { createFixture, packageRoot, removeFixture } from "./fixture";
@@ -49,42 +49,34 @@ afterAll(() => {
 });
 
 describe("config load (cold process: import + lunora() + config hooks)", () => {
-    bench.skipIf(reduced)(
-        "vite dev config resolution",
-        () => {
+    test.skipIf(reduced)("vite dev config resolution", async ({ bench }) => {
+        await bench("vite dev config resolution", () => {
             runShim("serve");
-        },
-        { iterations: 8, time: 0, warmupIterations: 1 },
-    );
+        }).run({ iterations: 8, time: 0, warmupIterations: 1 });
+    });
 
-    bench.skipIf(reduced)(
-        "import @lunora/vite only",
-        () => {
+    test.skipIf(reduced)("import @lunora/vite only", async ({ bench }) => {
+        await bench("import @lunora/vite only", () => {
             runShim("import");
-        },
-        { iterations: 8, time: 0, warmupIterations: 1 },
-    );
+        }).run({ iterations: 8, time: 0, warmupIterations: 1 });
+    });
 });
 
 describe("config hooks (warm process)", () => {
-    bench(
-        "vite dev: resolveConfig(serve)",
-        async () => {
+    test("vite dev: resolveConfig(serve)", async ({ bench }) => {
+        await bench("vite dev: resolveConfig(serve)", async () => {
             await resolveServe();
-        },
-        { iterations: warmIterations, time: 0, warmupIterations: 1 },
-    );
+        }).run({ iterations: warmIterations, time: 0, warmupIterations: 1 });
+    });
 
-    bench(
-        "vite build: createBuilder (app + per-environment config passes)",
-        async () => {
+    test("vite build: createBuilder (app + per-environment config passes)", async ({ bench }) => {
+        await bench("vite build: createBuilder (app + per-environment config passes)", async () => {
             // An edit between iterations, so each one is a fresh build's config
             // resolution: a build that never starts would otherwise hand the next
             // iteration its unchanged-input startup results.
             appendFileSync(join(fixture, "lunora", "schema.ts"), "\n");
 
             await createBuilder({ configFile: false, logLevel: "silent", plugins: [lunora({ projectRoot: fixture })], root: fixture });
-        },
-        { iterations: warmIterations, time: 0, warmupIterations: 1 },
-    );
+        }).run({ iterations: warmIterations, time: 0, warmupIterations: 1 });
+    });
 });

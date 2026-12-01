@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import type { SpanEvent } from "../../../shared/span-event";
 import { SpanBuffer } from "../src/span-buffer";
@@ -39,12 +39,16 @@ let next = 500;
 const MISSING_TRACE_ID = traceId(1_000_000);
 
 describe("SpanBuffer (full ring of 500)", () => {
-    bench("hasTrace miss", () => {
-        full.hasTrace(MISSING_TRACE_ID);
+    test("hasTrace miss", async ({ bench }) => {
+        await bench("hasTrace miss", () => {
+            full.hasTrace(MISSING_TRACE_ID);
+        }).run();
     });
 
-    bench("push (evicts the oldest)", () => {
-        full.push(span(next));
-        next += 1;
+    test("push (evicts the oldest)", async ({ bench }) => {
+        await bench("push (evicts the oldest)", () => {
+            full.push(span(next));
+            next += 1;
+        }).run();
     });
 });

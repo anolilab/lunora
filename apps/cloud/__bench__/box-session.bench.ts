@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import type { BoxKey } from "../__tests__/support/box-session-fakes";
 import { boxRow, fakeSocket, fakeState, TestBoxSession } from "../__tests__/support/box-session-fakes";
@@ -54,12 +54,16 @@ const ready = (boxId: string, now = NOW): SessionAttachment => {
 const drained: SessionAttachment = { ...ready("box_1"), bucket: { refilledAt: NOW, tokens: 0 } };
 
 describe("box frame decode", () => {
-    bench("decodeBoxMessage — progress line", () => {
-        decodeBoxMessage(progressFrame);
+    test("decodeBoxMessage — progress line", async ({ bench }) => {
+        await bench("decodeBoxMessage — progress line", () => {
+            decodeBoxMessage(progressFrame);
+        }).run();
     });
 
-    bench("decodeBoxMessage — report, 500 aliases", () => {
-        decodeBoxMessage(reportFrame);
+    test("decodeBoxMessage — report, 500 aliases", async ({ bench }) => {
+        await bench("decodeBoxMessage — report, 500 aliases", () => {
+            decodeBoxMessage(reportFrame);
+        }).run();
     });
 });
 
@@ -67,39 +71,45 @@ describe("box frame decode", () => {
 const progressSocket = { attachment: ready("box_1"), clock: NOW };
 
 describe("box receiveFrame (decode + rate limit + effect)", () => {
-    bench("ready socket — progress frame", async () => {
-        // A frame per 250 ms keeps the bucket at its refill rate, so every frame is admitted.
-        progressSocket.clock += 1000 / FRAME_BUCKET.refillPerSecond;
-        const outcome = await receiveFrame(progressSocket.attachment, progressFrame, progressSocket.clock, ports);
+    test("ready socket — progress frame", async ({ bench }) => {
+        await bench("ready socket — progress frame", async () => {
+            // A frame per 250 ms keeps the bucket at its refill rate, so every frame is admitted.
+            progressSocket.clock += 1000 / FRAME_BUCKET.refillPerSecond;
+            const outcome = await receiveFrame(progressSocket.attachment, progressFrame, progressSocket.clock, ports);
 
-        progressSocket.attachment = outcome.attachment;
+            progressSocket.attachment = outcome.attachment;
+        }).run();
     });
 
-    bench("flooding socket — refused at an empty bucket", async () => {
-        await receiveFrame(drained, progressFrame, NOW, ports);
+    test("flooding socket — refused at an empty bucket", async ({ bench }) => {
+        await bench("flooding socket — refused at an empty bucket", async () => {
+            await receiveFrame(drained, progressFrame, NOW, ports);
+        }).run();
     });
 });
 
 describe("box job correlation", () => {
-    bench(`${String(MAX_JOBS_IN_FLIGHT)} jobs — start, 8 progress lines each, result`, async () => {
-        const registry = new JobRegistry();
-        const outcomes: Promise<unknown>[] = [];
+    test(`${String(MAX_JOBS_IN_FLIGHT)} jobs — start, 8 progress lines each, result`, async ({ bench }) => {
+        await bench(`${String(MAX_JOBS_IN_FLIGHT)} jobs — start, 8 progress lines each, result`, async () => {
+            const registry = new JobRegistry();
+            const outcomes: Promise<unknown>[] = [];
 
-        for (let job = 0; job < MAX_JOBS_IN_FLIGHT; job += 1) {
-            outcomes.push(registry.start(`job-${String(job)}`, { onProgress: () => undefined, timeoutMs: 60_000 }));
-        }
-
-        for (let line = 0; line < 8; line += 1) {
             for (let job = 0; job < MAX_JOBS_IN_FLIGHT; job += 1) {
-                registry.progress({ jobId: `job-${String(job)}`, line: "converging", type: "progress" });
+                outcomes.push(registry.start(`job-${String(job)}`, { onProgress: () => undefined, timeoutMs: 60_000 }));
             }
-        }
 
-        for (let job = 0; job < MAX_JOBS_IN_FLIGHT; job += 1) {
-            registry.result({ jobId: `job-${String(job)}`, ok: true, type: "result" });
-        }
+            for (let line = 0; line < 8; line += 1) {
+                for (let job = 0; job < MAX_JOBS_IN_FLIGHT; job += 1) {
+                    registry.progress({ jobId: `job-${String(job)}`, line: "converging", type: "progress" });
+                }
+            }
 
-        await Promise.all(outcomes);
+            for (let job = 0; job < MAX_JOBS_IN_FLIGHT; job += 1) {
+                registry.result({ jobId: `job-${String(job)}`, ok: true, type: "result" });
+            }
+
+            await Promise.all(outcomes);
+        }).run();
     });
 });
 
@@ -107,10 +117,12 @@ describe("1,000 hibernated box sockets", () => {
     const SOCKETS = 1000;
     const serialized = Array.from({ length: SOCKETS }, (_, index) => structuredClone(ready(`box_${String(index)}`, NOW - (index % 120) * 1000)));
 
-    bench("deserialize every attachment and decide its liveness", () => {
-        for (const attachment of serialized) {
-            livenessOf(structuredClone(attachment), NOW);
-        }
+    test("deserialize every attachment and decide its liveness", async ({ bench }) => {
+        await bench("deserialize every attachment and decide its liveness", () => {
+            for (const attachment of serialized) {
+                livenessOf(structuredClone(attachment), NOW);
+            }
+        }).run();
     });
 
     const state = fakeState();
@@ -121,12 +133,14 @@ describe("1,000 hibernated box sockets", () => {
         state.acceptWebSocket(fakeSocket(ready("box_1", Date.now() + 86_400_000)));
     }
 
-    bench("the session's liveness tick over 1,000 sockets", async () => {
-        await state.storage.put("boxId", "box_1");
-        await session.alarm();
+    test("the session's liveness tick over 1,000 sockets", async ({ bench }) => {
+        await bench("the session's liveness tick over 1,000 sockets", async () => {
+            await state.storage.put("boxId", "box_1");
+            await session.alarm();
 
-        for (const socket of state.sockets) {
-            socket.sent.length = 0;
-        }
+            for (const socket of state.sockets) {
+                socket.sent.length = 0;
+            }
+        }).run();
     });
 });

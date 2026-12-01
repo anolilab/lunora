@@ -1,5 +1,5 @@
 import type { Id } from "@lunora/values";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import type { RateLimitDb, RateLimitStore } from "../src/index";
 import { createDbStore } from "../src/index";
@@ -133,13 +133,17 @@ beforeAll(async () => {
 });
 
 describe("db store: get()+set() index lookups per consuming call", () => {
-    bench("legacy: find in get + find in set (2 scans)", async () => {
-        clock += 1;
-        await readModifyWrite(legacyStore, clock);
+    test("legacy: find in get + find in set (2 scans)", async ({ bench }) => {
+        await bench("legacy: find in get + find in set (2 scans)", async () => {
+            clock += 1;
+            await readModifyWrite(legacyStore, clock);
+        }).run();
     });
 
-    bench("current: cached id, find in get only (1 scan)", async () => {
-        clock += 1;
-        await readModifyWrite(currentStore, clock);
+    test("current: cached id, find in get only (1 scan)", async ({ bench }) => {
+        await bench("current: cached id, find in get only (1 scan)", async () => {
+            clock += 1;
+            await readModifyWrite(currentStore, clock);
+        }).run();
     });
 });

@@ -1,6 +1,6 @@
 import type { DatabaseWriterLike, SchemaLike } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "@lunora/shard-engine";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 
@@ -67,19 +67,27 @@ beforeAll(async () => {
 });
 
 describe("soft-delete scoping + select projection", () => {
-    bench("findMany — plain table (no scope)", async () => {
-        await plain.findMany("todos", { where: { priority: "high" } });
+    test("findMany — plain table (no scope)", async ({ bench }) => {
+        await bench("findMany — plain table (no scope)", async () => {
+            await plain.findMany("todos", { where: { priority: "high" } });
+        }).run();
     });
 
-    bench("findMany — soft-delete table (deletedAt IS NULL scope)", async () => {
-        await soft.findMany("todos", { where: { priority: "high" } });
+    test("findMany — soft-delete table (deletedAt IS NULL scope)", async ({ bench }) => {
+        await bench("findMany — soft-delete table (deletedAt IS NULL scope)", async () => {
+            await soft.findMany("todos", { where: { priority: "high" } });
+        }).run();
     });
 
-    bench("findMany — full document", async () => {
-        await plain.findMany("todos", { where: { priority: "high" } });
+    test("findMany — full document", async ({ bench }) => {
+        await bench("findMany — full document", async () => {
+            await plain.findMany("todos", { where: { priority: "high" } });
+        }).run();
     });
 
-    bench("findMany — select projection (one field)", async () => {
-        await plain.findMany("todos", { select: ["priority"], where: { priority: "high" } });
+    test("findMany — select projection (one field)", async ({ bench }) => {
+        await bench("findMany — select projection (one field)", async () => {
+            await plain.findMany("todos", { select: ["priority"], where: { priority: "high" } });
+        }).run();
     });
 });

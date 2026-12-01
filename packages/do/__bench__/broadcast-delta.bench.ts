@@ -1,5 +1,5 @@
 import type { MutationDelta, SocketAttachment, SubscriptionQuery } from "@lunora/shard-engine";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
@@ -89,8 +89,10 @@ describe("broadcastDelta — fan-out", () => {
         lowSockets.push(createFakeWebSocket({ [`sub-${String(index)}`]: { table: "messages" } }));
     }
 
-    bench("low fanout — 5 sockets × 1 sub each, table match", () => {
-        lowShard.emit(deltaMatching);
+    test("low fanout — 5 sockets × 1 sub each, table match", async ({ bench }) => {
+        await bench("low fanout — 5 sockets × 1 sub each, table match", () => {
+            lowShard.emit(deltaMatching);
+        }).run();
     });
 
     const highSockets: FakeWebSocket[] = [];
@@ -100,8 +102,10 @@ describe("broadcastDelta — fan-out", () => {
         highSockets.push(createFakeWebSocket({ [`sub-${String(index)}`]: { table: "messages" } }));
     }
 
-    bench("high fanout — 500 sockets × 1 sub each, table match", () => {
-        highShard.emit(deltaMatching);
+    test("high fanout — 500 sockets × 1 sub each, table match", async ({ bench }) => {
+        await bench("high fanout — 500 sockets × 1 sub each, table match", () => {
+            highShard.emit(deltaMatching);
+        }).run();
     });
 
     const mixedSockets: FakeWebSocket[] = [];
@@ -115,8 +119,10 @@ describe("broadcastDelta — fan-out", () => {
         mixedSockets.push(createFakeWebSocket({ [`sub-${String(index)}`]: { table } }));
     }
 
-    bench("selective fanout — 500 sockets, 10% match the delta's table", () => {
-        mixedShard.emit(deltaMatching);
+    test("selective fanout — 500 sockets, 10% match the delta's table", async ({ bench }) => {
+        await bench("selective fanout — 500 sockets, 10% match the delta's table", () => {
+            mixedShard.emit(deltaMatching);
+        }).run();
     });
 });
 
@@ -134,8 +140,10 @@ describe("broadcastDelta — args filter", () => {
         );
     }
 
-    bench("100 sockets, args narrow to single match", () => {
-        shard.emit(deltaMatching);
+    test("100 sockets, args narrow to single match", async ({ bench }) => {
+        await bench("100 sockets, args narrow to single match", () => {
+            shard.emit(deltaMatching);
+        }).run();
     });
 });
 
@@ -151,7 +159,9 @@ describe("broadcastDelta — delete fallback", () => {
         );
     }
 
-    bench("100 sockets, delete with no row → broadcast-all path", () => {
-        shard.emit(deltaDelete);
+    test("100 sockets, delete with no row → broadcast-all path", async ({ bench }) => {
+        await bench("100 sockets, delete with no row → broadcast-all path", () => {
+            shard.emit(deltaDelete);
+        }).run();
     });
 });

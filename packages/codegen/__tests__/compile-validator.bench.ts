@@ -7,7 +7,7 @@
  * steady-state dispatch cost a real query/mutation pays on every call.
  */
 import { parseValidatorMap } from "@lunora/values";
-import { bench, describe } from "vitest";
+import { describe, it } from "vitest";
 
 import { compiledFromSnippet, liveFromSnippet } from "./snippet-helpers";
 
@@ -49,14 +49,18 @@ for (const testCase of CASES) {
     const { compiled, live } = build(testCase.snippet);
 
     describe(testCase.name, () => {
-        // eslint-disable-next-line vitest/prefer-expect-assertions -- benchmark, not a test with assertions
-        bench("interpreted (parseValidatorMap)", () => {
-            parseValidatorMap(live, testCase.input, "args");
+        // eslint-disable-next-line vitest/expect-expect, vitest/prefer-expect-assertions, sonarjs/assertions-in-tests -- benchmark, not a test with assertions
+        it("interpreted (parseValidatorMap)", async ({ bench }) => {
+            await bench("interpreted (parseValidatorMap)", () => {
+                parseValidatorMap(live, testCase.input, "args");
+            }).run();
         });
 
-        // eslint-disable-next-line vitest/prefer-expect-assertions -- benchmark, not a test with assertions
-        bench("compiled (AOT fast path)", () => {
-            compiled(testCase.input);
+        // eslint-disable-next-line vitest/expect-expect, vitest/prefer-expect-assertions, sonarjs/assertions-in-tests -- benchmark, not a test with assertions
+        it("compiled (AOT fast path)", async ({ bench }) => {
+            await bench("compiled (AOT fast path)", () => {
+                compiled(testCase.input);
+            }).run();
         });
     });
 }

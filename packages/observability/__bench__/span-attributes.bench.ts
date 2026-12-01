@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { createSpanCollector, createTracer } from "../src/context-telemetry";
 
@@ -19,15 +19,21 @@ const anchor = { rootSpanId: "root0000root0000", traceId: "0af7651916cd43dd8448e
 const trace = createTracer({ anchor, functionPath: "orders:get", record: () => undefined, shardKey: "shard-1", userId: () => "user-1" });
 
 describe("span attributes — redaction cost", () => {
-    bench("ctx.trace, 3 attributes", async () => {
-        await trace("load", () => undefined, ATTRS_3);
+    test("ctx.trace, 3 attributes", async ({ bench }) => {
+        await bench("ctx.trace, 3 attributes", async () => {
+            await trace("load", () => undefined, ATTRS_3);
+        }).run();
     });
 
-    bench("ctx.trace, 20 attributes", async () => {
-        await trace("load", () => undefined, ATTRS_20);
+    test("ctx.trace, 20 attributes", async ({ bench }) => {
+        await bench("ctx.trace, 20 attributes", async () => {
+            await trace("load", () => undefined, ATTRS_20);
+        }).run();
     });
 
-    bench("addEvent, 3 attributes", () => {
-        createSpanCollector({ spanId: "span000000000001", traceId: anchor.traceId }).handle.addEvent("retry", ATTRS_3);
+    test("addEvent, 3 attributes", async ({ bench }) => {
+        await bench("addEvent, 3 attributes", () => {
+            createSpanCollector({ spanId: "span000000000001", traceId: anchor.traceId }).handle.addEvent("retry", ATTRS_3);
+        }).run();
     });
 });

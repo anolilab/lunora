@@ -1,6 +1,6 @@
 import type { Provider, PushPayload } from "@visulima/notification";
 import { createNotification } from "@visulima/notification";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { createNotify } from "../src/notify";
 import { memorySubscriptionStore } from "../src/subscriptions/memory-store";
@@ -75,22 +75,30 @@ const payload = { body: "New drop", title: "News" };
 
 describe(`ctx.push.broadcast — observability overhead (${String(N)} subscriptions)`, () => {
     // ok: instrumented − baseline = the metric-emit facade overhead per recipient.
-    bench("all-ok, no observability handles (baseline)", async () => {
-        await okBaseline.push.broadcast(payload);
+    test("all-ok, no observability handles (baseline)", async ({ bench }) => {
+        await bench("all-ok, no observability handles (baseline)", async () => {
+            await okBaseline.push.broadcast(payload);
+        }).run();
     });
 
-    bench("all-ok, instrumented (no-op log + metrics)", async () => {
-        await okInstrumented.push.broadcast(payload);
+    test("all-ok, instrumented (no-op log + metrics)", async ({ bench }) => {
+        await bench("all-ok, instrumented (no-op log + metrics)", async () => {
+            await okInstrumented.push.broadcast(payload);
+        }).run();
     });
 
     // fail: instrumented − baseline = the per-failure warn-path facade overhead.
     // (Both fail cases are far slower than ok, but that gap is the ENGINE's error
     // handling — Error construction + receiptError/isGoneError — not observability.)
-    bench("all-fail, no observability handles (baseline)", async () => {
-        await failBaseline.push.broadcast(payload);
+    test("all-fail, no observability handles (baseline)", async ({ bench }) => {
+        await bench("all-fail, no observability handles (baseline)", async () => {
+            await failBaseline.push.broadcast(payload);
+        }).run();
     });
 
-    bench("all-fail, instrumented (per-failure warn path)", async () => {
-        await failInstrumented.push.broadcast(payload);
+    test("all-fail, instrumented (per-failure warn path)", async ({ bench }) => {
+        await bench("all-fail, instrumented (per-failure warn path)", async () => {
+            await failInstrumented.push.broadcast(payload);
+        }).run();
     });
 });

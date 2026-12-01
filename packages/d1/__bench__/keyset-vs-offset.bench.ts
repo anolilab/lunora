@@ -1,5 +1,5 @@
 import type { DatabaseWriterLike, SchemaLike, ValidatorLike } from "@lunora/do";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import { createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
 import { createD1CtxDb as createD1ContextDatabase } from "../src/d1-ctx-db";
@@ -81,20 +81,26 @@ beforeAll(async () => {
 });
 
 describe("d1 findMany — keyset vs offset-style at depth 5000", () => {
-    bench("keyset: page 101 via cursor seek (~50 rows walked)", async () => {
-        await writer.findMany("todos", { cursor, limit: PAGE_SIZE, orderBy: [{ seq: "asc" }] });
+    test("keyset: page 101 via cursor seek (~50 rows walked)", async ({ bench }) => {
+        await bench("keyset: page 101 via cursor seek (~50 rows walked)", async () => {
+            await writer.findMany("todos", { cursor, limit: PAGE_SIZE, orderBy: [{ seq: "asc" }] });
+        }).run();
     });
 
-    bench("offset-style: limit 5050 + JS slice (~5050 rows walked)", async () => {
-        const page = await writer.findMany("todos", { limit: PAGE_OFFSET + PAGE_SIZE, orderBy: [{ seq: "asc" }] });
-        const dropped = page.page.slice(PAGE_OFFSET);
+    test("offset-style: limit 5050 + JS slice (~5050 rows walked)", async ({ bench }) => {
+        await bench("offset-style: limit 5050 + JS slice (~5050 rows walked)", async () => {
+            const page = await writer.findMany("todos", { limit: PAGE_OFFSET + PAGE_SIZE, orderBy: [{ seq: "asc" }] });
+            const dropped = page.page.slice(PAGE_OFFSET);
 
-        if (dropped.length === 0 && PAGE_SIZE > 0) {
-            throw new Error("bench invariant: offset slice returned 0 rows");
-        }
+            if (dropped.length === 0 && PAGE_SIZE > 0) {
+                throw new Error("bench invariant: offset slice returned 0 rows");
+            }
+        }).run();
     });
 
-    bench("control: page 1 via findMany (no cursor, ~50 rows walked)", async () => {
-        await writer.findMany("todos", { limit: PAGE_SIZE, orderBy: [{ seq: "asc" }] });
+    test("control: page 1 via findMany (no cursor, ~50 rows walked)", async ({ bench }) => {
+        await bench("control: page 1 via findMany (no cursor, ~50 rows walked)", async () => {
+            await writer.findMany("todos", { limit: PAGE_SIZE, orderBy: [{ seq: "asc" }] });
+        }).run();
     });
 });

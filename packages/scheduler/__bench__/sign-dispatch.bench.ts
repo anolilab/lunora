@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { toBase64Url } from "../../../shared/base64";
 import { signCanonical } from "../../../shared/hmac-url";
@@ -18,13 +18,17 @@ const body = JSON.stringify({ args: { orderId: "o_123", total: 42 }, functionPat
 const encoder = new TextEncoder();
 
 describe("SchedulerDO.signDispatch", () => {
-    bench("import key per dispatch (old)", async () => {
-        const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { hash: "SHA-256", name: "HMAC" }, false, ["sign"]);
+    test("import key per dispatch (old)", async ({ bench }) => {
+        await bench("import key per dispatch (old)", async () => {
+            const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { hash: "SHA-256", name: "HMAC" }, false, ["sign"]);
 
-        toBase64Url(new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(body))));
+            toBase64Url(new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(body))));
+        }).run();
     });
 
-    bench("memoized key via signCanonical (new)", async () => {
-        await signCanonical(secret, schedulerDispatchCanonical({ body, timestamp: 1_700_000_000_000 }));
+    test("memoized key via signCanonical (new)", async ({ bench }) => {
+        await bench("memoized key via signCanonical (new)", async () => {
+            await signCanonical(secret, schedulerDispatchCanonical({ body, timestamp: 1_700_000_000_000 }));
+        }).run();
     });
 });

@@ -1,5 +1,5 @@
 import type { DatabaseWriterLike, RankIndexDefinitionLike, SchemaLike } from "@lunora/shard-engine";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import { makeWriter } from "./shared";
 
@@ -90,47 +90,51 @@ beforeAll(async () => {
 });
 
 describe("rank() — indexed vs emulated scan", () => {
-    bench("indexed: rank() via companion table seek", async () => {
-        await indexedWriter.rank("messages", "byChannel", { row: TARGET_ID });
+    test("indexed: rank() via companion table seek", async ({ bench }) => {
+        await bench("indexed: rank() via companion table seek", async () => {
+            await indexedWriter.rank("messages", "byChannel", { row: TARGET_ID });
+        }).run();
     });
 
-    bench("emulated: findMany(channel) + JS index-of", async () => {
-        // Walk the partition. ~1000 rows fetched & decoded; then findIndex.
-        let cursor: null | string = null;
-        let position: null | number = null;
-        let total = 0;
-        let cursorAccumulator = 0;
+    test("emulated: findMany(channel) + JS index-of", async ({ bench }) => {
+        await bench("emulated: findMany(channel) + JS index-of", async () => {
+            // Walk the partition. ~1000 rows fetched & decoded; then findIndex.
+            let cursor: null | string = null;
+            let position: null | number = null;
+            let total = 0;
+            let cursorAccumulator = 0;
 
-        while (true) {
-            // eslint-disable-next-line no-await-in-loop -- sequential cursor walk over partition pages
-            const page = await scanWriter.findMany("messages", {
-                cursor,
-                limit: 200,
-                orderBy: [{ seq: "asc" }],
-                where: { channelId: TARGET_CHANNEL },
-            });
+            while (true) {
+                // eslint-disable-next-line no-await-in-loop -- sequential cursor walk over partition pages
+                const page = await scanWriter.findMany("messages", {
+                    cursor,
+                    limit: 200,
+                    orderBy: [{ seq: "asc" }],
+                    where: { channelId: TARGET_CHANNEL },
+                });
 
-            total += page.page.length;
+                total += page.page.length;
 
-            if (position === null) {
-                const found = page.page.findIndex((document) => document["_id"] === TARGET_ID);
+                if (position === null) {
+                    const found = page.page.findIndex((document) => document["_id"] === TARGET_ID);
 
-                if (found !== -1) {
-                    position = cursorAccumulator + found + 1;
+                    if (found !== -1) {
+                        position = cursorAccumulator + found + 1;
+                    }
                 }
+
+                if (page.isDone) {
+                    break;
+                }
+
+                cursor = page.continueCursor;
+                cursorAccumulator += page.page.length;
             }
 
-            if (page.isDone) {
-                break;
+            // Defeat dead-store elimination so the loop's work is observable.
+            if (position === null || total === 0) {
+                throw new Error("bench invariant: row not found in emulated scan");
             }
-
-            cursor = page.continueCursor;
-            cursorAccumulator += page.page.length;
-        }
-
-        // Defeat dead-store elimination so the loop's work is observable.
-        if (position === null || total === 0) {
-            throw new Error("bench invariant: row not found in emulated scan");
-        }
+        }).run();
     });
 });

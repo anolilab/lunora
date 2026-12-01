@@ -1,5 +1,5 @@
 import type { DatabaseWriterLike, SchemaLike, ValidatorLike } from "@lunora/do";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import { createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
 import { createD1CtxDb as createD1ContextDatabase } from "../src/d1-ctx-db";
@@ -86,18 +86,24 @@ const ready = (): Promise<void> => {
 describe("d1 — a fresh writer per request over 10k rows", () => {
     beforeAll(ready);
 
-    bench("indexed count by projectId", async () => {
-        await ready();
-        await requestWriter().count("todos", { where: { projectId: "p5" } });
+    test("indexed count by projectId", async ({ bench }) => {
+        await bench("indexed count by projectId", async () => {
+            await ready();
+            await requestWriter().count("todos", { where: { projectId: "p5" } });
+        }).run();
     });
 
-    bench("patch a row of a table with aggregate + rank indexes", async () => {
-        await ready();
-        await requestWriter().patch("todos", "t42", { score: clock % 997 });
+    test("patch a row of a table with aggregate + rank indexes", async ({ bench }) => {
+        await bench("patch a row of a table with aggregate + rank indexes", async () => {
+            await ready();
+            await requestWriter().patch("todos", "t42", { score: clock % 997 });
+        }).run();
     });
 
-    bench("pinned patch, table without companions", async () => {
-        await ready();
-        await requestWriter().patch("notes", "n1", { body: String(clock) });
+    test("pinned patch, table without companions", async ({ bench }) => {
+        await bench("pinned patch, table without companions", async () => {
+            await ready();
+            await requestWriter().patch("notes", "n1", { body: String(clock) });
+        }).run();
     });
 });

@@ -1,5 +1,5 @@
 import type { ValidatorLike } from "@lunora/do";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { decodeGlobalRow } from "../src/ctx-db";
 import { sqliteDecode, sqliteEncode } from "../src/value-codec";
@@ -88,45 +88,63 @@ const encodeBytes = new Uint8Array([1, 2, 3, 4]);
 // ---- Benches -------------------------------------------------------------
 
 describe("decodeGlobalRow", () => {
-    bench("single row — 10 columns", () => {
-        decodeGlobalRow(definition, singleRow);
+    test("single row — 10 columns", async ({ bench }) => {
+        await bench("single row — 10 columns", () => {
+            decodeGlobalRow(definition, singleRow);
+        }).run();
     });
 
-    bench("100-row page — 10 columns each", () => {
-        for (const row of page) {
-            decodeGlobalRow(definition, row);
-        }
+    test("100-row page — 10 columns each", async ({ bench }) => {
+        await bench("100-row page — 10 columns each", () => {
+            for (const row of page) {
+                decodeGlobalRow(definition, row);
+            }
+        }).run();
     });
 });
 
 describe("sqliteDecode — per-column branches", () => {
-    bench("bigint (decimal string)", () => {
-        sqliteDecode("9007199254740993", "bigint");
+    test("bigint (decimal string)", async ({ bench }) => {
+        await bench("bigint (decimal string)", () => {
+            sqliteDecode("9007199254740993", "bigint");
+        }).run();
     });
 
-    bench("object (JSON text)", () => {
-        sqliteDecode('{"nested":{"a":1,"b":[1,2,3]},"source":"bench"}', "object");
+    test("object (JSON text)", async ({ bench }) => {
+        await bench("object (JSON text)", () => {
+            sqliteDecode('{"nested":{"a":1,"b":[1,2,3]},"source":"bench"}', "object");
+        }).run();
     });
 
-    bench("union (JSON sniff, non-scalar)", () => {
-        sqliteDecode('{"a":1}', "union");
+    test("union (JSON sniff, non-scalar)", async ({ bench }) => {
+        await bench("union (JSON sniff, non-scalar)", () => {
+            sqliteDecode('{"a":1}', "union");
+        }).run();
     });
 
-    bench("union (JSON sniff, plain scalar)", () => {
-        sqliteDecode("just a string", "union");
+    test("union (JSON sniff, plain scalar)", async ({ bench }) => {
+        await bench("union (JSON sniff, plain scalar)", () => {
+            sqliteDecode("just a string", "union");
+        }).run();
     });
 });
 
 describe("sqliteEncode — per-value branches", () => {
-    bench("bigint", () => {
-        sqliteEncode(9_007_199_254_740_993n);
+    test("bigint", async ({ bench }) => {
+        await bench("bigint", () => {
+            sqliteEncode(9_007_199_254_740_993n);
+        }).run();
     });
 
-    bench("object (JSON.stringify)", () => {
-        sqliteEncode(encodeObject);
+    test("object (JSON.stringify)", async ({ bench }) => {
+        await bench("object (JSON.stringify)", () => {
+            sqliteEncode(encodeObject);
+        }).run();
     });
 
-    bench("bytes (Uint8Array passthrough)", () => {
-        sqliteEncode(encodeBytes);
+    test("bytes (Uint8Array passthrough)", async ({ bench }) => {
+        await bench("bytes (Uint8Array passthrough)", () => {
+            sqliteEncode(encodeBytes);
+        }).run();
     });
 });

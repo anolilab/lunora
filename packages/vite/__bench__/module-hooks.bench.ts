@@ -1,6 +1,6 @@
 import type { Plugin } from "vite";
 import { resolveConfig } from "vite";
-import { afterAll, beforeAll, bench, describe } from "vitest";
+import { afterAll, beforeAll, describe, test } from "vitest";
 
 import { lunora } from "../src/index";
 import { createFixture, removeFixture } from "./fixture";
@@ -97,15 +97,21 @@ afterAll(() => {
 });
 
 describe(`per-module hooks (${String(ID_COUNT)} ids)`, () => {
-    bench("resolveId", async () => {
-        await run(resolveIdHooks, (id) => [id, undefined, {}]);
+    test("resolveId", async ({ bench }) => {
+        await bench("resolveId", async () => {
+            await run(resolveIdHooks, (id) => [id, undefined, {}]);
+        }).run();
     });
 
-    bench("load", async () => {
-        await run(loadHooks, (id) => [id, {}]);
+    test("load", async ({ bench }) => {
+        await bench("load", async () => {
+            await run(loadHooks, (id) => [id, {}]);
+        }).run();
     });
 
-    bench("transform", async () => {
-        await run(transformHooks, (id) => ["export {};", id, {}]);
+    test("transform", async ({ bench }) => {
+        await bench("transform", async () => {
+            await run(transformHooks, (id) => ["export {};", id, {}]);
+        }).run();
     });
 });

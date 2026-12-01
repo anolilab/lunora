@@ -3,7 +3,7 @@ import { LunoraClient } from "@lunora/client";
 import { notifyManager } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import type { MockSocket } from "../__tests__/mock-socket";
 import { createMockWebSocket } from "../__tests__/mock-socket";
@@ -78,13 +78,17 @@ const mount = (consumers: number): (() => void) => {
 describe("useQuery: one delta on a 1,000-row query", () => {
     const one = mount(1);
 
-    bench("1 consumer", () => {
-        one();
+    test("1 consumer", async ({ bench }) => {
+        await bench("1 consumer", () => {
+            one();
+        }).run();
     });
 
     const hundred = mount(100);
 
-    bench("100 consumers of the same query", () => {
-        hundred();
+    test("100 consumers of the same query", async ({ bench }) => {
+        await bench("100 consumers of the same query", () => {
+            hundred();
+        }).run();
     });
 });

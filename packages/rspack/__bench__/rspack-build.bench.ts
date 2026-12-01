@@ -4,7 +4,7 @@ import { join, sep } from "node:path";
 import { createRsbuild } from "@rsbuild/core";
 import type { Compiler, Watching } from "@rspack/core";
 import { rspack } from "@rspack/core";
-import { afterAll, bench, describe } from "vitest";
+import { afterAll, describe, test } from "vitest";
 
 import { SCHEMA } from "../__tests__/fixture";
 import { lunoraRspack } from "../src/index";
@@ -188,25 +188,20 @@ afterAll(async () => {
 });
 
 describe("rspack build (real compiler)", () => {
-    bench(
-        "cold production build, no plugin (baseline)",
-        async () => {
+    test("cold production build, no plugin (baseline)", async ({ bench }) => {
+        await bench("cold production build, no plugin (baseline)", async () => {
             await runOnce(createCompiler("production", false));
-        },
-        buildOptions,
-    );
+        }).run(buildOptions);
+    });
 
-    bench(
-        "cold production build",
-        async () => {
+    test("cold production build", async ({ bench }) => {
+        await bench("cold production build", async () => {
             await silence(async () => runOnce(createCompiler("production")));
-        },
-        buildOptions,
-    );
+        }).run(buildOptions);
+    });
 
-    bench(
-        "rsbuild production build, two environments",
-        async () => {
+    test("rsbuild production build, two environments", async ({ bench }) => {
+        await bench("rsbuild production build, two environments", async () => {
             await silence(async () => {
                 const rsbuild = await createRsbuild({
                     cwd: root,
@@ -221,30 +216,25 @@ describe("rspack build (real compiler)", () => {
 
                 await close();
             });
-        },
-        buildOptions,
-    );
+        }).run(buildOptions);
+    });
 });
 
 describe("rspack watch rebuild (real compiler)", () => {
     const options = { iterations: reduced ? 3 : 20, time: 0, warmupIterations: reduced ? 1 : 2 };
 
-    bench(
-        "app file edited",
-        async () => {
+    test("app file edited", async ({ bench }) => {
+        await bench("app file edited", async () => {
             await silence(async () => rebuildAfter(appFile, `console.log(${nextEdit()});\n`));
-        },
-        options,
-    );
+        }).run(options);
+    });
 
     // Under CodSpeed's instrumentation a schema edit's full codegen pass inside a
     // real watch rebuild runs past REBUILD_TIMEOUT_MS; `rebuild-hooks.bench.ts`
     // measures the plugin's share of the same edit there.
-    bench.skipIf(reduced)(
-        "lunora/schema.ts edited",
-        async () => {
+    test.skipIf(reduced)("lunora/schema.ts edited", async ({ bench }) => {
+        await bench("lunora/schema.ts edited", async () => {
             await silence(async () => rebuildAfter(schemaFile, `${SCHEMA}\n// edit ${nextEdit()}\n`));
-        },
-        options,
-    );
+        }).run(options);
+    });
 });

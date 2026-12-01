@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { buildPresignedUrl } from "../src/presigned-url";
 
@@ -18,7 +18,9 @@ const credentials = {
 const now = (): number => Date.UTC(2026, 9, 27, 12, 0, 0);
 
 describe("buildPresignedUrl", () => {
-    bench("presign one GET", async () => {
-        await buildPresignedUrl({ credentials, key: "uploads/photo.png", now });
+    test("presign one GET", async ({ bench }) => {
+        await bench("presign one GET", async () => {
+            await buildPresignedUrl({ credentials, key: "uploads/photo.png", now });
+        }).run();
     });
 });

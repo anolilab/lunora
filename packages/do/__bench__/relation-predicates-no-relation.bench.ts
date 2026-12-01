@@ -1,5 +1,5 @@
 import type { DatabaseWriterLike } from "@lunora/shard-engine";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import { makeSeededRelationWriter } from "./relation-predicates.shared";
 
@@ -16,7 +16,9 @@ beforeAll(async () => {
 });
 
 describe("no-relation fast path — containsRelationPredicate overhead", () => {
-    bench("flat where on a relation-bearing table (no relation predicate)", async () => {
-        await writer.findMany("messages", { limit: 50, where: { body: { contains: "99" } } });
+    test("flat where on a relation-bearing table (no relation predicate)", async ({ bench }) => {
+        await bench("flat where on a relation-bearing table (no relation predicate)", async () => {
+            await writer.findMany("messages", { limit: 50, where: { body: { contains: "99" } } });
+        }).run();
     });
 });

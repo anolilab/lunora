@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 /*
  * SchedulerDO arms its alarm to the earliest pending job on every `/schedule`.
@@ -111,21 +111,25 @@ let oldCounter = 0;
 let newCounter = 0;
 
 describe("schedule alarm-arming — full rescan vs getAlarm fast path", () => {
-    bench("old: rescheduleAlarm() full t: prefix scan", () => {
-        oldCounter += 1;
-        const when = base + SEED + oldCounter; // always later than every seed
-        const id = `old${String(oldCounter)}`;
+    test("old: rescheduleAlarm() full t: prefix scan", async ({ bench }) => {
+        await bench("old: rescheduleAlarm() full t: prefix scan", () => {
+            oldCounter += 1;
+            const when = base + SEED + oldCounter; // always later than every seed
+            const id = `old${String(oldCounter)}`;
 
-        oldStore.map.set(indexKey(when, id), id);
-        rescheduleAlarmOld(oldStore);
+            oldStore.map.set(indexKey(when, id), id);
+            rescheduleAlarmOld(oldStore);
+        }).run();
     });
 
-    bench("new: armAlarmIfEarlier() single getAlarm read", () => {
-        newCounter += 1;
-        const when = base + SEED + newCounter;
-        const id = `new${String(newCounter)}`;
+    test("new: armAlarmIfEarlier() single getAlarm read", async ({ bench }) => {
+        await bench("new: armAlarmIfEarlier() single getAlarm read", () => {
+            newCounter += 1;
+            const when = base + SEED + newCounter;
+            const id = `new${String(newCounter)}`;
 
-        newStore.map.set(indexKey(when, id), id);
-        armAlarmIfEarlier(newStore, when);
+            newStore.map.set(indexKey(when, id), id);
+            armAlarmIfEarlier(newStore, when);
+        }).run();
     });
 });

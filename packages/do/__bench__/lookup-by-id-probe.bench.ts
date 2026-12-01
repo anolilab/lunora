@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 
@@ -39,30 +39,34 @@ const unionSql = `${tableNames
 const unionParameters = tableNames.map(() => TARGET_ID);
 
 describe("lookupById probe — sequential per-table SELECT vs single UNION-ALL", () => {
-    bench("sequential: one SELECT per table until hit (worst case = last table)", () => {
-        let found: Record<string, unknown> | undefined;
+    test("sequential: one SELECT per table until hit (worst case = last table)", async ({ bench }) => {
+        await bench("sequential: one SELECT per table until hit (worst case = last table)", () => {
+            let found: Record<string, unknown> | undefined;
 
-        for (const tableName of tableNames) {
-            const [row] = harness.raw(`SELECT id, _creationTime, __doc__ FROM "${tableName}" WHERE id = ?`, TARGET_ID);
+            for (const tableName of tableNames) {
+                const [row] = harness.raw(`SELECT id, _creationTime, __doc__ FROM "${tableName}" WHERE id = ?`, TARGET_ID);
 
-            if (row) {
-                found = row;
+                if (row) {
+                    found = row;
 
-                break;
+                    break;
+                }
             }
-        }
 
-        if (!found) {
-            throw new Error("bench invariant: row not located");
-        }
+            if (!found) {
+                throw new Error("bench invariant: row not located");
+            }
+        }).run();
     });
 
-    bench("union: single UNION-ALL probe across all tables", () => {
-        const [row] = harness.raw(unionSql, ...unionParameters);
+    test("union: single UNION-ALL probe across all tables", async ({ bench }) => {
+        await bench("union: single UNION-ALL probe across all tables", () => {
+            const [row] = harness.raw(unionSql, ...unionParameters);
 
-        if (!row) {
-            throw new Error("bench invariant: row not located");
-        }
+            if (!row) {
+                throw new Error("bench invariant: row not located");
+            }
+        }).run();
     });
 });
 
@@ -95,27 +99,31 @@ const batchedInListSql = batchTableNames
     .join(" UNION ALL ");
 
 describe(`RLS guard id→table probe — ${String(BATCH_SIZE)} bare ids: per-id UNION loop vs one batched IN-list UNION`, () => {
-    bench(`per-id: ${String(BATCH_SIZE)} single-id UNION-ALL probes (pre-fix guardById loop)`, () => {
-        let resolved = 0;
+    test(`per-id: ${String(BATCH_SIZE)} single-id UNION-ALL probes (pre-fix guardById loop)`, async ({ bench }) => {
+        await bench(`per-id: ${String(BATCH_SIZE)} single-id UNION-ALL probes (pre-fix guardById loop)`, () => {
+            let resolved = 0;
 
-        for (const id of batchIds) {
-            const [row] = harness.raw(perIdUnionSql, ...batchTableNames.map(() => id));
+            for (const id of batchIds) {
+                const [row] = harness.raw(perIdUnionSql, ...batchTableNames.map(() => id));
 
-            if (row) {
-                resolved += 1;
+                if (row) {
+                    resolved += 1;
+                }
             }
-        }
 
-        if (resolved !== BATCH_SIZE) {
-            throw new Error("bench invariant: not every batch row was located");
-        }
+            if (resolved !== BATCH_SIZE) {
+                throw new Error("bench invariant: not every batch row was located");
+            }
+        }).run();
     });
 
-    bench("batched: one IN-list UNION-ALL probe across all tables (locateTablesByIds)", () => {
-        const rows = harness.raw(batchedInListSql, ...batchTableNames.flatMap(() => batchIds));
+    test("batched: one IN-list UNION-ALL probe across all tables (locateTablesByIds)", async ({ bench }) => {
+        await bench("batched: one IN-list UNION-ALL probe across all tables (locateTablesByIds)", () => {
+            const rows = harness.raw(batchedInListSql, ...batchTableNames.flatMap(() => batchIds));
 
-        if (rows.length !== BATCH_SIZE) {
-            throw new Error("bench invariant: not every batch row was located");
-        }
+            if (rows.length !== BATCH_SIZE) {
+                throw new Error("bench invariant: not every batch row was located");
+            }
+        }).run();
     });
 });

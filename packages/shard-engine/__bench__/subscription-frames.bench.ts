@@ -1,5 +1,5 @@
 import { encodeWire } from "@lunora/wire";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { subscriptionFrames } from "../src/subscription-delivery";
 
@@ -70,8 +70,10 @@ describe("subscriptionFrames — change ratio", () => {
         const { nextResult, previousJson } = buildCase(LIST_LENGTH, changed);
         const snapshotJson = JSON.stringify(encodeWire(nextResult));
 
-        bench(`${String(changed)} of ${String(LIST_LENGTH)} rows changed`, () => {
-            subscriptionFrames({ ...envelope, nextResult, previousJson, snapshotJson });
+        test(`${String(changed)} of ${String(LIST_LENGTH)} rows changed`, async ({ bench }) => {
+            await bench(`${String(changed)} of ${String(LIST_LENGTH)} rows changed`, () => {
+                subscriptionFrames({ ...envelope, nextResult, previousJson, snapshotJson });
+            }).run();
         });
     }
 });
@@ -85,8 +87,10 @@ describe("subscriptionFrames — further sockets on the same result and baseline
         // The run's first socket, outside the timed body: it leaves the diff in the memo.
         subscriptionFrames({ ...envelope, diffKey, nextResult, previousJson, snapshotJson });
 
-        bench(`${String(changed)} of ${String(LIST_LENGTH)} rows changed, same result`, () => {
-            subscriptionFrames({ ...envelope, diffKey, nextResult, previousJson, snapshotJson });
+        test(`${String(changed)} of ${String(LIST_LENGTH)} rows changed, same result`, async ({ bench }) => {
+            await bench(`${String(changed)} of ${String(LIST_LENGTH)} rows changed, same result`, () => {
+                subscriptionFrames({ ...envelope, diffKey, nextResult, previousJson, snapshotJson });
+            }).run();
         });
     }
 });
@@ -100,8 +104,10 @@ describe("subscriptionFrames — snapshot fallbacks", () => {
     // stringify into the number and overstate what the early-out costs.
     const reorderedSnapshotJson = JSON.stringify(encodeWire(reordered));
 
-    bench(`${String(LIST_LENGTH)} rows, survivors reordered → rejected`, () => {
-        subscriptionFrames({ ...envelope, nextResult: reordered, previousJson, snapshotJson: reorderedSnapshotJson });
+    test(`${String(LIST_LENGTH)} rows, survivors reordered → rejected`, async ({ bench }) => {
+        await bench(`${String(LIST_LENGTH)} rows, survivors reordered → rejected`, () => {
+            subscriptionFrames({ ...envelope, nextResult: reordered, previousJson, snapshotJson: reorderedSnapshotJson });
+        }).run();
     });
 
     // The shape `.paginate()` returns, and therefore what every `usePaginatedQuery`
@@ -110,7 +116,9 @@ describe("subscriptionFrames — snapshot fallbacks", () => {
     const paginatedPreviousJson = JSON.stringify(encodeWire({ continueCursor: "c_200", isDone: false, page: JSON.parse(previousJson) }));
     const paginatedSnapshotJson = JSON.stringify(encodeWire(paginatedNext));
 
-    bench(`paginated { page, isDone, continueCursor } → rejected (not an array)`, () => {
-        subscriptionFrames({ ...envelope, nextResult: paginatedNext, previousJson: paginatedPreviousJson, snapshotJson: paginatedSnapshotJson });
+    test(`paginated { page, isDone, continueCursor } → rejected (not an array)`, async ({ bench }) => {
+        await bench(`paginated { page, isDone, continueCursor } → rejected (not an array)`, () => {
+            subscriptionFrames({ ...envelope, nextResult: paginatedNext, previousJson: paginatedPreviousJson, snapshotJson: paginatedSnapshotJson });
+        }).run();
     });
 });

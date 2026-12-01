@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { createSocketHarness, fnRef, jsonResponse } from "../__tests__/lib/harness";
 import { LunoraClient } from "../src/lunora-client";
@@ -73,44 +73,52 @@ describe("live query: 1,000-row result", () => {
     const single = setup(1);
     const nextUpdate = updateFrames(single);
 
-    bench("row update delta, 1 subscriber", () => {
-        single.receive(nextUpdate());
+    test("row update delta, 1 subscriber", async ({ bench }) => {
+        await bench("row update delta, 1 subscriber", () => {
+            single.receive(nextUpdate());
+        }).run();
     });
 
     const many = setup(100);
     const nextManyUpdate = updateFrames(many);
 
-    bench("row update delta, 100 subscribers on the same query", () => {
-        many.receive(nextManyUpdate());
+    test("row update delta, 100 subscribers on the same query", async ({ bench }) => {
+        await bench("row update delta, 100 subscribers on the same query", () => {
+            many.receive(nextManyUpdate());
+        }).run();
     });
 
     const snapshot = setup(1);
     // The same cursor every time: a re-sent snapshot at the current position is applied, not dropped as stale.
     const snapshotFrame = JSON.stringify({ cursor: 1, data: rows, epoch: "e", id: snapshot.subscriptionId, type: "data" });
 
-    bench("full data frame", () => {
-        snapshot.receive(snapshotFrame);
+    test("full data frame", async ({ bench }) => {
+        await bench("full data frame", () => {
+            snapshot.receive(snapshotFrame);
+        }).run();
     });
 
     const optimistic = setup(1, async () => jsonResponse({ error: { code: "CONFLICT", message: "lost" } }, { status: 409 }));
 
-    bench("optimistic update + rollback", async () => {
-        await optimistic.client
-            .mutation(
-                fnRef("todos:toggle"),
-                {},
-                {
-                    optimisticUpdate: (store) => {
-                        const current = store.getQuery(LIST, {}) as Record<string, unknown>[];
+    test("optimistic update + rollback", async ({ bench }) => {
+        await bench("optimistic update + rollback", async () => {
+            await optimistic.client
+                .mutation(
+                    fnRef("todos:toggle"),
+                    {},
+                    {
+                        optimisticUpdate: (store) => {
+                            const current = store.getQuery(LIST, {}) as Record<string, unknown>[];
 
-                        store.setQuery(
-                            LIST,
-                            {},
-                            current.map((entry, index) => (index === 500 ? { ...entry, done: !entry["done"] } : entry)),
-                        );
+                            store.setQuery(
+                                LIST,
+                                {},
+                                current.map((entry, index) => (index === 500 ? { ...entry, done: !entry["done"] } : entry)),
+                            );
+                        },
                     },
-                },
-            )
-            .catch(() => undefined);
+                )
+                .catch(() => undefined);
+        }).run();
     });
 });

@@ -1,5 +1,5 @@
 import { stableStringify } from "@lunora/wire";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 /**
  * `applyOptimisticUpdates` fans out across every active subscription on every
@@ -44,36 +44,40 @@ const mutationShardKey = "odd";
 
 describe("applyOptimisticUpdates args matching", () => {
     // Old: re-stringify each subscription's args inside the loop.
-    bench("re-stringify per subscription (old)", () => {
-        let matches = 0;
+    test("re-stringify per subscription (old)", async ({ bench }) => {
+        await bench("re-stringify per subscription (old)", () => {
+            let matches = 0;
 
-        for (const state of subscriptions) {
-            if (state.shardKey !== mutationShardKey || stableStringify(state.args) !== mutationArgsKey) {
-                continue;
+            for (const state of subscriptions) {
+                if (state.shardKey !== mutationShardKey || stableStringify(state.args) !== mutationArgsKey) {
+                    continue;
+                }
+
+                matches += 1;
             }
 
-            matches += 1;
-        }
-
-        if (matches < 0) {
-            throw new Error("unreachable");
-        }
+            if (matches < 0) {
+                throw new Error("unreachable");
+            }
+        }).run();
     });
 
     // New: compare the cached argsKey directly.
-    bench("compare cached argsKey (new)", () => {
-        let matches = 0;
+    test("compare cached argsKey (new)", async ({ bench }) => {
+        await bench("compare cached argsKey (new)", () => {
+            let matches = 0;
 
-        for (const state of subscriptions) {
-            if (state.shardKey !== mutationShardKey || state.argsKey !== mutationArgsKey) {
-                continue;
+            for (const state of subscriptions) {
+                if (state.shardKey !== mutationShardKey || state.argsKey !== mutationArgsKey) {
+                    continue;
+                }
+
+                matches += 1;
             }
 
-            matches += 1;
-        }
-
-        if (matches < 0) {
-            throw new Error("unreachable");
-        }
+            if (matches < 0) {
+                throw new Error("unreachable");
+            }
+        }).run();
     });
 });

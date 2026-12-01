@@ -1,5 +1,5 @@
 import type { DatabaseWriterLike, SchemaLike } from "@lunora/shard-engine";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import { makeWriter } from "./shared";
 
@@ -34,8 +34,10 @@ beforeAll(async () => {
 });
 
 describe("write throughput — bare replace", () => {
-    bench("bare: replace (full-row substitute on seed row)", async () => {
-        counter += 1;
-        await writer.replace("todos", SEED_ID, { _id: SEED_ID, projectId: "p1", seq: counter });
+    test("bare: replace (full-row substitute on seed row)", async ({ bench }) => {
+        await bench("bare: replace (full-row substitute on seed row)", async () => {
+            counter += 1;
+            await writer.replace("todos", SEED_ID, { _id: SEED_ID, projectId: "p1", seq: counter });
+        }).run();
     });
 });

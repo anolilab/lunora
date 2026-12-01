@@ -1,5 +1,5 @@
 import type { RankIndexDefinitionLike, SchemaLike } from "@lunora/shard-engine";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { makeWriter } from "./shared";
 
@@ -30,8 +30,10 @@ const writer = makeWriter(schema);
 let counter = 0;
 
 describe("write throughput — rankIndex insert", () => {
-    bench("+ rankIndex: insert (rank companion + sort-key index updates inline)", async () => {
-        counter += 1;
-        await writer.insert("todos", { _id: `r${String(counter)}`, projectId: "p1", seq: counter });
+    test("+ rankIndex: insert (rank companion + sort-key index updates inline)", async ({ bench }) => {
+        await bench("+ rankIndex: insert (rank companion + sort-key index updates inline)", async () => {
+            counter += 1;
+            await writer.insert("todos", { _id: `r${String(counter)}`, projectId: "p1", seq: counter });
+        }).run();
     });
 });

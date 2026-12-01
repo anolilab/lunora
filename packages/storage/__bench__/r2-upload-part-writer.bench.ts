@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { createFakeR2UploadBucket } from "../__tests__/fake-r2-upload-bucket";
 import { R2UploadPartWriter } from "../src/r2-upload-part-writer";
@@ -52,12 +52,14 @@ const seed = async (): Promise<{ bucket: R2UploadBucket; segments: Segment[] }> 
 };
 
 describe("R2UploadPartWriter.finish", () => {
-    bench(`joins ${String(SEGMENT_COUNT)} waiting segments (${String(GET_LATENCY_MS)} ms per get)`, async () => {
-        seeded ??= seed();
+    test(`joins ${String(SEGMENT_COUNT)} waiting segments (${String(GET_LATENCY_MS)} ms per get)`, async ({ bench }) => {
+        await bench(`joins ${String(SEGMENT_COUNT)} waiting segments (${String(GET_LATENCY_MS)} ms per get)`, async () => {
+            seeded ??= seed();
 
-        const { bucket, segments } = await seeded;
-        const writer = new R2UploadPartWriter(bucket, file, { parts: [], segments }, "segments/", lease);
+            const { bucket, segments } = await seeded;
+            const writer = new R2UploadPartWriter(bucket, file, { parts: [], segments }, "segments/", lease);
 
-        await writer.finish();
+            await writer.finish();
+        }).run();
     });
 });

@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { sha256Hex } from "../src/sha256";
 
@@ -15,19 +15,27 @@ const MULTI_BLOCK = `lunora::messages:list::${"connection reset by peer while re
 const LONG = "x".repeat(4096);
 
 describe("sha256Hex — grouping-hash floor", () => {
-    bench("one block (~40 bytes)", () => {
-        sha256Hex(ONE_BLOCK);
+    test("one block (~40 bytes)", async ({ bench }) => {
+        await bench("one block (~40 bytes)", () => {
+            sha256Hex(ONE_BLOCK);
+        }).run();
     });
 
-    bench("canonical grouping string", () => {
-        sha256Hex(CANONICAL);
+    test("canonical grouping string", async ({ bench }) => {
+        await bench("canonical grouping string", () => {
+            sha256Hex(CANONICAL);
+        }).run();
     });
 
-    bench("multi-block (~280 bytes)", () => {
-        sha256Hex(MULTI_BLOCK);
+    test("multi-block (~280 bytes)", async ({ bench }) => {
+        await bench("multi-block (~280 bytes)", () => {
+            sha256Hex(MULTI_BLOCK);
+        }).run();
     });
 
-    bench("long input (4 KiB)", () => {
-        sha256Hex(LONG);
+    test("long input (4 KiB)", async ({ bench }) => {
+        await bench("long input (4 KiB)", () => {
+            sha256Hex(LONG);
+        }).run();
     });
 });

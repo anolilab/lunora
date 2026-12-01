@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { decodeDocument, decodeWire, encodeWire, parseWire, stableWireKey } from "../src";
 
@@ -23,18 +23,24 @@ const idListArgs = { filter: { done: false }, ids: Array.from({ length: 100 }, (
 const encodedRows = structuredClone(encodeWire(rows));
 
 describe("encodeWire", () => {
-    bench("200-row query result", () => {
-        encodeWire(rows);
+    test("200-row query result", async ({ bench }) => {
+        await bench("200-row query result", () => {
+            encodeWire(rows);
+        }).run();
     });
 
-    bench("small args object", () => {
-        encodeWire(args);
+    test("small args object", async ({ bench }) => {
+        await bench("small args object", () => {
+            encodeWire(args);
+        }).run();
     });
 });
 
 describe("decodeWire", () => {
-    bench("200-row query result", () => {
-        decodeWire(encodedRows);
+    test("200-row query result", async ({ bench }) => {
+        await bench("200-row query result", () => {
+            decodeWire(encodedRows);
+        }).run();
     });
 });
 
@@ -49,27 +55,37 @@ const taggedRowsText = JSON.stringify(
 const documentText = JSON.stringify(rows[0]);
 
 describe("parseWire", () => {
-    bench("200-row query result", () => {
-        parseWire(rowsText);
+    test("200-row query result", async ({ bench }) => {
+        await bench("200-row query result", () => {
+            parseWire(rowsText);
+        }).run();
     });
 
-    bench("200-row query result with a bigint per row", () => {
-        parseWire(taggedRowsText);
+    test("200-row query result with a bigint per row", async ({ bench }) => {
+        await bench("200-row query result with a bigint per row", () => {
+            parseWire(taggedRowsText);
+        }).run();
     });
 });
 
 describe("decodeDocument", () => {
-    bench("one stored row", () => {
-        decodeDocument(documentText);
+    test("one stored row", async ({ bench }) => {
+        await bench("one stored row", () => {
+            decodeDocument(documentText);
+        }).run();
     });
 });
 
 describe("stableWireKey", () => {
-    bench("small args object", () => {
-        stableWireKey(args);
+    test("small args object", async ({ bench }) => {
+        await bench("small args object", () => {
+            stableWireKey(args);
+        }).run();
     });
 
-    bench("args with a 100-id array", () => {
-        stableWireKey(idListArgs);
+    test("args with a 100-id array", async ({ bench }) => {
+        await bench("args with a 100-id array", () => {
+            stableWireKey(idListArgs);
+        }).run();
     });
 });

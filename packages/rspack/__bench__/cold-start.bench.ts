@@ -3,7 +3,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterAll, bench, describe } from "vitest";
+import { afterAll, describe, test } from "vitest";
 
 import createBenchProject from "./fixture";
 
@@ -58,27 +58,21 @@ describe("plugin cold start (fresh node process)", () => {
     const reduced = process.env["CODSPEED_ENV"] !== undefined || process.env["CI"] === "true";
     const options = { iterations: reduced ? 3 : 10, time: 0, warmupIterations: reduced ? 1 : 2 };
 
-    bench(
-        "baseline: bare node start",
-        () => {
+    test("baseline: bare node start", async ({ bench }) => {
+        await bench("baseline: bare node start", () => {
             run(baselineShim);
-        },
-        options,
-    );
+        }).run(options);
+    });
 
-    bench(
-        "import @lunora/rspack + lunoraRspack()",
-        () => {
+    test("import @lunora/rspack + lunoraRspack()", async ({ bench }) => {
+        await bench("import @lunora/rspack + lunoraRspack()", () => {
             run(rspackShim);
-        },
-        options,
-    );
+        }).run(options);
+    });
 
-    bench(
-        "import @lunora/rspack/rsbuild + lunoraRsbuild()",
-        () => {
+    test("import @lunora/rspack/rsbuild + lunoraRsbuild()", async ({ bench }) => {
+        await bench("import @lunora/rspack/rsbuild + lunoraRsbuild()", () => {
             run(rsbuildShim);
-        },
-        options,
-    );
+        }).run(options);
+    });
 });

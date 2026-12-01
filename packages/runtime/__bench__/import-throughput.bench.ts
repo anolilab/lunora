@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { createQueryCoordinator, createStaticShardRegistry } from "../src/query-coordinator";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
@@ -82,15 +82,21 @@ const setup4 = buildSetup(4);
 const setup16 = buildSetup(16);
 
 describe("orchestrateImport — 1000-row payload, varying shard count", () => {
-    bench("1 shard × 1000 rows (single round-trip)", async () => {
-        await setup1.coordinator.orchestrateImport(setup1.namespace, { batches: setup1.batches });
+    test("1 shard × 1000 rows (single round-trip)", async ({ bench }) => {
+        await bench("1 shard × 1000 rows (single round-trip)", async () => {
+            await setup1.coordinator.orchestrateImport(setup1.namespace, { batches: setup1.batches });
+        }).run();
     });
 
-    bench("4 shards × 250 rows (typical fan-out)", async () => {
-        await setup4.coordinator.orchestrateImport(setup4.namespace, { batches: setup4.batches });
+    test("4 shards × 250 rows (typical fan-out)", async ({ bench }) => {
+        await bench("4 shards × 250 rows (typical fan-out)", async () => {
+            await setup4.coordinator.orchestrateImport(setup4.namespace, { batches: setup4.batches });
+        }).run();
     });
 
-    bench("16 shards × 62 rows (sharded-channel scale)", async () => {
-        await setup16.coordinator.orchestrateImport(setup16.namespace, { batches: setup16.batches });
+    test("16 shards × 62 rows (sharded-channel scale)", async ({ bench }) => {
+        await bench("16 shards × 62 rows (sharded-channel scale)", async () => {
+            await setup16.coordinator.orchestrateImport(setup16.namespace, { batches: setup16.batches });
+        }).run();
     });
 });

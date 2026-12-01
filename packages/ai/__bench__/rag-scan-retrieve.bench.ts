@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { cosineSimilarity } from "../src/rag/sql";
 import { sqliteVectorStore } from "../src/rag/sqlite-vector-store";
@@ -27,13 +27,17 @@ const query = { embed: async () => queryVector, input: "q", topK: 10 };
 const stored = Array.from({ length: COUNT }, (_, index) => vectorOf(index));
 
 describe(`rag exact scan, ${String(COUNT)} x ${String(DIMENSIONS)}-dim vectors`, () => {
-    bench("query", async () => {
-        await store.query(query);
+    test("query", async ({ bench }) => {
+        await bench("query", async () => {
+            await store.query(query);
+        }).run();
     });
 
-    bench("cosineSimilarity only", () => {
-        for (const vector of stored) {
-            cosineSimilarity(queryVector, vector);
-        }
+    test("cosineSimilarity only", async ({ bench }) => {
+        await bench("cosineSimilarity only", () => {
+            for (const vector of stored) {
+                cosineSimilarity(queryVector, vector);
+            }
+        }).run();
     });
 });

@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { applyDiff, applyDiffs, applyDiffToSnapshot } from "../src/apply-diff";
 import type { RowChange } from "../src/table-diff";
@@ -64,31 +64,43 @@ const snapshot = new Map<string, ReadonlyMap<string, Record<string, unknown>>>([
 // ---- Benches -------------------------------------------------------------
 
 describe(`applyDiff — single diff over a ${String(ROW_COUNT)}-row map`, () => {
-    bench("mixed insert/update/delete (id-carrying)", () => {
-        applyDiff(baseRows, mixedDiff);
+    test("mixed insert/update/delete (id-carrying)", async ({ bench }) => {
+        await bench("mixed insert/update/delete (id-carrying)", () => {
+            applyDiff(baseRows, mixedDiff);
+        }).run();
     });
 
-    bench("50 id-carrying inserts", () => {
-        applyDiff(baseRows, keyedInsertDiff);
+    test("50 id-carrying inserts", async ({ bench }) => {
+        await bench("50 id-carrying inserts", () => {
+            applyDiff(baseRows, keyedInsertDiff);
+        }).run();
     });
 
-    bench("50 id-less inserts — flat payload (derives ids)", () => {
-        applyDiff(baseRows, derivedInsertDiff);
+    test("50 id-less inserts — flat payload (derives ids)", async ({ bench }) => {
+        await bench("50 id-less inserts — flat payload (derives ids)", () => {
+            applyDiff(baseRows, derivedInsertDiff);
+        }).run();
     });
 
-    bench("50 id-less inserts — nested payload (derives ids)", () => {
-        applyDiff(baseRows, nestedInsertDiff);
+    test("50 id-less inserts — nested payload (derives ids)", async ({ bench }) => {
+        await bench("50 id-less inserts — nested payload (derives ids)", () => {
+            applyDiff(baseRows, nestedInsertDiff);
+        }).run();
     });
 });
 
 describe(`applyDiffs — 64-diff catch-up backlog over a ${String(ROW_COUNT)}-row map`, () => {
-    bench("applyDiffs(backlog)", () => {
-        applyDiffs(baseRows, backlog);
+    test("applyDiffs(backlog)", async ({ bench }) => {
+        await bench("applyDiffs(backlog)", () => {
+            applyDiffs(baseRows, backlog);
+        }).run();
     });
 });
 
 describe("applyDiffToSnapshot — 3-table snapshot", () => {
-    bench("applyDiffToSnapshot(mixed)", () => {
-        applyDiffToSnapshot(snapshot, mixedDiff);
+    test("applyDiffToSnapshot(mixed)", async ({ bench }) => {
+        await bench("applyDiffToSnapshot(mixed)", () => {
+            applyDiffToSnapshot(snapshot, mixedDiff);
+        }).run();
     });
 });
