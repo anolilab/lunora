@@ -122,8 +122,11 @@ const LATEST_MAJORS: Record<string, number> = {
     "@rsbuild/core": 2,
     "@rsbuild/plugin-react": 2,
     "@solidjs/start": 1,
-    "@sveltejs/adapter-cloudflare": 7,
-    "@sveltejs/kit": 2,
+    // 8, not the newer 9: 9 moves the worker to `.svelte-kit/cloudflare/worker/index.js` and
+    // writes its own wrangler config, which the template's `src/worker.ts` composition and
+    // `wrangler.jsonc` `main` do not follow yet. 8 is the first major that peers kit 3.
+    "@sveltejs/adapter-cloudflare": 8,
+    "@sveltejs/kit": 3,
     "@sveltejs/vite-plugin-svelte": 7,
     "@tanstack/react-query": 5,
     "@tanstack/react-router": 1,

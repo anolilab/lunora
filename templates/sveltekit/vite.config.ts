@@ -1,5 +1,7 @@
 import { lunora } from "@lunora/vite";
+import adapter from "@sveltejs/adapter-cloudflare";
 import { sveltekit } from "@sveltejs/kit/vite";
+import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vite";
 
 // SvelteKit owns its Vite build (class-B). `@sveltejs/kit/vite` wires the
@@ -22,7 +24,15 @@ import { defineConfig } from "vite";
 // same-origin (:5173) and needs no CORS. Vite's own HMR socket is unaffected.
 // `127.0.0.1` (not `localhost`) sidesteps the Node `::1`-first resolution bug.
 export default defineConfig({
-    plugins: [lunora({ cloudflare: false, validateWrangler: false }), sveltekit()],
+    plugins: [
+        lunora({ cloudflare: false, validateWrangler: false }),
+        // SvelteKit 3 reads its config only from these plugin options; a
+        // `svelte.config.js` is ignored. The adapter emits
+        // `.svelte-kit/cloudflare/_worker.js` — the handler `src/worker.ts` wraps.
+        // Lunora's `/_lunora/*` is handled in `src/worker.ts`, never by
+        // SvelteKit's router.
+        sveltekit({ adapter: adapter(), preprocess: vitePreprocess() }),
+    ],
     server: {
         proxy: {
             "/_lunora": { changeOrigin: true, target: "http://127.0.0.1:8787", ws: true },

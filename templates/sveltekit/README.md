@@ -85,8 +85,9 @@ emits.
 
 How it's wired here:
 
-- **`svelte.config.js`** uses `@sveltejs/adapter-cloudflare`, which builds
-  SvelteKit's SSR into `.svelte-kit/cloudflare/_worker.js`.
+- **`vite.config.ts`** passes `@sveltejs/adapter-cloudflare` to the `sveltekit()`
+  plugin (SvelteKit 3 has no `svelte.config.js`), which builds SvelteKit's SSR
+  into `.svelte-kit/cloudflare/_worker.js`.
 - **`src/worker.ts`** imports that emitted handler and folds it into the app
   builder `lunora/app.ts` exports (the one `defineApp()` call, shared with the
   dev entry `lunora/server.ts`) via `.buildFrameworkWorker(...)`:

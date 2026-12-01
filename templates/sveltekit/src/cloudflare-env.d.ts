@@ -4,10 +4,9 @@
  * visibly the `cloudflare:email` module the `auth` registry item imports for the
  * `SEND_EMAIL` binding.
  *
- * A triple-slash reference rather than `compilerOptions.types`: that field is an
- * allowlist, so adding it would switch off the automatic inclusion this template
- * relies on, since its root tsconfig is a thin `extends` over the one
- * `svelte-kit sync` generates under `.svelte-kit/`.
+ * A triple-slash reference rather than `compilerOptions.types`: the root tsconfig
+ * extends `$app/tsconfig`, whose `types` allowlist is `["$app/types"]`, and
+ * overriding that field would have to repeat SvelteKit's entry by hand.
  *
  * Under `src/` rather than the project root because the root tsconfig's
  * `include` is `["src/**\/*", "lunora/**\/*"]` — a root-level file would not be
