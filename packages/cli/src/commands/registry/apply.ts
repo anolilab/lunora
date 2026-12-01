@@ -8,7 +8,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { DEV_VARS_FILE, parseDevVariableEntries, writeDevVariablesFileAtomically } from "@lunora/config/cli";
 import { dirname, join } from "@visulima/path";
 import { applyEdits, modify, parse } from "jsonc-parser";
-import { isMap, parseDocument } from "yaml";
+import { isMap, isScalar, parseDocument } from "yaml";
 
 import { detectPackageManager } from "../../util/detect-package-manager";
 import type { Logger } from "../../util/logger";
@@ -529,6 +529,28 @@ const isPnpmProject = (cwd: string): boolean => {
     }
 };
 
+/** An `allowBuilds` key pinned to a version or range: `name@<spec>`, the name keeping a leading `@scope/`. */
+const VERSION_QUALIFIED_KEY = /^(?<name>@?[^@]+)@.+$/u;
+
+/**
+ * Package name → the version-qualified `allowBuilds` key that already decides it.
+ * pnpm applies such a key like a plain one, so adding `name: false` beside
+ * `name@3.47.0: true` would override the user's decision.
+ */
+const versionQualifiedKeys = (keys: ReadonlyArray<unknown>): Map<string, string> => {
+    const qualified = new Map<string, string>();
+
+    for (const key of keys) {
+        const name = typeof key === "string" ? VERSION_QUALIFIED_KEY.exec(key)?.groups?.name : undefined;
+
+        if (name !== undefined && !qualified.has(name)) {
+            qualified.set(name, key as string);
+        }
+    }
+
+    return qualified;
+};
+
 /** The first indented line of a YAML file. */
 const FIRST_INDENT = /^( +)\S/mu;
 
@@ -574,7 +596,22 @@ const applyPnpmDeniedBuilds = (names: ReadonlyArray<string>, itemName: string, c
     }
 
     const allowBuilds = current ?? document.createNode({});
-    const fresh = names.filter((name, index) => names.indexOf(name) === index && !allowBuilds.has(name));
+    const qualified = versionQualifiedKeys(allowBuilds.items.map((pair) => (isScalar(pair.key) ? pair.key.value : pair.key)));
+    const fresh = names.filter((name, index) => {
+        if (names.indexOf(name) !== index || allowBuilds.has(name)) {
+            return false;
+        }
+
+        const decided = qualified.get(name);
+
+        if (decided !== undefined) {
+            logger.warn(`${itemName}: ${PNPM_WORKSPACE_FILE} already decides ${name}'s install script as "${decided}", so it was left alone`);
+
+            return false;
+        }
+
+        return true;
+    });
 
     if (fresh.length === 0) {
         return [];

@@ -115,6 +115,37 @@ describe("lunora registry add — pnpmDeniedBuilds", () => {
             expect(readFileSync(workspacePath(), "utf8")).toBe(decided);
         });
 
+        it("leaves a version-qualified decision alone and says so", async () => {
+            expect.assertions(2);
+
+            const decided = 'allowBuilds:\n    "core-js-pure@3.47.0": true\n';
+            const warnings: string[] = [];
+
+            writeFileSync(workspacePath(), decided, "utf8");
+            await runAddCommand({
+                cwd: workdir,
+                from: registryRoot,
+                logger: { ...silentLogger(), warn: (message: string) => warnings.push(message) },
+                names: ["foo"],
+                yes: true,
+            });
+
+            expect(readFileSync(workspacePath(), "utf8")).toBe(decided);
+            expect(warnings.filter((message) => message.includes('"core-js-pure@3.47.0"'))).toHaveLength(1);
+        });
+
+        it("matches a version-qualified scoped key to its package", async () => {
+            expect.assertions(1);
+
+            const decided = 'allowBuilds:\n    "@scope/pkg@1": true\n';
+
+            writeItem({ pnpmDeniedBuilds: ["@scope/pkg"] });
+            writeFileSync(workspacePath(), decided, "utf8");
+            await addFoo();
+
+            expect(readFileSync(workspacePath(), "utf8")).toBe(decided);
+        });
+
         it("writes a scoped name as a key pnpm parses back", async () => {
             expect.assertions(1);
 
