@@ -894,10 +894,15 @@ export interface DatabaseWriterLike {
     get: (table: string, id: string) => Promise<Record<string, unknown> | null>;
     groupBy: (tableName: string, options: GroupByOptions) => Promise<ReadonlyArray<GroupByEntry>>;
     insert: (tableName: string, document: Record<string, unknown>, options?: { allowExplicitId?: boolean; clientId?: string }) => Promise<string>;
+
+    /**
+     * `allowExplicitId` is the trusted-import opt-in `insert` takes, honoured by the `.global()` writer, which
+     * `insertManyUnsafe` hands a whole global batch to. The shard writer's own `insertMany` does not read it.
+     */
     insertMany?: (
         tableName: string,
         documents: ReadonlyArray<Record<string, unknown>>,
-        options?: { limit?: number; skipDuplicates?: boolean },
+        options?: { allowExplicitId?: boolean; limit?: number; skipDuplicates?: boolean },
     ) => Promise<(string | null)[]>;
 
     /**

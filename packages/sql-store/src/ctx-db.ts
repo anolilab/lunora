@@ -119,6 +119,7 @@ import { compileWhereSql, rankPivotConditionSql, serverInList, unionAll } from "
 import { decodeWire, encodeWire, needsWireEncoding, parseWire } from "@lunora/wire";
 import { SQL, sql } from "drizzle-orm";
 
+import { assertWithinBatchCap, resolveBatchCap } from "../../../shared/batch-cap";
 import { readFieldPath } from "../../../shared/json-field-path";
 import asSql from "./as-sql";
 import { runSqlGlobalTableMigrations } from "./ctx-db-global-provisioning";
@@ -1560,6 +1561,37 @@ const OCC_RETRY_ATTEMPTS = 16;
 const PATCH_IF_MATCH_COLUMN = "__lunora_patch_if_match__";
 
 /**
+ * Statements in one `insertMany` batch. A batch of 50 rows with change records is a few INSERTs and 50 records, so
+ * one batch carries a typical call whole; past it, the call splits into consecutive batches.
+ */
+const MAX_INSERT_BATCH_STATEMENTS = 100;
+
+/** A refused batch is a `400`, as on the shard writer, so the caller sees a clear failure rather than a silent slow path. */
+const batchLimitError = (message: string): LunoraError => new LunoraError("BATCH_LIMIT_EXCEEDED", message, { status: 400 });
+
+/**
+ * Pack `units` (each one INSERT followed by its rows' change records) into batches of at most
+ * {@link MAX_INSERT_BATCH_STATEMENTS} statements, never splitting a unit: every batch holds its inserts first, then
+ * their records in row order.
+ */
+const packInsertBatches = (units: ReadonlyArray<{ cdc: SQL[]; insert: SQL }>): SQL[][] => {
+    const batches: { cdc: SQL[]; inserts: SQL[] }[] = [];
+
+    for (const { cdc, insert } of units) {
+        const current = batches.at(-1);
+
+        if (current !== undefined && current.inserts.length + current.cdc.length + 1 + cdc.length <= MAX_INSERT_BATCH_STATEMENTS) {
+            current.inserts.push(insert);
+            current.cdc.push(...cdc);
+        } else {
+            batches.push({ cdc: [...cdc], inserts: [insert] });
+        }
+    }
+
+    return batches.map((batch) => [...batch.inserts, ...batch.cdc]);
+};
+
+/**
  * Remap a write's raw engine error to the coded one a caller can act on, then
  * rethrow — the single `catch` body every write path shares.
  *
@@ -1573,6 +1605,7 @@ const PATCH_IF_MATCH_COLUMN = "__lunora_patch_if_match__";
  * `throwIfRowTooBig`: the two used to disagree, which is why the identical catch
  * body could not simply be lifted out.
  */
+
 const mapWriteError = (dialect: SqlDialect, error: unknown, table: string): never => {
     if (dialect.isUniqueViolation(error)) {
         throw new ConflictError(`unique constraint violation on "${table}"`, "unique");
@@ -3580,6 +3613,148 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         return { limit, orderKeys, query };
     };
 
+    /**
+     * Everything an insert decides about a row before it writes anything: defaults, validators, the stored strings
+     * check, the id and the creation time. `insert` and `insertMany` both build their rows here so the two cannot
+     * drift; a row that fails here has sent nothing to the store.
+     */
+    const prepareInsertRow = async (
+        tableName: string,
+        document: Record<string, unknown>,
+        insertOptions: Parameters<DatabaseWriterLike["insert"]>[2],
+    ): Promise<{
+        creationTime: number;
+        definition: TableDefinitionLike;
+        documentWithMeta: Record<string, unknown>;
+        id: string;
+        withDefaults: Record<string, unknown>;
+    }> => {
+        const definition = schema.tables[tableName];
+
+        if (!definition) {
+            throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
+        }
+
+        // Companion DDL must exist before the sync hooks below run an
+        // INSERT against the fts/agg/rank tables.
+        await ensureMigrated();
+
+        // Refinements declared via `.check(predicate)` fire on the post-default
+        // row so a defaulted value still passes its checks. A `v.from` column the
+        // caller wrote is stored as its parsed output; a defaulted one is declared as
+        // that output already, and a trusted replay holds it.
+        const withDefaults = runRowValidators(definition, applyInsertDefaults(definition, document, auth), {
+            supplied: document,
+            table: tableName,
+            trusted: insertOptions?.allowExplicitId === true,
+        });
+
+        assertStorableStrings(dialect.name, withDefaults);
+
+        let id: string;
+        if (insertOptions?.clientId !== undefined) {
+            assertValidClientId(insertOptions.clientId);
+            id = insertOptions.clientId;
+        } else if (insertOptions?.allowExplicitId && typeof withDefaults["_id"] === "string") {
+            assertStorableRowId(withDefaults["_id"]);
+            id = withDefaults["_id"];
+        } else {
+            id = generateId();
+        }
+        // Like `_id` above, a document-supplied `_creationTime` is only honored
+        // under the trusted-import `allowExplicitId` opt-in. The default mutation
+        // path (and the optimistic `clientId` path) mints from `clock()` so a
+        // raw-forwarded client payload can't backdate/forward-date the row —
+        // sync reconciles by `clientId`, not by a client-chosen time.
+        const creationTime = insertOptions?.allowExplicitId && typeof withDefaults["_creationTime"] === "number" ? withDefaults["_creationTime"] : clock();
+
+        return { creationTime, definition, documentWithMeta: { ...withDefaults, _creationTime: creationTime, _id: id }, id, withDefaults };
+    };
+
+    /**
+     * Whether `insertMany` may send `tableName`'s rows as multi-row INSERTs in one batch. Only where that batch is
+     * one ordered transaction (the sqlite dialect over an exec with `batch` and no `transaction`: D1), and only for
+     * a table with nothing that needs each row on its own: a trigger, or an aggregate, rank or search companion.
+     * A new per-row hook on the insert path belongs in this check, or batched rows skip it.
+     */
+    const insertBatchEligible = (tableName: string): boolean => {
+        const definition = schema.tables[tableName];
+
+        return (
+            definition !== undefined &&
+            dialect.name === "sqlite" &&
+            exec.batch !== undefined &&
+            exec.transaction === undefined &&
+            !hasMatchingTrigger(tableName, "before", "insert") &&
+            !hasMatchingTrigger(tableName, "after", "insert") &&
+            (definition.aggregateIndexes?.length ?? 0) === 0 &&
+            (definition.rankIndexes?.length ?? 0) === 0 &&
+            (definition.searchIndexes?.length ?? 0) === 0
+        );
+    };
+
+    /**
+     * Write prepared rows as multi-row INSERTs, each batch followed by its rows' change records, in batches of at
+     * most {@link MAX_INSERT_BATCH_STATEMENTS} statements. Each batch is one D1 transaction: its rows and records
+     * land together or not at all. Atomicity is per batch, so a failure in a later batch leaves the earlier ones
+     * stored.
+     */
+    const insertRowsBatched = async (
+        tableName: string,
+        rows: ReadonlyArray<{ columns: string[]; documentWithMeta: Record<string, unknown>; id: string; values: unknown[] }>,
+    ): Promise<void> => {
+        const [first] = rows;
+
+        if (first === undefined) {
+            return;
+        }
+
+        const { columns } = first;
+
+        for (const row of rows) {
+            if (row.columns.length !== columns.length || row.columns.some((column, index) => column !== columns[index])) {
+                throw new LunoraError("INTERNAL", `insertMany: rows of "${tableName}" serialized to different column lists`);
+            }
+        }
+
+        const rowsPerStatement = Math.max(1, Math.floor(MAX_BOUND_PARAMETERS / columns.length));
+        // A unit is one INSERT with the change records of its rows; units are never split across batches.
+        const units: { cdc: SQL[]; insert: SQL }[] = [];
+
+        for (let start = 0; start < rows.length; start += rowsPerStatement) {
+            const chunk = rows.slice(start, start + rowsPerStatement);
+            const tuples = chunk.map((row) => sql`(${bindList(row.values)})`);
+
+            units.push({
+                cdc: chunk.flatMap((row) => cdcStatements(tableName, row.id, "insert", row.documentWithMeta)),
+                insert: sql`INSERT INTO ${sql.identifier(tableName)} (${identifierList(columns)}) VALUES ${sql.join(tuples, sql`, `)}`,
+            });
+        }
+
+        let committed = false;
+
+        for (const batch of packInsertBatches(units)) {
+            try {
+                // eslint-disable-next-line no-await-in-loop -- batches commit in input order, each one D1 transaction
+                await runInOrder(exec, dialect, batch);
+            } catch (error) {
+                // Like a lone row write outside a transaction: an abandoned batch may still land, and is announced then.
+                settleAbandonedWrite(error, tableName, true);
+
+                // The batches before this one are stored; nothing else would announce them.
+                if (committed) {
+                    options.onWrite?.(tableName);
+                }
+
+                mapWriteError(dialect, error, tableName);
+            }
+
+            committed = true;
+        }
+
+        options.onWrite?.(tableName);
+    };
+
     const relationWrites = describeRelationWrites(schema);
 
     // A `consistency: "primary"` read runs on a second ctx-db built over the exec's primary, so
@@ -4213,46 +4388,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
          * minted even if a handler forwards a raw client payload.
          */
         async insert(tableName, document, insertOptions) {
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
-
-            // Companion DDL must exist before the sync hooks below run an
-            // INSERT against the fts/agg/rank tables.
-            await ensureMigrated();
-
-            // Refinements declared via `.check(predicate)` fire on the post-default
-            // row so a defaulted value still passes its checks. A `v.from` column the
-            // caller wrote is stored as its parsed output; a defaulted one is declared as
-            // that output already, and a trusted replay holds it.
-            const withDefaults = runRowValidators(definition, applyInsertDefaults(definition, document, auth), {
-                supplied: document,
-                table: tableName,
-                trusted: insertOptions?.allowExplicitId === true,
-            });
-
-            assertStorableStrings(dialect.name, withDefaults);
-
-            let id: string;
-            if (insertOptions?.clientId !== undefined) {
-                assertValidClientId(insertOptions.clientId);
-                id = insertOptions.clientId;
-            } else if (insertOptions?.allowExplicitId && typeof withDefaults["_id"] === "string") {
-                assertStorableRowId(withDefaults["_id"]);
-                id = withDefaults["_id"];
-            } else {
-                id = generateId();
-            }
-            // Like `_id` above, a document-supplied `_creationTime` is only honored
-            // under the trusted-import `allowExplicitId` opt-in. The default mutation
-            // path (and the optimistic `clientId` path) mints from `clock()` so a
-            // raw-forwarded client payload can't backdate/forward-date the row —
-            // sync reconciles by `clientId`, not by a client-chosen time.
-            const creationTime = insertOptions?.allowExplicitId && typeof withDefaults["_creationTime"] === "number" ? withDefaults["_creationTime"] : clock();
-
-            const documentWithMeta: Record<string, unknown> = { ...withDefaults, _creationTime: creationTime, _id: id };
+            const { creationTime, definition, documentWithMeta, id, withDefaults } = await prepareInsertRow(tableName, document, insertOptions);
 
             // `before` sees a shallow copy so an abort-only handler can't reassign
             // the row's top-level fields before they persist. Nested values are
@@ -4293,6 +4429,56 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             });
 
             return id;
+        },
+
+        /**
+         * Insert `documents` in input order, returning their ids. On a table {@link insertBatchEligible} admits, the
+         * rows are prepared first (so a validator failure sends nothing) and then written as multi-row INSERTs with
+         * their change records in one D1 batch of at most {@link MAX_INSERT_BATCH_STATEMENTS} statements, or several
+         * consecutive ones: a unique breach stores none of its batch's rows. Anywhere else, or with
+         * `skipDuplicates`, it runs `insert` per row and the rows ahead of a failure stay stored.
+         */
+        async insertMany(tableName, documents, batchOptions) {
+            assertWithinBatchCap(documents.length, resolveBatchCap(batchOptions?.limit, "insertMany", batchLimitError), "insertMany", batchLimitError);
+
+            const insertOptions = batchOptions?.allowExplicitId === true ? { allowExplicitId: true } : undefined;
+
+            if (batchOptions?.skipDuplicates === true || documents.length < 2 || !insertBatchEligible(tableName)) {
+                const ids: (string | null)[] = [];
+
+                for (const document of documents) {
+                    try {
+                        // eslint-disable-next-line no-await-in-loop -- sequential by design: preserves insert order, and a failed row stops the rows after it
+                        ids.push(await writer.insert(tableName, document, insertOptions));
+                    } catch (error) {
+                        if (batchOptions?.skipDuplicates === true && error instanceof ConflictError && error.kind === "unique") {
+                            // eslint-disable-next-line unicorn/no-null -- a skipped duplicate keeps its input slot
+                            ids.push(null);
+                        } else {
+                            throw error;
+                        }
+                    }
+                }
+
+                return ids;
+            }
+
+            const rows: { columns: string[]; documentWithMeta: Record<string, unknown>; id: string; values: unknown[] }[] = [];
+
+            for (const document of documents) {
+                // eslint-disable-next-line no-await-in-loop -- in order, so the first invalid row is the one reported
+                const { creationTime, definition, documentWithMeta, id, withDefaults } = await prepareInsertRow(tableName, document, insertOptions);
+
+                rows.push({ ...columnTuple(definition, id, creationTime, withDefaults), documentWithMeta, id });
+            }
+
+            await insertRowsBatched(tableName, rows);
+
+            const ids = rows.map((row) => row.id);
+
+            await afterBaseRowCommitted(tableName, ids.at(-1) as string, sweepCdcRetention);
+
+            return ids;
         },
 
         normalizeId(tableName, id) {
