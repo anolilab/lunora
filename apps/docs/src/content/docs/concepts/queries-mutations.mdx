@@ -163,8 +163,11 @@ the mutation then rolls back anyway. In an action there is no surrounding
 transaction: a large batch is written in several statements, so when a later one
 fails (a duplicate `_id`, say) the rows before it stay, fully indexed and broadcast,
 and the call still rejects. A `.global()` table is the exception in both: its rows go
-to D1 one `INSERT` at a time, outside the mutation's transaction, so the rows before
-a failing one stay there either way.
+to D1 outside the mutation's transaction. A table with no insert trigger and no
+aggregate, rank or search index is written in batches of up to 100 statements, each
+atomic: a failing row stores none of its batch, and earlier batches stay. Any other
+`.global()` table is written one `INSERT` at a time, so the rows before a failing one
+stay there either way.
 
 ## `ctx.auth`
 

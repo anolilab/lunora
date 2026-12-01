@@ -3025,6 +3025,27 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     };
 
     /**
+     * Tell this DO's live subscriptions about a `.global()` insert. The write lands in another backend (the DO maps
+     * this to `recordChangedTable`); without it, a subscriber of that global table's query would never get a delta.
+     *
+     * Deliberately NO `indexKeys`: the global writer applied its own
+     * defaults and `_creationTime` on the far side, so the image here
+     * is not the row that was stored. An index covering a defaulted
+     * field would encode a position the row does not occupy, which
+     * could prove a write outside a slice that actually contains it —
+     * suppressing an invalidation. Omitting them falls back to
+     * whole-table, which is always sound.
+     */
+    const broadcastGlobalInsert = (tableName: string, document: Record<string, unknown>, id: string): void => {
+        broadcast({
+            key: id,
+            op: "insert",
+            row: { ...document, _id: id },
+            table: tableName,
+        });
+    };
+
+    /**
      * The `.global()` half of `insert`: put the row on the meter, forward it to
      * the global (D1) writer, then refresh this DO's subscribers.
      *
@@ -3067,28 +3088,65 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
         const id = await global.insert(tableName, document, insertOptions);
 
-        // A `.global()` (D1) write lands in another backend, but live
-        // subscriptions on this DO that read the table still need to be
-        // refreshed — so notify them via the same `broadcast` channel the
-        // local path uses (the DO maps it to `recordChangedTable`). Without
-        // this, `ctx.db.insert("<global>", …)` would never push a delta to
-        // subscribers of that global table's query.
-        //
-        // Deliberately NO `indexKeys`: the global writer applied its own
-        // defaults and `_creationTime` on the far side, so the image here
-        // is not the row that was stored. An index covering a defaulted
-        // field would encode a position the row does not occupy, which
-        // could prove a write outside a slice that actually contains it —
-        // suppressing an invalidation. Omitting them falls back to
-        // whole-table, which is always sound.
-        broadcast({
-            key: id,
-            op: "insert",
-            row: { ...document, _id: id },
-            table: tableName,
-        });
+        broadcastGlobalInsert(tableName, document, id);
 
         return id;
+    };
+
+    /**
+     * The `.global()` half of a bulk insert, after its caller charged every row: hand the whole batch to the global
+     * writer's `insertMany` in one call when it has one (D1 then writes an eligible table as one batch), else
+     * `insert` row by row. Either way each row is broadcast, in input order, as soon as it is stored.
+     */
+    const insertGlobalRows = async (
+        global: DatabaseWriterLike,
+        tableName: string,
+        documents: ReadonlyArray<Record<string, unknown>>,
+        allowExplicitId: boolean | undefined,
+    ): Promise<string[]> => {
+        if (global.insertMany === undefined) {
+            const ids: string[] = [];
+
+            for (const document of documents) {
+                // eslint-disable-next-line no-await-in-loop -- this global writer has no batch primitive; sequential per row, in order
+                ids.push(await insertGlobal(global, tableName, document, { allowExplicitId }, false));
+            }
+
+            return ids;
+        }
+
+        const ids = await global.insertMany(tableName, documents, {
+            allowExplicitId,
+            // The caller already held the batch to its own cap, which may be above the global writer's default.
+            limit: Number.POSITIVE_INFINITY,
+            // Broadcast rows as they land, not once the call returns: a later batch or row can fail with these
+            // already stored in D1, where the DO's transaction cannot take them back.
+            onStored: (stored, startIndex) => {
+                for (const [offset, id] of stored.entries()) {
+                    const document = documents[startIndex + offset];
+
+                    if (document === undefined) {
+                        throw new LunoraError(
+                            "INTERNAL",
+                            `insertMany on global table '${tableName}' reported row ${String(startIndex + offset)} of ${String(documents.length)}`,
+                        );
+                    }
+
+                    broadcastGlobalInsert(tableName, document, id);
+                }
+            },
+        });
+
+        return documents.map((_document, index) => {
+            const id = ids[index];
+
+            // Only `skipDuplicates` leaves a slot empty, and it is never passed here.
+            if (typeof id !== "string") {
+                throw new LunoraError("INTERNAL", `insertMany on global table '${tableName}' returned no id for row ${String(index)}`);
+            }
+
+            return id;
+        });
     };
 
     // For *id-addressed* ops (`get`/`patch`/`replace`/`delete`): a bare id
@@ -4722,10 +4780,9 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             const global = globalWriterFor(tableName, "insert");
 
             if (global) {
-                // No raw multi-row path across the D1 boundary — fall back to the
-                // per-row global writer (the throughput win is shard-local only).
-                const globalIds: string[] = [];
-
+                // The global writer owns the batch across the D1 boundary: `insertGlobalRows` hands it the whole
+                // batch when it can write one, and forwards `allowExplicitId` so a trusted import keeps its
+                // supplied `_id` there too (without it the D1 writer would silently re-key every row).
                 assertBatchRowIds(schema.tables[tableName], documents, batchOptions?.allowExplicitId, auth);
 
                 // Charge the WHOLE batch before writing any of it, the way the
@@ -4738,24 +4795,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                     meterWrite(document);
                 }
 
-                for (const document of documents) {
-                    // Forward `allowExplicitId` so a trusted import preserves the
-                    // supplied `_id` across the D1 boundary too — mirrors the single
-                    // `insert` global branch; without it the D1 writer would silently
-                    // re-key every row (thermos HIGH).
-                    // eslint-disable-next-line no-await-in-loop -- the D1 global writer has no batch primitive; sequential per row
-                    const globalId = await global.insert(tableName, document, { allowExplicitId: batchOptions?.allowExplicitId });
-
-                    broadcast({
-                        key: globalId,
-                        op: "insert",
-                        row: { ...document, _id: globalId },
-                        table: tableName,
-                    });
-                    globalIds.push(globalId);
-                }
-
-                return globalIds;
+                return insertGlobalRows(global, tableName, documents, batchOptions?.allowExplicitId);
             }
 
             const definition = schema.tables[tableName];
@@ -4912,10 +4952,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // as `insertManyUnsafe`'s global branch does — refuses it while none
             // of it has crossed.
             //
-            // The loop then forwards each row through `insertGlobal` with the
-            // charge suppressed, or every row would be charged twice: once here
-            // and once on its way out. Suppressing it per call rather than with
-            // the charge parameter keeps this write metered (see `insertGlobal`).
+            // `insertGlobalRows` then forwards the rows with the per-row charge
+            // suppressed, or every row would be charged twice: once here and once
+            // on its way out. Suppressing it per call rather than with a
+            // writer-wide flag keeps a sibling write metered (see `insertGlobal`).
             // Shard-local batches keep the per-row charge untouched, since the DO
             // transaction rewinds them and there is nothing to pre-empt.
             const global = globalWriterFor(tableName, "insert");
@@ -4923,6 +4963,12 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             if (global) {
                 for (const document of documents) {
                     meterWrite(document);
+                }
+
+                // `skipDuplicates` stays on the per-row loop: a skipped row must not abort its neighbours, and a
+                // batch rolls back whole on a duplicate.
+                if (!skipDuplicates) {
+                    return insertGlobalRows(global, tableName, documents, undefined);
                 }
             }
 

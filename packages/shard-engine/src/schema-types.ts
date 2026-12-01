@@ -894,10 +894,23 @@ export interface DatabaseWriterLike {
     get: (table: string, id: string) => Promise<Record<string, unknown> | null>;
     groupBy: (tableName: string, options: GroupByOptions) => Promise<ReadonlyArray<GroupByEntry>>;
     insert: (tableName: string, document: Record<string, unknown>, options?: { allowExplicitId?: boolean; clientId?: string }) => Promise<string>;
+
+    /**
+     * `allowExplicitId` is the trusted-import opt-in `insert` takes, honoured by the `.global()` writer, which
+     * `insertManyUnsafe` hands a whole global batch to.
+     *
+     * `onStored` is called synchronously each time rows are durably stored, with their ids and the input index of
+     * the first: after each committed batch, or after each row on a per-row path (never for a skipped duplicate).
+     * A call can store some rows and then fail; the caller announces rows as they land, or the ones that stay
+     * stored would never reach its subscribers. A throw from it propagates as the call's failure.
+     *
+     * The shard writer's own `insertMany` reads neither: its rows roll back with the DO transaction and announce
+     * themselves through its per-row write path.
+     */
     insertMany?: (
         tableName: string,
         documents: ReadonlyArray<Record<string, unknown>>,
-        options?: { limit?: number; skipDuplicates?: boolean },
+        options?: { allowExplicitId?: boolean; limit?: number; onStored?: (ids: ReadonlyArray<string>, startIndex: number) => void; skipDuplicates?: boolean },
     ) => Promise<(string | null)[]>;
 
     /**
@@ -910,7 +923,8 @@ export interface DatabaseWriterLike {
      * companions and write report; inside one, the throw rolls the whole batch back unless the caller
      * catches it, and the rows already written get their companions either way (a write report sent
      * for one of them is not taken back if the transaction then rolls back). A `.global()`
-     * table's rows go to D1 one at a time, outside any transaction, so earlier rows stay either way.
+     * table's rows go to D1 outside the DO's transaction: as one atomic batch per at most 100 statements
+     * where the D1 writer can batch the table, else one row at a time, so rows already stored stay either way.
      */
     insertManyUnsafe?: (
         tableName: string,
