@@ -7,7 +7,7 @@ import { CANONICAL_EMAIL_FIELD, canonicalEmail, canonicalHolders } from "./canon
 import type { LunoraAuth } from "./create-auth";
 // Aliased: this module exposes methods of the same names, and a method body
 // calling an identically-named import is a needless double-take.
-import { createSignUpInvitation as issueSignUpInvitation, INVITATION_MODEL } from "./invite-only";
+import { createSignUpInvitation as issueSignUpInvitation, INVITATION_MODEL, isUsableInvitation } from "./invite-only";
 
 /**
  * A timestamp as it leaves the admin API: epoch-ms (better-auth stores `Date`s,
@@ -356,7 +356,7 @@ interface AuthAdmin {
      * when it exists. Safe to repeat, which is what makes it the call for seeding test accounts on a deployed worker.
      *
      * A missing user is created through {@link AuthAdmin.createUser}; when `inviteOnly()` is on, a short-lived sign-up
-     * invitation is minted first so the create is admitted. `role` is written again after the create, because app
+     * invitation is minted first so the create is admitted (a pending one is used as it is), and undone if the create fails. `role` is written again after the create, because app
      * `user.create.before` hooks commonly reset a role they do not allow. An existing user is never re-invited. Its
      * password is set (a credential account is linked when it has none), and its role, `emailVerified` and `data` are
      * written only when given. `data` reaches only the fields an app may set (its `additionalFields` and the plugin
@@ -981,6 +981,34 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
         return Object.keys(patch).length > 0 ? plane.updateUser({ data: patch, userId }) : user;
     };
 
+    /**
+     * Let `ensureUser`'s create through `inviteOnly()`, and answer how to undo that if the create fails. A pending
+     * invitation already admits it and is left alone: re-issuing would void a link already sent. A spent or expired row
+     * is the record of an earlier admission, so a failed create puts it back as it was rather than deleting it.
+     */
+    const admitEnsuredCreate = async (plane: AuthAdmin, email: string): Promise<(() => Promise<void>) | undefined> => {
+        const where = [{ field: "email", value: email }];
+        const prior = await withContext((context_) => context_.adapter.findOne<Record<string, unknown>>({ model: INVITATION_MODEL, where }));
+
+        if (isUsableInvitation(prior)) {
+            return undefined;
+        }
+
+        await plane.createSignUpInvitation({ email, expiresInSeconds: ENSURE_INVITATION_TTL_SECONDS });
+
+        if (prior === null) {
+            return async () => plane.revokeSignUpInvitation({ email });
+        }
+
+        const { acceptedAt, expiresAt, invitedBy, tokenHash } = prior;
+
+        return async () => {
+            await withContext(async (context_) =>
+                context_.adapter.update({ model: INVITATION_MODEL, update: { acceptedAt, expiresAt, invitedBy, tokenHash }, where }),
+            );
+        };
+    };
+
     const authAdmin: AuthAdmin = {
         banUser: ({ expiresInSeconds, reason, userId }) =>
             withContext(async (context_) => {
@@ -1474,11 +1502,17 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
             // A sign-up invitation lets the create through `inviteOnly()`; without the plugin it would be dead weight.
             const { inviteOnly } = await authAdmin.capabilities();
 
-            if (inviteOnly) {
-                await authAdmin.createSignUpInvitation({ email: wantedEmail, expiresInSeconds: ENSURE_INVITATION_TTL_SECONDS });
-            }
+            const undoAdmission = inviteOnly ? await admitEnsuredCreate(authAdmin, wantedEmail) : undefined;
+            let user: AuthAdminUser;
 
-            let user = await authAdmin.createUser({ data: safeData, email, name, password: wantedPassword, role });
+            try {
+                user = await authAdmin.createUser({ data: safeData, email, name, password: wantedPassword, role });
+            } catch (error) {
+                // The create's own error is the one to report; a failed clean-up must not replace it.
+                await undoAdmission?.().catch(() => undefined);
+
+                throw error;
+            }
 
             // App `user.create.before` hooks commonly reset a role they do not allow, so the saved one is written again.
             if (role !== undefined) {

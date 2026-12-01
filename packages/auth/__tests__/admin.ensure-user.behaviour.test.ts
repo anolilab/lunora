@@ -253,6 +253,77 @@ describe("authAdmin.ensureUser", () => {
         expect((database["user"] as { role: string }[])[0]?.role).toBe("admin");
     });
 
+    describe("when the create fails under inviteOnly()", () => {
+        const refusingCreate = {
+            databaseHooks: {
+                user: {
+                    create: {
+                        before: async () => {
+                            throw new Error("refused by the app");
+                        },
+                    },
+                },
+            },
+        };
+
+        it("revokes the invitation it minted", async () => {
+            expect.assertions(3);
+
+            build([inviteOnly()], refusingCreate);
+
+            await expect(adminApi.ensureUser({ email: "ada@example.com", name: "Ada" })).rejects.toThrow(/refused by the app/u);
+
+            expect(database["user"]).toHaveLength(0);
+            expect(database["signUpInvitation"]).toHaveLength(0);
+        });
+
+        it("leaves a pending invitation that was there before untouched", async () => {
+            expect.assertions(2);
+
+            build([inviteOnly()], refusingCreate);
+            await adminApi.createSignUpInvitation({ email: "ada@example.com" });
+
+            const before = { ...(database["signUpInvitation"] as Record<string, unknown>[])[0] };
+
+            await expect(adminApi.ensureUser({ email: "ada@example.com", name: "Ada" })).rejects.toThrow(/refused by the app/u);
+
+            expect(database["signUpInvitation"]).toStrictEqual([before]);
+        });
+
+        it("puts a spent invitation back as it was", async () => {
+            expect.assertions(3);
+
+            build([inviteOnly()], refusingCreate);
+            database["signUpInvitation"]?.push({
+                acceptedAt: new Date(1000),
+                createdAt: new Date(0),
+                email: "ada@example.com",
+                expiresAt: new Date(2000),
+                id: "inv-1",
+                invitedBy: null,
+                tokenHash: "spent-hash",
+            });
+
+            await expect(adminApi.ensureUser({ email: "ada@example.com", name: "Ada" })).rejects.toThrow(/refused by the app/u);
+
+            expect(database["signUpInvitation"]).toHaveLength(1);
+            expect(database["signUpInvitation"]?.[0]).toMatchObject({ acceptedAt: new Date(1000), expiresAt: new Date(2000), tokenHash: "spent-hash" });
+        });
+    });
+
+    it("does not re-issue a pending invitation when it creates the user", async () => {
+        expect.assertions(2);
+
+        build([inviteOnly()]);
+        await adminApi.createSignUpInvitation({ email: "ada@example.com" });
+
+        const { tokenHash } = (database["signUpInvitation"] as { tokenHash: string }[])[0] as { tokenHash: string };
+        const { created } = await adminApi.ensureUser({ email: "ada@example.com", name: "Ada" });
+
+        expect(created).toBe(true);
+        expect((database["signUpInvitation"] as { tokenHash: string }[])[0]?.tokenHash).toBe(tokenHash);
+    });
+
     it("refuses a too-short password for a missing user before writing a user or an invitation", async () => {
         expect.assertions(3);
 

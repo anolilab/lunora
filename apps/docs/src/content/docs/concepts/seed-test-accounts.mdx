@@ -60,7 +60,7 @@ Prefer `LUNORA_ADMIN_TOKEN` over `--token`, which other local processes can read
 
 For each user the plane runs `ensureUser`:
 
-- A missing user is created. When the `inviteOnly()` plugin is enabled, the plane first mints a short-lived sign-up invitation, so the create is admitted.
+- A missing user is created. When the `inviteOnly()` plugin is enabled, the plane first mints a short-lived sign-up invitation, so the create is admitted. A pending invitation already sent for the address is used as it is, and a create that fails leaves the invitations as they were.
 - An existing user is never re-invited. Its password is set (a credential account is linked when it has none), and its role, `emailVerified` and `data` are written.
 
 Then, for each organization, the command finds it by slug or creates it with its owner, gives a found one the file's name when it differs, and makes sure every listed member, the owner included, holds the given role. It lists organizations and members to the last page, so one past the first page is found rather than added again. A worker without the organization capability skips organizations with a message.
