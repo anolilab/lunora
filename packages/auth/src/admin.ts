@@ -1427,6 +1427,11 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
             const wantedEmail = canonicalEmail(email);
             const wantedPassword = password === undefined || password === "" ? undefined : password;
 
+            // Roles are stored comma-joined, so `[]` or a blank entry would clear the role the user has.
+            if (role !== undefined && (Array.isArray(role) ? role.length === 0 || role.some((entry) => entry.trim() === "") : role.trim() === "")) {
+                throw new LunoraAuthAdminError("`role` is required", "ROLE_REQUIRED");
+            }
+
             // Checked before any write: `createUser` hashes whatever it is given, so a password the rules refuse would
             // otherwise leave a user (and an invitation) behind for the very call that reports the refusal.
             const { holders, passwordEnabled, safeData } = await withContext(async (context_) => {

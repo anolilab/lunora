@@ -240,6 +240,19 @@ describe("authAdmin.ensureUser", () => {
         expect(second.created).toBe(false);
     });
 
+    it.each([
+        ["a blank role", "  "],
+        ["an empty role array", []],
+        ["a role array with a blank entry", ["admin", ""]],
+    ])("refuses %s before touching the user, as the route does", async (_label, role) => {
+        expect.assertions(2);
+
+        await adminApi.ensureUser({ email: "ada@example.com", name: "Ada", role: "admin" });
+
+        await expect(adminApi.ensureUser({ email: "ada@example.com", name: "Ada", role })).rejects.toMatchObject({ code: "ROLE_REQUIRED" });
+        expect((database["user"] as { role: string }[])[0]?.role).toBe("admin");
+    });
+
     it("refuses a too-short password for a missing user before writing a user or an invitation", async () => {
         expect.assertions(3);
 

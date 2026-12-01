@@ -436,6 +436,7 @@ const AUTH_ADMIN_ERROR_STATUS: Record<string, number> = {
     PASSKEY_NOT_FOUND: 404,
     PASSWORD_TOO_LONG: 400,
     PASSWORD_TOO_SHORT: 400,
+    ROLE_REQUIRED: 400,
     SESSION_NOT_FOUND: 404,
     SIGN_UP_INVITATION_NOT_FOUND: 404,
     TEAM_MEMBER_NOT_FOUND: 404,
@@ -492,12 +493,13 @@ const optionalBodyObject = (body: Record<string, unknown>, field: string): Recor
 /**
  * Read + validate a required `role` off a body. Rejects a missing role AND an
  * empty/whitespace one — `setRole("")` would otherwise clear the user's role
- * rather than being a no-op.
+ * rather than being a no-op. An array is serialized comma-joined, so `[]` or a
+ * blank entry is the same blank role.
  */
 const requireRole = (body: Record<string, unknown>): string | string[] => {
     const role = parseRoleInput(body["role"]);
 
-    if (role === undefined || (typeof role === "string" && role.trim() === "")) {
+    if (role === undefined || (Array.isArray(role) ? role.length === 0 || role.some((entry) => entry.trim() === "") : role.trim() === "")) {
         throw new LunoraError("`role` is required", { code: "BAD_REQUEST", status: 400 });
     }
 

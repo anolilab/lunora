@@ -95,6 +95,8 @@ describe("createWorker — POST /_lunora/admin/auth/users/ensure", () => {
         ["a missing email", { name: "Ada" }],
         ["a missing name", { email: "ada@example.com" }],
         ["a blank role", { email: "ada@example.com", name: "Ada", role: "  " }],
+        ["an empty role array", { email: "ada@example.com", name: "Ada", role: [] }],
+        ["a role array with a blank entry", { email: "ada@example.com", name: "Ada", role: ["admin", " "] }],
         ["a non-boolean emailVerified", { email: "ada@example.com", emailVerified: "yes", name: "Ada" }],
     ])("answers 400 for %s, without calling ensureUser", async (_label, body) => {
         expect.assertions(2);
