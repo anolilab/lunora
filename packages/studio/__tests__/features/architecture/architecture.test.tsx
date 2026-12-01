@@ -41,6 +41,16 @@ const { navigateSpy } = vi.hoisted(() => {
 
 vi.mock(import("@tanstack/react-router"), () => ({ useNavigate: () => navigateSpy }) as never);
 
+// The real rasteriser never runs: under jsdom it spends seconds copying computed styles before
+// failing on a missing DOM API, which outlives the test timeout on a loaded CI runner.
+const { toBlobSpy } = vi.hoisted(() => {
+    return { toBlobSpy: vi.fn<() => Promise<Blob | null>>(async () => null) };
+});
+
+vi.mock(import("html-to-image"), async (importOriginal) => {
+    return { ...(await importOriginal()), toBlob: toBlobSpy };
+});
+
 const ALL_KINDS = new Set(EDGE_KINDS);
 
 const renderPanel = (mock: MockClientHooks, manifest?: unknown): ReactElement => (
@@ -162,6 +172,9 @@ describe("architecture diagram interactions", () => {
     it("shows an error when an image export fails", async () => {
         expect.assertions(1);
 
+        // Force the failure rather than relying on jsdom being unable to rasterise.
+        toBlobSpy.mockRejectedValueOnce(new Error("rasteriser unavailable"));
+
         render(renderPanel(createMockClient({}), MANIFEST));
 
         fireEvent.click(await screen.findByTestId("architecture-export-trigger"));
@@ -169,7 +182,6 @@ describe("architecture diagram interactions", () => {
 
         const error = await screen.findByTestId("architecture-export-error");
 
-        // jsdom cannot rasterise, so the real export rejects — exactly the path under test.
-        expect(error.textContent).toMatch(/^Export failed: /u);
+        expect(error.textContent).toBe("Export failed: rasteriser unavailable");
     });
 });
