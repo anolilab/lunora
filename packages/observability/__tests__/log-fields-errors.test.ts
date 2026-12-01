@@ -21,8 +21,11 @@ describe("an Error in ctx.log fields", () => {
     it("keeps name, message, stack and the cause chain", () => {
         expect.assertions(3);
 
-        const cause = new Error("disk full");
-        const error = parsed(new TypeError("save failed", { cause }));
+        // Fixed stacks: the runner's own frames make up most of a real one, and under vitest 5 the two
+        // stacks pass the field's length cap, which drops the cause's stack by design.
+        const cause = Object.assign(new Error("disk full"), { stack: "Error: disk full\n    at write (store.ts:12:7)" });
+        const thrown = Object.assign(new TypeError("save failed", { cause }), { stack: "TypeError: save failed\n    at save (store.ts:30:5)" });
+        const error = parsed(thrown);
 
         expect(error).toMatchObject({ cause: { message: "disk full", name: "Error" }, message: "save failed", name: "TypeError" });
         expect(error.stack).toContain("TypeError: save failed");
