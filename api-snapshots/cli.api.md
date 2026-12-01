@@ -526,6 +526,7 @@ interface RegistryManifest {
     envVars?: ReadonlyArray<RegistryEnvVariable>;
     files: ReadonlyArray<RegistryFile>;
     name: string;
+    pnpmDeniedBuilds?: ReadonlyArray<string>;
     requires?: ReadonlyArray<string>;
     title?: string;
 }
