@@ -72,6 +72,17 @@ export const DEFAULT_COVERAGE_THRESHOLDS: Required<CoverageThresholds> = {
     statements: 80,
 };
 
+/**
+ * The timeouts and worker cap every suite runs under. `getVitestConfig` spreads them into the root
+ * `test`; an inline project with `extends: false` inherits nothing from the root, so it spreads them
+ * into its own `test` instead.
+ */
+export const EXECUTION_OPTIONS = {
+    hookTimeout: 30_000,
+    testTimeout: 30_000,
+    ...(MAX_WORKERS === undefined ? {} : { maxWorkers: MAX_WORKERS }),
+};
+
 // https://vitejs.dev/config/
 export const getVitestConfig = (options: ViteUserConfig = {}, coverageThresholds: CoverageThresholds = {}) => {
     console.log("VITEST_SEQUENCE_SEED", VITEST_SEQUENCE_SEED);
@@ -133,12 +144,11 @@ export const getVitestConfig = (options: ViteUserConfig = {}, coverageThresholds
             // only price is that a genuinely hung test takes longer to say so,
             // which is a far better trade than a false failure that costs a
             // three-minute re-run of the whole suite.
-            testTimeout: 30_000,
-            hookTimeout: 30_000,
-            // See MAX_WORKERS: the timeouts above are the backstop, this is the
-            // fix. Without it five concurrent vitest instances each spawn a
+            //
+            // The worker cap (see MAX_WORKERS) is the fix, these timeouts the
+            // backstop: without it five concurrent vitest instances each spawn a
             // worker per core and starve each other.
-            ...(MAX_WORKERS === undefined ? {} : { maxWorkers: MAX_WORKERS }),
+            ...EXECUTION_OPTIONS,
             reporters: process.env.CI
                 ? process.env.CI_PREFLIGHT
                     ? ["dot", "github-actions"]

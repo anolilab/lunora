@@ -1,6 +1,6 @@
 import { configDefaults } from "vitest/config";
 
-import { getVitestConfig } from "../../tools/get-vitest-config";
+import { EXECUTION_OPTIONS, getVitestConfig } from "../../tools/get-vitest-config";
 
 // Tests that bootstrap a real Angular `TestBed` (see `__tests__/setup.ts`) need
 // a DOM, because `BrowserTestingModule` reaches for `document` — hence a
@@ -31,6 +31,7 @@ export default getVitestConfig(
                 {
                     extends: false,
                     test: {
+                        ...EXECUTION_OPTIONS,
                         environment: "node",
                         // A project's own `include`/`exclude` REPLACE vitest's built-in
                         // defaults rather than extending them. Omitting `include` here
