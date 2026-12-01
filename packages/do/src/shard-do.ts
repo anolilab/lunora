@@ -1370,13 +1370,13 @@ interface ShardDOOptions {
  */
 type SubscriptionDeliveryPermit = DeliveryPermit & { readonly registration: symbol };
 
-/** One socket's refresh visit, as {@link ShardDO.withResultDigestVisit} tracks the digests it changes. */
 /** A result digest and the socket salt it was taken under: one taken under a salt since shed or replaced matches nothing. */
 interface SaltedDigest {
     digest: string;
     salt: string;
 }
 
+/** One socket's refresh visit, as {@link ShardDO.withResultDigestVisit} tracks the digests it changes. */
 interface ResultDigestVisit {
     /**
      * Digests removed from the attachment before the visit's first send, by subscription id. Each
