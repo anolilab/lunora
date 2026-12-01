@@ -394,6 +394,21 @@ export interface SocketAttachment {
      * Absent on every ordinary subscription socket.
      */
     socketPath?: string;
+
+    /**
+     * A digest of the result each subscription's client holds, keyed by subscription id, so the
+     * first re-run after a hibernation wake can answer an unchanged result with `settled` instead
+     * of the whole snapshot. A missing entry means unknown (the re-run sends its result in full).
+     * Written only by the shard, after the frame left the socket.
+     */
+    subResults?: Record<string, string>;
+
+    /**
+     * The random key every {@link SocketAttachment.subResults} digest on this socket is taken
+     * under (16 bytes, base64url), so no writer can predict, or craft a collision for, a digest.
+     * Created with the socket's first digest.
+     */
+    subResultsSalt?: string;
     subs: Record<string, SubscriptionQuery>;
 
     /**

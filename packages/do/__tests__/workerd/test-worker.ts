@@ -472,7 +472,14 @@ class ConcreteSyncShard extends ShardDO {
         return undefined;
     }
 
-    protected override async executeSubscription(functionPath: string): Promise<{ result: unknown; tables: Set<string> } | null> {
+    protected override async executeSubscription(
+        functionPath: string,
+        args: Record<string, unknown>,
+    ): Promise<{ result: unknown; tables: Set<string> } | null> {
+        if (functionPath === "channel:list") {
+            return this.channelList(args["channelId"]);
+        }
+
         if (functionPath !== "race:list") {
             return null;
         }
@@ -509,6 +516,24 @@ class ConcreteSyncShard extends ShardDO {
 
         runShardMigrations(this.sql as Parameters<typeof runShardMigrations>[0], messagesSchema, { cdc: true });
         this.migrated = true;
+    }
+
+    /**
+     * `channel:list` — one channel's message texts. It reports no ranges, so any `messages` write
+     * re-runs it; after a wake that is what every restored subscription does anyway.
+     */
+    private channelList(channelId: unknown): { result: string[]; tables: Set<string> } {
+        this.ensureMigrated();
+
+        const rows = (this.sql as { exec: (query: string) => { toArray: () => { __doc__: string }[] } })
+            .exec(`SELECT "__doc__" FROM "messages" ORDER BY "id"`)
+            .toArray();
+        const texts = rows
+            .map((row) => JSON.parse(row.__doc__) as { channelId: string; text: string })
+            .filter((document) => document.channelId === channelId)
+            .map((document) => document.text);
+
+        return { result: texts, tables: new Set(["messages"]) };
     }
 
     private getWriter(): DatabaseWriterLike {

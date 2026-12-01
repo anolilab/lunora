@@ -64,9 +64,10 @@ interface SocketTables {
  * attachment (`subTables`), and {@link SocketTableIndex.restoreMemo} rebuilds a
  * memo from it, so a write after a wake still skips the subscriptions it cannot
  * affect. Baselines and index ranges are not persisted: a restored memo re-runs on
- * any write to one of its tables and answers it with a full snapshot, and a
- * subscription without a persisted set is re-run on every write until a run
- * records one.
+ * any write to one of its tables, and answers it with `settled` when the result
+ * matches the digest the attachment keeps of what the client holds (`subResults`),
+ * else with a full snapshot. A subscription without a persisted set is re-run on
+ * every write until a run records one.
  */
 class SocketTableIndex {
     private readonly memos = new WeakMap<object, Map<string, SubscriptionMemo>>();

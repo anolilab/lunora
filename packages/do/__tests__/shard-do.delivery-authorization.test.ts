@@ -76,6 +76,45 @@ describe("delivery authorization", () => {
         expect(dataFrames(test.socket).at(-1)?.data).toEqual(["after"]);
     });
 
+    it("records no result digest for a frame a fence withholds", async () => {
+        expect.hasAssertions();
+
+        const test = setup();
+
+        await test.send();
+
+        const delivered = test.socket.attachment.subResults?.["view"];
+
+        expect(delivered).toMatch(/^[\da-f]{16}$/u);
+
+        const entered = gate();
+        const release = gate();
+        drain.run = async () => {
+            entered.resolve();
+            await release.promise;
+        };
+
+        const writes = vi.spyOn(test.socket, "serializeAttachment");
+
+        test.shard.rows = ["after"];
+
+        const refresh = test.write();
+        await entered.promise;
+
+        test.revoke();
+
+        await test.fence();
+
+        release.resolve();
+        await refresh;
+
+        expect(dataFrames(test.socket).map((frame) => frame.data)).toEqual([["before"]]);
+        expect(writes.mock.calls.map(([value]) => value.subResults?.["view"] ?? delivered)).toEqual(writes.mock.calls.map(() => delivered));
+        // A withheld frame ends the subscription, and its digest with it.
+        expect(test.socket.attachment.subs).toEqual({});
+        expect(test.socket.attachment.subResults).toEqual({});
+    });
+
     it("reauthorizes old-cursor reconnect before query or cached resume, including a fresh instance", async () => {
         expect.hasAssertions();
 

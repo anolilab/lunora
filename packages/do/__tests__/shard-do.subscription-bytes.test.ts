@@ -151,8 +151,8 @@ describe("shardDO: subscription byte bounds", () => {
         expect(framesOf(ws, "error", "small")).toHaveLength(0);
     });
 
-    it("drops the diff baseline past the per-socket memo cap and re-sends instead of suppressing", async () => {
-        expect.assertions(3);
+    it("drops the diff baseline past the per-socket memo cap, settling from the result digest and re-sending a change in full", async () => {
+        expect.assertions(5);
 
         // Each result fits the per-result cap; three of them do not fit the memo cap together.
         const shard = new BlobShard(createFakeState(), { LUNORA_SUBSCRIPTION_MAX_RESULT_CHARS: "10000", LUNORA_SUBSCRIPTION_MEMO_MAX_CHARS: "2500" });
@@ -170,10 +170,17 @@ describe("shardDO: subscription byte bounds", () => {
         // An identical result is normally suppressed against the memo baseline.
         await shard.write();
 
-        // `a` kept its baseline (suppressed); `c` was over the cap, has none, so the value is sent again.
+        // `a` kept its baseline (suppressed); `c` was over the cap and has none, but the attachment's digest of
+        // what its client holds still proves the value unchanged.
         expect(framesOf(ws, "data", "a")).toHaveLength(before.a);
+        expect(framesOf(ws, "data", "c")).toHaveLength(before.c);
+        expect(framesOf(ws, "settled", "c")).toHaveLength(1);
+
+        shard.sizes.set("blobs:c", 1001);
+        await shard.write();
+
+        // Still correct and live: a changed value is a full snapshot, not a delta against nothing.
         expect(framesOf(ws, "data", "c")).toHaveLength(before.c + 1);
-        // Still correct and live: the re-send is a full snapshot, not a delta against nothing.
         expect(framesOf(ws, "delta", "c")).toHaveLength(0);
     });
 });
