@@ -155,7 +155,7 @@ export interface AiImageGenerateResult {
 
 /**
  * A Workers AI provider: calling it with a model id yields an AI SDK
- * {@link LanguageModel}; the optional `textEmbeddingModel` factory yields an
+ * {@link LanguageModel}; the optional `embedding` (or `textEmbeddingModel`) factory yields an
  * {@link EmbeddingModel}. Typed structurally so `@lunora/ai` neither re-declares
  * the provider's full surface nor hard-pins its exact type across minor releases.
  * It is the shape of the lazy delegate `ctx.ai.workersai` exposes, so only the
@@ -166,6 +166,8 @@ export interface AiImageGenerateResult {
  */
 export interface WorkersAiProviderLike {
     (modelId: string, settings?: Record<string, unknown>): LanguageModel;
+    /** The Agents SDK provider's name for the embedding factory; preferred over `textEmbeddingModel`. */
+    embedding?: (modelId: string) => EmbeddingModel;
     textEmbeddingModel?: (modelId: string) => EmbeddingModel;
 }
 

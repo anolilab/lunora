@@ -62,10 +62,30 @@ const loadOpenAiSdk = (): NonNullable<typeof openAiSdk> => {
 };
 
 /**
- * A model that is not built yet: `model()` is synchronous but the provider that
- * builds it is still importing, so each call awaits `resolve()` and delegates.
+ * `resolve` memoized, so a model resolves once however many calls it serves; a
+ * rejection clears the memo so the next call retries.
  */
-const lazyLanguageModel = (modelId: string, provider: string, resolve: () => Promise<LanguageModelV4>): LanguageModelV4 => {
+const once = <T>(resolve: () => Promise<T>): (() => Promise<T>) => {
+    let pending: Promise<T> | undefined;
+
+    return async () => {
+        pending ??= resolve().catch((error: unknown) => {
+            pending = undefined;
+
+            throw error;
+        });
+
+        return pending;
+    };
+};
+
+/**
+ * A model that is not built yet: `model()` is synchronous but the provider that
+ * builds it is still importing, so each call awaits the built model and delegates.
+ */
+const lazyLanguageModel = (modelId: string, provider: string, build: () => Promise<LanguageModelV4>): LanguageModelV4 => {
+    const resolve = once(build);
+
     return {
         doGenerate: async (options) => resolve().then((model) => model.doGenerate(options)),
         doStream: async (options) => resolve().then((model) => model.doStream(options)),
@@ -782,8 +802,15 @@ const createAi = (options: LunoraAiOptions): LunoraAi => {
 
     const resolveModelId = (modelId: string, modelOptions: AiModelOptions | undefined): LanguageModel => {
         if (!isGatewayModelId(modelId)) {
-            // Unlisted provider settings are forwarded to `binding.run`'s options.
-            return modelOptions?.rejectIfBusy === undefined ? workersai(modelId) : workersai(modelId, { rejectIfBusy: modelOptions.rejectIfBusy });
+            // Unlisted provider settings are forwarded to `binding.run`'s options. The
+            // provider routes `@cf/…` ids through a gateway too, so they carry the same
+            // correlation fields a slug does.
+            const settings = {
+                ...(modelOptions?.rejectIfBusy === undefined ? {} : { rejectIfBusy: modelOptions.rejectIfBusy }),
+                ...(gatewayMetadataFields === undefined ? {} : { metadata: gatewayMetadataFields }),
+            };
+
+            return Object.keys(settings).length === 0 ? workersai(modelId) : workersai(modelId, settings);
         }
 
         if (proxy !== undefined) {
@@ -817,12 +844,13 @@ const createAi = (options: LunoraAiOptions): LunoraAi => {
             return proxy.embedding(modelId);
         }
 
-        const factory = workersai.textEmbeddingModel;
+        // An Agents SDK provider names it `embedding`; `textEmbeddingModel` is its deprecated alias.
+        const factory = workersai.embedding ?? workersai.textEmbeddingModel;
 
         if (typeof factory !== "function") {
             throw new LunoraError(
                 "INTERNAL",
-                "@lunora/ai: the Workers AI provider does not expose `textEmbeddingModel`; pass an AI SDK EmbeddingModel (e.g. from @ai-sdk/openai) to embed()",
+                "@lunora/ai: the Workers AI provider exposes neither `embedding` nor `textEmbeddingModel`; pass an AI SDK EmbeddingModel (e.g. from @ai-sdk/openai) to embed()",
             );
         }
 

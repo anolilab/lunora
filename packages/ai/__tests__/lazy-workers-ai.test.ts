@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { AiBindingLike } from "../src/types";
+import type { AiBindingLike, WorkersAiProviderLike } from "../src/types";
 
 const loaded = vi.hoisted(() => vi.fn<() => void>());
 
@@ -81,5 +81,19 @@ describe("lazy Agents SDK provider", () => {
         await model.doGenerate({ prompt: [{ content: [{ text: "hi", type: "text" }], role: "user" }] }).catch(() => {});
 
         expect(run).toHaveBeenCalledWith(MODEL_ID, expect.anything(), expect.anything());
+    });
+
+    it("resolves a string embedding id through a supplied Agents SDK provider's `embedding`", async () => {
+        expect.assertions(3);
+
+        const { createAI } = await import("agents/models/ai-sdk");
+        const real = createAI({ binding });
+        const embedding = vi.spyOn(real, "embedding");
+        const legacy = vi.spyOn(real, "textEmbeddingModel");
+        const model = createAi({ provider: real as unknown as WorkersAiProviderLike }).embeddingModel(EMBEDDING_ID);
+
+        expect(embedding).toHaveBeenCalledWith(EMBEDDING_ID);
+        expect(legacy).not.toHaveBeenCalled();
+        expect((model as unknown as Record<string, unknown>).provider).toBe("cloudflare");
     });
 });

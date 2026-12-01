@@ -85,6 +85,19 @@ describe("provider construction from a binding", () => {
         expect(createAI.mock.calls[0]?.[0]?.binding).toBe(binding);
     });
 
+    it("builds a rejectIfBusy model's provider once across calls", async () => {
+        expect.assertions(1);
+
+        const model = createAi({ binding: fakeBinding() }).model("@cf/meta/llama", { rejectIfBusy: true }) as unknown as {
+            doGenerate: (options: never) => Promise<unknown>;
+        };
+
+        await model.doGenerate({} as never).catch(() => {});
+        await model.doGenerate({} as never).catch(() => {});
+
+        expect(createAI).toHaveBeenCalledTimes(1);
+    });
+
     it("hands a rejectIfBusy model its own provider over a wrapped binding", async () => {
         expect.assertions(4);
 

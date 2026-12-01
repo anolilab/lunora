@@ -178,7 +178,7 @@ describe("createAi", () => {
             expect(provider.embedCalls).toStrictEqual([]);
         });
 
-        it("throws a clear LunoraError when the provider has no textEmbeddingModel", () => {
+        it("throws a clear LunoraError when the provider has no embedding factory", () => {
             expect.assertions(2);
 
             const provider = ((modelId: string) => ({ __model: modelId }) as unknown as LanguageModel) as WorkersAiProviderLike;
@@ -186,7 +186,7 @@ describe("createAi", () => {
 
             // A LunoraError (not a raw TypeError) so the runtime's toErrorBody and the
             // CLI's renderLunoraError surface the curated catalog title/hint.
-            expect(() => ai.embeddingModel("@cf/baai/bge-base-en-v1.5")).toThrow(/does not expose `textEmbeddingModel`/);
+            expect(() => ai.embeddingModel("@cf/baai/bge-base-en-v1.5")).toThrow(/exposes neither `embedding` nor `textEmbeddingModel`/);
 
             let caught: unknown;
 

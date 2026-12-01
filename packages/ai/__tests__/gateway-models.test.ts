@@ -218,6 +218,17 @@ describe("gateway catalog models", () => {
         expect((binding.runCalls[0] as RunCall)[2]?.openaiEndpoint).toBeUndefined();
     });
 
+    it("carries the correlation metadata on a `@cf/…` call through the default gateway", async () => {
+        expect.assertions(1);
+
+        const binding = fakeBinding();
+        const ai = createAi({ binding, metadata: { functionPath: "chat:send", traceId: "a".repeat(32) } });
+
+        await generateText({ model: ai.model("@cf/meta/llama-3.1-8b-instruct"), prompt: "hi" });
+
+        expect((binding.runCalls[0] as RunCall)[2]?.gateway).toStrictEqual({ id: "default", metadata: { functionPath: "chat:send", traceId: "a".repeat(32) } });
+    });
+
     it("routes a `@cf/…` id through the account's `default` gateway when none is configured", async () => {
         expect.assertions(1);
 
