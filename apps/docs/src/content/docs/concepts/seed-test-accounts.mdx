@@ -32,7 +32,7 @@ The file lists users and, optionally, organizations. Passwords never go in it: a
 | `users[].email`, `name`   | Required. The email is the lookup key, matched in lowercase.                                                     |
 | `users[].role`            | Optional. Written after the create, because app `user.create.before` hooks often reset a role they do not allow. |
 | `users[].emailVerified`   | Optional, default `true`.                                                                                        |
-| `users[].data`            | Optional. App-defined `user.additionalFields`.                                                                   |
+| `users[].data`            | Optional. App-defined `user.additionalFields`; a column the auth plane owns (role, ban state, …) is ignored.     |
 | `users[].passwordEnv`     | Optional. Name of the environment variable holding the password.                                                 |
 | `organizations[].slug`    | Required, in the form the plane stores: lowercase letters, digits and single hyphens. Another form is refused.   |
 | `organizations[].owner`   | Required. Email of a user in the same file. The owner always holds the role `owner`.                             |

@@ -359,7 +359,9 @@ interface AuthAdmin {
      * invitation is minted first so the create is admitted. `role` is written again after the create, because app
      * `user.create.before` hooks commonly reset a role they do not allow. An existing user is never re-invited. Its
      * password is set (a credential account is linked when it has none), and its role, `emailVerified` and `data` are
-     * written only when given. `data.email` is ignored: `email` is the lookup key.
+     * written only when given. `data` reaches only the fields an app may set (its `additionalFields` and the plugin
+     * fields the create-user form offers); a column the auth plane owns, such as `email`, `name`, `role`, the ban state
+     * or a timestamp, is dropped, so the top-level arguments are the only way to set those.
      *
      * The password is never returned.
      */
@@ -1424,29 +1426,27 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
         ensureUser: async ({ data, email, emailVerified, name, password, role }) => {
             const wantedEmail = canonicalEmail(email);
             const wantedPassword = password === undefined || password === "" ? undefined : password;
-            // `email` is the lookup key, so a `data.email` must not move an existing account or override a new one.
-            const safeData = { ...data };
-
-            delete safeData["email"];
-            delete safeData["isAnonymous"];
-
-            // A field given at the top level is the one asked for; letting `data` carry another would flip the row on every run.
-            if (role !== undefined) {
-                delete safeData["role"];
-            }
-
-            if (emailVerified !== undefined) {
-                delete safeData["emailVerified"];
-            }
 
             // Checked before any write: `createUser` hashes whatever it is given, so a password the rules refuse would
             // otherwise leave a user (and an invitation) behind for the very call that reports the refusal.
-            const { holders, passwordEnabled } = await withContext(async (context_) => {
+            const { holders, passwordEnabled, safeData } = await withContext(async (context_) => {
                 if (wantedPassword !== undefined) {
                     assertPasswordLength(context_, wantedPassword);
                 }
 
-                return { holders: await canonicalHolders(context_.adapter, wantedEmail), passwordEnabled: context_.options.emailAndPassword?.enabled === true };
+                // The same fields the create-user form offers: a seed file's `data` that names ban state, a role or the
+                // address would otherwise change account controls the top-level arguments never asked for.
+                const settable = new Set(
+                    buildUserFields((getAuthTables(context_.options)["user"]?.fields ?? {}) as Parameters<typeof buildUserFields>[0]).map(
+                        (field) => field.name,
+                    ),
+                );
+
+                return {
+                    holders: await canonicalHolders(context_.adapter, wantedEmail),
+                    passwordEnabled: context_.options.emailAndPassword?.enabled === true,
+                    safeData: Object.fromEntries(Object.entries(data ?? {}).filter(([key]) => settable.has(key))),
+                };
             });
 
             if (holders.length > 1) {

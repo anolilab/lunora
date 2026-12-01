@@ -15,6 +15,25 @@ const SECRET = "x".repeat(32);
 const PASSWORD = "a".repeat(16);
 const NEXT_PASSWORD = "b".repeat(16);
 
+/** An app-defined column, the kind `data` exists to carry. */
+const APP_FIELDS = { user: { additionalFields: { plan: { required: false, type: "string" } } } };
+
+/** Columns the auth plane owns, each set to a value that would change the account if `data` reached it. */
+const OWNED_FIELDS = {
+    banExpires: new Date(0),
+    banned: true,
+    banReason: "seeded",
+    createdAt: new Date(0),
+    email: "other@example.com",
+    emailVerified: true,
+    id: "forged-id",
+    isAnonymous: true,
+    name: "Mallory",
+    plan: "pro",
+    role: "admin",
+    updatedAt: new Date(0),
+};
+
 const seedMemoryDatabase = (): Record<string, unknown[]> => {
     return { account: [], session: [], signUpInvitation: [], user: [], verification: [] };
 };
@@ -162,10 +181,12 @@ describe("authAdmin.ensureUser", () => {
     it("updates role, emailVerified and data on an existing user, and keeps the address it was found by", async () => {
         expect.assertions(3);
 
+        build([admin()], APP_FIELDS);
+
         await adminApi.ensureUser({ email: "ada@example.com", name: "Ada" });
 
         const { created, user } = await adminApi.ensureUser({
-            data: { email: "other@example.com", name: "Ada Lovelace" },
+            data: { email: "other@example.com", plan: "pro" },
             email: "ada@example.com",
             emailVerified: true,
             name: "Ada",
@@ -173,8 +194,38 @@ describe("authAdmin.ensureUser", () => {
         });
 
         expect(created).toBe(false);
-        expect(user).toMatchObject({ email: "ada@example.com", emailVerified: true, name: "Ada Lovelace", role: "admin" });
+        expect(user).toMatchObject({ email: "ada@example.com", emailVerified: true, plan: "pro", role: "admin" });
         expect(database["user"]).toHaveLength(1);
+    });
+
+    it("writes only app-settable fields from data when it creates a user", async () => {
+        expect.assertions(4);
+
+        build([admin()], APP_FIELDS);
+
+        const { created, user } = await adminApi.ensureUser({ data: OWNED_FIELDS, email: "ada@example.com", name: "Ada" });
+        const [row] = database["user"] as Record<string, unknown>[];
+
+        expect(created).toBe(true);
+        expect(user).toMatchObject({ banned: false, emailVerified: false, name: "Ada", plan: "pro" });
+        expect(row).toMatchObject({ banned: false, emailVerified: false, name: "Ada", plan: "pro" });
+        expect(row?.["role"]).not.toBe("admin");
+    });
+
+    it("leaves the account controls of an existing user alone when data names them", async () => {
+        expect.assertions(5);
+
+        build([admin()], APP_FIELDS);
+
+        const first = await adminApi.ensureUser({ email: "ada@example.com", name: "Ada" });
+        const { created, user } = await adminApi.ensureUser({ data: OWNED_FIELDS, email: "ada@example.com", name: "Ada" });
+        const [row] = database["user"] as Record<string, unknown>[];
+
+        expect(created).toBe(false);
+        expect(user.id).toBe(first.user.id);
+        expect(row).toMatchObject({ banned: false, emailVerified: false, id: first.user.id, name: "Ada", plan: "pro" });
+        expect(row?.["role"]).not.toBe("admin");
+        expect(row?.["createdAt"]).not.toStrictEqual(OWNED_FIELDS.createdAt);
     });
 
     it("lets the top-level role and emailVerified win over the same keys in data, on create and on re-run", async () => {
