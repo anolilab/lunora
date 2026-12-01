@@ -38,6 +38,7 @@ import {
 import type { LocalHyperdrive } from "@lunora/config/cloudflare";
 import { describeWithheld, reconcileStudioAssets, resolveRemoteEnabled, startLocalHyperdrive, wranglerCodegenInputs } from "@lunora/config/cloudflare";
 
+import type { ApiSpec } from "../../util/api-spec";
 import { parseApiSpec } from "../../util/api-spec";
 import { writeBindingManifestFile } from "../../util/binding-manifest-file";
 import type { CodegenWatcherHandle } from "../../util/codegen-watch";
@@ -1019,6 +1020,26 @@ const answerIncumbent = async (cwd: string, logger: Logger): Promise<{ code: num
     return { code: await answerExistingServer(logger, incumbent) };
 };
 
+/**
+ * Throw for a bad `--api-spec` or `--target` before a running server is answered, so a bad flag fails
+ * the same way with or without one. The target is resolved only when `--target` was given: the
+ * resolver reads the codegen-backed config, which a plain second start that only answers the
+ * incumbent skips.
+ */
+const validateStartFlags = (cwd: string, options: Pick<DevOptions, "apiSpec" | "target">): ApiSpec | undefined => {
+    const apiSpec = parseApiSpec(options.apiSpec);
+
+    if (options.target !== undefined) {
+        const resolvedTarget = resolveDevTargetOrError(cwd, options.target);
+
+        if (resolvedTarget.target === undefined) {
+            throw new Error(resolvedTarget.error ?? "unknown deploy target");
+        }
+    }
+
+    return apiSpec;
+};
+
 /** `lunora dev` handler (lazy-loaded via the command's `loader`). */
 const execute: CommandHandler<DevOptions> = defineHandler<DevOptions>(async ({ argument, cwd, logger, options }) => {
     const json = options.json === true;
@@ -1091,10 +1112,12 @@ const execute: CommandHandler<DevOptions> = defineHandler<DevOptions>(async ({ a
         return startBackground({ cwd, jsonLogs, logger, options, remote });
     }
 
+    const apiSpec = validateStartFlags(cwd, options);
+
     return (
         (await answerIncumbent(cwd, logger)) ??
         runDevCommand({
-            apiSpec: parseApiSpec(options.apiSpec),
+            apiSpec,
             cwd,
             emitBindings: options.emitBindings,
             inspectorPort: options.inspectorPort,

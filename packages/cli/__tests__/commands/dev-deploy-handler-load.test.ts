@@ -21,6 +21,25 @@ vi.mock(import("../../src/commands/deploy/handler"), () => {
     return { provisionBindings: deployHandler.provisionBindings };
 });
 
+const targetResolver = vi.hoisted(() => {
+    return { calls: 0 };
+});
+
+// Counts the calls and still resolves: the codegen-backed config read behind it is what a second start
+// that only answers the incumbent must not pay for.
+vi.mock(import("../../src/util/deploy-target-resolve"), async (importOriginal) => {
+    const actual = await importOriginal();
+
+    return {
+        ...actual,
+        resolveDevTargetOrError: (...arguments_: Parameters<typeof actual.resolveDevTargetOrError>) => {
+            targetResolver.calls += 1;
+
+            return actual.resolveDevTargetOrError(...arguments_);
+        },
+    };
+});
+
 const { execute } = await import("../../src/commands/dev/handler");
 
 let workdir: string;
@@ -31,6 +50,7 @@ describe("lunora dev and the deploy handler", () => {
         // Under a detected AI agent the start takes the background path, which has its own live-record
         // check; the foreground start is the one under test.
         vi.stubEnv("LUNORA_AGENT_MODE", "0");
+        targetResolver.calls = 0;
     });
 
     afterEach(() => {
@@ -64,5 +84,48 @@ describe("lunora dev and the deploy handler", () => {
         expect(deployHandler.evaluated).toBe(false);
         // The early check only reads: the incumbent's record is untouched.
         expect(readDevServerState(workdir)?.pid).toBe(process.ppid);
+    });
+
+    describe("beside a running server", () => {
+        const holdProject = (): void => {
+            writeFileSync(join(workdir, "wrangler.jsonc"), `{ "name": "app", "main": "lunora/server.ts" }\n`);
+            // Another live process (the runner's parent) holds the project; port 1 refuses.
+            writeDevServerState(workdir, { mode: "cli", pid: process.ppid, url: "http://127.0.0.1:1" });
+        };
+
+        // `--format json` puts the thrown message in the envelope, where the two runs can be compared.
+        const startWith = async (options: Partial<DevOptions>) =>
+            runExecute<DevOptions & { format: string }>(execute, { commandName: "dev", cwd: workdir, options: { format: "json", ...options } });
+
+        it.each([
+            ["an invalid --api-spec", { apiSpec: "yaml" }],
+            ["an unknown --target", { target: "no-such-target" }],
+        ] satisfies [string, Partial<DevOptions>][])("rejects %s as it does without one", async (_label, options) => {
+            expect.assertions(4);
+
+            writeFileSync(join(workdir, "wrangler.jsonc"), `{ "name": "app", "main": "lunora/server.ts" }\n`);
+
+            const alone = await startWith(options);
+
+            holdProject();
+
+            const beside = await startWith(options);
+
+            expect(alone.code).not.toBe(0);
+            expect(alone.document?.error).toBeDefined();
+            expect(beside.code).toBe(alone.code);
+            expect(beside.document?.error).toBe(alone.document?.error);
+        });
+
+        it("answers a valid start without resolving the deploy target", async () => {
+            expect.assertions(2);
+
+            holdProject();
+
+            const outcome = await startWith({ apiSpec: "openapi" });
+
+            expect(outcome.code).toBe(EXIT_CODE.UNAVAILABLE);
+            expect(targetResolver.calls).toBe(0);
+        });
     });
 });
