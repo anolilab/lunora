@@ -12,8 +12,8 @@ counts and ratios are exact. Nothing was measured on workerd. celld was out of s
 | C1  | Every run probes `pnpm`/`bun`/`yarn`/`npm --version` when there is no lock file and no launching manager | `packages/cli/src/cli.ts` (end of `runCli`), `packages/config/src/package-manager.ts` | M: `--help` 925 ms vs 234 ms; `dev` start 1,549 ms incl. exit                                          | S      | shipped, #1755                                                                       |
 | C2  | Light commands import the `@lunora/config` root barrel, which loads codegen, ts-morph and advisor        | `commands/{view,logs,link,env,rules,prepare}/handler.ts`, `util/tui-prompts.tsx`      | M: `view` 631 modules, 445 ms, 65 MB heap; root barrel 279 ms / 54.6 MB vs `config/cli` 49 ms / 7.5 MB | S–M    | partly shipped, #1772 and #1779: `link`, `logs`, `env`, `prepare` still load codegen |
 | C3  | `dev status/stop/logs` load the deploy and migrate graph through a static `provisionBindings` import     | `commands/dev/handler.ts`                                                             | M: `dev status` 1,182 modules, 570 ms, 266 MB RSS                                                      | S      | shipped, #1772                                                                       |
-| C4  | `lunora codegen` runs a second full binding inference for the export-gap warning                         | `commands/codegen/handler.ts`                                                         | M: 322 ms of 4.0 s on a 1,000-procedure app                                                            | M      | — (check against #1752 first)                                                        |
-| C5  | The binding scan resolves every bare import without a resolution cache                                   | `config/src/replica-export-graph.ts`                                                  | M: 213 package.json reads, 1,216 stats per run on 201 files                                            | S      | — (same file as #1752)                                                               |
+| C4  | `lunora codegen` runs a second full binding inference for the export-gap warning                         | `commands/codegen/handler.ts`                                                         | M: 322 ms of 4.0 s on a 1,000-procedure app                                                            | M      | shipped, #1782                                                                       |
+| C5  | The binding scan resolves every bare import without a resolution cache                                   | `config/src/replica-export-graph.ts`                                                  | M: 213 package.json reads, 1,216 stats per run on 201 files                                            | S      | shipped, #1782                                                                       |
 | C6  | A second `lunora dev` scans bindings before saying a server is already running                           | `commands/dev/handler.ts`                                                             | M: 480 ms                                                                                              | S      | shipped, #1772                                                                       |
 | C7  | `--help` floor: `@visulima/fs` barrel and all 8 SDK generators load for metadata                         | `config/cli`, `commands/sdk/index.ts`                                                 | M: 106 ms over bare node, about 30 ms removable (E)                                                    | S      | shipped, #1779 (the `@visulima/fs` barrel stays)                                     |
 
@@ -26,7 +26,7 @@ counts and ratios are exact. Nothing was measured on workerd. celld was out of s
 | G3  | Any codegen throw in watch mode drops the project, so the fixing save is a cold start                      | `vite/src/codegen-plugin.ts`, `rspack/src/plugin.ts`                                            | M: 7–8 s vs 2–3 s                                                                 | S–M    | shipped, #1762 |
 | G4  | Generated modules are invalidated and the worker gets a full reload even when `_generated/` did not change | `vite/src/codegen-plugin.ts`                                                                    | E: second worker evaluation per save                                              | S      | shipped, #1777 |
 | G5  | Each refresh reads and hashes every tsconfig source and re-resolves every import                           | `codegen/src/codegen-project.ts`                                                                | M: about 50 ms of a 210 ms refresh                                                | S      | shipped, #1754 |
-| G6  | The codegen bench resolves nothing (all returns `unknown`) and has no edited-save case                     | `codegen/__bench__/run-codegen.bench.ts`                                                        | M: bench 559 ms vs about 7 s real                                                 | S      | —              |
+| G6  | The codegen bench resolves nothing (all returns `unknown`) and has no edited-save case                     | `codegen/__bench__/run-codegen.bench.ts`                                                        | M: bench 559 ms vs about 7 s real                                                 | S      | shipped, #1781 |
 
 ## Worker request path
 
@@ -55,7 +55,7 @@ counts and ratios are exact. Nothing was measured on workerd. celld was out of s
 | N4  | A queue delivers one batch per poll; the pending count scans every due row                                        | `platform-node/src/node-queue-host.ts`, `node-mail-host.ts`    | E: 10 mails/s ceiling; M: count 20.9 ms at 1M rows                         | S      | shipped, #1757 |
 | N5  | `ShardKvStore.list` scans and deserialises the whole table and ignores `limit`                                    | `platform-node/src/node-kv-store.ts`, `node-shard-state.ts`    | M: 45.5 ms at 100k keys vs 0.026 ms as a range                             | S      | shipped, #1757 |
 | N6  | R2 `list` reads and sorts the whole directory per page                                                            | `platform-node/src/node-r2-bucket.ts`                          | M: 14.6 ms per page at 20k objects, 772 ms full walk                       | M      | —              |
-| N7  | Shard reads are refused with 503 while a mutation's transaction awaits I/O (investigate)                          | `platform-node/src/node-shard-host.ts`                         | not measured                                                               | M      | —              |
+| N7  | Shard reads are refused with 503 while a mutation's transaction awaits I/O (investigate)                          | `platform-node/src/node-shard-host.ts`                         | not measured                                                               | M      | shipped, #1784 |
 | N8  | Workflow host `terminated` set never shrinks; optional hosts load eagerly                                         | `platform-node/src/node-workflow-host.ts`                      | M: 498 modules, 110–200 ms import                                          | S      | —              |
 | N9  | `dead` scheduler rows are never swept on Node                                                                     | `platform-node/src/node-scheduler-host.ts`                     | not measured                                                               | S      | —              |
 
@@ -98,7 +98,7 @@ No leak: heap after a forced GC flattens within about 50 saves (apps/cloud, save
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------- |
 | M1  | The cached codegen Project is most of the dev process                                                                                                                                                                                   | 576–591 MB retained on apps/cloud, 487 MB on a 1,000-procedure app | —                                                          |
 | M2  | A second ts-morph Project stays alive in dev: the binding scan's module-level `lastScan` (`config/src/infer-bindings.ts`)                                                                                                               | 119 MB on apps/cloud, 84 MB at 1,000 procedures                    | — (a deliberate time-for-memory cache; same file as #1752) |
-| M3  | Most of the Project is dependency typings, not the app: on apps/cloud the app is 3.3 of 21.5 M characters; drizzle-orm (413 files) and kysely (266 files) arrive through the typings of `@lunora/do`, `@lunora/d1` and `server/drizzle` | Grouped program source text                                        | — (options measured, see third pass)                       |
+| M3  | Most of the Project is dependency typings, not the app: on apps/cloud the app is 3.3 of 21.5 M characters; drizzle-orm (413 files) and kysely (266 files) arrive through the typings of `@lunora/do`, `@lunora/d1` and `server/drizzle` | Grouped program source text                                        | shipped, #1783 and #1787                                   |
 | M4  | `findReferencesAsNodes` makes the Project build a second program and checker                                                                                                                                                            | +15–19 MB                                                          | —                                                          |
 | M5  | RSS sits far above the heap: one-shot `codegen` peaks at 1.27–1.53 GB against a 530–640 MB heap; the Vite dev process ranges 1.6–3.7 GB                                                                                                 | `/usr/bin/time -l`, `ps`                                           | — (follows from M1)                                        |
 | M6  | `migrate generate`, `sdk generate` and `init` stay under 420 MB and 1.4 s                                                                                                                                                               | 3 runs each                                                        | fine                                                       |
@@ -225,5 +225,50 @@ Looked at and not recommended:
 - **Node metrics flush dropped on a host refusal**: documented as deliberate in `function-metrics.ts` (a
   retry after a partial multi-statement write would double count).
 
-Still open: C4, C5, G6, the rest of C2 (the four commands above), the D1 snapshot after a wake, N7, and the
-drizzle typings restructure.
+## Sixth pass, 2026-11-30
+
+- **C4 and C5, #1782.** `lunora codegen`'s export-gap warning calls `inferExportedClasses` and no longer runs the
+  capability scan: 41.0 → 0.9 ms on a generated 200-file project (the audit's 322 ms on a 1,000-procedure app was
+  not reproduced; that fixture has no capability imports). The binding scan resolves bare imports through a
+  module resolution cache that lives for one inference: 122.7 → 48.4 ms with 848 aliased imports reached from the
+  entry, no change on a plain project.
+- **G6, #1781.** The bench fixture imported its builders from a module that does not export them, so 200 of 200
+  procedures were `unknown` and type inference never ran. It now resolves (0 `unknown`), has two edited-save
+  cases, and a normal test fails the run when a procedure comes out as `unknown`. Large cold 323 → 1,101 ms,
+  warm 276 → 1,003 ms, reused Project 123 → 181 ms; edited body 421 ms, edited return type 588 ms.
+- **N7, #1784.** On the Node host a query waits for an open mutation and a mutation waits for running queries
+  (`ShardHost.runShared`, a reader/writer lock; `ShardDO.isQueryFunction`, emitted by codegen). 50 concurrent
+  queries during an open mutation: 50 × 503 before, 50 × 200 after; 1,000 sequential queries on an idle shard within
+  about ±1% (median). Subscription refreshes, alarms and the request-log write still rely on the 503 and their
+  own retries. Review found and fixed: a gated query must re-pin its request scope (it could run under another
+  caller's identity), a joined seed must not hold the gate while waiting, a tagged query's dedup lookup and write
+  belong inside the gate, and an upgrade whose read returned must not wait forever.
+- **M3, drizzle typings, #1783 and #1787.** No root entry's declarations reach `drizzle-orm` any more;
+  `pnpm run dts:check` (`scripts/check-dts-drizzle-free.js`) fails with the import chain if one does. It is not
+  wired into CI. Compiler program of `examples/todo-app`: 725 → 280 files, 407 → 0 drizzle, 277 → 220 MB heap.
+  `examples/team-chat` (D1 `.global()` and auth): 1,314 → 872 files, 407 → 0 drizzle, 348 → 289 MB; its 266 kysely
+  files remain (better-auth's typings). What it took: `ShardDO.db` → `@lunora/do/drizzle`, the SQL-typed
+  shard-engine exports → `@lunora/shard-engine/sql`, `D1Client`'s drizzle members → `@lunora/d1/drizzle`, and an
+  opaque `SqlFragment` in `SqlDialect`. The trap: the declaration bundler emits a shared chunk per module reached
+  from two entries, with that module's imports, so moving an export to a subpath is not enough; the module that
+  declares it must not import a drizzle type.
+- **D1, snapshot after a wake: measured on workerd, not built.** A restored memo has no baseline, so a re-run
+  subscription gets a full `data` frame even when unchanged: 20 sockets × 5 subscriptions, one write outside
+  every range after an eviction, sent 60 snapshots (203 KB), all byte-identical to what the clients held; warm,
+  the same write sends nothing. A persisted result hash would let the server send `settled` instead (no client
+  change), at 8–9 µs per attachment write per socket (32 subscriptions) plus about 1 µs per KB hashed, on every
+  changed push; sending a frame costs 0.9 µs (3 KB) to 7 µs (60 KB), so the saving is bandwidth and client work,
+  not server CPU. Not recommended per push. A debounced write would be cheap but is only safe if an abnormal
+  Durable Object restart always closes its sockets, which is not verified.
+- **Dependencies, #1785 and #1788 (not a performance item, recorded here because it changed the baseline).** Every
+  minor and patch update, 12 majors, and `pnpm audit` from 21 advisories to 1 (minimatch GHSA-g3hv-75wg-m249,
+  blocked by `eslint-plugin-import-x` until `@anolilab/eslint-config` moves). Reverted because they need code
+  changes: pglite 0.6, es-module-lexer 3, creem 2, `@c15t/react` 3, `@polar-sh/sdk` 1. Not attempted: vitest 5 with
+  codspeed 6, expo 58, tsrs. jsdom 31 made `html-to-image`'s style copy about ten times slower, which pushed a
+  studio test that ran the real PNG export past its 30 s limit in CI; #1788 makes that test force the failure.
+  Upstream, not fixed: `html-to-image` 1.11.13 has no rejection handler on `img.decode()`, so a decode failure after
+  load would leave a PNG export pending.
+
+Still open: the rest of C2 (`link`, `logs`, `env`, `prepare`), D2 (owner decision), the wake snapshot above,
+wiring `dts:check` into CI, and on the Node host the paths that still rely on the 503 (subscription refresh,
+alarms, request log).
