@@ -373,3 +373,141 @@ describe("createSqlCtxDb deleteMany", () => {
         expect(sent.some((statement) => statement.includes(" IN ("))).toBe(false);
     });
 });
+
+describe("createSqlCtxDb deleteMany with a per-id verify", () => {
+    let verifyHarness: ReturnType<typeof createSqliteBatchHarness>;
+
+    beforeEach(() => {
+        verifyHarness = createSqliteBatchHarness();
+    });
+
+    afterEach(() => {
+        verifyHarness.close();
+    });
+
+    const owned = notes({}, { ownerId: col("string") });
+    const ownedByU1 = (row: Record<string, unknown>): boolean => row["ownerId"] === "u1";
+    const verifyAll = (ids: ReadonlyArray<string>): ReadonlyMap<string, (row: Record<string, unknown>) => boolean> => new Map(ids.map((id) => [id, ownedByU1]));
+    const seed = async (writer: ReturnType<typeof createSqlCtxDb>, count: number): Promise<string[]> =>
+        ((await writer.insertMany?.(
+            "notes",
+            documents(count).map((document) => {
+                return { ...document, ownerId: "u1" };
+            }),
+        )) ?? []) as string[];
+    const storedIds = (): unknown[] => rowsOf(verifyHarness.database, `SELECT "id" FROM "notes" ORDER BY "n"`).map((row) => row["id"]);
+    const deleteRecords = (): unknown[] =>
+        rowsOf(verifyHarness.database, `SELECT "id" FROM "${CDC_LOG_TABLE}" WHERE "op" = 'delete' ORDER BY "seq"`).map((row) => row["id"]);
+
+    it("reads the checked rows once, takes each verify on its read row, and deletes them in one guarded batch", async () => {
+        expect.assertions(4);
+
+        const { calls, exec, reset, statements } = recording(verifyHarness.exec);
+        const writer = createSqlCtxDb({ cdc: true, clock: () => 1, dialect, exec, schema: owned });
+        const ids = await seed(writer, 50);
+        const seen: unknown[] = [];
+
+        reset();
+        await writer.deleteMany?.("notes", ids, {
+            verify: new Map(
+                ids.map((id) => [
+                    id,
+                    (row: Record<string, unknown>) => {
+                        seen.push(row["n"]);
+
+                        return ownedByU1(row);
+                    },
+                ]),
+            ),
+        });
+
+        expect(calls).toStrictEqual({ all: 1, batch: 1, run: 0 });
+        expect(seen).toStrictEqual(documents(50).map((document) => document["n"]));
+        expect(statements.filter((statement) => statement.startsWith(`DELETE FROM "notes" WHERE "id" IS ? AND "_version" IS ?`))).toHaveLength(50);
+        expect({ left: storedIds(), records: deleteRecords() }).toStrictEqual({ left: [], records: ids });
+    });
+
+    it("refuses with delete's FORBIDDEN before deleting any row when one read row fails its verify", async () => {
+        expect.assertions(3);
+
+        const { calls, exec, reset } = recording(verifyHarness.exec);
+        const writer = createSqlCtxDb({ clock: () => 1, dialect, exec, schema: owned });
+        const ids = await seed(writer, 5);
+
+        verifyHarness.database.prepare(`UPDATE "notes" SET "ownerId" = 'u2' WHERE "id" = ?`).run(ids[3] as string);
+        reset();
+
+        await expect(writer.deleteMany?.("notes", ids, { verify: verifyAll(ids) })).rejects.toMatchObject({
+            code: "FORBIDDEN",
+            message: "delete denied by policy",
+        });
+        expect(calls.batch).toBe(0);
+        expect(storedIds()).toStrictEqual(ids);
+    });
+
+    it("does not delete a row handed to someone else after the read: its batch aborts and delete refuses it on its re-read", async () => {
+        expect.assertions(3);
+
+        let target = "";
+        let moved = false;
+        const writer = createSqlCtxDb({
+            cdc: true,
+            clock: () => 1,
+            dialect,
+            exec: {
+                ...verifyHarness.exec,
+                batch: async (statements) => {
+                    if (!moved && target !== "" && statements.some((statement) => statement.params.includes(target))) {
+                        moved = true;
+                        // A concurrent write hands the row to u2 between the verdict and the batch.
+                        verifyHarness.database
+                            .prepare(`UPDATE "notes" SET "ownerId" = 'u2', "_version" = COALESCE("_version", 0) + 1 WHERE "id" = ?`)
+                            .run(target);
+                    }
+
+                    await (verifyHarness.exec.batch as NonNullable<SqlCtxExec["batch"]>)(statements);
+                },
+            },
+            schema: owned,
+        });
+        const ids = await seed(writer, 5);
+
+        target = ids[2] as string;
+
+        await expect(writer.deleteMany?.("notes", ids, { verify: verifyAll(ids) })).rejects.toMatchObject({
+            code: "FORBIDDEN",
+            message: "delete denied by policy",
+        });
+        // The rows ahead of it went one by one, as looped single deletes leave them; the moved row and the rest stay.
+        expect(storedIds()).toStrictEqual(ids.slice(2));
+        expect(deleteRecords()).toStrictEqual(ids.slice(0, 2));
+    });
+
+    it("keeps the unguarded IN delete for ids without a verify in the same call", async () => {
+        expect.assertions(2);
+
+        const { exec, reset, statements } = recording(verifyHarness.exec);
+        const writer = createSqlCtxDb({ clock: () => 1, dialect, exec, schema: owned });
+        const ids = await seed(writer, 4);
+
+        reset();
+        await writer.deleteMany?.("notes", ids, { verify: verifyAll(ids.slice(0, 1)) });
+
+        expect(statements.filter((statement) => isBatchedDelete(statement))).toHaveLength(1);
+        expect(storedIds()).toStrictEqual([]);
+    });
+
+    it("passes each verify to delete on the per-row path and to a single delete", async () => {
+        expect.assertions(3);
+
+        const triggered = notes({ triggerMap: { t: { handler: async () => undefined, op: "delete", timing: "after" } } }, { ownerId: col("string") });
+        const writer = createSqlCtxDb({ clock: () => 1, dialect, exec: verifyHarness.exec, schema: triggered });
+        const ids = await seed(writer, 3);
+
+        verifyHarness.database.prepare(`UPDATE "notes" SET "ownerId" = 'u2' WHERE "id" = ?`).run(ids[1] as string);
+
+        await expect(writer.deleteMany?.("notes", ids, { verify: verifyAll(ids) })).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await expect(writer.delete("notes", ids[1] as string, { verify: ownedByU1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+        expect(storedIds()).toStrictEqual(ids.slice(1));
+    });
+});

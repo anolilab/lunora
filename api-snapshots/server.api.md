@@ -6635,6 +6635,7 @@ interface DatabaseWriterLike {
     count: (tableName: string, whereOrArgs?: CountArgs | WhereInput) => Promise<number>;
     delete: (table: string, id: string, options?: {
         hard?: boolean;
+        verify?: DeleteVerifier;
     }) => Promise<void>;
     deleteAll?: (tableName: string, options?: {
         chunkSize?: number;
@@ -6644,6 +6645,7 @@ interface DatabaseWriterLike {
     }>;
     deleteMany: (table: string, ids: ReadonlyArray<string>, options?: {
         limit?: number;
+        verify?: ReadonlyMap<string, DeleteVerifier>;
     }) => Promise<{
         deleted: number;
     }>;
@@ -6689,6 +6691,7 @@ interface DatabaseWriterLike {
     }>;
     patchMany: (table: string, patches: ReadonlyArray<{
         id: string;
+        options?: PatchWriteOptions;
         patch: Record<string, unknown>;
     }>, options?: {
         limit?: number;
@@ -6749,6 +6752,12 @@ interface DefinePluginFunction {
     };
     <TExtension extends Record<string, TableDefinition>, TContextIn = unknown, TContextOut = TContextIn>(key: string, options: DefinePluginOptions<TExtension, TContextIn, TContextOut>): Plugin<TExtension, TContextIn, TContextOut>;
 }
+```
+
+### `DeleteVerifier` (type)
+
+```ts
+type DeleteVerifier = (row: Record<string, unknown>) => boolean;
 ```
 
 ### `DocPathValue` (type)

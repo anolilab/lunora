@@ -181,6 +181,12 @@ export interface SchemaLike {
  */
 export type PatchVerifier = (previous: Record<string, unknown>, next: Record<string, unknown>) => boolean;
 
+/**
+ * Decides whether a row may be deleted, given the row as the store read it just before deleting it. The RLS gate
+ * passes one so its delete policy is taken again on that read: the row can change after the gate's own read.
+ */
+export type DeleteVerifier = (row: Record<string, unknown>) => boolean;
+
 /** Optional extras for a single `patch` call. */
 export interface PatchWriteOptions {
     /** Checked on every attempt, after operators resolve and before the write; `false` raises FORBIDDEN. */
@@ -863,8 +869,11 @@ export interface DatabaseWriterLike {
      * `skipOnDelete` removes the row without running the schema's `onDelete` actions (cascade, set null,
      * restrict). Delete triggers still fire, as insert triggers do on an import. Only a data restore uses
      * it: its file already says what every table holds, and a cascade would reach tables the file does not name.
+     *
+     * `verify` is taken on the row as the store reads it just before deleting it, as `patch`'s is; `false`
+     * raises FORBIDDEN and deletes nothing.
      */
-    delete: (table: string, id: string, options?: { hard?: boolean; skipOnDelete?: boolean }) => Promise<void>;
+    delete: (table: string, id: string, options?: { hard?: boolean; skipOnDelete?: boolean; verify?: DeleteVerifier }) => Promise<void>;
 
     deleteAll?: (tableName: string, options?: { chunkSize?: number; hard?: boolean }) => Promise<{ deleted: number }>;
 
@@ -873,11 +882,14 @@ export interface DatabaseWriterLike {
      * committed batch, or after each row on a per-row path. A call can remove some rows and then fail; the caller
      * announces ids as they settle, or rows that stay removed would never reach its subscribers. The shard writer's
      * own `deleteMany` does not read it: its rows roll back with the DO transaction and announce themselves.
+     *
+     * `verify` maps an id to the `delete` verdict for that row, taken as `delete` takes it; an id it does not name
+     * is deleted unchecked.
      */
     deleteMany?: (
         table: string,
         ids: ReadonlyArray<string>,
-        options?: { limit?: number; onStored?: (ids: ReadonlyArray<string>) => void },
+        options?: { limit?: number; onStored?: (ids: ReadonlyArray<string>) => void; verify?: ReadonlyMap<string, DeleteVerifier> },
     ) => Promise<{ deleted: number }>;
 
     /**
@@ -990,10 +1002,13 @@ export interface DatabaseWriterLike {
     /**
      * `onStored` is called synchronously with the ids of rows durably patched: after each committed batch, or after
      * each row on a per-row path, as `deleteMany`'s is. The shard writer's own `patchMany` does not read it.
+     *
+     * An entry's `options` are what `patch` takes for that row: its `verify` is taken on the row the store reads,
+     * exactly as for a single `patch`, on the batched path and on the per-row one.
      */
     patchMany?: (
         table: string,
-        patches: ReadonlyArray<{ id: string; patch: Record<string, unknown> }>,
+        patches: ReadonlyArray<{ id: string; options?: PatchWriteOptions; patch: Record<string, unknown> }>,
         options?: { limit?: number; onStored?: (ids: ReadonlyArray<string>) => void },
     ) => Promise<{ patched: number }>;
     patchWhere?: (tableName: string, args: { patch: Record<string, unknown>; where: WhereInput }, options?: { limit?: number }) => Promise<{ patched: number }>;

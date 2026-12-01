@@ -1459,6 +1459,37 @@ describe("rls — batch write path", () => {
         when: ({ auth, row }) => row?.["ownerId"] === auth.userId,
     });
 
+    it("delete hands the store the policy verdict, so a row handed to someone else after the check is refused", async () => {
+        expect.assertions(2);
+
+        const rows = [{ _id: "d1", ownerId: "u1", table: "documents" }];
+        const database = createFakeDatabase(rows);
+        const deleted: string[] = [];
+
+        // A store that reads the row just before deleting it and takes the verdict on that read; a concurrent
+        // write has handed the row to u2 between the RLS check and that read.
+        database.writer.delete = async (_table, id, options) => {
+            const row = rows.find((candidate) => candidate._id === id);
+
+            if (row !== undefined) {
+                row.ownerId = "u2";
+            }
+
+            const verify = (options as { verify?: (row: Record<string, unknown>) => boolean } | undefined)?.verify;
+
+            if (row !== undefined && verify !== undefined && !verify(row)) {
+                throw new LunoraError("FORBIDDEN", "delete denied by policy");
+            }
+
+            deleted.push(id);
+        };
+
+        const handler = lunora.mutation.use(rlsForTest<TestContext>([deletePolicy])).mutation(async ({ ctx }) => ctx.db.delete("documents", "d1"));
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "FORBIDDEN", name: "LunoraError" });
+        expect(deleted).toStrictEqual([]);
+    });
+
     it("deleteMany gates each id (per-id locate + policy) and deletes the authorized rows", async () => {
         expect.assertions(2);
 
@@ -1470,9 +1501,8 @@ describe("rls — batch write path", () => {
         const handler = lunora.mutation.use(rlsForTest<TestContext>([deletePolicy])).mutation(async ({ ctx }) => ctx.db.deleteMany("documents", ["d1", "d2"]));
 
         await expect(handler.handler(makeContext(database, "u1"), {})).resolves.toStrictEqual({ deleted: 2 });
-        // The middleware loops per-id through the single-delete gate (mixed
-        // routing precludes one batch call), so each row is gated + deleted.
-        expect(database.calls.filter((call) => call.method === "delete")).toHaveLength(2);
+        // Each id is located + gated, then the authorized rows go to the writer as one batch.
+        expect(database.calls.filter((call) => call.method === "deleteMany").map((call) => call.args)).toStrictEqual([["d1", "d2"]]);
     });
 
     it("deleteMany denies the batch (FORBIDDEN) when a row fails its policy, before deleting it", async () => {
@@ -1507,8 +1537,18 @@ describe("rls — batch write path", () => {
 
         await handler.handler(makeContext(database, "u1"), {});
 
-        expect(database.calls.filter((call) => call.method === "patch")).toHaveLength(2);
-        expect(database.calls.some((call) => call.method === "patchMany")).toBe(false);
+        // One batch, each row carrying the policy's verdict for the store to take again on the row it reads.
+        expect(database.calls.some((call) => call.method === "patch")).toBe(false);
+        expect(
+            database.calls
+                .filter((call) => call.method === "patchMany")
+                .map((call) => (call.args as { id: string; options?: { verify?: unknown } }[]).map((entry) => [entry.id, typeof entry.options?.verify])),
+        ).toStrictEqual([
+            [
+                ["d1", "function"],
+                ["d2", "function"],
+            ],
+        ]);
     });
 
     it("patchMany denies the batch (FORBIDDEN) when a row fails its policy, before patching it", async () => {
@@ -2113,6 +2153,318 @@ describe("rls — batch write path", () => {
         // an internalMutation.
         await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "FORBIDDEN", name: "LunoraError" });
         expect(database.calls.some((call) => call.method === "delete")).toBe(false);
+    });
+});
+
+describe("rls — batch writes reach the writer as one call", () => {
+    const deleteOwn = definePolicy<TestContext>({
+        on: "delete",
+        table: "documents",
+        when: ({ auth, row }) => row?.["ownerId"] === auth.userId,
+    });
+
+    const updateOwn = definePolicy<TestContext>({
+        on: "update",
+        table: "documents",
+        when: ({ auth, row }) => row?.["ownerId"] === auth.userId,
+    });
+
+    const fiftyRows = (ownerOf: (index: number) => string) =>
+        Array.from({ length: 50 }, (_, index) => {
+            return { _id: `d${String(index)}`, ownerId: ownerOf(index), table: "documents" };
+        });
+
+    const writeCalls = (database: FakeDatabase) => database.calls.filter((call) => ["delete", "deleteMany", "patch", "patchMany"].includes(call.method));
+
+    it("deleteMany of 50 allowed policy rows is one writer deleteMany, ids in order", async () => {
+        expect.assertions(2);
+
+        const rows = fiftyRows(() => "u1");
+        const ids = rows.map((row) => row._id);
+        const database = createFakeDatabase(rows);
+
+        const handler = lunora.mutation.use(rlsForTest<TestContext>([deleteOwn])).mutation(async ({ ctx }) => ctx.db.deleteMany("documents", ids));
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).resolves.toStrictEqual({ deleted: 50 });
+        expect(writeCalls(database).map((call) => [call.method, call.args])).toStrictEqual([["deleteMany", ids]]);
+    });
+
+    it("patchMany of 50 rows on a table without a policy is one writer patchMany, entries in order", async () => {
+        expect.assertions(2);
+
+        const rows = Array.from({ length: 50 }, (_, index) => {
+            return { _id: `n${String(index)}`, table: "notes" };
+        });
+        const patches = rows.map((row, index) => {
+            return { id: row._id, patch: { body: String(index) } };
+        });
+        const database = createFakeDatabase(rows);
+
+        const handler = lunora.mutation.use(rlsForTest<TestContext>([updateOwn])).mutation(async ({ ctx }) => ctx.db.patchMany("notes", patches));
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).resolves.toStrictEqual({ patched: 50 });
+        expect(writeCalls(database).map((call) => [call.method, call.args])).toStrictEqual([["patchMany", patches]]);
+    });
+
+    it("patchMany sends policy rows in the same batch as the rest, each carrying its per-row store verdict", async () => {
+        expect.assertions(2);
+
+        // d1/d2 exist in the policy table (verified per row); "absent" is in no policy table, so it routes like
+        // a policy-less id and carries no verdict.
+        const database = createFakeDatabase([
+            { _id: "d1", ownerId: "u1", table: "documents" },
+            { _id: "d2", ownerId: "u1", table: "documents" },
+        ]);
+
+        const handler = lunora.mutation.use(rlsForTest<TestContext>([updateOwn])).mutation(async ({ ctx }) =>
+            ctx.db.patchMany("documents", [
+                { id: "d1", patch: { title: "a" } },
+                { id: "absent", patch: { title: "b" } },
+                { id: "d2", patch: { title: "c" } },
+            ]),
+        );
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).resolves.toStrictEqual({ patched: 3 });
+        expect(
+            writeCalls(database).map((call) => [
+                call.method,
+                (call.args as { id: string; options?: { verify?: unknown }; patch: unknown }[]).map((entry) => [
+                    entry.id,
+                    entry.patch,
+                    typeof entry.options?.verify,
+                ]),
+            ]),
+        ).toStrictEqual([
+            [
+                "patchMany",
+                [
+                    ["d1", { title: "a" }, "function"],
+                    ["absent", { title: "b" }, "undefined"],
+                    ["d2", { title: "c" }, "function"],
+                ],
+            ],
+        ]);
+    });
+
+    it("deleteMany hands each policy row's delete verdict to the writer, for the store to take on the row it deletes", async () => {
+        expect.assertions(3);
+
+        const database = createFakeDatabase([
+            { _id: "d1", ownerId: "u1", table: "documents" },
+            { _id: "d2", ownerId: "u1", table: "documents" },
+        ]);
+        const received: (ReadonlyMap<string, (row: Record<string, unknown>) => boolean> | undefined)[] = [];
+        const recordDeleteMany = database.writer.deleteMany;
+
+        database.writer.deleteMany = async (table, ids, options) => {
+            received.push((options as { verify?: ReadonlyMap<string, (row: Record<string, unknown>) => boolean> } | undefined)?.verify);
+
+            return recordDeleteMany(table, ids, options);
+        };
+
+        const handler = lunora.mutation
+            .use(rlsForTest<TestContext>([deleteOwn]))
+            .mutation(async ({ ctx }) => ctx.db.deleteMany("documents", ["d1", "absent", "d2"]));
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).resolves.toStrictEqual({ deleted: 3 });
+
+        const verify = received[0];
+
+        expect([...(verify?.keys() ?? [])]).toStrictEqual(["d1", "d2"]);
+        // A row handed to someone else between the gate and the delete fails its verdict there.
+        expect([verify?.get("d2")?.({ ownerId: "u1" }), verify?.get("d2")?.({ ownerId: "u2" })]).toStrictEqual([true, false]);
+    });
+
+    it("patchMany gates a repeated id on the row its earlier patch leaves, as a single patch after another would", async () => {
+        expect.assertions(3);
+
+        // Claimable rows may be patched by anyone; owned rows only by their owner.
+        const claimOrOwn = definePolicy<TestContext>({
+            on: "update",
+            table: "documents",
+            when: ({ auth, row }) => row?.["ownerId"] === auth.userId || row?.["claimable"] === true,
+        });
+        const rows = [
+            { _id: "d1", claimable: true, ownerId: "u2", table: "documents" },
+            { _id: "d2", ownerId: "u1", table: "documents" },
+        ];
+        const database = createFakeDatabase(rows);
+        const recordPatch = database.writer.patch;
+
+        // This fake applies a single patch, so the next gate reads what it left.
+        database.writer.patch = async (table, id, patchValue, writeOptions) => {
+            Object.assign(rows.find((row) => row._id === id) ?? {}, patchValue);
+
+            return recordPatch(table, id, patchValue, writeOptions);
+        };
+
+        const handler = lunora.mutation.use(rlsForTest<TestContext>([claimOrOwn])).mutation(async ({ ctx }) =>
+            ctx.db.patchMany("documents", [
+                { id: "d1", patch: { ownerId: "u1" } },
+                { id: "d2", patch: { title: "t" } },
+                // Against the stored row this hands an unowned row back unclaimable: denied. After the first patch it is u1's own.
+                { id: "d1", patch: { claimable: false } },
+            ]),
+        );
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).resolves.toStrictEqual({ patched: 3 });
+        expect(writeCalls(database).map((call) => [call.method, call.method === "patch" ? [call.tableOrId, call.args] : call.args])).toStrictEqual([
+            ["patchMany", [{ id: "d2", options: expect.any(Object), patch: { title: "t" } }]],
+            ["patch", ["d1", { ownerId: "u1" }]],
+            ["patch", ["d1", { claimable: false }]],
+        ]);
+        expect(rows[0]).toMatchObject({ claimable: false, ownerId: "u1" });
+    });
+
+    it("patchMany of 50 allowed policy rows is one writer patchMany, each entry carrying the policy's verdict", async () => {
+        expect.assertions(4);
+
+        const rows = fiftyRows(() => "u1");
+        const patches = rows.map((row, index) => {
+            return { id: row._id, patch: { title: String(index) } };
+        });
+        const database = createFakeDatabase(rows);
+
+        const handler = lunora.mutation.use(rlsForTest<TestContext>([updateOwn])).mutation(async ({ ctx }) => ctx.db.patchMany("documents", patches));
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).resolves.toStrictEqual({ patched: 50 });
+
+        const calls = writeCalls(database);
+        const entries = (calls[0]?.args ?? []) as { id: string; options?: { verify?: (previous: unknown, next: unknown) => boolean }; patch: unknown }[];
+
+        expect(calls.map((call) => call.method)).toStrictEqual(["patchMany"]);
+        expect(entries.map((entry) => [entry.id, entry.patch])).toStrictEqual(patches.map((entry) => [entry.id, entry.patch]));
+        // The verdict the store takes on the row it reads: a post-image handing the row to someone else fails.
+        expect(
+            entries.map((entry) => [
+                entry.options?.verify?.({ ownerId: "u1" }, { ownerId: "u1", title: "x" }),
+                entry.options?.verify?.({ ownerId: "u1" }, { ownerId: "u2", title: "x" }),
+            ]),
+        ).toStrictEqual(entries.map(() => [true, false]));
+    });
+
+    it("patchMany refuses a row whose post-image the update policy rejects, before any write", async () => {
+        expect.assertions(2);
+
+        const database = createFakeDatabase(fiftyRows(() => "u1"));
+        const patches = fiftyRows(() => "u1").map((row, index) => {
+            return { id: row._id, patch: index === 30 ? { ownerId: "u2" } : { title: String(index) } };
+        });
+
+        const handler = lunora.mutation.use(rlsForTest<TestContext>([updateOwn])).mutation(async ({ ctx }) => ctx.db.patchMany("documents", patches));
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "FORBIDDEN", name: "LunoraError" });
+        expect(writeCalls(database)).toStrictEqual([]);
+    });
+
+    it("deleteMany sends ids the guard serves and ids the policy serves to their own writer, base first", async () => {
+        expect.assertions(3);
+
+        const rawDatabase = createFakeDatabase([
+            { _id: "d1", ownerId: "u1", table: "documents" },
+            { _id: "d2", ownerId: "u1", table: "documents" },
+        ]);
+        const guardedDatabase = createFakeDatabase([]);
+        const order: string[] = [];
+        const guarded = {
+            ...guardedDatabase.writer,
+            async deleteMany(table: string, ids: ReadonlyArray<string>) {
+                order.push("base");
+
+                return guardedDatabase.writer.deleteMany(table, ids);
+            },
+            [Symbol.for("lunora.ctxdb.rls-unwrap")]: {
+                ...rawDatabase.writer,
+                async deleteMany(table: string, ids: ReadonlyArray<string>) {
+                    order.push("raw");
+
+                    return rawDatabase.writer.deleteMany(table, ids);
+                },
+            },
+        };
+
+        const handler = lunora.mutation
+            .use(rlsForTest<TestContext>([deleteOwn]))
+            .mutation(async ({ ctx }) => ctx.db.deleteMany("documents", ["d1", "missing", "d2"]));
+
+        await handler.handler({ ...makeContext(rawDatabase, "u1"), db: guarded }, {});
+
+        expect(writeCalls(guardedDatabase).map((call) => call.args)).toStrictEqual([["missing"]]);
+        expect(writeCalls(rawDatabase).map((call) => call.args)).toStrictEqual([["d1", "d2"]]);
+        expect(order).toStrictEqual(["base", "raw"]);
+    });
+
+    it("deleteMany with one denied id throws FORBIDDEN and writes nothing, in an action too", async () => {
+        expect.assertions(2);
+
+        const rows = fiftyRows((index) => (index === 30 ? "someone-else" : "u1"));
+        const database = createFakeDatabase(rows);
+
+        const handler = lunora.action.use(rlsForTest<TestContext>([deleteOwn])).action(async ({ ctx }) =>
+            ctx.db.deleteMany(
+                "documents",
+                rows.map((row) => row._id),
+            ),
+        );
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "FORBIDDEN", message: "delete denied by policy" });
+        expect(writeCalls(database)).toStrictEqual([]);
+    });
+
+    it("patchMany with one denied id throws FORBIDDEN and writes nothing, in an action too", async () => {
+        expect.assertions(2);
+
+        const rows = fiftyRows((index) => (index === 30 ? "someone-else" : "u1"));
+        const database = createFakeDatabase(rows);
+
+        const handler = lunora.action.use(rlsForTest<TestContext>([updateOwn])).action(async ({ ctx }) =>
+            ctx.db.patchMany(
+                "documents",
+                rows.map((row) => {
+                    return { id: row._id, patch: { title: "x" } };
+                }),
+            ),
+        );
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "FORBIDDEN", message: "update denied by policy" });
+        expect(writeCalls(database)).toStrictEqual([]);
+    });
+
+    it("deleteMany by id gates a row the read policy hides on the delete policy, as delete() does", async () => {
+        expect.assertions(2);
+
+        const readNothing = definePolicy<TestContext>({ on: "read", table: "documents", when: () => false });
+        const database = createFakeDatabase([{ _id: "d1", ownerId: "u1", table: "documents" }]);
+
+        const handler = lunora.mutation
+            .use(rlsForTest<TestContext>([readNothing, deleteOwn]))
+            .mutation(async ({ ctx }) => ctx.db.deleteMany("documents", ["d1"]));
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).resolves.toStrictEqual({ deleted: 1 });
+        expect(writeCalls(database).map((call) => [call.method, call.args])).toStrictEqual([["deleteMany", ["d1"]]]);
+    });
+
+    it("falls back to per-row writes when the writer has no deleteMany / patchMany", async () => {
+        expect.assertions(1);
+
+        const database = createFakeDatabase([
+            { _id: "n1", table: "notes" },
+            { _id: "n2", table: "notes" },
+        ]);
+        const writer = { ...database.writer, deleteMany: undefined, patchMany: undefined };
+
+        const handler = lunora.mutation.use(rlsForTest<TestContext>([deleteOwn])).mutation(async ({ ctx }) => {
+            await ctx.db.deleteMany("notes", ["n1", "n2"]);
+            await ctx.db.patchMany("notes", [{ id: "n1", patch: { body: "x" } }]);
+        });
+
+        await handler.handler({ ...makeContext(database, "u1"), db: writer as unknown as FakeDatabase["writer"] }, {});
+
+        expect(writeCalls(database).map((call) => [call.method, call.tableOrId])).toStrictEqual([
+            ["delete", "n1"],
+            ["delete", "n2"],
+            ["patch", "n1"],
+        ]);
     });
 });
 
@@ -3028,8 +3380,9 @@ describe("rls — soft-delete write methods (restore / hardDelete)", () => {
         const deleteCall = database.calls.find((call) => call.method === "delete");
 
         expect(deleteCall?.tableOrId).toBe("d1");
-        // The `{ hard: true }` option survives the RLS wrapper → the writer soft/hard branch sees it.
-        expect(deleteCall?.args).toStrictEqual({ hard: true });
+        // The `{ hard: true }` option survives the RLS wrapper → the writer soft/hard branch sees it, next to the
+        // policy verdict the store takes on the row it deletes.
+        expect(deleteCall?.args).toStrictEqual({ hard: true, verify: expect.any(Function) });
     });
 
     it("hardDelete is still denied by the delete policy", async () => {

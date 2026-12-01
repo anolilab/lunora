@@ -694,6 +694,7 @@ interface DatabaseWriterLike {
     delete: (table: string, id: string, options?: {
         hard?: boolean;
         skipOnDelete?: boolean;
+        verify?: DeleteVerifier;
     }) => Promise<void>;
     deleteAll?: (tableName: string, options?: {
         chunkSize?: number;
@@ -704,6 +705,7 @@ interface DatabaseWriterLike {
     deleteMany?: (table: string, ids: ReadonlyArray<string>, options?: {
         limit?: number;
         onStored?: (ids: ReadonlyArray<string>) => void;
+        verify?: ReadonlyMap<string, DeleteVerifier>;
     }) => Promise<{
         deleted: number;
     }>;
@@ -750,6 +752,7 @@ interface DatabaseWriterLike {
     }>;
     patchMany?: (table: string, patches: ReadonlyArray<{
         id: string;
+        options?: PatchWriteOptions;
         patch: Record<string, unknown>;
     }>, options?: {
         limit?: number;
@@ -788,6 +791,12 @@ interface DatabaseWriterLike {
         tables: Record<string, number>;
     }>;
 }
+```
+
+### `DeleteVerifier` (type)
+
+```ts
+type DeleteVerifier = (row: Record<string, unknown>) => boolean;
 ```
 
 ### `DependencyTracker` (interface)

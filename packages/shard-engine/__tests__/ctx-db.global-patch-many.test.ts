@@ -144,3 +144,49 @@ describe("patchMany on a .global() table", () => {
         expect(deltas).toStrictEqual(updated(ids));
     });
 });
+
+describe("patchMany per-entry options", () => {
+    const verify = (): boolean => false;
+
+    it("hands each entry's options to the global writer's patchMany unchanged", async () => {
+        expect.assertions(1);
+
+        const global = batchingGlobal();
+        const { writer } = setup(global);
+        const withVerify = patches.map((entry) => {
+            return { ...entry, options: { verify } };
+        });
+
+        await writer.patchMany?.("profiles", withVerify);
+
+        expect(global.patchMany.mock.calls[0]?.[1]).toStrictEqual(withVerify);
+    });
+
+    it("passes each entry's options to patch where the global writer has no patchMany", async () => {
+        expect.assertions(1);
+
+        const patch = vi.fn<PatchStub>(async () => undefined);
+        const { writer } = setup({ patch });
+
+        await writer.patchMany?.("profiles", [{ id: "id-a", options: { verify }, patch: { name: "x" } }]);
+
+        expect(patch).toHaveBeenCalledExactlyOnceWith("profiles", "id-a", { name: "x" }, { verify });
+    });
+
+    it("takes each entry's verify on a shard-local table", async () => {
+        expect.assertions(2);
+
+        const local: SchemaLike = {
+            tables: { notes: { indexes: [], shape: { name: { _meta: { column: { notNull: true } }, kind: "string" } } } },
+        };
+        const { sql } = createSqliteExec();
+
+        runShardMigrations(sql, local);
+
+        const writer = createShardContextDatabase({ clock: () => 1_700_000_000_000, schema: local, sql });
+        const id = await writer.insert("notes", { name: "a" });
+
+        await expect(writer.patchMany?.("notes", [{ id, options: { verify }, patch: { name: "b" } }])).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await expect(writer.get("notes", id)).resolves.toMatchObject({ name: "a" });
+    });
+});

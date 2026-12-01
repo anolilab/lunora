@@ -394,6 +394,7 @@ export type {
     CrossShardCountArgs,
     CrossShardReadArgs,
     DatabaseWriterLike,
+    DeleteVerifier,
     FanOutBudget,
     GeoFilterBuilderLike,
     GeoIndexDefinitionLike,

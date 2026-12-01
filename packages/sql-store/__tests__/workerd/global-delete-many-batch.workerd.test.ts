@@ -116,4 +116,51 @@ describe("batched .global() deleteMany on D1 in workerd", () => {
         await expect(storedIds(table)).resolves.toStrictEqual([]);
         await expect(deletionRecords(table)).resolves.toStrictEqual(ids);
     });
+
+    it("does not delete a checked row handed to someone else after the read: the guard aborts its batch on D1", async () => {
+        expect.assertions(5);
+
+        const table = "dm_moved";
+        const schema = {
+            tables: { [table]: { indexes: [], shape: { body: col("string"), n: col("number"), ownerId: col("string") }, shardMode: { kind: "global" } } },
+        } as never as SchemaLike;
+        let target = "";
+        let moved = false;
+        const seen: { atAbort?: string[]; message?: string } = {};
+        const exec: SqlCtxExec = {
+            ...countingExec().exec,
+            batch: async (statements) => {
+                if (!moved && target !== "" && statements.some((statement) => statement.params.includes(target))) {
+                    moved = true;
+                    await env.DB.prepare(`UPDATE "${table}" SET "ownerId" = 'u2', "_version" = COALESCE("_version", 0) + 1 WHERE "id" = ?`).bind(target).run();
+                }
+
+                try {
+                    await env.DB.batch(statements.map((statement) => env.DB.prepare(statement.sql).bind(...statement.params)));
+                } catch (error) {
+                    seen.message = error instanceof Error ? error.message : String(error);
+                    seen.atAbort = await storedIds(table);
+
+                    throw error;
+                }
+            },
+        };
+        const writer = createSqlCtxDb({ cdc: true, dialect: d1Dialect, exec, schema });
+        const ids = ((await writer.insertMany?.(
+            table,
+            documents(5).map((document) => {
+                return { ...document, ownerId: "u1" };
+            }),
+        )) ?? []) as string[];
+        const ownedByU1 = (row: Record<string, unknown>): boolean => row["ownerId"] === "u1";
+
+        target = ids[2] as string;
+
+        await expect(writer.deleteMany?.(table, ids, { verify: new Map(ids.map((id) => [id, ownedByU1])) })).rejects.toMatchObject({ code: "FORBIDDEN" });
+        expect(seen.message).toContain("__lunora_batch_version_conflict__");
+        // Nothing of the aborted batch landed, then the rows ahead of the moved one went one by one.
+        expect(seen.atAbort).toStrictEqual(ids);
+        await expect(storedIds(table)).resolves.toStrictEqual(ids.slice(2));
+        await expect(deletionRecords(table)).resolves.toStrictEqual(ids.slice(0, 2));
+    });
 });

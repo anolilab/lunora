@@ -121,9 +121,9 @@ interface GuardableWriter {
     aggregate: (tableName: string, options: unknown) => unknown;
     assertPatchAllowed?: (table: string, id: string) => unknown;
     count: (tableName: string, whereOrArgs?: unknown) => unknown;
-    delete: (table: string, id: string, options?: { hard?: boolean; skipOnDelete?: boolean }) => unknown;
+    delete: (table: string, id: string, options?: { hard?: boolean; skipOnDelete?: boolean; verify?: unknown }) => unknown;
     deleteAll?: (tableName: string, options?: { chunkSize?: number; hard?: boolean }) => unknown;
-    deleteMany: (table: string, ids: ReadonlyArray<string>, options?: { limit?: number }) => unknown;
+    deleteMany: (table: string, ids: ReadonlyArray<string>, options?: { limit?: number; verify?: ReadonlyMap<string, unknown> }) => unknown;
     deleteWhere?: (tableName: string, where: Record<string, unknown>, options?: { limit?: number }) => unknown;
     findFirst: (tableName: string, args?: unknown) => unknown;
     findFirstOrThrow: (tableName: string, args?: unknown) => unknown;
@@ -139,7 +139,11 @@ interface GuardableWriter {
     ) => unknown;
     lookupById?: (id: string, expectedTable?: string) => Promise<null | { row: Record<string, unknown>; tableName: string }>;
     patch: (table: string, id: string, patch: unknown, options?: unknown) => unknown;
-    patchMany: (table: string, patches: ReadonlyArray<{ id: string; patch: Record<string, unknown> }>, options?: { limit?: number }) => unknown;
+    patchMany: (
+        table: string,
+        patches: ReadonlyArray<{ id: string; options?: unknown; patch: Record<string, unknown> }>,
+        options?: { limit?: number },
+    ) => unknown;
     patchWhere?: (tableName: string, args: { patch: Record<string, unknown>; where: Record<string, unknown> }, options?: { limit?: number }) => unknown;
     query: (tableName: string) => unknown;
     rank: (tableName: string, indexName: string, options: unknown) => unknown;
@@ -453,13 +457,13 @@ const guardWriter = <W>(raw: W, schema: GuardableSchema, tableOfId: TableOfId, r
 
     const guarded: Record<PropertyKey, unknown> = {
         ...(raw as Record<string, unknown>),
-        delete: async (table: string, id: string, options?: { hard?: boolean; skipOnDelete?: boolean }) => {
+        delete: async (table: string, id: string, options?: { hard?: boolean; skipOnDelete?: boolean; verify?: unknown }) => {
             // The table is named by the caller, so it gates directly — no owner probe.
             guardTable(table);
 
             return await base.delete(table, id, options);
         },
-        deleteMany: async (table: string, ids: ReadonlyArray<string>, options?: { limit?: number }) => {
+        deleteMany: async (table: string, ids: ReadonlyArray<string>, options?: { limit?: number; verify?: ReadonlyMap<string, unknown> }) => {
             // The batch names its table, so it gates on that table like a single
             // delete; the payload cap is enforced by the delegated writer.
             guardTable(table);
@@ -495,7 +499,11 @@ const guardWriter = <W>(raw: W, schema: GuardableSchema, tableOfId: TableOfId, r
 
             return await base.patch(table, id, patch, options);
         },
-        patchMany: async (table: string, patches: ReadonlyArray<{ id: string; patch: Record<string, unknown> }>, options?: { limit?: number }) => {
+        patchMany: async (
+            table: string,
+            patches: ReadonlyArray<{ id: string; options?: unknown; patch: Record<string, unknown> }>,
+            options?: { limit?: number },
+        ) => {
             guardTable(table);
 
             return await base.patchMany(table, patches, options);

@@ -123,12 +123,14 @@ import runSql from "./run-sql";
 import type {
     BroadcastDelta,
     DatabaseWriterLike,
+    DeleteVerifier,
     GeoFilterBuilderLike,
     GeoIndexDefinitionLike,
     GroupByEntry,
     IndexRangeBuilderLike,
     NestedWith,
     PaginationOptions,
+    PatchWriteOptions,
     QueryArgs,
     QueryPage,
     RankIndexDefinitionLike,
@@ -2536,6 +2538,13 @@ const triggerDepths = new WeakMap<CtxDbOptions, { value: number }>();
 /** Holder rows one page of a `.global()` cascade pre-read loads; only their ids are kept between pages. */
 const CASCADE_HOLDER_PAGE = 500;
 
+/** The caller's delete verdict on the row as it stands; `false` refuses with the message the RLS gate uses. */
+const assertDeleteAllowed = (verify: DeleteVerifier | undefined, row: Record<string, unknown>): void => {
+    if (verify !== undefined && !verify(row)) {
+        throw new LunoraError("FORBIDDEN", "delete denied by policy");
+    }
+};
+
 const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     const { baselineSeq, onStalePatchDropped } = options;
     const { headroom } = options;
@@ -3157,7 +3166,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     const patchGlobalRows = async (
         global: DatabaseWriterLike,
         tableName: string,
-        patches: ReadonlyArray<{ id: string; patch: Record<string, unknown> }>,
+        patches: ReadonlyArray<{ id: string; options?: PatchWriteOptions; patch: Record<string, unknown> }>,
     ): Promise<{ patched: number }> => {
         if (global.patchMany === undefined) {
             throw new LunoraError("INTERNAL", `patchMany on global table '${tableName}' needs a global writer with patchMany`);
@@ -3709,6 +3718,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         ids: ReadonlyArray<string>,
         deleteOptions?: { hard?: boolean; skipOnDelete?: boolean },
         batched = false,
+        verify?: ReadonlyMap<string, DeleteVerifier>,
     ): Promise<{ deleted: number }> => {
         for (let charged = 0; charged < ids.length; charged += 1) {
             meterWrite(undefined);
@@ -3727,6 +3737,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 try {
                     return await global.deleteMany(expectedTable, ids, {
                         limit: Number.POSITIVE_INFINITY,
+                        ...(verify === undefined ? {} : { verify }),
                         // Announced as they settle: a later batch can fail with these already gone from D1, where the
                         // DO's transaction cannot bring them back.
                         onStored: (settled) => {
@@ -3748,8 +3759,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
             for (const id of ids) {
                 try {
+                    const check = verify?.get(id);
+
                     // eslint-disable-next-line no-await-in-loop -- sequential: each delete's companion writes must land before the next row is removed
-                    await global.delete(expectedTable, id, deleteOptions);
+                    await global.delete(expectedTable, id, check === undefined ? deleteOptions : { ...deleteOptions, verify: check });
                 } finally {
                     broadcastGlobalWrite("delete", expectedTable, id);
                 }
@@ -4147,6 +4160,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 return;
             }
 
+            // The caller's verdict, on the row as it stands now: an earlier write of the same mutation (a trigger
+            // of a row deleted before this one) may have changed it since the caller's own check.
+            assertDeleteAllowed(deleteOptions?.verify, existing);
+
             // `before` fires ahead of cascade resolution so a throwing guard
             // aborts the delete before any holder rows are touched.
             if (hasMatchingTrigger(tableName, "before", "delete")) {
@@ -4339,7 +4356,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             const global = isGlobalTable(table) ? globalFallbackFor(table) : undefined;
 
             if (global) {
-                return deleteGlobalByIds(global, table, ids, undefined, true);
+                return deleteGlobalByIds(global, table, ids, undefined, true, batchOptions?.verify);
             }
 
             // Sequential loop over the single-row delete so each id reuses the
@@ -4349,8 +4366,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // mutation the DO's storage transaction rolls the whole batch back on a
             // mid-loop throw; in an action (no span) prior deletes persist.
             for (const id of ids) {
+                const verify = batchOptions?.verify?.get(id);
+
                 // eslint-disable-next-line no-await-in-loop -- sequential by design: single-threaded SQLite, one row at a time
-                await writer.delete(table, id);
+                await writer.delete(table, id, verify === undefined ? undefined : { verify });
             }
 
             // `ids.length` is the requested count, not rows-actually-removed (an unknown/duplicate id is a no-op) — see the deleteMany doc.
@@ -5277,7 +5296,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // throw; in an action (no span) prior patches persist.
             for (const entry of patches) {
                 // eslint-disable-next-line no-await-in-loop -- sequential by design: single-threaded SQLite transaction
-                await writer.patch(table, entry.id, entry.patch);
+                await writer.patch(table, entry.id, entry.patch, entry.options);
             }
 
             return { patched: patches.length };
