@@ -30,6 +30,13 @@ const IMAGE_PADDING = 32;
 const PNG_EXPORT_TIMEOUT_MS = 30_000;
 
 /**
+ * The `toBlob` call that has not settled yet. It outlives a timed-out export, so it is cleared when
+ * `toBlob` settles rather than when the timeout fires; until then a retry would stack a second
+ * rasterisation on top of the first.
+ */
+let pendingRasterisation: Promise<Blob | null> | undefined;
+
+/**
  * The serialised form of the graph written to the JSON export.
  * Identical in structure to the React Flow node/edge arrays so the file is
  * re-importable by any React Flow consumer.
@@ -98,6 +105,8 @@ const withPngExportTimeout = async <T>(work: Promise<T>): Promise<T> => {
     let timer: ReturnType<typeof globalThis.setTimeout> | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
         timer = globalThis.setTimeout(() => {
+            // This does not cancel the rasterisation, it only stops awaiting it; a blob that arrives
+            // later is dropped by the race and never downloaded.
             reject(new LunoraError("INTERNAL", "PNG export timed out"));
         }, PNG_EXPORT_TIMEOUT_MS);
     });
@@ -119,18 +128,28 @@ const exportDiagramAsPng = async (viewportElement: HTMLElement, nodes: Node[], f
     const { transform } = viewportForExport(nodes, IMAGE_WIDTH, IMAGE_HEIGHT, IMAGE_PADDING);
     const [tx, ty, scale] = transform;
 
-    const blob = await withPngExportTimeout(
-        toBlob(viewportElement, {
-            backgroundColor: "#ffffff",
-            height: IMAGE_HEIGHT,
-            style: {
-                transform: `translate(${tx.toString()}px, ${ty.toString()}px) scale(${scale.toString()})`,
-                transformOrigin: "top left",
-                width: `${IMAGE_WIDTH.toString()}px`,
-            },
-            width: IMAGE_WIDTH,
-        }),
-    );
+    if (pendingRasterisation !== undefined) {
+        throw new LunoraError("INTERNAL", "A PNG export is still running");
+    }
+
+    const rasterisation = toBlob(viewportElement, {
+        backgroundColor: "#ffffff",
+        height: IMAGE_HEIGHT,
+        style: {
+            transform: `translate(${tx.toString()}px, ${ty.toString()}px) scale(${scale.toString()})`,
+            transformOrigin: "top left",
+            width: `${IMAGE_WIDTH.toString()}px`,
+        },
+        width: IMAGE_WIDTH,
+    });
+    const release = (): void => {
+        pendingRasterisation = undefined;
+    };
+
+    pendingRasterisation = rasterisation;
+    rasterisation.then(release).catch(release);
+
+    const blob = await withPngExportTimeout(rasterisation);
 
     if (blob === null) {
         throw new LunoraError("INTERNAL", "html-to-image produced no blob");
