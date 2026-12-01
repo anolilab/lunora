@@ -441,6 +441,36 @@ describe("local hyperdrive", () => {
             expect(readdirSync(directory).filter((name) => name.startsWith("DB.lock."))).toStrictEqual([]);
         });
 
+        it.each([
+            [
+                "an existing data directory",
+                [join(".wrangler", "state", "lunora-pglite", "DB")],
+                `Could not start the embedded Postgres for Hyperdrive binding "DB" from its existing data in ${join(".wrangler", "state", "lunora-pglite", "DB")}: PGlite failed to initialize properly. ` +
+                    `If that data was written by an older embedded Postgres, delete ${join(".wrangler", "state", "lunora-pglite", "DB")} to start over (this discards its local rows), ` +
+                    `or set ${VAR}DB to use a database of your own.`,
+            ],
+            ["no data directory yet", [], "Could not start the embedded Postgres for Hyperdrive: PGlite failed to initialize properly"],
+        ])("says how to recover when the embedded Postgres will not start from %s", async (_label, existingDirectories, expected) => {
+            expect.assertions(1);
+
+            writeWrangler([{ binding: "DB", id: "a" }]);
+
+            for (const directory of existingDirectories) {
+                mkdirSync(join(root, directory), { recursive: true });
+            }
+
+            const runtime: PgliteRuntime = {
+                createServer: async () => {
+                    throw new Error("PGlite failed to initialize properly");
+                },
+            };
+            const warnings: string[] = [];
+
+            await startLocalHyperdrive({ env: {}, load: async () => runtime, onWarning: (line) => warnings.push(line), projectRoot: root });
+
+            expect(warnings).toStrictEqual([expected]);
+        });
+
         it("releases the lock when the server fails to start", async () => {
             expect.assertions(1);
 

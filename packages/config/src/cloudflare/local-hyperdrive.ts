@@ -18,7 +18,8 @@
  * loaded on demand: an app without Hyperdrive never pays for them.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { relative } from "node:path";
 
 import join from "../path";
 import { findWranglerFile, readWranglerJsonc } from "./wrangler-path";
@@ -411,6 +412,23 @@ const noDatabaseWarning = (bindings: ReadonlyArray<string>, mysql: boolean): str
         : `Hyperdrive binding ${names} has no local database, so \`ctx.sql\` will fail to connect in dev. Run \`${INSTALL_HINT}\` for an embedded Postgres, or set ${variable}.`;
 };
 
+/** Why the embedded Postgres did not start; from data it already had, how to discard that data or go around it. */
+const startFailureWarning = (projectRoot: string, error: unknown, existing: { binding: string; directory: string } | undefined): string => {
+    const reason = error instanceof Error ? error.message : String(error);
+
+    if (existing === undefined) {
+        return `Could not start the embedded Postgres for Hyperdrive: ${reason}`;
+    }
+
+    const shown = relative(projectRoot, existing.directory);
+
+    return (
+        `Could not start the embedded Postgres for Hyperdrive binding "${existing.binding}" from its existing data in ${shown}: ${reason}. ` +
+        `If that data was written by an older embedded Postgres, delete ${shown} to start over (this discards its local rows), ` +
+        `or set ${variableFor(existing.binding)} to use a database of your own.`
+    );
+};
+
 /**
  * Start a PGlite for every Hyperdrive binding with no local database, and point
  * wrangler at it through its environment variable. Resolves `undefined` when
@@ -462,9 +480,14 @@ const startLocalHyperdrive = async (options: StartLocalHyperdriveOptions): Promi
         return { bindings: [], stop: release };
     }
 
+    // The binding whose engine is booting from data it already had: a start that fails there is most
+    // likely data an older embedded Postgres wrote, which only the developer may decide to discard.
+    let startingFromExistingData: { binding: string; directory: string } | undefined;
+
     try {
         for (const binding of bindings) {
             const directory = join(options.projectRoot, ".wrangler", "state", "lunora-pglite", directoryNameFor(binding));
+            const existed = existsSync(directory);
 
             mkdirSync(directory, { recursive: true });
 
@@ -480,15 +503,19 @@ const startLocalHyperdrive = async (options: StartLocalHyperdriveOptions): Promi
             }
 
             // Sequential: two engines booting at once contend for the same WASM instantiation.
+            startingFromExistingData = existed ? { binding, directory } : undefined;
+
             // eslint-disable-next-line no-await-in-loop
             const server = await startServer(runtime, directory, lock);
+
+            startingFromExistingData = undefined;
 
             started.push({ binding, stop: server.stop });
             env[variableFor(binding)] = server.connectionString;
             written.set(binding, server.connectionString);
         }
     } catch (error) {
-        options.onWarning?.(`Could not start the embedded Postgres for Hyperdrive: ${error instanceof Error ? error.message : String(error)}`);
+        options.onWarning?.(startFailureWarning(options.projectRoot, error, startingFromExistingData));
 
         await release();
 
