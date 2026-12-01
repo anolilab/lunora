@@ -43,16 +43,18 @@ Part of the [Lunora](https://github.com/anolilab/lunora) framework — a type-sa
 ## Install
 
 ```sh
-npm install @lunora/ai
+npm install @lunora/ai agents
 ```
 
 ```sh
-yarn add @lunora/ai
+yarn add @lunora/ai agents
 ```
 
 ```sh
-pnpm add @lunora/ai
+pnpm add @lunora/ai agents
 ```
+
+`agents` (Cloudflare's Agents SDK) is an optional peer that carries the Workers AI provider: install it for any model id, `@cf/…` or `"<provider>/<model>"`. Without it a model call throws an `ENV_INVALID` error naming the package. Under pnpm 11, deny its `core-js-pure` install script (a donation banner) with `allowBuilds: { core-js-pure: false }` in `pnpm-workspace.yaml`.
 
 Other providers need no extra install: `ctx.ai.model("anthropic/claude-sonnet-5")` routes through Cloudflare AI Gateway (see below).
 

@@ -9,7 +9,8 @@
         "@lunora/ai": "workspace:*",
         "@lunora/errors": "workspace:*",
         "@lunora/ratelimit": "workspace:*",
-        "@lunora/server": "workspace:*"
+        "@lunora/server": "workspace:*",
+        "agents": "^0.34.1"
     },
     "bindings": [
         {

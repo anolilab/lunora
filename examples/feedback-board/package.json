@@ -21,6 +21,7 @@
         "@lunora/ratelimit": "workspace:*",
         "@lunora/react": "workspace:*",
         "@lunora/vite": "workspace:*",
+        "agents": "catalog:ai",
         "lunorash": "workspace:*",
         "react": "catalog:frontend",
         "react-dom": "catalog:frontend"

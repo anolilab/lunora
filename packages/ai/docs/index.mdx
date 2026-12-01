@@ -16,7 +16,22 @@ provider-agnostic: pass a Workers AI model id (a string) or any AI SDK model
 object (`@ai-sdk/openai`, `@ai-sdk/anthropic`, OpenRouter, …).
 
 ```sh
-pnpm add @lunora/ai
+pnpm add @lunora/ai agents
+```
+
+Model ids (`@cf/…`, `"<provider>/<model>"` slugs and `dynamic/<route>`) resolve
+through the Workers AI provider in Cloudflare's `agents` package, an optional peer
+of `@lunora/ai`. Install it for model calls; without it a model call throws an
+`ENV_INVALID` error naming the package. An AI SDK model object you build yourself,
+the `LUNORA_AI_PROXY_URL` proxy, `ctx.ai.run`, `ctx.ai.websearch` and
+`ctx.ai.toMarkdown` do not need it.
+
+`agents` depends on `core-js-pure`, whose install script pnpm 11 refuses until
+you decide on it. It is a donation banner, so deny it in `pnpm-workspace.yaml`:
+
+```yaml
+allowBuilds:
+    core-js-pure: false
 ```
 
 When a function uses AI, the dev server / `lunora prepare` reconciles the `ai`

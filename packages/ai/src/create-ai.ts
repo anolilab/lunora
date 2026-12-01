@@ -17,6 +17,7 @@ import {
     resolveAiGateway,
     warnIgnoredBindingToken,
 } from "./gateway";
+import isModuleNotFound from "./optional-peer";
 import instrumentModel from "./telemetry";
 import type {
     AiBindingLike,
@@ -121,16 +122,29 @@ const lazyEmbeddingModel = (
     };
 };
 
+/** Keep in step with `peerDependencies.agents` in package.json. */
+const AGENTS_PEER_RANGE = ">=0.34.1 <0.35.0";
+
 /**
  * The Agents SDK provider (`agents/models/ai-sdk`) loads on the first Workers AI model
  * call rather than with this module, so `@lunora/ai/create` stays a leaf and a Worker
- * that never calls a model never evaluates it.
+ * that never calls a model never evaluates it. `agents` is an optional peer (its
+ * dependency tree carries an install script pnpm refuses by default), so a missing
+ * package becomes an install instruction; any other failure keeps its own cause.
  */
 let cloudflareAiModule: Promise<{ createAI: typeof createAI }> | undefined;
 
 const loadCloudflareAi = (): NonNullable<typeof cloudflareAiModule> => {
     cloudflareAiModule ??= import("agents/models/ai-sdk").catch((error: unknown) => {
         cloudflareAiModule = undefined;
+
+        if (isModuleNotFound(error)) {
+            throw new LunoraError(
+                "ENV_INVALID",
+                `@lunora/ai: Workers AI models need the \`agents\` package (${AGENTS_PEER_RANGE}), an optional peer of @lunora/ai — install it with \`pnpm add agents\``,
+                { cause: error },
+            );
+        }
 
         throw error;
     });
