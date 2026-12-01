@@ -10,6 +10,13 @@ import svelteKitWorker from "../.svelte-kit/cloudflare/_worker.js";
 
 import { lunora } from "../lunora/app";
 
+// The adapter types `fetch` as optional; a build without one must fail at load, not per request.
+const svelteKitFetch = svelteKitWorker.fetch;
+
+if (svelteKitFetch === undefined) {
+    throw new Error("@sveltejs/adapter-cloudflare emitted .svelte-kit/cloudflare/_worker.js without a fetch handler");
+}
+
 /**
  * Single-worker entry (PLAN4 §3, class-B), finishing the app builder defined
  * in `lunora/app.ts`. `.buildFrameworkWorker(svelteKitWorker)` folds the
@@ -20,7 +27,7 @@ import { lunora } from "../lunora/app";
  * `ShardDO` namespace. Configure the app (`.auth()`, a shard gate, …) in
  * `lunora/app.ts`, never here, so the dev entry gets the same app.
  */
-const app = lunora.buildFrameworkWorker(svelteKitWorker);
+const app = lunora.buildFrameworkWorker({ fetch: svelteKitFetch.bind(svelteKitWorker) });
 
 export const ShardDO = app.ShardDO;
 // Tracks which shards hold `.shardBy()` rows, for cross-shard export / CDC sync.
