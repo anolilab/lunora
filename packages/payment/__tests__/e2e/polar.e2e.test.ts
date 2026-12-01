@@ -6,8 +6,8 @@
  */
 import { createHmac } from "node:crypto";
 
-import type { models } from "@polar-sh/sdk/2027-01";
-import { createPolar } from "@polar-sh/sdk/2027-01";
+import type { models } from "@polar-sh/sdk/2026-10";
+import { createPolar } from "@polar-sh/sdk/2026-10";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { createPayment } from "../../src/create-payment";
@@ -45,13 +45,10 @@ const customerEntity: models.CustomerIndividual = {
 const productEntity: models.Product = {
     attached_custom_fields: [],
     benefits: [],
-    catalog_id: null,
     created_at: AT,
     description: null,
-    external_id: null,
     id: "prod_pro",
     is_archived: false,
-    is_current: true,
     is_deletable: false,
     is_recurring: true,
     medias: [],
@@ -66,7 +63,6 @@ const productEntity: models.Product = {
     recurring_interval_count: 1,
     trial_interval: null,
     trial_interval_count: null,
-    trial_payment_setup_required: false,
     visibility: "public",
 };
 
@@ -158,6 +154,7 @@ const checkoutEntity: models.Checkout = {
     product: null,
     product_id: null,
     product_price: null,
+    product_price_id: null,
     products: [],
     require_billing_address: false,
     return_url: null,
@@ -262,7 +259,7 @@ const jsonBody = (index: number): unknown => JSON.parse(provider.requests[index]
  * keyed by the secret's UTF-8 bytes (`keyEncoding: "utf8"` in the adapter).
  */
 const signedSubscriptionEvent = (type: string, status: models.SubscriptionStatus, webhookId: string) => {
-    const body = JSON.stringify({ api_version: "2027-01", data: subscriptionEntity(status), timestamp: AT, type });
+    const body = JSON.stringify({ api_version: "2026-10", data: subscriptionEntity(status), timestamp: AT, type });
     const timestamp = String(Math.floor(Date.now() / 1000));
     const signature = createHmac("sha256", Buffer.from(WEBHOOK_SECRET, "utf8")).update(`${webhookId}.${timestamp}.${body}`).digest("base64");
 
@@ -315,7 +312,7 @@ describe("polar e2e", () => {
         expect(result.url).toBe("https://polar.test/checkout/ch_1");
         expect(provider.requests.map((request) => `${request.method} ${request.path}`)).toStrictEqual(["POST /v1/customers/", "POST /v1/checkouts/"]);
         // The adapter is pinned to one Polar API version; every request must carry it.
-        expect(provider.requests.map((request) => request.headers["polar-version"])).toStrictEqual(["2027-01", "2027-01"]);
+        expect(provider.requests.map((request) => request.headers["polar-version"])).toStrictEqual(["2026-10", "2026-10"]);
         expect(jsonBody(0)).toMatchObject({ email: "buyer@example.com", external_id: REFERENCE, type: "individual" });
         expect(jsonBody(1)).toMatchObject({
             customer_id: "cus_1",

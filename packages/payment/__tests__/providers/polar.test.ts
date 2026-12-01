@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 
-import { webhooks } from "@polar-sh/sdk/2027-01";
+import { webhooks } from "@polar-sh/sdk/2026-10";
 import { describe, expect, it } from "vitest";
 
 import { LunoraPaymentError } from "../../src/errors";

@@ -86,7 +86,7 @@ POLAR_WEBHOOK_SECRET=<your-polar-webhook-secret>
 
 Add the package and the Polar SDK (an optional peer, since the app loads the
 client itself). The adapter needs `@polar-sh/sdk` 1.3 or newer and speaks Polar's
-`2027-01` API version, so the client must come from the `@polar-sh/sdk/2027-01`
+`2026-10` API version, so the client must come from the `@polar-sh/sdk/2026-10`
 entry; the 0.x SDK and its `Polar` class are not supported.
 
 <Tabs items={["pnpm","npm","yarn","bun"]}>
@@ -121,7 +121,7 @@ your Polar secrets, comes from a `payment(env)` thunk you pass to
 
 **Pass a loader for the Polar SDK client.** The adapter calls it on its first
 provider call and reuses the client, so `@polar-sh/sdk` stays out of the
-Worker's startup graph; a static `import { createPolar } from "@polar-sh/sdk/2027-01"`
+Worker's startup graph; a static `import { createPolar } from "@polar-sh/sdk/2026-10"`
 in the entry is evaluated at startup and defeats this. A `createPolar` client
 satisfies the structural `PolarClientLike` as it is, with no cast. Pass
 `environment: "sandbox"` while developing.
@@ -134,7 +134,7 @@ export const ShardDO = createShardDO({
     payment: (env) => ({
         adapter: createPolarAdapter({
             client: async () => {
-                const { createPolar } = await import("@polar-sh/sdk/2027-01");
+                const { createPolar } = await import("@polar-sh/sdk/2026-10");
 
                 return createPolar({
                     accessToken: env.POLAR_ACCESS_TOKEN,
@@ -176,7 +176,7 @@ translator.
         client: {
             type: "() => PolarClientLike | Promise<PolarClientLike>",
             description:
-                "Loads a createPolar client from @polar-sh/sdk/2027-01 (structural) on the first provider call; reused after. The package never imports the SDK itself.",
+                "Loads a createPolar client from @polar-sh/sdk/2026-10 (structural) on the first provider call; reused after. The package never imports the SDK itself.",
         },
         webhookSecret: {
             type: "string",

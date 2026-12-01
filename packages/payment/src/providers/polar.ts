@@ -3,7 +3,7 @@
  *
  * Polar is a Merchant-of-Record: there is no manual authorize/capture, so those throw. The public
  * `client` loads the structural {@link PolarClientLike} (a `createPolar` client from
- * `@polar-sh/sdk/2027-01` satisfies it with no cast) on the first provider call, so the SDK stays out
+ * `@polar-sh/sdk/2026-10` satisfies it with no cast) on the first provider call, so the SDK stays out
  * of the startup graph. Webhooks use the Standard Webhooks scheme (`webhook-id` / `webhook-timestamp`
  * / `webhook-signature`), verified by {@link verifyStandardWebhook}. Client responses and webhook
  * bodies are both Polar's snake_case wire shape, with ISO-8601 date strings.
@@ -11,7 +11,7 @@
 // The Polar API version this adapter speaks, and the only place it is named: request and response
 // shapes are typed from this subpath. Moving it is a deliberate migration (Polar's models change per
 // version), not a routine dependency bump; the app must build its client from the same subpath.
-import type { models, Polar } from "@polar-sh/sdk/2027-01";
+import type { models, Polar } from "@polar-sh/sdk/2026-10";
 
 import { lazyValue } from "../../../../shared/lazy-value";
 import type { PaymentAdapter, WebhookInput } from "../adapter";
