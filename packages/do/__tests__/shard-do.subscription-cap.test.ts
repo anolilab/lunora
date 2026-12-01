@@ -101,6 +101,20 @@ describe("subscription budget", () => {
         expect(worst).toBeLessThan(budget / 2);
     });
 
+    it("still fits a decorated socket at the cap with every table set and result digest", () => {
+        expect.assertions(2);
+
+        // The optional per-subscription entries ride in the same attachment. They are shed when a
+        // registration needs the room, so they cannot lower the cap; this pins that at the cap they
+        // also fit outright (about 26 bytes per digest), so a full socket keeps its wake-time savings.
+        const keyed = <T>(value: T): Record<string, T> => Object.fromEntries(Array.from({ length: cap }, (_, index) => [`sub-${String(index)}`, value]));
+        const bare = serialize(decoratedSocket(cap)).byteLength;
+        const full = serialize({ ...decoratedSocket(cap), subResults: keyed("a".repeat(16)), subTables: keyed(["messages"]) }).byteLength;
+
+        expect(full - bare).toBeLessThan(2048);
+        expect(full).toBeLessThan(budget);
+    });
+
     it("would not have fitted a dozen live queries at the old ceiling of 8", () => {
         expect.assertions(2);
 

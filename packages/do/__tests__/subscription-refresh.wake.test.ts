@@ -20,9 +20,13 @@ interface FakeWebSocket {
     limit: number;
     /** Writes the runtime refused. */
     refused: number;
+    /** How many of the next writes the runtime refuses whatever their size. */
+    refuseNext: number;
     send: (data: string) => void;
     sent: string[];
     serializeAttachment: (value: unknown) => void;
+    /** Every `serializeAttachment` call, refused or not. */
+    writes: number;
 }
 
 const createFakeWebSocket = (): FakeWebSocket => {
@@ -37,11 +41,21 @@ const createFakeWebSocket = (): FakeWebSocket => {
         },
         limit: Number.POSITIVE_INFINITY,
         refused: 0,
+        refuseNext: 0,
         send(data: string) {
             this.sent.push(data);
         },
         sent: [],
         serializeAttachment(value: unknown) {
+            this.writes += 1;
+
+            if (this.refuseNext > 0) {
+                this.refuseNext -= 1;
+                this.refused += 1;
+
+                throw new RangeError("attachment refused");
+            }
+
             if (value !== undefined && JSON.stringify(value).length > this.limit) {
                 this.refused += 1;
 
@@ -50,6 +64,7 @@ const createFakeWebSocket = (): FakeWebSocket => {
 
             this.attachment = structuredClone(value) as SocketAttachment | undefined;
         },
+        writes: 0,
     };
 };
 
@@ -83,6 +98,9 @@ class WakeShard extends ShardDO {
 
     /** Functions turned paid after they were subscribed, which may no longer be held live. */
     public readonly paid = new Set<string>();
+
+    /** Called inside every subscription run, before it resolves. */
+    public onRun: (() => void) | undefined;
 
     public override async handleRpc(_functionPath: string, _args: Record<string, unknown>): Promise<unknown> {
         if (this.changedTableOnRpc !== undefined) {
@@ -127,6 +145,7 @@ class WakeShard extends ShardDO {
 
     protected override executeSubscription(functionPath: string, _args: Record<string, unknown>): Promise<SubscriptionOutcome | null> {
         this.execCounts.set(functionPath, (this.execCounts.get(functionPath) ?? 0) + 1);
+        this.onRun?.();
 
         const outcome = this.outcomes.get(functionPath);
 
@@ -915,5 +934,264 @@ describe("subscription refresh after a hibernation wake", () => {
         expect(warn).toHaveBeenCalledTimes(1);
         expect(String(warn.mock.calls[0]?.[0])).toContain("16384");
         expect(String(warn.mock.calls[0]?.[0])).not.toMatch(/sub-|feed|a:get/u);
+    });
+});
+
+const framesOf = (ws: FakeWebSocket, subId: string, type: string): unknown[] =>
+    ws.sent.map((line) => JSON.parse(line) as { id: string; type: string }).filter((frame) => frame.type === type && frame.id === subId);
+
+/** Three subscriptions on one socket, all reading table `t`, so any write to it re-runs each of them after a wake. */
+const threeOnOneTable = async (): Promise<{ shard: WakeShard; state: ReturnType<typeof createFakeState>; ws: FakeWebSocket }> => {
+    const state = createFakeState();
+    const shard = new WakeShard(state, {});
+    const ws = createFakeWebSocket();
+
+    shard.registerSocket(ws);
+
+    for (const name of ["a", "b", "c"]) {
+        shard.outcomes.set(`${name}:get`, outcome({ name, version: 1 }, "t"));
+        // eslint-disable-next-line no-await-in-loop -- subscriptions are seeded in order on one socket
+        await subscribe(shard, ws, `sub-${name}`, `${name}:get`);
+    }
+
+    return { shard, state, ws };
+};
+
+describe("result digests after a hibernation wake", () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it("answers an unchanged re-run after a wake with settled, not a snapshot", async () => {
+        expect.assertions(4);
+
+        const { shard, state, ws } = await threeOnOneTable();
+        const woken = wake(state, shard.outcomes);
+
+        await woken.write("t");
+
+        expect(woken.runs()).toBe(3);
+        expect(["a", "b", "c"].map((name) => subFrames(ws, `sub-${name}`).length)).toEqual([1, 1, 1]);
+        expect(["a", "b", "c"].map((name) => framesOf(ws, `sub-${name}`, "settled").length)).toEqual([1, 1, 1]);
+
+        // The settle adopted the result as the baseline, so a later change diffs against it like on a warm shard.
+        woken.outcomes.set("b:get", outcome({ name: "b", version: 2 }, "t"));
+        await woken.write("t");
+
+        expect(["a", "b", "c"].map((name) => subFrames(ws, `sub-${name}`).length)).toEqual([1, 2, 1]);
+    });
+
+    it("sends the snapshot after a wake when the result changed", async () => {
+        expect.assertions(2);
+
+        const { shard, state, ws } = await threeOnOneTable();
+        const woken = wake(state, shard.outcomes);
+
+        woken.outcomes.set("a:get", outcome({ name: "a", version: 2 }, "t"));
+        await woken.write("t");
+
+        expect(subFrames(ws, "sub-a")).toEqual([
+            expect.objectContaining({ type: "data" }),
+            expect.objectContaining({ data: { name: "a", version: 2 }, type: "data" }),
+        ]);
+        expect(["b", "c"].map((name) => framesOf(ws, `sub-${name}`, "settled").length)).toEqual([1, 1]);
+    });
+
+    it("re-sends in full after a wake for an attachment that holds no digests", async () => {
+        expect.assertions(2);
+
+        const { shard, state, ws } = await threeOnOneTable();
+
+        // An attachment written before digests existed.
+        ws.serializeAttachment({ ...ws.attachment, subResults: undefined });
+
+        const woken = wake(state, shard.outcomes);
+
+        await woken.write("t");
+
+        expect(["a", "b", "c"].map((name) => subFrames(ws, `sub-${name}`).length)).toEqual([2, 2, 2]);
+        expect(framesOf(ws, "sub-a", "settled")).toHaveLength(0);
+    });
+
+    it("writes the attachment once per socket for a flush that changes several of its subscriptions", async () => {
+        expect.assertions(4);
+
+        const { shard, state, ws } = await threeOnOneTable();
+
+        for (const name of ["a", "b", "c"]) {
+            shard.outcomes.set(`${name}:get`, outcome({ name, version: 2 }, "t"));
+        }
+
+        ws.writes = 0;
+        await shard.write("t");
+
+        expect(ws.writes).toBe(1);
+        expect(["a", "b", "c"].map((name) => subFrames(ws, `sub-${name}`).length)).toEqual([2, 2, 2]);
+
+        const woken = wake(state, shard.outcomes);
+
+        for (const name of ["a", "b", "c"]) {
+            woken.outcomes.set(`${name}:get`, outcome({ name, version: 3 }, "t"));
+        }
+
+        ws.writes = 0;
+        await woken.write("t");
+
+        expect(ws.writes).toBe(1);
+        expect(["a", "b", "c"].map((name) => subFrames(ws, `sub-${name}`).length)).toEqual([3, 3, 3]);
+    });
+
+    it("keeps no digest of a frame the socket failed to send", async () => {
+        expect.assertions(2);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
+        await subscribe(shard, ws, "sub-feed", "feed:list");
+
+        const send = vi.spyOn(ws, "send").mockImplementation(() => {
+            throw new Error("socket closed");
+        });
+
+        shard.outcomes.set("feed:list", outcome({ version: 2 }, "a"));
+        await shard.write("a");
+        send.mockRestore();
+
+        expect(subFrames(ws, "sub-feed")).toHaveLength(1);
+
+        // The client still holds version 1, so version 2 must reach it in full.
+        const woken = wake(state, shard.outcomes);
+
+        await woken.write("a");
+
+        expect(subFrames(ws, "sub-feed")).toEqual([expect.anything(), expect.objectContaining({ data: { version: 2 }, type: "data" })]);
+    });
+
+    it("records no digest of a frame an expired identity withholds", async () => {
+        expect.assertions(4);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+        const now = Date.now();
+
+        shard.registerSocket(ws, { expiresAt: now + 60_000, subs: {} });
+        shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
+        await subscribe(shard, ws, "sub-feed", "feed:list");
+
+        const before = ws.attachment?.subResults;
+
+        expect(before?.["sub-feed"]).toMatch(/^[\da-f]{16}$/u);
+
+        const writes = vi.spyOn(ws, "serializeAttachment");
+
+        // The identity lapses while the re-run is in flight, so the push finds the socket expired.
+        shard.onRun = () => {
+            vi.spyOn(Date, "now").mockReturnValue(now + 120_000);
+        };
+        shard.outcomes.set("feed:list", outcome({ version: 2 }, "a"));
+        await shard.write("a");
+
+        expect(ws.closed).toBe(true);
+        expect(subFrames(ws, "sub-feed")).toHaveLength(1);
+        // The lapsed socket is closed and its attachment cleared; no write on the way recorded the withheld value.
+        expect(writes.mock.calls.map(([value]) => (value as SocketAttachment | undefined)?.subResults?.["sub-feed"] ?? before?.["sub-feed"])).toEqual(
+            writes.mock.calls.map(() => before?.["sub-feed"]),
+        );
+    });
+
+    it("resends in full after a wake when the digest write was lost after its frame was sent", async () => {
+        expect.assertions(1);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
+        await subscribe(shard, ws, "sub-feed", "feed:list");
+
+        // A restart between the send and the attachment write: the frame left, the digest did not land.
+        const persist = ws.serializeAttachment;
+
+        ws.serializeAttachment = () => undefined;
+        shard.outcomes.set("feed:list", outcome({ version: 2 }, "a"));
+        await shard.write("a");
+        ws.serializeAttachment = persist;
+
+        const woken = wake(state, shard.outcomes);
+
+        await woken.write("a");
+
+        expect(subFrames(ws, "sub-feed").map((frame) => (frame as { data?: unknown }).data)).toEqual([{ version: 1 }, { version: 2 }, { version: 2 }]);
+    });
+
+    it("drops the replaced digest when the runtime refuses the new one", async () => {
+        expect.assertions(3);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
+        await subscribe(shard, ws, "sub-feed", "feed:list");
+        ws.refuseNext = 1;
+        shard.outcomes.set("feed:list", outcome({ version: 2 }, "a"));
+        await shard.write("a");
+
+        expect(ws.refused).toBe(1);
+        expect(ws.attachment?.subResults).toEqual({});
+
+        // The client holds version 2; the version-1 digest must not have survived to settle a return to version 1.
+        const woken = wake(state, new Map([["feed:list", outcome({ version: 1 }, "a")]]));
+
+        await woken.write("a");
+
+        expect(subFrames(ws, "sub-feed")).toHaveLength(3);
+    });
+
+    it("sheds the digests rather than refuse a registration that needs their room", async () => {
+        expect.assertions(3);
+
+        const { shard, ws } = await threeOnOneTable();
+        const withD = {
+            ...ws.attachment,
+            subResults: undefined,
+            subTables: undefined,
+            subs: { ...ws.attachment?.subs, "sub-d": { args: {}, functionPath: "d:get" } },
+        };
+
+        ws.limit = JSON.stringify(withD).length + 8;
+        shard.outcomes.set("d:get", outcome({ version: 1 }, "t"));
+        await subscribe(shard, ws, "sub-d", "d:get");
+
+        expect(Object.keys(ws.attachment?.subs ?? {})).toEqual(["sub-a", "sub-b", "sub-c", "sub-d"]);
+        expect(ws.attachment?.subResults).toBeUndefined();
+        expect(subFrames(ws, "sub-d")).toHaveLength(1);
+    });
+
+    it("removes the digest on unsubscribe and on a re-subscribe of the id", async () => {
+        expect.assertions(4);
+
+        const { shard, ws } = await threeOnOneTable();
+
+        expect(Object.keys(ws.attachment?.subResults ?? {})).toEqual(["sub-a", "sub-b", "sub-c"]);
+
+        await shard.driveMessage(ws, { id: "sub-a", type: "unsubscribe" });
+
+        expect(Object.keys(ws.attachment?.subResults ?? {})).toEqual(["sub-b", "sub-c"]);
+
+        // A replacing subscribe whose seed resolves to nothing records no digest of its own.
+        await subscribe(shard, ws, "sub-b", "unknown:get");
+
+        expect(Object.keys(ws.attachment?.subResults ?? {})).toEqual(["sub-c"]);
+
+        await shard.driveMessage(ws, { id: "sub-c", type: "unsubscribe" });
+
+        expect(ws.attachment?.subResults).toEqual({});
     });
 });
