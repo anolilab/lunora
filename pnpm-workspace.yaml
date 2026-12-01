@@ -865,7 +865,7 @@ catalogs:
   # adapters type against and take as optional peers. dinero.js is the money
   # arithmetic in the shipped surface.
   payment:
-    "@polar-sh/sdk": 0.49.0
+    "@polar-sh/sdk": 1.3.3
     # Held at 1.6.67: from 1.6.68 the SDK requires `currency` on the customer response, which
     # the autumn e2e fixture (packages/payment/__tests__/e2e) does not send.
     autumn-js: 1.6.67

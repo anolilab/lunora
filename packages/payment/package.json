@@ -108,7 +108,7 @@
         "wrangler": "catalog:cloudflare"
     },
     "peerDependencies": {
-        "@polar-sh/sdk": "^0.48.0",
+        "@polar-sh/sdk": "^1.3.0",
         "autumn-js": "^1.2.0",
         "creem": "^2.0.0",
         "dodopayments": "^2.41.0",

@@ -46,7 +46,7 @@ Part of the [Lunora](https://github.com/anolilab/lunora) framework — a type-sa
 pnpm add @lunora/payment stripe
 ```
 
-`stripe` is an optional peer dependency — install only the provider SDK you use; the adapter takes a loader for the client, called on the first provider call and reused, so the SDK stays out of the Worker's startup graph (a static `import Stripe from "stripe"` in the entry is evaluated at startup and defeats this). The same holds for the other providers: `createPolarAdapter` (Polar), `createAutumnAdapter` ([Autumn](https://useautumn.com)), `createDodoPaymentsAdapter` ([Dodo Payments](https://dodopayments.com)), and `createCreemAdapter` ([Creem](https://creem.io)) take a loader for a structural client too, so no provider SDK is a hard dependency of this package. Additional providers plug in via `PaymentAdapter`.
+`stripe` is an optional peer dependency — install only the provider SDK you use; the adapter takes a loader for the client, called on the first provider call and reused, so the SDK stays out of the Worker's startup graph (a static `import Stripe from "stripe"` in the entry is evaluated at startup and defeats this). The same holds for the other providers: `createPolarAdapter` (Polar; its `@polar-sh/sdk` 1 declares Node 24 or newer), `createAutumnAdapter` ([Autumn](https://useautumn.com)), `createDodoPaymentsAdapter` ([Dodo Payments](https://dodopayments.com)), and `createCreemAdapter` ([Creem](https://creem.io)) take a loader for a structural client too, so no provider SDK is a hard dependency of this package. Additional providers plug in via `PaymentAdapter`.
 
 ## Usage
 
