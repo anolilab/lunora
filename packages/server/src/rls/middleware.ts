@@ -1481,7 +1481,14 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
             });
         },
 
-        delete: (table, id, options) => gateById(table, id, "delete", (writer) => writer.delete(table, id, options)),
+        delete: (table, id, options) =>
+            gateById(table, id, "delete", async (writer, owner) => {
+                // The verdict goes with the delete for the store to take again on the row it reads just before
+                // removing it: the row can be handed to someone else after this check.
+                const verify = bothDeleteVerify(options?.verify, owner === undefined ? undefined : (row) => allowsWrite(owner, "delete", row));
+
+                return writer.delete(table, id, verify === undefined ? options : { ...options, verify });
+            }),
 
         async deleteAll(tableName, options) {
             // Chunked erase, RLS-honest: rows are resolved through the read-filtered

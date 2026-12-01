@@ -1459,6 +1459,37 @@ describe("rls — batch write path", () => {
         when: ({ auth, row }) => row?.["ownerId"] === auth.userId,
     });
 
+    it("delete hands the store the policy verdict, so a row handed to someone else after the check is refused", async () => {
+        expect.assertions(2);
+
+        const rows = [{ _id: "d1", ownerId: "u1", table: "documents" }];
+        const database = createFakeDatabase(rows);
+        const deleted: string[] = [];
+
+        // A store that reads the row just before deleting it and takes the verdict on that read; a concurrent
+        // write has handed the row to u2 between the RLS check and that read.
+        database.writer.delete = async (_table, id, options) => {
+            const row = rows.find((candidate) => candidate._id === id);
+
+            if (row !== undefined) {
+                row.ownerId = "u2";
+            }
+
+            const verify = (options as { verify?: (row: Record<string, unknown>) => boolean } | undefined)?.verify;
+
+            if (row !== undefined && verify !== undefined && !verify(row)) {
+                throw new LunoraError("FORBIDDEN", "delete denied by policy");
+            }
+
+            deleted.push(id);
+        };
+
+        const handler = lunora.mutation.use(rlsForTest<TestContext>([deletePolicy])).mutation(async ({ ctx }) => ctx.db.delete("documents", "d1"));
+
+        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "FORBIDDEN", name: "LunoraError" });
+        expect(deleted).toStrictEqual([]);
+    });
+
     it("deleteMany gates each id (per-id locate + policy) and deletes the authorized rows", async () => {
         expect.assertions(2);
 
@@ -3349,8 +3380,9 @@ describe("rls — soft-delete write methods (restore / hardDelete)", () => {
         const deleteCall = database.calls.find((call) => call.method === "delete");
 
         expect(deleteCall?.tableOrId).toBe("d1");
-        // The `{ hard: true }` option survives the RLS wrapper → the writer soft/hard branch sees it.
-        expect(deleteCall?.args).toStrictEqual({ hard: true });
+        // The `{ hard: true }` option survives the RLS wrapper → the writer soft/hard branch sees it, next to the
+        // policy verdict the store takes on the row it deletes.
+        expect(deleteCall?.args).toStrictEqual({ hard: true, verify: expect.any(Function) });
     });
 
     it("hardDelete is still denied by the delete policy", async () => {
