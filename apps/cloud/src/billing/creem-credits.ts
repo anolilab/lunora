@@ -3,29 +3,29 @@
  * {@link CreditsLedgerPort} over Creem's first-party `customerCredits` API.
  * Account ids are resolved through an injected lookup (the platform stores
  * each org's credits-account id at first purchase), so the adapter never
- * needs Creem's paginated account listing. Structural client type, same
- * pattern as the payment adapter: a real `Creem` instance satisfies it.
+ * needs Creem's paginated account listing. Narrow client type so tests can pass
+ * a double; its request types come from the SDK, so a real `Creem` instance
+ * satisfies it and a newly required request field fails the type check.
  *
  * Credit amounts cross the wire as strings (Creem uses bigint-safe strings);
  * platform credits are integer cents, so `String(n)`/`parseInt` round-trips
  * exactly.
  */
 
+import type { Creem } from "creem";
+
 import type { CreditsLedgerPort } from "./overage";
 
-interface CreditDebitRequest {
-    amount: string;
-    /** Idempotency link — Creem dedupes by it; ours encodes org+period+watermark. */
-    reference: string;
-}
+type CustomerCredits = Creem["customerCredits"];
+type RequestOf<K extends "createAccount" | "creditAccount" | "debitAccount" | "getAccountBalance"> = Parameters<CustomerCredits[K]>[0];
 
 /** The `customerCredits` surface this adapter uses; a real `Creem` instance satisfies it. */
 export interface CreemCreditsClientLike {
     customerCredits: {
-        createAccount: (request: { customerId: string; initialBalance?: string }) => Promise<{ id: string }>;
-        creditAccount: (request: { creditDebitRequestDto: CreditDebitRequest; id: string }) => Promise<unknown>;
-        debitAccount: (request: { debitRequestDto: CreditDebitRequest; id: string }) => Promise<unknown>;
-        getAccountBalance: (request: { id: string }) => Promise<{ balance: string }>;
+        createAccount: (request: RequestOf<"createAccount">) => Promise<{ id: string }>;
+        creditAccount: (request: RequestOf<"creditAccount">) => Promise<unknown>;
+        debitAccount: (request: RequestOf<"debitAccount">) => Promise<unknown>;
+        getAccountBalance: (request: RequestOf<"getAccountBalance">) => Promise<{ balance: string }>;
     };
 }
 
@@ -57,7 +57,11 @@ export const createCreemCreditsLedger = (options: CreemCreditsLedgerOptions): Cr
                 throw new Error(`no credits account for organization ${organizationId}`);
             }
 
-            await options.client.customerCredits.debitAccount({ debitRequestDto: { amount: String(credits), reference }, id: accountId });
+            // The reference already encodes org+period+watermark, so a retried debit of the same delta dedupes.
+            await options.client.customerCredits.debitAccount({
+                debitRequestDto: { amount: String(credits), idempotencyKey: reference, reference },
+                id: accountId,
+            });
         },
     };
 };
@@ -68,7 +72,7 @@ export interface CreditPurchase {
     credits: number;
     /** The org's Creem customer id (from the `payment_customers` table). */
     customerId: string;
-    /** Idempotency link — use the Creem payment/checkout id of the pack purchase. */
+    /** The Creem payment/checkout id of the pack purchase; also the idempotency key, so a redelivered webhook dedupes. */
     reference: string;
 }
 
@@ -85,7 +89,7 @@ export const applyCreditPurchase = async (client: CreemCreditsClientLike, purcha
     }
 
     await client.customerCredits.creditAccount({
-        creditDebitRequestDto: { amount: String(purchase.credits), reference: purchase.reference },
+        creditDebitRequestDto: { amount: String(purchase.credits), idempotencyKey: purchase.reference, reference: purchase.reference },
         id: purchase.accountId,
     });
 
