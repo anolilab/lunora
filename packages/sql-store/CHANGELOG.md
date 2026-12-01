@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.250](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.249...@lunora/sql-store@1.0.0-alpha.250) (2026-12-01)
+
+- perf(sql-store): delete and patch eligible global rows as one D1 batch (#1803)
+
 ## @lunora/sql-store [1.0.0-alpha.249](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.248...@lunora/sql-store@1.0.0-alpha.249) (2026-12-01)
 
 - perf(sql-store): insert eligible global rows as one d1 batch (#1793)
