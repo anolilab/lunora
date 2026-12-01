@@ -13700,7 +13700,7 @@ abstract class ShardDO {
         refreshBookmark: string | undefined,
     ): Promise<SubscriptionOutcome | null> {
         if (this.deliveryAuthorization) {
-            return this.resolveReactiveOutcome(functionPath, handedArgs(), isAdmin, socketIdentity(attachment), refreshBookmark);
+            return this.runGatedReactiveOutcome(functionPath, handedArgs, isAdmin, attachment, refreshBookmark);
         }
         const { key, leader } = this.reactiveRunKey(functionPath, args, attachment);
         const cached = cache.get(key);
@@ -13709,7 +13709,7 @@ abstract class ShardDO {
             return this.joinReactiveRun(cached, functionPath, handedArgs, isAdmin, attachment, refreshBookmark);
         }
 
-        const pending = this.resolveReactiveOutcome(functionPath, handedArgs(), isAdmin, socketIdentity(attachment), refreshBookmark);
+        const pending = this.runGatedReactiveOutcome(functionPath, handedArgs, isAdmin, attachment, refreshBookmark);
 
         cache.set(key, { leader, pending });
 
@@ -13759,19 +13759,14 @@ abstract class ShardDO {
         isAdmin: boolean,
         attachment: SocketAttachment,
         refreshBookmark?: string,
-        gateOwnRun = false,
     ): Promise<SubscriptionOutcome | null> {
         if (run.leader === undefined || run.leader === subscriptionIdentityKey(attachment)) {
             return run.pending;
         }
 
-        // Only the joiner's own run takes the read gate, never the wait on the leader: see resolveSeedOutcome.
-        const ownRun = (): Promise<SubscriptionOutcome | null> => {
-            const resolve = async (): Promise<SubscriptionOutcome | null> =>
-                this.resolveReactiveOutcome(functionPath, handedArgs(), isAdmin, socketIdentity(attachment), refreshBookmark);
-
-            return gateOwnRun ? this.runShared(resolve) : resolve();
-        };
+        // Only the joiner's own run takes the read gate, never the wait on the leader: see runGatedReactiveOutcome.
+        const ownRun = async (): Promise<SubscriptionOutcome | null> =>
+            this.runShared(async () => this.resolveReactiveOutcome(functionPath, handedArgs(), isAdmin, socketIdentity(attachment), refreshBookmark));
 
         // An unmarked path's outcome is encoded in settle, so a missing encoding means it failed.
         return run.pending.then(
@@ -13792,6 +13787,32 @@ abstract class ShardDO {
      */
     private runShared<T>(function_: () => Promise<T>): Promise<T> {
         return this.shardHost.runShared?.(function_) ?? function_();
+    }
+
+    /**
+     * A live query's run (a seed or a refresh) under the host's read gate: it only ever runs a query (see
+     * {@link ShardDO.isQueryFunction}), and ungated it would be refused while another mutation holds the transaction.
+     *
+     * The module load goes first and outside the gate: a load takes the write gate, and a read asking for that has to
+     * wait until it is the only reader, so two cold runs would each wait for the other. A refresh can be a path's first
+     * run in this instance, after a restart restored its socket. A joiner waits on the leader's run outside the gate
+     * for the same reason: holding a read slot while the leader waits to be the only reader would leave both waiting
+     * forever.
+     */
+    private async runGatedReactiveOutcome(
+        functionPath: string,
+        handedArgs: () => Record<string, unknown>,
+        isAdmin: boolean,
+        attachment: SocketAttachment,
+        refreshBookmark?: string,
+    ): Promise<SubscriptionOutcome | null> {
+        const preparation = isAdmin ? undefined : this.prepareForLiveQueryGate(functionPath);
+
+        if (preparation !== undefined) {
+            await preparation;
+        }
+
+        return this.runShared(async () => this.resolveReactiveOutcome(functionPath, handedArgs(), isAdmin, socketIdentity(attachment), refreshBookmark));
     }
 
     /**
@@ -13818,19 +13839,7 @@ abstract class ShardDO {
         attachment: SocketAttachment,
         stamp: string,
     ): Promise<SubscriptionOutcome | null> {
-        // A seed only ever runs a query, so its run takes the host's read gate (see {@link ShardDO.isQueryFunction}).
-        // The module load goes first and outside it: a load takes the write gate, and a read asking for that has to
-        // wait until it is the only reader. A joiner waits on the leader's run outside the gate for the same reason:
-        // holding a read slot while the leader waits to be the only reader would leave both waiting forever.
-        const runSeed = async (): Promise<SubscriptionOutcome | null> => {
-            const preparation = isAdmin ? undefined : this.prepareForLiveQueryGate(functionPath);
-
-            if (preparation !== undefined) {
-                await preparation;
-            }
-
-            return this.runShared(async () => this.resolveReactiveOutcome(functionPath, handedArgs(), isAdmin, socketIdentity(attachment)));
-        };
+        const runSeed = async (): Promise<SubscriptionOutcome | null> => this.runGatedReactiveOutcome(functionPath, handedArgs, isAdmin, attachment);
 
         if (this.deliveryAuthorization) {
             return runSeed();
@@ -13843,7 +13852,7 @@ abstract class ShardDO {
         const inFlight = this.seedRuns.get(key);
 
         if (inFlight !== undefined) {
-            return this.joinReactiveRun(inFlight, functionPath, handedArgs, isAdmin, attachment, undefined, true);
+            return this.joinReactiveRun(inFlight, functionPath, handedArgs, isAdmin, attachment);
         }
 
         // Every caller, leader included, awaits the `finally` chain, so a rejection reaches each of them and none dangles.
