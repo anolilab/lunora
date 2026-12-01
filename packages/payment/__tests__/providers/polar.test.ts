@@ -1142,3 +1142,137 @@ describe("polar webhook rejection", () => {
         });
     });
 });
+
+describe("polar request timeouts", () => {
+    /**
+     * Wraps the base double so every call records the per-request options argument it was given, keyed
+     * by the SDK method, without changing what the call answers.
+     */
+    const recordingClient = (seen: Map<string, unknown>): PolarClientLike => {
+        const base = makeClient();
+
+        return {
+            checkouts: {
+                create: async (body, ...rest: unknown[]) => {
+                    seen.set("checkouts.create", rest[0]);
+
+                    return base.checkouts.create(body);
+                },
+            },
+            customers: {
+                create: async (body, ...rest: unknown[]) => {
+                    seen.set("customers.create", rest[0]);
+
+                    return base.customers.create(body);
+                },
+                getExternal: async (externalId, ...rest: unknown[]) => {
+                    seen.set("customers.getExternal", rest[0]);
+
+                    return base.customers.getExternal(externalId);
+                },
+            },
+            customerSessions: {
+                create: async (body, ...rest: unknown[]) => {
+                    seen.set("customerSessions.create", rest[0]);
+
+                    return base.customerSessions.create(body);
+                },
+            },
+            events: {
+                ingest: async (body, ...rest: unknown[]) => {
+                    seen.set("events.ingest", rest[0]);
+
+                    return base.events.ingest(body);
+                },
+            },
+            orders: {
+                get: async (id, ...rest: unknown[]) => {
+                    seen.set("orders.get", rest[0]);
+
+                    return base.orders.get(id);
+                },
+            },
+            refunds: {
+                create: async (body, ...rest: unknown[]) => {
+                    seen.set("refunds.create", rest[0]);
+
+                    return base.refunds.create(body);
+                },
+                iterList: (query, ...rest: unknown[]) => {
+                    seen.set("refunds.iterList", rest[0]);
+
+                    return base.refunds.iterList(query);
+                },
+            },
+            subscriptions: {
+                get: async (id, ...rest: unknown[]) => {
+                    seen.set("subscriptions.get", rest[0]);
+
+                    return base.subscriptions.get(id);
+                },
+                revoke: async (id, ...rest: unknown[]) => {
+                    seen.set("subscriptions.revoke", rest[0]);
+
+                    return base.subscriptions.revoke(id);
+                },
+                update: async (id, body, ...rest: unknown[]) => {
+                    seen.set("subscriptions.update", rest[0]);
+
+                    return base.subscriptions.update(id, body);
+                },
+            },
+        };
+    };
+
+    it("gives every call that creates or changes something at Polar a 30 second timeout", async () => {
+        expect.assertions(1);
+
+        const seen = new Map<string, unknown>();
+        const adapter = createPolarAdapter({ client: () => recordingClient(seen), webhookSecret: SECRET });
+
+        await adapter.createCheckout({
+            cancelUrl: "https://x/cancel",
+            mode: "subscription",
+            priceId: "prod_1",
+            referenceId: "user_1",
+            successUrl: "https://x/ok",
+        });
+        await adapter.getOrCreateCustomer({ email: "a@b.test", referenceId: "user_1" });
+        await adapter.createPortalSession({ customerId: "pcus_1", referenceId: "user_1", returnUrl: "https://x/back" });
+        await adapter.reportUsage?.({ featureId: "api_calls", idempotencyKey: "usage_1", quantity: 1, referenceId: "user_1" });
+        await adapter.cancelSubscription("sub_1");
+        await adapter.cancelSubscription("sub_1", { atPeriodEnd: true });
+        await adapter.refundPayment({ sessionId: "ord_1" });
+
+        const writes = [
+            "checkouts.create",
+            "customers.create",
+            "customerSessions.create",
+            "events.ingest",
+            "subscriptions.revoke",
+            "subscriptions.update",
+            "refunds.create",
+        ];
+
+        expect(Object.fromEntries(writes.map((name) => [name, seen.get(name)]))).toStrictEqual(
+            Object.fromEntries(writes.map((name) => [name, { timeout: 30 }])),
+        );
+    });
+
+    it("leaves reads on the client's own timeout", async () => {
+        expect.assertions(1);
+
+        const seen = new Map<string, unknown>();
+        const adapter = createPolarAdapter({ client: () => recordingClient(seen), webhookSecret: SECRET });
+
+        await adapter.getPaymentStatus("ord_1");
+        await adapter.getSubscriptionStatus("sub_1");
+        await adapter.listRefunds?.("ord_1");
+
+        expect([...seen]).toStrictEqual([
+            ["orders.get", undefined],
+            ["subscriptions.get", undefined],
+            ["refunds.iterList", undefined],
+        ]);
+    });
+});

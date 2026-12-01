@@ -1301,29 +1301,29 @@ interface PolarAdapterOptions {
 ```ts
 interface PolarClientLike {
     readonly checkouts: {
-        create: (body: PolarArgument<"checkouts", "create">) => Promise<PolarCheckoutReply>;
+        create: (body: PolarArgument<"checkouts", "create">, options?: PolarArgument<"checkouts", "create", 1>) => Promise<PolarCheckoutReply>;
     };
     readonly customers: {
-        create: (body: PolarArgument<"customers", "create">) => Promise<PolarCustomerReply>;
+        create: (body: PolarArgument<"customers", "create">, options?: PolarArgument<"customers", "create", 1>) => Promise<PolarCustomerReply>;
         getExternal: (externalId: string) => Promise<PolarCustomerReply>;
     };
     readonly customerSessions: {
-        create: (body: PolarArgument<"customerSessions", "create">) => Promise<Pick<models.CustomerSession, "customer_portal_url">>;
+        create: (body: PolarArgument<"customerSessions", "create">, options?: PolarArgument<"customerSessions", "create", 1>) => Promise<Pick<models.CustomerSession, "customer_portal_url">>;
     };
     readonly events: {
-        ingest: (body: PolarArgument<"events", "ingest">) => Promise<unknown>;
+        ingest: (body: PolarArgument<"events", "ingest">, options?: PolarArgument<"events", "ingest", 1>) => Promise<unknown>;
     };
     readonly orders: {
         get: (id: string) => Promise<PolarOrderReply>;
     };
     readonly refunds: {
-        create: (body: PolarArgument<"refunds", "create">) => Promise<PolarRefundReply>;
+        create: (body: PolarArgument<"refunds", "create">, options?: PolarArgument<"refunds", "create", 1>) => Promise<PolarRefundReply>;
         iterList: (query: PolarArgument<"refunds", "iterList">) => AsyncIterable<Pick<models.Refund, "currency"> & PolarRefundReply>;
     };
     readonly subscriptions: {
         get: (id: string) => Promise<PolarSubscriptionReply>;
-        revoke: (id: string) => Promise<PolarSubscriptionReply>;
-        update: (id: string, body: PolarArgument<"subscriptions", "update", 1>) => Promise<PolarSubscriptionReply>;
+        revoke: (id: string, options?: PolarArgument<"subscriptions", "revoke", 1>) => Promise<PolarSubscriptionReply>;
+        update: (id: string, body: PolarArgument<"subscriptions", "update", 1>, options?: PolarArgument<"subscriptions", "update", 2>) => Promise<PolarSubscriptionReply>;
     };
 }
 ```

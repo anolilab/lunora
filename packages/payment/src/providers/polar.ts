@@ -61,26 +61,44 @@ type PolarSubscriptionReply = Pick<
  * replies are narrowed to the fields the adapter reads, so a test double need not build whole models.
  */
 interface PolarClientLike {
-    readonly checkouts: { create: (body: PolarArgument<"checkouts", "create">) => Promise<PolarCheckoutReply> };
+    readonly checkouts: {
+        create: (body: PolarArgument<"checkouts", "create">, options?: PolarArgument<"checkouts", "create", 1>) => Promise<PolarCheckoutReply>;
+    };
     readonly customers: {
-        create: (body: PolarArgument<"customers", "create">) => Promise<PolarCustomerReply>;
+        create: (body: PolarArgument<"customers", "create">, options?: PolarArgument<"customers", "create", 1>) => Promise<PolarCustomerReply>;
         getExternal: (externalId: string) => Promise<PolarCustomerReply>;
     };
     readonly customerSessions: {
-        create: (body: PolarArgument<"customerSessions", "create">) => Promise<Pick<models.CustomerSession, "customer_portal_url">>;
+        create: (
+            body: PolarArgument<"customerSessions", "create">,
+            options?: PolarArgument<"customerSessions", "create", 1>,
+        ) => Promise<Pick<models.CustomerSession, "customer_portal_url">>;
     };
-    readonly events: { ingest: (body: PolarArgument<"events", "ingest">) => Promise<unknown> };
+    readonly events: { ingest: (body: PolarArgument<"events", "ingest">, options?: PolarArgument<"events", "ingest", 1>) => Promise<unknown> };
     readonly orders: { get: (id: string) => Promise<PolarOrderReply> };
     readonly refunds: {
-        create: (body: PolarArgument<"refunds", "create">) => Promise<PolarRefundReply>;
+        create: (body: PolarArgument<"refunds", "create">, options?: PolarArgument<"refunds", "create", 1>) => Promise<PolarRefundReply>;
         iterList: (query: PolarArgument<"refunds", "iterList">) => AsyncIterable<Pick<models.Refund, "currency"> & PolarRefundReply>;
     };
     readonly subscriptions: {
         get: (id: string) => Promise<PolarSubscriptionReply>;
-        revoke: (id: string) => Promise<PolarSubscriptionReply>;
-        update: (id: string, body: PolarArgument<"subscriptions", "update", 1>) => Promise<PolarSubscriptionReply>;
+        revoke: (id: string, options?: PolarArgument<"subscriptions", "revoke", 1>) => Promise<PolarSubscriptionReply>;
+        update: (
+            id: string,
+            body: PolarArgument<"subscriptions", "update", 1>,
+            options?: PolarArgument<"subscriptions", "update", 2>,
+        ) => Promise<PolarSubscriptionReply>;
     };
 }
+
+/**
+ * Per-request options for every call that creates or changes something at Polar. The SDK aborts a
+ * request after 5 seconds unless told otherwise, and an aborted write may still have landed: Polar's
+ * refund endpoint takes no idempotency key, so a refund committed after the abort surfaces as an
+ * unknown outcome the facade must hold. A generous limit (in seconds, the SDK's unit) makes that rare
+ * whatever default the app's client was built with. Reads keep the client's own timeout.
+ */
+const WRITE_REQUEST_OPTIONS = { timeout: 30 } satisfies PolarArgument<"refunds", "create", 1>;
 
 interface PolarAdapterOptions {
     readonly client: () => Promise<PolarClientLike> | PolarClientLike;
@@ -346,8 +364,8 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
             const client = await loadClient();
 
             const subscription = cancelOptions?.atPeriodEnd
-                ? await client.subscriptions.update(subscriptionId, { cancel_at_period_end: true })
-                : await client.subscriptions.revoke(subscriptionId);
+                ? await client.subscriptions.update(subscriptionId, { cancel_at_period_end: true }, WRITE_REQUEST_OPTIONS)
+                : await client.subscriptions.revoke(subscriptionId, WRITE_REQUEST_OPTIONS);
 
             return subscriptionFromPolar(subscription);
         },
@@ -360,22 +378,25 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
             const seats = checkoutSeats(input.quantity);
             const client = await loadClient();
 
-            const checkout = await client.checkouts.create({
-                // Bind the checkout to the customer the facade already reused/minted for this reference,
-                // else Polar mints a SECOND orphan customer at completion (leaving the stored customer
-                // with no subscription — its portal empty, its metered usage misrouted). `external_customer_id`
-                // carries our reference for the direct-adapter path; `customer_email` pre-fills when neither is known.
-                customer_email: input.customerId ? undefined : input.email,
-                customer_id: input.customerId,
-                external_customer_id: input.referenceId,
-                // Pin the framework-controlled `referenceId` LAST so caller metadata can never override it.
-                metadata: { ...input.metadata, referenceId: input.referenceId },
-                products: [input.priceId],
-                // Polar shows a back button to this URL; map the caller's cancel URL onto it.
-                return_url: input.cancelUrl,
-                ...(seats === undefined ? {} : { seats }),
-                success_url: input.successUrl,
-            });
+            const checkout = await client.checkouts.create(
+                {
+                    // Bind the checkout to the customer the facade already reused/minted for this reference,
+                    // else Polar mints a SECOND orphan customer at completion (leaving the stored customer
+                    // with no subscription — its portal empty, its metered usage misrouted). `external_customer_id`
+                    // carries our reference for the direct-adapter path; `customer_email` pre-fills when neither is known.
+                    customer_email: input.customerId ? undefined : input.email,
+                    customer_id: input.customerId,
+                    external_customer_id: input.referenceId,
+                    // Pin the framework-controlled `referenceId` LAST so caller metadata can never override it.
+                    metadata: { ...input.metadata, referenceId: input.referenceId },
+                    products: [input.priceId],
+                    // Polar shows a back button to this URL; map the caller's cancel URL onto it.
+                    return_url: input.cancelUrl,
+                    ...(seats === undefined ? {} : { seats }),
+                    success_url: input.successUrl,
+                },
+                WRITE_REQUEST_OPTIONS,
+            );
 
             assertSeatsApplied(checkout.id, seats, checkout.seats);
 
@@ -385,7 +406,7 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
         createPortalSession: async (input: PortalInput) => {
             const client = await loadClient();
 
-            const session = await client.customerSessions.create({ customer_id: input.customerId });
+            const session = await client.customerSessions.create({ customer_id: input.customerId }, WRITE_REQUEST_OPTIONS);
 
             return { url: session.customer_portal_url };
         },
@@ -401,12 +422,15 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
             // retry. Adopt that customer by OUR external id only — never by email, which another
             // reference could share.
             const customer = await client.customers
-                .create({
-                    email: ref.email ?? "",
-                    external_id: ref.referenceId,
-                    metadata: { ...ref.metadata, referenceId: ref.referenceId },
-                    type: "individual",
-                })
+                .create(
+                    {
+                        email: ref.email ?? "",
+                        external_id: ref.referenceId,
+                        metadata: { ...ref.metadata, referenceId: ref.referenceId },
+                        type: "individual",
+                    },
+                    WRITE_REQUEST_OPTIONS,
+                )
                 .catch(async (error: unknown) => {
                     // Only Polar's uniqueness rejection (a 422 validation error; 409 tolerated) can mean
                     // "already minted" — a network, auth or 5xx failure propagates as itself.
@@ -496,7 +520,10 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
                 amountMinor = Math.min(net, order.refundable_amount);
             }
 
-            const refund = await client.refunds.create({ amount: amountMinor, order_id: input.sessionId, reason: polarRefundReason(input.reason) });
+            const refund = await client.refunds.create(
+                { amount: amountMinor, order_id: input.sessionId, reason: polarRefundReason(input.reason) },
+                WRITE_REQUEST_OPTIONS,
+            );
 
             // What Polar actually refunded (net + its tax), not what was asked for — a full refund
             // moves the order's refundable remainder, which can differ from the ledger's gross figure.
@@ -536,23 +563,26 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
             // engine's idempotency key goes there: a reconcile sweep retrying a forward that already
             // landed must not meter the same usage twice — on a provider that owns entitlements, a
             // double-counted event bills the customer twice and eats their remaining allowance.
-            await client.events.ingest({
-                events: [
-                    {
-                        external_customer_id: input.referenceId,
-                        external_id: input.idempotencyKey,
-                        metadata: { value: input.quantity },
-                        name: input.featureId,
-                        timestamp: input.timestamp === undefined ? undefined : new Date(input.timestamp).toISOString(),
-                    },
-                ],
-            });
+            await client.events.ingest(
+                {
+                    events: [
+                        {
+                            external_customer_id: input.referenceId,
+                            external_id: input.idempotencyKey,
+                            metadata: { value: input.quantity },
+                            name: input.featureId,
+                            timestamp: input.timestamp === undefined ? undefined : new Date(input.timestamp).toISOString(),
+                        },
+                    ],
+                },
+                WRITE_REQUEST_OPTIONS,
+            );
         },
 
         resumeSubscription: async (subscriptionId) => {
             const client = await loadClient();
 
-            const subscription = await client.subscriptions.update(subscriptionId, { cancel_at_period_end: false });
+            const subscription = await client.subscriptions.update(subscriptionId, { cancel_at_period_end: false }, WRITE_REQUEST_OPTIONS);
 
             return subscriptionFromPolar(subscription);
         },
@@ -582,7 +612,9 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
                 return subscriptionFromPolar(await client.subscriptions.get(subscriptionId));
             }
 
-            const subscription = subscriptionFromPolar(await client.subscriptions.update(subscriptionId, polarSubscriptionUpdate(patch)));
+            const subscription = subscriptionFromPolar(
+                await client.subscriptions.update(subscriptionId, polarSubscriptionUpdate(patch), WRITE_REQUEST_OPTIONS),
+            );
 
             // Confirm the seat count landed: a non-seat subscription answers `seats: null`, which would
             // otherwise read back as one unit and look like success.

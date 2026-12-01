@@ -87,7 +87,11 @@ POLAR_WEBHOOK_SECRET=<your-polar-webhook-secret>
 Add the package and the Polar SDK (an optional peer, since the app loads the
 client itself). The adapter needs `@polar-sh/sdk` 1.3 or newer and speaks Polar's
 `2026-10` API version, so the client must come from the `@polar-sh/sdk/2026-10`
-entry; the 0.x SDK and its `Polar` class are not supported.
+entry; the 0.x SDK and its `Polar` class are not supported. The SDK declares Node 24
+or newer in its `engines` field, while `@lunora/payment` itself supports Node 22:
+on Node 22 a package manager with engine checks warns about (or, in strict mode,
+refuses) the install, although the entry the adapter uses ran there in our tests.
+Workers are unaffected.
 
 <Tabs items={["pnpm","npm","yarn","bun"]}>
 
@@ -140,6 +144,9 @@ export const ShardDO = createShardDO({
                     accessToken: env.POLAR_ACCESS_TOKEN,
                     // Drop `environment` (or set "production") for live mode.
                     environment: "sandbox",
+                    // Seconds. The SDK's default is 5; the adapter already gives its writes 30,
+                    // so this only lengthens reads such as the order lookup before a refund.
+                    timeout: 30,
                 });
             },
             webhookSecret: env.POLAR_WEBHOOK_SECRET,
