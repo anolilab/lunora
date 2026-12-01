@@ -900,7 +900,7 @@ const detectGeneratedClassExports = (
  * source file under the scan directories.
  */
 const inferExportedClasses = async (options: InferOptions): Promise<ExportedClasses> => {
-    await initLexer;
+    await initLexer();
 
     return detectGeneratedClassExports(options.projectRoot, options.schemaDir ?? "lunora", resolveWorkerEntry(options.projectRoot), options.cache);
 };
@@ -1041,7 +1041,7 @@ const secretSourcesFromBindings = (bindings: InferredBindings): string[] =>
  * surface as hints.
  */
 const inferLunoraBindings = async (options: InferOptions): Promise<InferredBindings> => {
-    await initLexer;
+    await initLexer();
 
     return withModuleResolutionCache(() => inferBindings(options));
 };

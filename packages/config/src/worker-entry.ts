@@ -316,33 +316,28 @@ const resolveWorkerEntry = (projectRoot: string): WorkerEntry => {
     return { composed: false };
 };
 
-/** The inline `type` qualifier immediately before an export entry's local name (`export { type Foo }`). Module-scoped so it compiles once, not per export entry. */
-const INLINE_TYPE_QUALIFIER = /(?:^|[\s,{])type$/u;
-
 /**
- * PRIMARY (lexer-based, per-entry) type-only-export detector. Whether a lexer
- * export entry is the inline `export { type Foo }` (or `export { type Foo as Bar }`)
- * form — the one type-only export shape `es-module-lexer` still lists (it already
- * omits the `export type Foo` declaration and the separate `export type { Foo }`
- * form from its export list). The `type` qualifier sits immediately before the
- * entry's LOCAL name, so we test the source right before `entry.ls` (falling back
- * to `entry.s` when there is no `as` rename). Deciding this PER ENTRY is what keeps
- * a real value export from being suppressed by an unrelated type-only export
- * elsewhere in the entry file — or, as the DO classes used to suffer, by a
- * type-only IMPORT of the same name somewhere else in the entry.
+ * PRIMARY (lexer-based, per-entry) type-only-export detector: the names the entry
+ * exports as runtime values. `es-module-lexer` lexes TypeScript's erasable type-only
+ * syntax and flags each export entry it compiles away (`export type Foo`,
+ * `export type { Foo }`, the inline `export { type Foo }`) as `typeOnly`. Deciding
+ * this PER ENTRY is what keeps a real value export from being suppressed by an
+ * unrelated type-only export elsewhere in the entry file — or, as the DO classes
+ * used to suffer, by a type-only IMPORT of the same name somewhere else in the entry.
+ * A bare `export * from` names nothing, so it contributes no name here.
  *
  * The imprecise whole-file counterpart used only when the lexer can't parse the
  * file is {@link isTypeOnlyExportRegexFallback}.
  */
-const isTypeOnlyExportEntry = (code: string, entry: { readonly ls: number; readonly s: number }): boolean => {
-    const localStart = entry.ls >= 0 ? entry.ls : entry.s;
+const lexValueExportNames = (code: string): Set<string> => {
+    const [, exports] = lexModule(code);
 
-    return INLINE_TYPE_QUALIFIER.test(code.slice(0, localStart).trimEnd());
+    return new Set(exports.flatMap((entry) => (entry.type === "reexport-all" || entry.typeOnly ? [] : [entry.name])));
 };
 
 /**
  * FALLBACK (whole-file regex) type-only-export detector — the imprecise
- * counterpart to {@link isTypeOnlyExportEntry}, used ONLY when `es-module-lexer`
+ * counterpart to {@link lexValueExportNames}, used ONLY when `es-module-lexer`
  * cannot parse a mid-edit file. Matches a *type-only* export of `className` —
  * `export type Foo`, the separate `export type { … Foo … }`, or the inline
  * `export { type Foo }`. Every arm is anchored on `export`, so a type-only
@@ -370,7 +365,7 @@ const isTypeOnlyExportRegexFallback = (code: string, className: string): boolean
  * bind, since wrangler validates that a binding's `class_name` is exported.
  *
  * Type-only-ness is decided by the same two detectors the generated classes use
- * ({@link isTypeOnlyExportEntry} per lexer entry, the regex fallback defined just above
+ * ({@link lexValueExportNames} per lexer entry, the regex fallback defined just above
  * when the file will not parse). The core classes used to get a weaker,
  * unanchored whole-file `\btype\s+ShardDO\b` instead, which an ordinary
  * `import { type ShardDO, createShardDO }` satisfied — so reconcile refused the
@@ -385,9 +380,7 @@ const detectExportedDurableObjects = (entryPath: string): DurableObjectSpec[] =>
     // inline `export { type ShardDO }` lists the name but compiles away, and
     // binding it would make `wrangler deploy` fail on the missing class.
     try {
-        const [, exports] = lexModule(code);
-
-        exportedNames = new Set(exports.filter((entry) => !isTypeOnlyExportEntry(code, entry)).map((entry) => entry.n));
+        exportedNames = lexValueExportNames(code);
     } catch {
         exportedNames = new Set(
             DURABLE_OBJECT_CLASSES.filter(
@@ -459,18 +452,9 @@ const detectClassExports = <Definition extends ClassExportable>(
     let valueExportedNames: Set<string>;
 
     try {
-        const [, exports] = lexModule(code);
-
-        // `es-module-lexer` already omits `export type Foo` and the separate
-        // `export type { Foo }` from its export list; the one type-only shape it
-        // still lists is the inline `export { type Foo }`, dropped here per entry.
-        // What remains are the real value exports — so a value `export class Foo {}`
-        // is NOT suppressed by an unrelated `export type { Foo }` elsewhere in the
-        // entry (the prior unanchored whole-file regex's bug).
-        // NB: coupling — `isTypeOnlyExportEntry` reads the source at `exportEntry.ls`/`exportEntry.s`,
-        // the byte offsets `es-module-lexer` reports for THIS `code`, so it must be
-        // passed the same `code` these `exports` were lexed from.
-        valueExportedNames = new Set(exports.filter((exportEntry) => !isTypeOnlyExportEntry(code, exportEntry)).map((exportEntry) => exportEntry.n));
+        // Per entry, so a value `export class Foo {}` is NOT suppressed by an unrelated
+        // `export type { Foo }` elsewhere in the entry (the prior unanchored whole-file regex's bug).
+        valueExportedNames = lexValueExportNames(code);
     } catch {
         // Fallback for an unparseable (mid-edit) entry: a blind whole-file sweep for
         // an `export … <className>` that is not a type-only export. Less precise than
