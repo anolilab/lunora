@@ -41,6 +41,26 @@ describe("agents is an optional peer", () => {
         expect((error as Error).message).toContain(">=0.34.1 <0.35.0");
     });
 
+    it("recognises a bundler's wording for the missing agents entry", async () => {
+        expect.assertions(1);
+
+        const error = await callWithFailingImport(new Error('Failed to resolve import "agents/models/ai-sdk" from "src/create-ai.ts". Does the file exist?'));
+
+        expect(isLunoraError(error) && error.code === "ENV_INVALID").toBe(true);
+    });
+
+    it("does not blame agents when one of its own dependencies is missing", async () => {
+        expect.assertions(2);
+
+        const failure = Object.assign(new Error("Cannot find package 'mimetext' imported from /app/node_modules/agents/dist/ai-sdk.js"), {
+            code: "ERR_MODULE_NOT_FOUND",
+        });
+        const error = await callWithFailingImport(failure);
+
+        expect(isLunoraError(error)).toBe(false);
+        expect((error as Error).cause).toBe(failure);
+    });
+
     it("leaves any other import failure alone", async () => {
         expect.assertions(2);
 

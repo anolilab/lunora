@@ -17,7 +17,7 @@ import {
     resolveAiGateway,
     warnIgnoredBindingToken,
 } from "./gateway";
-import isModuleNotFound from "./optional-peer";
+import isPackageMissing from "./optional-peer";
 import instrumentModel from "./telemetry";
 import type {
     AiBindingLike,
@@ -138,7 +138,7 @@ const loadCloudflareAi = (): NonNullable<typeof cloudflareAiModule> => {
     cloudflareAiModule ??= import("agents/models/ai-sdk").catch((error: unknown) => {
         cloudflareAiModule = undefined;
 
-        if (isModuleNotFound(error)) {
+        if (isPackageMissing(error, "agents")) {
             throw new LunoraError(
                 "ENV_INVALID",
                 `@lunora/ai: Workers AI models need the \`agents\` package (${AGENTS_PEER_RANGE}), an optional peer of @lunora/ai — install it with \`pnpm add agents\``,
