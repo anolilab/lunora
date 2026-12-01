@@ -29,6 +29,7 @@ export default getVitestConfig(
             include: [],
             projects: [
                 {
+                    extends: false,
                     test: {
                         environment: "node",
                         // A project's own `include`/`exclude` REPLACE vitest's built-in

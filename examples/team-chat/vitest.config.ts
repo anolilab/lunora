@@ -15,6 +15,7 @@ const runWorkerd = process.env.LUNORA_WORKERD_TESTS === "1";
 const TIMEOUTS = { hookTimeout: 30_000, testTimeout: 30_000 };
 
 const nodeProject = {
+    extends: false,
     test: {
         environment: "node",
         exclude: ["**/node_modules/**", "**/dist/**", "__tests__/workerd/**"],

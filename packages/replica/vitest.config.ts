@@ -12,8 +12,8 @@ const base = getVitestConfig({ test: { environment: "node" } }, { branches: 88, 
 const workerdSuite = "__tests__/workerd/**";
 const workerdGated = process.env.LUNORA_WORKERD_TESTS === "1";
 
-// Each project spells out its own include and exclude. `extends` would merge the root's default include into the workerd glob, and
-// the Node suite would then run inside workerd.
+// Each project spells out its own include and exclude, and sets `extends: false` (vitest 5 defaults it to true): inheriting would
+// merge the root's default include into the workerd glob, and the Node suite would then run inside workerd.
 const { exclude: _rootExclude, include: _rootInclude, ...shared } = base.test ?? {};
 
 export default defineConfig({
@@ -23,9 +23,11 @@ export default defineConfig({
               ...base.test,
               projects: [
                   {
+                      extends: false,
                       test: { ...shared, name: "mocks", include: configDefaults.include, exclude: [...configDefaults.exclude, workerdSuite] },
                   },
                   {
+                      extends: false,
                       plugins: [
                           cloudflareTest({
                               main: "__tests__/workerd/test-worker.ts",

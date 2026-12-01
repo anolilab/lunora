@@ -22,6 +22,7 @@ export default runWorkerd
           test: {
               projects: [
                   {
+                      extends: false,
                       test: {
                           ...TIMEOUTS,
                           environment: "node",
@@ -31,6 +32,7 @@ export default runWorkerd
                       },
                   },
                   {
+                      extends: false,
                       plugins: [
                           cloudflareTest({
                               main: "__tests__/workerd/test-worker.ts",
