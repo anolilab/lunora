@@ -272,7 +272,7 @@ export const ProjectGraph = ({ bindings, projectName, target }: { bindings: Bind
                 <ReactFlow
                     edges={edges}
                     fitView
-                    fitViewOptions={{ padding: 0.18 }}
+                    fitViewOptions={{ padding: "18%" }}
                     minZoom={0.2}
                     nodes={nodes}
                     nodesConnectable={false}
