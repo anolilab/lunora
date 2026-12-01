@@ -1,7 +1,7 @@
 # Plan 480 — Require the job id on `/complete` so a completion frees its own slot
 
 **Baseline:** `dcffa4d73` (2026-10-11)
-**Status:** TODO
+**Status:** PARTIAL (see `plans/README.md`)
 
 **Priority:** P2 · **Effort:** S–M · **Risk:** medium (the admin pool-release route sends the id-less form on purpose) · **Depends on:** none · **Category:** bug (breaking on pre-release)
 
