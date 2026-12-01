@@ -17,7 +17,7 @@ const CHECK_BANNER_PATH = "/c15t/consents/check?externalId=user_123&type=cookie_
 const CHECK_POLICY_PATH = "/c15t/consents/check?externalId=user_123&type=privacy_policy";
 
 const API_KEY = "server-side-api-key-0123456789";
-// Later than every captured decision (2026-11-30 09:47 UTC), so the server clock is not behind the client's.
+// After every captured decision, so the refusal of a clock ahead of the client's does not reject them.
 const NOW = 1_796_040_000_000;
 
 const setup = (overrides: Partial<ConsentApiOptions> = {}) => {

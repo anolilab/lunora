@@ -7,7 +7,7 @@ import { bannerExchanges, captured, expectContract, readWire, required } from ".
 
 const iabExchange = captured.exchanges.find((exchange) => exchange.body.model === "iab");
 
-// Later than every captured decision (2026-11-30 09:47 UTC), so the server clock is not behind the client's.
+// After every captured decision, so the refusal of a clock ahead of the client's does not reject them.
 const NOW = 1_796_040_000_000;
 
 const setup = () => {
