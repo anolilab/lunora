@@ -317,7 +317,7 @@ describe("deploy kind is bounded by the key's type", () => {
         );
 
         expect(response.status).toBe(403);
-        await expect(response.json()).resolves.toMatchObject({ error: expect.stringContaining(`scoped to ${type}`) as unknown as string });
+        await expect(response.json()).resolves.toMatchObject({ error: expect.stringContaining(`scoped to ${type}`) });
     });
 
     it.each([
@@ -349,7 +349,7 @@ describe("deploy kind is bounded by the key's type", () => {
         );
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toMatchObject({ error: expect.stringContaining("unknown deploy kind") as unknown as string });
+        await expect(response.json()).resolves.toMatchObject({ error: expect.stringContaining("unknown deploy kind") });
     });
 
     it("defaults to the key's own type when the caller names no kind", async () => {

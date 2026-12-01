@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { createNodeShardHost } from "../src/node-shard-host";
 
@@ -20,15 +20,19 @@ describe("point read x10k", () => {
     raw.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)");
     raw.exec("INSERT INTO t (id, v) VALUES (1, 'a')");
 
-    bench("recompile (prepare per call)", () => {
-        for (let index = 0; index < READS; index += 1) {
-            raw.prepare("SELECT v FROM t WHERE id = ?").all(1);
-        }
+    test("recompile (prepare per call)", async ({ bench }) => {
+        await bench("recompile (prepare per call)", () => {
+            for (let index = 0; index < READS; index += 1) {
+                raw.prepare("SELECT v FROM t WHERE id = ?").all(1);
+            }
+        }).run();
     });
 
-    bench("shard host exec (cached)", () => {
-        for (let index = 0; index < READS; index += 1) {
-            host.sql.exec("SELECT v FROM t WHERE id = ?", 1).toArray();
-        }
+    test("shard host exec (cached)", async ({ bench }) => {
+        await bench("shard host exec (cached)", () => {
+            for (let index = 0; index < READS; index += 1) {
+                host.sql.exec("SELECT v FROM t WHERE id = ?", 1).toArray();
+            }
+        }).run();
     });
 });

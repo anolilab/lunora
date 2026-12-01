@@ -3,7 +3,7 @@ import type { FunctionReference, LunoraClient, Unsubscribe } from "@lunora/clien
 import { notifyManager } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { LunoraProvider } from "../src/lunora-provider";
 import Feed from "./paginated-feed";
@@ -113,9 +113,11 @@ if (commits === commitsBefore) {
 }
 
 describe("usePaginatedQuery: one frame on a 20-page feed", () => {
-    bench("head-page frame", () => {
-        act(() => {
-            head.callback(evaluate(head.opts));
-        });
+    test("head-page frame", async ({ bench }) => {
+        await bench("head-page frame", () => {
+            act(() => {
+                head.callback(evaluate(head.opts));
+            });
+        }).run();
     });
 });

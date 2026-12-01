@@ -1,6 +1,6 @@
 import type { DatabaseWriterLike, SchemaLike } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "@lunora/shard-engine";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 
@@ -80,19 +80,27 @@ for (let message = 0; message < MESSAGE_COUNT; message += 1) {
 }
 
 describe("findMany with: — relation loading per page", () => {
-    bench("no with: baseline (50 messages, no joins)", async () => {
-        await writer.findMany("messages", { limit: PAGE_SIZE });
+    test("no with: baseline (50 messages, no joins)", async ({ bench }) => {
+        await bench("no with: baseline (50 messages, no joins)", async () => {
+            await writer.findMany("messages", { limit: PAGE_SIZE });
+        }).run();
     });
 
-    bench("one-relation: with { author: true } (50 msgs × 1 user lookup)", async () => {
-        await writer.findMany("messages", { limit: PAGE_SIZE, with: { author: true } });
+    test("one-relation: with { author: true } (50 msgs × 1 user lookup)", async ({ bench }) => {
+        await bench("one-relation: with { author: true } (50 msgs × 1 user lookup)", async () => {
+            await writer.findMany("messages", { limit: PAGE_SIZE, with: { author: true } });
+        }).run();
     });
 
-    bench("many-relation: with { reactions: true } (50 msgs × N reactions each)", async () => {
-        await writer.findMany("messages", { limit: PAGE_SIZE, with: { reactions: true } });
+    test("many-relation: with { reactions: true } (50 msgs × N reactions each)", async ({ bench }) => {
+        await bench("many-relation: with { reactions: true } (50 msgs × N reactions each)", async () => {
+            await writer.findMany("messages", { limit: PAGE_SIZE, with: { reactions: true } });
+        }).run();
     });
 
-    bench("two relations: with { author: true, reactions: true }", async () => {
-        await writer.findMany("messages", { limit: PAGE_SIZE, with: { author: true, reactions: true } });
+    test("two relations: with { author: true, reactions: true }", async ({ bench }) => {
+        await bench("two relations: with { author: true, reactions: true }", async () => {
+            await writer.findMany("messages", { limit: PAGE_SIZE, with: { author: true, reactions: true } });
+        }).run();
     });
 });

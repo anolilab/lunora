@@ -278,8 +278,10 @@ describe("enrichSink", () => {
     it("keeps an enriched Error's stack and its cause chain", () => {
         expect.assertions(4);
 
-        const inner = new Error("disk full");
-        const outer = new Error("save failed", { cause: inner });
+        // Fixed stacks: the runner's own frames make up most of a real one, and under vitest 5 the two
+        // stacks pass the field's length cap, which drops the cause's stack by design.
+        const inner = Object.assign(new Error("disk full"), { stack: "Error: disk full\n    at write (store.ts:12:7)" });
+        const outer = Object.assign(new Error("save failed", { cause: inner }), { stack: "Error: save failed\n    at save (store.ts:30:5)" });
         const { received, sink } = recordingSink();
         const wrapped = enrichSink(sink, () => {
             return { failure: outer };

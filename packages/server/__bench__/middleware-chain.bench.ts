@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import type { Middleware } from "../src/index";
 import { initLunora } from "../src/index";
@@ -46,19 +46,27 @@ const n8 = buildHandler(8);
 const fakeContext = {} as never;
 
 describe("builder middleware chain — N=0/1/4/8 dispatch cost", () => {
-    bench("N=0: no .use (dispatch floor)", async () => {
-        await n0.handler(fakeContext, {});
+    test("N=0: no .use (dispatch floor)", async ({ bench }) => {
+        await bench("N=0: no .use (dispatch floor)", async () => {
+            await n0.handler(fakeContext, {});
+        }).run();
     });
 
-    bench("N=1: one passthrough middleware", async () => {
-        await n1.handler(fakeContext, {});
+    test("N=1: one passthrough middleware", async ({ bench }) => {
+        await bench("N=1: one passthrough middleware", async () => {
+            await n1.handler(fakeContext, {});
+        }).run();
     });
 
-    bench("N=4: four passthrough middlewares", async () => {
-        await n4.handler(fakeContext, {});
+    test("N=4: four passthrough middlewares", async ({ bench }) => {
+        await bench("N=4: four passthrough middlewares", async () => {
+            await n4.handler(fakeContext, {});
+        }).run();
     });
 
-    bench("N=8: eight passthrough middlewares", async () => {
-        await n8.handler(fakeContext, {});
+    test("N=8: eight passthrough middlewares", async ({ bench }) => {
+        await bench("N=8: eight passthrough middlewares", async () => {
+            await n8.handler(fakeContext, {});
+        }).run();
     });
 });

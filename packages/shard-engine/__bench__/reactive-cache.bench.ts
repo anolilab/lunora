@@ -1,5 +1,5 @@
 import { createDependencyTracker } from "@lunora/shard-engine";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import { ReactiveCache, reactiveCacheKey } from "../src/reactive-cache";
 
@@ -57,18 +57,24 @@ beforeAll(async () => {
 });
 
 describe("ReactiveCache.run — hit vs miss vs no-cache", () => {
-    bench("hit: cache.run returns memoized result", async () => {
-        await primedCache.run(primedKey, createDependencyTracker().collect(), syntheticHandler);
+    test("hit: cache.run returns memoized result", async ({ bench }) => {
+        await bench("hit: cache.run returns memoized result", async () => {
+            await primedCache.run(primedKey, createDependencyTracker().collect(), syntheticHandler);
+        }).run();
     });
 
-    bench("miss: cache.run runs handler + stores result (eviction-forced)", async () => {
-        missCounter += 1;
-        const key = reactiveCacheKey("miss:handler", { n: missCounter }, null);
+    test("miss: cache.run runs handler + stores result (eviction-forced)", async ({ bench }) => {
+        await bench("miss: cache.run runs handler + stores result (eviction-forced)", async () => {
+            missCounter += 1;
+            const key = reactiveCacheKey("miss:handler", { n: missCounter }, null);
 
-        await missCache.run(key, createDependencyTracker().collect(), syntheticHandler);
+            await missCache.run(key, createDependencyTracker().collect(), syntheticHandler);
+        }).run();
     });
 
-    bench("baseline: handler invoked directly (no cache wrapper)", async () => {
-        await syntheticHandler();
+    test("baseline: handler invoked directly (no cache wrapper)", async ({ bench }) => {
+        await bench("baseline: handler invoked directly (no cache wrapper)", async () => {
+            await syntheticHandler();
+        }).run();
     });
 });

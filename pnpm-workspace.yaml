@@ -452,22 +452,13 @@ catalogs:
     "@visulima/tabular": 4.1.0
     "@visulima/error": 6.1.1
   test:
-    "@codspeed/vitest-plugin": 5.7.1
-    # Held at 4.x. Vitest 5 moved benchmarks off the top-level `bench` export onto
-    # the test context (`test("...", async ({ bench }) => ...)`), which is a
-    # mechanical rewrite of the 70 `__bench__/*.bench.ts` files -- but the blocker
-    # is `@codspeed/vitest-plugin`. Its instrumented runner imports `vitest/runners`
-    # and `vitest/suite`, both of which vitest 5 removed from its exports map
-    # (ERR_PACKAGE_PATH_NOT_EXPORTED), and no published version peers on vitest 5 --
-    # 5.7.1 and the 6.0.0 betas all declare `vitest: ^3.2 || ^4`. Locally the plugin
-    # is a pass-through so this fails only in CodSpeed CI. Move all four together
-    # once the plugin ships vitest 5 support (and `@vitest/expect` with them).
-    "@vitest/coverage-v8": 4.1.12
-    "@vitest/expect": 4.1.12
-    "@vitest/ui": 4.1.12
+    "@codspeed/vitest-plugin": 6.1.1
+    "@vitest/coverage-v8": 5.1.2
+    "@vitest/expect": 5.1.2
+    "@vitest/ui": 5.1.2
     fake-indexeddb: 6.2.8
     fast-check: 4.11.0
-    vitest: 4.1.12
+    vitest: 5.1.2
   tsc:
     # Pinned to 6.0.3 — see the `typescript` override above. Bumping this to 7.x
     # installs nothing (the override wins) and only makes the catalog lie.
@@ -737,7 +728,7 @@ catalogs:
     "@sveltejs/vite-plugin-svelte": ^7.3.2
     svelte-check: ^4.7.8
     "@testing-library/dom": ^10.4.2
-    "@testing-library/jest-dom": ^7.0.1
+    "@testing-library/jest-dom": ^8.0.0
     "@testing-library/react": ^16.3.3
     "@testing-library/svelte": ^5.4.2
     "@testing-library/vue": ^8.1.0
@@ -909,7 +900,7 @@ catalogs:
     "@tanstack/react-start": ^1.170.0
     "@tanstack/react-virtual": ^3.14.29
     "@tanstack/start-static-server-functions": 1.167.44
-    "@testing-library/jest-dom": ^7.0.1
+    "@testing-library/jest-dom": ^8.0.0
     "@testing-library/react": ^16.3.3
     "@types/babel__core": ^7.20.5
     "@types/mdx": ^2.0.14
@@ -920,7 +911,7 @@ catalogs:
     "@unpic/react": 1.0.2
     "@vidstack/react": 1.15.7
     "@vitejs/plugin-react": 6.3.0
-    "@vitest/ui": 4.1.12
+    "@vitest/ui": 5.1.2
     babel-plugin-react-compiler: 1.0.0
     class-variance-authority: ^0.7.1
     clsx: ^2.1.1
@@ -994,7 +985,7 @@ catalogs:
     vite: ^8.4.0
     vite-imagetools: 12.0.2
     vite-plugin-svgr: 5.2.0
-    vitest: 4.1.12
+    vitest: 5.1.2
     zod: 4.6.7
   auth:
     # External identity providers' React SDKs, used by examples/clerk-auth and

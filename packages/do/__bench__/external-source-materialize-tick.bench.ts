@@ -1,6 +1,6 @@
 import type { DatabaseWriterLike, SchemaLike } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase, diffExternalSource, runShardMigrations } from "@lunora/shard-engine";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 
@@ -100,18 +100,22 @@ beforeAll(async () => {
 
 describe("external-source materialize tick (full-pull read + diff)", () => {
     for (const size of SIZES) {
-        bench(`pure diff (unchanged) — ${String(size)} rows`, () => {
-            // Steady state: pulled equals the baseline, so the diff scans S rows and emits zero ops — the recurring no-op cost.
-            diffExternalSource(pulledBySize.get(size)!, baselineBySize.get(size)!, { table: "documents" });
+        test(`pure diff (unchanged) — ${String(size)} rows`, async ({ bench }) => {
+            await bench(`pure diff (unchanged) — ${String(size)} rows`, () => {
+                // Steady state: pulled equals the baseline, so the diff scans S rows and emits zero ops — the recurring no-op cost.
+                diffExternalSource(pulledBySize.get(size)!, baselineBySize.get(size)!, { table: "documents" });
+            }).run();
         });
     }
 
     for (const size of SIZES) {
-        bench(`read local + diff (unchanged) — ${String(size)} rows`, () => {
-            const local = readMembership(harnesses.get(size)!);
-            const baseline = new Map(local.map((entry) => [String(entry._id), JSON.stringify(entry)]));
+        test(`read local + diff (unchanged) — ${String(size)} rows`, async ({ bench }) => {
+            await bench(`read local + diff (unchanged) — ${String(size)} rows`, () => {
+                const local = readMembership(harnesses.get(size)!);
+                const baseline = new Map(local.map((entry) => [String(entry._id), JSON.stringify(entry)]));
 
-            diffExternalSource(pulledBySize.get(size)!, baseline, { table: "documents" });
+                diffExternalSource(pulledBySize.get(size)!, baseline, { table: "documents" });
+            }).run();
         });
     }
 });

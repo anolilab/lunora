@@ -1,6 +1,6 @@
 import type { DatabaseWriterLike, ResolvedShape, SchemaLike } from "@lunora/shard-engine";
 import { buildShapeDiff, createShapeDiffCache, readCdcCursor, selectShapeMembers } from "@lunora/shard-engine";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import type { BenchSql } from "./shared";
 import { makeCdcShardFixture } from "./shared";
@@ -93,16 +93,22 @@ describe("shape catch-up diff — cost vs range size (1% of the range is in the 
     const medium = await buildShard(5000, 1);
     const large = await buildShard(20_000, 1);
 
-    bench("1 000 changes behind", () => {
-        diff(small);
+    test("1 000 changes behind", async ({ bench }) => {
+        await bench("1 000 changes behind", () => {
+            diff(small);
+        }).run();
     });
 
-    bench("5 000 changes behind", () => {
-        diff(medium);
+    test("5 000 changes behind", async ({ bench }) => {
+        await bench("5 000 changes behind", () => {
+            diff(medium);
+        }).run();
     });
 
-    bench("20 000 changes behind", () => {
-        diff(large);
+    test("20 000 changes behind", async ({ bench }) => {
+        await bench("20 000 changes behind", () => {
+            diff(large);
+        }).run();
     });
 });
 
@@ -111,16 +117,22 @@ describe("shape catch-up diff — cost vs selectivity (5 000 changes behind)", a
     const half = await buildShard(5000, 50);
     const everything = await buildShard(5000, 100);
 
-    bench("1% of the range is in the shape", () => {
-        diff(selective);
+    test("1% of the range is in the shape", async ({ bench }) => {
+        await bench("1% of the range is in the shape", () => {
+            diff(selective);
+        }).run();
     });
 
-    bench("50% of the range is in the shape", () => {
-        diff(half);
+    test("50% of the range is in the shape", async ({ bench }) => {
+        await bench("50% of the range is in the shape", () => {
+            diff(half);
+        }).run();
     });
 
-    bench("100% of the range is in the shape", () => {
-        diff(everything);
+    test("100% of the range is in the shape", async ({ bench }) => {
+        await bench("100% of the range is in the shape", () => {
+            diff(everything);
+        }).run();
     });
 });
 
@@ -131,12 +143,16 @@ describe("shape catch-up diff — cost vs range size with a CONSTANT key set (20
     // Both diffs ship the same 200 rows. The only difference is how many ops the
     // range holds — which is what the collapse is for, and what the drain this
     // replaced paid for in full (every op, every post-image).
-    bench("1 000 ops over 200 rows", () => {
-        diff(shortRange);
+    test("1 000 ops over 200 rows", async ({ bench }) => {
+        await bench("1 000 ops over 200 rows", () => {
+            diff(shortRange);
+        }).run();
     });
 
-    bench("20 000 ops over 200 rows", () => {
-        diff(longRange);
+    test("20 000 ops over 200 rows", async ({ bench }) => {
+        await bench("20 000 ops over 200 rows", () => {
+            diff(longRange);
+        }).run();
     });
 });
 
@@ -144,7 +160,9 @@ describe("membership probe — the fused filter+hydrate read", async () => {
     const sql = await buildShard(5000, 1);
     const ids = Array.from({ length: 500 }, (_, index) => `m${String(index)}`);
 
-    bench("probe 500 ids against a channel predicate", () => {
-        selectShapeMembers(sql, "messages", { channelId: "watched" }, ids);
+    test("probe 500 ids against a channel predicate", async ({ bench }) => {
+        await bench("probe 500 ids against a channel predicate", () => {
+            selectShapeMembers(sql, "messages", { channelId: "watched" }, ids);
+        }).run();
     });
 });

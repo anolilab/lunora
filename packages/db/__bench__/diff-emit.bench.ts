@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import type { SyncWriter } from "../src/internals";
 import { makeDiffEmit, toMap } from "../src/internals";
@@ -123,12 +123,16 @@ const rowList = rows(SNAPSHOT_SIZE);
 // ---- Benches -------------------------------------------------------------
 
 describe("makeDiffEmit — 500-row snapshot", () => {
-    bench("cold start (every row an insert)", () => {
-        makeDiffEmit<Row>(new Map(emptyCache), sink)(snapshot);
+    test("cold start (every row an insert)", async ({ bench }) => {
+        await bench("cold start (every row an insert)", () => {
+            makeDiffEmit<Row>(new Map(emptyCache), sink)(snapshot);
+        }).run();
     });
 
-    bench("steady state (identical snapshot, zero writes)", () => {
-        steadyEmit(snapshot);
+    test("steady state (identical snapshot, zero writes)", async ({ bench }) => {
+        await bench("steady state (identical snapshot, zero writes)", () => {
+            steadyEmit(snapshot);
+        }).run();
     });
 
     /*
@@ -139,21 +143,29 @@ describe("makeDiffEmit — 500-row snapshot", () => {
      * compare character by character to the end, while a changed row can differ
      * early and bail. 5% changed therefore means 95% full-length compares.
      */
-    bench("small delta (5% of rows changed)", () => {
-        primed()(smallDelta);
+    test("small delta (5% of rows changed)", async ({ bench }) => {
+        await bench("small delta (5% of rows changed)", () => {
+            primed()(smallDelta);
+        }).run();
     });
 
-    bench("full churn (every row changed)", () => {
-        primed()(fullChurn);
+    test("full churn (every row changed)", async ({ bench }) => {
+        await bench("full churn (every row changed)", () => {
+            primed()(fullChurn);
+        }).run();
     });
 
-    bench("half the rows removed", () => {
-        primed()(halfRemoved);
+    test("half the rows removed", async ({ bench }) => {
+        await bench("half the rows removed", () => {
+            primed()(halfRemoved);
+        }).run();
     });
 });
 
 describe("toMap — indexing a row list by key", () => {
-    bench("500 rows", () => {
-        toMap(rowList, byId);
+    test("500 rows", async ({ bench }) => {
+        await bench("500 rows", () => {
+            toMap(rowList, byId);
+        }).run();
     });
 });

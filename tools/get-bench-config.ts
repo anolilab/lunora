@@ -20,14 +20,19 @@ import { defineConfig } from "vitest/config";
  * React Email templates), and JSX is compiled with the automatic runtime so
  * `.tsx` benches need no explicit `React` import.
  *
- * `codspeed` defaults to the root install of `@codspeed/vitest-plugin`. Its runner
- * imports `vitest/suite` and reads the benches from that vitest copy, so a package
- * that resolves a different vitest (`@lunora/vite`, on Vite 8, gets its own peer
- * variant) must pass the plugin from its own config, or every bench fails in
- * CodSpeed CI with "fn is not a function". Passing it does not help when only an
- * optional peer of vitest splits the variant (a package pinning another
- * `@noble/hashes` than jsdom's): pnpm still dedupes the plugin to the root
+ * `codspeed` defaults to the root install of `@codspeed/vitest-plugin`. Under
+ * CodSpeed it swaps in its own `benchmark.provider` and picks it by the version of
+ * the `vitest` copy it resolves, so a package that resolves a different vitest
+ * variant (`@lunora/vite`, on Vite 8, gets its own peer variant) passes the plugin
+ * from its own config to keep the two on the same copy. Passing it does not help
+ * when only an optional peer of vitest splits the variant (a package pinning
+ * another `@noble/hashes` than jsdom's): pnpm still dedupes the plugin to the root
  * variant, so align the pin with the root graph instead.
+ *
+ * Benches are written as `test(name, async ({ bench }) => { await bench(name, fn).run(options) })`:
+ * Vitest 5 has no top-level `bench` export. `vitest bench` runs only the files
+ * `benchmark.include` matches, as a separate benchmark project; a plain `vitest run`
+ * never picks them up, since the default test `include` does not match `*.bench.ts`.
  */
 export const getBenchConfig = (options: ViteUserConfig = {}, codspeed: () => unknown = codspeedPlugin) =>
     defineConfig({

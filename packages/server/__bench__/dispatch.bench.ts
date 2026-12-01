@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import type { Id } from "../src/index";
 import { initLunora, v } from "../src/index";
@@ -61,29 +61,39 @@ const heavyArgs = {
 };
 
 describe("query/mutation dispatch", () => {
-    bench("empty args", async () => {
-        await emptyArgsQuery.handler(sampleContext, {});
+    test("empty args", async ({ bench }) => {
+        await bench("empty args", async () => {
+            await emptyArgsQuery.handler(sampleContext, {});
+        }).run();
     });
 
-    bench("single id arg", async () => {
-        await smallArgsQuery.handler(sampleContext, smallArgs);
+    test("single id arg", async ({ bench }) => {
+        await bench("single id arg", async () => {
+            await smallArgsQuery.handler(sampleContext, smallArgs);
+        }).run();
     });
 
-    bench("4-field mutation with optional + union", async () => {
-        await messageMutation.handler(sampleContext, messageArgs);
+    test("4-field mutation with optional + union", async ({ bench }) => {
+        await bench("4-field mutation with optional + union", async () => {
+            await messageMutation.handler(sampleContext, messageArgs);
+        }).run();
     });
 
-    bench("nested object + array + record + optional", async () => {
-        await heavyMutation.handler(sampleContext, heavyArgs);
+    test("nested object + array + record + optional", async ({ bench }) => {
+        await bench("nested object + array + record + optional", async () => {
+            await heavyMutation.handler(sampleContext, heavyArgs);
+        }).run();
     });
 });
 
 describe("validation failure path", () => {
-    bench("throws ValidationError on bad arg type", async () => {
-        try {
-            await smallArgsQuery.handler(sampleContext, { id: 123 } as unknown as { id: Id<"users"> });
-        } catch {
-            /* expected — measuring the rejection cost */
-        }
+    test("throws ValidationError on bad arg type", async ({ bench }) => {
+        await bench("throws ValidationError on bad arg type", async () => {
+            try {
+                await smallArgsQuery.handler(sampleContext, { id: 123 } as unknown as { id: Id<"users"> });
+            } catch {
+                /* expected — measuring the rejection cost */
+            }
+        }).run();
     });
 });

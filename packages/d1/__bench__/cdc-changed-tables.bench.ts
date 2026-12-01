@@ -1,5 +1,5 @@
 import type { DatabaseWriterLike, SchemaLike, ValidatorLike } from "@lunora/do";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import { createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
 import { createD1CtxDb as createD1ContextDatabase } from "../src/d1-ctx-db";
@@ -49,13 +49,17 @@ const ready = (): Promise<void> => {
 describe("d1 cdcChangedTables over a 50k-entry log", () => {
     beforeAll(ready);
 
-    bench(`steady-state poll, ${String(DELTA)}-row delta`, async () => {
-        await ready();
-        await writer.cdcChangedTables?.(LOG_ROWS - DELTA);
+    test(`steady-state poll, ${String(DELTA)}-row delta`, async ({ bench }) => {
+        await bench(`steady-state poll, ${String(DELTA)}-row delta`, async () => {
+            await ready();
+            await writer.cdcChangedTables?.(LOG_ROWS - DELTA);
+        }).run();
     });
 
-    bench("cold poll from the start of the log", async () => {
-        await ready();
-        await writer.cdcChangedTables?.(0);
+    test("cold poll from the start of the log", async ({ bench }) => {
+        await bench("cold poll from the start of the log", async () => {
+            await ready();
+            await writer.cdcChangedTables?.(0);
+        }).run();
     });
 });

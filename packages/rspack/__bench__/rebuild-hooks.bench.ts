@@ -1,7 +1,7 @@
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { afterAll, bench, describe } from "vitest";
+import { afterAll, describe, test } from "vitest";
 
 import { SCHEMA } from "../__tests__/fixture";
 import type { CompilationLike, CompilerLike } from "../src/compiler";
@@ -93,34 +93,28 @@ afterAll(() => {
 describe("watch rebuild: plugin hook cost", () => {
     const options = { iterations: reduced ? 5 : 30, time: 0, warmupIterations: reduced ? 1 : 3 };
 
-    bench(
-        "app file edited (nothing under lunora/ changed)",
-        async () => {
+    test("app file edited (nothing under lunora/ changed)", async ({ bench }) => {
+        await bench("app file edited (nothing under lunora/ changed)", async () => {
             writeFileSync(appFile, `console.log(${nextEdit()});\n`, "utf8");
             await harness.rebuild(appFile);
-        },
-        options,
-    );
+        }).run(options);
+    });
 
-    bench(
-        "lunora/ function file edited",
-        async () => {
+    test("lunora/ function file edited", async ({ bench }) => {
+        await bench("lunora/ function file edited", async () => {
             writeFileSync(
                 functionFile,
                 `import { query } from "./_generated/server";\n\nexport const list0 = query({ args: {}, handler: async () => [${nextEdit()}] });\n`,
                 "utf8",
             );
             await harness.rebuild(schemaDirectory);
-        },
-        options,
-    );
+        }).run(options);
+    });
 
-    bench(
-        "lunora/schema.ts edited",
-        async () => {
+    test("lunora/schema.ts edited", async ({ bench }) => {
+        await bench("lunora/schema.ts edited", async () => {
             writeFileSync(schemaFile, `${SCHEMA}\n// edit ${nextEdit()}\n`, "utf8");
             await harness.rebuild(schemaDirectory);
-        },
-        options,
-    );
+        }).run(options);
+    });
 });

@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { signedRequest, TEST_ENV, TEST_INSTANCE } from "../__tests__/_helpers/signed-request";
 import { EventLogDO } from "../src/event-log-do";
@@ -35,16 +35,18 @@ const BATCH_SIZE = 100;
 let batch = 0;
 
 describe(`EventLogDO /append (${String(BATCH_SIZE)} events per batch)`, () => {
-    bench("append", async () => {
-        batch += 1;
+    test("append", async ({ bench }) => {
+        await bench("append", async () => {
+            batch += 1;
 
-        const events = Array.from({ length: BATCH_SIZE }, (_, index) => {
-            return { payload: { batch, index, note: "hello" }, type: "tick" };
-        });
-        const response = await eventLog.fetch(await signedRequest("POST", "https://log/append", JSON.stringify({ batchId: `b${String(batch)}`, events })));
+            const events = Array.from({ length: BATCH_SIZE }, (_, index) => {
+                return { payload: { batch, index, note: "hello" }, type: "tick" };
+            });
+            const response = await eventLog.fetch(await signedRequest("POST", "https://log/append", JSON.stringify({ batchId: `b${String(batch)}`, events })));
 
-        if (response.status !== 200) {
-            throw new Error(`append failed: ${String(response.status)}`);
-        }
+            if (response.status !== 200) {
+                throw new Error(`append failed: ${String(response.status)}`);
+            }
+        }).run();
     });
 });

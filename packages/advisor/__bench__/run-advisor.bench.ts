@@ -1,7 +1,7 @@
 import type { TableDefinition } from "@lunora/server";
 import { defineSchema, defineTable } from "@lunora/server";
 import { v } from "@lunora/values";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import type { Lint } from "../src";
 import { ALL_LINTS, fromServerSchema, runAdvisor, STATIC_LINTS } from "../src";
@@ -141,16 +141,22 @@ const duplicateIndexLint = lintNamed("duplicate_index");
 // ---- Benches -------------------------------------------------------------
 
 describe("runAdvisor — static tier", () => {
-    bench(sizeLabel(small), () => {
-        runAdvisor(small, { lints: STATIC_LINTS, source: "static" });
+    test(sizeLabel(small), async ({ bench }) => {
+        await bench(sizeLabel(small), () => {
+            runAdvisor(small, { lints: STATIC_LINTS, source: "static" });
+        }).run();
     });
 
-    bench(sizeLabel(medium), () => {
-        runAdvisor(medium, { lints: STATIC_LINTS, source: "static" });
+    test(sizeLabel(medium), async ({ bench }) => {
+        await bench(sizeLabel(medium), () => {
+            runAdvisor(medium, { lints: STATIC_LINTS, source: "static" });
+        }).run();
     });
 
-    bench(sizeLabel(large), () => {
-        runAdvisor(large, { lints: STATIC_LINTS, source: "static" });
+    test(sizeLabel(large), async ({ bench }) => {
+        await bench(sizeLabel(large), () => {
+            runAdvisor(large, { lints: STATIC_LINTS, source: "static" });
+        }).run();
     });
 });
 
@@ -158,25 +164,35 @@ describe(`runAdvisor — every lint, ${sizeLabel(medium)}`, () => {
     // Both arms omit `source`, so they differ ONLY in the lint set. Passing
     // `source: "static"` to one of them would add a per-lint filter comparison
     // that the other does not pay, confounding the very overhead being measured.
-    bench("ALL_LINTS (runtime lints no-op without evidence)", () => {
-        runAdvisor(medium, { lints: ALL_LINTS });
+    test("ALL_LINTS (runtime lints no-op without evidence)", async ({ bench }) => {
+        await bench("ALL_LINTS (runtime lints no-op without evidence)", () => {
+            runAdvisor(medium, { lints: ALL_LINTS });
+        }).run();
     });
 
-    bench("STATIC_LINTS only", () => {
-        runAdvisor(medium, { lints: STATIC_LINTS });
+    test("STATIC_LINTS only", async ({ bench }) => {
+        await bench("STATIC_LINTS only", () => {
+            runAdvisor(medium, { lints: STATIC_LINTS });
+        }).run();
     });
 });
 
 describe(`individual lints with super-linear shapes — ${sizeLabel(large)}`, () => {
-    bench("circular_fk (relation-graph walk, realistic fan-out)", () => {
-        circularFkLint.run(large);
+    test("circular_fk (relation-graph walk, realistic fan-out)", async ({ bench }) => {
+        await bench("circular_fk (relation-graph walk, realistic fan-out)", () => {
+            circularFkLint.run(large);
+        }).run();
     });
 
-    bench("circular_fk (worst case: every table in one FK ring)", () => {
-        circularFkLint.run(ring);
+    test("circular_fk (worst case: every table in one FK ring)", async ({ bench }) => {
+        await bench("circular_fk (worst case: every table in one FK ring)", () => {
+            circularFkLint.run(ring);
+        }).run();
     });
 
-    bench("duplicate_index (pairwise index compare)", () => {
-        duplicateIndexLint.run(large);
+    test("duplicate_index (pairwise index compare)", async ({ bench }) => {
+        await bench("duplicate_index (pairwise index compare)", () => {
+            duplicateIndexLint.run(large);
+        }).run();
     });
 });

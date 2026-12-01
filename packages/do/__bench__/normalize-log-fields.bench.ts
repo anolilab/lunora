@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { normalizeLogFields } from "../../../shared/log-fields";
 
@@ -22,27 +22,39 @@ const bound = { deployment: "prod", region: "iad" };
 const withError = { err: new Error("charge failed", { cause: new Error("card declined") }), orderId: "o-1" };
 
 describe("normalizeLogFields", () => {
-    bench("flat 3 primitives (the notify.send attribute shape)", () => {
-        normalizeLogFields(flat3);
+    test("flat 3 primitives (the notify.send attribute shape)", async ({ bench }) => {
+        await bench("flat 3 primitives (the notify.send attribute shape)", () => {
+            normalizeLogFields(flat3);
+        }).run();
     });
 
-    bench("flat 8 primitives", () => {
-        normalizeLogFields(flat8);
+    test("flat 8 primitives", async ({ bench }) => {
+        await bench("flat 8 primitives", () => {
+            normalizeLogFields(flat8);
+        }).run();
     });
 
-    bench("nested object + array values (JSON-encode path)", () => {
-        normalizeLogFields(nested);
+    test("nested object + array values (JSON-encode path)", async ({ bench }) => {
+        await bench("nested object + array values (JSON-encode path)", () => {
+            normalizeLogFields(nested);
+        }).run();
     });
 
-    bench("per-call merged over bound fields (.with())", () => {
-        normalizeLogFields(flat3, bound);
+    test("per-call merged over bound fields (.with())", async ({ bench }) => {
+        await bench("per-call merged over bound fields (.with())", () => {
+            normalizeLogFields(flat3, bound);
+        }).run();
     });
 
-    bench("an Error with a cause (the ctx.log path, full encoding)", () => {
-        normalizeLogFields(withError, undefined, "full");
+    test("an Error with a cause (the ctx.log path, full encoding)", async ({ bench }) => {
+        await bench("an Error with a cause (the ctx.log path, full encoding)", () => {
+            normalizeLogFields(withError, undefined, "full");
+        }).run();
     });
 
-    bench("empty bag (early-return fast path)", () => {
-        normalizeLogFields(undefined);
+    test("empty bag (early-return fast path)", async ({ bench }) => {
+        await bench("empty bag (early-return fast path)", () => {
+            normalizeLogFields(undefined);
+        }).run();
     });
 });

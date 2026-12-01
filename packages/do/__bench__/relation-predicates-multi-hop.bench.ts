@@ -1,5 +1,5 @@
 import type { DatabaseWriterLike } from "@lunora/shard-engine";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import { broadUser, makeSeededRelationWriter } from "./relation-predicates.shared";
 
@@ -17,11 +17,15 @@ beforeAll(async () => {
 });
 
 describe("multi-hop `reactions → message → author` — push-down vs semijoin", () => {
-    bench("push-down: reactions where message.is(author.is(broad))", async () => {
-        await pushWriter.findMany("reactions", { limit: 50, where: { message: { is: { author: { is: broadUser } } } } });
+    test("push-down: reactions where message.is(author.is(broad))", async ({ bench }) => {
+        await bench("push-down: reactions where message.is(author.is(broad))", async () => {
+            await pushWriter.findMany("reactions", { limit: 50, where: { message: { is: { author: { is: broadUser } } } } });
+        }).run();
     });
 
-    bench("semijoin: reactions where message.is(author.is(broad))", async () => {
-        await semijoinWriter.findMany("reactions", { limit: 50, where: { message: { is: { author: { is: broadUser } } } } });
+    test("semijoin: reactions where message.is(author.is(broad))", async ({ bench }) => {
+        await bench("semijoin: reactions where message.is(author.is(broad))", async () => {
+            await semijoinWriter.findMany("reactions", { limit: 50, where: { message: { is: { author: { is: broadUser } } } } });
+        }).run();
     });
 });

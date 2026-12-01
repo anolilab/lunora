@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { decodeDocJson, encodeDocJson } from "../src/do-sql";
 
@@ -21,15 +21,19 @@ const plainRows = Array.from({ length: 200 }, (_, index) => encodeDocJson(docume
 const taggedRows = Array.from({ length: 200 }, (_, index) => encodeDocJson({ ...document(index), at: new Date(index) }));
 
 describe("decodeDocJson — 200 rows", () => {
-    bench("plain JSON rows", () => {
-        for (const raw of plainRows) {
-            decodeDocJson(raw);
-        }
+    test("plain JSON rows", async ({ bench }) => {
+        await bench("plain JSON rows", () => {
+            for (const raw of plainRows) {
+                decodeDocJson(raw);
+            }
+        }).run();
     });
 
-    bench("rows with a wire-tagged leaf", () => {
-        for (const raw of taggedRows) {
-            decodeDocJson(raw);
-        }
+    test("rows with a wire-tagged leaf", async ({ bench }) => {
+        await bench("rows with a wire-tagged leaf", () => {
+            for (const raw of taggedRows) {
+                decodeDocJson(raw);
+            }
+        }).run();
     });
 });

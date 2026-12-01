@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { v } from "../src/v";
 
@@ -141,35 +141,49 @@ const recordBaseline = (input: Record<string, unknown>): Record<string, unknown>
 };
 
 describe("v.object — 5 fields", () => {
-    bench("baseline (Object.keys + toInternal + path spread per field)", () => {
-        objectBaseline(sampleUser);
+    test("baseline (Object.keys + toInternal + path spread per field)", async ({ bench }) => {
+        await bench("baseline (Object.keys + toInternal + path spread per field)", () => {
+            objectBaseline(sampleUser);
+        }).run();
     });
 
-    bench("optimized (hoisted entries + mutable path)", () => {
-        userObject.parse(sampleUser);
+    test("optimized (hoisted entries + mutable path)", async ({ bench }) => {
+        await bench("optimized (hoisted entries + mutable path)", () => {
+            userObject.parse(sampleUser);
+        }).run();
     });
 });
 
 describe("v.array(v.string()) — 32 items", () => {
-    bench("baseline (entries() + push + path spread)", () => {
-        arrayBaseline(sampleStringArray);
+    test("baseline (entries() + push + path spread)", async ({ bench }) => {
+        await bench("baseline (entries() + push + path spread)", () => {
+            arrayBaseline(sampleStringArray);
+        }).run();
     });
 
-    bench("optimized (push onto empty literal + mutable path)", () => {
-        stringArray.parse(sampleStringArray);
+    test("optimized (push onto empty literal + mutable path)", async ({ bench }) => {
+        await bench("optimized (push onto empty literal + mutable path)", () => {
+            stringArray.parse(sampleStringArray);
+        }).run();
     });
 
-    bench("regression guard (Array.from({ length }) preallocation)", () => {
-        arrayFromPreallocationRegression(sampleStringArray);
+    test("regression guard (Array.from({ length }) preallocation)", async ({ bench }) => {
+        await bench("regression guard (Array.from({ length }) preallocation)", () => {
+            arrayFromPreallocationRegression(sampleStringArray);
+        }).run();
     });
 });
 
 describe("v.record(v.string(), v.string()) — 16 entries", () => {
-    bench("baseline (proto-key skip + double path spread)", () => {
-        recordBaseline(sampleRecord);
+    test("baseline (proto-key skip + double path spread)", async ({ bench }) => {
+        await bench("baseline (proto-key skip + double path spread)", () => {
+            recordBaseline(sampleRecord);
+        }).run();
     });
 
-    bench("optimized (single push/pop per entry)", () => {
-        stringRecord.parse(sampleRecord);
+    test("optimized (single push/pop per entry)", async ({ bench }) => {
+        await bench("optimized (single push/pop per entry)", () => {
+            stringRecord.parse(sampleRecord);
+        }).run();
     });
 });

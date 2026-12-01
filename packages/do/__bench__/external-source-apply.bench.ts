@@ -1,6 +1,6 @@
 import type { CdcChange, DatabaseWriterLike, SchemaLike } from "@lunora/shard-engine";
 import { applyCdcChanges, createShardCtxDb as createShardContextDatabase, runShardMigrations } from "@lunora/shard-engine";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 
@@ -57,17 +57,19 @@ beforeAll(() => {
 });
 
 describe("external-source apply (applyCdcChanges ingress)", () => {
-    bench(`apply ${String(BATCH)} fresh upserts (insert path, cdc append)`, async () => {
-        batchBase += 1;
+    test(`apply ${String(BATCH)} fresh upserts (insert path, cdc append)`, async ({ bench }) => {
+        await bench(`apply ${String(BATCH)} fresh upserts (insert path, cdc append)`, async () => {
+            batchBase += 1;
 
-        const changes: CdcChange[] = [];
+            const changes: CdcChange[] = [];
 
-        for (let index = 0; index < BATCH; index += 1) {
-            const id = `d${String(batchBase)}_${String(index)}`;
+            for (let index = 0; index < BATCH; index += 1) {
+                const id = `d${String(batchBase)}_${String(index)}`;
 
-            changes.push({ doc: { _id: id, body: BODY, orgId: "org_1", title: `Doc ${id}` }, id, op: "insert", seq: 0, table: "documents", ts: 0 });
-        }
+                changes.push({ doc: { _id: id, body: BODY, orgId: "org_1", title: `Doc ${id}` }, id, op: "insert", seq: 0, table: "documents", ts: 0 });
+            }
 
-        await applyCdcChanges(writer, changes);
+            await applyCdcChanges(writer, changes);
+        }).run();
     });
 });

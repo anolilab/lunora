@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { messageBucketFor, normalizeMessage } from "../src/superlog";
 
@@ -18,25 +18,35 @@ const ANTHROPIC =
     '429 {"type":"error","error":{"type":"rate_limit_error","message":"Number of request tokens has exceeded your rate limit"},"request_id":"req_011CabcdEFGH"}';
 
 describe("messageBucketFor — stack-less bucketer", () => {
-    bench("clean message", () => {
-        messageBucketFor(CLEAN);
+    test("clean message", async ({ bench }) => {
+        await bench("clean message", () => {
+            messageBucketFor(CLEAN);
+        }).run();
     });
 
-    bench("id-heavy message", () => {
-        messageBucketFor(ID_HEAVY);
+    test("id-heavy message", async ({ bench }) => {
+        await bench("id-heavy message", () => {
+            messageBucketFor(ID_HEAVY);
+        }).run();
     });
 
-    bench("anthropic envelope (unwrap + bucket)", () => {
-        messageBucketFor(ANTHROPIC);
+    test("anthropic envelope (unwrap + bucket)", async ({ bench }) => {
+        await bench("anthropic envelope (unwrap + bucket)", () => {
+            messageBucketFor(ANTHROPIC);
+        }).run();
     });
 });
 
 describe("normalizeMessage — log-body normalizer", () => {
-    bench("clean message", () => {
-        normalizeMessage(CLEAN);
+    test("clean message", async ({ bench }) => {
+        await bench("clean message", () => {
+            normalizeMessage(CLEAN);
+        }).run();
     });
 
-    bench("id-heavy message", () => {
-        normalizeMessage(ID_HEAVY);
+    test("id-heavy message", async ({ bench }) => {
+        await bench("id-heavy message", () => {
+            normalizeMessage(ID_HEAVY);
+        }).run();
     });
 });

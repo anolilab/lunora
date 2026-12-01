@@ -1,5 +1,5 @@
 import type { DatabaseWriterLike, SchemaLike } from "@lunora/shard-engine";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import { makeWriter } from "./shared";
 
@@ -36,8 +36,10 @@ beforeAll(async () => {
 });
 
 describe("write throughput — bare patch", () => {
-    bench("bare: patch (single-field update on seed row)", async () => {
-        counter += 1;
-        await writer.patch("todos", SEED_ID, { seq: counter });
+    test("bare: patch (single-field update on seed row)", async ({ bench }) => {
+        await bench("bare: patch (single-field update on seed row)", async () => {
+            counter += 1;
+            await writer.patch("todos", SEED_ID, { seq: counter });
+        }).run();
     });
 });

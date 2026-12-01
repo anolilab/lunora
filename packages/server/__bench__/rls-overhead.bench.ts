@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import type { Middleware, Policy } from "../src/index";
 import { bindTableFacade, definePolicy, initLunora, rls } from "../src/index";
@@ -175,19 +175,27 @@ const rlsPredicateHandler = lunora.query.use(rlsAsAny<BenchContext>([policyPredi
 });
 
 describe("rls() middleware — per-query overhead", () => {
-    bench("baseline: no RLS in the chain", async () => {
-        await baselineHandler.handler(buildContext(), {});
+    test("baseline: no RLS in the chain", async ({ bench }) => {
+        await bench("baseline: no RLS in the chain", async () => {
+            await baselineHandler.handler(buildContext(), {});
+        }).run();
     });
 
-    bench("rls(true): wrapper installs, no baseWhere merged", async () => {
-        await rlsTrueHandler.handler(buildContext(), {});
+    test("rls(true): wrapper installs, no baseWhere merged", async ({ bench }) => {
+        await bench("rls(true): wrapper installs, no baseWhere merged", async () => {
+            await rlsTrueHandler.handler(buildContext(), {});
+        }).run();
     });
 
-    bench("rls(true) over a 60-table schema: facade rebind cost", async () => {
-        await rlsTrueHandler.handler(facadeContext, {});
+    test("rls(true) over a 60-table schema: facade rebind cost", async ({ bench }) => {
+        await bench("rls(true) over a 60-table schema: facade rebind cost", async () => {
+            await rlsTrueHandler.handler(facadeContext, {});
+        }).run();
     });
 
-    bench("rls(predicate): full WhereInput AND-merge per read", async () => {
-        await rlsPredicateHandler.handler(buildContext(), {});
+    test("rls(predicate): full WhereInput AND-merge per read", async ({ bench }) => {
+        await bench("rls(predicate): full WhereInput AND-merge per read", async () => {
+            await rlsPredicateHandler.handler(buildContext(), {});
+        }).run();
     });
 });

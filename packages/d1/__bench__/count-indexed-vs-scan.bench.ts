@@ -1,5 +1,5 @@
 import type { AggregateIndexDefinitionLike, DatabaseWriterLike, SchemaLike, ValidatorLike } from "@lunora/do";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import { createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
 import { createD1CtxDb as createD1ContextDatabase, runD1AggregateMigrations } from "../src/d1-ctx-db";
@@ -91,19 +91,27 @@ beforeAll(async () => {
 });
 
 describe("d1 count() — indexed vs scan", () => {
-    bench("indexed: count by projectId (companion lookup)", async () => {
-        await indexedWriter.count("todos", { where: { projectId: "p5" } });
+    test("indexed: count by projectId (companion lookup)", async ({ bench }) => {
+        await bench("indexed: count by projectId (companion lookup)", async () => {
+            await indexedWriter.count("todos", { where: { projectId: "p5" } });
+        }).run();
     });
 
-    bench("scan: count by projectId (SELECT COUNT(*) … WHERE)", async () => {
-        await scanWriter.count("todos", { where: { projectId: "p5" } });
+    test("scan: count by projectId (SELECT COUNT(*) … WHERE)", async ({ bench }) => {
+        await bench("scan: count by projectId (SELECT COUNT(*) … WHERE)", async () => {
+            await scanWriter.count("todos", { where: { projectId: "p5" } });
+        }).run();
     });
 
-    bench("indexed: count whole table (empty-by counter)", async () => {
-        await indexedWriter.count("todos");
+    test("indexed: count whole table (empty-by counter)", async ({ bench }) => {
+        await bench("indexed: count whole table (empty-by counter)", async () => {
+            await indexedWriter.count("todos");
+        }).run();
     });
 
-    bench("scan: count whole table (SELECT COUNT(*))", async () => {
-        await scanWriter.count("todos");
+    test("scan: count whole table (SELECT COUNT(*))", async ({ bench }) => {
+        await bench("scan: count whole table (SELECT COUNT(*))", async () => {
+            await scanWriter.count("todos");
+        }).run();
     });
 });

@@ -1,6 +1,6 @@
 import type { DatabaseWriterLike, SchemaLike } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "@lunora/shard-engine";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 
@@ -72,37 +72,53 @@ beforeAll(async () => {
 // `contains "1"` matches 119 of the 200 tags (~3 600 join rows), its complement 81 (~2 400): a broad first hop that
 // stays under the join-row cap in both directions. `tag7` matches exactly one.
 describe("many-to-many `some` — through vs the hand-written two relations", () => {
-    bench("through: posts where tags.some(broad label)", async () => {
-        await writer.findMany("posts", { limit: 50, where: { tags: { some: { label: { contains: "1" } } } } });
+    test("through: posts where tags.some(broad label)", async ({ bench }) => {
+        await bench("through: posts where tags.some(broad label)", async () => {
+            await writer.findMany("posts", { limit: 50, where: { tags: { some: { label: { contains: "1" } } } } });
+        }).run();
     });
 
-    bench("hand-written: posts where postTags.some(tag.is(broad label))", async () => {
-        await writer.findMany("posts", { limit: 50, where: { postTags: { some: { tag: { is: { label: { contains: "1" } } } } } } });
+    test("hand-written: posts where postTags.some(tag.is(broad label))", async ({ bench }) => {
+        await bench("hand-written: posts where postTags.some(tag.is(broad label))", async () => {
+            await writer.findMany("posts", { limit: 50, where: { postTags: { some: { tag: { is: { label: { contains: "1" } } } } } } });
+        }).run();
     });
 
-    bench("through: posts where tags.some(one label)", async () => {
-        await writer.findMany("posts", { limit: 50, where: { tags: { some: { label: "tag7" } } } });
+    test("through: posts where tags.some(one label)", async ({ bench }) => {
+        await bench("through: posts where tags.some(one label)", async () => {
+            await writer.findMany("posts", { limit: 50, where: { tags: { some: { label: "tag7" } } } });
+        }).run();
     });
 
-    bench("hand-written: posts where postTags.some(tag.is(one label))", async () => {
-        await writer.findMany("posts", { limit: 50, where: { postTags: { some: { tag: { is: { label: "tag7" } } } } } });
+    test("hand-written: posts where postTags.some(tag.is(one label))", async ({ bench }) => {
+        await bench("hand-written: posts where postTags.some(tag.is(one label))", async () => {
+            await writer.findMany("posts", { limit: 50, where: { postTags: { some: { tag: { is: { label: "tag7" } } } } } });
+        }).run();
     });
 });
 
 describe("many-to-many `every` / `none` / `with` through a join table", () => {
-    bench("through: posts where tags.every(broad label)", async () => {
-        await writer.findMany("posts", { limit: 50, where: { tags: { every: { label: { contains: "1" } } } } });
+    test("through: posts where tags.every(broad label)", async ({ bench }) => {
+        await bench("through: posts where tags.every(broad label)", async () => {
+            await writer.findMany("posts", { limit: 50, where: { tags: { every: { label: { contains: "1" } } } } });
+        }).run();
     });
 
-    bench("through: posts where tags.none(broad label)", async () => {
-        await writer.findMany("posts", { limit: 50, where: { tags: { none: { label: { contains: "1" } } } } });
+    test("through: posts where tags.none(broad label)", async ({ bench }) => {
+        await bench("through: posts where tags.none(broad label)", async () => {
+            await writer.findMany("posts", { limit: 50, where: { tags: { none: { label: { contains: "1" } } } } });
+        }).run();
     });
 
-    bench("through: 50 posts with their tags", async () => {
-        await writer.findMany("posts", { limit: 50, with: { tags: true } });
+    test("through: 50 posts with their tags", async ({ bench }) => {
+        await bench("through: 50 posts with their tags", async () => {
+            await writer.findMany("posts", { limit: 50, with: { tags: true } });
+        }).run();
     });
 
-    bench("hand-written: 50 posts with postTags and each tag", async () => {
-        await writer.findMany("posts", { limit: 50, with: { postTags: { with: { tag: true } } } });
+    test("hand-written: 50 posts with postTags and each tag", async ({ bench }) => {
+        await bench("hand-written: 50 posts with postTags and each tag", async () => {
+            await writer.findMany("posts", { limit: 50, with: { postTags: { with: { tag: true } } } });
+        }).run();
     });
 });

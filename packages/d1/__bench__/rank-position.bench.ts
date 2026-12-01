@@ -1,5 +1,5 @@
 import type { DatabaseWriterLike, RankIndexDefinitionLike, SchemaLike, ValidatorLike } from "@lunora/do";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import { createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
 import { createD1CtxDb as createD1ContextDatabase, runD1RankMigrations } from "../src/d1-ctx-db";
@@ -105,47 +105,51 @@ beforeAll(async () => {
 });
 
 describe("d1 rank() — indexed vs emulated scan", () => {
-    bench("indexed: rank() via companion table seek", async () => {
-        await indexedWriter.rank("messages", "byChannel", { row: TARGET_ID });
+    test("indexed: rank() via companion table seek", async ({ bench }) => {
+        await bench("indexed: rank() via companion table seek", async () => {
+            await indexedWriter.rank("messages", "byChannel", { row: TARGET_ID });
+        }).run();
     });
 
-    bench("emulated: findMany(channel) + JS index-of", async () => {
-        const scan = scanWriter;
+    test("emulated: findMany(channel) + JS index-of", async ({ bench }) => {
+        await bench("emulated: findMany(channel) + JS index-of", async () => {
+            const scan = scanWriter;
 
-        let cursor: null | string = null;
-        let position: null | number = null;
-        let total = 0;
-        let cursorAccumulator = 0;
+            let cursor: null | string = null;
+            let position: null | number = null;
+            let total = 0;
+            let cursorAccumulator = 0;
 
-        while (true) {
-            // eslint-disable-next-line no-await-in-loop -- cursor walk: each page depends on the prior page's continueCursor, so it must be sequential
-            const page = await scan.findMany("messages", {
-                cursor,
-                limit: 200,
-                orderBy: [{ seq: "asc" }],
-                where: { channelId: TARGET_CHANNEL },
-            });
+            while (true) {
+                // eslint-disable-next-line no-await-in-loop -- cursor walk: each page depends on the prior page's continueCursor, so it must be sequential
+                const page = await scan.findMany("messages", {
+                    cursor,
+                    limit: 200,
+                    orderBy: [{ seq: "asc" }],
+                    where: { channelId: TARGET_CHANNEL },
+                });
 
-            total += page.page.length;
+                total += page.page.length;
 
-            if (position === null) {
-                const found = page.page.findIndex((document) => document["_id"] === TARGET_ID);
+                if (position === null) {
+                    const found = page.page.findIndex((document) => document["_id"] === TARGET_ID);
 
-                if (found !== -1) {
-                    position = cursorAccumulator + found + 1;
+                    if (found !== -1) {
+                        position = cursorAccumulator + found + 1;
+                    }
                 }
+
+                if (page.isDone) {
+                    break;
+                }
+
+                cursor = page.continueCursor;
+                cursorAccumulator += page.page.length;
             }
 
-            if (page.isDone) {
-                break;
+            if (position === null || total === 0) {
+                throw new Error("bench invariant: row not found in emulated scan");
             }
-
-            cursor = page.continueCursor;
-            cursorAccumulator += page.page.length;
-        }
-
-        if (position === null || total === 0) {
-            throw new Error("bench invariant: row not found in emulated scan");
-        }
+        }).run();
     });
 });

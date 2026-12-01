@@ -1,5 +1,5 @@
 import { stableWireKey } from "@lunora/wire";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { applyDiff, applyDiffs, fnv1a64Hex } from "../src/apply-diff";
 import type { TableDiff } from "../src/table-diff";
@@ -159,41 +159,57 @@ const canonicalInput = nestedPayload(7);
 // ---- Benches -------------------------------------------------------------
 
 describe(`applyDiffs — 64-diff catch-up backlog over a ${String(ROW_COUNT)}-row map`, () => {
-    bench("optimized (single map copy for the whole backlog)", () => {
-        applyDiffs(baseRows, backlog);
+    test("optimized (single map copy for the whole backlog)", async ({ bench }) => {
+        await bench("optimized (single map copy for the whole backlog)", () => {
+            applyDiffs(baseRows, backlog);
+        }).run();
     });
 
-    bench("baseline (one map copy per diff)", () => {
-        applyDiffsBaseline(baseRows, backlog);
+    test("baseline (one map copy per diff)", async ({ bench }) => {
+        await bench("baseline (one map copy per diff)", () => {
+            applyDiffsBaseline(baseRows, backlog);
+        }).run();
     });
 });
 
 describe("64-bit FNV-1a over one fixed hash input", () => {
-    bench("optimized (four 16-bit number limbs)", () => {
-        fnv1a64Hex(hashInput);
+    test("optimized (four 16-bit number limbs)", async ({ bench }) => {
+        await bench("optimized (four 16-bit number limbs)", () => {
+            fnv1a64Hex(hashInput);
+        }).run();
     });
 
-    bench("baseline (BigInt)", () => {
-        fnv1a64BigintHex(hashInput);
+    test("baseline (BigInt)", async ({ bench }) => {
+        await bench("baseline (BigInt)", () => {
+            fnv1a64BigintHex(hashInput);
+        }).run();
     });
 });
 
 describe("canonical encoding of one fixed nested payload", () => {
-    bench("current (stableWireKey)", () => {
-        stableWireKey(canonicalInput);
+    test("current (stableWireKey)", async ({ bench }) => {
+        await bench("current (stableWireKey)", () => {
+            stableWireKey(canonicalInput);
+        }).run();
     });
 
-    bench("baseline (key-sorted copy + native JSON.stringify)", () => {
-        canonicalJsonSortedCopyPreWireKey(canonicalInput);
+    test("baseline (key-sorted copy + native JSON.stringify)", async ({ bench }) => {
+        await bench("baseline (key-sorted copy + native JSON.stringify)", () => {
+            canonicalJsonSortedCopyPreWireKey(canonicalInput);
+        }).run();
     });
 });
 
 describe("derived insert ids end to end — 50 id-less inserts, nested payload", () => {
-    bench("optimized (limb FNV-1a)", () => {
-        applyDiff(baseRows, nestedInsertDiff);
+    test("optimized (limb FNV-1a)", async ({ bench }) => {
+        await bench("optimized (limb FNV-1a)", () => {
+            applyDiff(baseRows, nestedInsertDiff);
+        }).run();
     });
 
-    bench("baseline (BigInt FNV-1a + localeCompare canonicalization)", () => {
-        applyDerivedInsertsBaseline(baseRows, nestedInsertDiff);
+    test("baseline (BigInt FNV-1a + localeCompare canonicalization)", async ({ bench }) => {
+        await bench("baseline (BigInt FNV-1a + localeCompare canonicalization)", () => {
+            applyDerivedInsertsBaseline(baseRows, nestedInsertDiff);
+        }).run();
     });
 });

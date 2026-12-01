@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { fingerprint, fingerprintLog } from "../src/superlog";
 
@@ -29,21 +29,29 @@ const DEEP_STACK = [
 ].join("\n");
 
 describe("fingerprint — stack-aware OTLP path", () => {
-    bench("deep mixed stack", () => {
-        fingerprint({ message: "upstream timed out after 30000ms", stacktrace: DEEP_STACK, type: "GatewayTimeoutError" });
+    test("deep mixed stack", async ({ bench }) => {
+        await bench("deep mixed stack", () => {
+            fingerprint({ message: "upstream timed out after 30000ms", stacktrace: DEEP_STACK, type: "GatewayTimeoutError" });
+        }).run();
     });
 
-    bench("no stack (bucket-only)", () => {
-        fingerprint({ message: "upstream timed out after 30000ms", stacktrace: null, type: "GatewayTimeoutError" });
+    test("no stack (bucket-only)", async ({ bench }) => {
+        await bench("no stack (bucket-only)", () => {
+            fingerprint({ message: "upstream timed out after 30000ms", stacktrace: null, type: "GatewayTimeoutError" });
+        }).run();
     });
 });
 
 describe("fingerprintLog — log entry", () => {
-    bench("body-only log (no stack)", () => {
-        fingerprintLog({ body: "request failed with status 500 for /api/messages", service: "worker", severity: "ERROR", stacktrace: null });
+    test("body-only log (no stack)", async ({ bench }) => {
+        await bench("body-only log (no stack)", () => {
+            fingerprintLog({ body: "request failed with status 500 for /api/messages", service: "worker", severity: "ERROR", stacktrace: null });
+        }).run();
     });
 
-    bench("log with stacktrace", () => {
-        fingerprintLog({ body: "request failed", service: "worker", severity: "ERROR", stacktrace: DEEP_STACK });
+    test("log with stacktrace", async ({ bench }) => {
+        await bench("log with stacktrace", () => {
+            fingerprintLog({ body: "request failed", service: "worker", severity: "ERROR", stacktrace: DEEP_STACK });
+        }).run();
     });
 });

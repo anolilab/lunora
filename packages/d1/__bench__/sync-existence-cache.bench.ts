@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 
 import type { AggregateIndexDefinitionLike, DatabaseWriterLike, RankIndexDefinitionLike, SchemaLike, ValidatorLike } from "@lunora/do";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import type { D1Exec } from "../src/d1-ctx-db";
 import { createD1CtxDb as createD1ContextDatabase, runD1AggregateMigrations, runD1RankMigrations } from "../src/d1-ctx-db";
@@ -120,19 +120,23 @@ beforeAll(async () => {
 });
 
 describe("d1 write — sync existence cache", () => {
-    bench("warm insert (cached existence — zero sqlite_master probes)", async () => {
-        warmSeq += 1;
-        await warm.writer.insert("todos", { _id: `w${String(warmSeq)}`, priority: "medium", projectId: "p1", seq: warmSeq }, { allowExplicitId: true });
-        // After the optimization, warm.counting.masterProbes() stays 0 across
-        // these writes — the 3 probes/write (2 aggregate + 1 rank) are gone.
+    test("warm insert (cached existence — zero sqlite_master probes)", async ({ bench }) => {
+        await bench("warm insert (cached existence — zero sqlite_master probes)", async () => {
+            warmSeq += 1;
+            await warm.writer.insert("todos", { _id: `w${String(warmSeq)}`, priority: "medium", projectId: "p1", seq: warmSeq }, { allowExplicitId: true });
+            // After the optimization, warm.counting.masterProbes() stays 0 across
+            // these writes — the 3 probes/write (2 aggregate + 1 rank) are gone.
+        }).run();
     });
 
-    bench("cold insert (cache miss — pays the existence probes)", async () => {
-        // A fresh writer per iteration forces the first-write cache-miss path,
-        // standing in for the pre-optimization behavior where every write
-        // re-probed sqlite_master.
-        const cold = await buildWriter();
+    test("cold insert (cache miss — pays the existence probes)", async ({ bench }) => {
+        await bench("cold insert (cache miss — pays the existence probes)", async () => {
+            // A fresh writer per iteration forces the first-write cache-miss path,
+            // standing in for the pre-optimization behavior where every write
+            // re-probed sqlite_master.
+            const cold = await buildWriter();
 
-        await cold.writer.insert("todos", { _id: "c1", priority: "medium", projectId: "p1", seq: 1 }, { allowExplicitId: true });
+            await cold.writer.insert("todos", { _id: "c1", priority: "medium", projectId: "p1", seq: 1 }, { allowExplicitId: true });
+        }).run();
     });
 });

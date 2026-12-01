@@ -1,5 +1,5 @@
 import { render, toPlainText } from "@react-email/render";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 /**
  * `renderEmail` needs an HTML body and a plain-text body for every send()/
@@ -39,13 +39,17 @@ const element = (
 );
 
 describe("renderEmail: HTML + plain text", () => {
-    bench("two render passes (old)", async () => {
-        await Promise.all([render(element, { pretty: false }), render(element, { plainText: true })]);
+    test("two render passes (old)", async ({ bench }) => {
+        await bench("two render passes (old)", async () => {
+            await Promise.all([render(element, { pretty: false }), render(element, { plainText: true })]);
+        }).run();
     });
 
-    bench("one render pass + toPlainText (new)", async () => {
-        const html = await render(element, { pretty: false });
+    test("one render pass + toPlainText (new)", async ({ bench }) => {
+        await bench("one render pass + toPlainText (new)", async () => {
+            const html = await render(element, { pretty: false });
 
-        toPlainText(html);
+            toPlainText(html);
+        }).run();
     });
 });

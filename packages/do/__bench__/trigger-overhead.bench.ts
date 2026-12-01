@@ -1,6 +1,6 @@
 import type { SchemaLike, TriggerDefinitionLike } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "@lunora/shard-engine";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 
@@ -63,18 +63,24 @@ let counter1 = 0;
 let counter4 = 0;
 
 describe("trigger runner — per-write fan-out cost", () => {
-    bench("0 triggers (baseline insert)", async () => {
-        counter0 += 1;
-        await writer0.insert("todos", { _id: `t0-${String(counter0)}`, projectId: "p1" });
+    test("0 triggers (baseline insert)", async ({ bench }) => {
+        await bench("0 triggers (baseline insert)", async () => {
+            counter0 += 1;
+            await writer0.insert("todos", { _id: `t0-${String(counter0)}`, projectId: "p1" });
+        }).run();
     });
 
-    bench("1 after-insert no-op trigger", async () => {
-        counter1 += 1;
-        await writer1.insert("todos", { _id: `t1-${String(counter1)}`, projectId: "p1" });
+    test("1 after-insert no-op trigger", async ({ bench }) => {
+        await bench("1 after-insert no-op trigger", async () => {
+            counter1 += 1;
+            await writer1.insert("todos", { _id: `t1-${String(counter1)}`, projectId: "p1" });
+        }).run();
     });
 
-    bench("4 after-insert no-op triggers", async () => {
-        counter4 += 1;
-        await writer4.insert("todos", { _id: `t4-${String(counter4)}`, projectId: "p1" });
+    test("4 after-insert no-op triggers", async ({ bench }) => {
+        await bench("4 after-insert no-op triggers", async () => {
+            counter4 += 1;
+            await writer4.insert("todos", { _id: `t4-${String(counter4)}`, projectId: "p1" });
+        }).run();
     });
 });

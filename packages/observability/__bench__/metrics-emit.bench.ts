@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 import { createMetrics } from "../src/context-telemetry";
@@ -28,16 +28,22 @@ const attrsNested = { detail: { code: 410 }, status: "gone" };
 describe("ctx.metrics.count — CPU only (no-op record)", () => {
     const noop = createMetrics({ functionPath: "notify:broadcast", record: () => undefined, shardKey: "shard-1" });
 
-    bench("count, no attributes", () => {
-        noop.count("notify.send", 1);
+    test("count, no attributes", async ({ bench }) => {
+        await bench("count, no attributes", () => {
+            noop.count("notify.send", 1);
+        }).run();
     });
 
-    bench("count, 3 primitive attributes", () => {
-        noop.count("notify.send", 1, attrs3);
+    test("count, 3 primitive attributes", async ({ bench }) => {
+        await bench("count, 3 primitive attributes", () => {
+            noop.count("notify.send", 1, attrs3);
+        }).run();
     });
 
-    bench("count, nested-object attribute (JSON-encode path)", () => {
-        noop.count("notify.send", 1, attrsNested);
+    test("count, nested-object attribute (JSON-encode path)", async ({ bench }) => {
+        await bench("count, nested-object attribute (JSON-encode path)", () => {
+            noop.count("notify.send", 1, attrsNested);
+        }).run();
     });
 });
 
@@ -56,7 +62,9 @@ describe("ctx.metrics.count — durable (recordMetricHistory upsert)", () => {
         shardKey: "shard-1",
     });
 
-    bench("count, 3 attributes → SQLite select + upsert + prune", () => {
-        metrics.count("notify.send", 1, attrs3);
+    test("count, 3 attributes → SQLite select + upsert + prune", async ({ bench }) => {
+        await bench("count, 3 attributes → SQLite select + upsert + prune", () => {
+            metrics.count("notify.send", 1, attrs3);
+        }).run();
     });
 });

@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import type { FanOutRequest } from "../src/query-coordinator";
 import { createQueryCoordinator, createStaticShardRegistry } from "../src/query-coordinator";
@@ -104,41 +104,53 @@ const setup4 = buildSetup(4);
 const setup64 = buildSetup(64);
 
 describe("fanOut — 4 shards", () => {
-    bench("sum merge: 4 scalars", async () => {
-        await setup4.coordinatorSum.fanOut(setup4.sumStub.namespace, buildRequest({ fanOut: { merge: { kind: "sum" }, table: "messages" } }));
+    test("sum merge: 4 scalars", async ({ bench }) => {
+        await bench("sum merge: 4 scalars", async () => {
+            await setup4.coordinatorSum.fanOut(setup4.sumStub.namespace, buildRequest({ fanOut: { merge: { kind: "sum" }, table: "messages" } }));
+        }).run();
     });
 
-    bench("topK merge: 4 shards × 50 candidates, keep top 10", async () => {
-        await setup4.coordinatorTopK.fanOut(
-            setup4.topKStub.namespace,
-            buildRequest({ fanOut: { merge: { by: "value", direction: "desc", k: 10, kind: "topK" }, table: "messages" } }),
-        );
+    test("topK merge: 4 shards × 50 candidates, keep top 10", async ({ bench }) => {
+        await bench("topK merge: 4 shards × 50 candidates, keep top 10", async () => {
+            await setup4.coordinatorTopK.fanOut(
+                setup4.topKStub.namespace,
+                buildRequest({ fanOut: { merge: { by: "value", direction: "desc", k: 10, kind: "topK" }, table: "messages" } }),
+            );
+        }).run();
     });
 
-    bench("groupBy(sum) merge: 4 shards × 10 entries each", async () => {
-        await setup4.coordinatorGroup.fanOut(
-            setup4.groupStub.namespace,
-            buildRequest({ fanOut: { merge: { kind: "groupBy", op: "sum" }, table: "messages" } }),
-        );
+    test("groupBy(sum) merge: 4 shards × 10 entries each", async ({ bench }) => {
+        await bench("groupBy(sum) merge: 4 shards × 10 entries each", async () => {
+            await setup4.coordinatorGroup.fanOut(
+                setup4.groupStub.namespace,
+                buildRequest({ fanOut: { merge: { kind: "groupBy", op: "sum" }, table: "messages" } }),
+            );
+        }).run();
     });
 });
 
 describe("fanOut — 64 shards", () => {
-    bench("sum merge: 64 scalars", async () => {
-        await setup64.coordinatorSum.fanOut(setup64.sumStub.namespace, buildRequest({ fanOut: { merge: { kind: "sum" }, table: "messages" } }));
+    test("sum merge: 64 scalars", async ({ bench }) => {
+        await bench("sum merge: 64 scalars", async () => {
+            await setup64.coordinatorSum.fanOut(setup64.sumStub.namespace, buildRequest({ fanOut: { merge: { kind: "sum" }, table: "messages" } }));
+        }).run();
     });
 
-    bench("topK merge: 64 shards × 50 candidates, keep top 10", async () => {
-        await setup64.coordinatorTopK.fanOut(
-            setup64.topKStub.namespace,
-            buildRequest({ fanOut: { merge: { by: "value", direction: "desc", k: 10, kind: "topK" }, table: "messages" } }),
-        );
+    test("topK merge: 64 shards × 50 candidates, keep top 10", async ({ bench }) => {
+        await bench("topK merge: 64 shards × 50 candidates, keep top 10", async () => {
+            await setup64.coordinatorTopK.fanOut(
+                setup64.topKStub.namespace,
+                buildRequest({ fanOut: { merge: { by: "value", direction: "desc", k: 10, kind: "topK" }, table: "messages" } }),
+            );
+        }).run();
     });
 
-    bench("groupBy(sum) merge: 64 shards × 10 entries each", async () => {
-        await setup64.coordinatorGroup.fanOut(
-            setup64.groupStub.namespace,
-            buildRequest({ fanOut: { merge: { kind: "groupBy", op: "sum" }, table: "messages" } }),
-        );
+    test("groupBy(sum) merge: 64 shards × 10 entries each", async ({ bench }) => {
+        await bench("groupBy(sum) merge: 64 shards × 10 entries each", async () => {
+            await setup64.coordinatorGroup.fanOut(
+                setup64.groupStub.namespace,
+                buildRequest({ fanOut: { merge: { kind: "groupBy", op: "sum" }, table: "messages" } }),
+            );
+        }).run();
     });
 });

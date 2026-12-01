@@ -1,5 +1,5 @@
 import type { DatabaseWriterLike } from "@lunora/shard-engine";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import { makeSeededRelationWriter } from "./relation-predicates.shared";
 
@@ -17,11 +17,15 @@ beforeAll(async () => {
 });
 
 describe("to-many `some` — EXISTS push-down vs semijoin (broad match)", () => {
-    bench("push-down: users where messages.some(broad body)", async () => {
-        await pushWriter.findMany("users", { limit: 50, where: { messages: { some: { body: { contains: "1" } } } } });
+    test("push-down: users where messages.some(broad body)", async ({ bench }) => {
+        await bench("push-down: users where messages.some(broad body)", async () => {
+            await pushWriter.findMany("users", { limit: 50, where: { messages: { some: { body: { contains: "1" } } } } });
+        }).run();
     });
 
-    bench("semijoin: users where messages.some(broad body)", async () => {
-        await semijoinWriter.findMany("users", { limit: 50, where: { messages: { some: { body: { contains: "1" } } } } });
+    test("semijoin: users where messages.some(broad body)", async ({ bench }) => {
+        await bench("semijoin: users where messages.some(broad body)", async () => {
+            await semijoinWriter.findMany("users", { limit: 50, where: { messages: { some: { body: { contains: "1" } } } } });
+        }).run();
     });
 });

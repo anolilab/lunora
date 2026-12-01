@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { sqlLexicalStore } from "../src/rag/sql-lexical-store";
 
@@ -29,11 +29,15 @@ await store.index(
 );
 
 describe(`filtered lexical search, ${String(COUNT)} documents x ${String(WORDS.length)} matching terms`, () => {
-    bench("search, tenant filter", async () => {
-        await store.search(WORDS.join(" "), { filter: { tenant: "t1" }, topK: 20 });
+    test("search, tenant filter", async ({ bench }) => {
+        await bench("search, tenant filter", async () => {
+            await store.search(WORDS.join(" "), { filter: { tenant: "t1" }, topK: 20 });
+        }).run();
     });
 
-    bench("search, no filter", async () => {
-        await store.search(WORDS.join(" "), { topK: 20 });
+    test("search, no filter", async ({ bench }) => {
+        await bench("search, no filter", async () => {
+            await store.search(WORDS.join(" "), { topK: 20 });
+        }).run();
     });
 });

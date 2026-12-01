@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import type { HttpActionCtx as HttpActionContext } from "../src/index";
 import { httpAction, httpRoute, httpRouter, v } from "../src/index";
@@ -75,23 +75,33 @@ const outputApp = httpRouter();
 outputApp.get("/output", outputRoute);
 
 describe("hono dispatch — httpAction vs httpRoute (no validators) vs validators", () => {
-    bench("httpAction (raw adapter)", async () => {
-        await rawApp.fetch(new Request("https://x/raw"), contextEnv);
+    test("httpAction (raw adapter)", async ({ bench }) => {
+        await bench("httpAction (raw adapter)", async () => {
+            await rawApp.fetch(new Request("https://x/raw"), contextEnv);
+        }).run();
     });
 
-    bench("httpRoute plain (no validators)", async () => {
-        await plainApp.fetch(new Request("https://x/plain"), contextEnv);
+    test("httpRoute plain (no validators)", async ({ bench }) => {
+        await bench("httpRoute plain (no validators)", async () => {
+            await plainApp.fetch(new Request("https://x/plain"), contextEnv);
+        }).run();
     });
 
-    bench("httpRoute + searchParams (?limit=5&active=true)", async () => {
-        await searchApp.fetch(new Request("https://x/search?limit=5&active=true"), contextEnv);
+    test("httpRoute + searchParams (?limit=5&active=true)", async ({ bench }) => {
+        await bench("httpRoute + searchParams (?limit=5&active=true)", async () => {
+            await searchApp.fetch(new Request("https://x/search?limit=5&active=true"), contextEnv);
+        }).run();
     });
 
-    bench("httpRoute + body (POST JSON {text})", async () => {
-        await bodyApp.fetch(new Request("https://x/body", { body: JSON.stringify({ text: "hi" }), method: "POST" }), contextEnv);
+    test("httpRoute + body (POST JSON {text})", async ({ bench }) => {
+        await bench("httpRoute + body (POST JSON {text})", async () => {
+            await bodyApp.fetch(new Request("https://x/body", { body: JSON.stringify({ text: "hi" }), method: "POST" }), contextEnv);
+        }).run();
     });
 
-    bench("httpRoute + output (parse + validate return)", async () => {
-        await outputApp.fetch(new Request("https://x/output"), contextEnv);
+    test("httpRoute + output (parse + validate return)", async ({ bench }) => {
+        await bench("httpRoute + output (parse + validate return)", async () => {
+            await outputApp.fetch(new Request("https://x/output"), contextEnv);
+        }).run();
     });
 });

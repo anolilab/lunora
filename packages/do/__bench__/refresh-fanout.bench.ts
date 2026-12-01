@@ -1,5 +1,5 @@
 import type { SocketAttachment, SubscriptionEnvelope } from "@lunora/shard-engine";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import type { ShardDOState, SubscriptionOutcome } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
@@ -115,15 +115,21 @@ const many = await buildShard(100);
 const crowd = await buildShard(500);
 
 describe("live-query refresh fan-out — one write, N sockets on the SAME query and identity", () => {
-    bench("10 sockets", async () => {
-        await write(few);
+    test("10 sockets", async ({ bench }) => {
+        await bench("10 sockets", async () => {
+            await write(few);
+        }).run();
     });
 
-    bench("100 sockets", async () => {
-        await write(many);
+    test("100 sockets", async ({ bench }) => {
+        await bench("100 sockets", async () => {
+            await write(many);
+        }).run();
     });
 
-    bench("500 sockets", async () => {
-        await write(crowd);
+    test("500 sockets", async ({ bench }) => {
+        await bench("500 sockets", async () => {
+            await write(crowd);
+        }).run();
     });
 });

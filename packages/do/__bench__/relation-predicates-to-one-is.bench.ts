@@ -1,5 +1,5 @@
 import type { DatabaseWriterLike } from "@lunora/shard-engine";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import { broadUser, makeSeededRelationWriter } from "./relation-predicates.shared";
 
@@ -19,11 +19,15 @@ beforeAll(async () => {
 });
 
 describe("to-one `is` — EXISTS push-down vs semijoin (broad match)", () => {
-    bench("push-down: messages where author.is(broad)", async () => {
-        await pushWriter.findMany("messages", { limit: 50, where: { author: { is: broadUser } } });
+    test("push-down: messages where author.is(broad)", async ({ bench }) => {
+        await bench("push-down: messages where author.is(broad)", async () => {
+            await pushWriter.findMany("messages", { limit: 50, where: { author: { is: broadUser } } });
+        }).run();
     });
 
-    bench("semijoin: messages where author.is(broad)", async () => {
-        await semijoinWriter.findMany("messages", { limit: 50, where: { author: { is: broadUser } } });
+    test("semijoin: messages where author.is(broad)", async ({ bench }) => {
+        await bench("semijoin: messages where author.is(broad)", async () => {
+            await semijoinWriter.findMany("messages", { limit: 50, where: { author: { is: broadUser } } });
+        }).run();
     });
 });

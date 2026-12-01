@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterAll, bench, describe } from "vitest";
+import { afterAll, describe, test } from "vitest";
 
 import { createCodegenProject, refreshCodegenProject, runCodegen } from "../src/index";
 import writeLargeFixture from "./large-fixture";
@@ -161,9 +161,8 @@ afterAll(() => {
 });
 
 describe("runCodegen end-to-end (simple fixture)", () => {
-    bench(
-        "cold run — fresh workdir, full project setup",
-        () => {
+    test("cold run — fresh workdir, full project setup", async ({ bench }) => {
+        await bench("cold run — fresh workdir, full project setup", () => {
             const coldWorkdir = mkdtempSync(join(tmpdir(), "lunora-codegen-bench-"));
 
             cpSync(join(fixtureRoot, "lunora"), join(coldWorkdir, "lunora"), { recursive: true });
@@ -173,37 +172,31 @@ describe("runCodegen end-to-end (simple fixture)", () => {
             } finally {
                 rmSync(coldWorkdir, { force: true, recursive: true });
             }
-        },
-        { iterations: 20 },
-    );
+        }).run({ iterations: 20 });
+    });
 
-    bench(
-        "warm run — same workdir, only emit phase changes",
-        () => {
+    test("warm run — same workdir, only emit phase changes", async ({ bench }) => {
+        await bench("warm run — same workdir, only emit phase changes", () => {
             runCodegen({ projectRoot: primedWorkdir(), wranglerQueueProducers: [] });
-        },
-        { iterations: 20 },
-    );
+        }).run({ iterations: 20 });
+    });
 });
 
 describe("runCodegen end-to-end (simple fixture, reused Project)", () => {
-    bench(
-        "reuse run — cached Project + refreshCodegenProject",
-        () => {
+    test("reuse run — cached Project + refreshCodegenProject", async ({ bench }) => {
+        await bench("reuse run — cached Project + refreshCodegenProject", () => {
             const root = primedWorkdir();
 
             reuseProject ??= createCodegenProject(join(root, "lunora"));
             refreshCodegenProject(reuseProject, join(root, "lunora"));
             runCodegen({ project: reuseProject, projectRoot: root, wranglerQueueProducers: [] });
-        },
-        { iterations: 20 },
-    );
+        }).run({ iterations: 20 });
+    });
 });
 
 describe(`runCodegen end-to-end (large fixture: ${String(largeProcedures)} procedures, ${String(largeTables)} tables)`, () => {
-    bench.skipIf(reduced)(
-        "large cold run — fresh workdir",
-        () => {
+    test.skipIf(reduced)("large cold run — fresh workdir", async ({ bench }) => {
+        await bench("large cold run — fresh workdir", () => {
             const root = mkdtempSync(largeWorkdirPrefix);
 
             writeLargeFixture(root, largeProcedures, largeTables);
@@ -213,53 +206,44 @@ describe(`runCodegen end-to-end (large fixture: ${String(largeProcedures)} proce
             } finally {
                 rmSync(root, { force: true, recursive: true });
             }
-        },
-        { iterations: 5, time: 0 },
-    );
+        }).run({ iterations: 5, time: 0 });
+    });
 
-    bench.skipIf(reduced)(
-        "large warm run — same workdir, no Project reuse",
-        () => {
+    test.skipIf(reduced)("large warm run — same workdir, no Project reuse", async ({ bench }) => {
+        await bench("large warm run — same workdir, no Project reuse", () => {
             runCodegen({ projectRoot: primedLargeWorkdir(), wranglerQueueProducers: [] });
-        },
-        { iterations: 5, time: 0 },
-    );
+        }).run({ iterations: 5, time: 0 });
+    });
 
-    bench(
-        "large reuse run — cached Project + refreshCodegenProject",
-        () => {
+    test("large reuse run — cached Project + refreshCodegenProject", async ({ bench }) => {
+        await bench("large reuse run — cached Project + refreshCodegenProject", () => {
             const root = primedLargeWorkdir();
             const project = largeProject(root);
 
             refreshCodegenProject(project, join(root, "lunora"));
             runCodegen({ project, projectRoot: root, wranglerQueueProducers: [] });
-        },
-        { iterations: largeIterations, time: 0 },
-    );
+        }).run({ iterations: largeIterations, time: 0 });
+    });
 
-    bench(
-        "large edited save — handler body changes, generated output does not",
-        () => {
+    test("large edited save — handler body changes, generated output does not", async ({ bench }) => {
+        await bench("large edited save — handler body changes, generated output does not", () => {
             const root = primedLargeWorkdir();
             const project = largeProject(root);
 
             saveBodyEdit(root);
             refreshCodegenProject(project, join(root, "lunora"));
             runCodegen({ project, projectRoot: root, wranglerQueueProducers: [] });
-        },
-        { iterations: largeIterations, time: 0 },
-    );
+        }).run({ iterations: largeIterations, time: 0 });
+    });
 
-    bench(
-        "large edited save — handler return type changes",
-        () => {
+    test("large edited save — handler return type changes", async ({ bench }) => {
+        await bench("large edited save — handler return type changes", () => {
             const root = primedLargeWorkdir();
             const project = largeProject(root);
 
             saveReturnTypeEdit(root);
             refreshCodegenProject(project, join(root, "lunora"));
             runCodegen({ project, projectRoot: root, wranglerQueueProducers: [] });
-        },
-        { iterations: largeIterations, time: 0 },
-    );
+        }).run({ iterations: largeIterations, time: 0 });
+    });
 });

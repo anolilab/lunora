@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { LunoraError } from "../src/base";
 import { findSolutionByMessage, flattenHint, resolveHint } from "../src/hints";
@@ -49,49 +49,69 @@ const encodeData = (data: unknown): unknown => structuredClone(data);
 // ---- Benches -------------------------------------------------------------
 
 describe("toErrorBody — per failed request", () => {
-    bench("public LunoraError (echoed)", () => {
-        toErrorBody(publicError);
+    test("public LunoraError (echoed)", async ({ bench }) => {
+        await bench("public LunoraError (echoed)", () => {
+            toErrorBody(publicError);
+        }).run();
     });
 
-    bench("internal-coded LunoraError (redacted)", () => {
-        toErrorBody(internalError);
+    test("internal-coded LunoraError (redacted)", async ({ bench }) => {
+        await bench("internal-coded LunoraError (redacted)", () => {
+            toErrorBody(internalError);
+        }).run();
     });
 
-    bench("LunoraError with encoded data", () => {
-        toErrorBody(errorWithData, { encodeData });
+    test("LunoraError with encoded data", async ({ bench }) => {
+        await bench("LunoraError with encoded data", () => {
+            toErrorBody(errorWithData, { encodeData });
+        }).run();
     });
 
-    bench("LunoraError carrying its own hint", () => {
-        toErrorBody(errorWithHint);
+    test("LunoraError carrying its own hint", async ({ bench }) => {
+        await bench("LunoraError carrying its own hint", () => {
+            toErrorBody(errorWithHint);
+        }).run();
     });
 
-    bench("foreign error (generic 500)", () => {
-        toErrorBody(foreignError);
+    test("foreign error (generic 500)", async ({ bench }) => {
+        await bench("foreign error (generic 500)", () => {
+            toErrorBody(foreignError);
+        }).run();
     });
 });
 
 describe("resolveHint — hint resolution order", () => {
-    bench("carried hint (short-circuits)", () => {
-        resolveHint({ code: "TOO_MANY_REQUESTS", hint: ["retry"], message: "x" });
+    test("carried hint (short-circuits)", async ({ bench }) => {
+        await bench("carried hint (short-circuits)", () => {
+            resolveHint({ code: "TOO_MANY_REQUESTS", hint: ["retry"], message: "x" });
+        }).run();
     });
 
-    bench("catalog hint by code", () => {
-        resolveHint({ code: "NOT_FOUND", message: "x" });
+    test("catalog hint by code", async ({ bench }) => {
+        await bench("catalog hint by code", () => {
+            resolveHint({ code: "NOT_FOUND", message: "x" });
+        }).run();
     });
 
-    bench("message fallback — unmatched (full rule scan)", () => {
-        resolveHint({ message: unmatchedMessage });
+    test("message fallback — unmatched (full rule scan)", async ({ bench }) => {
+        await bench("message fallback — unmatched (full rule scan)", () => {
+            resolveHint({ message: unmatchedMessage });
+        }).run();
     });
 });
 
 describe("findSolutionByMessage — linear rule scan", () => {
-    bench("unmatched message (worst case)", () => {
-        findSolutionByMessage(unmatchedMessage);
+    test("unmatched message (worst case)", async ({ bench }) => {
+        await bench("unmatched message (worst case)", () => {
+            findSolutionByMessage(unmatchedMessage);
+        }).run();
     });
 });
 
 describe("flattenHint — terminal rendering", () => {
-    bench("multi-line hint with code fences and emphasis", () => {
-        flattenHint(["Run **`lunora dev`** first.", "```ts", "const x = 1;", "```", "Then retry the `query`."]);
+    test("multi-line hint with code fences and emphasis", async ({ bench }) => {
+        await bench("multi-line hint with code fences and emphasis", () => {
+            flattenHint(["Run **`lunora dev`** first.", "```ts", "const x = 1;", "```", "Then retry the `query`."]);
+        }).run();
     });
 });

@@ -1,5 +1,5 @@
 import { createBuilder } from "vite";
-import { afterAll, bench, describe } from "vitest";
+import { afterAll, describe, test } from "vitest";
 
 import { lunora } from "../src/index";
 import { createFixture, removeFixture } from "./fixture";
@@ -19,13 +19,11 @@ afterAll(() => {
 });
 
 describe("vite build", () => {
-    bench.skipIf(reduced)(
-        "client + worker build of a 40-procedure app",
-        async () => {
+    test.skipIf(reduced)("client + worker build of a 40-procedure app", async ({ bench }) => {
+        await bench("client + worker build of a 40-procedure app", async () => {
             const builder = await createBuilder({ configFile: false, logLevel: "silent", plugins: [lunora({ projectRoot: fixture })], root: fixture });
 
             await builder.buildApp();
-        },
-        { iterations: 4, time: 0, warmupIterations: 1 },
-    );
+        }).run({ iterations: 4, time: 0, warmupIterations: 1 });
+    });
 });

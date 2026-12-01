@@ -2,7 +2,7 @@ import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Plugin, ViteDevServer } from "vite";
-import { afterAll, beforeAll, bench, describe } from "vitest";
+import { afterAll, beforeAll, describe, test } from "vitest";
 
 import codegenPlugin from "../src/codegen-plugin";
 import { createFixture, removeFixture, resolvedOptions } from "./fixture";
@@ -161,33 +161,33 @@ afterAll(() => {
 });
 
 describe("watcher handlers (synchronous part)", () => {
-    bench("non-Lunora file change (src/App.tsx)", () => {
-        steady.harness.watcher.emit("change", join(fixture, "src", "App.tsx"));
+    test("non-Lunora file change (src/App.tsx)", async ({ bench }) => {
+        await bench("non-Lunora file change (src/App.tsx)", () => {
+            steady.harness.watcher.emit("change", join(fixture, "src", "App.tsx"));
+        }).run();
     });
 
-    bench("Lunora function change (schedules a regeneration)", () => {
-        scheduling.harness.watcher.emit("change", join(schedulingFixture, "lunora", "mod0.ts"));
+    test("Lunora function change (schedules a regeneration)", async ({ bench }) => {
+        await bench("Lunora function change (schedules a regeneration)", () => {
+            scheduling.harness.watcher.emit("change", join(schedulingFixture, "lunora", "mod0.ts"));
+        }).run();
     });
 });
 
 describe.skipIf(reduced)("Lunora save → HMR notify (end to end)", () => {
-    bench(
-        "first save after startup",
-        async () => {
+    test("first save after startup", async ({ bench }) => {
+        await bench("first save after startup", async () => {
             const started = firstSavePool.pop();
 
             if (started !== undefined) {
                 await save(started, join("lunora", "mod1.ts"));
             }
-        },
-        { iterations: saveIterations, time: 0, warmupIterations: 1 },
-    );
+        }).run({ iterations: saveIterations, time: 0, warmupIterations: 1 });
+    });
 
-    bench(
-        "steady-state save",
-        async () => {
+    test("steady-state save", async ({ bench }) => {
+        await bench("steady-state save", async () => {
             await save(steady, join("lunora", "mod1.ts"));
-        },
-        { iterations: saveIterations, time: 0, warmupIterations: 1 },
-    );
+        }).run({ iterations: saveIterations, time: 0, warmupIterations: 1 });
+    });
 });

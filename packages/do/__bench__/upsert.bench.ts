@@ -1,5 +1,5 @@
 import type { DatabaseWriterLike, SchemaLike } from "@lunora/shard-engine";
-import { beforeAll, bench, describe } from "vitest";
+import { beforeAll, describe, test } from "vitest";
 
 import { makeWriter } from "./shared";
 
@@ -35,14 +35,16 @@ beforeAll(async () => {
 });
 
 describe("upsert pattern (findFirst by unique target + patch/insert)", () => {
-    bench("upsert — update path (existing row: findFirst hit + patch)", async () => {
-        counter += 1;
+    test("upsert — update path (existing row: findFirst hit + patch)", async ({ bench }) => {
+        await bench("upsert — update path (existing row: findFirst hit + patch)", async () => {
+            counter += 1;
 
-        const existing = await writer.findFirst("users", { where: { email: EMAIL } });
-        const id = existing?.["_id"];
+            const existing = await writer.findFirst("users", { where: { email: EMAIL } });
+            const id = existing?.["_id"];
 
-        await (typeof id === "string"
-            ? writer.patch("users", id, { name: `n${String(counter)}` })
-            : writer.insert("users", { email: EMAIL, name: `n${String(counter)}` }));
+            await (typeof id === "string"
+                ? writer.patch("users", id, { name: `n${String(counter)}` })
+                : writer.insert("users", { email: EMAIL, name: `n${String(counter)}` }));
+        }).run();
     });
 });

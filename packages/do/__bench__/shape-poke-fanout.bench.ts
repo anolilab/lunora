@@ -1,6 +1,6 @@
 import type { DatabaseWriterLike, SchemaLike, SocketAttachment } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase } from "@lunora/shard-engine";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { ShardDO } from "../src/shard-do";
 import { makeCdcShardFixture } from "./shared";
@@ -138,16 +138,22 @@ describe("shape poke fan-out — one write, N subscribers on the SAME predicate 
     const many = buildShard(100, true);
     const crowd = buildShard(500, true);
 
-    bench("10 sockets", async () => {
-        await few.shard.fetch(few.next());
+    test("10 sockets", async ({ bench }) => {
+        await bench("10 sockets", async () => {
+            await few.shard.fetch(few.next());
+        }).run();
     });
 
-    bench("100 sockets", async () => {
-        await many.shard.fetch(many.next());
+    test("100 sockets", async ({ bench }) => {
+        await bench("100 sockets", async () => {
+            await many.shard.fetch(many.next());
+        }).run();
     });
 
-    bench("500 sockets", async () => {
-        await crowd.shard.fetch(crowd.next());
+    test("500 sockets", async ({ bench }) => {
+        await bench("500 sockets", async () => {
+            await crowd.shard.fetch(crowd.next());
+        }).run();
     });
 });
 
@@ -155,11 +161,15 @@ describe("membership probe alone — one write, N subscribers on DISTINCT predic
     const few = buildShard(10, false);
     const many = buildShard(100, false);
 
-    bench("10 sockets", async () => {
-        await few.shard.fetch(few.next());
+    test("10 sockets", async ({ bench }) => {
+        await bench("10 sockets", async () => {
+            await few.shard.fetch(few.next());
+        }).run();
     });
 
-    bench("100 sockets", async () => {
-        await many.shard.fetch(many.next());
+    test("100 sockets", async ({ bench }) => {
+        await bench("100 sockets", async () => {
+            await many.shard.fetch(many.next());
+        }).run();
     });
 });

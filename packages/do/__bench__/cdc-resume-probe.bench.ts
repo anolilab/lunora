@@ -1,5 +1,5 @@
 import type { SchemaLike } from "@lunora/shard-engine";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import { ShardDO } from "../src/shard-do";
 import { makeCdcShardFixture } from "./shared";
@@ -79,19 +79,27 @@ describe("evaluateResume — cost vs how far behind the client is", async () => 
     const far = await buildShard(5000);
     const beyond = await buildShard(15_000);
 
-    bench("near — 100 changes behind, read-set untouched", () => {
-        near.probe(UNTOUCHED);
+    test("near — 100 changes behind, read-set untouched", async ({ bench }) => {
+        await bench("near — 100 changes behind, read-set untouched", () => {
+            near.probe(UNTOUCHED);
+        }).run();
     });
 
-    bench("far — 5 000 changes behind, read-set untouched", () => {
-        far.probe(UNTOUCHED);
+    test("far — 5 000 changes behind, read-set untouched", async ({ bench }) => {
+        await bench("far — 5 000 changes behind, read-set untouched", () => {
+            far.probe(UNTOUCHED);
+        }).run();
     });
 
-    bench("beyond the old 10 000 scan cap — 15 000 changes behind, read-set untouched", () => {
-        beyond.probe(UNTOUCHED);
+    test("beyond the old 10 000 scan cap — 15 000 changes behind, read-set untouched", async ({ bench }) => {
+        await bench("beyond the old 10 000 scan cap — 15 000 changes behind, read-set untouched", () => {
+            beyond.probe(UNTOUCHED);
+        }).run();
     });
 
-    bench("beyond the old cap — 15 000 changes behind, read-set TOUCHED (early exit)", () => {
-        beyond.probe(TOUCHED);
+    test("beyond the old cap — 15 000 changes behind, read-set TOUCHED (early exit)", async ({ bench }) => {
+        await bench("beyond the old cap — 15 000 changes behind, read-set TOUCHED (early exit)", () => {
+            beyond.probe(TOUCHED);
+        }).run();
     });
 });

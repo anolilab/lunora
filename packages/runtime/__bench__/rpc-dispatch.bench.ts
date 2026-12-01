@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 
 import type { ExecutionContextLike } from "../src/create-worker";
 import { createLunoraHandler, createWorker, withFrameworkWorker } from "../src/create-worker";
@@ -67,20 +67,28 @@ const bareEnvelope = { args: { limit: 5 }, functionPath: "messages:list" };
 const shardEnvelope = { args: { limit: 5 }, functionPath: "messages:list", shardKey: "channel-7" };
 
 describe("worker.fetch — RPC dispatch through forwardToShard", () => {
-    bench("no auth: bare envelope to __root__", async () => {
-        await noAuthWorker.fetch(buildRequest(bareEnvelope), {}, fakeContext);
+    test("no auth: bare envelope to __root__", async ({ bench }) => {
+        await bench("no auth: bare envelope to __root__", async () => {
+            await noAuthWorker.fetch(buildRequest(bareEnvelope), {}, fakeContext);
+        }).run();
     });
 
-    bench("+ resolveIdentity (userId only)", async () => {
-        await useridWorker.fetch(buildRequest(bareEnvelope), {}, fakeContext);
+    test("+ resolveIdentity (userId only)", async ({ bench }) => {
+        await bench("+ resolveIdentity (userId only)", async () => {
+            await useridWorker.fetch(buildRequest(bareEnvelope), {}, fakeContext);
+        }).run();
     });
 
-    bench("+ resolveIdentity (userId + claims → x-lunora-identity)", async () => {
-        await claimsWorker.fetch(buildRequest(bareEnvelope), {}, fakeContext);
+    test("+ resolveIdentity (userId + claims → x-lunora-identity)", async ({ bench }) => {
+        await bench("+ resolveIdentity (userId + claims → x-lunora-identity)", async () => {
+            await claimsWorker.fetch(buildRequest(bareEnvelope), {}, fakeContext);
+        }).run();
     });
 
-    bench("with shardKey: explicit shard selection", async () => {
-        await noAuthWorker.fetch(buildRequest(shardEnvelope), {}, fakeContext);
+    test("with shardKey: explicit shard selection", async ({ bench }) => {
+        await bench("with shardKey: explicit shard selection", async () => {
+            await noAuthWorker.fetch(buildRequest(shardEnvelope), {}, fakeContext);
+        }).run();
     });
 });
 
@@ -91,11 +99,15 @@ const frameworkWorker = withFrameworkWorker({ fetch: async () => new Response("s
 });
 
 describe("composed workers — options derived from env", () => {
-    bench("createLunoraHandler()", async () => {
-        await lunoraHandler(buildRequest(bareEnvelope), composedEnv, fakeContext);
+    test("createLunoraHandler()", async ({ bench }) => {
+        await bench("createLunoraHandler()", async () => {
+            await lunoraHandler(buildRequest(bareEnvelope), composedEnv, fakeContext);
+        }).run();
     });
 
-    bench("withFrameworkWorker(host, (env) => options)", async () => {
-        await frameworkWorker.fetch(buildRequest(bareEnvelope), composedEnv, fakeContext);
+    test("withFrameworkWorker(host, (env) => options)", async ({ bench }) => {
+        await bench("withFrameworkWorker(host, (env) => options)", async () => {
+            await frameworkWorker.fetch(buildRequest(bareEnvelope), composedEnv, fakeContext);
+        }).run();
     });
 });
