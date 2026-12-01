@@ -856,10 +856,10 @@ const composeNodeShardHost = (database: Database.Database, options: NodeShardHos
      * observable" true instead of answering with rows that are about to roll
      * back.
      *
-     * A query dispatch never gets here: `ShardDO` runs it through `runShared`
-     * below, which holds it until the transaction commits. The refusal is the
-     * backstop for everything that does not take that lock (a subscription
-     * refresh, an alarm, the request-log write).
+     * A query dispatch, a subscription seed and a subscription refresh never get
+     * here: `ShardDO` runs them through `runShared` below, which holds them
+     * until the transaction commits. The refusal is the backstop for everything
+     * that does not take that lock (an alarm, the request-log write).
      *
      * The refusal is `SHARD_UNAVAILABLE`/503 — catalogued and retryable —
      * rather than a bare `Error`; an uncatalogued throw is redacted to an
