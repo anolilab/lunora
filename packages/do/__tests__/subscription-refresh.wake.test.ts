@@ -7,6 +7,7 @@
 import type { SocketAttachment, SubscriptionEnvelope } from "@lunora/shard-engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { contentDigest } from "../../../shared/content-digest";
 import { ADMIN_WILDCARD } from "../src/admin-readers";
 import type { ShardDOState, SubscriptionOutcome } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
@@ -1296,6 +1297,56 @@ describe("result digests after a hibernation wake", () => {
         expect(ws.attachment?.subTables).toEqual({ "sub-b": ["b"] });
         // The room a digest would take is left for the table sets the socket could not hold.
         expect(ws.attachment?.subResults?.["sub-a"]).toBeUndefined();
+    });
+
+    it("keeps no digest taken under a salt a widening shed earlier in the same visit", async () => {
+        expect.assertions(3);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+        const wideTable = "w".repeat(110);
+
+        shard.registerSocket(ws);
+
+        for (const name of ["a", "b", "c"]) {
+            shard.outcomes.set(`${name}:get`, outcome({ name, version: 1 }, "t"));
+            // eslint-disable-next-line no-await-in-loop -- subscriptions are seeded in order on one socket
+            await subscribe(shard, ws, `sub-${name}`, `${name}:get`);
+        }
+
+        // `sub-b`'s widened set fits only once the salt is shed; `sub-c`, run after it, then mints a new salt.
+        ws.limit = JSON.stringify(ws.attachment).length + 8;
+        shard.onRun = () => {
+            // Once for the seed, once in this flush.
+            if (shard.runs("c:get") === 2) {
+                ws.limit = Number.POSITIVE_INFINITY;
+            }
+        };
+        shard.outcomes.set("a:get", outcome({ name: "a", version: 2 }, "t"));
+        shard.outcomes.set("b:get", outcome({ name: "b", version: 2 }, "t", wideTable));
+        shard.outcomes.set("c:get", outcome({ name: "c", version: 2 }, "t"));
+        await shard.write("t");
+
+        expect(ws.attachment?.subTables?.["sub-b"]).toEqual(["t", wideTable]);
+
+        const salt = ws.attachment?.subResultsSalt ?? "";
+        const results = new Map([...shard.outcomes].map(([path, held]) => [`sub-${path.split(":")[0] ?? ""}`, JSON.stringify(held.result)]));
+
+        // Every stored digest verifies against the stored salt.
+        expect(
+            Object.entries(ws.attachment?.subResults ?? {}).filter(([subId, digest]) => digest !== contentDigest(salt + (results.get(subId) ?? ""))),
+        ).toEqual([]);
+
+        const sentBefore = ws.sent.length;
+        const woken = wake(state, shard.outcomes);
+
+        await woken.write("t");
+
+        const after = ws.sent.slice(sentBefore).map((line) => JSON.parse(line) as { id: string; type: string });
+
+        // A digest taken under the shed salt is gone, so its subscription resends in full; the rest settle.
+        expect(Object.fromEntries(after.map((frame) => [frame.id, frame.type]))).toEqual({ "sub-a": "data", "sub-b": "data", "sub-c": "settled" });
     });
 
     it("removes the digest on unsubscribe and on a re-subscribe of the id", async () => {
