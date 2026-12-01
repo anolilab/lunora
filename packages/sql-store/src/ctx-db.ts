@@ -111,6 +111,7 @@ import {
     stripReservedPatchFields,
     throwingScheduler,
     tiebreakDirectionFor,
+    uniqueIndexFields,
     whereOfFilter,
     WORKERD_SQLITE_LIMITS,
 } from "@lunora/shard-engine";
@@ -1577,15 +1578,15 @@ const tablesWithOnDelete = (schema: SchemaLike): Set<string> =>
         ),
     );
 
-/** One chunk of a batched delete: its ids, then the statements that delete them (the change records first). */
-interface DeleteUnit {
+/** Rows written together and the statements that write them, which a batch never splits. */
+interface WriteUnit {
     ids: string[];
     statements: SQL[];
 }
 
 /** Pack `units` into batches of at most {@link MAX_INSERT_BATCH_STATEMENTS} statements, never splitting a unit. */
-const packDeleteBatches = (units: ReadonlyArray<DeleteUnit>): DeleteUnit[] => {
-    const batches: DeleteUnit[] = [];
+const packWriteBatches = (units: ReadonlyArray<WriteUnit>): WriteUnit[] => {
+    const batches: WriteUnit[] = [];
 
     for (const unit of units) {
         const current = batches.at(-1);
@@ -1599,6 +1600,25 @@ const packDeleteBatches = (units: ReadonlyArray<DeleteUnit>): DeleteUnit[] => {
     }
 
     return batches;
+};
+
+/**
+ * The JSON path a batched patch row's guard hands `json_extract` when the row's UPDATE missed its version check
+ * (`changes()` is not 1). It is not a valid path, so the statement fails with an error that names it ("bad JSON path:
+ * '…'") and the batch's transaction rolls back whole; the writer tells that abort from any other failure by this name.
+ * `changes()` is not a constant, so SQLite cannot evaluate the expression ahead of the statement that holds it.
+ */
+const PATCH_BATCH_CONFLICT = "__lunora_patch_batch_conflict__";
+
+/** Whether `error`, or an error it wraps, is the abort a batched patch's guard raised on a missed version check. */
+const isPatchBatchConflict = (error: unknown): boolean => {
+    for (let current: unknown = error, depth = 0; current instanceof Error && depth < 5; current = current.cause, depth += 1) {
+        if (current.message.includes(PATCH_BATCH_CONFLICT)) {
+            return true;
+        }
+    }
+
+    return false;
 };
 
 /** A refused batch is a `400`, as on the shard writer, so the caller sees a clear failure rather than a silent slow path. */
@@ -3255,6 +3275,31 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         return rows[0];
     };
 
+    /** The guarded statement `tryGuardedWrite` runs, without its `RETURNING`. */
+    const guardedWriteSql = (
+        table: string,
+        verb: "DELETE" | "UPDATE",
+        setClause: SQL | undefined,
+        snapshot: Record<string, unknown>,
+        condition: SQL | undefined,
+    ): SQL => {
+        // eslint-disable-next-line no-restricted-syntax -- drizzle tagged-template SQL binding a value, not a string conversion
+        const versionRef = sql`${sql.identifier(OCC_VERSION_COLUMN)}`;
+        const guardClause = sql.join(
+            [
+                // eslint-disable-next-line no-restricted-syntax -- drizzle tagged-template SQL binding a value, not a string conversion
+                nullSafeEquals(sql`${sql.identifier("id")}`, snapshot["id"]),
+                // eslint-disable-next-line unicorn/no-null -- SQL bind value: `?? null` so a row written before this column existed (or a driver that omits it) compares against SQL NULL.
+                nullSafeEquals(versionRef, snapshot[OCC_VERSION_COLUMN] ?? null),
+                ...(condition === undefined ? [] : [sql`(${condition})`]),
+            ],
+            sql` AND `,
+        );
+        return verb === "UPDATE"
+            ? sql`UPDATE ${sql.identifier(table)} SET ${setClause}, ${versionRef} = ${nextRowVersion.sql(versionRef)} WHERE ${guardClause}`
+            : sql`DELETE FROM ${sql.identifier(table)} WHERE ${guardClause}`;
+    };
+
     /**
      * The statement behind {@link runGuardedWrite}, reporting a CAS miss as
      * `false` instead of throwing. `condition`, when given, is ANDed into the
@@ -3270,22 +3315,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         condition: SQL | undefined,
         on: SqlCtxExec,
     ): Promise<boolean> => {
-        // eslint-disable-next-line no-restricted-syntax -- drizzle tagged-template SQL binding a value, not a string conversion
-        const versionRef = sql`${sql.identifier(OCC_VERSION_COLUMN)}`;
-        const guardClause = sql.join(
-            [
-                // eslint-disable-next-line no-restricted-syntax -- drizzle tagged-template SQL binding a value, not a string conversion
-                nullSafeEquals(sql`${sql.identifier("id")}`, snapshot["id"]),
-                // eslint-disable-next-line unicorn/no-null -- SQL bind value: `?? null` so a row written before this column existed (or a driver that omits it) compares against SQL NULL.
-                nullSafeEquals(versionRef, snapshot[OCC_VERSION_COLUMN] ?? null),
-                ...(condition === undefined ? [] : [sql`(${condition})`]),
-            ],
-            sql` AND `,
-        );
-        const base =
-            verb === "UPDATE"
-                ? sql`UPDATE ${sql.identifier(table)} SET ${setClause}, ${versionRef} = ${nextRowVersion.sql(versionRef)} WHERE ${guardClause}`
-                : sql`DELETE FROM ${sql.identifier(table)} WHERE ${guardClause}`;
+        const base = guardedWriteSql(table, verb, setClause, snapshot, condition);
 
         try {
             if (dialect.supportsReturning) {
@@ -3361,22 +3391,17 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
     };
 
     /**
-     * The update pipeline `patch` and `patchIf` share, applied to the RAW
-     * `snapshot` read just before: merge, `onUpdate`, refinements, the
-     * before-update trigger, one guarded UPDATE (with `condition` ANDed in when
-     * given), then companions, CDC and the after-update trigger. Returns the
-     * written document, or `undefined` when the guarded UPDATE matched no row —
-     * the row moved since `snapshot`, or no longer matches `condition`.
+     * The row `patch` would write from the RAW `snapshot`: merge, `onUpdate`, refinements and the caller's verdict.
+     * Shared by `writePatch` and `patchMany`'s batched path, so a batched row is the row `patch` writes.
      */
-    const writePatch = async (
+    const preparePatchRow = (
         tableName: string,
         definition: TableDefinitionLike,
         id: string,
         patch: Record<string, unknown>,
         snapshot: Record<string, unknown> | undefined,
-        condition?: SQL,
-        patchOptions?: PatchWriteOptions,
-    ): Promise<Record<string, unknown> | undefined> => {
+        patchOptions: PatchWriteOptions | undefined,
+    ): { existing: Record<string, unknown>; merged: Record<string, unknown>; snapshot: Record<string, unknown> } => {
         const existing = decodeRow(definition, snapshot);
 
         if (!existing || snapshot === undefined) {
@@ -3411,6 +3436,36 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         // `merged` carries each transform column's parsed OUTPUT, which is what lands.
         assertPatchAllowed(patchOptions, existing, merged);
 
+        return { existing, merged, snapshot };
+    };
+
+    /** Every column of `merged` as the `SET` list of a full-row UPDATE. */
+    const patchAssignments = (definition: TableDefinitionLike, merged: Record<string, unknown>): SQL =>
+        sql.join(
+            // eslint-disable-next-line unicorn/no-null -- SQL bind value: an absent column must bind `null`, not undefined.
+            Object.keys(definition.shape).map((field) => sql`${sql.identifier(field)} = ${serializeDocumentColumn(definition, field, merged[field] ?? null)}`),
+            sql`, `,
+        );
+
+    /**
+     * The update pipeline `patch` and `patchIf` share, applied to the RAW
+     * `snapshot` read just before: merge, `onUpdate`, refinements, the
+     * before-update trigger, one guarded UPDATE (with `condition` ANDed in when
+     * given), then companions, CDC and the after-update trigger. Returns the
+     * written document, or `undefined` when the guarded UPDATE matched no row —
+     * the row moved since `snapshot`, or no longer matches `condition`.
+     */
+    const writePatch = async (
+        tableName: string,
+        definition: TableDefinitionLike,
+        id: string,
+        patch: Record<string, unknown>,
+        rawSnapshot: Record<string, unknown> | undefined,
+        condition?: SQL,
+        patchOptions?: PatchWriteOptions,
+    ): Promise<Record<string, unknown> | undefined> => {
+        const { existing, merged, snapshot } = preparePatchRow(tableName, definition, id, patch, rawSnapshot, patchOptions);
+
         if (hasMatchingTrigger(tableName, "before", "update")) {
             await fireTriggers("before", "update", { doc: { ...merged }, id, op: "update", previous: existing, table: tableName });
         }
@@ -3418,12 +3473,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         await ensureBackfilledForTable(tableName);
         await ensureRankBackfilledForTable(tableName);
 
-        const fields = Object.keys(definition.shape);
-        const assignments = sql.join(
-            // eslint-disable-next-line unicorn/no-null -- SQL bind value: an absent column must bind `null`, not undefined.
-            fields.map((field) => sql`${sql.identifier(field)} = ${serializeDocumentColumn(definition, field, merged[field] ?? null)}`),
-            sql`, `,
-        );
+        const assignments = patchAssignments(definition, merged);
 
         const written = await writeWithCompanions(
             tableName,
@@ -3874,7 +3924,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         const table = sql.identifier(tableName);
         // A record statement binds its timestamp, table name and op besides the ids.
         const perStatement = MAX_BOUND_PARAMETERS - 3;
-        const units: DeleteUnit[] = [];
+        const units: WriteUnit[] = [];
 
         for (let start = 0; start < ids.length; start += perStatement) {
             const chunk = ids.slice(start, start + perStatement);
@@ -3895,13 +3945,137 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             units.push({ ids: chunk, statements });
         }
 
-        for (const batch of packDeleteBatches(units)) {
+        for (const batch of packWriteBatches(units)) {
             try {
                 // eslint-disable-next-line no-await-in-loop -- batches commit in input order, each one D1 transaction
                 await runInOrder(exec, dialect, batch.statements);
             } catch (error) {
                 settleAbandonedWrite(error, tableName, true);
                 mapWriteError(dialect, error, tableName);
+            }
+
+            options.onWrite?.(tableName);
+            onStored?.(batch.ids);
+        }
+    };
+
+    /**
+     * Whether `patchMany` may write `patches` to `tableName` as guarded UPDATEs in one batch. The same
+     * ordered-transaction requirement as {@link insertBatchEligible}; no update trigger and no aggregate, rank or search
+     * companion; and only plain value patches (no operator or field path, which resolve against a re-read row), each
+     * row once, none touching a unique column (a breach would abort the batch rather than stop at its row) or the
+     * soft-delete marker. A new per-row hook on the update path belongs in this check, or batched rows skip it.
+     */
+    const patchBatchEligible = (tableName: string, patches: ReadonlyArray<{ id: string; patch: Record<string, unknown> }>): boolean => {
+        const definition = schema.tables[tableName];
+
+        if (
+            definition === undefined ||
+            dialect.name !== "sqlite" ||
+            exec.batch === undefined ||
+            exec.transaction !== undefined ||
+            hasMatchingTrigger(tableName, "before", "update") ||
+            hasMatchingTrigger(tableName, "after", "update") ||
+            (definition.aggregateIndexes?.length ?? 0) > 0 ||
+            (definition.rankIndexes?.length ?? 0) > 0 ||
+            (definition.searchIndexes?.length ?? 0) > 0
+        ) {
+            return false;
+        }
+
+        const guarded = new Set(uniqueIndexFields(definition.indexes, definition.shape).flat());
+
+        if (definition.softDeleteMode !== undefined) {
+            guarded.add(definition.softDeleteMode.field);
+        }
+
+        const seen = new Set<string>();
+
+        return patches.every(({ id, patch }) => {
+            if (seen.has(id) || patchDependsOnRow(definition, patch) || Object.keys(patch).some((field) => guarded.has(field))) {
+                return false;
+            }
+
+            seen.add(id);
+
+            return true;
+        });
+    };
+
+    /**
+     * The statement after a batched row's guarded UPDATE: its change record when CDC is on, else a bare check. Either
+     * way it fails with {@link PATCH_BATCH_CONFLICT} unless the UPDATE changed exactly one row, aborting the batch, so
+     * a record is only ever written for a row whose version check held.
+     */
+    const patchBatchGuard = (tableName: string, id: string, merged: Record<string, unknown>): SQL => {
+        const check = sql`json_extract('{}', CASE WHEN changes() = 1 THEN '$' ELSE ${sql.raw(`'${PATCH_BATCH_CONFLICT}'`)} END) IS NOT NULL`;
+
+        return cdcEnabled
+            ? sql`INSERT INTO ${sql.identifier(CDC_LOG_TABLE)} (${identifierList(["ts", "table", "id", "op", "doc"])}) SELECT ${clock()}, ${tableName}, ${id}, ${"update"}, ${encodeCdcDocJson(merged)} WHERE ${check}`
+            : sql`SELECT 1 WHERE ${check}`;
+    };
+
+    /**
+     * Read every row of `patches` once, prepare each as `patch` would, then write them as guarded UPDATEs, each
+     * followed by {@link patchBatchGuard}, in batches of at most {@link MAX_INSERT_BATCH_STATEMENTS} statements. A row
+     * that moved since the read aborts its batch whole (D1 runs a batch as one transaction); that batch's rows then go
+     * through `patch` one by one, which re-reads each and raises `ConflictError` exactly where `patch` would. Each
+     * committed batch is announced through `onWrite` and `onStored`.
+     */
+    const patchRowsBatched = async (
+        tableName: string,
+        definition: TableDefinitionLike,
+        patches: ReadonlyArray<{ id: string; patch: Record<string, unknown> }>,
+        onStored: ((ids: ReadonlyArray<string>) => void) | undefined,
+        patchRow: (id: string, patch: Record<string, unknown>) => Promise<void>,
+    ): Promise<void> => {
+        const snapshots = new Map<string, Record<string, unknown>>();
+
+        for (let start = 0; start < patches.length; start += MAX_BOUND_PARAMETERS) {
+            const chunk = patches.slice(start, start + MAX_BOUND_PARAMETERS).map(({ id }) => id);
+            // eslint-disable-next-line no-await-in-loop -- one read per chunk under the bind limit, before anything is written
+            const rows = await queryAll(
+                writeSnapshotExec,
+                dialect,
+                sql`SELECT * FROM ${sql.identifier(tableName)} WHERE ${sql.identifier("id")} IN (${bindList(chunk)})`,
+            );
+
+            for (const row of rows) {
+                snapshots.set(String(row["id"]), row);
+            }
+        }
+
+        // Every row is prepared before the first is sent, so a missing row or a refused value sends nothing.
+        const units: WriteUnit[] = patches.map(({ id, patch }) => {
+            const { merged, snapshot } = preparePatchRow(tableName, definition, id, patch, snapshots.get(id), undefined);
+
+            return {
+                ids: [id],
+                statements: [
+                    guardedWriteSql(tableName, "UPDATE", patchAssignments(definition, merged), snapshot, undefined),
+                    patchBatchGuard(tableName, id, merged),
+                ],
+            };
+        });
+        const patchOf = new Map(patches.map(({ id, patch }) => [id, patch]));
+
+        for (const batch of packWriteBatches(units)) {
+            try {
+                // eslint-disable-next-line no-await-in-loop -- batches commit in input order, each one D1 transaction
+                await runInOrder(exec, dialect, batch.statements);
+            } catch (error) {
+                if (!isPatchBatchConflict(error)) {
+                    settleAbandonedWrite(error, tableName, true);
+                    mapWriteError(dialect, error, tableName);
+                }
+
+                for (const id of batch.ids) {
+                    // eslint-disable-next-line no-await-in-loop -- the per-row path, in order: a conflict stops at its row
+                    await patchRow(id, patchOf.get(id) as Record<string, unknown>);
+                    onStored?.([id]);
+                }
+
+                continue;
             }
 
             options.onWrite?.(tableName);
@@ -4701,6 +4875,38 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             }
 
             throw new ConflictError(`optimistic concurrency conflict on "${tableName}" — the row changed during this mutation; refetch and retry`, "occ");
+        },
+
+        /**
+         * Patch each row of `patches` in input order. On a table and patch set {@link patchBatchEligible} admits, every
+         * row is read in one round trip and prepared first (so a missing row or a refused value sends nothing), then
+         * written with its change record in one D1 batch, or several past {@link MAX_INSERT_BATCH_STATEMENTS}
+         * statements. Anywhere else it runs `patch` per row. `onStored` names each row once it is stored.
+         */
+        async patchMany(table, patches, batchOptions) {
+            assertWithinBatchCap(patches.length, resolveBatchCap(batchOptions?.limit, "patchMany", batchLimitError), "patchMany", batchLimitError);
+
+            const tableName = await resolveGlobalTable(table);
+            const definition = tableName === undefined ? undefined : schema.tables[tableName];
+
+            if (tableName === undefined || definition === undefined || patches.length === 0 || !patchBatchEligible(tableName, patches)) {
+                for (const { id, patch } of patches) {
+                    // eslint-disable-next-line no-await-in-loop -- sequential by design: a failed row stops the rows after it
+                    await writer.patch(table, id, patch);
+                    batchOptions?.onStored?.([id]);
+                }
+
+                return { patched: patches.length };
+            }
+
+            for (const { patch } of patches) {
+                assertNoExplicitUndefined("patch", patch);
+            }
+
+            await patchRowsBatched(tableName, definition, patches, batchOptions?.onStored, async (id, patch) => writer.patch(tableName, id, patch));
+            await afterBaseRowCommitted(tableName, patches.at(-1)?.id as string, sweepCdcRetention);
+
+            return { patched: patches.length };
         },
 
         /**

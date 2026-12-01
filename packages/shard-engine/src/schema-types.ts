@@ -987,10 +987,14 @@ export interface DatabaseWriterLike {
         args: { patch: Record<string, unknown>; verify?: PatchVerifier; where: WhereInput },
     ) => Promise<{ applied: boolean; doc: Record<string, unknown> | null }>;
 
+    /**
+     * `onStored` is called synchronously with the ids of rows durably patched: after each committed batch, or after
+     * each row on a per-row path, as `deleteMany`'s is. The shard writer's own `patchMany` does not read it.
+     */
     patchMany?: (
         table: string,
         patches: ReadonlyArray<{ id: string; patch: Record<string, unknown> }>,
-        options?: { limit?: number },
+        options?: { limit?: number; onStored?: (ids: ReadonlyArray<string>) => void },
     ) => Promise<{ patched: number }>;
     patchWhere?: (tableName: string, args: { patch: Record<string, unknown>; where: WhereInput }, options?: { limit?: number }) => Promise<{ patched: number }>;
     query: (tableName: string) => TableReaderLike;

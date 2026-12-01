@@ -3149,6 +3149,49 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         });
     };
 
+    /**
+     * The `.global()` half of `patchMany` when the global writer has its own: charge every delta (as the global
+     * `patch` branch does) before the call crosses, since D1 does not roll back with the DO's transaction, then hand
+     * the whole call over and broadcast each row once, as the writer reports it stored.
+     */
+    const patchGlobalRows = async (
+        global: DatabaseWriterLike,
+        tableName: string,
+        patches: ReadonlyArray<{ id: string; patch: Record<string, unknown> }>,
+    ): Promise<{ patched: number }> => {
+        if (global.patchMany === undefined) {
+            throw new LunoraError("INTERNAL", `patchMany on global table '${tableName}' needs a global writer with patchMany`);
+        }
+
+        for (const { patch } of patches) {
+            meterWrite(patch);
+        }
+
+        const announced = new Set<string>();
+
+        try {
+            return await global.patchMany(tableName, patches, {
+                // The caller already held the batch to its own cap, which may be above the global writer's default.
+                limit: Number.POSITIVE_INFINITY,
+                // Announced as they land: a later batch or row can fail with these already patched in D1.
+                onStored: (stored) => {
+                    for (const id of stored) {
+                        announced.add(id);
+                        broadcastGlobalWrite("update", tableName, id);
+                    }
+                },
+            });
+        } finally {
+            // A failed batch may still land (one abandoned at its deadline), so the rest are announced too.
+            for (const { id } of patches) {
+                if (!announced.has(id)) {
+                    announced.add(id);
+                    broadcastGlobalWrite("update", tableName, id);
+                }
+            }
+        }
+    };
+
     // For *id-addressed* ops (`get`/`patch`/`replace`/`delete`): a bare id
     // carries no table, so they probe this DO's local tables first; a global
     // row's id never lives here, so on a local miss they fall back to
@@ -5217,6 +5260,14 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         async patchMany(table, patches, batchOptions) {
             assertSchemaTable(table, "ctx.db.patchMany(table, patches)");
             assertBatchLimit(patches.length, batchOptions?.limit, "patchMany");
+
+            // A global table's rows live in D1: a writer that can batch gets the whole call, and patches an eligible
+            // table's rows as one batch. Without one, the loop below patches row by row through `patch`'s global branch.
+            const global = isGlobalTable(table) ? globalFallbackFor(table) : undefined;
+
+            if (global?.patchMany !== undefined) {
+                return patchGlobalRows(global, table, patches);
+            }
 
             // Sequential loop over the single-row patch so each row reuses the
             // full update pipeline (OCC, triggers, companion sync, CDC,
