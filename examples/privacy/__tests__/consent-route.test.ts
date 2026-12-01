@@ -108,11 +108,9 @@ describe("the c15t consent route on the example's httpRouter", () => {
     const post = (body: unknown): Promise<Response> =>
         send("/subjects", { body: JSON.stringify(body), headers: { "content-type": "application/json" }, method: "POST" });
 
-    const rowCount = (table: string): Promise<number> =>
+    const rowCount = (table: typeof CONSENT_AUDIT | typeof CONSENT_RECORD): Promise<number> =>
         t.run(async (ctx) => {
-            const rows = await appCtx(ctx)
-                .db.query(table as "consent_record")
-                .collect();
+            const rows = await appCtx(ctx).db.query(table).collect();
 
             return rows.length;
         });
