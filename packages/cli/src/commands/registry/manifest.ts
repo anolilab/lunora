@@ -35,6 +35,9 @@ const VALID_ITEM_NAME = /^[A-Za-z0-9][\w-]*$/u;
  */
 const VALID_MODULE_PATH = /^[\w.-]+(?:\/[\w.-]+)*$/u;
 
+/** An npm package name, optionally scoped: lowercase letters, digits and `._~-`. */
+const NPM_PACKAGE_NAME = /^(?:@[a-z0-9][\w.~-]*\/)?[a-z0-9][\w.~-]*$/u;
+
 /** Validate + narrow a parsed JSON value into a {@link RegistryManifest}. */
 const parseManifest = (raw: unknown, itemName: string): RegistryManifest => {
     if (typeof raw !== "object" || raw === null) {
@@ -185,6 +188,22 @@ const parseManifest = (raw: unknown, itemName: string): RegistryManifest => {
               })
         : undefined;
 
+    // Each name is written into pnpm-workspace.yaml as a quoted key, so only a
+    // plain npm package name gets through: nothing that could close the quote or
+    // start a new line.
+    const pnpmDeniedBuilds = Array.isArray(record.pnpmDeniedBuilds)
+        ? (record.pnpmDeniedBuilds as unknown[]).map((value) => {
+              if (typeof value !== "string" || !NPM_PACKAGE_NAME.test(value)) {
+                  throw new LunoraError(
+                      "INTERNAL",
+                      `registry.json "${itemName}": pnpmDeniedBuilds entries must be npm package names (got ${JSON.stringify(value)})`,
+                  );
+              }
+
+              return value;
+          })
+        : undefined;
+
     return {
         bindings,
         deps,
@@ -195,6 +214,7 @@ const parseManifest = (raw: unknown, itemName: string): RegistryManifest => {
         envVars: envVariables,
         files,
         name,
+        pnpmDeniedBuilds,
         requires,
         title: typeof record.title === "string" ? record.title : undefined,
     };

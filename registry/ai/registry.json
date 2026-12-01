@@ -12,6 +12,7 @@
         "@lunora/server": "workspace:*",
         "agents": "^0.34.1"
     },
+    "pnpmDeniedBuilds": ["core-js-pure"],
     "bindings": [
         {
             "path": ["ai"],

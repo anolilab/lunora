@@ -169,7 +169,7 @@ describe("lunora init", () => {
         });
 
         it("writes the allowBuilds allowlist for --yes, which never reaches the install offer", async () => {
-            expect.assertions(3);
+            expect.assertions(4);
 
             // The allowlist used to be written INSIDE the install offer, after
             // `confirm()` returned true — so `--yes`, a non-TTY (CI, an agent) and
@@ -198,6 +198,8 @@ describe("lunora init", () => {
 
             expect(workspace).toContain("'workerd': true");
             expect(workspace).toContain("'cpu-features': false");
+            // The AI add-on's `agents` brings core-js-pure's install script in.
+            expect(workspace).toContain("'core-js-pure': false");
         });
 
         it("writes no pnpm-workspace.yaml into a scaffold inside a monorepo", async () => {

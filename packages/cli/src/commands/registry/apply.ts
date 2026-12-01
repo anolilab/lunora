@@ -6,9 +6,10 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 import { DEV_VARS_FILE, parseDevVariableEntries, writeDevVariablesFileAtomically } from "@lunora/config/cli";
-import { join } from "@visulima/path";
+import { dirname, join } from "@visulima/path";
 import { applyEdits, modify, parse } from "jsonc-parser";
 
+import { detectPackageManager } from "../../util/detect-package-manager";
 import type { Logger } from "../../util/logger";
 import { resolveDistTag, resolveTagVersions } from "../../util/source-ref";
 import { tuiConfirm } from "../../util/tui-prompts";
@@ -507,6 +508,138 @@ const applyBindings = (bindings: ReadonlyArray<RegistryBinding>, projectRoot: st
  * Returns the deps + bindings added. `useUmbrella` routes base-package deps
  * through the `lunorash` umbrella (skipping the granular duplicates).
  */
+/** File pnpm reads its settings, `allowBuilds` among them, from. */
+const PNPM_WORKSPACE_FILE = "pnpm-workspace.yaml";
+
+/** The nearest `pnpm-workspace.yaml` at or above `cwd`: in a monorepo, the root's governs every member. */
+const findPnpmWorkspace = (cwd: string): string | undefined => {
+    for (let directory = cwd; ; directory = dirname(directory)) {
+        const candidate = join(directory, PNPM_WORKSPACE_FILE);
+
+        if (existsSync(candidate)) {
+            return candidate;
+        }
+
+        if (dirname(directory) === directory) {
+            return undefined;
+        }
+    }
+};
+
+/** A top-level `allowBuilds:` key opening a block mapping (no inline value). */
+const ALLOW_BUILDS_BLOCK = /^allowBuilds:\s*(?:#.*)?$/u;
+
+/** One indented key of that block, with its indentation and quote character. */
+const BLOCK_ENTRY = /^(\s+)(['"]?)([^\s'"#:]+)\2\s*:/u;
+
+/** Any top-level `allowBuilds` key, block or inline. */
+const ALLOW_BUILDS_KEY = /^allowBuilds\s*:/mu;
+
+/** A line that starts a new top-level key, ending the `allowBuilds` block. */
+const TOP_LEVEL_LINE = /^\S/u;
+
+/** The file to edit: the nearest existing one, else a new one for a pnpm project, else none. */
+const pnpmWorkspaceFor = (cwd: string): string | undefined => {
+    const existing = findPnpmWorkspace(cwd);
+
+    if (existing !== undefined) {
+        return existing;
+    }
+
+    try {
+        return detectPackageManager(cwd) === "pnpm" ? join(cwd, PNPM_WORKSPACE_FILE) : undefined;
+    } catch {
+        return undefined;
+    }
+};
+
+/** The `allowBuilds` block below `header`: its keys, where to append, and the indentation and quoting to copy. */
+const readAllowBuildsBlock = (lines: ReadonlyArray<string>, header: number): { indent: string; insertAt: number; listed: Set<string>; quote: string } => {
+    const block = { indent: "    ", insertAt: header + 1, listed: new Set<string>(), quote: "'" };
+
+    for (let index = header + 1; index < lines.length; index += 1) {
+        const line = lines[index] as string;
+        const entry = BLOCK_ENTRY.exec(line);
+
+        if (entry === null) {
+            if (TOP_LEVEL_LINE.test(line) && !line.startsWith("#")) {
+                break;
+            }
+
+            continue;
+        }
+
+        if (block.listed.size === 0) {
+            block.indent = entry[1] as string;
+            block.quote = entry[2] as string;
+        }
+
+        block.listed.add(entry[3] as string);
+        block.insertAt = index + 1;
+    }
+
+    return block;
+};
+
+/**
+ * Deny `names`' install scripts in a pnpm project's `allowBuilds`, so the next
+ * `pnpm install` does not stop with `ERR_PNPM_IGNORED_BUILDS` on a script pnpm 11
+ * refuses until the project decides on it.
+ *
+ * A text edit rather than a YAML round-trip: the file is the user's, and only the
+ * new lines may change; comments, quoting and order stay as they are. A name the
+ * file already lists keeps the user's decision. Only ever writes `false`, so a
+ * registry item cannot use this to run a script. npm, yarn and bun projects have
+ * no such file and are left alone.
+ * @returns the names newly denied.
+ */
+const applyPnpmDeniedBuilds = (names: ReadonlyArray<string>, itemName: string, cwd: string, logger: Logger): string[] => {
+    const path = pnpmWorkspaceFor(cwd);
+
+    if (path === undefined) {
+        return [];
+    }
+
+    const text = existsSync(path) ? readFileSync(path, "utf8") : "";
+    const lines = text.split("\n");
+    const header = lines.findIndex((line) => ALLOW_BUILDS_BLOCK.test(line));
+
+    if (header === -1 && ALLOW_BUILDS_KEY.test(text)) {
+        logger.warn(
+            `${PNPM_WORKSPACE_FILE}: allowBuilds is not a block mapping, so it was left alone; add ${names.map((name) => `${name}: false`).join(", ")} to it yourself`,
+        );
+
+        return [];
+    }
+
+    const block = header === -1 ? undefined : readAllowBuildsBlock(lines, header);
+    const fresh = names.filter((name) => block?.listed.has(name) !== true);
+
+    if (fresh.length === 0) {
+        return [];
+    }
+
+    const indent = block?.indent ?? "    ";
+    const quote = block?.quote ?? "'";
+    const added = [
+        `${indent}# lunora registry add ${itemName}: these dependencies' install scripts are not needed`,
+        ...fresh.map((name) => `${indent}${quote}${name}${quote}: false`),
+    ];
+
+    if (block === undefined) {
+        const separator = text === "" || text.endsWith("\n") ? "" : "\n";
+
+        writeFileSync(path, `${text}${separator}${text === "" ? "" : "\n"}allowBuilds:\n${added.join("\n")}\n`, "utf8");
+    } else {
+        lines.splice(block.insertAt, 0, ...added);
+        writeFileSync(path, lines.join("\n"), "utf8");
+    }
+
+    logger.success(`denied the install script of ${fresh.join(", ")} in ${PNPM_WORKSPACE_FILE}`);
+
+    return fresh;
+};
+
 const applyItemResources = (
     manifest: RegistryManifest,
     cwd: string,
@@ -531,6 +664,10 @@ const applyItemResources = (
 
     if (manifest.envVars) {
         applyEnvVariables(manifest.envVars, cwd, logger);
+    }
+
+    if (manifest.pnpmDeniedBuilds) {
+        applyPnpmDeniedBuilds(manifest.pnpmDeniedBuilds, manifest.name, cwd, logger);
     }
 
     return { bindings, deps };

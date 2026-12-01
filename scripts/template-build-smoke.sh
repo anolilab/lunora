@@ -873,6 +873,7 @@ allowBuilds:
   unrs-resolver: true
   vue-demi: true
   workerd: true
+  core-js-pure: false
   cpu-features: false
   protobufjs: false
   ssh2: false
