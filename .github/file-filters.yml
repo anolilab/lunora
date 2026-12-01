@@ -58,6 +58,8 @@ api_surface:
     # not this one, so the job that would have caught it was skipped and the
     # required check stayed green.
     - "scripts/check-dist-production.js"
+    # Same reason: the api-surface job runs the drizzle-free declarations check.
+    - "scripts/check-dts-drizzle-free.js"
     - "packages/studio/scripts/known-bundled-jsx-dev.mjs"
     - ".github/workflows/lint.yml"
     - ".github/file-filters.yml"

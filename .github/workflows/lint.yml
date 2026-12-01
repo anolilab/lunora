@@ -228,6 +228,11 @@
             - "name": "Check public API snapshots"
               "run": "pnpm run api:check"
 
+            # One drizzle-typed export from a root entry puts about 400 declaration files back into
+            # every app's compiler program, and no other check notices.
+            - "name": "Check root declarations stay drizzle-free"
+              "run": "pnpm run dts:check"
+
     # Every other PR job builds `--development`, but only a `build:prod` output is
     # publishable: a dev build ships the React dev JSX runtime and skips NODE_ENV
     # folding, which is what put @lunora/react@1.0.0-alpha.31 on npm broken. Without
