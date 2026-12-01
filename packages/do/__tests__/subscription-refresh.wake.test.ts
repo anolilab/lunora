@@ -685,7 +685,8 @@ describe("subscription refresh after a hibernation wake", () => {
         const state = createFakeState();
         const shard = new WakeShard(state, {});
         const ws = createFakeWebSocket();
-        const wideTable = "t".repeat(30);
+        // Wider than the digest the pre-send removal frees, so the widening still does not fit.
+        const wideTable = "t".repeat(60);
 
         shard.registerSocket(ws);
         shard.outcomes.set("a:get", outcome({ version: 1 }, "a"));
@@ -817,7 +818,7 @@ describe("subscription refresh after a hibernation wake", () => {
         await subscribe(shard, ws, "sub-a", "a:get");
         await shard.driveMessage(ws, { id: "sub-big", query: { args: { pad: "x".repeat(200) }, functionPath: "big:get" }, type: "subscribe" });
         ws.limit = JSON.stringify(ws.attachment).length + 8;
-        shard.outcomes.set("a:get", outcome({ version: 2 }, "a", "t".repeat(30)));
+        shard.outcomes.set("a:get", outcome({ version: 2 }, "a", "t".repeat(60)));
         await shard.write("a");
 
         expect(ws.attachment?.subTables).toEqual({ "sub-big": ["b"] });
@@ -840,7 +841,7 @@ describe("subscription refresh after a hibernation wake", () => {
         await subscribe(shard, ws, "sub-a", "a:get");
         await subscribe(shard, ws, "sub-x", "x:get");
         ws.limit = JSON.stringify(ws.attachment).length + 8;
-        shard.outcomes.set("x:get", outcome({ version: 2 }, "b", "u".repeat(30)));
+        shard.outcomes.set("x:get", outcome({ version: 2 }, "b", "u".repeat(60)));
         await shard.write("b");
 
         expect(ws.attachment?.subTables).toEqual({ "sub-a": ["t".repeat(200)] });
@@ -1013,7 +1014,7 @@ describe("result digests after a hibernation wake", () => {
         expect(framesOf(ws, "sub-a", "settled")).toHaveLength(0);
     });
 
-    it("writes the attachment once per socket for a flush that changes several of its subscriptions", async () => {
+    it("writes the attachment twice per socket for a flush that changes several of its subscriptions: digests out before the sends, in after", async () => {
         expect.assertions(4);
 
         const { shard, state, ws } = await threeOnOneTable();
@@ -1025,7 +1026,7 @@ describe("result digests after a hibernation wake", () => {
         ws.writes = 0;
         await shard.write("t");
 
-        expect(ws.writes).toBe(1);
+        expect(ws.writes).toBe(2);
         expect(["a", "b", "c"].map((name) => subFrames(ws, `sub-${name}`).length)).toEqual([2, 2, 2]);
 
         const woken = wake(state, shard.outcomes);
@@ -1037,7 +1038,7 @@ describe("result digests after a hibernation wake", () => {
         ws.writes = 0;
         await woken.write("t");
 
-        expect(ws.writes).toBe(1);
+        expect(ws.writes).toBe(2);
         expect(["a", "b", "c"].map((name) => subFrames(ws, `sub-${name}`).length)).toEqual([3, 3, 3]);
     });
 
@@ -1127,6 +1128,40 @@ describe("result digests after a hibernation wake", () => {
         await woken.write("a");
 
         expect(subFrames(ws, "sub-feed").map((frame) => (frame as { data?: unknown }).data)).toEqual([{ version: 1 }, { version: 2 }, { version: 2 }]);
+    });
+
+    it("never settles a return to the value before a send whose digest write a crash lost", async () => {
+        expect.assertions(2);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+        shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
+        await subscribe(shard, ws, "sub-feed", "feed:list");
+
+        // A crash after the frame left: every attachment write from the first send on never lands.
+        const persist = ws.serializeAttachment;
+        const sentBefore = ws.sent.length;
+
+        ws.serializeAttachment = (value: unknown) => {
+            if (ws.sent.length === sentBefore) {
+                persist.call(ws, value);
+            }
+        };
+        shard.outcomes.set("feed:list", outcome({ version: 2 }, "a"));
+        await shard.write("a");
+        ws.serializeAttachment = persist;
+
+        expect(subFrames(ws, "sub-feed")).toHaveLength(2);
+
+        // The client holds version 2; the value going back to version 1 must reach it in full.
+        const woken = wake(state, new Map([["feed:list", outcome({ version: 1 }, "a")]]));
+
+        await woken.write("a");
+
+        expect(ws.sent.slice(sentBefore + 1).map((line) => (JSON.parse(line) as { type: string }).type)).toEqual(["data"]);
     });
 
     it("drops the replaced digest when the runtime refuses the new one", async () => {

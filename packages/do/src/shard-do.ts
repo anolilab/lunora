@@ -1338,6 +1338,25 @@ interface ShardDOOptions {
  */
 type SubscriptionDeliveryPermit = DeliveryPermit & { readonly registration: symbol };
 
+/** One socket's refresh visit, as {@link ShardDO.withResultDigestVisit} tracks the digests it changes. */
+interface ResultDigestVisit {
+    /**
+     * Digests removed from the attachment before the visit's first send, by subscription id. Each
+     * still describes what its client holds until a frame goes to it; one the visit sends nothing
+     * to is written back when the visit ends.
+     */
+    cleared: Map<string, string>;
+
+    /** Whether this flush may send `subId` a new value: false only when its memo or persisted tables prove the write cannot change it. */
+    maySend: (subId: string) => boolean;
+
+    /** A removal write the runtime refused: the visit then ends with no digest for the subscriptions it meant to clear. */
+    refused: boolean;
+
+    /** Digests the visit's sends leave subscriptions with; `undefined` removes one. */
+    staged: Map<string, string | undefined>;
+}
+
 interface SocketDelivery {
     /** This socket's custom-mutator watermark, stamped on every outgoing frame. */
     clientWatermark: number | undefined;
@@ -2897,11 +2916,11 @@ abstract class ShardDO {
     private readonly attachmentCache = new WeakMap<ShardSocketLike, SocketAttachment>();
 
     /**
-     * Result digests a refresh visit delivered, held until the visit ends so a write that changes
-     * several of a socket's subscriptions costs one attachment write, not one per subscription.
-     * `undefined` removes the stored digest. Present only while the socket's visit runs.
+     * The refresh visit running on a socket, so a write that changes several of its subscriptions
+     * costs two attachment writes (digests out before the first send, in after the last), not two
+     * per subscription. Present only while the visit runs.
      */
-    private readonly stagedResultDigests = new WeakMap<ShardSocketLike, Map<string, string | undefined>>();
+    private readonly resultDigestVisits = new WeakMap<ShardSocketLike, ResultDigestVisit>();
 
     /** Sockets whose `serializeAttachment` already reports into {@link ShardDO.attachmentCache}. */
     private readonly cacheWiredSockets = new WeakSet<ShardSocketLike>();
@@ -6373,7 +6392,7 @@ abstract class ShardDO {
         // discarded) and the client never gets the snapshot it asked for. The new
         // subscription has no memo yet, so the socket is visited on every flush until one indexes it.
         this.socketIndex.resubscribed(ws, subId);
-        this.stagedResultDigests.get(ws)?.delete(subId);
+        this.forgetResultDigest(ws, subId);
         // What the replaced query recorded says nothing about the new one, which the poll must count until it is run.
         this.unrecordedQueries.get(ws)?.delete(subId);
         this.restartFailureStreakUnlessRetry(ws, subId, previous, query);
@@ -6418,7 +6437,7 @@ abstract class ShardDO {
         }
 
         this.socketIndex.forgetMemo(ws, subId);
-        this.stagedResultDigests.get(ws)?.delete(subId);
+        this.forgetResultDigest(ws, subId);
         this.tableSetsRefused.delete(ws);
         this.unrecordedQueries.get(ws)?.delete(subId);
         this.subscriptionFailures.clear(ws, subId);
@@ -10084,7 +10103,7 @@ abstract class ShardDO {
                 if (memo !== undefined) {
                     memo.lastJson = UNDELIVERED_BASELINE;
                 }
-                this.stagedResultDigests.get(ws)?.delete(subId);
+                this.forgetResultDigest(ws, subId);
             } catch {
                 throw new LunoraError("SUBSCRIPTION_PERSIST_FAILED", `subscription attachment exceeds the ${String(ShardDO.MAX_ATTACHMENT_BYTES)}-byte limit`);
             }
@@ -14841,7 +14860,15 @@ abstract class ShardDO {
         // Bounded fan-out (default 8 in flight): each worker drains its sockets
         // one at a time so the per-subscription `awaitWsDrain` gate above paces a
         // slow consumer. See {@link runSocketPool}.
-        await runSocketPool(sockets, (ws) => this.inRefreshBatch(ws, () => this.withStagedResultDigests(ws, () => refreshOne(ws))));
+        await runSocketPool(sockets, (ws) =>
+            this.inRefreshBatch(ws, () =>
+                this.withResultDigestVisit(
+                    ws,
+                    (subId) => this.maySendOnFlush(ws, subId, changed, changedKeys),
+                    () => refreshOne(ws),
+                ),
+            ),
+        );
     }
 
     /** A retried seed that failed again: the subscription stays registered and is answered with the next hint. */
@@ -17623,6 +17650,8 @@ abstract class ShardDO {
         // every frame is attempted, and only then is the verdict taken. `tables`
         // normally advances so dependency tracking stays accurate even on failure.
         // A guarded failure preserves the delivered baseline and requires a fresh read before settlement.
+        this.clearResultDigestsBeforeSend(ws, subId);
+
         const delivered = frames.map((frame) => this.sendFrame(ws, frame, { subId, permit })).every(Boolean);
 
         // Recorded after the send, never before, so it can only describe a value the client was sent. A failed
@@ -17658,9 +17687,9 @@ abstract class ShardDO {
      * match suppresses a real change until the next one: at 64 bits that is not a practical risk,
      * at 32 a busy shard would meet one.
      *
-     * The digest is written after the frame it describes is sent, so an abnormal restart between the
-     * two leaves it one result behind. The next run then misses it and sends the full result, unless
-     * the value went back to exactly the one before, which the client would be told is unchanged.
+     * A stored digest never describes a value the client may have replaced: a refresh visit removes
+     * the digests of the subscriptions it may send to before its first frame leaves, and writes the
+     * new ones after its last, so a restart between the two leaves no digest rather than a stale one.
      */
     private clientHoldsResult(ws: ShardSocketLike, subId: string, json: string): boolean {
         const memo = this.socketIndex.memo(ws, subId);
@@ -17684,63 +17713,142 @@ abstract class ShardDO {
         return true;
     }
 
-    /** The digest of the result `subId`'s client holds, counting one a running visit has not written yet. */
+    /** The digest of the result `subId`'s client holds, counting what a running visit has not written yet. */
     private resultDigest(ws: ShardSocketLike, subId: string): string | undefined {
-        const staged = this.stagedResultDigests.get(ws);
+        const visit = this.resultDigestVisits.get(ws);
 
-        if (staged?.has(subId)) {
-            return staged.get(subId);
+        if (visit?.staged.has(subId)) {
+            return visit.staged.get(subId);
         }
 
-        return ownEntry(this.readAttachment(ws).subResults, subId);
+        // Cleared from storage ahead of a send that has not reached this subscription: still what its client holds.
+        return visit?.cleared.get(subId) ?? ownEntry(this.readAttachment(ws).subResults, subId);
+    }
+
+    /** A (re)subscribe, unsubscribe or permit change: whatever a running visit holds for `subId` no longer applies. */
+    private forgetResultDigest(ws: ShardSocketLike, subId: string): void {
+        const visit = this.resultDigestVisits.get(ws);
+
+        visit?.staged.delete(subId);
+        visit?.cleared.delete(subId);
+    }
+
+    /**
+     * Before a `data`/`delta` frame for `subId` leaves: take every digest the running visit may make
+     * stale out of storage in one write, the first time it sends; outside a visit (a seed), just this
+     * subscription's. A subscription the prediction left out costs one more write when it sends anyway.
+     */
+    private clearResultDigestsBeforeSend(ws: ShardSocketLike, subId: string): void {
+        const stored = this.readAttachment(ws).subResults;
+
+        if (ownEntry(stored, subId) === undefined) {
+            return;
+        }
+
+        const visit = this.resultDigestVisits.get(ws);
+
+        if (visit === undefined) {
+            this.writeResultDigests(ws, new Map([[subId, undefined]]));
+
+            return;
+        }
+
+        const removing = new Map<string, undefined>();
+
+        for (const id of Object.keys(stored ?? {})) {
+            const digest = ownEntry(stored, id);
+
+            if (digest !== undefined && (id === subId || visit.maySend(id))) {
+                visit.cleared.set(id, digest);
+                removing.set(id, undefined);
+            }
+        }
+
+        if (!this.writeResultDigests(ws, removing)) {
+            visit.refused = true;
+        }
+    }
+
+    /** Whether this flush may send `subId` a new value; the restored-memo view of a cold subscription comes from its persisted tables. */
+    private maySendOnFlush(
+        ws: ShardSocketLike,
+        subId: string,
+        changed: Set<string>,
+        changedKeys: Map<string, IndexKeyEntry[] | undefined> | undefined,
+    ): boolean {
+        const persisted = ownEntry(this.readAttachment(ws).subTables, subId);
+        const memo =
+            this.socketIndex.memo(ws, subId) ??
+            (persisted === undefined ? undefined : { generation: -1, lastJson: UNDELIVERED_BASELINE, tables: new Set(persisted) });
+
+        if (memo === undefined || !memoProvesUnchanged(memo, changed, changedKeys)) {
+            return true;
+        }
+
+        // Delivery authorization re-runs a memo without a baseline even when the write cannot touch it.
+        return this.deliveryAuthorization !== undefined && memo.lastJson === UNDELIVERED_BASELINE;
     }
 
     /** Record what `subId`'s client holds after a send of `json`: at the end of a running refresh visit, else at once. */
     private stageResultDigest(ws: ShardSocketLike, subId: string, json: string, delivered: boolean): void {
         const digest = delivered ? contentDigest(json) : undefined;
+        const visit = this.resultDigestVisits.get(ws);
 
-        if (this.resultDigest(ws, subId) === digest) {
+        if (visit !== undefined) {
+            visit.staged.set(subId, digest);
+
             return;
         }
 
-        const staged = this.stagedResultDigests.get(ws);
-
-        if (staged === undefined) {
+        if (ownEntry(this.readAttachment(ws).subResults, subId) !== digest) {
             this.writeResultDigests(ws, new Map([[subId, digest]]));
-        } else {
-            staged.set(subId, digest);
         }
     }
 
-    /** Run one socket's refresh visit with its result digests written once, when it ends. */
-    private async withStagedResultDigests(ws: ShardSocketLike, visit: () => Promise<void>): Promise<void> {
-        const staged = new Map<string, string | undefined>();
+    /** Run one socket's refresh visit with its result digests written back once, when it ends. */
+    private async withResultDigestVisit(ws: ShardSocketLike, maySend: (subId: string) => boolean, visit: () => Promise<void>): Promise<void> {
+        const state: ResultDigestVisit = { cleared: new Map(), maySend, refused: false, staged: new Map() };
 
-        this.stagedResultDigests.set(ws, staged);
+        this.resultDigestVisits.set(ws, state);
 
         try {
             await visit();
         } finally {
-            this.stagedResultDigests.delete(ws);
+            this.resultDigestVisits.delete(ws);
 
-            if (staged.size > 0) {
-                this.writeResultDigests(ws, staged);
+            const final = new Map(state.staged);
+
+            for (const [subId, digest] of state.cleared) {
+                // A refused removal may have left the old digests in storage, so none is written for these.
+                if (state.refused) {
+                    final.set(subId, undefined);
+                } else if (!final.has(subId)) {
+                    final.set(subId, digest);
+                }
+            }
+
+            const stored = this.readAttachment(ws).subResults;
+
+            if ([...final].some(([subId, digest]) => ownEntry(stored, subId) !== digest)) {
+                this.writeResultDigests(ws, final);
             }
         }
     }
 
     /**
-     * Fold `digests` into the attachment in one write. Never throws. A write the runtime refuses
-     * would leave the digests of the values these frames replaced, so it is retried as a copy
-     * without any entry for those subscriptions, which is smaller than the stored attachment.
+     * Fold `digests` into the attachment in one write, reporting whether it landed. Never throws. A
+     * write the runtime refuses would leave the digests of the values these frames replaced, so it is
+     * retried as a copy without any entry for those subscriptions, smaller than the stored attachment.
      */
-    private writeResultDigests(ws: ShardSocketLike, digests: ReadonlyMap<string, string | undefined>): void {
-        const next = this.readAttachmentCopy(ws);
-        const results: Record<string, string> = { ...next.subResults };
+    private writeResultDigests(ws: ShardSocketLike, digests: ReadonlyMap<string, string | undefined>): boolean {
+        // A shallow copy with its own `subResults`: nothing else is changed, and a deep clone of a full
+        // attachment costs about three times the write itself on every changed flush.
+        const current = this.readAttachment(ws);
+        const results: Record<string, string> = { ...current.subResults };
 
         for (const [subId, digest] of digests) {
             // An unsubscribed id must not regain an entry.
-            if (!Object.hasOwn(next.subs, subId)) {
+            if (!Object.hasOwn(current.subs, subId)) {
                 continue;
             }
 
@@ -17751,23 +17859,26 @@ abstract class ShardDO {
             }
         }
 
-        next.subResults = results;
-
         try {
             // Shedding the table sets to fit a digest would trade a re-run skipped after a wake for a settle.
-            this.writeAttachment(ws, next, { shedTableSets: false });
+            this.writeAttachment(ws, { ...current, subResults: results }, { shedTableSets: false });
+
+            return true;
         } catch {
-            const withoutStale = this.readAttachmentCopy(ws);
+            const stored = this.readAttachment(ws);
+            const withoutStale: Record<string, string> = { ...stored.subResults };
 
             for (const subId of digests.keys()) {
-                takeEntry(withoutStale.subResults, subId);
+                takeEntry(withoutStale, subId);
             }
 
             try {
-                this.writeAttachment(ws, withoutStale, { shedTableSets: false });
+                this.writeAttachment(ws, { ...stored, subResults: withoutStale }, { shedTableSets: false });
             } catch {
                 /* the socket is gone; nothing will wake it */
             }
+
+            return false;
         }
     }
 
