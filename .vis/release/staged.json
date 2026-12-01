@@ -3,6 +3,18 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-01T22:40:17.051Z",
+      "key": "@lunora/shard-engine@1.0.0-alpha.219"
+    },
+    {
+      "at": "2026-12-01T22:40:17.051Z",
+      "key": "@lunora/server@1.0.0-alpha.292"
+    },
+    {
+      "at": "2026-12-01T22:40:17.051Z",
+      "key": "@lunora/sql-store@1.0.0-alpha.252"
+    },
+    {
       "at": "2026-12-01T20:36:11.101Z",
       "key": "@lunora/ai@1.0.0-alpha.166"
     },
@@ -389,20 +401,8 @@
     {
       "at": "2026-11-29T19:34:29.996Z",
       "key": "@lunora/observability@1.0.0-alpha.207"
-    },
-    {
-      "at": "2026-11-29T19:34:29.996Z",
-      "key": "@lunora/do@1.0.0-alpha.299"
-    },
-    {
-      "at": "2026-11-29T19:34:29.996Z",
-      "key": "@lunora/platform-node@1.0.0-alpha.228"
-    },
-    {
-      "at": "2026-11-29T12:22:17.913Z",
-      "key": "@lunora/shard-engine@1.0.0-alpha.213"
     }
   ],
-  "updatedAt": "2026-12-01T20:36:11.102Z",
+  "updatedAt": "2026-12-01T22:40:17.052Z",
   "version": 1
 }
