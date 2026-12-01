@@ -19,7 +19,7 @@ describe("rollouts", () => {
 
         await expect(setRollout.handler(ctx, { id: "dep_candidate" as never, organizationId: ORG as never, percent: 10 })).rejects.toMatchObject({
             code: "BAD_REQUEST",
-            message: expect.stringContaining("a canary cannot share the project's Durable Object data") as unknown as string,
+            message: expect.stringContaining("a canary cannot share the project's Durable Object data"),
         });
         expect(ops.filter((op) => op.kind === "patch")).toStrictEqual([]);
     });

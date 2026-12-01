@@ -525,7 +525,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         const harness = createHarness();
 
-        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).resolves.toStrictEqual({ jobId: expect.any(String) as unknown as string, ok: true });
+        await expect(harness.shard.handleRpc("outbox:orderPlaced", {})).resolves.toStrictEqual({ jobId: expect.any(String), ok: true });
 
         // Custody lasts from the COMMIT to the acknowledgement and no longer, so
         // the steady state leaves the table empty and the alarm tier dormant.

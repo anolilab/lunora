@@ -81,7 +81,7 @@ describe("domains.add", () => {
 
         await expect(add.handler(ctx, args() as never)).rejects.toMatchObject({
             code: "CONFLICT",
-            message: expect.stringContaining(`_lunora.app.example.com = ${token}`) as unknown as string,
+            message: expect.stringContaining(`_lunora.app.example.com = ${token}`),
         });
         expect(ops).not.toContainEqual({ id: "dom_pending", kind: "delete" });
         expect(ops.filter((op) => op.kind === "insert" && op.table !== "rateLimits")).toStrictEqual([]);
@@ -125,7 +125,7 @@ describe("domains.add", () => {
         const { ctx } = makeCtx(world());
 
         await expect(add.handler(ctx, args({ redirectTo: "https://elsewhere.example" }) as never)).resolves.toMatchObject({
-            txtName: expect.stringContaining("_lunora") as unknown as string,
+            txtName: expect.stringContaining("_lunora"),
         });
     });
 
@@ -143,7 +143,7 @@ describe("domains.add", () => {
 
         await expect(add.handler(ctx, args() as never)).rejects.toMatchObject({
             code: "BAD_REQUEST",
-            message: expect.stringContaining("not available on Your Cloudflare account") as unknown as string,
+            message: expect.stringContaining("not available on Your Cloudflare account"),
         });
         expect(ops.filter((op) => op.kind === "insert" && op.table === "domains")).toStrictEqual([]);
     });

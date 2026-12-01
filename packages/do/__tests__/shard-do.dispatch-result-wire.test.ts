@@ -324,7 +324,7 @@ describe("shardDO dispatch result wire", () => {
             // which named nothing and left the developer with a bare 500.
             expect(first.status).toBe(500);
             await expect(first.json()).resolves.toMatchObject({
-                error: { code: "WIRE_ENCODE_FAILED", message: expect.stringContaining("Money") as unknown as string },
+                error: { code: "WIRE_ENCODE_FAILED", message: expect.stringContaining("Money") },
             });
 
             // And so the client's retry is safe: it re-runs the handler and,
