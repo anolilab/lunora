@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.458](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.457...@lunora/codegen@1.0.0-alpha.458) (2026-12-01)
+
+- refactor(ai)!: move off the deprecated workers-ai-provider (#1805)
+
 ## @lunora/codegen [1.0.0-alpha.457](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.456...@lunora/codegen@1.0.0-alpha.457) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

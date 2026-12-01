@@ -1,3 +1,7 @@
+## @lunora/agent [1.0.0-alpha.290](https://github.com/anolilab/lunora/compare/@lunora/agent@1.0.0-alpha.289...@lunora/agent@1.0.0-alpha.290) (2026-12-01)
+
+- refactor(ai)!: move off the deprecated workers-ai-provider (#1805)
+
 ## @lunora/agent [1.0.0-alpha.289](https://github.com/anolilab/lunora/compare/@lunora/agent@1.0.0-alpha.288...@lunora/agent@1.0.0-alpha.289) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
