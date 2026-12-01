@@ -1,39 +1,11 @@
-import { readFileSync } from "node:fs";
-
 import { getSubjectOutputSchema, postSubjectOutputSchema, statusOutputSchema } from "@c15t/schema";
-import type { GenericSchema } from "valibot";
-import { safeParse } from "valibot";
 import { describe, expect, it } from "vitest";
 
 import { createConsentApi } from "../src/consent";
 import memoryConsentStore from "./consent-store";
+import { bannerExchanges, captured, expectContract, readWire, required } from "./consent-wire";
 
-interface CapturedExchange {
-    readonly body: Record<string, unknown> & { readonly domain: string; readonly subjectId: string };
-    readonly index: number;
-    readonly response: Record<string, unknown>;
-    readonly scenario: string;
-    readonly status: number;
-}
-
-interface CapturedFile {
-    readonly exchanges: CapturedExchange[];
-}
-
-const captured = JSON.parse(readFileSync(new URL("fixtures/c15t-3.3.0-subjects.json", import.meta.url), "utf8")) as CapturedFile;
-
-/** The captured client requests for the default cookie banner. The IAB request is checked on its own below. */
-const bannerExchanges = captured.exchanges.filter((exchange) => exchange.body.model !== "iab");
 const iabExchange = captured.exchanges.find((exchange) => exchange.body.model === "iab");
-
-/** A fixture row the file names by position. A missing row is a broken fixture, so it fails here rather than later. */
-const required = <T>(value: T | undefined): T => {
-    if (value === undefined) {
-        throw new Error("the captured fixture is missing a row");
-    }
-
-    return value;
-};
 
 const NOW = 1_796_000_000_000;
 const LATEST_POLICY = "europe_opt_in";
@@ -49,22 +21,6 @@ const postJson = (body: unknown, path = "/c15t/subjects"): Request =>
     new Request(`https://docs.example${path}`, { body: JSON.stringify(body), headers: { "content-type": "application/json" }, method: "POST" });
 
 const get = (path: string, headers: Record<string, string> = {}): Request => new Request(`https://docs.example${path}`, { headers });
-
-/** A wire body with its ISO timestamps revived, the way the client's own decoder sees them. */
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
-const readWire = async (response: Response): Promise<Record<string, unknown>> =>
-    JSON.parse(await response.text(), (_key, value: unknown) => (typeof value === "string" && ISO.test(value) ? new Date(value) : value)) as Record<
-        string,
-        unknown
-    >;
-
-/** Validates a wire body against a `@c15t/schema` output schema, and fails with the issues when it does not match. */
-const expectContract = (schema: GenericSchema, body: unknown): void => {
-    const result = safeParse(schema, body);
-
-    expect(result.issues ?? [], "contract issues").toStrictEqual([]);
-    expect(result.success).toBe(true);
-};
 
 describe("post /c15t/subjects against the captured client requests", () => {
     it.each(bannerExchanges.map((exchange) => [`${String(exchange.index)} ${exchange.scenario}`, exchange] as const))(
@@ -130,7 +86,7 @@ describe("post /c15t/subjects against the captured client requests", () => {
 
         expect(withdrawn.consentId).not.toBe(granted.consentId);
         expect(records.size).toBe(2);
-        expect(records.get(granted.consentId as string)?.preferences).toStrictEqual(grant.body.preferences);
+        expect(records.get(String(granted.consentId))?.preferences).toStrictEqual(grant.body.preferences);
     });
 
     it("refuses the IAB shape, which v1 does not serve", async () => {

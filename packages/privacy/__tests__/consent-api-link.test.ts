@@ -1,31 +1,11 @@
-import { readFileSync } from "node:fs";
-
 import { checkConsentOutputSchema, getSubjectOutputSchema, listSubjectsOutputSchema, patchSubjectOutputSchema } from "@c15t/schema";
-import type { GenericSchema } from "valibot";
-import { safeParse } from "valibot";
 import { describe, expect, it } from "vitest";
 
 import type { ConsentApiOptions } from "../src/consent";
 import { createConsentApi } from "../src/consent";
 import memoryConsentStore from "./consent-store";
+import { bannerExchanges, expectContract, readWire, required } from "./consent-wire";
 import { defaultClaims, signIdentityToken } from "./identity-token";
-
-interface CapturedExchange {
-    readonly body: Record<string, unknown> & { readonly domain: string; readonly subjectId: string };
-    readonly scenario: string;
-}
-
-const captured = JSON.parse(readFileSync(new URL("fixtures/c15t-3.3.0-subjects.json", import.meta.url), "utf8")) as { exchanges: CapturedExchange[] };
-const bannerExchanges = captured.exchanges.filter((exchange) => exchange.body.model !== "iab");
-
-/** A fixture row the file names by position. A missing row is a broken fixture, so it fails here rather than later. */
-const required = <T>(value: T | undefined): T => {
-    if (value === undefined) {
-        throw new Error("the captured fixture is missing a row");
-    }
-
-    return value;
-};
 
 const KEY = "k".repeat(32);
 const OTHER_KEY = "o".repeat(32);
@@ -39,7 +19,6 @@ const CHECK_POLICY_PATH = "/c15t/consents/check?externalId=user_123&type=privacy
 const API_KEY = "server-side-api-key-0123456789";
 const NOW = 1_796_000_000_000;
 const LATEST_POLICY = "europe_opt_in";
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
 
 const setup = (overrides: Partial<ConsentApiOptions> = {}) => {
     const memory = memoryConsentStore();
@@ -63,19 +42,6 @@ const send = (method: string, path: string, body?: unknown, headers: Record<stri
     });
 
 const bearer = { authorization: `Bearer ${API_KEY}` };
-
-const readWire = async (response: Response): Promise<Record<string, unknown>> =>
-    JSON.parse(await response.text(), (_key, value: unknown) => (typeof value === "string" && ISO.test(value) ? new Date(value) : value)) as Record<
-        string,
-        unknown
-    >;
-
-const expectContract = (schema: GenericSchema, body: unknown): void => {
-    const result = safeParse(schema, body);
-
-    expect(result.issues ?? [], "contract issues").toStrictEqual([]);
-    expect(result.success).toBe(true);
-};
 
 /** Stores the first banner decision, so the subject exists to link. */
 const seedSubject = async (api: (request: Request) => Promise<Response>): Promise<string> => {
