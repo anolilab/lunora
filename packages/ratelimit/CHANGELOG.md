@@ -1,3 +1,7 @@
+## @lunora/ratelimit [1.0.0-alpha.199](https://github.com/anolilab/lunora/compare/@lunora/ratelimit@1.0.0-alpha.198...@lunora/ratelimit@1.0.0-alpha.199) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/ratelimit [1.0.0-alpha.198](https://github.com/anolilab/lunora/compare/@lunora/ratelimit@1.0.0-alpha.197...@lunora/ratelimit@1.0.0-alpha.198) (2026-11-24)
 
 - fix(do)!: stop subscribers being rate-limited for other users' writes (#1661)

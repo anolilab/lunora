@@ -1,3 +1,7 @@
+## @lunora/db [1.0.0-alpha.288](https://github.com/anolilab/lunora/compare/@lunora/db@1.0.0-alpha.287...@lunora/db@1.0.0-alpha.288) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/db [1.0.0-alpha.287](https://github.com/anolilab/lunora/compare/@lunora/db@1.0.0-alpha.286...@lunora/db@1.0.0-alpha.287) (2026-11-24)
 
 - fix(client): keep writes composed before the session resolves (#1689)

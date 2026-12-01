@@ -1,3 +1,7 @@
+## @lunora/platform-node [1.0.0-alpha.234](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.233...@lunora/platform-node@1.0.0-alpha.234) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/platform-node [1.0.0-alpha.233](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.232...@lunora/platform-node@1.0.0-alpha.233) (2026-12-01)
 
 - fix(do): wait for an open mutation before a subscription refresh (#1792)

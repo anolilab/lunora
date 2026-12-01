@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.218](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.217...@lunora/shard-engine@1.0.0-alpha.218) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/shard-engine [1.0.0-alpha.217](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.216...@lunora/shard-engine@1.0.0-alpha.217) (2026-12-01)
 
 - perf(sql-store): delete and patch eligible global rows as one D1 batch (#1803)

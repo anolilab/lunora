@@ -1,6 +1,6 @@
 {
     "name": "lunorash",
-    "version": "1.0.0-alpha.482",
+    "version": "1.0.0-alpha.483",
     "description": "The Lunora umbrella package: one install for the server authoring API, worker runtime, Durable Objects, and the lunora CLI",
     "keywords": [
         "backend",
@@ -168,17 +168,17 @@
         "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/cli": "^1.0.0-alpha.506",
-        "@lunora/client": "^1.0.0-alpha.286",
-        "@lunora/do": "^1.0.0-alpha.304",
+        "@lunora/cli": "^1.0.0-alpha.521",
+        "@lunora/client": "^1.0.0-alpha.307",
+        "@lunora/do": "^1.0.0-alpha.307",
         "@lunora/errors": ">=1.0.0-alpha.77 <2.0.0-0",
-        "@lunora/flags": "1.0.0-alpha.104",
-        "@lunora/observability": "^1.0.0-alpha.205",
+        "@lunora/flags": "^1.0.0-alpha.105",
+        "@lunora/observability": "^1.0.0-alpha.208",
         "@lunora/platform": "^1.0.0-alpha.81",
-        "@lunora/ratelimit": "^1.0.0-alpha.197",
-        "@lunora/runtime": "^1.0.0-alpha.294",
-        "@lunora/server": "^1.0.0-alpha.289",
-        "@lunora/values": "^1.0.0-alpha.95"
+        "@lunora/ratelimit": "^1.0.0-alpha.199",
+        "@lunora/runtime": "^1.0.0-alpha.307",
+        "@lunora/server": "^1.0.0-alpha.291",
+        "@lunora/values": "^1.0.0-alpha.96"
     },
     "devDependencies": {
         "@codspeed/vitest-plugin": "catalog:test",

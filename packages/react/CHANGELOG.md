@@ -1,3 +1,7 @@
+## @lunora/react [1.0.0-alpha.308](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.307...@lunora/react@1.0.0-alpha.308) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/react [1.0.0-alpha.307](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.306...@lunora/react@1.0.0-alpha.307) (2026-11-27)
 
 - fix(client)!: report per-shard connection status (#1721)

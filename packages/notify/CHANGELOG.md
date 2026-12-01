@@ -1,3 +1,7 @@
+## @lunora/notify [1.0.0-alpha.114](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.113...@lunora/notify@1.0.0-alpha.114) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/notify [1.0.0-alpha.113](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.112...@lunora/notify@1.0.0-alpha.113) (2026-11-07)
 
 - feat(notify): forward FCM platform fields, add topic sends (#1505)

@@ -1,3 +1,7 @@
+## @lunora/angular [1.0.0-alpha.275](https://github.com/anolilab/lunora/compare/@lunora/angular@1.0.0-alpha.274...@lunora/angular@1.0.0-alpha.275) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/angular [1.0.0-alpha.274](https://github.com/anolilab/lunora/compare/@lunora/angular@1.0.0-alpha.273...@lunora/angular@1.0.0-alpha.274) (2026-11-27)
 
 - fix(client)!: report per-shard connection status (#1721)

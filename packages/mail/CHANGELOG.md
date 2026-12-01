@@ -1,3 +1,7 @@
+## @lunora/mail [1.0.0-alpha.142](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.141...@lunora/mail@1.0.0-alpha.142) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/mail [1.0.0-alpha.141](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.140...@lunora/mail@1.0.0-alpha.141) (2026-11-23)
 
 - security(mail): stop inbound mail content forging typed arguments (#1640)

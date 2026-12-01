@@ -1,3 +1,7 @@
+## @lunora/values [1.0.0-alpha.96](https://github.com/anolilab/lunora/compare/@lunora/values@1.0.0-alpha.95...@lunora/values@1.0.0-alpha.96) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/values [1.0.0-alpha.95](https://github.com/anolilab/lunora/compare/@lunora/values@1.0.0-alpha.94...@lunora/values@1.0.0-alpha.95) (2026-11-03)
 
 - fix: resolve open review defects across agent, client, codegen and SDKs (#1460)

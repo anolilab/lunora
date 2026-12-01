@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.291](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.290...@lunora/server@1.0.0-alpha.291) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/server [1.0.0-alpha.290](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.289...@lunora/server@1.0.0-alpha.290) (2026-12-01)
 
 - deps!: patch cross-spawn and update the Cloudflare toolchain, postgres, better-auth and OpenTelemetry (#1796)

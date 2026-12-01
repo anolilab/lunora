@@ -1,3 +1,7 @@
+## @lunora/fingerprint [1.0.0-alpha.11](https://github.com/anolilab/lunora/compare/@lunora/fingerprint@1.0.0-alpha.10...@lunora/fingerprint@1.0.0-alpha.11) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/fingerprint [1.0.0-alpha.10](https://github.com/anolilab/lunora/compare/@lunora/fingerprint@1.0.0-alpha.9...@lunora/fingerprint@1.0.0-alpha.10) (2026-10-28)
 
 ### Performance Improvements

@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.294](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.293...@lunora/mcp@1.0.0-alpha.294) (2026-12-01)
+
+- Updated dependency @lunora/wire@1.0.0-alpha.7
+
 ## @lunora/mcp [1.0.0-alpha.293](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.292...@lunora/mcp@1.0.0-alpha.293) (2026-11-20)
 
 - fix(docs): harden waitlist sign-ups and remove netlify leftovers (#1633)

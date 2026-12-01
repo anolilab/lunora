@@ -1,6 +1,6 @@
 {
     "name": "@lunora/d1",
-    "version": "1.0.0-alpha.244",
+    "version": "1.0.0-alpha.245",
     "description": "D1 adapter for Lunora .global() tables, wrapping the Sessions API for read-your-writes",
     "keywords": [
         "cloudflare",
@@ -69,16 +69,16 @@
     "dependencies": {
         "@lunora/errors": ">=1.0.0-alpha.89 <2.0.0-0",
         "@lunora/platform": "^1.0.0-alpha.83",
-        "@lunora/shard-engine": "^1.0.0-alpha.215",
-        "@lunora/sql-store": "^1.0.0-alpha.249",
-        "@lunora/wire": "1.0.0-alpha.6",
+        "@lunora/shard-engine": "^1.0.0-alpha.218",
+        "@lunora/sql-store": "^1.0.0-alpha.251",
+        "@lunora/wire": "^1.0.0-alpha.7",
         "drizzle-orm": "catalog:drizzle"
     },
     "devDependencies": {
         "@cloudflare/vitest-plugin": "catalog:cloudflare",
         "@cloudflare/workers-types": "catalog:cloudflare",
         "@codspeed/vitest-plugin": "catalog:test",
-        "@lunora/do": "^1.0.0-alpha.305",
+        "@lunora/do": "^1.0.0-alpha.307",
         "@lunora/search-core": "workspace:*",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",

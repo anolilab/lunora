@@ -1,3 +1,7 @@
+## @lunora/rspack [1.0.0-alpha.154](https://github.com/anolilab/lunora/compare/@lunora/rspack@1.0.0-alpha.153...@lunora/rspack@1.0.0-alpha.154) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/rspack [1.0.0-alpha.153](https://github.com/anolilab/lunora/compare/@lunora/rspack@1.0.0-alpha.152...@lunora/rspack@1.0.0-alpha.153) (2026-11-29)
 
 - perf(vite): keep the codegen project after a failed run (#1762)

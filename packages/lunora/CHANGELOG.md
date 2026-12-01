@@ -1,3 +1,7 @@
+## lunorash [1.0.0-alpha.483](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.482...lunorash@1.0.0-alpha.483) (2026-12-01)
+
+- Updated dependency @lunora/flags@1.0.0-alpha.105
+
 ## lunorash [1.0.0-alpha.482](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.481...lunorash@1.0.0-alpha.482) (2026-11-30)
 
 - perf(codegen)!: keep drizzle typings out of apps that do not use drizzle (#1783)

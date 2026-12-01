@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.394](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.393...@lunora/studio@1.0.0-alpha.394) (2026-12-01)
+
+- Updated dependency @lunora/wire@1.0.0-alpha.7
+
 ## @lunora/studio [1.0.0-alpha.393](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.392...@lunora/studio@1.0.0-alpha.393) (2026-12-01)
 
 - fix(studio): reject a png export when the image fails to decode (#1802)

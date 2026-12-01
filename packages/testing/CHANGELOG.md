@@ -1,3 +1,7 @@
+## @lunora/testing [1.0.0-alpha.344](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.343...@lunora/testing@1.0.0-alpha.344) (2026-12-01)
+
+- Updated dependency @lunora/wire@1.0.0-alpha.7
+
 ## @lunora/testing [1.0.0-alpha.343](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.342...@lunora/testing@1.0.0-alpha.343) (2026-11-27)
 
 - fix(scheduler)!: scope a fixed dedupKey by user and function (#1722)

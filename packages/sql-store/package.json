@@ -1,6 +1,6 @@
 {
     "name": "@lunora/sql-store",
-    "version": "1.0.0-alpha.250",
+    "version": "1.0.0-alpha.251",
     "description": "Internal dialect-parameterized SQL store core for Lunora .global() backends (D1, PlanetScale)",
     "keywords": [
         "cloudflare",
@@ -64,15 +64,15 @@
     },
     "dependencies": {
         "@lunora/errors": ">=1.0.0-alpha.77 <2.0.0-0",
-        "@lunora/shard-engine": "^1.0.0-alpha.217",
-        "@lunora/wire": "1.0.0-alpha.6",
+        "@lunora/shard-engine": "^1.0.0-alpha.218",
+        "@lunora/wire": "^1.0.0-alpha.7",
         "drizzle-orm": "catalog:drizzle"
     },
     "devDependencies": {
         "@cloudflare/vitest-plugin": "catalog:cloudflare",
         "@cloudflare/workers-types": "catalog:cloudflare",
         "@codspeed/vitest-plugin": "catalog:test",
-        "@lunora/do": "^1.0.0-alpha.305",
+        "@lunora/do": "^1.0.0-alpha.307",
         "@lunora/search-core": "workspace:*",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",

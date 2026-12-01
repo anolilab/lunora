@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.307](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.306...@lunora/do@1.0.0-alpha.307) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/do [1.0.0-alpha.306](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.305...@lunora/do@1.0.0-alpha.306) (2026-12-01)
 
 - perf(do): send settled instead of an unchanged snapshot after a wake (#1801)

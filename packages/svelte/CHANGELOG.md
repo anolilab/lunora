@@ -1,3 +1,7 @@
+## @lunora/svelte [1.0.0-alpha.325](https://github.com/anolilab/lunora/compare/@lunora/svelte@1.0.0-alpha.324...@lunora/svelte@1.0.0-alpha.325) (2026-12-01)
+
+- Updated dependency @lunora/wire@1.0.0-alpha.7
+
 ## @lunora/svelte [1.0.0-alpha.324](https://github.com/anolilab/lunora/compare/@lunora/svelte@1.0.0-alpha.323...@lunora/svelte@1.0.0-alpha.324) (2026-11-27)
 
 - fix(client)!: report per-shard connection status (#1721)

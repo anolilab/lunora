@@ -1,3 +1,7 @@
+## @lunora/storage [1.0.0-alpha.176](https://github.com/anolilab/lunora/compare/@lunora/storage@1.0.0-alpha.175...@lunora/storage@1.0.0-alpha.176) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/storage [1.0.0-alpha.175](https://github.com/anolilab/lunora/compare/@lunora/storage@1.0.0-alpha.174...@lunora/storage@1.0.0-alpha.175) (2026-11-23)
 
 - security(storage): stop one user assembling a file from another's upload (#1645)

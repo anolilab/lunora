@@ -1,3 +1,7 @@
+## @lunora/observability [1.0.0-alpha.208](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.207...@lunora/observability@1.0.0-alpha.208) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/observability [1.0.0-alpha.207](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.206...@lunora/observability@1.0.0-alpha.207) (2026-11-29)
 
 - perf(do)!: write successful request-log rows in batches (#1758)

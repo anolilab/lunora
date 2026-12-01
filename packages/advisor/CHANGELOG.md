@@ -1,3 +1,7 @@
+## @lunora/advisor [1.0.0-alpha.299](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.298...@lunora/advisor@1.0.0-alpha.299) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/advisor [1.0.0-alpha.298](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.297...@lunora/advisor@1.0.0-alpha.298) (2026-11-26)
 
 - fix(auth): update better-auth to 1.7.28 (#1715)

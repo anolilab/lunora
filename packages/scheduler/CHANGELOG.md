@@ -1,3 +1,7 @@
+## @lunora/scheduler [1.0.0-alpha.176](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.175...@lunora/scheduler@1.0.0-alpha.176) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/scheduler [1.0.0-alpha.175](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.174...@lunora/scheduler@1.0.0-alpha.175) (2026-11-27)
 
 - fix(scheduler)!: scope a fixed dedupKey by user and function (#1722)

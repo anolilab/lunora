@@ -1,3 +1,7 @@
+## @lunora/d1 [1.0.0-alpha.245](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.244...@lunora/d1@1.0.0-alpha.245) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/d1 [1.0.0-alpha.244](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.243...@lunora/d1@1.0.0-alpha.244) (2026-12-01)
 
 - perf(codegen)!: keep drizzle typings out of apps with global tables (#1787)

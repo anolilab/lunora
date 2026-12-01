@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.521](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.520...@lunora/cli@1.0.0-alpha.521) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/cli [1.0.0-alpha.520](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.519...@lunora/cli@1.0.0-alpha.520) (2026-12-01)
 
 - fix: close the review findings left open on merged pull requests (#1798)

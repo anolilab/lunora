@@ -1,3 +1,7 @@
+## @lunora/solid [1.0.0-alpha.296](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.295...@lunora/solid@1.0.0-alpha.296) (2026-12-01)
+
+- Updated dependency @lunora/wire@1.0.0-alpha.7
+
 ## @lunora/solid [1.0.0-alpha.295](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.294...@lunora/solid@1.0.0-alpha.295) (2026-11-27)
 
 - fix(client)!: report per-shard connection status (#1721)

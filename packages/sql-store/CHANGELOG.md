@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.251](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.250...@lunora/sql-store@1.0.0-alpha.251) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/sql-store [1.0.0-alpha.250](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.249...@lunora/sql-store@1.0.0-alpha.250) (2026-12-01)
 
 - perf(sql-store): delete and patch eligible global rows as one D1 batch (#1803)

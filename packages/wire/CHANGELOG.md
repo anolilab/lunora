@@ -1,3 +1,7 @@
+## @lunora/wire [1.0.0-alpha.7](https://github.com/anolilab/lunora/compare/@lunora/wire@1.0.0-alpha.6...@lunora/wire@1.0.0-alpha.7) (2026-12-01)
+
+- deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
+
 ## @lunora/wire [1.0.0-alpha.6](https://github.com/anolilab/lunora/compare/@lunora/wire@1.0.0-alpha.5...@lunora/wire@1.0.0-alpha.6) (2026-10-30)
 
 ### Bug Fixes

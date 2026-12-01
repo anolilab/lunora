@@ -1,3 +1,7 @@
+## @lunora/vue [1.0.0-alpha.326](https://github.com/anolilab/lunora/compare/@lunora/vue@1.0.0-alpha.325...@lunora/vue@1.0.0-alpha.326) (2026-12-01)
+
+- Updated dependency @lunora/wire@1.0.0-alpha.7
+
 ## @lunora/vue [1.0.0-alpha.325](https://github.com/anolilab/lunora/compare/@lunora/vue@1.0.0-alpha.324...@lunora/vue@1.0.0-alpha.325) (2026-11-27)
 
 - fix(client)!: report per-shard connection status (#1721)
