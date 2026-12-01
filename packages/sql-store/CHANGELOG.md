@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.252](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.251...@lunora/sql-store@1.0.0-alpha.252) (2026-12-01)
+
+- perf(server): batch checked bulk deletes and patches under RLS (#1809)
+
 ## @lunora/sql-store [1.0.0-alpha.251](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.250...@lunora/sql-store@1.0.0-alpha.251) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

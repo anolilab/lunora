@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.292](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.291...@lunora/server@1.0.0-alpha.292) (2026-12-01)
+
+- perf(server): batch checked bulk deletes and patches under RLS (#1809)
+
 ## @lunora/server [1.0.0-alpha.291](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.290...@lunora/server@1.0.0-alpha.291) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
