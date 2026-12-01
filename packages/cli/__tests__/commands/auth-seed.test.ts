@@ -261,6 +261,28 @@ describe("lunora auth seed — the command", () => {
         expect(second.calls.filter((call) => call.path.startsWith("/organizations/members/") && call.method === "POST")).toStrictEqual([]);
     });
 
+    it("lists organizations once for the whole file, however many it names", async () => {
+        expect.assertions(2);
+
+        const accounts = {
+            organizations: [
+                { name: "Acme", owner: "ada@example.com", slug: "acme" },
+                { name: "Beta", owner: "ada@example.com", slug: "beta" },
+                { name: "Gamma", owner: "ada@example.com", slug: "gamma" },
+            ],
+            users: [{ email: "ada@example.com", name: "Ada" }],
+        };
+
+        writeFileSync(file, JSON.stringify(accounts));
+
+        const { calls, fetchImpl } = fakePlane({ members: [], organizations: [{ id: "org-0", name: "Beta", slug: "beta" }] });
+        const { logger } = capturingLogger();
+        const result = await runAuthCommand({ ...base(logger), fetchImpl });
+
+        expect(result.code).toBe(0);
+        expect(calls.filter((call) => call.method === "GET" && call.path === "/organizations")).toHaveLength(1);
+    });
+
     it("renames an existing organization whose name changed in the file, without creating it again", async () => {
         expect.assertions(3);
 

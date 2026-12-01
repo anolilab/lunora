@@ -198,10 +198,14 @@ type Plane = ReturnType<typeof createPlane>;
 const roleOf = (row: Record<string, unknown>): string => (typeof row["role"] === "string" ? row["role"] : "");
 
 /** Bring one organization in line: found by slug, else created with its owner; then every listed member holds its role. */
-const ensureOrganization = async (plane: Plane, organization: SeedOrganization, userIds: ReadonlyMap<string, string>): Promise<SeededOrganization> => {
+const ensureOrganization = async (
+    plane: Plane,
+    organization: SeedOrganization,
+    userIds: ReadonlyMap<string, string>,
+    bySlug: Map<unknown, Record<string, unknown>>,
+): Promise<SeededOrganization> => {
     const ownerId = userIds.get(organization.owner) as string;
-    const organizations = await plane.listAll("/organizations", "");
-    const existing = organizations.find((row) => row["slug"] === organization.slug);
+    const existing = bySlug.get(organization.slug);
     let organizationId: string;
     let created = false;
     let renamed = false;
@@ -211,6 +215,7 @@ const ensureOrganization = async (plane: Plane, organization: SeedOrganization, 
 
         organizationId = row.id;
         created = true;
+        bySlug.set(organization.slug, { id: row.id, name: organization.name, slug: organization.slug });
     } else {
         organizationId = existing["id"] as string;
 
@@ -319,6 +324,19 @@ const hasOrganizationCapability = async (plane: Plane, logger: Logger, run: Run)
 };
 
 const ensureOrganizations = async (plane: Plane, organizations: SeedOrganization[], userIds: ReadonlyMap<string, string>, run: Run): Promise<void> => {
+    let bySlug: Map<unknown, Record<string, unknown>>;
+
+    // Read once: a listing pages through every organization on the worker, which is too much to repeat per entry.
+    try {
+        const rows = await plane.listAll("/organizations", "");
+
+        bySlug = new Map(rows.map((row) => [row["slug"], row]));
+    } catch (error) {
+        run.fail("organizations", error);
+
+        return;
+    }
+
     for (const organization of organizations) {
         const absent = [organization.owner, ...organization.members.map((member) => member.email)].filter((email) => !userIds.has(email));
 
@@ -330,7 +348,7 @@ const ensureOrganizations = async (plane: Plane, organizations: SeedOrganization
 
         try {
             // eslint-disable-next-line no-await-in-loop -- organizations are written one at a time so a failure names the organization
-            const result = await ensureOrganization(plane, organization, userIds);
+            const result = await ensureOrganization(plane, organization, userIds, bySlug);
 
             const renamed = result.renamed ? "renamed, " : "";
 
