@@ -23,6 +23,13 @@ const IMAGE_HEIGHT = 1080;
 const IMAGE_PADDING = 32;
 
 /**
+ * Upper bound on a PNG rasterisation. html-to-image awaits `img.decode()` without a
+ * rejection handler, so an image that loads but fails to decode leaves `toBlob`
+ * pending for ever; without a bound the export never reports an error.
+ */
+const PNG_EXPORT_TIMEOUT_MS = 30_000;
+
+/**
  * The serialised form of the graph written to the JSON export.
  * Identical in structure to the React Flow node/edge arrays so the file is
  * re-importable by any React Flow consumer.
@@ -87,6 +94,21 @@ const viewportForExport = (nodes: Node[], width: number, height: number, padding
     return { transform: [x, y, zoom], zoom };
 };
 
+const withPngExportTimeout = async <T>(work: Promise<T>): Promise<T> => {
+    let timer: ReturnType<typeof globalThis.setTimeout> | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+        timer = globalThis.setTimeout(() => {
+            reject(new LunoraError("INTERNAL", "PNG export timed out"));
+        }, PNG_EXPORT_TIMEOUT_MS);
+    });
+
+    try {
+        return await Promise.race([work, timeout]);
+    } finally {
+        globalThis.clearTimeout(timer);
+    }
+};
+
 /**
  * Export the React Flow diagram as a PNG image and trigger a browser download.
  * @param viewportElement The `.react-flow__viewport` element.
@@ -97,16 +119,18 @@ const exportDiagramAsPng = async (viewportElement: HTMLElement, nodes: Node[], f
     const { transform } = viewportForExport(nodes, IMAGE_WIDTH, IMAGE_HEIGHT, IMAGE_PADDING);
     const [tx, ty, scale] = transform;
 
-    const blob = await toBlob(viewportElement, {
-        backgroundColor: "#ffffff",
-        height: IMAGE_HEIGHT,
-        style: {
-            transform: `translate(${tx.toString()}px, ${ty.toString()}px) scale(${scale.toString()})`,
-            transformOrigin: "top left",
-            width: `${IMAGE_WIDTH.toString()}px`,
-        },
-        width: IMAGE_WIDTH,
-    });
+    const blob = await withPngExportTimeout(
+        toBlob(viewportElement, {
+            backgroundColor: "#ffffff",
+            height: IMAGE_HEIGHT,
+            style: {
+                transform: `translate(${tx.toString()}px, ${ty.toString()}px) scale(${scale.toString()})`,
+                transformOrigin: "top left",
+                width: `${IMAGE_WIDTH.toString()}px`,
+            },
+            width: IMAGE_WIDTH,
+        }),
+    );
 
     if (blob === null) {
         throw new LunoraError("INTERNAL", "html-to-image produced no blob");
@@ -150,4 +174,4 @@ const exportDiagramAsSvg = async (viewportElement: HTMLElement, nodes: Node[], f
 };
 
 export type { DiagramJsonExport };
-export { exportDiagramAsJson, exportDiagramAsPng, exportDiagramAsSvg, viewportForExport };
+export { exportDiagramAsJson, exportDiagramAsPng, exportDiagramAsSvg, PNG_EXPORT_TIMEOUT_MS, viewportForExport };
