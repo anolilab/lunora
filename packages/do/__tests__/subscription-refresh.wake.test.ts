@@ -1209,6 +1209,36 @@ describe("result digests after a hibernation wake", () => {
         expect(subFrames(ws, "sub-d")).toHaveLength(1);
     });
 
+    it("keys each socket's digests with its own salt, stable across the socket's pushes", async () => {
+        expect.assertions(4);
+
+        const state = createFakeState();
+        const shard = new WakeShard(state, {});
+        const first = createFakeWebSocket();
+        const second = createFakeWebSocket();
+
+        shard.registerSocket(first);
+        shard.registerSocket(second);
+        shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
+        await subscribe(shard, first, "sub-feed", "feed:list");
+        await subscribe(shard, second, "sub-feed", "feed:list");
+
+        const digest = first.attachment?.subResults?.["sub-feed"];
+        const salt = first.attachment?.subResultsSalt;
+
+        // The same result on two sockets: a writer who can shape a shared result cannot predict either digest.
+        expect(second.attachment?.subResults?.["sub-feed"]).not.toBe(digest);
+
+        shard.outcomes.set("feed:list", outcome({ version: 2 }, "a"));
+        await shard.write("a");
+        shard.outcomes.set("feed:list", outcome({ version: 1 }, "a"));
+        await shard.write("a");
+
+        expect(subFrames(first, "sub-feed")).toHaveLength(3);
+        expect(first.attachment?.subResultsSalt).toBe(salt);
+        expect(first.attachment?.subResults?.["sub-feed"]).toBe(digest);
+    });
+
     it("removes the digest on unsubscribe and on a re-subscribe of the id", async () => {
         expect.assertions(4);
 

@@ -254,6 +254,7 @@ import { decodeWire, encodeWire, isPlainObject, needsWireEncoding } from "@lunor
 
 import { ADMIN_SIGNAL_HEADER, isValidAdminTokenName, verifyAdminSignal } from "../../../shared/admin-token";
 import { ADMIN_TOKEN_SCOPES, isAdminTokenScope } from "../../../shared/admin-token-scope";
+import { toBase64Url } from "../../../shared/base64";
 import type { BatchEntry } from "../../../shared/batch-wire";
 import { MAX_BATCH_ENTRIES } from "../../../shared/batch-wire";
 import { canonicalClaims, claimsFingerprint } from "../../../shared/claims-fingerprint";
@@ -2921,6 +2922,9 @@ abstract class ShardDO {
      * per subscription. Present only while the visit runs.
      */
     private readonly resultDigestVisits = new WeakMap<ShardSocketLike, ResultDigestVisit>();
+
+    /** A socket's digest salt from the moment a digest is taken under it until the attachment holds it. */
+    private readonly pendingResultSalts = new WeakMap<ShardSocketLike, string>();
 
     /** Sockets whose `serializeAttachment` already reports into {@link ShardDO.attachmentCache}. */
     private readonly cacheWiredSockets = new WeakSet<ShardSocketLike>();
@@ -17683,9 +17687,13 @@ abstract class ShardDO {
     /**
      * Whether `json` is the result `subId`'s client already holds: its memo's baseline, or, for a memo
      * without one (restored after a wake, or dropped for size), the socket's stored digest. A digest
-     * match makes `json` the memo's baseline, so later changes diff against it. 64 bits because a false
-     * match suppresses a real change until the next one: at 64 bits that is not a practical risk,
-     * at 32 a busy shard would meet one.
+     * match makes `json` the memo's baseline, so later changes diff against it.
+     *
+     * A false match suppresses a real change until the next one. The digest is 64 bits of FNV-1a,
+     * keyed by a random per-socket salt: the salt stops a user who controls part of a shared result
+     * from crafting a collision, since FNV-1a over a known prefix is easy to invert; it does not make
+     * the digest cryptographic, so it guards against chance and steering, not against someone who has
+     * read the socket's attachment. Chance alone is about one in 2^64 per comparison.
      *
      * A stored digest never describes a value the client may have replaced: a refresh visit removes
      * the digests of the subscriptions it may send to before its first frame leaves, and writes the
@@ -17704,7 +17712,7 @@ abstract class ShardDO {
 
         const digest = this.resultDigest(ws, subId);
 
-        if (digest === undefined || digest !== contentDigest(json)) {
+        if (digest === undefined || digest !== this.digestResult(ws, json)) {
             return false;
         }
 
@@ -17791,7 +17799,7 @@ abstract class ShardDO {
 
     /** Record what `subId`'s client holds after a send of `json`: at the end of a running refresh visit, else at once. */
     private stageResultDigest(ws: ShardSocketLike, subId: string, json: string, delivered: boolean): void {
-        const digest = delivered ? contentDigest(json) : undefined;
+        const digest = delivered ? this.digestResult(ws, json) : undefined;
         const visit = this.resultDigestVisits.get(ws);
 
         if (visit !== undefined) {
@@ -17803,6 +17811,18 @@ abstract class ShardDO {
         if (ownEntry(this.readAttachment(ws).subResults, subId) !== digest) {
             this.writeResultDigests(ws, new Map([[subId, digest]]));
         }
+    }
+
+    /** `json`'s digest under the socket's salt, minting the salt on the socket's first digest. */
+    private digestResult(ws: ShardSocketLike, json: string): string {
+        let salt = this.readAttachment(ws).subResultsSalt ?? this.pendingResultSalts.get(ws);
+
+        if (salt === undefined) {
+            salt = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+            this.pendingResultSalts.set(ws, salt);
+        }
+
+        return contentDigest(salt + json);
     }
 
     /** Run one socket's refresh visit with its result digests written back once, when it ends. */
@@ -17844,7 +17864,9 @@ abstract class ShardDO {
         // A shallow copy with its own `subResults`: nothing else is changed, and a deep clone of a full
         // attachment costs about three times the write itself on every changed flush.
         const current = this.readAttachment(ws);
-        const results: Record<string, string> = { ...current.subResults };
+        const salt = current.subResultsSalt ?? this.pendingResultSalts.get(ws);
+        // Digests taken under no salt, or one since shed, are not comparable with new ones.
+        const results: Record<string, string> = current.subResultsSalt === undefined ? {} : { ...current.subResults };
 
         for (const [subId, digest] of digests) {
             // An unsubscribed id must not regain an entry.
@@ -17861,11 +17883,17 @@ abstract class ShardDO {
 
         try {
             // Shedding the table sets to fit a digest would trade a re-run skipped after a wake for a settle.
-            this.writeAttachment(ws, { ...current, subResults: results }, { shedTableSets: false });
+            this.writeAttachment(ws, { ...current, subResults: results, subResultsSalt: salt }, { shedTableSets: false });
+            this.pendingResultSalts.delete(ws);
 
             return true;
         } catch {
             const stored = this.readAttachment(ws);
+
+            if (stored.subResults === undefined) {
+                return false;
+            }
+
             const withoutStale: Record<string, string> = { ...stored.subResults };
 
             for (const subId of digests.keys()) {
@@ -20412,6 +20440,7 @@ abstract class ShardDO {
             stored = { ...value };
             delete stored.subTables;
             delete stored.subResults;
+            delete stored.subResultsSalt;
 
             try {
                 socket.serializeAttachment(stored);

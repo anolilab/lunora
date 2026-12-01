@@ -402,6 +402,13 @@ export interface SocketAttachment {
      * Written only by the shard, after the frame left the socket.
      */
     subResults?: Record<string, string>;
+
+    /**
+     * The random key every {@link SocketAttachment.subResults} digest on this socket is taken
+     * under (16 bytes, base64url), so no writer can predict, or craft a collision for, a digest.
+     * Created with the socket's first digest.
+     */
+    subResultsSalt?: string;
     subs: Record<string, SubscriptionQuery>;
 
     /**

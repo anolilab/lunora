@@ -109,7 +109,12 @@ describe("subscription budget", () => {
         // also fit outright (about 26 bytes per digest), so a full socket keeps its wake-time savings.
         const keyed = <T>(value: T): Record<string, T> => Object.fromEntries(Array.from({ length: cap }, (_, index) => [`sub-${String(index)}`, value]));
         const bare = serialize(decoratedSocket(cap)).byteLength;
-        const full = serialize({ ...decoratedSocket(cap), subResults: keyed("a".repeat(16)), subTables: keyed(["messages"]) }).byteLength;
+        const full = serialize({
+            ...decoratedSocket(cap),
+            subResults: keyed("a".repeat(16)),
+            subResultsSalt: "a".repeat(22),
+            subTables: keyed(["messages"]),
+        }).byteLength;
 
         expect(full - bare).toBeLessThan(2048);
         expect(full).toBeLessThan(budget);
