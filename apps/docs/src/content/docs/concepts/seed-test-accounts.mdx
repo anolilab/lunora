@@ -46,7 +46,7 @@ The following command ensures the accounts on the local dev worker, with one sha
 SEED_PASSWORD='…' lunora auth seed accounts.json --password-env SEED_PASSWORD
 ```
 
-A password comes only from an environment variable. A named variable that is unset or empty fails the run before any request, and the output lists the variable's name, never its value. `--dry-run` validates the file and prints the plan without sending anything.
+A password comes only from an environment variable. A named variable that is unset or empty fails the run before any request, and the output lists the variable's name, never its value. `--dry-run` validates the file and prints the plan without sending anything; with `--format json` the plan is in `data.plan`.
 
 To seed a deployed worker, pass its URL and confirm the target:
 

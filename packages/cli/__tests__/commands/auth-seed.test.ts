@@ -404,6 +404,25 @@ describe("lunora auth seed — the command", () => {
         expect(lines.join("\n")).toContain("would ensure user ada@example.com");
     });
 
+    it("returns the planned operations as data on a JSON dry run, naming password variables and never their values", async () => {
+        expect.assertions(4);
+
+        const fetchImpl = vi.fn<FetchLike>();
+        const { logger } = capturingLogger();
+        const result = await runAuthCommand({ ...base(logger, { passwordEnv: "SHARED_PW", token: undefined }), dryRun: true, fetchImpl, format: "json" });
+
+        expect(result.code).toBe(0);
+        expect(fetchImpl).not.toHaveBeenCalled();
+        expect(result.data?.plan).toStrictEqual({
+            organizations: [{ members: [{ email: "bob@example.com", role: "member" }], name: "Acme", owner: "ada@example.com", slug: "acme" }],
+            users: [
+                { email: "ada@example.com", passwordEnv: "ADA_PW", role: "admin" },
+                { email: "bob@example.com", passwordEnv: "SHARED_PW", role: undefined },
+            ],
+        });
+        expect(JSON.stringify(result)).not.toContain(SECRET);
+    });
+
     it("skips organizations with a message when the plane has no organization capability", async () => {
         expect.assertions(3);
 

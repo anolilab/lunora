@@ -55,9 +55,17 @@ interface SeededOrganization {
     slug: string;
 }
 
+/** What a dry run would send. A user's password is named by its environment variable, never read into the plan. */
+interface AuthSeedPlan {
+    organizations: { members: { email: string; role: string }[]; name: string; owner: string; slug: string }[];
+    users: { email: string; passwordEnv?: string; role?: string }[];
+}
+
 interface AuthSeedData {
     failures: string[];
     organizations: SeededOrganization[];
+    /** Set by a dry run only. */
+    plan?: AuthSeedPlan;
     users: SeededUser[];
 }
 
@@ -113,6 +121,24 @@ const resolvePasswords = (
     }
 
     return { planned };
+};
+
+const planOf = (file: SeedFile, planned: PlannedUser[]): AuthSeedPlan => {
+    return {
+        organizations: file.organizations.map(({ members, name, owner, slug }) => {
+            return {
+                members: members.map(({ email, role }) => {
+                    return { email, role };
+                }),
+                name,
+                owner,
+                slug,
+            };
+        }),
+        users: planned.map(({ passwordEnv, user }) => {
+            return { email: user.email, passwordEnv, role: user.role };
+        }),
+    };
 };
 
 const printPlan = (logger: Logger, file: SeedFile, planned: PlannedUser[]): void => {
@@ -414,7 +440,7 @@ const runAuthSeed = async (options: AuthCommandOptions): Promise<AuthCommandResu
 
         logger.info("dry run — nothing was sent");
 
-        return { code: 0, data: { failures: [], organizations: [], users: [] } };
+        return { code: 0, data: { failures: [], organizations: [], plan: planOf(parsed.file, passwords.planned), users: [] } };
     }
 
     const baseUrl = resolveAdminBaseUrl(options.url, logger, cwd);
@@ -466,4 +492,4 @@ const execute: CommandHandler<AuthOptions> = defineHandler<AuthOptions, AuthSeed
 });
 
 export { execute, runAuthCommand };
-export type { AuthCommandOptions, AuthCommandResult, AuthSeedData };
+export type { AuthCommandOptions, AuthCommandResult, AuthSeedData, AuthSeedPlan };
