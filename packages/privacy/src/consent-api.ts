@@ -41,6 +41,8 @@ const SUBJECT_ROUTE = /^\/subjects\/(?<id>[^/]+)$/u;
 
 const failure = (status: number, message: string, code: string): Response => Response.json({ cause: { code }, message }, { status });
 
+const alreadyLinked = (): Response => failure(409, "The subject is already linked to another user", "SUBJECT_ALREADY_LINKED");
+
 /**
  * Input that fails the schema keeps the upstream error shape, `fieldErrors` and `formErrors`, so the client can
  * show each message next to its field.
@@ -280,7 +282,7 @@ const patchSubject = async (request: Request, subjectId: string, deps: LinkDeps)
     }
 
     if (subject.externalId !== undefined && subject.externalId !== externalId) {
-        return failure(409, "The subject is already linked to another user", "SUBJECT_ALREADY_LINKED");
+        return alreadyLinked();
     }
 
     // Linking the same user again changes nothing. A different provider is refused, so the stored one is never rewritten.
@@ -303,7 +305,7 @@ const patchSubject = async (request: Request, subjectId: string, deps: LinkDeps)
     );
 
     if (!linked) {
-        return failure(409, "The subject is already linked to another user", "SUBJECT_ALREADY_LINKED");
+        return alreadyLinked();
     }
 
     return Response.json({ subject: { externalId, id: subjectId, identityProvider: linkProvider } });
