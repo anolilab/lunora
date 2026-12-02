@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { runAuthCommand } from "../../src/commands/auth/handler";
+import { execute, runAuthCommand } from "../../src/commands/auth/handler";
 import { parseSeedFile } from "../../src/commands/auth/seed-file";
 import type { FetchLike } from "../../src/commands/run/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
@@ -444,6 +444,47 @@ describe("lunora auth seed — the command", () => {
 
         expect(result.code).toBe(EXIT_CODE.PERMISSION);
         expect(lines.join("\n")).toContain("root admin token is required");
+    });
+
+    it("refuses --prod without --url even when the project is linked to a production worker", async () => {
+        expect.assertions(2);
+
+        // No password variables: the run must stop on the missing --url, not on an unset secret.
+        writeFileSync(file, JSON.stringify({ users: [{ email: "ada@example.com", name: "Ada" }] }));
+        mkdirSync(join(directory, ".lunora"), { recursive: true });
+        writeFileSync(join(directory, ".lunora", "project.json"), JSON.stringify({ env: "production", workerUrl: "https://prod.example.workers.dev" }));
+
+        const exit = vi.fn<(code: number) => void>();
+        const fetchSpy = vi.fn<typeof fetch>(async () => new Response("{}", { status: 500 }));
+
+        vi.stubGlobal("fetch", fetchSpy);
+
+        try {
+            await execute({
+                argument: ["seed", file],
+                options: { prod: true, token: "root", yes: true },
+                process: { cwd: directory, exit },
+            } as unknown as Parameters<typeof execute>[0]);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(exit).toHaveBeenCalledWith(EXIT_CODE.USAGE);
+    });
+
+    it("accepts --prod with an explicit --url", async () => {
+        expect.assertions(2);
+
+        const { calls, fetchImpl } = fakePlane({ members: [], organizations: [] });
+        const { logger } = capturingLogger();
+        const result = await runAuthCommand({
+            ...base(logger, { passwordEnv: "SHARED_PW", prod: true, url: "https://prod.example.workers.dev", yes: true }),
+            fetchImpl,
+        });
+
+        expect(result.code).toBe(0);
+        expect(calls.some((call) => call.path === "/users/ensure")).toBe(true);
     });
 
     it("refuses a remote target without --yes when nothing can confirm", async () => {

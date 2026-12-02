@@ -8,7 +8,6 @@ import { defineHandler } from "../../util/command";
 import { EXIT_CODE, exitCodeForStatus } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { OutputFormat } from "../../util/output-format";
-import { resolveProductionWorkerUrl } from "../../util/resolve-target";
 import { tuiConfirm } from "../../util/tui-prompts";
 import type { FetchLike } from "../run/handler";
 import type { AuthOptions } from "./index";
@@ -484,7 +483,8 @@ const execute: CommandHandler<AuthOptions> = defineHandler<AuthOptions, AuthSeed
         prod: options.prod === true,
         subcommand: argument[0],
         token: options.token,
-        url: resolveProductionWorkerUrl({ cwd, prod: options.prod === true, url: options.url }),
+        // Not the linked production URL: a write to production names its target with an explicit --url.
+        url: options.url,
         yes: options.yes === true,
     });
 
