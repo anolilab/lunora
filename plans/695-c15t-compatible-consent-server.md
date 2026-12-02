@@ -69,18 +69,18 @@ The route paths below are relative to a base path the app chooses. The default i
 The 3.3.0 client's requests were captured in `plans/695-fixtures/`. The default flows send only `GET /init`
 and `POST /subjects`, with the 16-key body described there.
 
-| Route                                                                        | Auth                           | v1                           | Notes                                                                                                                                                                                                                                                  |
-| ---------------------------------------------------------------------------- | ------------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /c15t/init`                                                             | none                           | yes                          | `initOutputSchema`. Geo from headers, then the policy resolution.                                                                                                                                                                                      |
-| `POST /c15t/subjects`                                                        | none (identity token optional) | yes, `type: "cookie_banner"` | Append-only, stored with its audit entry in one transaction. A named policy must be the one the location gets (`POLICY_MISMATCH`). Models `opt-in`, `opt-out` and `none`; IAB is refused. Open to any caller (§8).                                     |
-| `GET /c15t/subjects/:id`                                                     | none                           | yes                          | `getSubjectOutputSchema`. The subject ID is the only credential for consent state (§8). The link fields are returned only to the API key (§8).                                                                                                         |
-| `PATCH /c15t/subjects/:id`                                                   | identity token or API key      | yes                          | Links `externalId`. A verified token names the user and the provider, and the body may name a provider only when the token names the same one. A repeat link to the same user and provider changes nothing; another user or provider is refused (409). |
-| `GET /c15t/subjects?externalId=`                                             | API key                        | yes                          | `listSubjectsOutputSchema`.                                                                                                                                                                                                                            |
-| `GET /c15t/consents/check`                                                   | API key                        | yes                          | API-key only, as in 3.3.0.                                                                                                                                                                                                                             |
-| `GET /c15t/status`                                                           | none                           | yes                          | `statusOutputSchema`.                                                                                                                                                                                                                                  |
-| `POST /c15t/sessions`                                                        | server-to-server               | no                           | Rejects browser origins, as upstream does. Out of v1.                                                                                                                                                                                                  |
-| `/c15t/script`, `/manifest`, `/legal-document`, `/experiment`                | —                              | no                           | Out of v1.                                                                                                                                                                                                                                             |
-| `POST /subjects` with `choice`, `vendorChoice`, `addtlConsent`, `experiment` | —                              | accepted and stored          | Stored as the upstream columns; no IAB logic in v1.                                                                                                                                                                                                    |
+| Route                                                                        | Auth                                        | v1                           | Notes                                                                                                                                                                                                                                                  |
+| ---------------------------------------------------------------------------- | ------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /c15t/init`                                                             | none                                        | yes                          | `initOutputSchema`. Geo from headers, then the policy resolution.                                                                                                                                                                                      |
+| `POST /c15t/subjects`                                                        | none (identity token optional)              | yes, `type: "cookie_banner"` | Append-only, stored with its audit entry in one transaction. A named policy must be the one the location gets (`POLICY_MISMATCH`). Models `opt-in`, `opt-out` and `none`; IAB is refused. Open to any caller (§8).                                     |
+| `GET /c15t/subjects/:id`                                                     | none                                        | yes                          | `getSubjectOutputSchema`. The subject ID is the only credential for consent state (§8). The link fields are returned only to the API key (§8).                                                                                                         |
+| `PATCH /c15t/subjects/:id`                                                   | identity token and proof cookie, or API key | yes                          | Links `externalId`. A verified token names the user and the provider, and the body may name a provider only when the token names the same one. A repeat link to the same user and provider changes nothing; another user or provider is refused (409). |
+| `GET /c15t/subjects?externalId=`                                             | API key                                     | yes                          | `listSubjectsOutputSchema`.                                                                                                                                                                                                                            |
+| `GET /c15t/consents/check`                                                   | API key                                     | yes                          | API-key only, as in 3.3.0.                                                                                                                                                                                                                             |
+| `GET /c15t/status`                                                           | none                                        | yes                          | `statusOutputSchema`.                                                                                                                                                                                                                                  |
+| `POST /c15t/sessions`                                                        | server-to-server                            | no                           | Rejects browser origins, as upstream does. Out of v1.                                                                                                                                                                                                  |
+| `/c15t/script`, `/manifest`, `/legal-document`, `/experiment`                | —                                           | no                           | Out of v1.                                                                                                                                                                                                                                             |
+| `POST /subjects` with `choice`, `vendorChoice`, `addtlConsent`, `experiment` | —                                           | accepted and stored          | Stored as the upstream columns; no IAB logic in v1.                                                                                                                                                                                                    |
 
 Behaviour that must hold:
 
@@ -94,8 +94,9 @@ Behaviour that must hold:
 - **One transaction per decision.** The record, its audit entry and any subject or domain it needs are written together.
   A retry that races the first attempt returns the stored record and writes nothing. A link and its audit entry are
   written together too, and a link that conflicts with the stored one writes nothing.
-- **Latest decision.** `isValid` and `consents/check` judge the newest decision of each type: `givenAt` descending, then
-  consent ID ascending on a tie. The order does not depend on the store.
+- **Latest decision.** `isValid` and `consents/check` judge the newest decision of each type by the server's receipt
+  time (`recordedAt`), then consent ID ascending on a tie. A client's `givenAt` does not order decisions, so a withdrawal
+  received last wins even when its clock lags (decided 2026-12-02).
 - **Location from the edge.** The policy comes from `cf-ipcountry` and `cf-region-code`, which Cloudflare sets and
   overwrites. Client headers such as `x-c15t-country` are not read (D9).
 - **GPC.** When the request sends `gpc: true`, the pack's `privacySignals.gpc.denyCategories` are stored as refused
@@ -142,6 +143,10 @@ GDPR Art. 7(3). _Alternative rejected:_ update the row in place. It destroys the
 **D6 — Linking uses an HS256 identity token signed by the app's sign-in.** Claims as upstream
 `identity-token.ts`: `iss` `c15t`, `aud` `c15t-identity`, `sub` = external ID, `idp`, `exp`. Signing key at least
 32 bytes, from a Lunora secret. WebCrypto verifies it on `workerd`. `requireVerifiedLinks` defaults to `true`.
+A link also needs the subject's proof (decided 2026-12-02): `POST /subjects` sets an HttpOnly `c15t_proof` cookie,
+scoped to the route prefix, with `subjectId.secret` as its value. The subject stores a digest of the secret, and
+`PATCH` refuses any caller without the matching cookie, unless the request carries the API key. The cookie is set only
+for the subject a request creates. A visitor whose response is lost before the cookie arrives cannot link that subject.
 _Alternative rejected:_ API-key-only linking. A browser cannot hold the key.
 
 **D7 — Studio: a read-only "Consent" tab in v1.** It lists subjects, consent rows, purposes, policies and the
@@ -165,9 +170,10 @@ its own code. This is a deliberate change from upstream.
 
 **D10 — Store IP and user agent only as the policy's proof config allows.** Upstream writes them per
 `proof.storeIp` and `proof.storeUserAgent`. The default here is off. Whether the proof needs them is a legal
-question, so the default is recorded as LEGAL REVIEW (§10). The conflict is live: the `/init` pack for
-`europe_opt_in` says `storeIp: true` and `storeUserAgent: true`, while this server stores neither. Until the review
-answers, the server follows this default and the pack's proof config is not applied to the record.
+question, so the default is recorded as LEGAL REVIEW (§10). Decided 2026-12-02: a record keeps the client address
+(`cf-connecting-ip`) and user agent only when its matched pack's proof config asks for them. The `europe_opt_in` pack
+asks for both, so its records keep both; the `world_none` pack asks for neither. The legal basis for storing either
+field is still LEGAL REVIEW (§10), and the status route still returns no address.
 
 **D11 — The consent API sits under a same-origin base path the app chooses; default `/c15t`.** The client never
 needs the app's own API origin, because `backendURL` is a root-relative path (§1). Three ways to serve the path
@@ -272,16 +278,14 @@ If `httpRouter` is unsupported on a target, the consent server is unavailable th
   subject read take none. The POST's `domain` is the client's claim and is not checked against `Origin`. The handler
   refuses a body over 64 KiB with 413 before parsing it. It has no per-IP or per-subject rate limit; the app's edge
   owns that, and a deployment that does not set one can be flooded with append-only rows.
-- **Claiming another visitor's subject (open, owner decision).** `PATCH /subjects/:id` links a subject to the user in a
-  verified token without proof that the caller owns the subject ID. A signed-in user who learns an unlinked subject ID
-  can link it to their account, and the visitor's later link is refused with 409. The subject ID is the only handle the
-  client sends, and the c15t 3.3.0 client sends no other secret on PATCH. Options: (a) accept and document; (b) the
-  server sets an HttpOnly cookie bound to the subject on POST and PATCH requires it. Option (b) needs a stored secret
-  per subject and a change to D6.
-- **Backdated grants (open, owner decision).** A decision's `givenAt` may be any value at or before the server clock,
-  and the latest decision is the greatest `givenAt`. A withdrawal sent with a lagging clock can therefore lose to an
-  earlier-recorded grant. The receipt is never adjusted (the `givenAt` refusal in §3). Options: (a) keep as recorded and document;
-  (b) order the latest decision by the server's receipt time; (c) refuse a `givenAt` older than a fixed window.
+- **Claiming another visitor's subject (decided 2026-12-02: cookie-bound).** A link needs the browser that holds the
+  subject's proof cookie (D6), so a signed-in user who learns an unlinked subject ID cannot attach it. The cookie is
+  not sent to other sites (SameSite=Lax, same-origin route). Still open: `POST /subjects` on an existing subject needs
+  no cookie, so anyone who knows a subject ID can still append decisions to it. That is the unauthenticated-write risk
+  below, and it is not closed by this decision.
+- **Backdated grants (decided 2026-12-02: order by receipt time).** The latest decision is the newest by the server's
+  receipt time (§3). A client's `givenAt` is recorded as sent and does not order decisions. A grant with a far-future
+  `givenAt` no longer masks a later withdrawal either, so the `givenAt` refusal in §3 is now about the clock check only.
 - **Jurisdiction from Cloudflare's headers only (D9).** Behind another CDN, the policy falls back to the strict default
   until the deployment sets the equivalent header.
 - **Consent dataset registration (D3).** Erasure and export see the consent tables only if the app registers the
