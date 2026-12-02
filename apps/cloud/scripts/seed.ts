@@ -197,13 +197,20 @@ const verifyDevEmail = async (): Promise<void> => {
  * Sign-up works at all only because `inviteOnly({ allowFirstUser })` is on in
  * dev: registration is invite-only, and the first account on an empty database
  * is the one carve-out. A second dev account needs a sign-up invitation.
+ *
+ * A refused sign-up is kept and reported only if the sign-in then fails: that
+ * sign-in can only say "invalid email or password", which hides why the account
+ * was never created.
  */
 const signIn = async (): Promise<string> => {
-    await fetch(`${BASE_URL}/api/auth/sign-up/email`, {
+    const signUp = await fetch(`${BASE_URL}/api/auth/sign-up/email`, {
         body: JSON.stringify({ email: DEV_EMAIL, name: DEV_NAME, password: DEV_PASSWORD }),
         headers: { "content-type": "application/json", origin: BASE_URL },
         method: "POST",
     });
+    const signUpBody = signUp.ok ? "" : await signUp.text();
+    const signUpFailure =
+        signUp.ok || signUpBody.includes("USER_ALREADY_EXISTS") ? "" : `; the sign-up before it was refused: HTTP ${String(signUp.status)} ${signUpBody}`;
 
     await verifyDevEmail();
 
@@ -214,7 +221,7 @@ const signIn = async (): Promise<string> => {
     });
 
     if (!response.ok) {
-        throw new Error(`sign-in failed: HTTP ${String(response.status)} ${await response.text()}`);
+        throw new Error(`sign-in failed: HTTP ${String(response.status)} ${await response.text()}${signUpFailure}`);
     }
 
     const cookie = cookieHeaderFrom(response);
