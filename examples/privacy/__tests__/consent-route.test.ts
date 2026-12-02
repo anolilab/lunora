@@ -10,18 +10,7 @@ import type { HttpActionCtx } from "lunorash/server";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { MutationCtx } from "../lunora/_generated/server.js";
-import {
-    findDomain,
-    findRecord,
-    findSubject,
-    findSubjectsByExternalId,
-    insertAudit,
-    insertDomain,
-    insertRecord,
-    insertSubject,
-    linkSubject,
-    listRecords,
-} from "../lunora/consent";
+import { findRecord, findSubject, findSubjectsByExternalId, linkSubject, listRecords, recordDecision } from "../lunora/consent";
 import { app } from "../lunora/http";
 import schema from "../lunora/schema";
 
@@ -60,16 +49,12 @@ interface Reference {
  * themselves, so each reference is mapped back to its export here.
  */
 const FUNCTIONS: Readonly<Record<string, unknown>> = {
-    findDomain,
     findRecord,
     findSubject,
     findSubjectsByExternalId,
-    insertAudit,
-    insertDomain,
-    insertRecord,
-    insertSubject,
     linkSubject,
     listRecords,
+    recordDecision,
 };
 
 /** The body of a response, typed as the test expects it. The route's contract is checked in the package's own tests. */

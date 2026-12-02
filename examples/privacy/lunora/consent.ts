@@ -6,12 +6,11 @@
  * `ctx.runMutation`, one call per port method. The functions are internal: a client cannot call them, so a record
  * is written only through the route, which checks each request first.
  *
- * Every insert checks for its row first and writes nothing when it is there, so a retry of a request that raced
- * its first attempt leaves one row. A mutation runs as one transaction on the shard, so that check cannot
- * interleave with another write. The port's calls within one request are separate transactions, though: a
- * request that fails between `insertRecord` and `insertAudit` leaves the record without its audit row.
+ * A decision is written by one mutation: its record, its audit entry, and any subject or domain it needs. A mutation
+ * runs as one transaction on the shard, so a retry that races the first attempt finds the stored record and writes
+ * nothing, and a record is never stored without its audit entry.
  */
-import type { ConsentRecord, ConsentStore, ConsentSubject, JsonObject } from "@lunora/privacy/consent";
+import type { ConsentRecord, ConsentStore, DecisionWrite, JsonObject, RecordConsentResult } from "@lunora/privacy/consent";
 import { createConsentApi } from "@lunora/privacy/consent";
 import type { HttpActionCtx } from "lunorash/server";
 import { v } from "lunorash/values";
@@ -24,8 +23,8 @@ import { internalMutation, internalQuery } from "./_generated/server.js";
 type Reader = Pick<QueryCtx, "db">;
 type Writer = Pick<MutationCtx, "db">;
 // eslint-disable-next-line no-secrets/no-secrets -- a port method name, not a credential
-type ConsentReads = Pick<ConsentStore, "findDomain" | "findRecord" | "findSubject" | "findSubjectsByExternalId" | "listRecords">;
-type ConsentWrites = Pick<ConsentStore, "insertAudit" | "insertDomain" | "insertRecord" | "insertSubject" | "linkSubject">;
+type ConsentReads = Pick<ConsentStore, "findRecord" | "findSubject" | "findSubjectsByExternalId" | "listRecords">;
+type ConsentWrites = Pick<ConsentStore, "linkSubject" | "recordDecision">;
 
 /** Keep only the keys with a value, so an unset optional column is absent rather than `undefined`. */
 const defined = <T extends object>(value: T): T => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
@@ -35,7 +34,7 @@ const jsonText = (value: JsonObject | undefined): string | undefined => (value =
 
 const jsonObjectOf = (text: string | undefined): JsonObject | undefined => (text === undefined ? undefined : (JSON.parse(text) as JsonObject));
 
-const subjectOf = (row: Document_<"consent_subject">): ConsentSubject =>
+const subjectOf = (row: Document_<"consent_subject">) =>
     defined({
         createdAt: row.createdAt,
         externalId: row.externalId,
@@ -85,11 +84,6 @@ const recordRow = async (ctx: Reader, consentId: string) =>
 /** The reads the port needs. Each returns `undefined` for a row that is absent, as the port states. */
 const consentReads = (ctx: Reader): ConsentReads => {
     return {
-        findDomain: async (domainId) => {
-            const row = await domainRow(ctx, domainId);
-
-            return row === undefined ? undefined : { domainId: row.domainId, host: row.host };
-        },
         findRecord: async (consentId) => {
             const row = await recordRow(ctx, consentId);
 
@@ -120,42 +114,56 @@ const consentReads = (ctx: Reader): ConsentReads => {
     };
 };
 
-/** The writes the port needs. Each one is idempotent: a row that is already stored is left as it is. */
+/** The writes the port needs. Each one is a single transaction, so none of them can leave a partial decision. */
 const consentWrites = (ctx: Writer): ConsentWrites => {
     return {
-        insertAudit: async (entry) => {
-            await ctx.db.insert("consent_audit", defined({ ...entry }));
-        },
-        insertDomain: async (domain) => {
-            if ((await domainRow(ctx, domain.domainId)) === undefined) {
-                await ctx.db.insert("consent_domain", { ...domain });
-            }
-        },
-        insertRecord: async (record) => {
-            // The first record stored under an id is the one kept, as the consent id is derived from the decision's fields.
-            if ((await recordRow(ctx, record.consentId)) === undefined) {
-                await ctx.db.insert(
-                    "consent_record",
-                    defined({
-                        ...record,
-                        choice: jsonText(record.choice),
-                        metadata: jsonText(record.metadata),
-                        preferences: JSON.stringify(record.preferences),
-                    }),
-                );
-            }
-        },
-        insertSubject: async (subject) => {
-            if ((await subjectRow(ctx, subject.subjectId)) === undefined) {
-                await ctx.db.insert("consent_subject", defined({ ...subject }));
-            }
-        },
-        linkSubject: async (subjectId, link) => {
+        linkSubject: async (subjectId, link, audit) => {
             const row = await subjectRow(ctx, subjectId);
 
-            if (row !== undefined) {
-                await ctx.db.patch("consent_subject", row._id, { ...link });
+            if (row === undefined) {
+                return false;
             }
+
+            if (row.externalId === link.externalId && row.identityProvider === link.identityProvider) {
+                return true;
+            }
+
+            if (row.externalId !== undefined) {
+                return false;
+            }
+
+            await ctx.db.patch("consent_subject", row._id, { ...link });
+            await ctx.db.insert("consent_audit", defined({ ...audit }));
+
+            return true;
+        },
+        recordDecision: async (write: DecisionWrite): Promise<RecordConsentResult> => {
+            const existing = await recordRow(ctx, write.record.consentId);
+
+            if (existing !== undefined) {
+                return { created: false, record: recordOf(existing) };
+            }
+
+            if ((await subjectRow(ctx, write.subject.subjectId)) === undefined) {
+                await ctx.db.insert("consent_subject", defined({ ...write.subject }));
+            }
+
+            if ((await domainRow(ctx, write.domain.domainId)) === undefined) {
+                await ctx.db.insert("consent_domain", { ...write.domain });
+            }
+
+            await ctx.db.insert(
+                "consent_record",
+                defined({
+                    ...write.record,
+                    choice: jsonText(write.record.choice),
+                    metadata: jsonText(write.record.metadata),
+                    preferences: JSON.stringify(write.record.preferences),
+                }),
+            );
+            await ctx.db.insert("consent_audit", defined({ ...write.audit }));
+
+            return { created: true, record: write.record };
         },
     };
 };
@@ -169,16 +177,12 @@ type RemoteRunners = Pick<HttpActionCtx, "runMutation" | "runQuery">;
  */
 const remoteConsentStore = (ctx: RemoteRunners): ConsentStore => {
     return {
-        findDomain: async (domainId) => (await ctx.runQuery(internal.consent.findDomain, { domainId })) ?? undefined,
         findRecord: async (consentId) => (await ctx.runQuery(internal.consent.findRecord, { consentId })) ?? undefined,
         findSubject: async (subjectId) => (await ctx.runQuery(internal.consent.findSubject, { subjectId })) ?? undefined,
         findSubjectsByExternalId: async (externalId) => ctx.runQuery(internal.consent.findSubjectsByExternalId, { externalId }),
-        insertAudit: async (entry) => ctx.runMutation(internal.consent.insertAudit, { entry }),
-        insertDomain: async (domain) => ctx.runMutation(internal.consent.insertDomain, { domain }),
-        insertRecord: async (record) => ctx.runMutation(internal.consent.insertRecord, { record }),
-        insertSubject: async (subject) => ctx.runMutation(internal.consent.insertSubject, { subject }),
-        linkSubject: async (subjectId, link) => ctx.runMutation(internal.consent.linkSubject, { link, subjectId }),
+        linkSubject: async (subjectId, link, audit) => ctx.runMutation(internal.consent.linkSubject, { audit, link, subjectId }),
         listRecords: async (subjectId) => ctx.runQuery(internal.consent.listRecords, { subjectId }),
+        recordDecision: async (write) => ctx.runMutation(internal.consent.recordDecision, { write }),
     };
 };
 
@@ -217,6 +221,8 @@ const AUDIT = v.object({ action: v.string(), at: v.number(), detail: v.optional(
 
 const LINK = v.object({ externalId: v.string(), identityProvider: v.string(), linkedAt: v.number() });
 
+const DECISION_WRITE = v.object({ audit: AUDIT, domain: DOMAIN, record: RECORD, subject: SUBJECT });
+
 export { consentReads, consentWrites };
 
 /**
@@ -229,10 +235,6 @@ export const consentApiFor = (ctx: RemoteRunners): ReturnType<typeof createConse
         identitySigningKey: process.env.CONSENT_IDENTITY_KEY,
         store: remoteConsentStore(ctx),
     });
-
-export const findDomain = internalQuery
-    .input({ domainId: v.string() })
-    .query(async ({ args, ctx }) => (await consentReads(ctx).findDomain(args.domainId)) ?? null);
 
 export const findRecord = internalQuery
     .input({ consentId: v.string() })
@@ -248,14 +250,10 @@ export const findSubjectsByExternalId = internalQuery
 
 export const listRecords = internalQuery.input({ subjectId: v.string() }).query(async ({ args, ctx }) => consentReads(ctx).listRecords(args.subjectId));
 
-export const insertAudit = internalMutation.input({ entry: AUDIT }).mutation(async ({ args, ctx }) => consentWrites(ctx).insertAudit(args.entry));
-
-export const insertDomain = internalMutation.input({ domain: DOMAIN }).mutation(async ({ args, ctx }) => consentWrites(ctx).insertDomain(args.domain));
-
-export const insertRecord = internalMutation.input({ record: RECORD }).mutation(async ({ args, ctx }) => consentWrites(ctx).insertRecord(args.record));
-
-export const insertSubject = internalMutation.input({ subject: SUBJECT }).mutation(async ({ args, ctx }) => consentWrites(ctx).insertSubject(args.subject));
+export const recordDecision = internalMutation
+    .input({ write: DECISION_WRITE })
+    .mutation(async ({ args, ctx }) => consentWrites(ctx).recordDecision(args.write));
 
 export const linkSubject = internalMutation
-    .input({ link: LINK, subjectId: v.string() })
-    .mutation(async ({ args, ctx }) => consentWrites(ctx).linkSubject(args.subjectId, args.link));
+    .input({ audit: AUDIT, link: LINK, subjectId: v.string() })
+    .mutation(async ({ args, ctx }) => consentWrites(ctx).linkSubject(args.subjectId, args.link, args.audit));

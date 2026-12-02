@@ -11,16 +11,12 @@ export interface InternalApiTypes {
         retryPrivacyRequest: FunctionReference<"mutation", { requestId: string }, { requestId: string; status: "restarted"; }>;
     };
     consent: {
-        findDomain: FunctionReference<"query", { domainId: string }, import("@lunora/privacy/consent").ConsentDomain | null>;
         findRecord: FunctionReference<"query", { consentId: string }, import("@lunora/privacy/consent").ConsentRecord | null>;
         findSubject: FunctionReference<"query", { subjectId: string }, import("@lunora/privacy/consent").ConsentSubject | null>;
-        findSubjectsByExternalId: FunctionReference<"query", { externalId: string }, import("@lunora/privacy/consent").ConsentSubject[]>;
-        insertAudit: FunctionReference<"mutation", { entry: { action: string; at: number; detail?: string; subjectId: string } }, void>;
-        insertDomain: FunctionReference<"mutation", { domain: { domainId: string; host: string } }, void>;
-        insertRecord: FunctionReference<"mutation", { record: { choice?: Record<string, unknown>; consentAction?: string; consentId: string; country?: string; domainId: string; fingerprint?: string; givenAt: number; gpc?: boolean; language?: string; metadata?: Record<string, unknown>; policyId: string; preferences: Record<string, boolean>; region?: string; subjectId: string; type: string; uiSource?: string } }, void>;
-        insertSubject: FunctionReference<"mutation", { subject: { createdAt: number; externalId?: string; identityProvider?: string; linkedAt?: number; subjectId: string } }, void>;
-        linkSubject: FunctionReference<"mutation", { link: { externalId: string; identityProvider: string; linkedAt: number }; subjectId: string }, void>;
+        findSubjectsByExternalId: FunctionReference<"query", { externalId: string }, readonly import("@lunora/privacy/consent").ConsentSubject[]>;
+        linkSubject: FunctionReference<"mutation", { audit: { action: string; at: number; detail?: string; subjectId: string }; link: { externalId: string; identityProvider: string; linkedAt: number }; subjectId: string }, boolean>;
         listRecords: FunctionReference<"query", { subjectId: string }, import("@lunora/privacy/consent").ConsentRecord[]>;
+        recordDecision: FunctionReference<"mutation", { write: { audit: { action: string; at: number; detail?: string; subjectId: string }; domain: { domainId: string; host: string }; record: { choice?: Record<string, unknown>; consentAction?: string; consentId: string; country?: string; domainId: string; fingerprint?: string; givenAt: number; gpc?: boolean; language?: string; metadata?: Record<string, unknown>; policyId: string; preferences: Record<string, boolean>; region?: string; subjectId: string; type: string; uiSource?: string }; subject: { createdAt: number; externalId?: string; identityProvider?: string; linkedAt?: number; subjectId: string } } }, import("@lunora/privacy/consent").RecordConsentResult>;
     };
     requests: {
         exportFile: FunctionReference<"query", { key: string }, import("../privacy-files.js").StoredFile | null>;
@@ -37,16 +33,12 @@ export const internal: InternalApiTypes = {
         retryPrivacyRequest: { __lunoraRef: "admin:retryPrivacyRequest" },
     },
     consent: {
-        findDomain: { __lunoraRef: "consent:findDomain" },
         findRecord: { __lunoraRef: "consent:findRecord" },
         findSubject: { __lunoraRef: "consent:findSubject" },
         findSubjectsByExternalId: { __lunoraRef: "consent:findSubjectsByExternalId" },
-        insertAudit: { __lunoraRef: "consent:insertAudit" },
-        insertDomain: { __lunoraRef: "consent:insertDomain" },
-        insertRecord: { __lunoraRef: "consent:insertRecord" },
-        insertSubject: { __lunoraRef: "consent:insertSubject" },
         linkSubject: { __lunoraRef: "consent:linkSubject" },
         listRecords: { __lunoraRef: "consent:listRecords" },
+        recordDecision: { __lunoraRef: "consent:recordDecision" },
     },
     requests: {
         exportFile: { __lunoraRef: "requests:exportFile" },

@@ -76,7 +76,7 @@ data, erases it, cancels a pending erasure, sees their requests, and downloads t
 | `__tests__/privacy.test.ts`                   | export, download, erasure, cancel and the session check                          |
 | `__tests__/privacy-files.test.ts`             | the download link: signing, expiry, tampering and the response                   |
 | `__tests__/download-route.test.ts`            | `/privacy/files` through the Worker, and the internal read it makes              |
-| `__tests__/consent-store.test.ts`             | the consent store over `ctx.db`: records, links, audit and idempotent inserts    |
+| `__tests__/consent-store.test.ts`             | the consent store over `ctx.db`: decisions, links, audit and idempotent retries  |
 | `__tests__/consent-route.test.ts`             | a captured banner decision through `/c15t`, read back, and its refusals          |
 | `__tests__/retention.test.ts`                 | retained invoices through erasure, and the sweep's purge                         |
 | `__tests__/generated-workflows.test.ts`       | the generated Workflow entrypoints bind the privacy handlers                     |
@@ -111,6 +111,10 @@ existing link answers 404.
 The c15t consent API takes two optional secrets, `CONSENT_API_KEY` (for the keyed list and
 check routes) and `CONSENT_IDENTITY_KEY` (at least 32 bytes, verifies the identity token a
 sign-in issues to link a subject). Without the first, those routes answer 401.
+
+A decision is written by one mutation: its record, its audit entry, and any subject or domain it needs. A retry
+of a decision that is already stored returns the stored record and writes nothing. Clients cannot call the consent
+functions, so a record is written only through the route.
 
 Sign-in signs its session cookie with `AUTH_SECRET`, set the same way
 (`wrangler secret put AUTH_SECRET`). The Worker refuses to start sign-in without it.

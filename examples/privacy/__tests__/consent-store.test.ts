@@ -2,7 +2,7 @@
  * The consent port over the `consent_*` tables, on the in-memory harness. Each call runs in its own transaction, as
  * one internal function does.
  */
-import type { ConsentRecord } from "@lunora/privacy/consent";
+import type { ConsentRecord, DecisionWrite } from "@lunora/privacy/consent";
 import { lunoraTest } from "@lunora/testing";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -31,6 +31,16 @@ const decision = (overrides: Partial<ConsentRecord> = {}): ConsentRecord => {
     };
 };
 
+/** The one transaction a decision is written in: its record, the subject and domain it needs, and its audit entry. */
+const writeOf = (record: ConsentRecord, subjectId = SUBJECT_ID): DecisionWrite => {
+    return {
+        audit: { action: "consent.recorded", at: 9, detail: record.consentId, subjectId },
+        domain: { domainId: DOMAIN_ID, host: "docs.example" },
+        record,
+        subject: { createdAt: 1, subjectId },
+    };
+};
+
 describe("consent store over ctx.db", () => {
     let t: Harness;
 
@@ -46,7 +56,7 @@ describe("consent store over ctx.db", () => {
 
         const stored = decision({ choice: { categories: { marketing: { value: false } } }, metadata: { timeToDecisionMs: 65 }, region: "DE" });
 
-        await run((ctx) => consentWrites(ctx).insertRecord(stored));
+        await run((ctx) => consentWrites(ctx).recordDecision(writeOf(stored)));
 
         const found = await run((ctx) => consentReads(ctx).findRecord(stored.consentId));
 
@@ -58,7 +68,7 @@ describe("consent store over ctx.db", () => {
     it("leaves an optional field absent when the decision does not carry it", async () => {
         expect.assertions(2);
 
-        await run((ctx) => consentWrites(ctx).insertRecord(decision()));
+        await run((ctx) => consentWrites(ctx).recordDecision(writeOf(decision())));
 
         const found = await run((ctx) => consentReads(ctx).findRecord("cns_1"));
 
@@ -67,23 +77,26 @@ describe("consent store over ctx.db", () => {
     });
 
     it("keeps the first record stored under a consent id, and writes nothing for a retry", async () => {
-        expect.assertions(2);
+        expect.assertions(4);
 
-        await run((ctx) => consentWrites(ctx).insertRecord(decision()));
-        await run((ctx) => consentWrites(ctx).insertRecord(decision({ preferences: { marketing: true, necessary: true } })));
+        const first = await run((ctx) => consentWrites(ctx).recordDecision(writeOf(decision())));
+        const retry = await run((ctx) => consentWrites(ctx).recordDecision(writeOf(decision({ preferences: { marketing: true, necessary: true } }))));
 
         const records = await run((ctx) => consentReads(ctx).listRecords(SUBJECT_ID));
+        const audits = await run((ctx) => ctx.db.query("consent_audit").collect());
 
+        expect(first.created).toBe(true);
+        expect(retry).toMatchObject({ created: false, record: { preferences: { marketing: false, necessary: true } } });
         expect(records).toHaveLength(1);
-        expect(records[0]?.preferences).toStrictEqual({ marketing: false, necessary: true });
+        expect(audits).toHaveLength(1);
     });
 
     it("lists a subject's records oldest first and leaves other subjects out", async () => {
         expect.assertions(2);
 
-        await run((ctx) => consentWrites(ctx).insertRecord(decision({ consentId: "cns_late", givenAt: 3000 })));
-        await run((ctx) => consentWrites(ctx).insertRecord(decision({ consentId: "cns_early", givenAt: 2000 })));
-        await run((ctx) => consentWrites(ctx).insertRecord(decision({ consentId: "cns_other", subjectId: "sub_2" })));
+        await run((ctx) => consentWrites(ctx).recordDecision(writeOf(decision({ consentId: "cns_late", givenAt: 3000 }))));
+        await run((ctx) => consentWrites(ctx).recordDecision(writeOf(decision({ consentId: "cns_early", givenAt: 2000 }))));
+        await run((ctx) => consentWrites(ctx).recordDecision(writeOf(decision({ consentId: "cns_other", subjectId: "sub_2" }), "sub_2")));
 
         const records = await run((ctx) => consentReads(ctx).listRecords(SUBJECT_ID));
 
@@ -91,62 +104,80 @@ describe("consent store over ctx.db", () => {
         await expect(run((ctx) => consentReads(ctx).listRecords("sub_nobody"))).resolves.toStrictEqual([]);
     });
 
-    it("inserts a subject and a domain once, however often they are written", async () => {
+    it("stores a subject and a domain once, however many decisions name them", async () => {
         expect.assertions(3);
 
-        await run((ctx) => consentWrites(ctx).insertSubject({ createdAt: 1, subjectId: SUBJECT_ID }));
-        await run((ctx) => consentWrites(ctx).insertSubject({ createdAt: 2, subjectId: SUBJECT_ID }));
-        await run((ctx) => consentWrites(ctx).insertDomain({ domainId: DOMAIN_ID, host: "docs.example" }));
-        await run((ctx) => consentWrites(ctx).insertDomain({ domainId: DOMAIN_ID, host: "docs.example" }));
+        await run((ctx) => consentWrites(ctx).recordDecision(writeOf(decision())));
+        await run((ctx) => consentWrites(ctx).recordDecision(writeOf(decision({ consentId: "cns_2", givenAt: 2000 }))));
 
         const subjects = await run((ctx) => ctx.db.query("consent_subject").collect());
         const domains = await run((ctx) => ctx.db.query("consent_domain").collect());
 
         expect(subjects).toHaveLength(1);
-        await expect(run((ctx) => consentReads(ctx).findSubject(SUBJECT_ID))).resolves.toStrictEqual({ createdAt: 1, subjectId: SUBJECT_ID });
         expect(domains).toHaveLength(1);
+        await expect(run((ctx) => consentReads(ctx).findSubject(SUBJECT_ID))).resolves.toStrictEqual({ createdAt: 1, subjectId: SUBJECT_ID });
     });
 
     it("links a subject to an external user, and finds it by that user", async () => {
         expect.assertions(3);
 
-        await run((ctx) => consentWrites(ctx).insertSubject({ createdAt: 1, subjectId: SUBJECT_ID }));
-        await run((ctx) => consentWrites(ctx).insertSubject({ createdAt: 2, subjectId: "sub_2" }));
-        await run((ctx) => consentWrites(ctx).linkSubject(SUBJECT_ID, { externalId: "user_7", identityProvider: "app", linkedAt: 5 }));
+        await run((ctx) => consentWrites(ctx).recordDecision(writeOf(decision())));
+        await run((ctx) => consentWrites(ctx).recordDecision(writeOf(decision({ consentId: "cns_2", subjectId: "sub_2" }), "sub_2")));
+        const linked = await run((ctx) =>
+            consentWrites(ctx).linkSubject(
+                SUBJECT_ID,
+                { externalId: "user_7", identityProvider: "app", linkedAt: 5 },
+                {
+                    action: "subject.linked",
+                    at: 5,
+                    detail: "app",
+                    subjectId: SUBJECT_ID,
+                },
+            ),
+        );
 
-        await expect(run((ctx) => consentReads(ctx).findSubject(SUBJECT_ID))).resolves.toStrictEqual({
-            createdAt: 1,
-            externalId: "user_7",
-            identityProvider: "app",
-            linkedAt: 5,
-            subjectId: SUBJECT_ID,
-        });
+        expect(linked).toBe(true);
+        await expect(run((ctx) => consentReads(ctx).findSubject(SUBJECT_ID))).resolves.toMatchObject({ externalId: "user_7", identityProvider: "app" });
+        await expect(run((ctx) => consentReads(ctx).findSubjectsByExternalId("user_7"))).resolves.toMatchObject([{ subjectId: SUBJECT_ID }]);
+    });
 
-        const linked = await run((ctx) => consentReads(ctx).findSubjectsByExternalId("user_7"));
+    it("refuses a link to another user and writes no audit entry for it", async () => {
+        expect.assertions(2);
 
-        expect(linked.map((subject) => subject.subjectId)).toStrictEqual([SUBJECT_ID]);
-        await expect(run((ctx) => consentReads(ctx).findSubjectsByExternalId("user_nobody"))).resolves.toStrictEqual([]);
+        await run((ctx) => consentWrites(ctx).recordDecision(writeOf(decision())));
+        await run((ctx) =>
+            consentWrites(ctx).linkSubject(
+                SUBJECT_ID,
+                { externalId: "user_7", identityProvider: "app", linkedAt: 5 },
+                { action: "subject.linked", at: 5, detail: "app", subjectId: SUBJECT_ID },
+            ),
+        );
+
+        const linked = await run((ctx) =>
+            consentWrites(ctx).linkSubject(
+                SUBJECT_ID,
+                { externalId: "user_8", identityProvider: "app", linkedAt: 6 },
+                { action: "subject.linked", at: 6, detail: "app", subjectId: SUBJECT_ID },
+            ),
+        );
+        const audits = await run((ctx) => ctx.db.query("consent_audit").collect());
+
+        expect(linked).toBe(false);
+        expect(audits).toHaveLength(2);
     });
 
     it("writes nothing when the subject to link does not exist", async () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
-        await run((ctx) => consentWrites(ctx).linkSubject("sub_missing", { externalId: "user_7", identityProvider: "app", linkedAt: 5 }));
+        const linked = await run((ctx) =>
+            consentWrites(ctx).linkSubject(
+                "sub_missing",
+                { externalId: "user_7", identityProvider: "app", linkedAt: 5 },
+                { action: "subject.linked", at: 5, detail: "app", subjectId: "sub_missing" },
+            ),
+        );
 
+        expect(linked).toBe(false);
         await expect(run((ctx) => ctx.db.query("consent_subject").collect())).resolves.toStrictEqual([]);
-    });
-
-    it("appends an audit entry for each call", async () => {
-        expect.assertions(1);
-
-        await run((ctx) => consentWrites(ctx).insertAudit({ action: "consent.recorded", at: 9, detail: "cns_1", subjectId: SUBJECT_ID }));
-
-        const rows = await run((ctx) => ctx.db.query("consent_audit").collect());
-
-        expect(
-            rows.map(({ action, at, detail, subjectId }) => {
-                return { action, at, detail, subjectId };
-            }),
-        ).toStrictEqual([{ action: "consent.recorded", at: 9, detail: "cns_1", subjectId: SUBJECT_ID }]);
     });
 });
