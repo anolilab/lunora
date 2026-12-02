@@ -321,8 +321,8 @@ interface LinkInput {
  * The provider a link names, once the request has proved it. The API key is trusted as sent. Otherwise a verified
  * token names the user, and the body may name a provider only when the token names the same one.
  */
-const proveLink = async (request: Request, link: LinkInput, deps: LinkDeps): Promise<Response | { readonly provider?: string }> => {
-    if (bearerMatches(request.headers.get("authorization"), deps.apiKey) || !deps.requireVerifiedLinks) {
+const proveLink = async (link: LinkInput, deps: LinkDeps, keyed: boolean): Promise<Response | { readonly provider?: string }> => {
+    if (keyed || !deps.requireVerifiedLinks) {
         return { provider: link.identityProvider };
     }
 
@@ -363,7 +363,9 @@ const patchSubject = async (request: Request, subjectId: string, deps: LinkDeps)
         return validationFailure(parsed.issues);
     }
 
-    const proof = await proveLink(request, parsed.output, deps);
+    // A server with the API key links without proof. Any other caller must hold the subject's proof cookie.
+    const keyed = bearerMatches(request.headers.get("authorization"), deps.apiKey);
+    const proof = await proveLink(parsed.output, deps, keyed);
 
     if (proof instanceof Response) {
         return proof;
@@ -377,9 +379,6 @@ const patchSubject = async (request: Request, subjectId: string, deps: LinkDeps)
     if (subject === undefined) {
         return failure(404, "The subject does not exist", "SUBJECT_NOT_FOUND");
     }
-
-    // A server with the API key links without proof. Any other caller must hold the subject's proof cookie.
-    const keyed = bearerMatches(request.headers.get("authorization"), deps.apiKey);
 
     if (!keyed && !(await holdsProof(request, subjectId, subject.secretHash))) {
         return failure(401, "The subject's proof cookie is required to link it", "SUBJECT_PROOF_REQUIRED");
