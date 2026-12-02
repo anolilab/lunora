@@ -132,6 +132,24 @@ describe("post /c15t/subjects validation", () => {
         expect(records.size).toBe(0);
     });
 
+    it("refuses a subject ID too short to be unguessable, and stores nothing", async () => {
+        const { api, records } = setup();
+
+        const response = await api(postJson({ ...required(bannerExchanges[0]).body, subjectId: "sub_2jv6z8n4q9" }));
+
+        expect(response.status).toBe(400);
+        await expect(readWire(response)).resolves.toMatchObject({ cause: { code: "INPUT_VALIDATION_FAILED" } });
+        expect(records.size).toBe(0);
+    });
+
+    it("accepts the shortest subject ID the floor allows", async () => {
+        const { api } = setup();
+
+        const response = await api(postJson({ ...required(bannerExchanges[0]).body, subjectId: `sub_${"2".repeat(17)}` }));
+
+        expect(response.status).toBe(200);
+    });
+
     it("refuses a givenAt more than ten minutes ahead of the server clock, and stores nothing", async () => {
         const { api, records } = setup();
         const ahead = { ...required(bannerExchanges[0]).body, givenAt: NOW + 11 * 60_000 };

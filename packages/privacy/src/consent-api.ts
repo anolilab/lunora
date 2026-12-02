@@ -5,7 +5,7 @@
  */
 import { patchSubjectInputSchema, subjectCookieBannerInputSchema, subjectIdSchema } from "@c15t/schema";
 import type { BaseIssue } from "valibot";
-import { safeParse } from "valibot";
+import { minLength, object, pipe, safeParse } from "valibot";
 
 import type { IdentityVerifier } from "./consent-identity";
 import { bearerMatches, createIdentityVerifier } from "./consent-identity";
@@ -38,6 +38,9 @@ const API_VERSION = "3.3.0";
 const CLOCK_TOLERANCE_MS = 600_000;
 
 const SUBJECT_ROUTE = /^\/subjects\/(?<id>[^/]+)$/u;
+
+/** `sub_` and 17 base58 characters: the 96 random bits the client's generator puts in an ID. A shorter one is guessable. */
+const SUBJECT_ID_FLOOR = object({ subjectId: pipe(subjectIdSchema, minLength(21, "The subject ID is too short")) });
 
 const failure = (status: number, message: string, code: string): Response => Response.json({ cause: { code }, message }, { status });
 
@@ -93,6 +96,12 @@ const postSubject = async (request: Request, store: ConsentStore, policies: Cons
     }
 
     const input = parsed.output;
+
+    const floor = safeParse(SUBJECT_ID_FLOOR, input);
+
+    if (!floor.success) {
+        return validationFailure(floor.issues);
+    }
 
     // The banner models of the served packs are accepted. IAB needs its own policy handling and is refused.
     if (input.model === "iab") {
@@ -169,12 +178,13 @@ const consentItem = (record: ConsentRecord, ids: ReadonlySet<string>) => {
     };
 };
 
-const subjectView = (subject: ConsentSubject) =>
+/** The link names the external user, so the subject read shows it only to the API key. */
+const subjectView = (subject: ConsentSubject, keyed: boolean) =>
     withoutUndefined({
         createdAt: new Date(subject.createdAt).toISOString(),
-        externalId: subject.externalId,
+        externalId: keyed ? subject.externalId : undefined,
         id: subject.subjectId,
-        identityProvider: subject.identityProvider,
+        identityProvider: keyed ? subject.identityProvider : undefined,
     });
 
 /**
@@ -187,7 +197,13 @@ const newestFirst = (left: ConsentRecord, right: ConsentRecord): number => right
  * `isValid` is true when the newest decision of every requested type is under a pack being served. With no type
  * requested it is true, as the c15t backend answers it.
  */
-const getSubject = async (subjectId: string, store: ConsentStore, policies: ConsentPolicies, types: ReadonlyArray<string>): Promise<Response> => {
+const getSubject = async (
+    subjectId: string,
+    store: ConsentStore,
+    policies: ConsentPolicies,
+    types: ReadonlyArray<string>,
+    keyed: boolean,
+): Promise<Response> => {
     const id = safeParse(subjectIdSchema, subjectId);
 
     if (!id.success) {
@@ -210,7 +226,7 @@ const getSubject = async (subjectId: string, store: ConsentStore, policies: Cons
 
             return latest !== undefined && policies.ids.has(latest.policyId);
         }),
-        subject: subjectView(subject),
+        subject: subjectView(subject, keyed),
     });
 };
 
@@ -436,7 +452,9 @@ interface RouteDeps {
 
 const subjectRoute = async (request: Request, subjectId: string, deps: RouteDeps): Promise<Response> => {
     if (request.method === "GET") {
-        return getSubject(subjectId, deps.store, deps.policies, typeFilter(new URL(request.url).searchParams));
+        const keyed = bearerMatches(request.headers.get("authorization"), deps.apiKey);
+
+        return getSubject(subjectId, deps.store, deps.policies, typeFilter(new URL(request.url).searchParams), keyed);
     }
 
     if (request.method === "PATCH") {

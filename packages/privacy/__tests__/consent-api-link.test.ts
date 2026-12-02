@@ -58,7 +58,7 @@ describe("patch /c15t/subjects/:id", () => {
 
         const response = await api(send("PATCH", `/c15t/subjects/${subjectId}`, { externalId: "user_123", identityToken: token }));
         const body = await readWire(response);
-        const subject = await readWire(await api(send("GET", `/c15t/subjects/${subjectId}`)));
+        const subject = await readWire(await api(send("GET", `/c15t/subjects/${subjectId}`, undefined, bearer)));
 
         expect(response.status).toBe(200);
 
@@ -71,6 +71,35 @@ describe("patch /c15t/subjects/:id", () => {
 
         expect(subjects.get(subjectId)).toMatchObject({ externalId: "user_123" });
         expect(audits.at(-1)).toStrictEqual({ action: "subject.linked", at: NOW, detail: "capture-idp", subjectId });
+    });
+
+    it("leaves the link out of an unauthenticated subject read, so the subject ID alone does not reveal the user", async () => {
+        const { api } = setup();
+        const subjectId = await seedSubject(api);
+        const token = await signIdentityToken(defaultClaims("user_123", NOW), KEY);
+        await api(send("PATCH", `/c15t/subjects/${subjectId}`, { externalId: "user_123", identityToken: token }));
+
+        const response = await api(send("GET", `/c15t/subjects/${subjectId}`));
+        const body = await readWire(response);
+
+        expect(response.status).toBe(200);
+
+        expectContract(getSubjectOutputSchema, body);
+
+        expect(body).toMatchObject({ subject: { id: subjectId } });
+        expect(body.subject).not.toHaveProperty("externalId");
+        expect(body.subject).not.toHaveProperty("identityProvider");
+    });
+
+    it("leaves the link out when the subject read presents a key that is not the API key", async () => {
+        const { api } = setup();
+        const subjectId = await seedSubject(api);
+        const token = await signIdentityToken(defaultClaims("user_123", NOW), KEY);
+        await api(send("PATCH", `/c15t/subjects/${subjectId}`, { externalId: "user_123", identityToken: token }));
+
+        const body = await readWire(await api(send("GET", `/c15t/subjects/${subjectId}`, undefined, { authorization: `Bearer ${OTHER_KEY}` })));
+
+        expect(body.subject).not.toHaveProperty("externalId");
     });
 
     it("refuses a link with no token and no API key, and links nothing", async () => {
