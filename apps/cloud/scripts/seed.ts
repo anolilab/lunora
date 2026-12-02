@@ -208,7 +208,10 @@ const signIn = async (): Promise<string> => {
         headers: { "content-type": "application/json", origin: BASE_URL },
         method: "POST",
     });
-    const signUpBody = signUp.ok ? "" : await signUp.text();
+    // A body cut off after the headers must not abort the seed: the status alone still explains a refusal.
+    const signUpBody = signUp.ok
+        ? ""
+        : await signUp.text().catch((error: unknown) => `(body unreadable: ${error instanceof Error ? error.message : String(error)})`);
     const signUpFailure =
         signUp.ok || signUpBody.includes("USER_ALREADY_EXISTS") ? "" : `; the sign-up before it was refused: HTTP ${String(signUp.status)} ${signUpBody}`;
 
