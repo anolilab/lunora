@@ -1,4 +1,5 @@
 import { getSubjectOutputSchema, postSubjectOutputSchema, statusOutputSchema } from "@c15t/schema";
+import { recommendedPolicyRules } from "@c15t/schema/types";
 import { describe, expect, it } from "vitest";
 
 import type { ConsentRecord } from "../src/consent";
@@ -11,9 +12,21 @@ const iabExchange = captured.exchanges.find((exchange) => exchange.body.model ==
 // After every captured decision, so the refusal of a clock ahead of the client's does not reject them.
 const NOW = 1_796_040_000_000;
 
+const PROOF_COOKIE_SHAPE = /^c15t_proof=sub_[^;.]+\.[0-9a-f]{64}; Path=\/c15t; HttpOnly; Secure; SameSite=Lax; Max-Age=\d+$/u;
+const DIGEST_SHAPE = /^[0-9a-f]{32}$/u;
+
+/** A clock that moves on each reading, so decisions recorded in order are received in order. */
 const setup = () => {
     const memory = memoryConsentStore();
-    const api = createConsentApi({ now: () => NOW, store: memory.store });
+    let tick = 0;
+    const api = createConsentApi({
+        now: () => {
+            tick += 1;
+
+            return NOW + tick;
+        },
+        store: memory.store,
+    });
 
     return { api, ...memory };
 };
@@ -130,6 +143,60 @@ describe("post /c15t/subjects validation", () => {
         expect(response.status).toBe(400);
         await expect(readWire(response)).resolves.toMatchObject({ cause: { code: "INVALID_JSON" } });
         expect(records.size).toBe(0);
+    });
+
+    it("sets an HttpOnly proof cookie scoped to the route prefix when it creates the subject", async () => {
+        const { api } = setup();
+
+        const response = await api(postJson(required(bannerExchanges[0]).body));
+
+        expect(response.headers.get("set-cookie")).toMatch(PROOF_COOKIE_SHAPE);
+    });
+
+    it("sets no proof cookie on a retry, and stores only a digest of the secret", async () => {
+        const { api, subjects } = setup();
+        const exchange = required(bannerExchanges[0]);
+        const first = await api(postJson(exchange.body));
+        const retry = await api(postJson(exchange.body));
+        const secret = (first.headers.get("set-cookie") ?? "").split("; ")[0]?.split(".")[1] ?? "";
+
+        expect(retry.headers.get("set-cookie")).toBeNull();
+        expect(subjects.get(exchange.body.subjectId)?.secretHash).toMatch(DIGEST_SHAPE);
+        expect(subjects.get(exchange.body.subjectId)?.secretHash).not.toBe(secret);
+    });
+
+    it("keeps the client address and user agent when the pack's proof config asks for them", async () => {
+        const { api, records } = setup();
+
+        await api(
+            new Request("https://docs.example/c15t/subjects", {
+                body: JSON.stringify(required(bannerExchanges[0]).body),
+                headers: { "cf-connecting-ip": "203.0.113.7", "cf-ipcountry": "DE", "content-type": "application/json", "user-agent": "test-agent" },
+                method: "POST",
+            }),
+        );
+
+        expect([...records.values()]).toMatchObject([{ ipAddress: "203.0.113.7", userAgent: "test-agent" }]);
+    });
+
+    it("drops the client address and user agent when the pack's proof config does not keep them", async () => {
+        const rules = recommendedPolicyRules().map((rule) => {
+            return { ...rule, proof: { storeIp: false, storeLanguage: false, storeUserAgent: false } };
+        });
+        const memory = memoryConsentStore();
+        const api = createConsentApi({ now: () => NOW, policyRules: rules, store: memory.store });
+
+        await api(
+            new Request("https://docs.example/c15t/subjects", {
+                body: JSON.stringify(required(bannerExchanges[0]).body),
+                headers: { "cf-connecting-ip": "203.0.113.7", "cf-ipcountry": "DE", "content-type": "application/json", "user-agent": "test-agent" },
+                method: "POST",
+            }),
+        );
+        const [stored] = [...memory.records.values()];
+
+        expect(stored?.ipAddress).toBeUndefined();
+        expect(stored?.userAgent).toBeUndefined();
     });
 
     it("refuses a body over the size cap before it is parsed, and stores nothing", async () => {
@@ -295,9 +362,9 @@ describe("get /c15t/subjects/:id", () => {
         const { subjectId } = required(grant).body;
         await api(postJson(required(grant).body));
         await api(postJson(required(withdrawal).body));
-        const newestGivenAt = Math.max(...[...records.values()].map((record) => record.givenAt));
+        const newestRecordedAt = Math.max(...[...records.values()].map((record) => record.recordedAt));
 
-        retireWhere(records, (record) => record.givenAt === newestGivenAt);
+        retireWhere(records, (record) => record.recordedAt === newestRecordedAt);
 
         const body = await readWire(await api(get(`/c15t/subjects/${subjectId}?type=cookie_banner`)));
 

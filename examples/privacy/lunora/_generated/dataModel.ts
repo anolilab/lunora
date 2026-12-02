@@ -121,14 +121,17 @@ export interface Doc_consent_record {
     fingerprint?: string;
     givenAt: number;
     gpc?: boolean;
+    ipAddress?: string;
     language?: string;
     metadata?: string;
     policyId: string;
     preferences: string;
+    recordedAt: number;
     region?: string;
     subjectId: string;
     type: string;
     uiSource?: string;
+    userAgent?: string;
 }
 
 export interface Doc_consent_subject {
@@ -138,6 +141,7 @@ export interface Doc_consent_subject {
     externalId?: string;
     identityProvider?: string;
     linkedAt?: number;
+    secretHash?: string;
     subjectId: string;
 }
 
@@ -330,14 +334,17 @@ export interface Insert_consent_record {
     fingerprint?: string;
     givenAt: number;
     gpc?: boolean;
+    ipAddress?: string;
     language?: string;
     metadata?: string;
     policyId: string;
     preferences: string;
+    recordedAt: number;
     region?: string;
     subjectId: string;
     type: string;
     uiSource?: string;
+    userAgent?: string;
 }
 
 export interface Insert_consent_subject {
@@ -347,6 +354,7 @@ export interface Insert_consent_subject {
     externalId?: string;
     identityProvider?: string;
     linkedAt?: number;
+    secretHash?: string;
     subjectId: string;
 }
 

@@ -12,7 +12,7 @@ import { bearerMatches, createIdentityVerifier } from "./consent-identity";
 import type { ConsentPolicies, PolicyRules } from "./consent-policy";
 import { createConsentPolicies, initBody, policyIdFor } from "./consent-policy";
 import type { ConsentRecord, ConsentStore, ConsentSubject, RecordConsentResult } from "./consent-record";
-import { recordConsent } from "./consent-record";
+import { digestHex, recordConsent } from "./consent-record";
 
 interface ConsentApiOptions {
     /** Presented as the bearer token of the `Authorization` header. Gates the list and check routes, and may link a subject without a token. */
@@ -106,7 +106,39 @@ const orUndefined = <T>(value: null | T | undefined): T | undefined => value ?? 
 const withoutUndefined = <T extends Record<string, unknown>>(fields: T): Partial<T> =>
     Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Partial<T>;
 
-const postSubject = async (request: Request, store: ConsentStore, policies: ConsentPolicies, now: number): Promise<Response> => {
+/** The browser's proof of a subject: a cookie holding the subject ID and a secret only the browser keeps. */
+const PROOF_COOKIE = "c15t_proof";
+const PROOF_MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
+const NO_PROOF = { storeIp: false, storeUserAgent: false };
+
+// eslint-disable-next-line n/no-unsupported-features/node-builtins -- WebCrypto is a global on Node 22 and workerd; the rule reads the bare name as node:crypto
+const newSecret = (): string => [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+
+const cookieValue = (header: null | string, name: string): string | undefined =>
+    header
+        ?.split(";")
+        .map((pair) => pair.trim())
+        .find((pair) => pair.startsWith(`${name}=`))
+        ?.slice(name.length + 1);
+
+/** Whether the request carries the secret whose digest the subject stores. A subject without a digest has no proof. */
+const holdsProof = async (request: Request, subjectId: string, storedDigest: string | undefined): Promise<boolean> => {
+    const presented = cookieValue(request.headers.get("cookie"), PROOF_COOKIE);
+    const separator = presented?.indexOf(".") ?? -1;
+
+    if (presented === undefined || storedDigest === undefined || separator < 0 || presented.slice(0, separator) !== subjectId) {
+        return false;
+    }
+
+    return (await digestHex(presented.slice(separator + 1))) === storedDigest;
+};
+
+/** The field when the pack's proof config keeps it, and the request carries it. */
+const kept = (value: null | string, keep: boolean): string | undefined => (keep && value !== null ? value : undefined);
+
+const postSubject = async (request: Request, deps: RouteDeps): Promise<Response> => {
+    const { policies, store } = deps;
+    const now = deps.now();
     const read = await readJson(request);
 
     if (read instanceof Response) {
@@ -158,15 +190,22 @@ const postSubject = async (request: Request, store: ConsentStore, policies: Cons
     // Under the Global Privacy Control signal the pack's listed categories are refused, whatever the client sent.
     const refused = input.gpc === true ? (policies.gpcDenied.get(policyId) ?? []) : [];
     const preferences = Object.fromEntries(Object.entries(input.preferences).map(([category, granted]) => [category, granted && !refused.includes(category)]));
+    const proof = policies.proof.get(policyId) ?? NO_PROOF;
+
+    // A new subject takes a secret. Its digest is stored, and the secret goes back to the browser in a cookie.
+    const secret = (await store.findSubject(input.subjectId)) === undefined ? newSecret() : undefined;
+    const secretHash = secret === undefined ? undefined : await digestHex(secret);
 
     const result: RecordConsentResult = await recordConsent(
         store,
         {
             host: input.domain,
+            ipAddress: kept(request.headers.get("cf-connecting-ip"), proof.storeIp),
             policyId,
             preferences,
             subjectId: input.subjectId,
             type: input.type,
+            userAgent: kept(request.headers.get("user-agent"), proof.storeUserAgent),
             givenAt: input.givenAt,
             choice: orUndefined(input.choice),
             consentAction: orUndefined(input.consentAction),
@@ -179,9 +218,10 @@ const postSubject = async (request: Request, store: ConsentStore, policies: Cons
             uiSource: orUndefined(input.uiSource),
         },
         now,
+        secretHash,
     );
 
-    return Response.json({
+    const response = Response.json({
         appliedPreferences: result.record.preferences,
         consentId: result.record.consentId,
         domain: input.domain,
@@ -193,6 +233,18 @@ const postSubject = async (request: Request, store: ConsentStore, policies: Cons
         type: result.record.type,
         uiSource: result.record.uiSource,
     });
+
+    // Set only when the stored subject holds this request's digest: a racing first request may have stored its own.
+    const storedSubject = secret === undefined ? undefined : await store.findSubject(input.subjectId);
+
+    if (secret !== undefined && storedSubject?.secretHash === secretHash) {
+        response.headers.append(
+            "set-cookie",
+            `${PROOF_COOKIE}=${input.subjectId}.${secret}; Path=${deps.cookiePath}; HttpOnly; Secure; SameSite=Lax; Max-Age=${String(PROOF_MAX_AGE_SECONDS)}`,
+        );
+    }
+
+    return response;
 };
 
 const consentItem = (record: ConsentRecord, ids: ReadonlySet<string>) => {
@@ -217,10 +269,10 @@ const subjectView = (subject: ConsentSubject, keyed: boolean) =>
     });
 
 /**
- * Newest first. Equal times break on the consent id, so the latest decision does not depend on the order the store
- * returns rows in.
+ * Newest first by the server's receipt time, so a client clock cannot make an older withdrawal the latest decision.
+ * Equal receipt times break on the consent id, so the order does not depend on the store.
  */
-const newestFirst = (left: ConsentRecord, right: ConsentRecord): number => right.givenAt - left.givenAt || left.consentId.localeCompare(right.consentId);
+const newestFirst = (left: ConsentRecord, right: ConsentRecord): number => right.recordedAt - left.recordedAt || left.consentId.localeCompare(right.consentId);
 
 /**
  * `isValid` is true when the newest decision of every requested type is under a pack being served. With no type
@@ -324,6 +376,13 @@ const patchSubject = async (request: Request, subjectId: string, deps: LinkDeps)
 
     if (subject === undefined) {
         return failure(404, "The subject does not exist", "SUBJECT_NOT_FOUND");
+    }
+
+    // A server with the API key links without proof. Any other caller must hold the subject's proof cookie.
+    const keyed = bearerMatches(request.headers.get("authorization"), deps.apiKey);
+
+    if (!keyed && !(await holdsProof(request, subjectId, subject.secretHash))) {
+        return failure(401, "The subject's proof cookie is required to link it", "SUBJECT_PROOF_REQUIRED");
     }
 
     if (subject.externalId !== undefined && subject.externalId !== externalId) {
@@ -472,6 +531,8 @@ const checkRoute = async (searchParams: URLSearchParams, store: ConsentStore, po
 /** What every route reads. Built once per handler, so a request only adds its own clock reading. */
 interface RouteDeps {
     readonly apiKey?: string;
+    /** The path the proof cookie is scoped to: the route prefix, so the cookie goes to the consent routes only. */
+    readonly cookiePath: string;
     readonly now: () => number;
     readonly policies: ConsentPolicies;
     readonly requireVerifiedLinks: boolean;
@@ -503,7 +564,7 @@ const collectionRoute = async (request: Request, path: string, searchParams: URL
     const keyed = bearerMatches(request.headers.get("authorization"), deps.apiKey);
 
     if (request.method === "POST" && path === "/subjects") {
-        return postSubject(request, deps.store, deps.policies, deps.now());
+        return postSubject(request, deps);
     }
 
     if (request.method === "GET" && path === "/status") {
@@ -540,6 +601,7 @@ const createConsentApi = (options: ConsentApiOptions): Handler => {
     const base = withoutTrailingSlashes(options.basePath ?? "/c15t");
     const deps: RouteDeps = {
         apiKey: options.apiKey,
+        cookiePath: base === "" ? "/" : base,
         now: options.now ?? Date.now,
         policies: createConsentPolicies(options.policyRules),
         requireVerifiedLinks: options.requireVerifiedLinks ?? true,

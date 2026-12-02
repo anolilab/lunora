@@ -38,14 +38,17 @@ const consentExtension: SchemaExtension<Record<"audit" | "domain" | "record" | "
             fingerprint: v.optional(v.string()),
             givenAt: v.number(),
             gpc: v.optional(v.boolean()),
+            ipAddress: v.optional(v.string()),
             language: v.optional(v.string()),
             metadata: v.optional(v.string()),
             policyId: v.string(),
             preferences: v.string(),
+            recordedAt: v.number(),
             region: v.optional(v.string()),
             subjectId: v.string(),
             type: v.string(),
             uiSource: v.optional(v.string()),
+            userAgent: v.optional(v.string()),
         })
             .index("byConsentId", ["consentId"])
             .index("bySubject", ["subjectId", "givenAt"]),
@@ -55,6 +58,7 @@ const consentExtension: SchemaExtension<Record<"audit" | "domain" | "record" | "
             externalId: v.optional(v.string()),
             identityProvider: v.optional(v.string()),
             linkedAt: v.optional(v.number()),
+            secretHash: v.optional(v.string()),
             subjectId: v.string(),
         })
             .index("bySubjectId", ["subjectId"])

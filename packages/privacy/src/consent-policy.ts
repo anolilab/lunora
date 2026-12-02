@@ -12,6 +12,12 @@ type ConsentManifest = Awaited<ReturnType<typeof buildConsentManifestFromConfig>
 
 type InitBody = ReturnType<typeof resolveInitFromManifest>;
 
+/** Which request fields a pack's records keep. Off unless the pack's proof config turns them on. */
+interface ProofConfig {
+    readonly storeIp: boolean;
+    readonly storeUserAgent: boolean;
+}
+
 interface ConsentPolicies {
     /** The categories each pack refuses under the Global Privacy Control signal, keyed by pack id. */
     readonly gpcDenied: ReadonlyMap<string, ReadonlyArray<string>>;
@@ -19,6 +25,8 @@ interface ConsentPolicies {
     readonly ids: ReadonlySet<string>;
     /** A rule set that does not build is reported on the manifest as `policyFailure`, so this never rejects. */
     readonly manifest: Promise<ConsentManifest>;
+    /** The proof config of each pack, keyed by pack id. */
+    readonly proof: ReadonlyMap<string, ProofConfig>;
 }
 
 const createConsentPolicies = (rules: PolicyRules = recommendedPolicyRules()): ConsentPolicies => {
@@ -26,6 +34,7 @@ const createConsentPolicies = (rules: PolicyRules = recommendedPolicyRules()): C
         gpcDenied: new Map(rules.map((rule) => [rule.id, rule.privacySignals?.gpc?.denyCategories ?? []])),
         ids: new Set(rules.map((rule) => rule.id)),
         manifest: buildConsentManifestFromConfig({ hosting: "self-hosted", policyRules: rules }),
+        proof: new Map(rules.map((rule) => [rule.id, { storeIp: rule.proof?.storeIp === true, storeUserAgent: rule.proof?.storeUserAgent === true }])),
     };
 };
 

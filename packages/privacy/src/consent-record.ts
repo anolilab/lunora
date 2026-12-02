@@ -17,24 +17,32 @@ interface ConsentRecord {
     readonly fingerprint?: string;
     readonly givenAt: number;
     readonly gpc?: boolean;
+    /** The client address, stored only when the pack's proof config asks for it. */
+    readonly ipAddress?: string;
     readonly language?: string;
     readonly metadata?: JsonObject;
     readonly policyId: string;
     readonly preferences: Readonly<Record<string, boolean>>;
+    /** The server's clock when the decision was received. The latest decision is the newest by this time. */
+    readonly recordedAt: number;
     readonly region?: string;
     readonly subjectId: string;
     readonly type: string;
     readonly uiSource?: string;
+    /** The request's user agent, stored only when the pack's proof config asks for it. */
+    readonly userAgent?: string;
 }
 
-/** What the request states. The host is resolved to a domain row, so the input carries it instead of `domainId`. */
-type ConsentInput = Omit<ConsentRecord, "consentId" | "domainId"> & { readonly host: string };
+/** What the request states. The host is resolved to a domain row, and the server sets the receipt time. */
+type ConsentInput = Omit<ConsentRecord, "consentId" | "domainId" | "recordedAt"> & { readonly host: string };
 
 interface ConsentSubject {
     readonly createdAt: number;
     readonly externalId?: string;
     readonly identityProvider?: string;
     readonly linkedAt?: number;
+    /** A `digestHex` of the secret the browser holds in its proof cookie. Absent for a subject without one. */
+    readonly secretHash?: string;
     readonly subjectId: string;
 }
 
@@ -112,10 +120,10 @@ const consentIdFor = async (input: Pick<ConsentRecord, "domainId" | "givenAt" | 
     `cns_${await digestHex(JSON.stringify([input.subjectId, input.domainId, input.policyId, input.givenAt]))}`;
 
 /**
- * Store one decision. The subject and the domain are created on first use. Retrying the same decision returns
- * the stored record and writes no audit entry.
+ * Store one decision. The subject and the domain are created on first use, and a new subject takes `secretHash`.
+ * Retrying the same decision returns the stored record and writes no audit entry.
  */
-const recordConsent = async (store: ConsentStore, input: ConsentInput, now: number): Promise<RecordConsentResult> => {
+const recordConsent = async (store: ConsentStore, input: ConsentInput, now: number, secretHash?: string): Promise<RecordConsentResult> => {
     const { host, ...fields } = input;
     const domainId = await domainIdFor(host);
     const consentId = await consentIdFor({ domainId, givenAt: input.givenAt, policyId: input.policyId, subjectId: input.subjectId });
@@ -123,8 +131,8 @@ const recordConsent = async (store: ConsentStore, input: ConsentInput, now: numb
     return store.recordDecision({
         audit: { action: "consent.recorded", at: now, detail: consentId, subjectId: input.subjectId },
         domain: { domainId, host: host.toLowerCase() },
-        record: { ...fields, consentId, domainId },
-        subject: { createdAt: now, subjectId: input.subjectId },
+        record: { ...fields, consentId, domainId, recordedAt: now },
+        subject: { createdAt: now, subjectId: input.subjectId, ...(secretHash === undefined ? {} : { secretHash }) },
     });
 };
 
@@ -140,4 +148,4 @@ export type {
     JsonObject,
     RecordConsentResult,
 };
-export { consentIdFor, domainIdFor, recordConsent };
+export { consentIdFor, digestHex, domainIdFor, recordConsent };

@@ -20,12 +20,23 @@ const API_KEY = "server-side-api-key-0123456789";
 // After every captured decision, so the refusal of a clock ahead of the client's does not reject them.
 const NOW = 1_796_040_000_000;
 
+/** A clock that moves on each reading, so decisions recorded in order are received in order. */
+const ticking = (): (() => number) => {
+    let tick = 0;
+
+    return () => {
+        tick += 1;
+
+        return NOW + tick;
+    };
+};
+
 const setup = (overrides: Partial<ConsentApiOptions> = {}) => {
     const memory = memoryConsentStore();
     const api = createConsentApi({
         apiKey: API_KEY,
         identitySigningKey: KEY,
-        now: () => NOW,
+        now: ticking(),
         store: memory.store,
         ...overrides,
     });
@@ -42,12 +53,23 @@ const send = (method: string, path: string, body?: unknown, headers: Record<stri
 
 const bearer = { authorization: `Bearer ${API_KEY}` };
 
-/** Stores the first banner decision, so the subject exists to link. */
+/** The proof cookie value each seeded subject was given, by subject ID. */
+const proofs = new Map<string, string>();
+
+/** Stores the first banner decision, so the subject exists to link, and keeps the proof cookie it was given. */
 const seedSubject = async (api: (request: Request) => Promise<Response>): Promise<string> => {
     const exchange = required(bannerExchanges[0]);
-    await api(send("POST", "/c15t/subjects", exchange.body));
+    const response = await api(send("POST", "/c15t/subjects", exchange.body));
+    const setCookie = response.headers.get("set-cookie") ?? "";
+
+    proofs.set(exchange.body.subjectId, setCookie.split(";")[0]?.slice("c15t_proof=".length) ?? "");
 
     return exchange.body.subjectId;
+};
+
+/** The request headers that carry the browser's proof of the subject, the cookie a visitor's browser holds. */
+const withProof = (subjectId: string): Record<string, string> => {
+    return { cookie: `c15t_proof=${proofs.get(subjectId) ?? ""}` };
 };
 
 describe("patch /c15t/subjects/:id", () => {
@@ -56,7 +78,7 @@ describe("patch /c15t/subjects/:id", () => {
         const subjectId = await seedSubject(api);
         const token = await signIdentityToken(defaultClaims("user_123", NOW), KEY);
 
-        const response = await api(send("PATCH", `/c15t/subjects/${subjectId}`, { externalId: "user_123", identityToken: token }));
+        const response = await api(send("PATCH", `/c15t/subjects/${subjectId}`, { externalId: "user_123", identityToken: token }, withProof(subjectId)));
         const body = await readWire(response);
         const subject = await readWire(await api(send("GET", `/c15t/subjects/${subjectId}`, undefined, bearer)));
 
@@ -70,7 +92,7 @@ describe("patch /c15t/subjects/:id", () => {
         expectContract(getSubjectOutputSchema, subject);
 
         expect(subjects.get(subjectId)).toMatchObject({ externalId: "user_123" });
-        expect(audits.at(-1)).toStrictEqual({ action: "subject.linked", at: NOW, detail: "capture-idp", subjectId });
+        expect(audits.at(-1)).toMatchObject({ action: "subject.linked", detail: "capture-idp", subjectId });
     });
 
     it("leaves the link out of an unauthenticated subject read, so the subject ID alone does not reveal the user", async () => {
@@ -168,9 +190,54 @@ describe("patch /c15t/subjects/:id", () => {
         const { api } = setup({ requireVerifiedLinks: false });
         const subjectId = await seedSubject(api);
 
-        const response = await api(send("PATCH", `/c15t/subjects/${subjectId}`, { externalId: "user_123" }));
+        const response = await api(send("PATCH", `/c15t/subjects/${subjectId}`, { externalId: "user_123" }, withProof(subjectId)));
 
         expect(response.status).toBe(200);
+    });
+
+    it("refuses a verified link from a caller without the subject's proof cookie, and links nothing", async () => {
+        const { api, subjects } = setup();
+        const subjectId = await seedSubject(api);
+        const token = await signIdentityToken(defaultClaims("user_123", NOW), KEY);
+
+        const response = await api(send("PATCH", `/c15t/subjects/${subjectId}`, { externalId: "user_123", identityToken: token }));
+
+        expect(response.status).toBe(401);
+        await expect(readWire(response)).resolves.toMatchObject({ cause: { code: "SUBJECT_PROOF_REQUIRED" } });
+        expect(subjects.get(subjectId)?.externalId).toBeUndefined();
+    });
+
+    it("refuses a proof cookie whose secret is not the one the subject stores, and links nothing", async () => {
+        const { api, subjects } = setup();
+        const subjectId = await seedSubject(api);
+        const token = await signIdentityToken(defaultClaims("user_123", NOW), KEY);
+
+        const response = await api(
+            send(
+                "PATCH",
+                `/c15t/subjects/${subjectId}`,
+                { externalId: "user_123", identityToken: token },
+                { cookie: `c15t_proof=${subjectId}.${"0".repeat(64)}` },
+            ),
+        );
+
+        expect(response.status).toBe(401);
+        await expect(readWire(response)).resolves.toMatchObject({ cause: { code: "SUBJECT_PROOF_REQUIRED" } });
+        expect(subjects.get(subjectId)?.externalId).toBeUndefined();
+    });
+
+    it("refuses a proof cookie that names another subject, even with the right secret", async () => {
+        const { api, subjects } = setup();
+        const subjectId = await seedSubject(api);
+        const secret = (proofs.get(subjectId) ?? "").split(".")[1] ?? "";
+        const token = await signIdentityToken(defaultClaims("user_123", NOW), KEY);
+
+        const response = await api(
+            send("PATCH", `/c15t/subjects/${subjectId}`, { externalId: "user_123", identityToken: token }, { cookie: `c15t_proof=sub_other.${secret}` }),
+        );
+
+        expect(response.status).toBe(401);
+        expect(subjects.get(subjectId)?.externalId).toBeUndefined();
     });
 
     it("refuses a body that is not JSON", async () => {
@@ -369,5 +436,18 @@ describe("get /c15t/consents/check", () => {
 
         expect(listedCloneFirst).toStrictEqual(listedOriginalFirst);
         expect(listedOriginalFirst).toMatchObject({ cookie_banner: { hasConsent: expected } });
+    });
+
+    it("reports a withdrawal received last as the latest decision, even when its givenAt is earlier than the grant's", async () => {
+        const { api } = setup();
+        const [grant, withdrawal] = bannerExchanges.filter((exchange) => exchange.scenario === "returning-withdraw-reject-all");
+        const { subjectId } = required(grant).body;
+        await api(send("POST", "/c15t/subjects", required(grant).body));
+        await api(send("PATCH", `/c15t/subjects/${subjectId}`, { externalId: "user_123" }, bearer));
+        await api(send("POST", "/c15t/subjects", { ...required(withdrawal).body, givenAt: Number(required(grant).body.givenAt) - 60_000 }));
+
+        const body = await readWire(await api(send("GET", CHECK_BANNER_PATH, undefined, bearer)));
+
+        expect(body).toStrictEqual({ results: { cookie_banner: { hasConsent: false, isLatestPolicy: true } } });
     });
 });

@@ -551,7 +551,7 @@ interface ConsentDomain {
 ### `ConsentInput` (type)
 
 ```ts
-type ConsentInput = Omit<ConsentRecord, "consentId" | "domainId"> & {
+type ConsentInput = Omit<ConsentRecord, "consentId" | "domainId" | "recordedAt"> & {
     readonly host: string;
 };
 ```
@@ -578,13 +578,16 @@ interface ConsentRecord {
     readonly fingerprint?: string;
     readonly givenAt: number;
     readonly gpc?: boolean;
+    readonly ipAddress?: string;
     readonly language?: string;
     readonly metadata?: JsonObject;
     readonly policyId: string;
     readonly preferences: Readonly<Record<string, boolean>>;
+    readonly recordedAt: number;
     readonly region?: string;
     readonly subjectId: string;
     readonly type: string;
+    readonly userAgent?: string;
     readonly uiSource?: string;
 }
 ```
@@ -610,6 +613,7 @@ interface ConsentSubject {
     readonly externalId?: string;
     readonly identityProvider?: string;
     readonly linkedAt?: number;
+    readonly secretHash?: string;
     readonly subjectId: string;
 }
 ```
@@ -667,7 +671,7 @@ const domainIdFor: (host: string) => Promise<string>;
 ### `recordConsent` (const)
 
 ```ts
-const recordConsent: (store: ConsentStore, input: ConsentInput, now: number) => Promise<RecordConsentResult>;
+const recordConsent: (store: ConsentStore, input: ConsentInput, now: number, secretHash?: string) => Promise<RecordConsentResult>;
 ```
 
 ## `@lunora/privacy/de`

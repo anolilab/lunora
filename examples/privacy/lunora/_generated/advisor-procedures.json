@@ -105,7 +105,7 @@
       "file": "consent",
       "hasEmailArg": false,
       "kind": "query",
-      "line": 239,
+      "line": 247,
       "visibility": "internal"
     },
     {
@@ -132,7 +132,7 @@
       "file": "consent",
       "hasEmailArg": false,
       "kind": "query",
-      "line": 243,
+      "line": 251,
       "visibility": "internal"
     },
     {
@@ -159,7 +159,7 @@
       "file": "consent",
       "hasEmailArg": false,
       "kind": "query",
-      "line": 247,
+      "line": 255,
       "visibility": "internal"
     },
     {
@@ -186,7 +186,7 @@
       "file": "consent",
       "hasEmailArg": false,
       "kind": "query",
-      "line": 251,
+      "line": 259,
       "visibility": "internal"
     },
     {
@@ -213,7 +213,7 @@
       "file": "consent",
       "hasEmailArg": false,
       "kind": "mutation",
-      "line": 253,
+      "line": 261,
       "visibility": "internal"
     },
     {
@@ -240,7 +240,7 @@
       "file": "consent",
       "hasEmailArg": false,
       "kind": "mutation",
-      "line": 257,
+      "line": 265,
       "visibility": "internal"
     },
     {

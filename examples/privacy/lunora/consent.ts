@@ -40,6 +40,7 @@ const subjectOf = (row: Document_<"consent_subject">) =>
         externalId: row.externalId,
         identityProvider: row.identityProvider,
         linkedAt: row.linkedAt,
+        secretHash: row.secretHash,
         subjectId: row.subjectId,
     });
 
@@ -53,14 +54,17 @@ const recordOf = (row: Document_<"consent_record">): ConsentRecord =>
         fingerprint: row.fingerprint,
         givenAt: row.givenAt,
         gpc: row.gpc,
+        ipAddress: row.ipAddress,
         language: row.language,
         metadata: jsonObjectOf(row.metadata),
         policyId: row.policyId,
         preferences: JSON.parse(row.preferences) as Record<string, boolean>,
+        recordedAt: row.recordedAt,
         region: row.region,
         subjectId: row.subjectId,
         type: row.type,
         uiSource: row.uiSource,
+        userAgent: row.userAgent,
     });
 
 const subjectRow = async (ctx: Reader, subjectId: string) =>
@@ -197,14 +201,17 @@ const RECORD = v.object({
     fingerprint: v.optional(v.string()),
     givenAt: v.number(),
     gpc: v.optional(v.boolean()),
+    ipAddress: v.optional(v.string()),
     language: v.optional(v.string()),
     metadata: v.optional(JSON_OBJECT),
     policyId: v.string(),
     preferences: v.record(v.string(), v.boolean()),
+    recordedAt: v.number(),
     region: v.optional(v.string()),
     subjectId: v.string(),
     type: v.string(),
     uiSource: v.optional(v.string()),
+    userAgent: v.optional(v.string()),
 });
 
 const SUBJECT = v.object({
@@ -212,6 +219,7 @@ const SUBJECT = v.object({
     externalId: v.optional(v.string()),
     identityProvider: v.optional(v.string()),
     linkedAt: v.optional(v.number()),
+    secretHash: v.optional(v.string()),
     subjectId: v.string(),
 });
 
