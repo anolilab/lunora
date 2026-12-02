@@ -136,6 +136,14 @@ interface AuthAdmin {
     deleteOrgRole?: (input: { roleId: string }) => Promise<void>;
     deletePasskey?: (input: { passkeyId: string }) => Promise<void>;
     disableTwoFactor?: (input: { userId: string }) => Promise<void>;
+    ensureUser?: (input: {
+        data?: Record<string, unknown>;
+        email: string;
+        emailVerified?: boolean;
+        name: string;
+        password?: string;
+        role?: string | string[];
+    }) => Promise<{ created: boolean; user: AuthUser }>;
     impersonateUser?: (input: { userId: string }) => Promise<AuthImpersonation>;
     inviteMember?: (input: { email: string; inviterId?: string; organizationId: string; role?: string }) => Promise<Record<string, unknown>>;
     listAccounts?: (input: { userId: string }) => Promise<Record<string, unknown>[]>;
@@ -319,6 +327,19 @@ const requestedIds = (input: unknown): Record<string, string> => {
     return ids;
 };
 
+/**
+ * `ensureUser` answers `{ created, user }`; every other op answers the row itself, which is what the audit row reads. One
+ * ensure event covers a create, a password rewrite and a no-op, so its flags tell them apart, never carrying the password.
+ * Chosen by the event, never by shape: a created user's app fields may be named `created` and `user` too.
+ */
+const unwrapEnsured = (event: string, answer: unknown, input: unknown): { flags: Record<string, boolean>; result: unknown } => {
+    if (event !== "admin-user-ensure" || typeof answer !== "object" || answer === null || !("created" in answer) || !("user" in answer)) {
+        return { flags: {}, result: answer };
+    }
+
+    return { flags: { created: answer.created === true, passwordSet: stringField(input, "password") !== undefined }, result: answer.user };
+};
+
 /** How the audited operation ended: with the plane's result, or refused with an error code. */
 type AuditSettlement = { code: string | undefined; outcome: "failure" } | { outcome: "success"; result: unknown };
 
@@ -353,7 +374,9 @@ const buildAuditEntry = (
         return { ...base, outcome: "failure" };
     }
 
-    const { result } = settlement;
+    const { flags, result } = unwrapEnsured(audit.event, settlement.result, input);
+
+    Object.assign(detail, flags);
 
     // A team, member or custom-role update names only its item; the row it returns carries the organization.
     const resultOrganizationId = audit.event.startsWith("org-") && detail["organizationId"] === undefined ? stringField(result, "organizationId") : undefined;
@@ -413,6 +436,7 @@ const AUTH_ADMIN_ERROR_STATUS: Record<string, number> = {
     ACCOUNT_NOT_FOUND: 404,
     API_KEY_NOT_FOUND: 404,
     API_KEY_STORAGE_UNSUPPORTED: 409,
+    EMAIL_PASSWORD_DISABLED: 409,
     INVITATION_NOT_FOUND: 404,
     INVITER_REQUIRED: 400,
     LAST_ORGANIZATION_OWNER: 409,
@@ -425,6 +449,7 @@ const AUTH_ADMIN_ERROR_STATUS: Record<string, number> = {
     PASSKEY_NOT_FOUND: 404,
     PASSWORD_TOO_LONG: 400,
     PASSWORD_TOO_SHORT: 400,
+    ROLE_REQUIRED: 400,
     SESSION_NOT_FOUND: 404,
     SIGN_UP_INVITATION_NOT_FOUND: 404,
     TEAM_MEMBER_NOT_FOUND: 404,
@@ -481,12 +506,13 @@ const optionalBodyObject = (body: Record<string, unknown>, field: string): Recor
 /**
  * Read + validate a required `role` off a body. Rejects a missing role AND an
  * empty/whitespace one — `setRole("")` would otherwise clear the user's role
- * rather than being a no-op.
+ * rather than being a no-op. An array is serialized comma-joined, so `[]` or a
+ * blank entry is the same blank role.
  */
 const requireRole = (body: Record<string, unknown>): string | string[] => {
     const role = parseRoleInput(body["role"]);
 
-    if (role === undefined || (typeof role === "string" && role.trim() === "")) {
+    if (role === undefined || (Array.isArray(role) ? role.length === 0 || role.some((entry) => entry.trim() === "") : role.trim() === "")) {
         throw new LunoraError("`role` is required", { code: "BAD_REQUEST", status: 400 });
     }
 
@@ -676,6 +702,28 @@ const AUTH_ROUTES: Record<string, AuthRouteDescriptor> = {
         },
         http: "POST",
         method: "createUser",
+    },
+    [`${AUTH_BASE}/users/ensure`]: {
+        audit: { event: "admin-user-ensure", resultId: "targetUserId", role: true },
+        build: ({ body }) => {
+            const { emailVerified } = body;
+
+            if (emailVerified !== undefined && typeof emailVerified !== "boolean") {
+                throw new LunoraError("`emailVerified` must be a boolean", { code: "BAD_REQUEST", status: 400 });
+            }
+
+            return {
+                data: optionalBodyObject(body, "data"),
+                email: requireBodyString(body, "email"),
+                emailVerified,
+                name: requireBodyString(body, "name"),
+                password: optionalBodyString(body, "password"),
+                // Optional, but never blank: an empty role would clear the one the user has.
+                role: body["role"] === undefined ? undefined : requireRole(body),
+            };
+        },
+        http: "POST",
+        method: "ensureUser",
     },
     [`${AUTH_BASE}/users/update`]: {
         audit: { event: "admin-user-update" },

@@ -67,6 +67,7 @@ const COMMANDS: readonly [
     "export",
     "import",
     "seed",
+    "auth",
     "shards",
     "pause",
     "resume",

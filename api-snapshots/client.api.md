@@ -1955,6 +1955,17 @@ class LunoraAdminClient extends LunoraClient {
         password?: string;
         role?: string | string[];
     }): Promise<AuthUser>;
+    ensureAuthUser(input: {
+        data?: Record<string, unknown>;
+        email: string;
+        emailVerified?: boolean;
+        name: string;
+        password?: string;
+        role?: string | string[];
+    }): Promise<{
+        created: boolean;
+        user: AuthUser;
+    }>;
     setAuthUserRole(input: {
         role: string | string[];
         userId: string;

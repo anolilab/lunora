@@ -82,6 +82,8 @@ const AUTH_SESSIONS_PATH = "/_lunora/admin/auth/sessions";
 
 const AUTH_CREATE_USER_PATH = "/_lunora/admin/auth/users/create";
 
+const AUTH_ENSURE_USER_PATH = "/_lunora/admin/auth/users/ensure";
+
 const AUTH_SET_ROLE_PATH = "/_lunora/admin/auth/users/role";
 
 const AUTH_BAN_PATH = "/_lunora/admin/auth/users/ban";
@@ -206,6 +208,7 @@ export {
     AUTH_DELETE_API_KEY_PATH,
     AUTH_DELETE_PASSKEY_PATH,
     AUTH_DISABLE_2FA_PATH,
+    AUTH_ENSURE_USER_PATH,
     AUTH_IMPERSONATE_PATH,
     AUTH_INVITE_MEMBER_PATH,
     AUTH_MEMBER_ROLE_PATH,

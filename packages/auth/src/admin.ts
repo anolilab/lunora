@@ -7,7 +7,7 @@ import { CANONICAL_EMAIL_FIELD, canonicalEmail, canonicalHolders } from "./canon
 import type { LunoraAuth } from "./create-auth";
 // Aliased: this module exposes methods of the same names, and a method body
 // calling an identically-named import is a needless double-take.
-import { createSignUpInvitation as issueSignUpInvitation, INVITATION_MODEL } from "./invite-only";
+import { createSignUpInvitation as issueSignUpInvitation, INVITATION_MODEL, isUsableInvitation } from "./invite-only";
 
 /**
  * A timestamp as it leaves the admin API: epoch-ms (better-auth stores `Date`s,
@@ -343,12 +343,36 @@ interface AuthAdmin {
      * `storage: "secondary-storage"`, or when the plugin's storage is unknown.
      */
     deleteApiKey: (input: { apiKeyId: string }) => Promise<void>;
+
     /** Delete an organization and cascade-delete its members, invitations, teams, and custom roles. */
     deleteOrganization: (input: { organizationId: string }) => Promise<void>;
     /** Delete a custom org role. */
     deleteOrgRole: (input: { roleId: string }) => Promise<void>;
     deletePasskey: (input: { passkeyId: string }) => Promise<void>;
     disableTwoFactor: (input: { userId: string }) => Promise<void>;
+
+    /**
+     * Make sure an account exists with this address and the given credentials: create it when missing, bring it in line
+     * when it exists. Safe to repeat, which is what makes it the call for seeding test accounts on a deployed worker.
+     *
+     * A missing user is created through {@link AuthAdmin.createUser}; when `inviteOnly()` is on, a short-lived sign-up
+     * invitation is minted first so the create is admitted (a pending one is used as it is), and undone if the create fails. `role` is written again after the create, because app
+     * `user.create.before` hooks commonly reset a role they do not allow. An existing user is never re-invited. Its
+     * password is set (a credential account is linked when it has none), and its role, `emailVerified` and `data` are
+     * written only when given. `data` reaches only the fields an app may set (its `additionalFields` and the plugin
+     * fields the create-user form offers); a column the auth plane owns, such as `email`, `name`, `role`, the ban state
+     * or a timestamp, is dropped, so the top-level arguments are the only way to set those.
+     *
+     * The password is never returned.
+     */
+    ensureUser: (input: {
+        data?: Record<string, unknown>;
+        email: string;
+        emailVerified?: boolean;
+        name: string;
+        password?: string;
+        role?: string | string[];
+    }) => Promise<{ created: boolean; user: AuthAdminUser }>;
     impersonateUser: (input: { userId: string }) => Promise<ImpersonationResult>;
     /** Create a pending email invitation to an org (no acceptance side effects). */
     inviteMember: (input: { email: string; inviterId?: string; organizationId: string; role?: string }) => Promise<AuthInvitation>;
@@ -454,6 +478,8 @@ const MAX_IMPERSONATION_SECONDS = DEFAULT_IMPERSONATION_SECONDS * 24;
 const MAX_BAN_SECONDS = 100 * 365 * 24 * 60 * 60;
 /** How long an admin-created org invitation stays valid (48 h), mirroring the plugin default. */
 const INVITATION_TTL_MS = 48 * 60 * 60 * 1000;
+/** How long the sign-up invitation `ensureUser` mints for a missing user stays valid: only long enough for the create that follows it. */
+const ENSURE_INVITATION_TTL_SECONDS = 5 * 60;
 
 /**
  * Plugin tables `removeUser` unwinds, each gated on the model actually being
@@ -819,6 +845,20 @@ const writeClaimingEmail = async <R>(
     }
 };
 
+/** Refuse a password outside the deployment's length bounds, the same way for a password set and one given at create. */
+const assertPasswordLength = (context_: AuthContext, password: string): void => {
+    const min = context_.password.config.minPasswordLength;
+    const max = context_.password.config.maxPasswordLength;
+
+    if (password.length < min) {
+        throw new LunoraAuthAdminError(`password must be at least ${min.toString()} characters`, "PASSWORD_TOO_SHORT");
+    }
+
+    if (password.length > max) {
+        throw new LunoraAuthAdminError(`password must be at most ${max.toString()} characters`, "PASSWORD_TOO_LONG");
+    }
+};
+
 /**
  * Re-throw an unknown error as a {@link LunoraAuthAdminError}, lifting a
  * better-auth `APIError`'s `body.code` when present so the caller sees a stable
@@ -911,7 +951,65 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
         return { rows: rows.map((row) => normalizeRow(row) as T), total };
     };
 
-    return {
+    /** Bring an existing user in line with what `ensureUser` was given. No invitation: minting one for a spent address would re-open it. */
+    const updateExistingUser = async (
+        plane: AuthAdmin,
+        userId: string,
+        wanted: { data: Record<string, unknown>; emailVerified?: boolean; password?: string; role?: string | string[] },
+    ): Promise<AuthAdminUser> => {
+        if (wanted.password !== undefined) {
+            await plane.setUserPassword({ newPassword: wanted.password, userId });
+        }
+
+        const row = await withContext((context_) => context_.internalAdapter.findUserById(userId));
+
+        if (!row) {
+            throw new LunoraAuthAdminError("user not found", "USER_NOT_FOUND");
+        }
+
+        let user = toUser(row);
+
+        if (wanted.role !== undefined && user.role !== serializeRole(wanted.role)) {
+            user = await plane.setRole({ role: wanted.role, userId });
+        }
+
+        const patch = {
+            ...wanted.data,
+            ...(wanted.emailVerified !== undefined && user.emailVerified !== wanted.emailVerified ? { emailVerified: wanted.emailVerified } : {}),
+        };
+
+        return Object.keys(patch).length > 0 ? plane.updateUser({ data: patch, userId }) : user;
+    };
+
+    /**
+     * Let `ensureUser`'s create through `inviteOnly()`, and answer how to undo that if the create fails. A pending
+     * invitation already admits it and is left alone: re-issuing would void a link already sent. A spent or expired row
+     * is the record of an earlier admission, so a failed create puts it back as it was rather than deleting it.
+     */
+    const admitEnsuredCreate = async (plane: AuthAdmin, email: string): Promise<(() => Promise<void>) | undefined> => {
+        const where = [{ field: "email", value: email }];
+        const prior = await withContext((context_) => context_.adapter.findOne<Record<string, unknown>>({ model: INVITATION_MODEL, where }));
+
+        if (isUsableInvitation(prior)) {
+            return undefined;
+        }
+
+        await plane.createSignUpInvitation({ email, expiresInSeconds: ENSURE_INVITATION_TTL_SECONDS });
+
+        if (prior === null) {
+            return async () => plane.revokeSignUpInvitation({ email });
+        }
+
+        const { acceptedAt, expiresAt, invitedBy, tokenHash } = prior;
+
+        return async () => {
+            await withContext(async (context_) =>
+                context_.adapter.update({ model: INVITATION_MODEL, update: { acceptedAt, expiresAt, invitedBy, tokenHash }, where }),
+            );
+        };
+    };
+
+    const authAdmin: AuthAdmin = {
         banUser: ({ expiresInSeconds, reason, userId }) =>
             withContext(async (context_) => {
                 // Omitting `expiresInSeconds` is a permanent ban; a provided-but-non-positive/
@@ -1351,6 +1449,83 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                 return toUser(user as Record<string, unknown>);
             }),
 
+        // Find-or-create over the plane's own primitives, so the safeguards they keep (the canonical-email claim,
+        // `isAnonymous` dropped) apply here unchanged; the password rules are checked up front, once.
+        ensureUser: async ({ data, email, emailVerified, name, password, role }) => {
+            const wantedEmail = canonicalEmail(email);
+            const wantedPassword = password === undefined || password === "" ? undefined : password;
+
+            // Roles are stored comma-joined, so `[]` or a blank entry would clear the role the user has.
+            if (role !== undefined && (Array.isArray(role) ? role.length === 0 || role.some((entry) => entry.trim() === "") : role.trim() === "")) {
+                throw new LunoraAuthAdminError("`role` is required", "ROLE_REQUIRED");
+            }
+
+            // Checked before any write: `createUser` hashes whatever it is given, so a password the rules refuse would
+            // otherwise leave a user (and an invitation) behind for the very call that reports the refusal.
+            const { holders, passwordEnabled, safeData } = await withContext(async (context_) => {
+                if (wantedPassword !== undefined) {
+                    assertPasswordLength(context_, wantedPassword);
+                }
+
+                // The same fields the create-user form offers: a seed file's `data` that names ban state, a role or the
+                // address would otherwise change account controls the top-level arguments never asked for.
+                const settable = new Set(
+                    buildUserFields((getAuthTables(context_.options)["user"]?.fields ?? {}) as Parameters<typeof buildUserFields>[0]).map(
+                        (field) => field.name,
+                    ),
+                );
+
+                return {
+                    holders: await canonicalHolders(context_.adapter, wantedEmail),
+                    passwordEnabled: context_.options.emailAndPassword?.enabled === true,
+                    safeData: Object.fromEntries(Object.entries(data ?? {}).filter(([key]) => settable.has(key))),
+                };
+            });
+
+            if (holders.length > 1) {
+                throw new LunoraAuthAdminError("more than one user holds this email", "USER_ALREADY_EXISTS");
+            }
+
+            const [holder] = holders;
+
+            if (holder !== undefined) {
+                return {
+                    created: false,
+                    user: await updateExistingUser(authAdmin, holder.id, { data: safeData, emailVerified, password: wantedPassword, role }),
+                };
+            }
+
+            if (wantedPassword !== undefined && !passwordEnabled) {
+                throw new LunoraAuthAdminError("email/password sign-in is disabled for this deployment", "EMAIL_PASSWORD_DISABLED");
+            }
+
+            // A sign-up invitation lets the create through `inviteOnly()`; without the plugin it would be dead weight.
+            const { inviteOnly } = await authAdmin.capabilities();
+
+            const undoAdmission = inviteOnly ? await admitEnsuredCreate(authAdmin, wantedEmail) : undefined;
+            let user: AuthAdminUser;
+
+            try {
+                user = await authAdmin.createUser({ data: safeData, email, name, password: wantedPassword, role });
+            } catch (error) {
+                // The create's own error is the one to report; a failed clean-up must not replace it.
+                await undoAdmission?.().catch(() => undefined);
+
+                throw error;
+            }
+
+            // App `user.create.before` hooks commonly reset a role they do not allow, so the saved one is written again.
+            if (role !== undefined) {
+                user = await authAdmin.setRole({ role, userId: user.id });
+            }
+
+            if (emailVerified !== undefined) {
+                user = await authAdmin.updateUser({ data: { emailVerified }, userId: user.id });
+            }
+
+            return { created: true, user };
+        },
+
         // Never report a revoke that left a verifying copy behind. A key whose configuration
         // uses `storage: "secondary-storage"` is read from that storage first, under keys the
         // plugin derives privately, so only the plugin's own owner-session endpoint can remove
@@ -1652,16 +1827,7 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
 
         setUserPassword: ({ newPassword, userId }) =>
             withContext(async (context_) => {
-                const min = context_.password.config.minPasswordLength;
-                const max = context_.password.config.maxPasswordLength;
-
-                if (newPassword.length < min) {
-                    throw new LunoraAuthAdminError(`password must be at least ${min.toString()} characters`, "PASSWORD_TOO_SHORT");
-                }
-
-                if (newPassword.length > max) {
-                    throw new LunoraAuthAdminError(`password must be at most ${max.toString()} characters`, "PASSWORD_TOO_LONG");
-                }
+                assertPasswordLength(context_, newPassword);
 
                 // Existence first: hashing is a deliberately expensive KDF, and an
                 // unknown user should not be able to make the admin plane pay it.
@@ -1742,6 +1908,8 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                 return toUser(user as Record<string, unknown>);
             }),
     };
+
+    return authAdmin;
 };
 
 export type {
