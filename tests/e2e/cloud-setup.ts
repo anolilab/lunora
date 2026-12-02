@@ -2,6 +2,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { parseDevVariableEntries } from "@lunora/config";
+
 /**
  * Boot facts shared by `playwright.cloud.config.ts`, `cloud-seed.ts` and the
  * control-plane spec.
@@ -77,9 +79,10 @@ const REQUIRED_KEYS = ["AUTH_SECRET", "LUNORA_ADMIN_TOKEN"];
  * running on stale vars. A developer's own secrets are left alone; if theirs is
  * missing a required key we skip rather than overwrite it.
  *
- * "Stale" means a template line is missing, not that the file differs: the dev
+ * "Stale" means a template key's effective value (the last one, as the worker
+ * reads it) differs from the template's, not that the file differs: the dev
  * server's own `.dev.vars` writers (`@lunora/vite` appends `WORKER_ENV`) add
- * lines at boot, and `globalSetup` calls this again after the server is up. A
+ * keys at boot, and `globalSetup` calls this again after the server is up. A
  * rewrite then restarted the server under the seed, whose sign-up was lost.
  */
 export const cloudSkipReason = (): string | undefined => {
@@ -90,8 +93,8 @@ export const cloudSkipReason = (): string | undefined => {
     const existing = existsSync(DEV_VARS_PATH) ? readFileSync(DEV_VARS_PATH, "utf8") : undefined;
     const writtenHere = existing?.startsWith(DEV_VARS.slice(0, DEV_VARS.indexOf("\n"))) ?? false;
 
-    const existingLines = new Set(existing?.split(/\r?\n/));
-    const stale = writtenHere && DEV_VARS.split("\n").some((line) => line !== "" && !existingLines.has(line));
+    const effective = new Map(parseDevVariableEntries(existing ?? "").map(({ key, value }) => [key, value]));
+    const stale = writtenHere && parseDevVariableEntries(DEV_VARS).some(({ key, value }) => effective.get(key) !== value);
 
     if (existing === undefined || stale) {
         writeFileSync(DEV_VARS_PATH, DEV_VARS, "utf8");

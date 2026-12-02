@@ -6620,6 +6620,9 @@ importers:
 
   tests/e2e:
     devDependencies:
+      '@lunora/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@lunora/mail':
         specifier: workspace:*
         version: link:../../packages/mail
