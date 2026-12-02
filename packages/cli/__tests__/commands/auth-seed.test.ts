@@ -137,6 +137,17 @@ describe("lunora auth seed — the accounts file", () => {
             },
             /listed twice/u,
         ],
+        [
+            "an address with two @ after a valid one",
+            {
+                users: [
+                    { email: "a@b.co", name: "A" },
+                    { email: "a@@b.com", name: "B" },
+                ],
+            },
+            /must be an email address/u,
+        ],
+        ["a bare @", { users: [{ email: "@", name: "A" }] }, /must be an email address/u],
         ["an invalid env name", { users: [{ email: "a@b.c", name: "A", passwordEnv: "not valid" }] }, /environment variable name/u],
         [
             "a slug the plane would rewrite",
@@ -444,6 +455,27 @@ describe("lunora auth seed — the command", () => {
 
         expect(result.code).toBe(EXIT_CODE.PERMISSION);
         expect(lines.join("\n")).toContain("root admin token is required");
+    });
+
+    it("sends nothing when a later user's address is malformed", async () => {
+        expect.assertions(2);
+
+        writeFileSync(
+            file,
+            JSON.stringify({
+                users: [
+                    { email: "ada@example.com", name: "Ada" },
+                    { email: "bob@@example.com", name: "Bob" },
+                ],
+            }),
+        );
+
+        const fetchImpl = vi.fn<FetchLike>();
+        const { logger } = capturingLogger();
+        const result = await runAuthCommand({ ...base(logger), fetchImpl });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(fetchImpl).not.toHaveBeenCalled();
     });
 
     it("refuses --prod without --url even when the project is linked to a production worker", async () => {

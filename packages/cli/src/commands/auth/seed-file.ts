@@ -49,6 +49,22 @@ const slugify = (value: string): string =>
  */
 const canonicalEmail = (email: string): string => email.trim().normalize("NFC").toLowerCase().normalize("NFC");
 
+/**
+ * The address shape the auth plane's sign-up invitations accept (`looksLikeEmail` in `@lunora/auth`'s invite-only
+ * module): a local part, exactly one `@`, and a dotted domain. Checked here so a typo fails before any request.
+ */
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+$/;
+
+const looksLikeEmail = (email: string): boolean => {
+    if (!EMAIL_SHAPE.test(email)) {
+        return false;
+    }
+
+    const domain = email.slice(email.indexOf("@") + 1);
+
+    return domain.includes(".") && !domain.startsWith(".") && !domain.endsWith(".");
+};
+
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 const text = (value: unknown): string | undefined => (typeof value === "string" && value.trim() !== "" ? value.trim() : undefined);
@@ -83,7 +99,7 @@ const parseUser = (value: unknown, index: number): { error: string } | { user: S
     const email = rawEmail === undefined ? undefined : canonicalEmail(rawEmail);
     const name = text(value["name"]);
 
-    if (!email?.includes("@")) {
+    if (email === undefined || !looksLikeEmail(email)) {
         return { error: `${where}: \`email\` must be an email address` };
     }
 
