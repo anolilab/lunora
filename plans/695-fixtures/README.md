@@ -152,8 +152,8 @@ resolves by country (`GB` here), so the locale does not change the policy. Other
    The contract test needs a signed token to cover the linked case.
 5. **IAB is a separate contract.** It has its own policy, init fields and POST shape. WS B needs an IAB fixture
    set, not a flag on the default one.
-6. **`stored` is derived, not stored.** WS B's init must compute `stored` from the consent record it can read at
-   startup, and the record can live in either the localStorage item or the cookie.
+6. **`stored` is computed by the browser.** The client sends `stored` as a query parameter, from the storage it can
+   read. The server cannot read browser storage, so it does not read `stored`, and needs no record at init.
 
 ## Not captured
 
@@ -171,3 +171,6 @@ The harness is in [`tests/consent-c15t-capture/`](../../tests/consent-c15t-captu
 bundle of the pages, a Node server that runs both backends on SQLite and logs every `/c15t` exchange, and a
 Playwright script that runs the scenarios above. `extract.mjs` writes this file's JSON. Its `captured` block gives
 the versions used.
+
+The identity scenario now waits for the client's subject read before it closes the page, so a fresh run records
+that read. This fixture was captured before that change. Regenerate it before relying on the identity read.

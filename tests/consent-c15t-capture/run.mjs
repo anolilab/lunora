@@ -27,6 +27,8 @@ const iab = await start(8789, {
 
 const isSubjectPost = (r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/c15t/subjects";
 const isIdentifyPatch = (r) => r.request().method() === "PATCH" && new URL(r.url()).pathname.startsWith("/c15t/subjects/");
+// The client reads the subject after the link, so the run waits for that read before it closes the page.
+const isSubjectRead = (r) => r.request().method() === "GET" && new URL(r.url()).pathname.startsWith("/c15t/subjects/");
 
 // Names and value shapes only. Values are never written out: JSON gives its key tree with types, other
 // strings give their length and whether they look like an opaque token.
@@ -195,7 +197,7 @@ try {
     await page.getByRole("button", { name: "Accept All" }).first().waitFor({ timeout: 20000 });
     await Promise.all([page.waitForResponse(isSubjectPost), page.getByRole("button", { name: "Accept All" }).first().click()]);
     await page.getByRole("button", { name: "Accept All" }).first().waitFor({ state: "hidden", timeout: 20000 });
-    await Promise.all([page.waitForResponse(isIdentifyPatch), page.getByRole("button", { name: "Sign in" }).click()]);
+    await Promise.all([page.waitForResponse(isIdentifyPatch), page.waitForResponse(isSubjectRead), page.getByRole("button", { name: "Sign in" }).click()]);
     await context.close();
 
     // 9. Experiment: the banner runs the "wall" arm; accept all records the arm.
