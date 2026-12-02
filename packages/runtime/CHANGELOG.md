@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.308](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.307...@lunora/runtime@1.0.0-alpha.308) (2026-12-02)
+
+- feat(auth): idempotent ensureUser on the admin plane and lunora auth seed (#1786)
+
 ## @lunora/runtime [1.0.0-alpha.307](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.306...@lunora/runtime@1.0.0-alpha.307) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

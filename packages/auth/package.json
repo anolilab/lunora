@@ -1,6 +1,6 @@
 {
     "name": "@lunora/auth",
-    "version": "1.0.0-alpha.283",
+    "version": "1.0.0-alpha.284",
     "description": "Auth for Lunora — a thin better-auth wrapper: email/password, OAuth, plugins, D1-backed",
     "keywords": [
         "auth",
@@ -147,7 +147,7 @@
         "@cloudflare/workers-types": "catalog:cloudflare",
         "@lunora/config": "^1.0.0-alpha.469",
         "@lunora/d1": "^1.0.0-alpha.245",
-        "@lunora/runtime": "^1.0.0-alpha.307",
+        "@lunora/runtime": "^1.0.0-alpha.308",
         "@lunora/server": "^1.0.0-alpha.291",
         "@types/better-sqlite3": "catalog:tooling",
         "@types/node": "catalog:types",

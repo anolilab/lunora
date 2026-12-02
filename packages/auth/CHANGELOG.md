@@ -1,3 +1,7 @@
+## @lunora/auth [1.0.0-alpha.284](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.283...@lunora/auth@1.0.0-alpha.284) (2026-12-02)
+
+- feat(auth): idempotent ensureUser on the admin plane and lunora auth seed (#1786)
+
 ## @lunora/auth [1.0.0-alpha.283](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.282...@lunora/auth@1.0.0-alpha.283) (2026-12-01)
 
 - Updated dependency @lunora/wire@1.0.0-alpha.7
