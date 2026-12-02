@@ -146,6 +146,33 @@ const cookieHeaderFrom = (response: Response): string =>
         .filter((entry) => entry !== "")
         .join("; ");
 
+/** How long a refused response's body may take: its status alone still explains the refusal. */
+const BODY_READ_TIMEOUT_MS = 5000;
+
+/**
+ * The body of a refused auth response, for an error message; never throws and never waits past
+ * {@link BODY_READ_TIMEOUT_MS}. A body cut off after the headers, or one that never ends, must not
+ * abort the seed or hide the status. `request` is the controller the fetch was made with: aborting
+ * it is what stops a stalled body read.
+ */
+const readErrorBody = async (response: Response, request: AbortController): Promise<string> => {
+    const timer = setTimeout(() => {
+        request.abort();
+    }, BODY_READ_TIMEOUT_MS);
+
+    try {
+        return await response.text();
+    } catch (error: unknown) {
+        if (request.signal.aborted) {
+            return "(body not received)";
+        }
+
+        return `(body unreadable: ${error instanceof Error ? error.message : String(error)})`;
+    } finally {
+        clearTimeout(timer);
+    }
+};
+
 /**
  * Mark the dev account's address verified, through the admin auth surface.
  *
@@ -197,24 +224,35 @@ const verifyDevEmail = async (): Promise<void> => {
  * Sign-up works at all only because `inviteOnly({ allowFirstUser })` is on in
  * dev: registration is invite-only, and the first account on an empty database
  * is the one carve-out. A second dev account needs a sign-up invitation.
+ *
+ * A refused sign-up is kept and reported only if the sign-in then fails: that
+ * sign-in can only say "invalid email or password", which hides why the account
+ * was never created.
  */
 const signIn = async (): Promise<string> => {
-    await fetch(`${BASE_URL}/api/auth/sign-up/email`, {
+    const signUpRequest = new AbortController();
+    const signUp = await fetch(`${BASE_URL}/api/auth/sign-up/email`, {
         body: JSON.stringify({ email: DEV_EMAIL, name: DEV_NAME, password: DEV_PASSWORD }),
         headers: { "content-type": "application/json", origin: BASE_URL },
         method: "POST",
+        signal: signUpRequest.signal,
     });
+    const signUpBody = signUp.ok ? "" : await readErrorBody(signUp, signUpRequest);
+    const signUpFailure =
+        signUp.ok || signUpBody.includes("USER_ALREADY_EXISTS") ? "" : `; the sign-up before it was refused: HTTP ${String(signUp.status)} ${signUpBody}`;
 
     await verifyDevEmail();
 
+    const signInRequest = new AbortController();
     const response = await fetch(`${BASE_URL}/api/auth/sign-in/email`, {
         body: JSON.stringify({ email: DEV_EMAIL, password: DEV_PASSWORD }),
         headers: { "content-type": "application/json", origin: BASE_URL },
         method: "POST",
+        signal: signInRequest.signal,
     });
 
     if (!response.ok) {
-        throw new Error(`sign-in failed: HTTP ${String(response.status)} ${await response.text()}`);
+        throw new Error(`sign-in failed: HTTP ${String(response.status)} ${await readErrorBody(response, signInRequest)}${signUpFailure}`);
     }
 
     const cookie = cookieHeaderFrom(response);

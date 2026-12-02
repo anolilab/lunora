@@ -16,6 +16,7 @@
         "lint:types": "tsrs --noEmit"
     },
     "devDependencies": {
+        "@lunora/config": "workspace:*",
         "@lunora/mail": "workspace:*",
         "@playwright/test": "catalog:e2e",
         "@types/node": "catalog:types",
