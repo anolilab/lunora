@@ -118,7 +118,7 @@ linking all use `withTransaction`. A Durable Object SQLite adapter was not built
 On Node with `@effect/sql-sqlite-node` the backend runs end to end: `GET /c15t/init`, `GET /c15t/status`,
 `POST /c15t/subjects` and `GET /c15t/subjects/:id` return 200 with the 3.3.0 shapes. The upstream backend is
 therefore viable only as a separate Node service, outside Lunora's Worker and Studio. D2 rests on the D1 failure and
-the Node run. It does not cover a Durable Object SQLite adapter, which is untested and stays open in §8.
+the Node run. The Durable Object SQLite variant was spiked on 2026-12-02 and runs for the routes it was tested on (§8).
 
 **D3 — One package for the GDPR and legal parts: `@lunora/privacy`.** Owner decision (2026-11-30): no developer
 should rebuild consent, export, erasure or retention on their own, so all of it ships in one package. The consent
@@ -254,7 +254,10 @@ If `httpRouter` is unsupported on a target, the consent server is unavailable th
   route list before building; do not guess the shape.
 - **STOP** if S0 shows `@c15t/backend` runs on `workerd` with a Lunora-compatible store. Re-plan WS B and C around it.
   S0 (2026-11-29): not triggered for D1, which fails on transactions. The Node route works but is not Lunora-hosted.
-  Still open for a Durable Object SQLite adapter, which was not built: the STOP holds until that variant is run.
+  Durable Object SQLite variant (spike S0b, 2026-12-02, scratch harness outside the repo): the backend runs on `wrangler dev`
+  with a DO SQLite adapter that maps transactions onto `storage.transaction`. Migrations 1 to 9 apply, and `/init`,
+  `/status`, `POST /subjects`, `GET /subjects/:id` and a PATCH link return 200 with the 3.3.0 shapes. Not tested: concurrent
+  load, an interrupted transaction, and `/script`. The D1 STOP stays triggered; the DO variant is viable pending those tests.
 - **STOP** if the docs origin cannot send credentialed requests to the Worker under `security.cors`. Fix the
   origin model first; do not widen CORS to `*`.
 - **STOP** if the retention answer (§10) is not in before phase 5. Erasure then ships with a visible
