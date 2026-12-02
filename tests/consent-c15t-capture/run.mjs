@@ -15,15 +15,10 @@ const storageOut = join(here, "out", "storage-probe.json");
 const launchOptions = { headless: true, ...(process.env.CHROME_EXECUTABLE ? { executablePath: process.env.CHROME_EXECUTABLE } : {}) };
 await mkdir(join(here, "out"), { recursive: true });
 await rm(logFile, { force: true });
-const browser = await chromium.launch(launchOptions);
-const dflt = await start(8788, { label: "default", edgeCountry: "GB" });
-const iab = await start(8789, {
-    label: "iab",
-    edgeCountry: "DE",
-    policyRules: [policyRulePresets.europeIab()],
-    iab: { enabled: true, cmpId: 1234 },
-    gvl: { vendorIds: [1, 2, 755] },
-});
+// Started inside the try below, so the finally closes whatever came up even when a later start fails.
+let browser;
+let dflt;
+let iab;
 
 const isSubjectPost = (r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/c15t/subjects";
 const isIdentifyPatch = (r) => r.request().method() === "PATCH" && new URL(r.url()).pathname.startsWith("/c15t/subjects/");
@@ -113,6 +108,16 @@ const findStoredKey = async (candidates) => {
 
 let experimentStorage;
 try {
+    browser = await chromium.launch(launchOptions);
+    dflt = await start(8788, { label: "default", edgeCountry: "GB" });
+    iab = await start(8789, {
+        label: "iab",
+        edgeCountry: "DE",
+        policyRules: [policyRulePresets.europeIab()],
+        iab: { enabled: true, cmpId: 1234 },
+        gvl: { vendorIds: [1, 2, 755] },
+    });
+
     // 1. First visit, accept all, then reload and open the privacy dialog.
     scenario.name = "first-visit-accept-all";
     let context = await browser.newContext({ locale: "en-US" });
@@ -247,15 +252,23 @@ try {
     await Promise.all([page.waitForResponse(isSubjectPost), page.getByRole("button", { name: "Accept All" }).first().click()]);
     await context.close();
 } finally {
-    await browser.close();
-    await stop(dflt);
-    await stop(iab);
+    await browser?.close();
+    if (dflt) await stop(dflt);
+    if (iab) await stop(iab);
 }
 
 const lines = (await readFile(logFile, "utf8"))
     .trim()
     .split("\n")
     .map((l) => JSON.parse(l));
+// A refused subject exchange would otherwise become a fixture: fail the capture before extract.mjs reads the log.
+const refused = lines.filter((e) => e.request.path.startsWith("/c15t/subjects") && e.response.status >= 400);
+if (refused.length > 0) {
+    const first = refused[0];
+    throw new Error(
+        `${refused.length} subject exchange(s) refused; first: ${first.scenario} ${first.request.method} ${first.request.path} -> ${first.response.status}`,
+    );
+}
 for (const e of lines)
     console.log(e.scenario.padEnd(30), e.request.method.padEnd(6), (e.request.path + e.request.query).slice(0, 70).padEnd(72), e.response.status);
 console.log("exchanges:", lines.length);
