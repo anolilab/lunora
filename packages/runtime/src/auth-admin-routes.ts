@@ -330,9 +330,10 @@ const requestedIds = (input: unknown): Record<string, string> => {
 /**
  * `ensureUser` answers `{ created, user }`; every other op answers the row itself, which is what the audit row reads. One
  * ensure event covers a create, a password rewrite and a no-op, so its flags tell them apart, never carrying the password.
+ * Chosen by the event, never by shape: a created user's app fields may be named `created` and `user` too.
  */
-const unwrapEnsured = (answer: unknown, input: unknown): { flags: Record<string, boolean>; result: unknown } => {
-    if (typeof answer !== "object" || answer === null || !("created" in answer) || !("user" in answer)) {
+const unwrapEnsured = (event: string, answer: unknown, input: unknown): { flags: Record<string, boolean>; result: unknown } => {
+    if (event !== "admin-user-ensure" || typeof answer !== "object" || answer === null || !("created" in answer) || !("user" in answer)) {
         return { flags: {}, result: answer };
     }
 
@@ -373,7 +374,7 @@ const buildAuditEntry = (
         return { ...base, outcome: "failure" };
     }
 
-    const { flags, result } = unwrapEnsured(settlement.result, input);
+    const { flags, result } = unwrapEnsured(audit.event, settlement.result, input);
 
     Object.assign(detail, flags);
 

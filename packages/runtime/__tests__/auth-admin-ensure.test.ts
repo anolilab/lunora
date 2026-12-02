@@ -40,8 +40,8 @@ const ensuring = (
     };
 };
 
-const post = (body: unknown, token: false | string = ADMIN_TOKEN): Request =>
-    new Request(ENSURE, {
+const post = (body: unknown, token: false | string = ADMIN_TOKEN, url = ENSURE): Request =>
+    new Request(url, {
         body: JSON.stringify(body),
         headers: { ...(token === false ? {} : { authorization: `Bearer ${token}` }), "content-type": "application/json" },
         method: "POST",
@@ -153,6 +153,33 @@ describe("createWorker — POST /_lunora/admin/auth/users/ensure", () => {
         await worker.fetch(post({ email: "ADA@Example.com", name: "Ada" }), {}, fakeContext);
 
         expect(rows[0]).toMatchObject({ detail: { role: "member", targetUserId: "u1" }, targetEmail: "ada@example.com" });
+    });
+
+    it("audits a /users/create row by its own id and role, even when its app fields are named created and user", async () => {
+        expect.assertions(2);
+
+        const rows: AuthAuditWrite[] = [];
+        const writer: AuthAuditWriter = {
+            write: async (entry) => {
+                rows.push(entry);
+            },
+        };
+        const plane: AuthAdmin = {
+            ...ensuring(),
+            createUser: vi.fn<NonNullable<AuthAdmin["createUser"]>>(async () => {
+                return { created: "2026", email: "ada@example.com", id: "u-row", role: "member", user: { id: "u-other", role: "admin" } };
+            }),
+        };
+        const worker = createWorker({ adminToken: ADMIN_TOKEN, authAdmin: plane, authAuditWriter: writer, shardDO: noopNamespace });
+
+        await worker.fetch(
+            post({ email: "ada@example.com", name: "Ada" }, ADMIN_TOKEN, "https://app.example/_lunora/admin/auth/users/create"),
+            {},
+            fakeContext,
+        );
+
+        expect(rows[0]).toMatchObject({ detail: { role: "member", targetUserId: "u-row" }, event: "admin-user-create" });
+        expect(rows[0]?.detail).not.toHaveProperty("created");
     });
 
     it("records whether the user was created and whether a password was set, so a rotation is told apart from a no-op", async () => {
