@@ -109,16 +109,14 @@ const createIdentityVerifier = (signingKey: string): IdentityVerifier => {
 
 /**
  * Reads the bearer token of the `Authorization` header and compares it with the configured key without a timing leak.
- * An empty key or an empty token never matches: an unset Worker secret read as `""` would otherwise match `Bearer `.
+ * An empty key never matches: an unset Worker secret read as `""` would otherwise accept an empty token.
  */
 const bearerMatches = (authorization: null | string, configured: string | undefined): boolean => {
     if (!configured || !authorization?.startsWith("Bearer ")) {
         return false;
     }
 
-    const token = authorization.slice("Bearer ".length);
-
-    return token !== "" && constantTimeEqual(encoder.encode(token), encoder.encode(configured));
+    return constantTimeEqual(encoder.encode(authorization.slice("Bearer ".length)), encoder.encode(configured));
 };
 
 export type { IdentityVerifier };
