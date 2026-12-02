@@ -73,7 +73,7 @@ and `POST /subjects`, with the 16-key body described there.
 | ---------------------------------------------------------------------------- | ------------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `GET /c15t/init`                                                             | none                           | yes                          | `initOutputSchema`. Geo from headers, then the policy resolution.                                                                                                                                                                                      |
 | `POST /c15t/subjects`                                                        | none (identity token optional) | yes, `type: "cookie_banner"` | Append-only, stored with its audit entry in one transaction. A named policy must be the one the location gets (`POLICY_MISMATCH`). Models `opt-in`, `opt-out` and `none`; IAB is refused. Open to any caller (§8).                                     |
-| `GET /c15t/subjects/:id`                                                     | none                           | yes                          | `getSubjectOutputSchema`. The subject ID is the only credential (§8). Returns the link fields to anyone holding the ID (§8).                                                                                                                           |
+| `GET /c15t/subjects/:id`                                                     | none                           | yes                          | `getSubjectOutputSchema`. The subject ID is the only credential for consent state (§8). The link fields are returned only to the API key (§8).                                                                                                         |
 | `PATCH /c15t/subjects/:id`                                                   | identity token or API key      | yes                          | Links `externalId`. A verified token names the user and the provider, and the body may name a provider only when the token names the same one. A repeat link to the same user and provider changes nothing; another user or provider is refused (409). |
 | `GET /c15t/subjects?externalId=`                                             | API key                        | yes                          | `listSubjectsOutputSchema`.                                                                                                                                                                                                                            |
 | `GET /c15t/consents/check`                                                   | API key                        | yes                          | API-key only, as in 3.3.0.                                                                                                                                                                                                                             |
@@ -256,9 +256,12 @@ If `httpRouter` is unsupported on a target, the consent server is unavailable th
 - **Open decision: fast device clocks.** A decision whose clock runs more than 10 minutes ahead is refused, so the
   choice is not stored and the banner returns. Upstream does the same, and the owner chose refusal on 2026-12-01
   (§3). Revisit if support reports it.
-- **Open decision: subject reads.** `GET /subjects/:id` returns `externalId` and `identityProvider` to anyone holding
-  the subject ID. The client generates that ID, so it is only as secret as its randomness. The owner must choose:
-  return the link fields only with the identity token or the API key, or keep the disclosure and document it.
+- **Subject reads (decided 2026-12-02).** `GET /subjects/:id` returns consent state to anyone holding the subject ID,
+  and returns `externalId` and `identityProvider` only to the API key. The client's `GET` sends no identity token, so
+  a browser cannot prove a link on it, and the client merges the server record into its own subject, so the browser
+  keeps the link it has. `POST /subjects` refuses an ID shorter than `sub_` plus 17 base58 characters. The client's
+  generator puts 96 random bits in each ID, and the floor only rejects guessable IDs; it cannot verify randomness.
+  The identity token is not accepted on `GET`: it would need a header the c15t 3.3.0 client does not send.
 - **Unauthenticated writes and reads, by design.** The docs client has no credential, so `POST /subjects` and the
   subject read take none. The POST's `domain` is the client's claim and is not checked against `Origin`. Abuse
   limits belong to the app's edge or its rate limiter.
