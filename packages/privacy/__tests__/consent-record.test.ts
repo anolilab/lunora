@@ -110,8 +110,8 @@ describe(recordConsent, () => {
 });
 
 describe("consentExtension", () => {
-    it("declares the five consent tables under the consent key", () => {
+    it("declares the four consent tables under the consent key", () => {
         expect(consentExtension.key).toBe("consent");
-        expect(Object.keys(consentExtension.tables).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["audit", "domain", "policy", "record", "subject"]);
+        expect(Object.keys(consentExtension.tables).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["audit", "domain", "record", "subject"]);
     });
 });

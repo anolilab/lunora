@@ -67,11 +67,36 @@ const validationFailure = (issues: ReadonlyArray<BaseIssue<unknown>>): Response 
     return Response.json({ cause: { code: "INPUT_VALIDATION_FAILED" }, fieldErrors, formErrors, message: "Invalid request" }, { status: 400 });
 };
 
-const readJson = async (request: Request): Promise<unknown> => {
+/** A subject write is a few kilobytes. A larger body is refused before the schema sees it. */
+const MAX_BODY_BYTES = 64 * 1024;
+
+const tooLarge = (): Response => failure(413, "The request body is too large", "PAYLOAD_TOO_LARGE");
+
+/**
+ * The parsed body, or the response that refuses it. A declared `content-length` over the cap is refused before the
+ * body is read; the byte count after reading covers a body that declares none.
+ */
+const readJson = async (request: Request): Promise<Response | { readonly value: unknown }> => {
+    if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
+        return tooLarge();
+    }
+
+    let text: string;
+
     try {
-        return await request.json();
+        text = await request.text();
     } catch {
-        return undefined;
+        return failure(400, "The request body is not JSON", "INVALID_JSON");
+    }
+
+    if (new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES) {
+        return tooLarge();
+    }
+
+    try {
+        return { value: JSON.parse(text) };
+    } catch {
+        return failure(400, "The request body is not JSON", "INVALID_JSON");
     }
 };
 
@@ -82,14 +107,14 @@ const withoutUndefined = <T extends Record<string, unknown>>(fields: T): Partial
     Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Partial<T>;
 
 const postSubject = async (request: Request, store: ConsentStore, policies: ConsentPolicies, now: number): Promise<Response> => {
-    const body = await readJson(request);
+    const read = await readJson(request);
 
-    if (body === undefined) {
-        return failure(400, "The request body is not JSON", "INVALID_JSON");
+    if (read instanceof Response) {
+        return read;
     }
 
     // v1 serves the cookie-banner path only. The policy-based and other-consent shapes are refused by this check.
-    const parsed = safeParse(subjectCookieBannerInputSchema, body);
+    const parsed = safeParse(subjectCookieBannerInputSchema, read.value);
 
     if (!parsed.success) {
         return validationFailure(parsed.issues);
@@ -130,12 +155,16 @@ const postSubject = async (request: Request, store: ConsentStore, policies: Cons
         return failure(400, "The policy does not apply to this request's location", "POLICY_MISMATCH");
     }
 
+    // Under the Global Privacy Control signal the pack's listed categories are refused, whatever the client sent.
+    const refused = input.gpc === true ? (policies.gpcDenied.get(policyId) ?? []) : [];
+    const preferences = Object.fromEntries(Object.entries(input.preferences).map(([category, granted]) => [category, granted && !refused.includes(category)]));
+
     const result: RecordConsentResult = await recordConsent(
         store,
         {
             host: input.domain,
             policyId,
-            preferences: input.preferences,
+            preferences,
             subjectId: input.subjectId,
             type: input.type,
             givenAt: input.givenAt,
@@ -270,13 +299,13 @@ const patchSubject = async (request: Request, subjectId: string, deps: LinkDeps)
         return validationFailure(id.issues);
     }
 
-    const body = await readJson(request);
+    const read = await readJson(request);
 
-    if (body === undefined) {
-        return failure(400, "The request body is not JSON", "INVALID_JSON");
+    if (read instanceof Response) {
+        return read;
     }
 
-    const parsed = safeParse(patchSubjectInputSchema, body);
+    const parsed = safeParse(patchSubjectInputSchema, read.value);
 
     if (!parsed.success) {
         return validationFailure(parsed.issues);

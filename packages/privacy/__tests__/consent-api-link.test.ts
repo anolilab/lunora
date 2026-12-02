@@ -330,4 +330,44 @@ describe("get /c15t/consents/check", () => {
         expect(response.status).toBe(400);
         await expect(readWire(response)).resolves.toMatchObject({ cause: { code: "TYPE_REQUIRED" } });
     });
+
+    it("refuses every keyed route when the configured key is empty, as an unset secret would be", async () => {
+        const { api } = setup({ apiKey: "" });
+        const subjectId = await seedSubject(api);
+
+        const list = await api(send("GET", LIST_PATH, undefined, { authorization: "Bearer " }));
+        const check = await api(send("GET", CHECK_BANNER_PATH, undefined, { authorization: "Bearer " }));
+        const link = await api(send("PATCH", `/c15t/subjects/${subjectId}`, { externalId: "user_123" }, { authorization: "Bearer " }));
+
+        expect([list.status, check.status, link.status]).toStrictEqual([401, 401, 401]);
+    });
+
+    it("gives two decisions at the same time the same answer whatever order the store lists them in", async () => {
+        const { api, records } = setup();
+        const subjectId = await seedSubject(api);
+        await api(send("PATCH", `/c15t/subjects/${subjectId}`, { externalId: "user_123" }, bearer));
+        const original = required([...records.values()][0]);
+        const clone = {
+            ...original,
+            consentId: `${original.consentId}-same-time`,
+            preferences: { marketing: false, measurement: false, necessary: true },
+        };
+        // The earlier consent id is the latest decision of the two, so its preferences decide the answer.
+        const winner = required([original, clone].toSorted((a, b) => a.consentId.localeCompare(b.consentId))[0]);
+        const expected = Object.entries(winner.preferences).some(([category, granted]) => category !== "necessary" && granted);
+        const check = async () => {
+            const body = await readWire(await api(send("GET", CHECK_BANNER_PATH, undefined, bearer)));
+
+            return body.results;
+        };
+
+        records.set(clone.consentId, clone);
+        const listedOriginalFirst = await check();
+        records.delete(original.consentId);
+        records.set(original.consentId, original);
+        const listedCloneFirst = await check();
+
+        expect(listedCloneFirst).toStrictEqual(listedOriginalFirst);
+        expect(listedOriginalFirst).toMatchObject({ cookie_banner: { hasConsent: expected } });
+    });
 });

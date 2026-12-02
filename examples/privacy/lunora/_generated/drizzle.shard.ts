@@ -110,17 +110,6 @@ export const consent_domain = sqliteTable("consent_domain", {
     byDomainId: index("byDomainId").on(t.domainId),
 }));
 
-export const consent_policy = sqliteTable("consent_policy", {
-    _id: text("_id").primaryKey(),
-    _creationTime: integer("_creationTime").notNull(),
-    categories: text("categories").notNull(),
-    policyId: text("policyId").notNull(),
-    type: text("type").notNull(),
-    version: text("version").notNull(),
-}, (t) => ({
-    byPolicyId: index("byPolicyId").on(t.policyId),
-}));
-
 export const consent_record = sqliteTable("consent_record", {
     _id: text("_id").primaryKey(),
     _creationTime: integer("_creationTime").notNull(),

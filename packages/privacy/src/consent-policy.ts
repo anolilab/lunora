@@ -13,6 +13,8 @@ type ConsentManifest = Awaited<ReturnType<typeof buildConsentManifestFromConfig>
 type InitBody = ReturnType<typeof resolveInitFromManifest>;
 
 interface ConsentPolicies {
+    /** The categories each pack refuses under the Global Privacy Control signal, keyed by pack id. */
+    readonly gpcDenied: ReadonlyMap<string, ReadonlyArray<string>>;
     /** The pack ids being served. A record made under any other id is not the latest. */
     readonly ids: ReadonlySet<string>;
     /** A rule set that does not build is reported on the manifest as `policyFailure`, so this never rejects. */
@@ -21,6 +23,7 @@ interface ConsentPolicies {
 
 const createConsentPolicies = (rules: PolicyRules = recommendedPolicyRules()): ConsentPolicies => {
     return {
+        gpcDenied: new Map(rules.map((rule) => [rule.id, rule.privacySignals?.gpc?.denyCategories ?? []])),
         ids: new Set(rules.map((rule) => rule.id)),
         manifest: buildConsentManifestFromConfig({ hosting: "self-hosted", policyRules: rules }),
     };

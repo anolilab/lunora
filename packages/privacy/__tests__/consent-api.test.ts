@@ -132,6 +132,16 @@ describe("post /c15t/subjects validation", () => {
         expect(records.size).toBe(0);
     });
 
+    it("refuses a body over the size cap before it is parsed, and stores nothing", async () => {
+        const { api, records } = setup();
+
+        const response = await api(postJson({ ...required(bannerExchanges[0]).body, metadata: { note: "x".repeat(70_000) } }));
+
+        expect(response.status).toBe(413);
+        await expect(readWire(response)).resolves.toMatchObject({ cause: { code: "PAYLOAD_TOO_LARGE" } });
+        expect(records.size).toBe(0);
+    });
+
     it("refuses a subject ID too short to be unguessable, and stores nothing", async () => {
         const { api, records } = setup();
 
@@ -193,6 +203,39 @@ describe("post /c15t/subjects validation", () => {
 
         expect(response.status).toBe(200);
         expect([...records.values()]).toMatchObject([{ policyId: "us_privacy_states_opt_out" }]);
+    });
+
+    it("stores the categories a California pack denies under GPC as refused, whatever the client sent", async () => {
+        const { api, records } = setup();
+        const body = {
+            ...required(bannerExchanges[0]).body,
+            gpc: true,
+            model: "opt-out",
+            policyId: "us_privacy_states_opt_out",
+            preferences: { marketing: true, measurement: true, necessary: true },
+        };
+
+        const response = await api(
+            new Request("https://docs.example/c15t/subjects", {
+                body: JSON.stringify(body),
+                headers: { "cf-ipcountry": "US", "cf-region-code": "CA", "content-type": "application/json" },
+                method: "POST",
+            }),
+        );
+        const stored = [...records.values()];
+
+        expect(response.status).toBe(200);
+        expect(stored).toMatchObject([{ preferences: { marketing: false, measurement: false, necessary: true } }]);
+        await expect(readWire(response)).resolves.toMatchObject({ appliedPreferences: { marketing: false, measurement: false, necessary: true } });
+    });
+
+    it("keeps the categories the client grants when GPC is not set", async () => {
+        const { api, records } = setup();
+        const body = { ...required(bannerExchanges[0]).body, preferences: { marketing: true, measurement: true, necessary: true } };
+
+        await api(postJson(body));
+
+        expect([...records.values()]).toMatchObject([{ preferences: { marketing: true, measurement: true, necessary: true } }]);
     });
 });
 

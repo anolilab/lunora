@@ -643,7 +643,7 @@ interface RecordConsentResult {
 ### `consentExtension` (const)
 
 ```ts
-const consentExtension: SchemaExtension<Record<"audit" | "domain" | "policy" | "record" | "subject", TableDefinition>, "consent">;
+const consentExtension: SchemaExtension<Record<"audit" | "domain" | "record" | "subject", TableDefinition>, "consent">;
 ```
 
 ### `consentIdFor` (const)
