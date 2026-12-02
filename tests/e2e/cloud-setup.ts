@@ -76,6 +76,11 @@ const REQUIRED_KEYS = ["AUTH_SECRET", "LUNORA_ADMIN_TOKEN"];
  * from an older {@link DEV_VARS} is replaced once, so a checkout does not keep
  * running on stale vars. A developer's own secrets are left alone; if theirs is
  * missing a required key we skip rather than overwrite it.
+ *
+ * "Stale" means a template line is missing, not that the file differs: the dev
+ * server's own `.dev.vars` writers (`@lunora/vite` appends `WORKER_ENV`) add
+ * lines at boot, and `globalSetup` calls this again after the server is up. A
+ * rewrite then restarted the server under the seed, whose sign-up was lost.
  */
 export const cloudSkipReason = (): string | undefined => {
     if (!existsSync(join(CLOUD_ROOT, "package.json"))) {
@@ -85,7 +90,10 @@ export const cloudSkipReason = (): string | undefined => {
     const existing = existsSync(DEV_VARS_PATH) ? readFileSync(DEV_VARS_PATH, "utf8") : undefined;
     const writtenHere = existing?.startsWith(DEV_VARS.slice(0, DEV_VARS.indexOf("\n"))) ?? false;
 
-    if (existing === undefined || (writtenHere && existing !== DEV_VARS)) {
+    const existingLines = new Set(existing?.split(/\r?\n/));
+    const stale = writtenHere && DEV_VARS.split("\n").some((line) => line !== "" && !existingLines.has(line));
+
+    if (existing === undefined || stale) {
         writeFileSync(DEV_VARS_PATH, DEV_VARS, "utf8");
     }
 
