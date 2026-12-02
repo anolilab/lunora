@@ -57,26 +57,40 @@ interface ConsentAudit {
     readonly subjectId: string;
 }
 
-interface ConsentStore {
-    readonly findDomain: (domainId: string) => Promise<ConsentDomain | undefined>;
-    readonly findRecord: (consentId: string) => Promise<ConsentRecord | undefined>;
-    readonly findSubject: (subjectId: string) => Promise<ConsentSubject | undefined>;
-    /** Every subject linked to the external user ID, oldest first. */
-    readonly findSubjectsByExternalId: (externalId: string) => Promise<ReadonlyArray<ConsentSubject>>;
-    readonly insertAudit: (entry: ConsentAudit) => Promise<void>;
-    readonly insertDomain: (domain: ConsentDomain) => Promise<void>;
-    readonly insertRecord: (record: ConsentRecord) => Promise<void>;
-    readonly insertSubject: (subject: ConsentSubject) => Promise<void>;
-    /** Sets the link fields of a subject. Consent records are never touched here. */
-    readonly linkSubject: (subjectId: string, link: ConsentLink) => Promise<void>;
-    /** Every record of the subject, oldest first. */
-    readonly listRecords: (subjectId: string) => Promise<ReadonlyArray<ConsentRecord>>;
+/** Everything one decision writes. The store commits it as one unit or not at all. */
+interface DecisionWrite {
+    readonly audit: ConsentAudit;
+    readonly domain: ConsentDomain;
+    readonly record: ConsentRecord;
+    readonly subject: ConsentSubject;
 }
 
 interface RecordConsentResult {
     /** `false` when the same decision was already stored, so the request wrote nothing. */
     readonly created: boolean;
     readonly record: ConsentRecord;
+}
+
+interface ConsentStore {
+    readonly findRecord: (consentId: string) => Promise<ConsentRecord | undefined>;
+    readonly findSubject: (subjectId: string) => Promise<ConsentSubject | undefined>;
+    /** Every subject linked to the external user ID, oldest first. */
+    readonly findSubjectsByExternalId: (externalId: string) => Promise<ReadonlyArray<ConsentSubject>>;
+
+    /**
+     * Sets the link fields and writes the audit entry in one transaction. Returns `false`, and writes nothing, when the
+     * subject is missing or linked to another user, or to the same user under another provider. A subject already linked
+     * to the same user under the same provider is left as it is, and returns `true`.
+     */
+    readonly linkSubject: (subjectId: string, link: ConsentLink, audit: ConsentAudit) => Promise<boolean>;
+    /** Every record of the subject, oldest first. */
+    readonly listRecords: (subjectId: string) => Promise<ReadonlyArray<ConsentRecord>>;
+
+    /**
+     * Writes the decision with its subject, domain and audit entry in one transaction. A record already stored under
+     * the consent id is returned unchanged, and nothing is written. Concurrent calls for one decision store one record.
+     */
+    readonly recordDecision: (write: DecisionWrite) => Promise<RecordConsentResult>;
 }
 
 /** The first 16 bytes of SHA-256, hex. A collision between two decisions is not a realistic path. */
@@ -104,29 +118,26 @@ const consentIdFor = async (input: Pick<ConsentRecord, "domainId" | "givenAt" | 
 const recordConsent = async (store: ConsentStore, input: ConsentInput, now: number): Promise<RecordConsentResult> => {
     const { host, ...fields } = input;
     const domainId = await domainIdFor(host);
-
-    if ((await store.findSubject(input.subjectId)) === undefined) {
-        await store.insertSubject({ createdAt: now, subjectId: input.subjectId });
-    }
-
-    if ((await store.findDomain(domainId)) === undefined) {
-        await store.insertDomain({ domainId, host: host.toLowerCase() });
-    }
-
     const consentId = await consentIdFor({ domainId, givenAt: input.givenAt, policyId: input.policyId, subjectId: input.subjectId });
-    const existing = await store.findRecord(consentId);
 
-    if (existing !== undefined) {
-        return { created: false, record: existing };
-    }
-
-    const record: ConsentRecord = { ...fields, consentId, domainId };
-
-    await store.insertRecord(record);
-    await store.insertAudit({ action: "consent.recorded", at: now, detail: consentId, subjectId: input.subjectId });
-
-    return { created: true, record };
+    return store.recordDecision({
+        audit: { action: "consent.recorded", at: now, detail: consentId, subjectId: input.subjectId },
+        domain: { domainId, host: host.toLowerCase() },
+        record: { ...fields, consentId, domainId },
+        subject: { createdAt: now, subjectId: input.subjectId },
+    });
 };
 
-export type { ConsentAudit, ConsentDomain, ConsentInput, ConsentLink, ConsentRecord, ConsentStore, ConsentSubject, JsonObject, RecordConsentResult };
+export type {
+    ConsentAudit,
+    ConsentDomain,
+    ConsentInput,
+    ConsentLink,
+    ConsentRecord,
+    ConsentStore,
+    ConsentSubject,
+    DecisionWrite,
+    JsonObject,
+    RecordConsentResult,
+};
 export { consentIdFor, domainIdFor, recordConsent };

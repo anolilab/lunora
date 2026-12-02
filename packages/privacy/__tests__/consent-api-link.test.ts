@@ -143,6 +143,73 @@ describe("patch /c15t/subjects/:id", () => {
 
         expect(response.status).toBe(200);
     });
+
+    it("refuses a body that is not JSON", async () => {
+        const { api } = setup();
+        const subjectId = await seedSubject(api);
+
+        const response = await api(new Request(`https://docs.example/c15t/subjects/${subjectId}`, { body: "{not json", headers: bearer, method: "PATCH" }));
+
+        expect(response.status).toBe(400);
+        await expect(readWire(response)).resolves.toMatchObject({ cause: { code: "INVALID_JSON" } });
+    });
+
+    it("refuses a body without the external user ID", async () => {
+        const { api, subjects } = setup();
+        const subjectId = await seedSubject(api);
+
+        const response = await api(send("PATCH", `/c15t/subjects/${subjectId}`, { identityProvider: "auth0" }, bearer));
+
+        expect(response.status).toBe(400);
+        await expect(readWire(response)).resolves.toMatchObject({ cause: { code: "INPUT_VALIDATION_FAILED" } });
+        expect(subjects.get(subjectId)?.externalId).toBeUndefined();
+    });
+
+    it("refuses a provider the token does not name, so a token cannot be given one", async () => {
+        const { api, subjects } = setup();
+        const subjectId = await seedSubject(api);
+        const token = await signIdentityToken({ ...defaultClaims("user_123", NOW), idp: undefined }, KEY);
+
+        const response = await api(send("PATCH", `/c15t/subjects/${subjectId}`, { externalId: "user_123", identityProvider: "auth0", identityToken: token }));
+
+        expect(response.status).toBe(401);
+        await expect(readWire(response)).resolves.toMatchObject({ cause: { code: "IDENTITY_TOKEN_INVALID" } });
+        expect(subjects.get(subjectId)?.externalId).toBeUndefined();
+    });
+
+    it("answers a repeat link to the same user and provider without writing again", async () => {
+        const { api, audits } = setup();
+        const subjectId = await seedSubject(api);
+        await api(send("PATCH", `/c15t/subjects/${subjectId}`, { externalId: "user_123", identityProvider: "auth0" }, bearer));
+
+        const response = await api(send("PATCH", `/c15t/subjects/${subjectId}`, { externalId: "user_123", identityProvider: "auth0" }, bearer));
+
+        expect(response.status).toBe(200);
+        expect(audits.filter((audit) => audit.action === "subject.linked")).toHaveLength(1);
+    });
+
+    it("refuses to re-link the same user under another provider, and keeps the first one", async () => {
+        const { api, subjects } = setup();
+        const subjectId = await seedSubject(api);
+        await api(send("PATCH", `/c15t/subjects/${subjectId}`, { externalId: "user_123", identityProvider: "auth0" }, bearer));
+
+        const response = await api(send("PATCH", `/c15t/subjects/${subjectId}`, { externalId: "user_123", identityProvider: "other" }, bearer));
+
+        expect(response.status).toBe(409);
+        expect(subjects.get(subjectId)).toMatchObject({ identityProvider: "auth0" });
+    });
+
+    it("links a subject to one user when two requests race for it, and refuses the other", async () => {
+        const { api } = setup();
+        const subjectId = await seedSubject(api);
+
+        const statuses = await Promise.all([
+            api(send("PATCH", `/c15t/subjects/${subjectId}`, { externalId: "user_123", identityProvider: "auth0" }, bearer)),
+            api(send("PATCH", `/c15t/subjects/${subjectId}`, { externalId: "user_999", identityProvider: "auth0" }, bearer)),
+        ]);
+
+        expect(statuses.map((response) => response.status).toSorted((left, right) => left - right)).toStrictEqual([200, 409]);
+    });
 });
 
 describe("get /c15t/subjects?externalId=", () => {

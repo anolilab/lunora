@@ -37,6 +37,14 @@ describe("get /c15t/init against the captured docs-client bodies", () => {
 });
 
 describe("get /c15t/init policy resolution", () => {
+    it("ignores a country the visitor's own request header names, and uses the edge's", async () => {
+        const api = createConsentApi({ now: () => NOW, store: memoryConsentStore().store });
+
+        const body = await readWire(await api(get("/c15t/init", { "cf-ipcountry": "GB", "x-c15t-country": "US" })));
+
+        expect(body).toMatchObject({ policyResolution: { policyId: "europe_opt_in", status: "matched" } });
+    });
+
     it.each([
         ["GB, the captured default", { "cf-ipcountry": "GB" }, "europe_opt_in"],
         ["no location header, the strict fallback", {}, "europe_opt_in"],
@@ -97,7 +105,10 @@ describe("post /c15t/subjects under the served packs", () => {
         const memory = memoryConsentStore();
         const api = createConsentApi({ now: () => NOW, store: memory.store });
         const exchange = required(bannerExchanges[0]);
-        await api(postJson({ ...exchange.body, policyId: "retired_pack" }));
+        await api(postJson(exchange.body));
+        for (const [consentId, record] of memory.records) {
+            memory.records.set(consentId, { ...record, policyId: "retired_pack" });
+        }
 
         const body = await readWire(await api(get(`/c15t/subjects/${exchange.body.subjectId}`)));
 

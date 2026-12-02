@@ -45,5 +45,4 @@ const signIdentityToken = async (claims: TokenClaims, key: string, header: Recor
     return `${signingInput}.${toBase64Url(signature)}`;
 };
 
-export type { TokenClaims };
 export { defaultClaims, signIdentityToken, toBase64Url };

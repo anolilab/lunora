@@ -556,6 +556,16 @@ type ConsentInput = Omit<ConsentRecord, "consentId" | "domainId"> & {
 };
 ```
 
+### `ConsentLink` (interface)
+
+```ts
+interface ConsentLink {
+    readonly externalId: string;
+    readonly identityProvider: string;
+    readonly linkedAt: number;
+}
+```
+
 ### `ConsentRecord` (interface)
 
 ```ts
@@ -583,16 +593,12 @@ interface ConsentRecord {
 
 ```ts
 interface ConsentStore {
-    readonly findDomain: (domainId: string) => Promise<ConsentDomain | undefined>;
     readonly findRecord: (consentId: string) => Promise<ConsentRecord | undefined>;
     readonly findSubject: (subjectId: string) => Promise<ConsentSubject | undefined>;
     readonly findSubjectsByExternalId: (externalId: string) => Promise<ReadonlyArray<ConsentSubject>>;
-    readonly insertAudit: (entry: ConsentAudit) => Promise<void>;
-    readonly insertDomain: (domain: ConsentDomain) => Promise<void>;
-    readonly insertRecord: (record: ConsentRecord) => Promise<void>;
-    readonly insertSubject: (subject: ConsentSubject) => Promise<void>;
-    readonly linkSubject: (subjectId: string, link: ConsentLink) => Promise<void>;
+    readonly linkSubject: (subjectId: string, link: ConsentLink, audit: ConsentAudit) => Promise<boolean>;
     readonly listRecords: (subjectId: string) => Promise<ReadonlyArray<ConsentRecord>>;
+    readonly recordDecision: (write: DecisionWrite) => Promise<RecordConsentResult>;
 }
 ```
 
@@ -605,6 +611,17 @@ interface ConsentSubject {
     readonly identityProvider?: string;
     readonly linkedAt?: number;
     readonly subjectId: string;
+}
+```
+
+### `DecisionWrite` (interface)
+
+```ts
+interface DecisionWrite {
+    readonly audit: ConsentAudit;
+    readonly domain: ConsentDomain;
+    readonly record: ConsentRecord;
+    readonly subject: ConsentSubject;
 }
 ```
 
@@ -765,16 +782,6 @@ const AUTH_DEFAULT_TABLES: readonly [
 
 ```ts
 type AuthTable = (typeof AUTH_DEFAULT_TABLES)[number];
-```
-
-### `ConsentLink` (interface)
-
-```ts
-interface ConsentLink {
-    readonly externalId: string;
-    readonly identityProvider: string;
-    readonly linkedAt: number;
-}
 ```
 
 ### `ErasureSettings` (interface)

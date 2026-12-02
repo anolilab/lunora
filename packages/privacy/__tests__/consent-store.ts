@@ -1,6 +1,6 @@
 /**
- * An in-memory consent store for the tests. It keeps every operation, so a test can see whether a row was written
- * again, and an insert over an existing record throws, as the unique index on `consentId` would.
+ * An in-memory consent store for the tests. It keeps every operation, so a test can see what was called, and it
+ * holds the port's contract: a decision already stored is returned unchanged, and a link that conflicts writes nothing.
  */
 import type { ConsentAudit, ConsentDomain, ConsentRecord, ConsentStore, ConsentSubject } from "../src/consent";
 
@@ -21,11 +21,6 @@ const memoryConsentStore = (): MemoryConsentStore => {
     const operations: string[] = [];
 
     const store: ConsentStore = {
-        findDomain: async (domainId) => {
-            operations.push("findDomain");
-
-            return domains.get(domainId);
-        },
         findRecord: async (consentId) => {
             operations.push("findRecord");
 
@@ -36,43 +31,59 @@ const memoryConsentStore = (): MemoryConsentStore => {
 
             return subjects.get(subjectId);
         },
-        insertAudit: async (entry) => {
-            operations.push("insertAudit");
-            audits.push(entry);
-        },
-        insertDomain: async (domain) => {
-            operations.push("insertDomain");
-            domains.set(domain.domainId, domain);
-        },
-        insertRecord: async (record) => {
-            operations.push("insertRecord");
-
-            if (records.has(record.consentId)) {
-                throw new Error(`insert over existing ${record.consentId}: the store must never rewrite a record`);
-            }
-
-            records.set(record.consentId, record);
-        },
-        insertSubject: async (subject) => {
-            operations.push("insertSubject");
-            subjects.set(subject.subjectId, subject);
-        },
-
         findSubjectsByExternalId: async (externalId) => {
             // eslint-disable-next-line no-secrets/no-secrets -- an operation label, not a credential
             operations.push("findSubjectsByExternalId");
 
             return [...subjects.values()].filter((subject) => subject.externalId === externalId);
         },
-        linkSubject: async (subjectId, link) => {
+        linkSubject: async (subjectId, link, audit) => {
             operations.push("linkSubject");
             const existing = subjects.get(subjectId);
 
-            if (existing !== undefined) {
-                subjects.set(subjectId, { ...existing, ...link });
+            if (existing === undefined) {
+                return false;
             }
+
+            if (existing.externalId === link.externalId && existing.identityProvider === link.identityProvider) {
+                return true;
+            }
+
+            if (existing.externalId !== undefined) {
+                return false;
+            }
+
+            subjects.set(subjectId, { ...existing, ...link });
+            audits.push(audit);
+
+            return true;
         },
-        listRecords: async (subjectId) => [...records.values()].filter((record) => record.subjectId === subjectId),
+        listRecords: async (subjectId) => {
+            operations.push("listRecords");
+
+            return [...records.values()].filter((record) => record.subjectId === subjectId);
+        },
+        recordDecision: async ({ audit, domain, record, subject }) => {
+            operations.push("recordDecision");
+            const existing = records.get(record.consentId);
+
+            if (existing !== undefined) {
+                return { created: false, record: existing };
+            }
+
+            if (!subjects.has(subject.subjectId)) {
+                subjects.set(subject.subjectId, subject);
+            }
+
+            if (!domains.has(domain.domainId)) {
+                domains.set(domain.domainId, domain);
+            }
+
+            records.set(record.consentId, record);
+            audits.push(audit);
+
+            return { created: true, record };
+        },
     };
 
     return { audits, domains, operations, records, store, subjects };

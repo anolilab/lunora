@@ -51,5 +51,4 @@ const expectContract = (schema: GenericSchema, body: unknown): void => {
     expect(result.success).toBe(true);
 };
 
-export type { CapturedExchange };
 export { bannerExchanges, captured, capturedInits, expectContract, readWire, required };

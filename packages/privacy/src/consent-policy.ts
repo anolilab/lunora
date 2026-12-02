@@ -3,7 +3,6 @@
  * the code the c15t backend runs, so a pack resolves to the id and fingerprints the docs client was captured
  * with. This module fixes the hosting value and keeps the set of packs being served.
  */
-import { extractConsentRequestInputs } from "@c15t/schema/geo";
 import { buildConsentManifestFromConfig, recommendedPolicyRules, resolveInitFromManifest, resolvePolicyResolutionFromManifest } from "@c15t/schema/types";
 import { baseTranslations } from "@c15t/translations/all";
 
@@ -27,11 +26,13 @@ const createConsentPolicies = (rules: PolicyRules = recommendedPolicyRules()): C
     };
 };
 
-/** The location the request states, from the edge headers the docs client sends (plan 695 D9). */
+/**
+ * The location, from the headers Cloudflare sets on the edge request. Cloudflare overwrites a client's own value of
+ * these, so a visitor cannot choose a jurisdiction. The `@c15t/schema` helper reads client-settable headers first,
+ * so it is not used here.
+ */
 const locationOf = (headers: Headers): { country: null | string; region: null | string } => {
-    const { country, region } = extractConsentRequestInputs(headers);
-
-    return { country: country ?? null, region: region ?? null }; // eslint-disable-line unicorn/no-null -- the schema's location input takes null for an absent value
+    return { country: headers.get("cf-ipcountry"), region: headers.get("cf-region-code") };
 };
 
 /** The pack the request's location gets, or `undefined` when no pack applies. */

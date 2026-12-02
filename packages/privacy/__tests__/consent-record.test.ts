@@ -71,15 +71,24 @@ describe(recordConsent, () => {
     });
 
     it("returns the stored record on a retry and writes nothing", async () => {
-        const { audits, operations, store } = memoryConsentStore();
+        const { audits, records, store } = memoryConsentStore();
 
         const first = await recordConsent(store, DECISION, 42);
-        operations.length = 0;
         const retry = await recordConsent(store, DECISION, 99);
 
         expect(retry.created).toBe(false);
         expect(retry.record).toStrictEqual(first.record);
-        expect(operations.filter((operation) => operation.startsWith("insert"))).toStrictEqual([]);
+        expect(records.size).toBe(1);
+        expect(audits).toHaveLength(1);
+    });
+
+    it("stores one record and one audit entry for two identical decisions that arrive together", async () => {
+        const { audits, records, store } = memoryConsentStore();
+
+        const results = await Promise.all([recordConsent(store, DECISION, 42), recordConsent(store, DECISION, 42)]);
+
+        expect(results.filter((result) => result.created)).toHaveLength(1);
+        expect(records.size).toBe(1);
         expect(audits).toHaveLength(1);
     });
 

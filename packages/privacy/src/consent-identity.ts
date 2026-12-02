@@ -107,7 +107,7 @@ const createIdentityVerifier = (signingKey: string): IdentityVerifier => {
     };
 };
 
-/** Reads `Authorization: Bearer &lt;key>` and compares it with the configured key without a timing leak. */
+/** Reads the bearer token of the `Authorization` header and compares it with the configured key without a timing leak. */
 const bearerMatches = (authorization: null | string, configured: string | undefined): boolean => {
     if (configured === undefined || !authorization?.startsWith("Bearer ")) {
         return false;
@@ -116,5 +116,5 @@ const bearerMatches = (authorization: null | string, configured: string | undefi
     return constantTimeEqual(encoder.encode(authorization.slice("Bearer ".length)), encoder.encode(configured));
 };
 
-export type { IdentityClaims, IdentityVerifier };
-export { bearerMatches, constantTimeEqual, createIdentityVerifier };
+export type { IdentityVerifier };
+export { bearerMatches, createIdentityVerifier };

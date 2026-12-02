@@ -1,6 +1,7 @@
 import { getSubjectOutputSchema, postSubjectOutputSchema, statusOutputSchema } from "@c15t/schema";
 import { describe, expect, it } from "vitest";
 
+import type { ConsentRecord } from "../src/consent";
 import { createConsentApi } from "../src/consent";
 import memoryConsentStore from "./consent-store";
 import { bannerExchanges, captured, expectContract, readWire, required } from "./consent-wire";
@@ -15,6 +16,15 @@ const setup = () => {
     const api = createConsentApi({ now: () => NOW, store: memory.store });
 
     return { api, ...memory };
+};
+
+/** Moves the stored decisions that match under a pack the API no longer serves, as a retired pack leaves them. */
+const retireWhere = (records: Map<string, ConsentRecord>, matches: (record: ConsentRecord) => boolean): void => {
+    for (const [consentId, record] of records) {
+        if (matches(record)) {
+            records.set(consentId, { ...record, policyId: "retired_pack" });
+        }
+    }
 };
 
 const postJson = (body: unknown, path = "/c15t/subjects"): Request =>
@@ -61,16 +71,15 @@ describe("post /c15t/subjects against the captured client requests", () => {
     });
 
     it("returns the same consent id on a retry and writes no second record", async () => {
-        const { api, operations, records } = setup();
+        const { api, audits, records } = setup();
         const exchange = required(bannerExchanges[0]);
 
         const first = await readWire(await api(postJson(exchange.body)));
-        operations.length = 0;
         const retry = await readWire(await api(postJson(exchange.body)));
 
         expect(retry.consentId).toBe(first.consentId);
-        expect(operations.filter((operation) => operation.startsWith("insert"))).toStrictEqual([]);
         expect(records.size).toBe(1);
+        expect(audits).toHaveLength(1);
     });
 
     it("keeps the first grant when the same subject withdraws later", async () => {
@@ -141,6 +150,32 @@ describe("post /c15t/subjects validation", () => {
 
         expect(response.status).toBe(200);
     });
+
+    it("refuses a named policy that does not apply to the request's location, and stores nothing", async () => {
+        const { api, records } = setup();
+
+        const response = await api(postJson({ ...required(bannerExchanges[0]).body, policyId: "us_privacy_states_opt_out" }));
+
+        expect(response.status).toBe(400);
+        await expect(readWire(response)).resolves.toMatchObject({ cause: { code: "POLICY_MISMATCH" } });
+        expect(records.size).toBe(0);
+    });
+
+    it("records a US opt-out decision under the opt-out pack its location gets", async () => {
+        const { api, records } = setup();
+        const body = { ...required(bannerExchanges[0]).body, model: "opt-out", policyId: "us_privacy_states_opt_out" };
+
+        const response = await api(
+            new Request("https://docs.example/c15t/subjects", {
+                body: JSON.stringify(body),
+                headers: { "cf-ipcountry": "US", "cf-region-code": "CA", "content-type": "application/json" },
+                method: "POST",
+            }),
+        );
+
+        expect(response.status).toBe(200);
+        expect([...records.values()]).toMatchObject([{ policyId: "us_privacy_states_opt_out" }]);
+    });
 });
 
 describe("get /c15t/subjects/:id", () => {
@@ -183,13 +218,29 @@ describe("get /c15t/subjects/:id", () => {
     });
 
     it("is not valid for a requested type whose decision is under a pack no longer served", async () => {
-        const { api } = setup();
+        const { api, records } = setup();
         const exchange = required(bannerExchanges[0]);
-        await api(postJson({ ...exchange.body, policyId: "retired_pack" }));
+        await api(postJson(exchange.body));
+        retireWhere(records, () => true);
 
         const body = await readWire(await api(get(`/c15t/subjects/${exchange.body.subjectId}?type=cookie_banner`)));
 
         expect(body).toMatchObject({ isValid: false, consents: [{ isLatestPolicy: false }] });
+    });
+
+    it("is not valid when the newest decision is under a pack no longer served, though an older one is served", async () => {
+        const { api, records } = setup();
+        const [grant, withdrawal] = bannerExchanges.filter((exchange) => exchange.scenario === "returning-withdraw-reject-all");
+        const { subjectId } = required(grant).body;
+        await api(postJson(required(grant).body));
+        await api(postJson(required(withdrawal).body));
+        const newestGivenAt = Math.max(...[...records.values()].map((record) => record.givenAt));
+
+        retireWhere(records, (record) => record.givenAt === newestGivenAt);
+
+        const body = await readWire(await api(get(`/c15t/subjects/${subjectId}?type=cookie_banner`)));
+
+        expect(body).toMatchObject({ isValid: false });
     });
 
     it("answers 404 for a subject that was never stored", async () => {
@@ -248,6 +299,15 @@ describe("routing", () => {
         const response = await api(get("/c15t/nothing-here"));
 
         expect(response.status).toBe(404);
+    });
+
+    it("serves the routes under a base path with a trailing slash as under the path without one", async () => {
+        const memory = memoryConsentStore();
+        const api = createConsentApi({ basePath: "/api/consent/", now: () => NOW, store: memory.store });
+
+        const response = await api(postJson(required(bannerExchanges[0]).body, "/api/consent/subjects"));
+
+        expect(response.status).toBe(200);
     });
 
     it("serves the same routes under a base path the app chooses", async () => {

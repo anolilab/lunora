@@ -15,7 +15,7 @@ import type { ConsentRecord, ConsentStore, ConsentSubject, RecordConsentResult }
 import { recordConsent } from "./consent-record";
 
 interface ConsentApiOptions {
-    /** Presented as `Authorization: Bearer &lt;key>`. Gates the list and check routes, and may link a subject without a token. */
+    /** Presented as the bearer token of the `Authorization` header. Gates the list and check routes, and may link a subject without a token. */
     readonly apiKey?: string;
     /** The route prefix. Default `/c15t`, the base path of plan 695 D11. */
     readonly basePath?: string;
@@ -92,8 +92,8 @@ const postSubject = async (request: Request, store: ConsentStore, policies: Cons
 
     const input = parsed.output;
 
-    // The consent model is opt-in in v1. The IAB and other models need their own policy handling.
-    if (input.model !== undefined && input.model !== "opt-in") {
+    // The banner models of the served packs are accepted. IAB needs its own policy handling and is refused.
+    if (input.model === "iab") {
         return failure(400, `The consent model "${input.model}" is not supported yet`, "MODEL_UNSUPPORTED");
     }
 
@@ -107,11 +107,16 @@ const postSubject = async (request: Request, store: ConsentStore, policies: Cons
         );
     }
 
-    // A client that names no policy is recorded under the pack its location gets, as `GET /init` would serve it.
-    const policyId = input.policyId ?? (await policyIdFor(policies, request.headers));
+    // The pack is the one the request's location gets, as `GET /init` serves it. A client that names another pack is
+    // refused, so a new record cannot claim a pack that does not apply to the visitor.
+    const policyId = await policyIdFor(policies, request.headers);
 
     if (policyId === undefined) {
         return failure(400, "No policy pack applies to this request", "POLICY_UNRESOLVED");
+    }
+
+    if (input.policyId !== undefined && input.policyId !== policyId) {
+        return failure(400, "The policy does not apply to this request's location", "POLICY_MISMATCH");
     }
 
     const result: RecordConsentResult = await recordConsent(
@@ -142,7 +147,7 @@ const postSubject = async (request: Request, store: ConsentStore, policies: Cons
         domain: input.domain,
         domainId: result.record.domainId,
         givenAt: new Date(result.record.givenAt).toISOString(),
-        metadata: input.metadata,
+        metadata: result.record.metadata,
         ok: true,
         subjectId: result.record.subjectId,
         type: result.record.type,
@@ -171,8 +176,14 @@ const subjectView = (subject: ConsentSubject) =>
     });
 
 /**
- * `isValid` is true when every requested type has a decision under a pack being served. With no type requested it
- * is true, as the c15t backend answers it.
+ * Newest first. Equal times break on the consent id, so the latest decision does not depend on the order the store
+ * returns rows in.
+ */
+const newestFirst = (left: ConsentRecord, right: ConsentRecord): number => right.givenAt - left.givenAt || left.consentId.localeCompare(right.consentId);
+
+/**
+ * `isValid` is true when the newest decision of every requested type is under a pack being served. With no type
+ * requested it is true, as the c15t backend answers it.
  */
 const getSubject = async (subjectId: string, store: ConsentStore, policies: ConsentPolicies, types: ReadonlyArray<string>): Promise<Response> => {
     const id = safeParse(subjectIdSchema, subjectId);
@@ -192,9 +203,41 @@ const getSubject = async (subjectId: string, store: ConsentStore, policies: Cons
 
     return Response.json({
         consents,
-        isValid: types.every((type) => consents.some((consent) => consent.type === type && consent.isLatestPolicy)),
+        isValid: types.every((type) => {
+            const latest = records.filter((record) => record.type === type).toSorted(newestFirst)[0];
+
+            return latest !== undefined && policies.ids.has(latest.policyId);
+        }),
         subject: subjectView(subject),
     });
+};
+
+interface LinkInput {
+    readonly externalId: string;
+    readonly identityProvider?: string;
+    readonly identityToken?: string;
+}
+
+/**
+ * The provider a link names, once the request has proved it. The API key is trusted as sent. Otherwise a verified
+ * token names the user, and the body may name a provider only when the token names the same one.
+ */
+const proveLink = async (request: Request, link: LinkInput, deps: LinkDeps): Promise<Response | { readonly provider?: string }> => {
+    if (bearerMatches(request.headers.get("authorization"), deps.apiKey) || !deps.requireVerifiedLinks) {
+        return { provider: link.identityProvider };
+    }
+
+    if (deps.verifier === undefined || link.identityToken === undefined) {
+        return failure(401, "A verified identity token is required to link a subject", "IDENTITY_TOKEN_REQUIRED");
+    }
+
+    const claims = await deps.verifier(link.identityToken, deps.now);
+
+    if (claims?.sub !== link.externalId || (link.identityProvider !== undefined && link.identityProvider !== claims.idp)) {
+        return failure(401, "The identity token does not match this subject", "IDENTITY_TOKEN_INVALID");
+    }
+
+    return { provider: claims.idp };
 };
 
 /**
@@ -221,22 +264,14 @@ const patchSubject = async (request: Request, subjectId: string, deps: LinkDeps)
         return validationFailure(parsed.issues);
     }
 
-    const { externalId, identityProvider, identityToken } = parsed.output;
-    let idp = identityProvider;
+    const proof = await proveLink(request, parsed.output, deps);
 
-    if (!bearerMatches(request.headers.get("authorization"), deps.apiKey) && deps.requireVerifiedLinks) {
-        if (deps.verifier === undefined || identityToken === undefined) {
-            return failure(401, "A verified identity token is required to link a subject", "IDENTITY_TOKEN_REQUIRED");
-        }
-
-        const claims = await deps.verifier(identityToken, deps.now);
-
-        if (claims?.sub !== externalId || (idp !== undefined && claims.idp !== undefined && claims.idp !== idp)) {
-            return failure(401, "The identity token does not match this subject", "IDENTITY_TOKEN_INVALID");
-        }
-
-        idp ??= claims.idp;
+    if (proof instanceof Response) {
+        return proof;
     }
+
+    const { externalId } = parsed.output;
+    const { provider } = proof;
 
     const subject = await deps.store.findSubject(subjectId);
 
@@ -248,13 +283,30 @@ const patchSubject = async (request: Request, subjectId: string, deps: LinkDeps)
         return failure(409, "The subject is already linked to another user", "SUBJECT_ALREADY_LINKED");
     }
 
-    const provider = idp ?? "unspecified";
+    // Linking the same user again changes nothing. A different provider is refused, so the stored one is never rewritten.
+    if (subject.externalId === externalId) {
+        const stored = subject.identityProvider ?? "unspecified";
 
-    await deps.store.linkSubject(subjectId, { externalId, identityProvider: provider, linkedAt: deps.now });
+        if (provider !== undefined && provider !== stored) {
+            return failure(409, "The subject is already linked under another provider", "SUBJECT_ALREADY_LINKED");
+        }
+
+        return Response.json({ subject: { externalId, id: subjectId, identityProvider: stored } });
+    }
+
+    const linkProvider = provider ?? "unspecified";
     // The audit row names the provider, not the external ID, so it does not copy the user's identifier into a log.
-    await deps.store.insertAudit({ action: "subject.linked", at: deps.now, detail: provider, subjectId });
+    const linked = await deps.store.linkSubject(
+        subjectId,
+        { externalId, identityProvider: linkProvider, linkedAt: deps.now },
+        { action: "subject.linked", at: deps.now, detail: linkProvider, subjectId },
+    );
 
-    return Response.json({ subject: { externalId, id: subjectId, identityProvider: provider } });
+    if (!linked) {
+        return failure(409, "The subject is already linked to another user", "SUBJECT_ALREADY_LINKED");
+    }
+
+    return Response.json({ subject: { externalId, id: subjectId, identityProvider: linkProvider } });
 };
 
 interface LinkDeps {
@@ -292,7 +344,7 @@ const checkConsent = async (externalId: string, types: ReadonlyArray<string>, st
     const results: Record<string, { hasConsent: boolean; isLatestPolicy: boolean }> = {};
 
     for (const type of types) {
-        const latest = records.filter((record) => record.type === type).toSorted((left, right) => right.givenAt - left.givenAt)[0];
+        const latest = records.filter((record) => record.type === type).toSorted(newestFirst)[0];
 
         results[type] =
             latest === undefined
@@ -312,14 +364,12 @@ const checkConsent = async (externalId: string, types: ReadonlyArray<string>, st
  */
 const status = (request: Request, now: number): Response => {
     const { headers } = request;
-    const country = headers.get("x-c15t-country") ?? headers.get("cf-ipcountry");
-    const region = headers.get("x-c15t-region");
 
     return Response.json({
         client: {
             acceptLanguage: headers.get("accept-language"),
             ip: null, // eslint-disable-line unicorn/no-null -- wire contract: the address is not stored, plan 695 D10
-            region: { countryCode: country ?? null, regionCode: region ?? null }, // eslint-disable-line unicorn/no-null -- wire contract: null when the edge sent no value
+            region: { countryCode: headers.get("cf-ipcountry"), regionCode: headers.get("cf-region-code") },
             userAgent: headers.get("user-agent"),
         },
         timestamp: new Date(now).toISOString(),
@@ -426,8 +476,19 @@ const collectionRoute = async (request: Request, path: string, searchParams: URL
     return notFound();
 };
 
+/** The prefix without trailing slashes. A trailing slash would make every route need `//`. */
+const withoutTrailingSlashes = (prefix: string): string => {
+    let end = prefix.length;
+
+    while (end > 0 && prefix.charAt(end - 1) === "/") {
+        end -= 1;
+    }
+
+    return prefix.slice(0, end);
+};
+
 const createConsentApi = (options: ConsentApiOptions): Handler => {
-    const base = options.basePath ?? "/c15t";
+    const base = withoutTrailingSlashes(options.basePath ?? "/c15t");
     const deps: RouteDeps = {
         apiKey: options.apiKey,
         now: options.now ?? Date.now,
