@@ -196,8 +196,15 @@ const errorResponse = (error: unknown): Response => {
     // `500 text/plain` — losing the code, status, hint and `data`.
     if (isLunoraError(error)) {
         // `data` goes out wire-encoded, as an RPC error's does: it is how a 429 tells the caller how long to wait.
+        // Data the codec refuses (a cycle, a class instance) is left out rather than losing the code and status.
         const { body, redacted, status } = toErrorBody(error, {
-            encodeData: encodeWire,
+            encodeData: (data) => {
+                try {
+                    return encodeWire(data);
+                } catch {
+                    return undefined;
+                }
+            },
             fallbackCode: "INTERNAL_SERVER_ERROR",
             redactedMessage: "Internal error",
         });

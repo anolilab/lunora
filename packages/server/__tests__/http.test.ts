@@ -85,6 +85,28 @@ describe("httpAction", () => {
         await expect(response.json()).resolves.toMatchObject({ code: "TOO_MANY_REQUESTS", data: { retryAfterMs: 1500 } });
     });
 
+    it("keeps the code and status when the error's data cannot be encoded", async () => {
+        expect.assertions(2);
+
+        const cyclic: Record<string, unknown> = {};
+
+        cyclic["self"] = cyclic;
+
+        const app = httpRouter();
+
+        app.post(
+            "/raw",
+            httpAction(() => {
+                throw new LunoraError("TOO_MANY_REQUESTS", "slow down", { data: cyclic });
+            }),
+        );
+
+        const response = await app.fetch(new Request("https://x/raw", { method: "POST" }), { __lunoraCtx: context });
+
+        expect(response.status).toBe(429);
+        await expect(response.json()).resolves.toStrictEqual({ code: "TOO_MANY_REQUESTS", error: "slow down" });
+    });
+
     it("still lets anything that is not a LunoraError escape to the host", async () => {
         expect.assertions(1);
 
