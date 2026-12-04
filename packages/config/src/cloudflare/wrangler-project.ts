@@ -454,6 +454,13 @@ const readLocalEnv = (
     }
 };
 
+/** An own `env.<name>` block that is an object: an inherited key (`constructor`) or a `null` entry is not one. */
+const declaresEnvironment = (wrangler: WranglerConfig, name: string): boolean => {
+    const block: unknown = wrangler.env !== undefined && Object.hasOwn(wrangler.env, name) ? wrangler.env[name] : undefined;
+
+    return typeof block === "object" && block !== null;
+};
+
 /**
  * File-system aware variant: reads `wrangler.jsonc`/`wrangler.json` from
  * the given project root, discovers the schema (if any), and delegates to
@@ -491,7 +498,7 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
     // naming no `env.<name>` block is not this check's to refuse: the config falls back to the top level, as it did,
     // while the local files keep that name, since wrangler still reads `.dev.vars.<name>` for it.
     const devEnvironment = options.includeLocalEnv === true ? (options.localEnvironment ?? options.environment ?? activeWranglerEnvironment()) : undefined;
-    const environment = options.environment ?? (devEnvironment !== undefined && wrangler.env?.[devEnvironment] !== undefined ? devEnvironment : undefined);
+    const environment = options.environment ?? (devEnvironment !== undefined && declaresEnvironment(wrangler, devEnvironment) ? devEnvironment : undefined);
 
     // Resolved ONCE for the FS-aware checks below, straight from the raw
     // `wrangler` — kept independent of `validateWranglerConfig`'s own

@@ -232,6 +232,20 @@ describe("scheduler origin check against the local dev env", () => {
         expect(report.warnings.filter((line) => line.includes(ORIGIN_VAR))).toStrictEqual([]);
     });
 
+    it.each([
+        ["an inherited key", "constructor", { env: {} }],
+        ["a null env block", "broken", { env: { broken: null } }],
+    ])("falls back to the top level when CLOUDFLARE_ENV names %s", (_label, name, extra) => {
+        expect.assertions(1);
+
+        vi.stubEnv("CLOUDFLARE_ENV", name);
+        writeWrangler(extra);
+
+        const { report } = validateWranglerProject({ includeLocalEnv: true, projectRoot: root });
+
+        expect(report.errors.filter((line) => line.includes(name))).toStrictEqual([]);
+    });
+
     it("validates the environment the dev worker runs with, not the top level", () => {
         expect.assertions(1);
 
