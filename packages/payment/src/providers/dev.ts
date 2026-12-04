@@ -56,6 +56,13 @@ const SUBSCRIPTION_STATE_BY_TYPE: Partial<Record<DevEventType, SubscriptionState
     "subscription.paused": "paused",
 };
 
+/** The state-machine action a payment event stands for, so an event the machine refuses is refused here too. */
+const PAYMENT_ACTION: Partial<Record<DevEventType, PaymentAction>> = {
+    "payment.authorized": "authorize",
+    "payment.captured": "capture",
+    "payment.failed": "fail",
+};
+
 /** An in-memory {@link DevPaymentState}, for tests. A running app cannot use it: the shard and the HTTP route would each get their own map. */
 const createMemoryDevPaymentState = (): DevPaymentState => {
     const values = new Map<string, string>();
@@ -72,6 +79,12 @@ const createMemoryDevPaymentState = (): DevPaymentState => {
 };
 
 const newId = (kind: string): string => `dev_${kind}_${crypto.randomUUID()}`;
+
+const assertPaymentTransition = (type: DevEventType, sessionId: string, from: PaymentState, action: PaymentAction): void => {
+    if (nextPaymentState(from, action) === undefined) {
+        throw new LunoraPaymentError("INVALID_TRANSITION", `dev payment "${sessionId}" is ${from}; ${type} is not a legal next event`);
+    }
+};
 
 const invalid = (message: string): LunoraPaymentError => new LunoraPaymentError("VALIDATION_ERROR", message);
 
@@ -258,19 +271,6 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
                 data: subscriptionData(next, data),
             };
         };
-
-    /** The state-machine action a payment event stands for, so an event the machine refuses is refused here too. */
-    const PAYMENT_ACTION: Partial<Record<DevEventType, PaymentAction>> = {
-        "payment.authorized": "authorize",
-        "payment.captured": "capture",
-        "payment.failed": "fail",
-    };
-
-    const assertPaymentTransition = (type: DevEventType, sessionId: string, from: PaymentState, action: PaymentAction): void => {
-        if (nextPaymentState(from, action) === undefined) {
-            throw new LunoraPaymentError("INVALID_TRANSITION", `dev payment "${sessionId}" is ${from}; ${type} is not a legal next event`);
-        }
-    };
 
     /** A payment moving to `authorized`, `captured` or `failed`; a failure with no amount to book has no payment to record. */
     const paymentHandler =
@@ -483,7 +483,6 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
         createPortalSession: async (input) => {
             const id = newId("ps");
 
-            // The unguessable session id is the credential, as with a real provider's portal.
             await stores.portalSessions.put(id, { customerId: input.customerId, id, returnUrl: input.returnUrl });
 
             return { url: `${pagesUrl}/portal/${id}` };

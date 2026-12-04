@@ -1,7 +1,8 @@
 /**
  * The HTTP side of the development payment provider: routes the hosted checkout and portal pages and
  * turns their form posts into simulated events. An event is delivered to the app first, and provider-side
- * state is committed only when the app took it, so a page action never leaves the provider ahead of the app.
+ * state is committed unless the app's webhook route refused the delivery (status 400 or above), so a
+ * failed delivery never leaves the provider ahead of the app.
  */
 import { compareMoney, fromMoneyJSON, zeroMoney } from "../money";
 import { isActionAvailable, isPortalAction, subscriptionEvent } from "./dev-events";
