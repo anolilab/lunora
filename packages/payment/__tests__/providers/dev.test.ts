@@ -1,0 +1,619 @@
+import { createHmac } from "node:crypto";
+
+import { describe, expect, it, vi } from "vitest";
+
+import { createPayment } from "../../src/create-payment";
+import { LunoraPaymentError } from "../../src/errors";
+import { asRecord, readBoolean, readString } from "../../src/json";
+import { money } from "../../src/money";
+import type { DevDeliver, DevPaymentProviderOptions, DevPaymentState } from "../../src/providers/dev";
+import { createDevPaymentProvider, createMemoryDevPaymentState } from "../../src/providers/dev";
+import { reconcile } from "../../src/reconcile";
+import { MemoryPaymentStore } from "../../src/store";
+import type { PaymentSession, Subscription } from "../../src/types";
+
+const SECRET = "dev-fixture-signing-key"; // gitleaks:allow -- test fixture signing key, not a real secret
+const BASE = "https://app.test";
+const SUCCESS = "https://app.test/billing/done";
+const CANCEL = "https://app.test/billing/back";
+
+const harness = (overrides: Partial<DevPaymentProviderOptions> = {}) => {
+    const provider = createDevPaymentProvider({
+        baseUrl: BASE,
+        environment: "development",
+        prices: { price_once: money(1500, "USD") },
+        state: createMemoryDevPaymentState(),
+        webhookSecret: SECRET,
+        ...overrides,
+    });
+    const store = new MemoryPaymentStore();
+    const payment = createPayment({ adapter: provider.adapter, authorize: () => true, store });
+    // The app's real webhook path: the same `handleWebhook` production runs.
+    const deliver = async (body: string, headers: Record<string, string>): Promise<{ applied: boolean; reason?: string; status: number }> => {
+        const response = await payment.handleWebhook(new Request(`${BASE}/payment/webhook`, { body, headers, method: "POST" }));
+        const result = asRecord(await response.json());
+
+        return { applied: readBoolean(result, "applied") === true, reason: readString(result, "reason"), status: response.status };
+    };
+
+    return { deliver, payment, provider, store };
+};
+
+type Harness = ReturnType<typeof harness>;
+
+// eslint-disable-next-line no-script-url -- the URL the pages must refuse to link
+const UNSAFE_URL = "javascript:alert(1)";
+
+const subscriptionField = async <K extends keyof Subscription>(h: Harness, id: string, key: K): Promise<Subscription[K] | undefined> => {
+    const row = await h.store.getSubscription("dev", id);
+
+    return row?.[key];
+};
+
+const sessionField = async <K extends keyof PaymentSession>(h: Harness, id: string, key: K): Promise<PaymentSession[K] | undefined> => {
+    const row = await h.store.getPaymentSession("dev", id);
+
+    return row?.[key];
+};
+
+const textOf = async (response: Promise<Response>): Promise<string> => {
+    const resolved = await response;
+
+    return resolved.text();
+};
+
+const statusOf = async (response: Promise<Response>): Promise<number> => {
+    const resolved = await response;
+
+    return resolved.status;
+};
+
+const post = async (h: Harness, path: string, fields: Record<string, string> = {}): Promise<Response> => {
+    const response = await h.provider.handle(new Request(`${BASE}/payment/dev${path}`, { body: new URLSearchParams(fields), method: "POST" }), h.deliver);
+
+    if (!response) {
+        throw new Error(`the dev provider did not handle ${path}`);
+    }
+
+    return response;
+};
+
+const get = async (h: Harness, path: string): Promise<Response> => {
+    const response = await h.provider.handle(new Request(`${BASE}/payment/dev${path}`), h.deliver);
+
+    if (!response) {
+        throw new Error(`the dev provider did not handle ${path}`);
+    }
+
+    return response;
+};
+
+/** Check out a subscription through the hosted page and return its id and customer id. */
+const subscribe = async (h: Harness, referenceId = "user_1") => {
+    const checkout = await h.payment.createCheckout({ cancelUrl: CANCEL, mode: "subscription", priceId: "price_pro", referenceId, successUrl: SUCCESS });
+    const paid = await post(h, `/checkout/${checkout.id}/pay`);
+
+    if (paid.status !== 303) {
+        throw new Error(`paying the checkout answered ${String(paid.status)}`);
+    }
+
+    const [subscription] = await h.store.listSubscriptionsByReference(referenceId);
+    const customer = await h.store.getCustomerByReference("dev", referenceId);
+
+    return { customerId: customer?.id ?? "", subscriptionId: subscription?.id ?? "" };
+};
+
+const portalAction = async (h: Harness, ids: { customerId: string; subscriptionId: string }, action: string, fields: Record<string, string> = {}) =>
+    post(h, `/portal/${ids.customerId}/subscription/${ids.subscriptionId}/${action}`, fields);
+
+describe("dev payment provider", () => {
+    describe("construction", () => {
+        it("takes a KV namespace as provider-side state", () => {
+            expect.assertions(1);
+
+            // The guide passes `env.DEV_PAYMENT_STATE`; this fails to compile if a namespace stops fitting.
+            const fromKv = (kv: KVNamespace): DevPaymentState => kv;
+
+            expect(fromKv).toBeTypeOf("function");
+        });
+
+        it.each([undefined, "production", "Development", ""])("refuses to build when the environment is %j", (environment) => {
+            expect.assertions(2);
+
+            expect(() => harness({ environment })).toThrow(LunoraPaymentError);
+            expect(() => harness({ environment })).toThrow(/development/);
+        });
+
+        it("refuses an empty signing secret", () => {
+            expect.assertions(1);
+
+            expect(() => harness({ webhookSecret: "" })).toThrow(/webhook secret/);
+        });
+    });
+
+    describe("subscriptions", () => {
+        it("syncs an active subscription for the reference once the checkout is paid", async () => {
+            expect.assertions(5);
+
+            const h = harness();
+            const checkout = await h.payment.createCheckout({
+                mode: "subscription",
+                priceId: "price_pro",
+                quantity: 3,
+                referenceId: "user_1",
+                successUrl: SUCCESS,
+            });
+
+            expect(checkout.url).toBe(`${BASE}/payment/dev/checkout/${checkout.id}`);
+
+            const { subscriptionId } = await subscribe(h);
+            const [row] = await h.payment.listSubscriptions("user_1");
+
+            expect(row?.id).toBe(subscriptionId);
+            expect(row?.state).toBe("active");
+            expect(row?.priceId).toBe("price_pro");
+            expect(row?.provider).toBe("dev");
+        });
+
+        it("walks past due, recover, pause, resume and cancel through the portal, each landing in the store", async () => {
+            expect.assertions(5);
+
+            const h = harness();
+            const ids = await subscribe(h);
+            const stateNow = async () => subscriptionField(h, ids.subscriptionId, "state");
+
+            await portalAction(h, ids, "past-due");
+
+            await expect(stateNow()).resolves.toBe("past_due");
+
+            await portalAction(h, ids, "recover");
+
+            await expect(stateNow()).resolves.toBe("active");
+
+            await portalAction(h, ids, "pause");
+
+            await expect(stateNow()).resolves.toBe("paused");
+
+            await portalAction(h, ids, "resume");
+
+            await expect(stateNow()).resolves.toBe("active");
+
+            await portalAction(h, ids, "cancel-now");
+
+            await expect(stateNow()).resolves.toBe("canceled");
+        });
+
+        it("cancels at period end and resumes it through the portal", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+            const ids = await subscribe(h);
+
+            await portalAction(h, ids, "cancel-at-period-end");
+
+            await expect(subscriptionField(h, ids.subscriptionId, "cancelAtPeriodEnd")).resolves.toBe(true);
+
+            await portalAction(h, ids, "resume");
+
+            await expect(subscriptionField(h, ids.subscriptionId, "cancelAtPeriodEnd")).resolves.toBe(false);
+        });
+
+        it("changes plan and seats from the portal", async () => {
+            expect.assertions(3);
+
+            const h = harness();
+            const ids = await subscribe(h);
+            const changed = await portalAction(h, ids, "change", { priceId: "price_team", quantity: "5" });
+            const row = await h.store.getSubscription("dev", ids.subscriptionId);
+
+            expect(changed.status).toBe(303);
+            expect(row?.priceId).toBe("price_team");
+            expect(row?.quantity).toBe(5);
+        });
+
+        it("rejects a seat count that is not a whole number without emitting anything", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+            const ids = await subscribe(h);
+            const response = await portalAction(h, ids, "change", { priceId: "price_team", quantity: "0" });
+
+            expect(response.status).toBe(400);
+            await expect(subscriptionField(h, ids.subscriptionId, "priceId")).resolves.toBe("price_pro");
+        });
+
+        it("takes a portal event after an API change, however the clock sits", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+            const ids = await subscribe(h);
+            const changed = await h.payment.updateSubscription(ids.subscriptionId, { quantity: 4 });
+
+            expect(changed.quantity).toBe(4);
+
+            await portalAction(h, ids, "past-due");
+
+            await expect(subscriptionField(h, ids.subscriptionId, "state")).resolves.toBe("past_due");
+        });
+
+        it("orders two events emitted in the same millisecond, so a recover is not dropped as stale", async () => {
+            expect.assertions(1);
+
+            const h = harness({ now: () => Date.now() + 60_000 });
+            const ids = await subscribe(h);
+
+            await portalAction(h, ids, "past-due");
+            await portalAction(h, ids, "recover");
+
+            await expect(subscriptionField(h, ids.subscriptionId, "state")).resolves.toBe("active");
+        });
+
+        it("drops an older event delivered after a newer one as stale", async () => {
+            expect.assertions(3);
+
+            const h = harness();
+            const { subscriptionId } = await subscribe(h);
+            const data = { referenceId: "user_1", subscriptionId };
+            const older = await h.provider.emit({ data, type: "subscription.past_due" });
+            const newer = await h.provider.emit({ data, type: "subscription.active" });
+
+            await expect(h.deliver(newer.body, newer.headers)).resolves.toMatchObject({ applied: true });
+            await expect(h.deliver(older.body, older.headers)).resolves.toMatchObject({ applied: false, reason: "stale" });
+            await expect(subscriptionField(h, subscriptionId, "state")).resolves.toBe("active");
+        });
+
+        it("answers the facade's cancel, resume and update from provider-side state", async () => {
+            expect.assertions(3);
+
+            const h = harness();
+            const { subscriptionId } = await subscribe(h);
+            const canceling = await h.payment.cancelSubscription(subscriptionId, { atPeriodEnd: true });
+            const resumed = await h.payment.resumeSubscription(subscriptionId);
+            const updated = await h.payment.updateSubscription(subscriptionId, { priceId: "price_team", quantity: 2 });
+
+            expect(canceling.cancelAtPeriodEnd).toBe(true);
+            expect(resumed.cancelAtPeriodEnd).toBe(false);
+            expect([updated.priceId, updated.quantity]).toStrictEqual(["price_team", 2]);
+        });
+
+        it("repairs a stored row that was edited behind its back when reconciled against dev state", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+            const { subscriptionId } = await subscribe(h);
+
+            // Provider-side change that no webhook announced.
+            await h.provider.adapter.cancelSubscription(subscriptionId);
+
+            await expect(subscriptionField(h, subscriptionId, "state")).resolves.toBe("active");
+
+            await reconcile({ adapter: h.provider.adapter, singleSubscriptionPerReference: false, store: h.store, subscriptionIds: [subscriptionId] });
+
+            await expect(subscriptionField(h, subscriptionId, "state")).resolves.toBe("canceled");
+        });
+
+        it("refuses a portal action on a subscription of another customer", async () => {
+            expect.assertions(1);
+
+            const h = harness();
+            const mine = await subscribe(h, "user_1");
+            const theirs = await subscribe(h, "user_2");
+            const response = await portalAction(h, { customerId: mine.customerId, subscriptionId: theirs.subscriptionId }, "cancel-now");
+
+            expect(response.status).toBe(404);
+        });
+    });
+
+    describe("webhook signing", () => {
+        it("rejects a tampered body with WEBHOOK_SIGNATURE_INVALID", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+            const signed = await h.provider.emit({ data: { referenceId: "user_1", subscriptionId: "dev_sub_x" }, type: "subscription.active" });
+            const headers = { get: (name: string) => signed.headers[name] ?? null };
+
+            await expect(h.provider.adapter.parseWebhook({ headers, payload: signed.body.replace("user_1", "user_2") })).rejects.toMatchObject({
+                code: "WEBHOOK_SIGNATURE_INVALID",
+            });
+
+            const response = await h.payment.handleWebhook(
+                new Request(`${BASE}/hook`, { body: signed.body.replace("user_1", "user_2"), headers: signed.headers, method: "POST" }),
+            );
+
+            expect(response.status).toBe(400);
+        });
+
+        it("rejects a delivery signed with another secret", async () => {
+            expect.assertions(1);
+
+            const h = harness();
+            const other = harness({ webhookSecret: "another-secret" });
+            const signed = await other.provider.emit({ data: { referenceId: "user_1", subscriptionId: "dev_sub_x" }, type: "subscription.active" });
+
+            await expect(
+                h.provider.adapter.parseWebhook({ headers: { get: (name) => signed.headers[name] ?? null }, payload: signed.body }),
+            ).rejects.toMatchObject({
+                code: "WEBHOOK_SIGNATURE_INVALID",
+            });
+        });
+
+        it("signs as Standard Webhooks with the secret's own bytes as the key", async () => {
+            expect.assertions(1);
+
+            const { provider } = harness();
+            const signed = await provider.emit({ data: { referenceId: "user_1", subscriptionId: "dev_sub_x" }, id: "evt_fixed", type: "subscription.active" });
+            const expected = createHmac("sha256", Buffer.from(SECRET, "utf8"))
+                .update(`evt_fixed.${signed.headers["webhook-timestamp"] ?? ""}.${signed.body}`)
+                .digest("base64");
+
+            expect(signed.headers["webhook-signature"]).toBe(`v1,${expected}`);
+        });
+
+        it("maps an unknown event type to unhandled", async () => {
+            expect.assertions(1);
+
+            const h = harness();
+            const timestamp = String(Math.floor(Date.now() / 1000));
+            const body = JSON.stringify({ data: {}, id: "evt_odd", occurredAt: Date.now(), type: "something.else" });
+            const signature = `v1,${createHmac("sha256", Buffer.from(SECRET, "utf8")).update(`evt_odd.${timestamp}.${body}`).digest("base64")}`;
+            const headers: Record<string, string> = { "webhook-id": "evt_odd", "webhook-signature": signature, "webhook-timestamp": timestamp };
+
+            await expect(h.provider.adapter.parseWebhook({ headers: { get: (name) => headers[name] ?? null }, payload: body })).resolves.toMatchObject({
+                provider: "dev",
+                type: "unhandled",
+            });
+        });
+    });
+
+    describe("one-time payments", () => {
+        it("captures the configured price when the hosted page is paid", async () => {
+            expect.assertions(4);
+
+            const h = harness();
+            const checkout = await h.payment.createCheckout({
+                mode: "payment",
+                priceId: "price_once",
+                quantity: 2,
+                referenceId: "user_1",
+                successUrl: SUCCESS,
+            });
+            const response = await post(h, `/checkout/${checkout.id}/pay`);
+            const session = await h.store.getPaymentSession("dev", checkout.id);
+
+            expect(response.headers.get("location")).toBe(SUCCESS);
+            expect(session?.state).toBe("captured");
+            expect(session?.capturedAmount).toStrictEqual(money(3000, "USD"));
+            expect(session?.referenceId).toBe("user_1");
+        });
+
+        it("fails a checkout for a price that is not configured", async () => {
+            expect.assertions(1);
+
+            const h = harness();
+
+            await expect(
+                h.payment.createCheckout({ mode: "payment", priceId: "price_missing", referenceId: "user_1", successUrl: SUCCESS }),
+            ).rejects.toMatchObject({
+                code: "CONFIG_INVALID",
+            });
+        });
+
+        it("books a provider-side refund as refunded", async () => {
+            expect.assertions(3);
+
+            const h = harness();
+            const checkout = await h.payment.createCheckout({ mode: "payment", priceId: "price_once", referenceId: "user_1", successUrl: SUCCESS });
+
+            await post(h, `/checkout/${checkout.id}/pay`);
+
+            const refund = await post(h, `/checkout/${checkout.id}/refund`);
+            const session = await h.store.getPaymentSession("dev", checkout.id);
+
+            expect(refund.status).toBe(303);
+            expect(session?.state).toBe("refunded");
+            expect(session?.refundedAmount).toStrictEqual(money(1500, "USD"));
+        });
+
+        it("books a refund issued through the facade, partial then the rest", async () => {
+            expect.assertions(3);
+
+            const h = harness();
+            const checkout = await h.payment.createCheckout({ mode: "payment", priceId: "price_once", referenceId: "user_1", successUrl: SUCCESS });
+
+            await post(h, `/checkout/${checkout.id}/pay`);
+
+            const partial = await h.payment.refundPayment({ amount: money(500, "USD"), sessionId: checkout.id });
+
+            expect(partial.state).toBe("partially_refunded");
+
+            const rest = await h.payment.refundPayment({ sessionId: checkout.id });
+
+            expect(rest.state).toBe("refunded");
+            await expect(sessionField(h, checkout.id, "refundedAmount")).resolves.toStrictEqual(money(1500, "USD"));
+        });
+
+        it("records a failed payment and offers no further payment", async () => {
+            expect.assertions(3);
+
+            const h = harness();
+            const checkout = await h.payment.createCheckout({ mode: "payment", priceId: "price_once", referenceId: "user_1", successUrl: SUCCESS });
+            const failed = await post(h, `/checkout/${checkout.id}/fail`);
+            const again = await post(h, `/checkout/${checkout.id}/pay`);
+
+            expect(failed.status).toBe(303);
+            await expect(sessionField(h, checkout.id, "state")).resolves.toBe("failed");
+            expect(again.status).toBe(409);
+        });
+
+        it("does not treat an unknown or misplaced action as a pay", async () => {
+            expect.assertions(5);
+
+            const h = harness();
+            const checkout = await h.payment.createCheckout({ mode: "subscription", priceId: "price_pro", referenceId: "user_1", successUrl: SUCCESS });
+            const unknown = await post(h, `/checkout/${checkout.id}/anything`);
+            const refund = await post(h, `/checkout/${checkout.id}/refund`);
+
+            expect(unknown.status).toBe(404);
+            expect(refund.status).toBe(409);
+            await expect(h.store.listSubscriptionsByReference("user_1")).resolves.toStrictEqual([]);
+
+            await post(h, `/checkout/${checkout.id}/pay`);
+
+            await expect(statusOf(post(h, `/checkout/${checkout.id}/refund`))).resolves.toBe(409);
+            await expect(h.store.listSubscriptionsByReference("user_1")).resolves.toHaveLength(1);
+        });
+
+        it("refuses a second refund once everything was refunded", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+            const checkout = await h.payment.createCheckout({ mode: "payment", priceId: "price_once", referenceId: "user_1", successUrl: SUCCESS });
+
+            await post(h, `/checkout/${checkout.id}/pay`);
+            await post(h, `/checkout/${checkout.id}/refund`);
+
+            await expect(statusOf(post(h, `/checkout/${checkout.id}/refund`))).resolves.toBe(409);
+            await expect(sessionField(h, checkout.id, "bookedRefunds")).resolves.toHaveLength(1);
+        });
+
+        it("rejects a refund of a payment that was never captured", async () => {
+            expect.assertions(1);
+
+            const h = harness();
+
+            await expect(h.provider.emit({ data: { sessionId: "dev_co_missing" }, type: "payment.refunded" })).rejects.toMatchObject({
+                code: "VALIDATION_ERROR",
+            });
+        });
+    });
+
+    describe("pages", () => {
+        it("renders checkout values escaped", async () => {
+            expect.assertions(3);
+
+            const h = harness();
+            const checkout = await h.payment.createCheckout({
+                mode: "subscription",
+                priceId: '"><img src=x onerror=alert(1)>',
+                referenceId: "<script>alert(1)</script>",
+                successUrl: SUCCESS,
+            });
+            const html = await textOf(get(h, `/checkout/${checkout.id}`));
+
+            expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+            expect(html).toContain("&quot;&gt;&lt;img src=x onerror=alert(1)&gt;");
+            expect(html).not.toMatch(/<script|<img/);
+        });
+
+        it("posts pay to deliver and redirects to the success url", async () => {
+            expect.assertions(4);
+
+            const h = harness();
+            const deliver = vi.fn<DevDeliver>(async () => {
+                return { applied: true, status: 200 };
+            });
+            const checkout = await h.payment.createCheckout({
+                cancelUrl: CANCEL,
+                mode: "subscription",
+                priceId: "price_pro",
+                referenceId: "user_1",
+                successUrl: SUCCESS,
+            });
+            const response = await h.provider.handle(new Request(`${BASE}/payment/dev/checkout/${checkout.id}/pay`, { method: "POST" }), deliver);
+
+            expect(response?.status).toBe(303);
+            expect(response?.headers.get("location")).toBe(SUCCESS);
+            expect(deliver).toHaveBeenCalledTimes(1);
+            expect(Object.keys(deliver.mock.calls[0]?.[1] ?? {}).toSorted((a, b) => a.localeCompare(b))).toStrictEqual([
+                "webhook-id",
+                "webhook-signature",
+                "webhook-timestamp",
+            ]);
+        });
+
+        it("goes back to the cancel url on cancel and leaves the store alone", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+            const checkout = await h.payment.createCheckout({
+                cancelUrl: CANCEL,
+                mode: "subscription",
+                priceId: "price_pro",
+                referenceId: "user_1",
+                successUrl: SUCCESS,
+            });
+            const response = await post(h, `/checkout/${checkout.id}/cancel`);
+
+            expect(response.headers.get("location")).toBe(CANCEL);
+            await expect(h.store.listSubscriptionsByReference("user_1")).resolves.toStrictEqual([]);
+        });
+
+        it("shows the app's refusal on the page instead of redirecting", async () => {
+            expect.assertions(3);
+
+            const h = harness();
+            const checkout = await h.payment.createCheckout({ mode: "subscription", priceId: "price_pro", referenceId: "user_1", successUrl: SUCCESS });
+            const response = await h.provider.handle(new Request(`${BASE}/payment/dev/checkout/${checkout.id}/pay`, { method: "POST" }), async () => {
+                return { applied: false, status: 500 };
+            });
+
+            expect(response?.status).toBe(502);
+            await expect(response?.text()).resolves.toContain("webhook route answered 500");
+            expect(response?.headers.get("location")).toBeNull();
+        });
+
+        it("drops a return link that is not http(s) or relative", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+            const ids = await subscribe(h);
+            const unsafe = await textOf(get(h, `/portal/${ids.customerId}?return=${encodeURIComponent(UNSAFE_URL)}`));
+            const safe = await textOf(get(h, `/portal/${ids.customerId}?return=${encodeURIComponent("https://app.test/account")}`));
+
+            expect(unsafe).not.toContain(UNSAFE_URL);
+            expect(safe).toContain('href="https://app.test/account"');
+        });
+
+        it("builds the portal url from the customer and return url", async () => {
+            expect.assertions(1);
+
+            const h = harness();
+            const ids = await subscribe(h);
+            const { url } = await h.payment.createPortalSession("user_1", "https://app.test/account");
+
+            expect(url).toBe(`${BASE}/payment/dev/portal/${ids.customerId}?return=${encodeURIComponent("https://app.test/account")}`);
+        });
+
+        it("answers undefined for a path that is not its own so the app can fall through", async () => {
+            expect.assertions(3);
+
+            const h = harness();
+
+            await expect(h.provider.handle(new Request(`${BASE}/other`), h.deliver)).resolves.toBeUndefined();
+            await expect(h.provider.handle(new Request(`${BASE}/payment/devious/checkout/x`), h.deliver)).resolves.toBeUndefined();
+            await expect(h.provider.handle(new Request(`${BASE}/payment/dev/elsewhere`), h.deliver)).resolves.toBeUndefined();
+        });
+
+        it("answers 404 for an unknown checkout and 405 for the wrong method", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+
+            await expect(statusOf(get(h, "/checkout/dev_co_unknown"))).resolves.toBe(404);
+            await expect(statusOf(get(h, "/checkout/dev_co_unknown/pay"))).resolves.toBe(405);
+        });
+
+        it("serves under a custom base path", async () => {
+            expect.assertions(2);
+
+            const h = harness({ basePath: "dev-pay/" });
+            const checkout = await h.payment.createCheckout({ mode: "subscription", priceId: "price_pro", referenceId: "user_1", successUrl: SUCCESS });
+
+            expect(checkout.url).toBe(`${BASE}/dev-pay/checkout/${checkout.id}`);
+
+            const served = await h.provider.handle(new Request(checkout.url), h.deliver);
+
+            expect(served?.status).toBe(200);
+        });
+    });
+});

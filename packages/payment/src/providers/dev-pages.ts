@@ -1,0 +1,168 @@
+/**
+ * Server-rendered pages of the development payment provider. Plain HTML with no script: every
+ * action is a `POST` form, and every interpolated value passes through {@link escapeHtml}.
+ */
+import type { Money, SubscriptionState } from "../types";
+
+const HTML_ESCAPES: Record<string, string> = { '"': "&quot;", "&": "&amp;", "'": "&#39;", "<": "&lt;", ">": "&gt;" };
+
+const escapeHtml = (value: string): string => value.replaceAll(/["&'<>]/g, (character) => HTML_ESCAPES[character] ?? character);
+
+const LINKABLE_URL = /^(?:https?:\/\/|\/(?!\/))/i;
+
+/** A URL that may be linked from a page: `http(s)` or a relative path. `javascript:` and friends are dropped. */
+const linkable = (url: string | undefined): string | undefined => (url !== undefined && LINKABLE_URL.test(url) ? url : undefined);
+
+const formatAmount = (value: Money): string => `${value.minorUnits.toString()} ${value.currency} (minor units)`;
+
+const STYLE = [
+    "body{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem}",
+    ".banner{background:#fff3cd;border:1px solid #e0c36a;padding:.5rem 1rem;border-radius:.25rem}",
+    ".error{background:#fde2e2;border:1px solid #d77;padding:.5rem 1rem;border-radius:.25rem}",
+    "form{display:inline-block;margin:.25rem .25rem .25rem 0}section{border-top:1px solid #ccc;margin-top:1rem;padding-top:.5rem}",
+    "input{width:12rem}",
+].join("");
+
+const layout = (title: string, body: string): string =>
+    [
+        `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">`,
+        `<title>${escapeHtml(title)}</title><style>${STYLE}</style></head><body>`,
+        `<p class="banner">Development payment provider. Nothing here is charged.</p>`,
+        `<h1>${escapeHtml(title)}</h1>${body}</body></html>`,
+    ].join("");
+
+const hiddenFields = (fields: Readonly<Record<string, string>>): string =>
+    Object.entries(fields)
+        .map(([name, value]) => `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}">`)
+        .join("");
+
+const button = (action: string, label: string, fields: Readonly<Record<string, string>> = {}): string =>
+    `<form method="post" action="${escapeHtml(action)}">${hiddenFields(fields)}<button type="submit">${escapeHtml(label)}</button></form>`;
+
+const errorBlock = (error: string | undefined): string => (error === undefined ? "" : `<p class="error" role="alert">${escapeHtml(error)}</p>`);
+
+interface CheckoutView {
+    readonly amount?: Money;
+    readonly baseAction: string;
+    readonly error?: string;
+    readonly id: string;
+    readonly mode: "payment" | "subscription";
+    readonly priceId: string;
+    readonly quantity: number;
+    readonly referenceId: string;
+    readonly refundable: boolean;
+    readonly status: "canceled" | "failed" | "open" | "paid";
+}
+
+const renderCheckoutPage = (view: CheckoutView): string => {
+    const rows = [
+        ["Checkout", view.id],
+        ["Reference", view.referenceId],
+        ["Mode", view.mode],
+        ["Price", view.priceId],
+        ["Quantity", String(view.quantity)],
+        ...(view.amount === undefined ? [] : [["Amount", formatAmount(view.amount)]]),
+        ["Status", view.status],
+    ]
+        .map(([label, value]) => `<tr><th scope="row" align="left">${escapeHtml(label ?? "")}</th><td>${escapeHtml(value ?? "")}</td></tr>`)
+        .join("");
+    let actions = "";
+
+    if (view.status === "open") {
+        actions =
+            button(`${view.baseAction}/pay`, "Pay") + button(`${view.baseAction}/fail`, "Fail the payment") + button(`${view.baseAction}/cancel`, "Cancel");
+    } else if (view.status === "paid" && view.mode === "payment" && view.refundable) {
+        actions = button(`${view.baseAction}/refund`, "Refund");
+    }
+
+    return layout("Checkout", `${errorBlock(view.error)}<table>${rows}</table><p>${actions}</p>`);
+};
+
+interface PortalSubscriptionView {
+    readonly cancelAtPeriodEnd: boolean;
+    readonly id: string;
+    readonly priceId: string;
+    readonly quantity: number;
+    readonly state: SubscriptionState;
+}
+
+interface PortalView {
+    readonly baseAction: string;
+    readonly customerId: string;
+    readonly error?: string;
+    readonly returnUrl?: string;
+    readonly subscriptions: ReadonlyArray<PortalSubscriptionView>;
+}
+
+/** The actions a subscription offers in its current state, as `[path segment, label]`. */
+const portalActions = (subscription: PortalSubscriptionView): ReadonlyArray<readonly [string, string]> => {
+    if (subscription.state === "canceled") {
+        return [];
+    }
+
+    const { cancelAtPeriodEnd, state } = subscription;
+    const actions: (readonly [string, string])[] = [["cancel-now", "Cancel now"]];
+
+    if (!cancelAtPeriodEnd) {
+        actions.push(["cancel-at-period-end", "Cancel at period end"]);
+    }
+
+    if (cancelAtPeriodEnd || state === "paused") {
+        actions.push(["resume", "Resume"]);
+    }
+
+    if (state !== "past_due") {
+        actions.push(["past-due", "Mark past due"]);
+    }
+
+    if (state !== "active") {
+        actions.push(["recover", "Recover (active)"]);
+    }
+
+    if (state !== "paused") {
+        actions.push(["pause", "Pause"]);
+    }
+
+    return actions;
+};
+
+const changeForm = (action: string, subscription: PortalSubscriptionView, carried: Readonly<Record<string, string>>): string =>
+    [
+        `<form method="post" action="${escapeHtml(action)}">${hiddenFields(carried)}`,
+        `<label>Plan <input name="priceId" value="${escapeHtml(subscription.priceId)}"></label> `,
+        `<label>Seats <input name="quantity" type="number" min="1" value="${String(subscription.quantity)}"></label> `,
+        `<button type="submit">Change plan / seats</button></form>`,
+    ].join("");
+
+const portalSubscription = (view: PortalView, subscription: PortalSubscriptionView): string => {
+    const base = `${view.baseAction}/subscription/${encodeURIComponent(subscription.id)}`;
+    const carried: Record<string, string> = view.returnUrl === undefined ? {} : { return: view.returnUrl };
+    const ended = subscription.state === "canceled";
+    const buttons = portalActions(subscription)
+        .map(([action, label]) => button(`${base}/${action}`, label, carried))
+        .join("");
+    const pending = subscription.cancelAtPeriodEnd ? " (cancels at period end)" : "";
+
+    return [
+        `<section><h2>${escapeHtml(subscription.id)}</h2>`,
+        `<p>State: ${escapeHtml(subscription.state)}${pending}. Plan: ${escapeHtml(subscription.priceId)}. Seats: ${String(subscription.quantity)}.</p>`,
+        `<p>${buttons}</p><p>${ended ? "" : changeForm(`${base}/change`, subscription, carried)}</p></section>`,
+    ].join("");
+};
+
+const renderPortalPage = (input: PortalView): string => {
+    // Sanitised once, for the back link and for the hidden fields that carry it through each action.
+    const view = { ...input, returnUrl: linkable(input.returnUrl) };
+    const list =
+        view.subscriptions.length === 0
+            ? "<p>No subscriptions.</p>"
+            : view.subscriptions.map((subscription) => portalSubscription(view, subscription)).join("");
+    const back = view.returnUrl === undefined ? "" : `<p><a href="${escapeHtml(view.returnUrl)}">Back to the app</a></p>`;
+
+    return layout("Billing portal", `${errorBlock(view.error)}<p>Customer ${escapeHtml(view.customerId)}</p>${list}${back}`);
+};
+
+const renderMessagePage = (title: string, message: string): string => layout(title, `<p>${escapeHtml(message)}</p>`);
+
+export { escapeHtml, linkable, renderCheckoutPage, renderMessagePage, renderPortalPage };
+export type { CheckoutView, PortalSubscriptionView, PortalView };

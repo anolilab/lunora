@@ -586,7 +586,7 @@ interface ProviderCapabilities {
 ### `ProviderId` (type)
 
 ```ts
-type ProviderId = "autumn" | "creem" | "dodopayments" | "polar" | "stripe";
+type ProviderId = "autumn" | "creem" | "dev" | "dodopayments" | "polar" | "stripe";
 ```
 
 ### `ProviderRefund` (interface)
@@ -1251,6 +1251,93 @@ interface CreemClientLike {
 
 ```ts
 const createCreemAdapter: (options: CreemAdapterOptions) => PaymentAdapter;
+```
+
+## `@lunora/payment/dev`
+
+### `DevDeliver` (type)
+
+```ts
+type DevDeliver = (body: string, headers: Record<string, string>) => Promise<{
+    applied: boolean;
+    status: number;
+}>;
+```
+
+### `DevEventData` (type)
+
+```ts
+type DevEventData = Omit<WebhookAction, "eventId" | "occurredAt" | "provider" | "raw" | "type">;
+```
+
+### `DevEventType` (type)
+
+```ts
+type DevEventType = Exclude<WebhookActionType, "unhandled">;
+```
+
+### `DevPaymentEvent` (interface)
+
+```ts
+interface DevPaymentEvent {
+    readonly data: DevEventData;
+    readonly id?: string;
+    readonly type: DevEventType;
+}
+```
+
+### `DevPaymentProvider` (interface)
+
+```ts
+interface DevPaymentProvider {
+    readonly adapter: PaymentAdapter;
+    emit: (event: DevPaymentEvent) => Promise<SignedDevWebhook>;
+    handle: (request: Request, deliver: DevDeliver) => Promise<Response | undefined>;
+}
+```
+
+### `DevPaymentProviderOptions` (interface)
+
+```ts
+interface DevPaymentProviderOptions {
+    readonly basePath?: string;
+    readonly baseUrl: string;
+    readonly environment: string | undefined;
+    readonly now?: () => number;
+    readonly prices?: Readonly<Record<string, Money>>;
+    readonly state: DevPaymentState;
+    readonly webhookSecret: string;
+}
+```
+
+### `DevPaymentState` (interface)
+
+```ts
+interface DevPaymentState {
+    get: (key: string) => Promise<null | string>;
+    put: (key: string, value: string) => Promise<void>;
+}
+```
+
+### `SignedDevWebhook` (interface)
+
+```ts
+interface SignedDevWebhook {
+    readonly body: string;
+    readonly headers: Record<string, string>;
+}
+```
+
+### `createDevPaymentProvider` (const)
+
+```ts
+const createDevPaymentProvider: (options: DevPaymentProviderOptions) => DevPaymentProvider;
+```
+
+### `createMemoryDevPaymentState` (const)
+
+```ts
+const createMemoryDevPaymentState: () => DevPaymentState;
 ```
 
 ## `@lunora/payment/dodopayments`
