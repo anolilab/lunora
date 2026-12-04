@@ -133,7 +133,12 @@ const resolveEnvironmentView = (
  * because `durable_objects` is non-inheritable and wrangler will not carry it
  * over. Omit `environment` to validate the top level only (unchanged default).
  */
-const validateWranglerConfig = (wranglerInput: WranglerConfig | undefined, schema?: SchemaInfo, environment?: string): WranglerValidationReport => {
+const validateWranglerConfig = (
+    wranglerInput: WranglerConfig | undefined,
+    schema?: SchemaInfo,
+    environment?: string,
+    localVariables?: Readonly<Record<string, unknown>>,
+): WranglerValidationReport => {
     const errors: string[] = [];
     const warnings: string[] = [];
 
@@ -237,7 +242,7 @@ const validateWranglerConfig = (wranglerInput: WranglerConfig | undefined, schem
     validateCache(wrangler, errors);
     validateExports(wrangler, errors);
     validateCorsVariables(wrangler, errors);
-    validateSchedulerOrigin(wrangler, environment, warnings);
+    validateSchedulerOrigin(wrangler, environment, warnings, undefined, localVariables);
 
     return { errors, valid: errors.length === 0, warnings };
 };

@@ -71,7 +71,7 @@ const wranglerValidatorPlugin = (options: ResolvedLunoraPluginOptions, discovery
         // Shared with `@lunora/rspack` — same rules, same messages, only the
         // closing remedy differs.
         assertWranglerSatisfiesSchema(
-            { ...options, cache: discovery },
+            { ...options, cache: discovery, includeLocalEnv: !isBuild },
             (message) => {
                 // eslint-disable-next-line no-console -- runs in `configResolved`, before Vite's logger reaches plugins
                 console.warn(message);

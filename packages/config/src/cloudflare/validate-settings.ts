@@ -541,8 +541,11 @@ const validateSchedulerOrigin = (
     // subject itself; the warning must not name a `SchedulerDO` binding the
     // merged app never has.
     host: string | undefined = declaresSchedulerDurableObject(wrangler) ? "durable_objects.bindings declares the SchedulerDO" : undefined,
+    // What the local dev worker boots with beyond `vars` (`.dev.vars` / `.env`).
+    // Only a dev front-end passes it: a deploy never ships those files.
+    localVariables?: Readonly<Record<string, unknown>>,
 ): void => {
-    if (host === undefined || isNonEmptyString(wrangler.vars?.[SCHEDULER_ORIGIN_VAR])) {
+    if (host === undefined || isNonEmptyString(wrangler.vars?.[SCHEDULER_ORIGIN_VAR]) || isNonEmptyString(localVariables?.[SCHEDULER_ORIGIN_VAR])) {
         return;
     }
 

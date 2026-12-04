@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 
 import type { DiscoveryCache } from "../discovery-cache";
+import { resolveLocalWorkerEnv } from "../local-worker-env";
 import join from "../path";
 import type { SchemaInfo } from "../schema-info";
 import { discoverSchemaInfo } from "../schema-info";
@@ -39,6 +40,13 @@ interface WranglerProjectValidationOptions {
      * Omit to validate the top-level config only (unchanged default).
      */
     environment?: string;
+
+    /**
+     * Count the vars the local dev worker boots with (`.dev.vars`, else `.env*`, as
+     * wrangler loads them) as set. For `vite dev` only: a deploy ships neither file,
+     * so `lunora deploy` / `doctor` must keep warning on a var that exists only there.
+     */
+    includeLocalEnv?: boolean;
     projectRoot: string;
     schemaDir?: string;
 }
@@ -408,6 +416,20 @@ const collectMissingEntryWarning = (location: WorkerEntryLocation): string[] => 
  * `validateWranglerConfig`. Returns the legacy
  * `{ problems, wranglerPath }` shape plus the structured `report`.
  */
+
+/**
+ * The env the dev worker boots with, read the way wrangler reads it. Advisory: a
+ * malformed `CLOUDFLARE_*` flag makes wrangler refuse to start with its own
+ * message, so this check falls back to `wrangler.jsonc` alone instead of adding a second one.
+ */
+const readLocalVariables = (wrangler: WranglerConfig, wranglerPath: string, projectRoot: string): Record<string, unknown> | undefined => {
+    try {
+        return resolveLocalWorkerEnv({ config: wrangler, configPath: wranglerPath, environment: process.env["CLOUDFLARE_ENV"], projectRoot }).env;
+    } catch {
+        return undefined;
+    }
+};
+
 const validateWranglerProject = (options: WranglerProjectValidationOptions): WranglerProjectValidationResult => {
     const schemaDirectory = options.schemaDir ?? "lunora";
     const wranglerPath = findWranglerFile(options.projectRoot);
@@ -453,7 +475,8 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
     // Surface a parse failure as a warning rather than swallowing it — codegen
     // reports the actionable error elsewhere, but a complete miss is hard to debug.
     const { error: schemaError, info: schemaInfo } = discoverSchemaInfo(options.projectRoot, schemaDirectory, options.cache);
-    const report = validateWranglerConfig(wrangler, schemaInfo, options.environment);
+    const localVariables = options.includeLocalEnv === true ? readLocalVariables(wrangler, wranglerPath, options.projectRoot) : undefined;
+    const report = validateWranglerConfig(wrangler, schemaInfo, options.environment, localVariables);
 
     if (schemaError !== undefined) {
         report.warnings.push(`schema parse failed in ${schemaDirectory}/schema.ts: ${schemaError}`);
@@ -488,7 +511,7 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
         // the config-only check above cannot see that — it looks for a
         // `SchedulerDO` binding a merged app never has.
         if (existsSync(join(options.projectRoot, schemaDirectory, GENERATED_DIRECTORY, "scheduler.ts"))) {
-            validateSchedulerOrigin(resolvedWrangler, options.environment, report.warnings, "the merged LunoraDO hosts the scheduler");
+            validateSchedulerOrigin(resolvedWrangler, options.environment, report.warnings, "the merged LunoraDO hosts the scheduler", localVariables);
         }
     }
 

@@ -2633,6 +2633,7 @@ interface AlchemyTranslation {
 ```ts
 interface AssertWranglerOptions {
     cache?: DiscoveryCache;
+    includeLocalEnv?: boolean;
     projectRoot: string;
     schemaDir: string;
 }
@@ -3534,6 +3535,7 @@ interface WranglerObservabilityTraces {
 interface WranglerProjectValidationOptions {
     cache?: DiscoveryCache;
     environment?: string;
+    includeLocalEnv?: boolean;
     projectRoot: string;
     schemaDir?: string;
 }
@@ -3794,7 +3796,7 @@ const validateWrangler: typeof validateWranglerConfig;
 ### `validateWranglerConfig` (const)
 
 ```ts
-const validateWranglerConfig: (wranglerInput: WranglerConfig | undefined, schema?: SchemaInfo, environment?: string) => WranglerValidationReport;
+const validateWranglerConfig: (wranglerInput: WranglerConfig | undefined, schema?: SchemaInfo, environment?: string, localVariables?: Readonly<Record<string, unknown>>) => WranglerValidationReport;
 ```
 
 ### `validateWranglerProject` (const)
