@@ -1249,6 +1249,7 @@ const createAuthAuditWriter: (executor: SqlExecutor, auth?: {
     options: {
         hooks?: {
             after?: unknown;
+            before?: unknown;
         };
         secret?: string;
     };
