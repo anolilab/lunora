@@ -763,19 +763,22 @@ describe("polar adapter", () => {
         expect((calls.at(-1)?.args[0] as { reason: string }).reason).toBe("duplicate");
     });
 
-    it.each([undefined, "", "  "])("adopts the customer already minted under the reference's external id when the email is missing (%j)", async (email) => {
-        expect.assertions(2);
+    it.each([undefined, null as unknown as undefined, "", "  "])(
+        "adopts the customer already minted under the reference's external id when the email is missing (%j)",
+        async (email) => {
+            expect.assertions(2);
 
-        const create = vi.fn<() => Promise<unknown>>();
-        const getExternal = vi.fn<(externalId: string) => Promise<unknown>>(async () => {
-            return { email: "a@b.test", id: "pcus_existing" };
-        });
-        const client = { customers: { create, getExternal } } as unknown as PolarClientLike;
-        const adapter = createPolarAdapter({ client: () => client, webhookSecret: SECRET });
+            const create = vi.fn<() => Promise<unknown>>();
+            const getExternal = vi.fn<(externalId: string) => Promise<unknown>>(async () => {
+                return { email: "a@b.test", id: "pcus_existing" };
+            });
+            const client = { customers: { create, getExternal } } as unknown as PolarClientLike;
+            const adapter = createPolarAdapter({ client: () => client, webhookSecret: SECRET });
 
-        await expect(adapter.getOrCreateCustomer({ email, referenceId: "user_1" })).resolves.toMatchObject({ id: "pcus_existing", referenceId: "user_1" });
-        expect(create).not.toHaveBeenCalled();
-    });
+            await expect(adapter.getOrCreateCustomer({ email, referenceId: "user_1" })).resolves.toMatchObject({ id: "pcus_existing", referenceId: "user_1" });
+            expect(create).not.toHaveBeenCalled();
+        },
+    );
 
     it("propagates a lookup failure that is not a 404 instead of reporting a missing email", async () => {
         expect.assertions(1);
@@ -789,7 +792,7 @@ describe("polar adapter", () => {
         await expect(adapter.getOrCreateCustomer({ referenceId: "user_1" })).rejects.toThrow("unauthorized");
     });
 
-    it.each([undefined, "", "  "])("refuses to create a customer without an email (%j) before calling polar", async (email) => {
+    it.each([undefined, null as unknown as undefined, "", "  "])("refuses to create a customer without an email (%j) before calling polar", async (email) => {
         expect.assertions(2);
 
         const create = vi.fn<() => Promise<unknown>>();

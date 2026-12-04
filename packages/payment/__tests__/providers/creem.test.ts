@@ -583,7 +583,7 @@ describe("creem adapter", () => {
         expect(action.amount?.minorUnits).toBe(2501n);
     });
 
-    it.each([undefined, "", "  "])("refuses to create a customer without an email (%j) before calling creem", async (email) => {
+    it.each([undefined, null as unknown as undefined, "", "  "])("refuses to create a customer without an email (%j) before calling creem", async (email) => {
         expect.assertions(2);
 
         const calls: RecordedCall[] = [];

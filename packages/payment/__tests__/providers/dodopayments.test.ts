@@ -357,18 +357,21 @@ describe("dodopayments adapter", () => {
         expect(changePlan.quantity).toBe(9);
     });
 
-    it.each([undefined, "", "  "])("refuses to create a customer without an email (%j) before calling dodopayments", async (email) => {
-        expect.assertions(2);
+    it.each([undefined, null as unknown as undefined, "", "  "])(
+        "refuses to create a customer without an email (%j) before calling dodopayments",
+        async (email) => {
+            expect.assertions(2);
 
-        const calls: RecordedCall[] = [];
-        const adapter = createDodoPaymentsAdapter({ client: () => makeClient(calls), webhookSecret: SECRET });
+            const calls: RecordedCall[] = [];
+            const adapter = createDodoPaymentsAdapter({ client: () => makeClient(calls), webhookSecret: SECRET });
 
-        await expect(adapter.getOrCreateCustomer({ email, referenceId: "user_1" })).rejects.toMatchObject({
-            code: "VALIDATION_ERROR",
-            message: expect.stringContaining("dodopayments needs an email on a reference's first checkout"),
-        });
-        expect(calls.find((call) => call.name === "customer")).toBeUndefined();
-    });
+            await expect(adapter.getOrCreateCustomer({ email, referenceId: "user_1" })).rejects.toMatchObject({
+                code: "VALIDATION_ERROR",
+                message: expect.stringContaining("dodopayments needs an email on a reference's first checkout"),
+            });
+            expect(calls.find((call) => call.name === "customer")).toBeUndefined();
+        },
+    );
 
     it("keys customer creation on an idempotency key derived from the reference (regression)", async () => {
         expect.assertions(2);

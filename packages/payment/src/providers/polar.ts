@@ -427,7 +427,7 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
             // reference could share.
             // Without an email nothing can be minted, but a customer minted earlier under this
             // external id still serves the reference: adopt it, and only refuse when there is none.
-            if (ref.email === undefined || ref.email.trim() === "") {
+            if (typeof ref.email !== "string" || ref.email.trim() === "") {
                 const existing = await client.customers.getExternal(ref.referenceId).catch((error: unknown) => {
                     if (!isNotFoundError(error)) {
                         throw error;
