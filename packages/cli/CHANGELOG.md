@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.528](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.527...@lunora/cli@1.0.0-alpha.528) (2026-12-04)
+
+- fix(cli): add better-auth plugins at the app's own better-auth version (#1839)
+
 ## @lunora/cli [1.0.0-alpha.527](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.526...@lunora/cli@1.0.0-alpha.527) (2026-12-04)
 
 - feat(payment)!: gate the dev provider on the shared dev rule (#1841)
