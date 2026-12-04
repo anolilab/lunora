@@ -101,7 +101,10 @@ configured server-side.
 | `theme`           | Retint the cards from config; see [Making them yours](#making-them-yours).                                                                                          |
 
 Changing `locale` at runtime takes effect in the React, Solid, Vue (`<AuthUIProvider>`)
-and Svelte providers; Angular reads `locale` once, when `provideAuthUI(...)` bootstraps.
+and Svelte providers; Angular reads `locale` once, when `provideAuthUI(...)` bootstraps. A switch
+remounts the cards on the new table, so a half-filled form is cleared. Calling Vue's
+`provideAuthUI(config)` yourself, key the subtree on the locale (`<slot :key="locale" />`)
+as `<AuthUIProvider>` does; the cards read their strings once, in `setup()`.
 `"de_DE"` and `"de-DE"` are equivalent. Messages that better-auth sends from the server,
 such as a rejected password, are shown as the server sends them and are not translated.
 

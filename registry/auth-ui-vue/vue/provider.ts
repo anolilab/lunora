@@ -229,7 +229,9 @@ const createAuthUI = (config: AuthUIProviderProps): { install: (app: App) => voi
  * Composition-API form: call inside a parent component's `setup()` to provide
  * the context to its subtree. The counterpart to `app.use(createAuthUI(config))`
  * when you'd rather scope the context to a subtree than the whole app. Backs the
- * `<AuthUIProvider>` SFC. Must run synchronously inside `setup()`.
+ * `<AuthUIProvider>` SFC. Must run synchronously inside `setup()`. A `locale` change swaps the
+ * context, but cards read their strings once in `setup()`: key the subtree on the locale, as
+ * `<AuthUIProvider>` does, or the cards keep the old language.
  */
 const provideAuthUI = (config: AuthUIProviderProps): ShallowRef<ControllerContext> => {
     const { context, rebuild } = buildContext(config);
