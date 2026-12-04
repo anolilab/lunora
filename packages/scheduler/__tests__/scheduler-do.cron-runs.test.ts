@@ -5,7 +5,7 @@ import type { CronRunInFlight, CronRunRecord } from "../src/types";
 import { post } from "./blocking-scheduler";
 import { createFakeState } from "./fake-state";
 
-const env = { LUNORA_ORIGIN_URL: "https://app.test" };
+const env = { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" };
 
 const pinClock = (at: number): ((to: number) => void) => {
     const now = vi.spyOn(Date, "now").mockReturnValue(at);

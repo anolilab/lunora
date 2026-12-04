@@ -40,6 +40,8 @@ back on is NOT on that request: the DO reads it from its own
 server-side request forgery (SSRF) vector. Set that var (in `vars` for local dev, as a secret in production) or
 every schedule is refused with `ORIGIN_NOT_CONFIGURED`.
 
+The dispatch is signed so the receiver can refuse anonymous callers. Set `LUNORA_SCHEDULER_SECRET` (a shared HMAC secret, preferred) or `LUNORA_ADMIN_TOKEN` on the DO; with neither, every schedule is refused with `SCHEDULER_AUTH_NOT_CONFIGURED`, since each job would reach the receiver unsigned and get a 403. `lunora dev` scaffolds `LUNORA_ADMIN_TOKEN` into `.dev.vars`, so local scheduling needs no setup.
+
 ### Standalone scheduler
 
 Outside a Lunora function (a plain Worker, a test), build the client yourself

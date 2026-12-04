@@ -7,7 +7,7 @@ import type { DurableObjectNamespaceLike, ScheduleRecord } from "../src/types";
 import { post } from "./blocking-scheduler";
 import { createFakeState } from "./fake-state";
 
-const env = { LUNORA_ORIGIN_URL: "https://app.test" };
+const env = { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" };
 
 class Recording extends SchedulerDO {
     public readonly dispatched: string[] = [];

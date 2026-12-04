@@ -1127,8 +1127,8 @@ class SchedulerDO {
             // Env vars (read at fire time, never from the request body):
             //   LUNORA_SCHEDULER_SECRET — shared HMAC secret. Preferred.
             //   LUNORA_ADMIN_TOKEN      — fallback bearer if no HMAC secret is set.
-            // With neither configured the body is sent unsigned (current behaviour);
-            // the receiver should then refuse to run in that posture.
+            // With neither configured `/schedule` refuses up front (SCHEDULER_AUTH_NOT_CONFIGURED),
+            // so a job already stored before the secret was removed is the only unsigned dispatch left.
             //
             // Computed inside the try so a crypto.subtle failure routes to retry
             // (return false) instead of throwing out of dispatch() — a throw would
@@ -2216,6 +2216,16 @@ class SchedulerDO {
         // schedules if the env hasn't been configured: the job would be unfireable.
         if (typeof this.env.LUNORA_ORIGIN_URL !== "string" || this.env.LUNORA_ORIGIN_URL.length === 0) {
             return SchedulerDO.error(500, "ORIGIN_NOT_CONFIGURED", "LUNORA_ORIGIN_URL env binding must be set on the SchedulerDO");
+        }
+
+        // The receiver refuses an unsigned dispatch, so with neither credential every job would fire into a 403
+        // and retry to the dead-letter. `lunora dev` scaffolds LUNORA_ADMIN_TOKEN into `.dev.vars`, so local runs pass.
+        if (optionalName(this.env.LUNORA_SCHEDULER_SECRET) === undefined && optionalName(this.env.LUNORA_ADMIN_TOKEN) === undefined) {
+            return SchedulerDO.error(
+                500,
+                "SCHEDULER_AUTH_NOT_CONFIGURED",
+                "LUNORA_SCHEDULER_SECRET or LUNORA_ADMIN_TOKEN env binding must be set on the SchedulerDO, or its dispatches are unsigned and the receiver rejects every job with 403",
+            );
         }
 
         const pool = optionalName(body.pool);

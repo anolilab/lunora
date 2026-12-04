@@ -29,7 +29,7 @@ import { DISPATCH_LEASE_MS, MAX_CONCURRENT_DISPATCHES } from "../src/scheduler-d
 import { BlockingScheduler, indexedAt, indexKeysFor, isIndexed, post, scheduleDue, settle } from "./blocking-scheduler";
 import { createFakeState } from "./fake-state";
 
-const env = { LUNORA_ORIGIN_URL: "https://app.test" };
+const env = { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" };
 
 /** Pin `Date.now()` so lease arithmetic is exact. `setTimeout` is left real, so `settle()` still works. */
 const pinClock = (at: number): ((to: number) => void) => {

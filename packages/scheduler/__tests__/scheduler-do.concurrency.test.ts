@@ -24,7 +24,7 @@ describe("schedulerDO alarm drain concurrency", () => {
         expect.hasAssertions();
 
         const state = createFakeState();
-        const scheduler = new BlockingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new BlockingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await scheduleDue(scheduler, 4);
 
@@ -49,7 +49,7 @@ describe("schedulerDO alarm drain concurrency", () => {
         expect.hasAssertions();
 
         const state = createFakeState();
-        const scheduler = new BlockingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new BlockingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await scheduleDue(scheduler, MAX_CONCURRENT_DISPATCHES + 4);
 
@@ -81,7 +81,7 @@ describe("schedulerDO alarm drain concurrency", () => {
         expect.hasAssertions();
 
         const state = createFakeState();
-        const scheduler = new BlockingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new BlockingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await scheduleDue(scheduler, 5, { maxConcurrency: 3, pool: "p" });
 
@@ -123,7 +123,7 @@ describe("schedulerDO alarm drain concurrency", () => {
             }
         }
 
-        const scheduler = new ThrowingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new ThrowingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await scheduleDue(scheduler, 3);
 
@@ -147,7 +147,7 @@ describe("schedulerDO alarm drain concurrency", () => {
         expect.hasAssertions();
 
         const state = createFakeState();
-        const scheduler = new BlockingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new BlockingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await scheduleDue(scheduler, 2);
 
@@ -171,7 +171,7 @@ describe("schedulerDO alarm drain concurrency", () => {
         expect.hasAssertions();
 
         const state = createFakeState();
-        const scheduler = new BlockingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new BlockingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await scheduleDue(scheduler, MAX_CONCURRENT_DISPATCHES + 2);
 
