@@ -487,9 +487,10 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
     }
 
     // A dev front-end validates the environment its worker runs with, the same one whose local files are read;
-    // every other caller keeps the top level unless it names an environment.
-    const environment =
-        options.includeLocalEnv === true ? (options.localEnvironment ?? options.environment ?? activeWranglerEnvironment()) : options.environment;
+    // every other caller keeps the top level unless it names an environment. An ambient CLOUDFLARE_ENV or `--env`
+    // naming no `env.<name>` block is not this check's to refuse: it falls back to the top level, as it did.
+    const devEnvironment = options.includeLocalEnv === true ? (options.localEnvironment ?? activeWranglerEnvironment()) : undefined;
+    const environment = options.environment ?? (devEnvironment !== undefined && wrangler.env?.[devEnvironment] !== undefined ? devEnvironment : undefined);
 
     // Resolved ONCE for the FS-aware checks below, straight from the raw
     // `wrangler` — kept independent of `validateWranglerConfig`'s own

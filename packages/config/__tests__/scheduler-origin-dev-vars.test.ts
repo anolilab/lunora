@@ -219,6 +219,19 @@ describe("scheduler origin check against the local dev env", () => {
         expect(warnings.filter((line) => line.includes(ORIGIN_VAR))).toEqual([]);
     });
 
+    it("falls back to the top level when CLOUDFLARE_ENV names no env block", () => {
+        expect.assertions(2);
+
+        vi.stubEnv("CLOUDFLARE_ENV", "ghost");
+        writeFileSync(join(root, ".dev.vars"), `${ORIGIN_VAR}="http://localhost:5173"\n`);
+
+        const { report } = validateWranglerProject({ includeLocalEnv: true, projectRoot: root });
+
+        // A stray variable must not stop the dev server: the top level and its `.dev.vars` are checked instead.
+        expect(report.errors.filter((line) => line.includes("ghost"))).toStrictEqual([]);
+        expect(report.warnings.filter((line) => line.includes(ORIGIN_VAR))).toStrictEqual([]);
+    });
+
     it("validates the environment the dev worker runs with, not the top level", () => {
         expect.assertions(1);
 
