@@ -49,7 +49,7 @@ console.log("replayed:", source.replayed); // true
 
 ```bash
 pnpm add @lunora/replica
-# @lunora/server is an optional peer — only needed when using EventLogDO:
+# @lunora/server is an optional peer — `eventsContext` is typed against it, and `v` comes from it:
 pnpm add @lunora/server
 # sql.js is an optional peer — only needed when using LocalMirror in the browser:
 pnpm add sql.js
@@ -57,17 +57,20 @@ pnpm add sql.js
 
 ## Key exports
 
-| Export                                       | Description                                                                    |
-| -------------------------------------------- | ------------------------------------------------------------------------------ |
-| `EventSource`                                | Reducer-based state machine that derives state from an append-only `EventLog`. |
-| `EventEmitter`                               | Typed event emitter with `on`/`off`/`emit` and wildcard listeners.             |
-| `defineEvents`                               | Type-safe event factory: declare event types and their payload shapes.         |
-| `defineMaterializer` / `MaterializerRuntime` | Subscribe an `EventSource` to a Durable Object's event feed.                   |
-| `EventLogDO`                                 | Durable Object that persists an event log to DO storage with SQLite.           |
-| `EventLogDOClient`                           | Client for appending / querying events on an `EventLogDO`.                     |
-| `SubscriptionManager`                        | Manage event-type and state-change subscriptions with typed callbacks.         |
-| `InMemorySnapshotStore`                      | In-memory store for persisting event-sourced state snapshots.                  |
-| `eventsContext`                              | Integrates the event source into a Lunora action context.                      |
+| Export                                       | Description                                                                                                    |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `EventSource`                                | Reducer-based state machine that derives state from an append-only `EventLog`.                                 |
+| `EventEmitter`                               | Typed event emitter with `on`/`off`/`emit` and wildcard listeners.                                             |
+| `defineEvents`                               | Type-safe event factory: declare event types and their payload shapes.                                         |
+| `defineMaterializer` / `MaterializerRuntime` | Named reducers that derive state from the log, with snapshot recovery and catch-up from an `EventLogDOClient`. |
+| `EventLogDO`                                 | Durable Object that persists an event log to DO storage with SQLite.                                           |
+| `EventLogDOClient`                           | Client for appending / querying events on an `EventLogDO`.                                                     |
+| `SubscriptionManager`                        | Manage event-type and state-change subscriptions with typed callbacks.                                         |
+| `InMemorySnapshotStore`                      | In-memory store for persisting event-sourced state snapshots.                                                  |
+| `eventsContext`                              | Middleware that attaches `ctx.events` (backed by an `EventLogDOClient`).                                       |
+| `LocalMirror`                                | Client-side SQLite mirror that applies typed row-level `TableDiff`s.                                           |
+| `EventsSync`                                 | Polls an event log, replays it, and pushes the resulting diffs to a mirror.                                    |
+| `UNHANDLED`                                  | Sentinel a reducer returns for an event type it does not recognise.                                            |
 
 ## EventSource
 
@@ -101,6 +104,26 @@ source.replayFromLog(afterSnapshotLog);
 | `ready`         | `{ entryCount: number }`                                   | After initial replay completes.   |
 | `replay-error`  | `{ entry: EventLogEntry, error: Error }`                   | On a reducer error during replay. |
 | `state-changed` | `{ entry: EventLogEntry, state: Record<string, unknown> }` | After every applied entry.        |
+
+A reducer returns the next state. For a `type` it does not recognise it returns
+`UNHANDLED`, which is what `unknownEventHandling` (`"warn"` by default, or
+`"ignore"`, `"fail"`, or a function) reacts to; returning `state` unchanged counts
+as a handled no-op.
+
+## Local mirror
+
+`LocalMirror` keeps a client-side SQLite copy of server tables by applying
+`TableDiff`s, and `useLocalQuery` from `@lunora/replica/react` re-runs a query
+whenever a diff lands. Pick the SQLite backend by entry point:
+
+| Entry point                               | Adapter factory              | Peer to install           |
+| ----------------------------------------- | ---------------------------- | ------------------------- |
+| `@lunora/replica/adapters/sqljs`          | `createSqlJsAdapter`         | `sql.js`                  |
+| `@lunora/replica/adapters/better-sqlite3` | `createBetterSqlite3Adapter` | `better-sqlite3`          |
+| `@lunora/replica/adapters/sqlite-wasm`    | `createSqliteWasmAdapter`    | `@sqlite.org/sqlite-wasm` |
+
+The factories are also re-exported from `@lunora/replica`. See
+[Getting started](/docs/packages/replica/getting-started) for a full walkthrough.
 
 ## EventEmitter
 

@@ -14,6 +14,6 @@ This package defines the structural interfaces that separate the Lunora engine f
 
 Plus canonical binding projections (`KVNamespaceLike`, `R2BucketLike`, `QueueBindingLike`, `D1DatabaseLike`, `VectorizeIndexLike`, …) shared by all host adapters.
 
-## Status
+## Hosts
 
-This package is part of plan 114 (multi-provider platform). It is the prerequisite for the AWS target in the same plan (§§6–9).
+Each host is its own package: [`@lunora/platform-cloudflare`](../platform-cloudflare), [`@lunora/platform-node`](../platform-node) (experimental) and [`@lunora/platform-celld`](../platform-celld) (experimental). `@lunora/platform/conformance` ships the executable host contract suite they are tested against.

@@ -443,9 +443,61 @@ the schema: a `.global()` table gets a real column-per-field layout and every
 write routes through the shared store core, so live queries stay reactive with no
 extra wiring.
 
-You build the writer inside the Durable Object that hosts the `.global()` store
-(the `HYPERDRIVE` binding is reachable there) and inject it as `globalDb`. Cache
-the driver on the DO instance and rebuild it lazily after hibernation.
+Wire it on the app builder with `.hyperdriveGlobal({ engine, exec, origin? })`,
+which codegen emits when a schema declares a `.global({ backend: "hyperdrive" })`
+table. `exec` builds the store's `SqlExec` from `env`. It runs per request, so
+open the driver inside it and never cache a driver or socket at module scope
+(Workers refuse I/O across requests). An app uses one global backend: codegen
+fails when a schema mixes D1 and Hyperdrive `.global()` tables.
+
+<Tabs items={["Postgres","MySQL"]}>
+
+```ts tab="Postgres"
+import { fromPostgresJs } from "@lunora/hyperdrive";
+import { buildPgExec } from "@lunora/hyperdrive/global";
+
+const app = defineApp<Env>()
+    .shard((env) => env.SHARD)
+    .hyperdriveGlobal({
+        engine: "postgres",
+        exec: (env) =>
+            buildPgExec(
+                fromPostgresJs(async () => {
+                    const { default: postgres } = await import("postgres");
+
+                    return postgres(env.HYPERDRIVE.connectionString, { fetch_types: false, max: 5 });
+                }),
+            ),
+    })
+    .build();
+```
+
+```ts tab="MySQL"
+import { buildMysqlExec } from "@lunora/hyperdrive/global";
+
+// FOUND_ROWS is REQUIRED — the affected-rows OCC guard must see matched
+// (not changed) rows, or an idempotent patch reports 0 and raises a false conflict.
+// `disableEval` is required for mysql2 on Workers.
+// The server's sql_mode must not include NO_BACKSLASH_ESCAPES (see "Drivers & placeholders").
+// The loader runs on the first statement, so mysql2 is not evaluated at Worker startup.
+const app = defineApp<Env>()
+    .shard((env) => env.SHARD)
+    .hyperdriveGlobal({
+        engine: "mysql",
+        exec: (env) =>
+            buildMysqlExec(async () => {
+                const { createPool } = await import("mysql2/promise");
+
+                return createPool({ uri: env.HYPERDRIVE.connectionString, disableEval: true, flags: ["FOUND_ROWS"] });
+            }),
+    })
+    .build();
+```
+
+</Tabs>
+
+Outside the app builder (tests, a custom host), `createPostgresGlobalCtxDb` and
+`createMysqlGlobalCtxDb` build the same writer directly, to inject as `globalDb`:
 
 <Tabs items={["Postgres","MySQL"]}>
 

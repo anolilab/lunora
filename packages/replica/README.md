@@ -60,7 +60,8 @@ pnpm add @lunora/replica
 pnpm add sql.js                       # browser + Node (WASM)
 pnpm add better-sqlite3              # Node.js only (native)
 pnpm add @sqlite.org/sqlite-wasm     # browser (official WASM)
-# @lunora/server is optional — needed only for the EventLogDO:
+# @lunora/server is optional — only the types of `eventsContext` come from it
+# (and the `v` validators, if you use them in `defineEvents`):
 pnpm add @lunora/server
 ```
 
