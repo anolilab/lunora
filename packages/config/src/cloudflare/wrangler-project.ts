@@ -411,13 +411,6 @@ const collectMissingEntryWarning = (location: WorkerEntryLocation): string[] => 
 };
 
 /**
- * File-system aware variant: reads `wrangler.jsonc`/`wrangler.json` from
- * the given project root, discovers the schema (if any), and delegates to
- * `validateWranglerConfig`. Returns the legacy
- * `{ problems, wranglerPath }` shape plus the structured `report`.
- */
-
-/**
  * The env the dev worker boots with, read the way wrangler reads it. Advisory: a
  * malformed `CLOUDFLARE_*` flag makes wrangler refuse to start with its own
  * message, so this check falls back to `wrangler.jsonc` alone instead of adding a second one.
@@ -430,6 +423,12 @@ const readLocalVariables = (wrangler: WranglerConfig, wranglerPath: string, proj
     }
 };
 
+/**
+ * File-system aware variant: reads `wrangler.jsonc`/`wrangler.json` from
+ * the given project root, discovers the schema (if any), and delegates to
+ * `validateWranglerConfig`. Returns the legacy
+ * `{ problems, wranglerPath }` shape plus the structured `report`.
+ */
 const validateWranglerProject = (options: WranglerProjectValidationOptions): WranglerProjectValidationResult => {
     const schemaDirectory = options.schemaDir ?? "lunora";
     const wranglerPath = findWranglerFile(options.projectRoot);
