@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.295](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.294...@lunora/mcp@1.0.0-alpha.295) (2026-12-04)
+
+- fix(auth): install only the better-auth plugins an app imports (#1827)
+
 ## @lunora/mcp [1.0.0-alpha.294](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.293...@lunora/mcp@1.0.0-alpha.294) (2026-12-01)
 
 - Updated dependency @lunora/wire@1.0.0-alpha.7

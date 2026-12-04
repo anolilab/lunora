@@ -1,3 +1,7 @@
+## @lunora/auth [1.0.0-alpha.291](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.290...@lunora/auth@1.0.0-alpha.291) (2026-12-04)
+
+- fix(auth): install only the better-auth plugins an app imports (#1827)
+
 ## @lunora/auth [1.0.0-alpha.290](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.289...@lunora/auth@1.0.0-alpha.290) (2026-12-04)
 
 - feat(auth): remember a member's last organization across sign-outs (#1837)

@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.97](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.96...@lunora/errors@1.0.0-alpha.97) (2026-12-04)
+
+- fix(auth): install only the better-auth plugins an app imports (#1827)
+
 ## @lunora/errors [1.0.0-alpha.96](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.95...@lunora/errors@1.0.0-alpha.96) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

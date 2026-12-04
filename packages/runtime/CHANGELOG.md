@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.309](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.308...@lunora/runtime@1.0.0-alpha.309) (2026-12-04)
+
+- fix(auth): install only the better-auth plugins an app imports (#1827)
+
 ## @lunora/runtime [1.0.0-alpha.308](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.307...@lunora/runtime@1.0.0-alpha.308) (2026-12-02)
 
 - feat(auth): idempotent ensureUser on the admin plane and lunora auth seed (#1786)
