@@ -75,6 +75,7 @@ import type {
 import { isShardByTable } from "./ir";
 import type { PlatformGateResult } from "./platform-target";
 import {
+    browserNotConfiguredDiagnostic,
     gatePlatformFeatures,
     liveStreamsDeliveryAuthorizationDiagnostic,
     needsCloudflareModuleWalk,
@@ -293,7 +294,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
     // consulted by nothing, so e.g. a durable stream on `target: "node"` emitted
     // its full surface and silently behaved as ephemeral, and a declared cron
     // built green on a host where no runtime dispatches one.
-    const codeSignals = discoverPlatformSignals(project, lunoraDirectory, findProjectConfigFile(projectRoot));
+    const codeSignals = discoverPlatformSignals(project, lunoraDirectory, findProjectConfigFile(projectRoot), options.workerEntry);
     const sandboxUsage = discoverSandboxUsage(project, lunoraDirectory);
     const secretValueToolUsed = discoverSecretValueToolUsage(project, lunoraDirectory);
     const usage = discoverFeatureUsage(project, lunoraDirectory);
@@ -419,6 +420,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
                 ...readTargetDiagnostics(projectRoot, options.target),
                 ...platformGate.diagnostics,
                 ...vectorizeDimensionDiagnostics(target, schema.vectorIndexes),
+                ...(featureUsage.browser && !codeSignals.browserConfigured ? [browserNotConfiguredDiagnostic(target)] : []),
                 ...(codeSignals.liveStreams && codeSignals.deliveryAuthorization ? [liveStreamsDeliveryAuthorizationDiagnostic(target)] : []),
                 ...(codeSignals.socketRoutes && codeSignals.deliveryAuthorization ? [socketRoutesDeliveryAuthorizationDiagnostic(target)] : []),
             ],

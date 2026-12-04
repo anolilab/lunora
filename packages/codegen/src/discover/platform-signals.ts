@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 import type { CallExpression, SourceFile } from "ts-morph";
 import { Node, Project, SyntaxKind } from "ts-morph";
@@ -18,6 +18,8 @@ import { contextPropertiesRead } from "./feature-usage";
  * `crossShardFanout` are read straight off the schema/queue IR by the caller.
  */
 interface PlatformCodeSignals {
+    /** A `.browser(...)` call on the app builder, the thunk that builds `ctx.browser`. Without it the generated stub throws on first use. */
+    browserConfigured: boolean;
     /** A `defineContainer` call carrying an egress policy (`allowedHosts` / `deniedHosts` / `interceptHttps`). */
     containerEgressPolicy: boolean;
     /** A `.deliveryAuthorization(...)` call on the app builder, matched by receiver. The shard answers its authority-fenced routes under it, and with `liveStreams` it answers every live route 501. */
@@ -253,12 +255,14 @@ const isAppBuilderReceiver = (sourceFile: SourceFile, receiver: Node | undefined
     return false;
 };
 
-/** True when `call` is `<app builder>.deliveryAuthorization(…)`. A bare call of that name, or a method on any other object, is not. */
-const isDeliveryAuthorizationCall = (sourceFile: SourceFile, call: CallExpression): boolean => {
+/** True when `call` is `<app builder>.<method>(…)`. A bare call of that name, or a method on any other object, is not. */
+const isAppBuilderCall = (sourceFile: SourceFile, call: CallExpression, method: string): boolean => {
     const access = memberAccessOf(call.getExpression());
 
-    return access?.member === "deliveryAuthorization" && (isAppBuilderReceiver(sourceFile, access.object) || isAppBuilderType(access.object));
+    return access?.member === method && (isAppBuilderReceiver(sourceFile, access.object) || isAppBuilderType(access.object));
 };
+
+const isDeliveryAuthorizationCall = (sourceFile: SourceFile, call: CallExpression): boolean => isAppBuilderCall(sourceFile, call, "deliveryAuthorization");
 
 /** The option keys that make each signal call a declaration. */
 const SIGNAL_CALLS: ReadonlyMap<string, { keys: ReadonlySet<string>; signal: Exclude<keyof PlatformCodeSignals, "secrets"> }> = new Map([
@@ -284,9 +288,41 @@ const callSignal = (sourceFile: SourceFile, call: CallExpression): keyof Platfor
     return call.getArguments().some((argument) => declaresKey(resolveObjectLiteral(sourceFile, argument), match.keys)) ? match.signal : undefined;
 };
 
-/** The signal a call declares by name, or by receiver for the app builder's `.deliveryAuthorization(...)`. */
-const declarationSignal = (sourceFile: SourceFile, call: CallExpression): keyof PlatformCodeSignals | undefined =>
-    DECLARATION_SIGNALS[calleeName(call)] ?? (isDeliveryAuthorizationCall(sourceFile, call) ? "deliveryAuthorization" : undefined);
+/** The signal a call declares by name, or by receiver for the app builder's `.deliveryAuthorization(...)` and `.browser(...)`. */
+const declarationSignal = (sourceFile: SourceFile, call: CallExpression): keyof PlatformCodeSignals | undefined => {
+    const name = calleeName(call);
+
+    if (name === "browser") {
+        // Name check first: resolving the receiver walks declarations, which is quadratic over every call in a large file.
+        return isAppBuilderCall(sourceFile, call, "browser") ? "browserConfigured" : undefined;
+    }
+
+    return DECLARATION_SIGNALS[name] ?? (isDeliveryAuthorizationCall(sourceFile, call) ? "deliveryAuthorization" : undefined);
+};
+
+/**
+ * The `app` hook lives in `lunora.config.*` at the project root, and a worker entry may sit outside `lunora/`
+ * too, so the source walk never reaches either. Only the builder calls are read here: the name-only declarations
+ * are a `lunora/` concern.
+ */
+const readOutsideFileSignals = (project: Project, outsideFile: string): Pick<PlatformCodeSignals, "browserConfigured" | "deliveryAuthorization"> => {
+    // Syntax only, in a throwaway Project: a file added to the shared Project after it is built
+    // throws the program and its type checker away, and the next refresh would drop it again.
+    const configFile =
+        project.getSourceFile(outsideFile) ??
+        new Project({
+            compilerOptions: { allowJs: true },
+            skipFileDependencyResolution: true,
+            skipLoadingLibFiles: true,
+            useInMemoryFileSystem: true,
+        }).createSourceFile(outsideFile, readFileSync(outsideFile, "utf8"), { overwrite: true });
+    const configCalls = configFile.getDescendantsOfKind(SyntaxKind.CallExpression);
+
+    return {
+        browserConfigured: configCalls.some((call) => isAppBuilderCall(configFile, call, "browser")),
+        deliveryAuthorization: configCalls.some((call) => isDeliveryAuthorizationCall(configFile, call)),
+    };
+};
 
 /**
  * Discover the AST-only platform signals in one pass over the `lunora/`
@@ -307,8 +343,9 @@ const declarationSignal = (sourceFile: SourceFile, call: CallExpression): keyof 
  * feature does not run the declaration without it — it fails — so a missed
  * declaration is worse than an over-reported one.
  */
-const discoverPlatformSignals = (project: Project, lunoraDirectory: string, projectConfigFile?: string): PlatformCodeSignals => {
+const discoverPlatformSignals = (project: Project, lunoraDirectory: string, projectConfigFile?: string, workerEntry?: string): PlatformCodeSignals => {
     const signals: PlatformCodeSignals = {
+        browserConfigured: false,
         containerEgressPolicy: false,
         deliveryAuthorization: false,
         durableStreams: false,
@@ -360,24 +397,15 @@ const discoverPlatformSignals = (project: Project, lunoraDirectory: string, proj
     // A route is a typed WebSocket too: the capability gate keys on `typedWebSockets`, which rooms also set.
     signals.typedWebSockets = signals.typedWebSockets || signals.socketRoutes;
 
-    // The `app` hook lives in `lunora.config.*` at the project root, outside
-    // `lunora/`, so the walk above never reaches it. Only the builder call is
-    // read here: the name-only declarations are a `lunora/` concern.
-    if (!signals.deliveryAuthorization && projectConfigFile !== undefined) {
-        // Syntax only, in a throwaway Project: a file added to the shared Project after it is built
-        // throws the program and its type checker away, and the next refresh would drop it again.
-        const configFile =
-            project.getSourceFile(projectConfigFile) ??
-            new Project({
-                compilerOptions: { allowJs: true },
-                skipFileDependencyResolution: true,
-                skipLoadingLibFiles: true,
-                useInMemoryFileSystem: true,
-            }).createSourceFile(projectConfigFile, readFileSync(projectConfigFile, "utf8"), { overwrite: true });
+    for (const outsideFile of new Set([projectConfigFile, workerEntry])) {
+        if (outsideFile === undefined || !existsSync(outsideFile) || (signals.deliveryAuthorization && signals.browserConfigured)) {
+            continue;
+        }
 
-        signals.deliveryAuthorization = configFile
-            .getDescendantsOfKind(SyntaxKind.CallExpression)
-            .some((call) => isDeliveryAuthorizationCall(configFile, call));
+        const fromFile = readOutsideFileSignals(project, outsideFile);
+
+        signals.browserConfigured = signals.browserConfigured || fromFile.browserConfigured;
+        signals.deliveryAuthorization = signals.deliveryAuthorization || fromFile.deliveryAuthorization;
     }
 
     return signals;

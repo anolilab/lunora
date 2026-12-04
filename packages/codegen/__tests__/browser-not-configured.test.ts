@@ -1,0 +1,66 @@
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { runCodegen } from "../src/run-codegen";
+
+const USES_BROWSER = `import { action } from "@lunora/server";\nimport type { Browser } from "@lunora/browser";\n\nexport const shot = action({ args: {}, handler: async (ctx) => {\n    const browser: Browser = ctx.browser;\n\n    return browser.sessions();\n} });\n`;
+
+const CONFIGURES_BROWSER = `import { createBrowser } from "@lunora/browser";\nimport { defineApp } from "./_generated/app";\n\nexport const app = defineApp().browser((env) => createBrowser({ binding: env.BROWSER, playwright: () => import("@cloudflare/playwright") })).build();\n`;
+
+const DIAGNOSTIC = "browser_not_configured";
+
+describe("ctx.browser without a browser thunk, through runCodegen", () => {
+    const fixtureRoot = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "simple");
+    let workdir: string;
+
+    beforeEach(() => {
+        workdir = mkdtempSync(join(tmpdir(), "lunora-browser-config-"));
+        cpSync(join(fixtureRoot, "lunora"), join(workdir, "lunora"), { recursive: true });
+    });
+
+    afterEach(() => {
+        rmSync(workdir, { force: true, recursive: true });
+    });
+
+    const flagged = (files: Record<string, string>, workerEntry?: string): string[] => {
+        for (const [name, source] of Object.entries(files)) {
+            writeFileSync(join(workdir, "lunora", name), source, "utf8");
+        }
+
+        return runCodegen({ projectRoot: workdir, wranglerQueueProducers: [], workerEntry })
+            .platformDiagnostics.filter((entry) => entry.name === DIAGNOSTIC)
+            .map((entry) => entry.level);
+    };
+
+    it("warns when @lunora/browser is used and no .browser() is configured", () => {
+        expect.assertions(1);
+
+        expect(flagged({ "shot.ts": USES_BROWSER })).toStrictEqual(["warn"]);
+    });
+
+    it("stays quiet when the app builder configures .browser()", () => {
+        expect.assertions(1);
+
+        expect(flagged({ "app-browser.ts": CONFIGURES_BROWSER, "shot.ts": USES_BROWSER })).toStrictEqual([]);
+    });
+
+    it("stays quiet when a worker entry outside lunora/ configures .browser()", () => {
+        expect.assertions(1);
+
+        const entry = join(workdir, "worker.ts");
+
+        writeFileSync(entry, CONFIGURES_BROWSER, "utf8");
+
+        expect(flagged({ "shot.ts": USES_BROWSER }, entry)).toStrictEqual([]);
+    });
+
+    it("stays quiet when the app never touches the browser", () => {
+        expect.assertions(1);
+
+        expect(flagged({})).toStrictEqual([]);
+    });
+});
