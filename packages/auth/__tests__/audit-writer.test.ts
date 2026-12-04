@@ -119,9 +119,10 @@ describe(createAuthAuditWriter, () => {
     });
 
     it("composes an app's own hooks.after with the audit hook: both run, no warning, and admin rows reach onRecord", async () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
         const appHook = vi.fn<(context: unknown) => Promise<undefined>>(async () => undefined);
         const recorded: string[] = [];
         const options = withAuthAudit(
@@ -149,8 +150,11 @@ describe(createAuthAuditWriter, () => {
         expect(appHook).toHaveBeenCalledTimes(1);
         expect(recorded).toContain("admin-user-ban");
         expect(warn).not.toHaveBeenCalled();
+        // The stub context above carries no better-auth instance; the hook must still run without failing.
+        expect(error).not.toHaveBeenCalledWith("@lunora/auth: audit hook failed to record event", expect.anything());
 
         warn.mockRestore();
+        error.mockRestore();
     });
 
     it("gives a hand-wrapped audit hook's settings to admin rows once an auth request has run it", async () => {
