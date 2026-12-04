@@ -639,7 +639,9 @@ class LunoraRspackPlugin {
         await reconcileBindingsSafely(this.#options, consoleLogger);
 
         if (this.#options.validateWrangler) {
-            assertWranglerSatisfiesSchema(this.#options, consoleLogger.warn, "Update your wrangler.jsonc and rebuild.");
+            // A watch run boots the worker from the local `.dev.vars` / `.env*`, so a var set there counts; a one-shot
+            // build ships neither file and still warns.
+            assertWranglerSatisfiesSchema({ ...this.#options, includeLocalEnv: watching }, consoleLogger.warn, "Update your wrangler.jsonc and rebuild.");
         }
 
         const { blockingMessage, markerFailure } = runCodegenPass(this.#options, consoleLogger, this.#project.get());
