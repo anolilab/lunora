@@ -28,7 +28,7 @@ interface LocalLogsCommandOptions {
     /** Console channel filter (`info` | `warn` | `error`). */
     level?: string;
     /** Max lines to read. */
-    limit?: string;
+    limit?: number;
     logger: Logger;
     /** Emit one JSON object per line instead of formatted text. */
     ndjson?: boolean;
@@ -96,12 +96,9 @@ const validate = (options: LocalLogsCommandOptions): string | undefined => {
         return `logs --local: unknown --level "${options.level}". The local capture records the console channel, so it is one of: ${LEVEL_CHOICES}.`;
     }
 
-    if (options.limit !== undefined) {
-        const limit = Number(options.limit);
-
-        if (!Number.isFinite(limit) || limit <= 0) {
-            return `logs --local: --limit must be a positive number, got "${options.limit}"`;
-        }
+    // The parser turns a non-number into NaN rather than rejecting it.
+    if (options.limit !== undefined && (!Number.isFinite(options.limit) || options.limit <= 0)) {
+        return "logs --local: --limit must be a positive number";
     }
 
     for (const [flag, raw] of [
@@ -123,7 +120,7 @@ const toQuery = (options: LocalLogsCommandOptions): LocalLogQuery => {
 
     return {
         ...(options.level === undefined ? {} : { level: options.level }),
-        ...(options.limit === undefined ? {} : { limit: Number(options.limit) }),
+        ...(options.limit === undefined ? {} : { limit: options.limit }),
         ...(options.search === undefined ? {} : { search: options.search }),
         ...(options.traceId === undefined ? {} : { traceId: options.traceId }),
         ...(sinceMs === undefined ? {} : { sinceMs }),
