@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { resetStylesheetWarning, warnIfStylesheetMissing } from "../../src/lib/stylesheet-check";
@@ -90,5 +92,16 @@ describe(warnIfStylesheetMissing, () => {
         globalThis.dispatchEvent(new Event("load"));
 
         expect(warn).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("the stylesheet marker", () => {
+    const css = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
+
+    it("is set by the full stylesheet and not by the theme, which is also exported on its own", () => {
+        expect.assertions(2);
+
+        expect(css("../../src/styles.css")).toContain("--lunora-studio-styles: loaded");
+        expect(css("../../src/theme.css")).not.toContain("--lunora-studio-styles");
     });
 });
