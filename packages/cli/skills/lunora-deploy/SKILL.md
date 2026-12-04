@@ -178,11 +178,13 @@ never uploads it. Production secrets live in Cloudflare:
 
 ```bash
 lunora env diff --env production        # keys local-only vs set remotely
-lunora env push --env production --yes  # uploads .dev.vars values; refuses placeholders
+lunora env push --env production --yes  # uploads .dev.vars values; refuses placeholders, skips development-only keys
 wrangler secret put RESEND_API_KEY --env production   # set a prod-only value by hand
 ```
 
-`lunora env push` uploads the values from `.dev.vars`. If production needs
+`lunora env push` uploads the values from `.dev.vars`, except development-only keys
+(such as the dev payment provider's signing secret), which
+`deploy` never requires either. If production needs
 different values than dev (it usually does for provider keys), set those with
 `wrangler secret put` instead.
 
