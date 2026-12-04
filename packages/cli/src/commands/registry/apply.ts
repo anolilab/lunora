@@ -11,7 +11,7 @@ import { LunoraError } from "@lunora/errors";
 import { dirname, join } from "@visulima/path";
 import { applyEdits, modify, parse } from "jsonc-parser";
 // eslint-disable-next-line e18e/ban-dependencies, import/no-extraneous-dependencies -- semver.satisfies is the range semantics package managers use for the installed-version check; the CLI bundles it, like features.ts and tunnel.ts do.
-import { gt, lt, minVersion, Range, satisfies, valid, validRange } from "semver";
+import { gt, intersects, lt, minVersion, Range, satisfies, valid, validRange } from "semver";
 import { isMap, isScalar, parseDocument } from "yaml";
 
 import { detectPackageManager } from "../../util/detect-package-manager";
@@ -323,7 +323,7 @@ const isBelowMinimum = (version: string, range: string): boolean => {
  * 1.7.16); else the range as declared. `source` names where the specifier was declared, for the refusal text.
  */
 const sharedSpecifier = (declared: string, projectRoot: string, logger?: Logger, source = "package.json"): string => {
-    if (!SHAREABLE_SPECIFIER.test(declared)) {
+    if (!SHAREABLE_SPECIFIER.test(declared) || validRange(declared) === null) {
         throw new LunoraError(
             "BAD_REQUEST",
             `${source} declares better-auth as "${declared}", which the @better-auth/* packages this item needs cannot share. Declare better-auth with a version or a range (for example "^1.7.28") and run the command again.`,
@@ -509,6 +509,15 @@ const assertDeclaredVersionsSatisfy = (manifests: ReadonlyArray<RegistryManifest
     }
 };
 
+/** Whether `written` (a range) admits some version the item's `required` range also admits; an unparseable one is let through. */
+const rangeReachesMinimum = (written: string, required: string): boolean => {
+    try {
+        return validRange(written) === null || intersects(written, required, { includePrerelease: rangeOptionsIntoPrereleases(required) });
+    } catch {
+        return true;
+    }
+};
+
 /** What a planned specifier resolves to for a minimum check: a catalog reference becomes the catalog's entry for the package. */
 const effectiveSpecifier = (planned: string, name: string, projectRoot: string): string | undefined => {
     const catalogName = CATALOG_REFERENCE.exec(planned)?.groups?.name;
@@ -528,12 +537,14 @@ const assertFamilyVersionsSatisfy = (manifests: ReadonlyArray<RegistryManifest>,
                 continue;
             }
 
-            const version = lowestVersion(effective);
+            // An exact version is compared with the item's floor; a range only has to be able to reach it.
+            const exact = exactVersion(effective);
+            const refused = exact === undefined ? !rangeReachesMinimum(effective, required) : isBelowMinimum(exact, required);
 
-            if (version !== undefined && isBelowMinimum(version, required)) {
+            if (refused) {
                 throw new LunoraError(
                     "BAD_REQUEST",
-                    `${manifest.name} needs ${name} ${required}, but the app's better-auth would give it ${version}. Upgrade better-auth (and its @better-auth/* packages) to at least ${lowestVersion(required) ?? required} first and run the command again.`,
+                    `${manifest.name} needs ${name} ${required}, but the app's better-auth would give it ${exact ?? effective}. Upgrade better-auth (and its @better-auth/* packages) to at least ${lowestVersion(required) ?? required} first and run the command again.`,
                 );
             }
         }
@@ -584,7 +595,8 @@ const planFamilySpecifiers = (manifests: ReadonlyArray<RegistryManifest>, projec
 
     assertFamilyVersionsSatisfy(manifests, planned, projectRoot);
 
-    return specifiers;
+    // The registry fallbacks are part of the plan, so a consumer of it sees every version that will be written.
+    return planned;
 };
 
 /** The specifier `name` is declared with in the project's package.json, or `undefined`. */

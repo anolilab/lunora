@@ -500,6 +500,42 @@ describe("lunora add", () => {
                 }
             });
 
+            it("refuses a numeric-leading dist-tag", () => {
+                expect.assertions(1);
+
+                writeApp("1next");
+
+                expect(() => addPasskey()).toThrow(/declare better-auth with a version or a range/iu);
+            });
+
+            const needsPasskey = (): unknown => planFamilySpecifiers([{ deps: { "@better-auth/passkey": "^1.7.20" }, files: [], name: "needy" }], workdir);
+
+            it("lets a wide range through when it can reach an item's minimum", () => {
+                expect.assertions(1);
+
+                writeApp("*");
+
+                expect(needsPasskey).not.toThrow();
+            });
+
+            it("refuses a range that cannot reach an item's minimum", () => {
+                expect.assertions(1);
+
+                writeApp("<1.7.0");
+
+                expect(needsPasskey).toThrow(/needy needs @better-auth\/passkey/u);
+            });
+
+            it("lists registry fallback versions in the plan", () => {
+                expect.assertions(1);
+
+                writeApp(undefined);
+
+                expect(planFamilySpecifiers([{ deps: { "@better-auth/passkey": "1.7.29" }, files: [], name: "x" }], workdir).get("@better-auth/passkey")).toBe(
+                    "1.7.29",
+                );
+            });
+
             it("uses optionalDependencies over dependencies when both list better-auth", () => {
                 expect.assertions(1);
 
