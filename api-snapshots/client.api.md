@@ -512,6 +512,7 @@ interface LiveStreamEvent {
 
 ```ts
 interface LiveStreamSubscribeError {
+    message?: string;
     status: number;
     subscriptionId: string;
     topic: string;
@@ -532,7 +533,7 @@ interface LiveStreamSubscribeOptions {
 ### `LiveTopicOptions` (interface)
 
 ```ts
-interface LiveTopicOptions<Payload = unknown> extends Omit<SubscribeLiveTopicOptions, "onEvent" | "topic" | "url"> {
+interface LiveTopicOptions<Payload = unknown> extends Omit<SubscribeLiveTopicOptions, "fetch" | "onEvent" | "topic" | "url"> {
     onEvent?: (payload: Payload) => void;
     shardKey?: string;
 }
@@ -553,6 +554,7 @@ interface LiveTopicRef<Payload = unknown> {
 ```ts
 class LunoraClient {
     static createClientQuery<T>(key: string, defaultValue: T): ClientQueryRef<T>;
+    readonly configuredFetch: typeof fetch | undefined;
     readonly url: string;
     readonly wsUrl: string;
     protected readonly adminHost: AdminHost;
@@ -1334,7 +1336,7 @@ interface StreamIterable<T> extends AsyncIterable<T> {
 ### `SubscribeLiveTopicOptions` (interface)
 
 ```ts
-interface SubscribeLiveTopicOptions extends Omit<ConnectLiveStreamOptions, "fetch"> {
+interface SubscribeLiveTopicOptions extends ConnectLiveStreamOptions {
     onError?: (error: LiveStreamSubscribeError) => void;
     onEvent?: (payload: unknown) => void;
     sessionKey?: string;
@@ -1746,6 +1748,7 @@ const isUnauthorizedError: (error: unknown) => error is Error & {
 
 ```ts
 const liveTopicSubscription: <Payload>(client: {
+    readonly configuredFetch?: typeof fetch;
     readonly url: string;
 }, ref: LiveTopicRef<Payload>, options?: LiveTopicOptions<Payload>) => SubscribeLiveTopicOptions;
 ```
