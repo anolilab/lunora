@@ -100,6 +100,35 @@ describe(useLiveTopic, () => {
         expect(subscriptionAt(0).unsubscribe).toHaveBeenCalledTimes(1);
     });
 
+    it("does not render the previous fetch's value once the client's fetch changes", () => {
+        expect.hasAssertions();
+
+        const rendered: unknown[] = [];
+        const first = vi.fn<typeof fetch>();
+        const second = vi.fn<typeof fetch>();
+
+        currentFetch.value = first;
+
+        const { rerender } = renderHook(() => {
+            const result = useLiveTopic(ref("post:1"));
+
+            rendered.push(result.lastEvent);
+
+            return result;
+        });
+
+        act(() => {
+            subscriptionAt(0).options.onEvent?.({ from: "first" });
+        });
+
+        rendered.length = 0;
+        currentFetch.value = second;
+        rerender();
+
+        // The render that sees the new fetch comes before the old subscription's cleanup clears the state.
+        expect(rendered[0]).toBeUndefined();
+    });
+
     it("unsubscribes on unmount", () => {
         expect.hasAssertions();
 

@@ -19,6 +19,8 @@ interface UseLiveTopicResult<Payload = unknown> {
 
 interface LiveTopicState {
     error: LiveStreamSubscribeError | undefined;
+    /** The client's `fetch` the value arrived through: a new one opens a new stream, as a new `key` does. */
+    fetch: typeof fetch | undefined;
     key: string;
     lastEvent: unknown;
 }
@@ -51,7 +53,7 @@ function useLiveTopic<Payload>(topic: LiveTopicRef<Payload>, options: UseLiveTop
     const connectionKey = stableWireKey({ headers, maxDelayMs, retryDelay, sessionKey, topic: wireTopic, url, withCredentials });
 
     const [state, setState] = useState<LiveTopicState>();
-    const current = state?.key === connectionKey ? state : undefined;
+    const current = state?.key === connectionKey && state.fetch === configuredFetch ? state : undefined;
 
     // Latest options, so callback identity never re-runs the subscribe effect. Declared
     // before the subscribe effect, so it has already run when the subscription reads it.
@@ -68,14 +70,15 @@ function useLiveTopic<Payload>(topic: LiveTopicRef<Payload>, options: UseLiveTop
                 setState((previous) => {
                     return {
                         error,
+                        fetch: configuredFetch,
                         key: connectionKey,
-                        lastEvent: previous?.key === connectionKey ? previous.lastEvent : undefined,
+                        lastEvent: previous?.key === connectionKey && previous.fetch === configuredFetch ? previous.lastEvent : undefined,
                     };
                 });
                 latestRef.current.onError?.(error);
             },
             onEvent: (payload) => {
-                setState({ error: undefined, key: connectionKey, lastEvent: payload });
+                setState({ error: undefined, fetch: configuredFetch, key: connectionKey, lastEvent: payload });
                 latestRef.current.onEvent?.(payload);
             },
         });
