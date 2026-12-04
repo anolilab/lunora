@@ -18,7 +18,7 @@ import type { Logger } from "../../util/logger";
 import type { RegistryLock } from "../../util/registry-lock";
 import { hashContent, readLock, recordedHash, recordFile, writeLock } from "../../util/registry-lock";
 import renderDiff from "../../util/text-diff";
-import { applyItemResources, rewriteUmbrellaImports } from "./apply";
+import { applyItemResources, planFamilySpecifiers, rewriteUmbrellaImports } from "./apply";
 import type { EntrypointReexport, ReconcileOptions, ReconcileOutcome, RegistryFile, ResolvedItem } from "./types";
 
 /** Code files whose `@lunora/*` base imports are rewritten to `lunorash/*` for umbrella projects. */
@@ -439,7 +439,7 @@ const reconcileItems = (
     cwd: string,
     logger: Logger,
     reconcileOptions: ReconcileOptions = {},
-): { bindings: string[]; deps: string[]; skipped: string[]; written: string[] } => {
+): { bindings: string[]; deps: string[]; familySpecifiers?: ReadonlyMap<string, string>; skipped: string[]; written: string[] } => {
     const written: string[] = [];
     const skipped: string[] = [];
     const depsAdded: string[] = [];
@@ -447,6 +447,17 @@ const reconcileItems = (
 
     // The whole-file reconcile lock (records last-written hashes for the 3-way
     // upgrade check). Read once, mutated as files are reconciled, persisted below.
+    // Resolved before the first file is written, so a refused specifier leaves the
+    // project unchanged. Callers that already resolved it hand it in.
+    const familySpecifiers =
+        reconcileOptions.diff === true
+            ? undefined
+            : (reconcileOptions.familySpecifiers ??
+              planFamilySpecifiers(
+                  items.map((item) => item.manifest),
+                  cwd,
+              ));
+
     const lock = readLock(cwd);
 
     // Route base-package deps + imports through the `lunorash` umbrella when the
@@ -482,7 +493,7 @@ const reconcileItems = (
                 continue;
             }
 
-            const applied = applyItemResources(manifest, cwd, logger, useUmbrella, reconcileOptions.pinnedVersions);
+            const applied = applyItemResources(manifest, cwd, logger, useUmbrella, reconcileOptions.pinnedVersions, familySpecifiers);
 
             depsAdded.push(...applied.deps);
             bindingsApplied.push(...applied.bindings);
@@ -495,7 +506,7 @@ const reconcileItems = (
         }
     }
 
-    return { bindings: bindingsApplied, deps: depsAdded, skipped, written };
+    return { bindings: bindingsApplied, deps: depsAdded, familySpecifiers, skipped, written };
 };
 
 export { readItemFile, reconcileItems };

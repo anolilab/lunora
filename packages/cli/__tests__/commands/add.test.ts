@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runAddFeature } from "../../src/commands/add/handler";
-import { applyDeps, confirmDepMutation, resolveDepRange, rewriteUmbrellaImports } from "../../src/commands/registry/apply";
+import { applyDeps, confirmDepMutation, planFamilySpecifiers, resolveDepRange, rewriteUmbrellaImports } from "../../src/commands/registry/apply";
 import { parseManifest, runAddCommand } from "../../src/commands/registry/index";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
@@ -119,6 +119,774 @@ describe("lunora add", () => {
             const pkg = JSON.parse(readFileSync(join(workdir, "package.json"), "utf8")) as { dependencies: Record<string, string> };
 
             expect(pkg.dependencies["@lunora/server"]).toBeUndefined();
+        });
+
+        describe("better-auth family specifiers", () => {
+            // `workspace:*` deps make runAddCommand look up the release tag; keep these tests off the network.
+            let fetchSpy: ReturnType<typeof vi.spyOn>;
+
+            beforeEach(() => {
+                fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+            });
+
+            afterEach(() => {
+                fetchSpy.mockRestore();
+            });
+
+            const writeApp = (betterAuth: string | undefined, extra: Record<string, string> = {}): void => {
+                writeFileSync(
+                    join(workdir, "package.json"),
+                    JSON.stringify({ dependencies: { ...(betterAuth === undefined ? {} : { "better-auth": betterAuth }), ...extra }, name: "demo" }, null, 4),
+                    "utf8",
+                );
+            };
+            const readDeps = (): Record<string, string> =>
+                (JSON.parse(readFileSync(join(workdir, "package.json"), "utf8")) as { dependencies: Record<string, string> }).dependencies;
+            const writeCatalog = (yaml: string): void => {
+                writeFileSync(join(workdir, "pnpm-workspace.yaml"), yaml, "utf8");
+            };
+            const addPasskey = (): ReadonlyArray<string> => applyDeps({ "@better-auth/passkey": "1.7.29" }, workdir, makeLogger().logger);
+
+            it.each([
+                ["1.7.28", "1.7.28"],
+                ["^1.7.28", "1.7.28"],
+                ["~1.7.0", "~1.7.0"],
+                [">=1.7.16 <2.0.0-0", "1.7.16"],
+            ])("pins to the minimum of the declared %s when nothing is installed: %s", (declared, expected) => {
+                expect.assertions(1);
+
+                writeApp(declared);
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe(expected);
+            });
+
+            const install = (version: string): void => {
+                mkdirSync(join(workdir, "node_modules", "better-auth"), { recursive: true });
+                writeFileSync(
+                    join(workdir, "node_modules", "better-auth", "package.json"),
+                    JSON.stringify({ exports: { ".": "./dist/index.mjs" }, name: "better-auth", version }),
+                    "utf8",
+                );
+            };
+
+            it("writes an exact version for a v-prefixed exact declaration", () => {
+                expect.assertions(1);
+
+                writeApp("v1.7.28");
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
+            });
+
+            it("pins to the installed version when it satisfies the declared range", () => {
+                expect.assertions(1);
+
+                writeApp("^1.7.20");
+                install("1.7.28");
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
+            });
+
+            it("pins to the range's minimum when the installed version is outside it", () => {
+                expect.assertions(1);
+
+                writeApp("1.7.28");
+                install("1.7.20");
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
+            });
+
+            it("pins to the range's minimum when nothing is installed", () => {
+                expect.assertions(1);
+
+                writeApp("1.7.28");
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
+            });
+
+            it("reads better-auth from optionalDependencies, and counts a plugin declared there as present", () => {
+                expect.assertions(2);
+
+                writeFileSync(
+                    join(workdir, "package.json"),
+                    JSON.stringify({ name: "demo", optionalDependencies: { "@better-auth/api-key": "1.7.20", "better-auth": "^1.7.28" } }, null, 4),
+                    "utf8",
+                );
+
+                expect(applyDeps({ "@better-auth/api-key": "1.7.29", "@better-auth/passkey": "1.7.29" }, workdir, makeLogger().logger)).toStrictEqual([
+                    "@better-auth/passkey",
+                ]);
+                expect(
+                    (JSON.parse(readFileSync(join(workdir, "package.json"), "utf8")) as { dependencies: Record<string, string> }).dependencies[
+                        "@better-auth/passkey"
+                    ],
+                ).toBe("1.7.28");
+            });
+
+            it("keeps the registry version when the app has no better-auth", () => {
+                expect.assertions(1);
+
+                writeApp(undefined);
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.29");
+            });
+
+            it("reuses the catalog reference when the catalog's plugin entry matches its better-auth entry", () => {
+                expect.assertions(1);
+
+                writeApp("catalog:auth");
+                writeCatalog('catalogs:\n    auth:\n        better-auth: 1.7.28\n        "@better-auth/passkey": 1.7.28\n');
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe("catalog:auth");
+            });
+
+            it("refuses a catalog whose plugin entry diverges from its better-auth entry, writing nothing", () => {
+                expect.assertions(3);
+
+                writeApp("catalog:auth");
+                writeCatalog('catalogs:\n    auth:\n        better-auth: 1.7.28\n        "@better-auth/passkey": 1.7.29\n');
+
+                expect(() => addPasskey()).toThrow(/better-auth as "1\.7\.28" but @better-auth\/passkey as "1\.7\.29"/u);
+                expect(readDeps()).not.toHaveProperty("@better-auth/passkey");
+                expect(readDeps()["better-auth"]).toBe("catalog:auth");
+            });
+
+            it("writes the catalog's exact better-auth version when the catalog has no entry for the plugin", () => {
+                expect.assertions(1);
+
+                writeApp("catalog:");
+                writeCatalog("catalog:\n    better-auth: 1.7.28\n");
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
+            });
+
+            it("writes the installed version, not the catalog reference, when the catalog pins a range", () => {
+                expect.assertions(1);
+
+                writeApp("catalog:auth");
+                writeCatalog('catalogs:\n    auth:\n        better-auth: ^1.7.20\n        "@better-auth/passkey": ^1.7.20\n');
+                install("1.7.28");
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
+            });
+
+            it("pins a range catalog's minimum when nothing is installed", () => {
+                expect.assertions(1);
+
+                writeApp("catalog:auth");
+                writeCatalog("catalogs:\n    auth:\n        better-auth: ^1.7.20\n");
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.20");
+            });
+
+            it("finds a better-auth hoisted to a parent directory", () => {
+                expect.assertions(1);
+
+                const app = join(workdir, "packages", "app");
+
+                mkdirSync(app, { recursive: true });
+                writeFileSync(join(app, "package.json"), JSON.stringify({ dependencies: { "better-auth": "^1.7.20" }, name: "app" }), "utf8");
+                install("1.7.28");
+                applyDeps({ "@better-auth/passkey": "1.7.29" }, app, makeLogger().logger);
+
+                expect(
+                    (JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as { dependencies: Record<string, string> }).dependencies[
+                        "@better-auth/passkey"
+                    ],
+                ).toBe("1.7.28");
+            });
+
+            it("treats an item's exact versions as defaults: an app on better-auth 1.7.28 adds it, and the plugins follow 1.7.28", async () => {
+                expect.assertions(4);
+
+                const root = mkdtempSync(join(tmpdir(), "lunora-cli-defaults-"));
+                const { lines, logger } = makeLogger();
+
+                try {
+                    mkdirSync(join(root, "clerkish"), { recursive: true });
+                    writeFileSync(join(root, "clerkish", "note.ts"), "export const note = 1;\n", "utf8");
+                    writeFileSync(
+                        join(root, "clerkish", "registry.json"),
+                        JSON.stringify({
+                            deps: { "@better-auth/passkey": "1.7.29", "@lunora/auth": "workspace:*", "better-auth": "1.7.29" },
+                            files: [{ from: "note.ts", merge: "create-or-skip", to: "lunora/clerkish/note.ts" }],
+                            name: "clerkish",
+                            title: "Clerkish",
+                        }),
+                        "utf8",
+                    );
+                    writeApp("1.7.28");
+
+                    const dry = await runAddCommand({ cwd: workdir, dryRun: true, from: root, logger, names: ["clerkish"], yes: true });
+                    const result = await runAddCommand({ cwd: workdir, from: root, logger, names: ["clerkish"], yes: true });
+
+                    expect(dry.code).toBe(0);
+                    expect(result.code).toBe(0);
+                    expect(lines.join("\n")).not.toContain("first and run the command again");
+                    expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
+                } finally {
+                    rmSync(root, { force: true, recursive: true });
+                }
+            });
+
+            it("reads the version of the real installed better-auth", () => {
+                expect.assertions(2);
+
+                // packages/cli resolves better-auth through the workspace, whose manifest `exports` hides ./package.json.
+                const realProject = resolve(testDirectory, "..", "..", "..", "auth");
+
+                const app = join(workdir, "real");
+
+                mkdirSync(app, { recursive: true });
+                // Point the walk at the real package: a symlinked node_modules, as pnpm lays it out.
+                const installedManifest = join(realProject, "node_modules", "better-auth", "package.json");
+
+                expect(existsSync(installedManifest)).toBe(true);
+
+                symlinkSync(join(realProject, "node_modules"), join(app, "node_modules"), "dir");
+                writeFileSync(join(app, "package.json"), JSON.stringify({ dependencies: { "better-auth": ">=1.7.16 <2.0.0-0" }, name: "real" }), "utf8");
+                applyDeps({ "@better-auth/passkey": "1.7.29" }, app, makeLogger().logger);
+
+                const written = (JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as { dependencies: Record<string, string> }).dependencies[
+                    "@better-auth/passkey"
+                ];
+
+                const installed = (JSON.parse(readFileSync(installedManifest, "utf8")) as { version: string }).version;
+
+                expect(written).toBe(installed);
+            });
+
+            it.each([
+                ["*", "*"],
+                ["x", "x"],
+                [">=0", ">=0"],
+                ["1.x", "1.x"],
+                ["^1.7.20", "1.7.20"],
+            ])("with nothing installed, better-auth %s writes %s", (declared, expected) => {
+                expect.assertions(1);
+
+                writeApp(declared);
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe(expected);
+            });
+
+            it("names the catalog, and logs a stale install, in its messages", () => {
+                expect.assertions(2);
+
+                writeApp("catalog:auth");
+                writeCatalog("catalogs:\n    auth:\n        better-auth: latest\n");
+
+                expect(() => addPasskey()).toThrow(/the "auth" catalog declares better-auth as "latest"/u);
+
+                writeApp("^1.7.28");
+                install("1.7.20");
+
+                const { lines, logger } = makeLogger();
+
+                planFamilySpecifiers([{ deps: { "@better-auth/passkey": "1.7.29" }, files: [], name: "x" }], workdir, logger);
+
+                expect(lines.join("\n")).toContain(
+                    'installed better-auth 1.7.20 does not satisfy "^1.7.28"; pinning @better-auth/* to 1.7.28. Run your install first.',
+                );
+            });
+
+            it("treats an exact pin with build metadata as exact", () => {
+                expect.assertions(1);
+
+                writeApp(undefined, { stripe: "22.0.0+vendor.1" });
+
+                expect(() => planFamilySpecifiers([{ deps: { stripe: "^23.0.0" }, files: [], name: "payment" }], workdir)).toThrow(
+                    /Update stripe to at least 23\.0\.0/u,
+                );
+            });
+
+            describe("a range catalog with an exact plugin entry", () => {
+                const rangeCatalog = (): void => {
+                    writeApp("catalog:auth");
+                    writeCatalog('catalogs:\n    auth:\n        better-auth: ^1.7.20\n        "@better-auth/passkey": 1.7.25\n');
+                };
+
+                it("pins the range minimum, not the catalog reference, on a fresh clone", () => {
+                    expect.assertions(1);
+
+                    writeApp("catalog:auth");
+                    writeCatalog('catalogs:\n    auth:\n        better-auth: ^1.7.20\n        "@better-auth/passkey": 1.7.29\n');
+                    addPasskey();
+
+                    expect(readDeps()["@better-auth/passkey"]).toBe("1.7.20");
+                });
+
+                it("reuses it when the installed better-auth equals the entry", () => {
+                    expect.assertions(1);
+
+                    rangeCatalog();
+                    install("1.7.25");
+                    addPasskey();
+
+                    expect(readDeps()["@better-auth/passkey"]).toBe("catalog:auth");
+                });
+
+                it("reuses it when the installed better-auth is higher than the entry", () => {
+                    expect.assertions(1);
+
+                    rangeCatalog();
+                    install("1.7.28");
+                    addPasskey();
+
+                    expect(readDeps()["@better-auth/passkey"]).toBe("catalog:auth");
+                });
+
+                it("writes the installed version when the entry is above it", () => {
+                    expect.assertions(1);
+
+                    rangeCatalog();
+                    install("1.7.22");
+                    addPasskey();
+
+                    expect(readDeps()["@better-auth/passkey"]).toBe("1.7.22");
+                });
+            });
+
+            it("checks the registry fallback against item minimums when the catalog cannot be read", () => {
+                expect.assertions(2);
+
+                writeApp("catalog:");
+
+                const { lines, logger } = makeLogger();
+                const items = [
+                    { deps: { "@better-auth/passkey": "1.7.20" }, files: [], name: "first" },
+                    { deps: { "@better-auth/passkey": "^1.7.29" }, files: [], name: "second" },
+                ] as never;
+
+                expect(() => planFamilySpecifiers(items, workdir, logger)).toThrow(/second needs @better-auth\/passkey .*would give it 1\.7\.20/u);
+                expect(lines.join("\n")).toContain("Align @better-auth/passkey with better-auth manually");
+            });
+
+            it("treats an explicit -0 floor as a prerelease opt-in", () => {
+                expect.assertions(1);
+
+                writeApp(">=1.8.0-0");
+                install("1.8.0-beta.1");
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.8.0-beta.1");
+            });
+
+            it("returns the post-confirmation plan in the result", async () => {
+                expect.assertions(1);
+
+                const root = mkdtempSync(join(tmpdir(), "lunora-cli-final-"));
+
+                try {
+                    mkdirSync(join(root, "pk"), { recursive: true });
+                    writeFileSync(join(root, "pk", "note.ts"), "export const note = 1;\n", "utf8");
+                    writeFileSync(
+                        join(root, "pk", "registry.json"),
+                        JSON.stringify({
+                            deps: { "@better-auth/passkey": "1.7.29" },
+                            files: [{ from: "note.ts", merge: "create-or-skip", to: "lunora/pk/note.ts" }],
+                            name: "pk",
+                            title: "Pk",
+                        }),
+                        "utf8",
+                    );
+                    writeApp("1.7.28");
+
+                    const result = await runAddCommand({ cwd: workdir, from: root, logger: makeLogger().logger, names: ["pk"], yes: true });
+                    const [item] = (result.data?.items ?? []) as ReadonlyArray<{ resolvedDependencies?: Record<string, string> }>;
+
+                    expect(item?.resolvedDependencies).toStrictEqual({ "@better-auth/passkey": "1.7.28" });
+                } finally {
+                    rmSync(root, { force: true, recursive: true });
+                }
+            });
+
+            it("refuses a numeric-leading dist-tag", () => {
+                expect.assertions(1);
+
+                writeApp("1next");
+
+                expect(() => addPasskey()).toThrow(/declare better-auth with a version or a range/iu);
+            });
+
+            const needsPasskey = (): unknown => planFamilySpecifiers([{ deps: { "@better-auth/passkey": "^1.7.20" }, files: [], name: "needy" }], workdir);
+
+            it("lets a wide range through when it can reach an item's minimum", () => {
+                expect.assertions(1);
+
+                writeApp("*");
+
+                expect(needsPasskey).not.toThrow();
+            });
+
+            it("refuses a range that cannot reach an item's minimum", () => {
+                expect.assertions(1);
+
+                writeApp("<1.7.0");
+
+                expect(needsPasskey).toThrow(/needy needs @better-auth\/passkey/u);
+            });
+
+            it("lists registry fallback versions in the plan", () => {
+                expect.assertions(1);
+
+                writeApp(undefined);
+
+                expect(planFamilySpecifiers([{ deps: { "@better-auth/passkey": "1.7.29" }, files: [], name: "x" }], workdir).get("@better-auth/passkey")).toBe(
+                    "1.7.29",
+                );
+            });
+
+            it("uses optionalDependencies over dependencies when both list better-auth", () => {
+                expect.assertions(1);
+
+                writeFileSync(
+                    join(workdir, "package.json"),
+                    JSON.stringify({ dependencies: { "better-auth": "1.7.29" }, name: "demo", optionalDependencies: { "better-auth": "1.7.28" } }),
+                    "utf8",
+                );
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
+            });
+
+            it("does not accept an installed prerelease for a range that never named one", () => {
+                expect.assertions(1);
+
+                writeApp(">=1.7.28 <2.0.0");
+                install("1.8.0-beta.1");
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
+            });
+
+            it("writes the exact version, not a floating catalog entry, for an exact better-auth pin", () => {
+                expect.assertions(1);
+
+                writeApp("catalog:auth");
+                writeCatalog('catalogs:\n    auth:\n        better-auth: 1.7.28\n        "@better-auth/passkey": ^1.7.28\n');
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
+            });
+
+            it("leaves independently versioned @better-auth packages at the item's version", () => {
+                expect.assertions(1);
+
+                writeApp("1.7.28");
+                applyDeps({ "@better-auth/utils": "0.4.3" }, workdir, makeLogger().logger);
+
+                expect(readDeps()["@better-auth/utils"]).toBe("0.4.3");
+            });
+
+            it("refuses a plugin version below an item's stated minimum, naming the item", async () => {
+                expect.assertions(2);
+
+                const root = mkdtempSync(join(tmpdir(), "lunora-cli-min-"));
+                const { lines, logger } = makeLogger();
+
+                try {
+                    mkdirSync(join(root, "needy"), { recursive: true });
+                    writeFileSync(join(root, "needy", "note.ts"), "export const note = 1;\n", "utf8");
+                    writeFileSync(
+                        join(root, "needy", "registry.json"),
+                        JSON.stringify({
+                            deps: { "@better-auth/passkey": "^1.7.29" },
+                            files: [{ from: "note.ts", merge: "create-or-skip", to: "lunora/needy/note.ts" }],
+                            name: "needy",
+                            title: "Needy",
+                        }),
+                        "utf8",
+                    );
+                    writeApp("1.7.28");
+
+                    const result = await runAddCommand({ cwd: workdir, from: root, logger, names: ["needy"], yes: true });
+
+                    expect(result.code).toBe(1);
+                    expect(lines.join("\n")).toContain("needy needs @better-auth/passkey");
+                } finally {
+                    rmSync(root, { force: true, recursive: true });
+                }
+            });
+
+            it("skips the pin check for a dependency the umbrella supplies", () => {
+                expect.assertions(1);
+
+                writeFileSync(
+                    join(workdir, "package.json"),
+                    JSON.stringify({ dependencies: { "@lunora/server": "1.0.0-alpha.1", lunorash: "alpha" }, name: "demo" }),
+                    "utf8",
+                );
+
+                expect(() => planFamilySpecifiers([{ deps: { "@lunora/server": ">=1.0.0-alpha.450" }, files: [], name: "x" }], workdir)).not.toThrow();
+            });
+
+            it("marks a declared dependency unchanged and lists the resolved versions in the JSON plan", async () => {
+                expect.assertions(3);
+
+                const root = mkdtempSync(join(tmpdir(), "lunora-cli-plan-"));
+                const { lines, logger } = makeLogger();
+
+                try {
+                    mkdirSync(join(root, "pair"), { recursive: true });
+                    writeFileSync(join(root, "pair", "note.ts"), "export const note = 1;\n", "utf8");
+                    writeFileSync(
+                        join(root, "pair", "registry.json"),
+                        JSON.stringify({
+                            deps: { "@better-auth/passkey": "1.7.29", "@better-auth/scim": "1.7.29" },
+                            files: [{ from: "note.ts", merge: "create-or-skip", to: "lunora/pair/note.ts" }],
+                            name: "pair",
+                            title: "Pair",
+                        }),
+                        "utf8",
+                    );
+                    writeFileSync(
+                        join(workdir, "package.json"),
+                        JSON.stringify({ dependencies: { "better-auth": "1.7.28" }, name: "demo", optionalDependencies: { "@better-auth/passkey": "1.7.20" } }),
+                        "utf8",
+                    );
+
+                    const result = await runAddCommand({ cwd: workdir, dryRun: true, from: root, logger, names: ["pair"], yes: true });
+                    const [item] = (result.data?.items ?? []) as ReadonlyArray<{ resolvedDependencies?: Record<string, string> }>;
+
+                    expect(lines.join("\n")).toContain("@better-auth/passkey@1.7.20 (unchanged)");
+                    expect(lines.join("\n")).toContain("@better-auth/scim@1.7.28");
+                    expect(item?.resolvedDependencies).toStrictEqual({ "@better-auth/scim": "1.7.28" });
+                } finally {
+                    rmSync(root, { force: true, recursive: true });
+                }
+            });
+
+            it("compares only the minimum of an item's range: a newer major is accepted, a lower version refused", () => {
+                expect.assertions(3);
+
+                const need = (range: string): never => ({ deps: { stripe: range }, files: [], name: "payment" }) as never;
+
+                writeApp(undefined, { stripe: "24.0.0" });
+
+                expect(() => planFamilySpecifiers([need("^23.0.0")], workdir)).not.toThrow();
+
+                writeApp(undefined, { stripe: "22.9.0" });
+
+                expect(() => planFamilySpecifiers([need("^23.0.0")], workdir)).toThrow(/Update stripe to at least 23\.0\.0/u);
+                expect(() => planFamilySpecifiers([need("^22.0.0")], workdir)).not.toThrow();
+            });
+
+            it("refuses an existing exact family pin below an item's minimum", () => {
+                expect.assertions(2);
+
+                writeApp("1.7.20", { "@better-auth/passkey": "1.7.20" });
+
+                expect(() => planFamilySpecifiers([{ deps: { "@better-auth/passkey": "^1.7.29" }, files: [], name: "needy" }], workdir)).toThrow(
+                    /needy needs @better-auth\/passkey .*pins @better-auth\/passkey to 1\.7\.20/u,
+                );
+                expect(() => planFamilySpecifiers([{ deps: { "@better-auth/passkey": "^1.7.20" }, files: [], name: "ok" }], workdir)).not.toThrow();
+            });
+
+            it("refuses, before any write, a dependency declared at an exact version below the item's range", async () => {
+                expect.assertions(3);
+
+                const root = mkdtempSync(join(tmpdir(), "lunora-cli-range-"));
+                const { lines, logger } = makeLogger();
+
+                try {
+                    mkdirSync(join(root, "ranged"), { recursive: true });
+                    writeFileSync(join(root, "ranged", "note.ts"), "export const note = 1;\n", "utf8");
+                    writeFileSync(
+                        join(root, "ranged", "registry.json"),
+                        JSON.stringify({
+                            deps: { "@lunora/auth": "workspace:>=1.0.0-alpha.287" },
+                            files: [{ from: "note.ts", merge: "create-or-skip", to: "lunora/ranged/note.ts" }],
+                            name: "ranged",
+                            title: "Ranged",
+                        }),
+                        "utf8",
+                    );
+                    writeApp(undefined, { "@lunora/auth": "1.0.0-alpha.280" });
+
+                    const result = await runAddCommand({ cwd: workdir, from: root, logger, names: ["ranged"], yes: true });
+
+                    expect(result.code).toBe(1);
+                    expect(lines.join("\n")).toContain("Update @lunora/auth to at least 1.0.0-alpha.287 first");
+                    expect(existsSync(join(workdir, "lunora", "ranged", "note.ts"))).toBe(false);
+                } finally {
+                    rmSync(root, { force: true, recursive: true });
+                }
+            });
+
+            it("falls back to the registry's version, with a warning, when no catalog can be read", () => {
+                expect.assertions(3);
+
+                writeApp("catalog:");
+
+                const { lines, logger } = makeLogger();
+
+                planFamilySpecifiers([{ deps: { "@better-auth/passkey": "1.7.29" }, files: [], name: "x" }], workdir, logger);
+                applyDeps({ "@better-auth/passkey": "1.7.29" }, workdir, makeLogger().logger);
+
+                expect(lines.join("\n")).toMatch(
+                    /@better-auth\/passkey: better-auth is declared as "catalog:".*Align @better-auth\/passkey with better-auth manually/u,
+                );
+                expect(lines.join("\n")).not.toContain("pnpm-workspace.yaml");
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.29");
+            });
+
+            it("reads a Bun catalog from the root package.json", () => {
+                expect.assertions(1);
+
+                writeFileSync(
+                    join(workdir, "package.json"),
+                    JSON.stringify({
+                        dependencies: { "better-auth": "catalog:" },
+                        name: "demo",
+                        workspaces: { catalog: { "better-auth": "1.7.28" }, packages: ["."] },
+                    }),
+                    "utf8",
+                );
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
+            });
+
+            it("checks a reused catalog version and a written range against an item's minimum", () => {
+                expect.assertions(2);
+
+                const needs = [{ deps: { "@better-auth/passkey": "^1.7.29" }, files: [], name: "needy" } as never];
+
+                writeApp("catalog:auth");
+                writeCatalog('catalogs:\n    auth:\n        better-auth: 1.7.28\n        "@better-auth/passkey": 1.7.28\n');
+
+                expect(() => planFamilySpecifiers(needs, workdir)).toThrow(/needy needs @better-auth\/passkey .*would give it 1\.7\.28/u);
+
+                writeApp("^1.7.20");
+
+                expect(() => planFamilySpecifiers(needs, workdir)).toThrow(/would give it 1\.7\.20/u);
+            });
+
+            it("stops the node_modules walk at the workspace root", () => {
+                expect.assertions(1);
+
+                const workspace = join(workdir, "ws");
+                const app = join(workspace, "app");
+
+                mkdirSync(app, { recursive: true });
+                writeFileSync(join(workspace, "package.json"), JSON.stringify({ name: "ws", workspaces: ["app"] }), "utf8");
+                writeFileSync(join(app, "package.json"), JSON.stringify({ dependencies: { "better-auth": "^1.7.20" }, name: "app" }), "utf8");
+                // A stray copy above the boundary.
+                install("1.7.28");
+                applyDeps({ "@better-auth/passkey": "1.7.29" }, app, makeLogger().logger);
+
+                expect(
+                    (JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as { dependencies: Record<string, string> }).dependencies[
+                        "@better-auth/passkey"
+                    ],
+                ).toBe("1.7.20");
+            });
+
+            it.each([
+                [">=1.7.16 <2.0.0-0", "1.8.0-beta.1", "1.7.16"],
+                ["^1.7.20", "1.7.28", "1.7.28"],
+                [">=1.8.0-beta.1", "1.8.0-beta.2", "1.8.0-beta.2"],
+            ])("decides prerelease intent from the comparators: %s with installed %s writes %s", (declared, installed, expected) => {
+                expect.assertions(1);
+
+                writeApp(declared);
+                install(installed);
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe(expected);
+            });
+
+            it.each(["workspace:*", "latest", "file:../better-auth", "https://example.com/better-auth.tgz"])("refuses %s", (declared) => {
+                expect.assertions(2);
+
+                writeApp(declared);
+
+                expect(() => addPasskey()).toThrow(/declare better-auth with a version or a range/iu);
+                expect(readDeps()).not.toHaveProperty("@better-auth/passkey");
+            });
+
+            it("does not look at better-auth when no family package is written", () => {
+                expect.assertions(2);
+
+                writeApp("workspace:*", { "@better-auth/passkey": "1.7.28" });
+
+                expect(applyDeps({ "@lunora/mail": "workspace:*" }, workdir, makeLogger().logger)).toStrictEqual(["@lunora/mail"]);
+                // Re-adding an item whose plugin is already declared leaves it alone.
+                expect(addPasskey()).toStrictEqual([]);
+            });
+
+            it("previews the versions it will write, in a dry run", async () => {
+                expect.assertions(2);
+
+                const root = mkdtempSync(join(tmpdir(), "lunora-cli-family-"));
+                const { lines, logger } = makeLogger();
+
+                try {
+                    mkdirSync(join(root, "family"), { recursive: true });
+                    writeFileSync(join(root, "family", "note.ts"), "export const note = 1;\n", "utf8");
+                    writeFileSync(
+                        join(root, "family", "registry.json"),
+                        JSON.stringify({
+                            deps: { "@better-auth/passkey": "1.7.29" },
+                            files: [{ from: "note.ts", merge: "create-or-skip", to: "lunora/family/note.ts" }],
+                            name: "family",
+                            title: "Family",
+                        }),
+                        "utf8",
+                    );
+                    writeApp("^1.7.28");
+
+                    await runAddCommand({ cwd: workdir, dryRun: true, from: root, logger, names: ["family"], yes: true });
+
+                    expect(lines.join("\n")).toContain("dep   @better-auth/passkey@1.7.28");
+                    expect(readDeps()).not.toHaveProperty("@better-auth/passkey");
+                } finally {
+                    rmSync(root, { force: true, recursive: true });
+                }
+            });
+
+            it("refuses before any file or dependency is written", async () => {
+                expect.assertions(4);
+
+                const root = mkdtempSync(join(tmpdir(), "lunora-cli-family-"));
+                const { lines, logger } = makeLogger();
+
+                try {
+                    mkdirSync(join(root, "family"), { recursive: true });
+                    writeFileSync(join(root, "family", "note.ts"), "export const note = 1;\n", "utf8");
+                    writeFileSync(
+                        join(root, "family", "registry.json"),
+                        JSON.stringify({
+                            deps: { "@better-auth/passkey": "1.7.29" },
+                            files: [{ from: "note.ts", merge: "create-or-skip", to: "lunora/family/note.ts" }],
+                            name: "family",
+                            title: "Family",
+                        }),
+                        "utf8",
+                    );
+                    writeApp("workspace:*");
+
+                    const result = await runAddCommand({ cwd: workdir, from: root, logger, names: ["family"], yes: true });
+
+                    expect(result.code).toBe(1);
+                    expect(lines.join("\n")).toMatch(/declare better-auth with a version or a range/iu);
+                    expect(existsSync(join(workdir, "lunora", "family", "note.ts"))).toBe(false);
+                    expect(readDeps()).not.toHaveProperty("@better-auth/passkey");
+                } finally {
+                    rmSync(root, { force: true, recursive: true });
+                }
+            });
         });
 
         it("rewrites copied base imports to lunorash subpaths in an umbrella project", async () => {

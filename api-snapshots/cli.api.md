@@ -1520,6 +1520,7 @@ interface RegistryPlanItem {
     }[];
     name: string;
     requires: ReadonlyArray<string>;
+    resolvedDependencies?: Record<string, string>;
     title?: string;
 }
 ```
