@@ -1394,6 +1394,12 @@ Re-exported from `@lunora/codegen` — signature tracked at its source.
 const acceptsConnection: (port: number) => Promise<boolean>;
 ```
 
+### `activeWranglerEnvironment` (const)
+
+```ts
+const activeWranglerEnvironment: (processEnv?: Record<string, string | undefined>) => string | undefined;
+```
+
 ### `addArgsFor` (const)
 
 ```ts
@@ -3796,7 +3802,7 @@ const validateWrangler: typeof validateWranglerConfig;
 ### `validateWranglerConfig` (const)
 
 ```ts
-const validateWranglerConfig: (wranglerInput: WranglerConfig | undefined, schema?: SchemaInfo, environment?: string, localVariables?: Readonly<Record<string, unknown>>) => WranglerValidationReport;
+const validateWranglerConfig: (wranglerInput: WranglerConfig | undefined, schema?: SchemaInfo, environment?: string) => WranglerValidationReport;
 ```
 
 ### `validateWranglerProject` (const)
