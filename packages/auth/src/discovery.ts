@@ -149,19 +149,26 @@ const authDiscoveryPaths = (options: LunoraAuthOptions): ReadonlyArray<string> =
     return [...new Set([...resourcePaths, authorizationServerPath(issuerPath)])];
 };
 
-/** Per options object: an app's options are fixed for the isolate, so derive them once. */
+/** Per options object (or, for an older `app.ts`, per `.auth()` declaration): an app's options are fixed for the isolate, so derive them once. */
 const pathsByOptions = new WeakMap<object, ReadonlyArray<string>>();
 
 /**
- * Derive {@link authDiscoveryPaths} for the isolate's resolved options, memoised on the options object. A
+ * Derive {@link authDiscoveryPaths} for the isolate's resolved options, memoised on the options object. Also accepts the older `(declaration, env)` call. A
  * generated worker builds its options again for every new `env` object; deriving each time would re-walk every plugin.
  */
-const authDiscoveryPathsFor = (options: LunoraAuthOptions): ReadonlyArray<string> => {
-    let paths = pathsByOptions.get(options);
+const authDiscoveryPathsFor = <Env>(source: LunoraAuthOptions | { options: (env: Env) => LunoraAuthOptions }, env?: Env): ReadonlyArray<string> => {
+    // An `app.ts` written by an older codegen passes the `.auth()` declaration and the env, and its `options` returns synchronously.
+    // Reading it that way keeps such a worker serving its discovery documents; the memo is then on the declaration, as it was.
+    const key: object = source;
+    const options =
+        typeof (source as { options?: unknown }).options === "function"
+            ? (source as { options: (env: Env | undefined) => LunoraAuthOptions }).options(env)
+            : (source as LunoraAuthOptions);
+    let paths = pathsByOptions.get(key);
 
     if (paths === undefined) {
         paths = authDiscoveryPaths(options);
-        pathsByOptions.set(options, paths);
+        pathsByOptions.set(key, paths);
     }
 
     return paths;

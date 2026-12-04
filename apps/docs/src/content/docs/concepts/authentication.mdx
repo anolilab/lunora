@@ -217,7 +217,7 @@ tables in your schema:
 The provisioning goes first, so a cron or queue event that is the first thing an
 isolate sees cannot make better-auth create the tables with its own column
 layout. It runs once per isolate and is shared with the `.global()` ctx-db's own
-provisioning of the same binding. Two `AuthDeclaration` fields help an app on
+provisioning of the same binding. Three `AuthDeclaration` fields help an app on
 this path:
 
 - `d1` can be left out when `.global({ d1 })` is declared: `.auth()` then uses the
@@ -349,12 +349,12 @@ export const prepareData = (env, options) =>
     });
 ```
 
-| Step                                     | Reads                                        | Writes                                                                                                                                   | Destructive | Skip with                          | How to check it                                                                             |
-| ---------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ---------------------------------- | ------------------------------------------------------------------------------------------- |
-| `account.issuer` cleanup                 | the account table's columns and indexes      | drops `issuer` and the indexes over it, only when `schema` declares the account table without `issuer`                                   | yes         | omit `schema`                      | a present but undeclared column is logged with `legacyIssuerCleanupStatements()` as the fix |
-| Canonical-email backfill                 | `user` rows whose `emailCanonical` is `NULL` | fills `emailCanonical`; an address another account already holds stays `NULL` and is logged by id with the account that holds it         | no          | `backfills.canonicalEmail: false`  | `authBackfillStatus` (below); the resume position is in `__lunora_auth_backfill__`          |
-| Invitation-email backfill                | `signUpInvitation` rows                      | rewrites `email` to its canonical form; a clash with another invitation is left unchanged and logged by id                               | no          | `backfills.invitationEmail: false` | the warning lists the ids; position in `__lunora_auth_backfill__`                           |
-| Date conversion (`convertAuthDatesOnce`) | date columns of the auth tables              | rewrites ISO-string dates as epoch ms, and keeps converting for a day after the first clean run so a rollout's older isolates are caught | no          | not skippable                      | its record in `__lunora_auth_backfill__` holds the first clean run                          |
+| Step                                     | Reads                                        | Writes                                                                                                                                   | Destructive | Skip with                        | How to check it                                                                             |
+| ---------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------- | -------------------------------- | ------------------------------------------------------------------------------------------- |
+| `account.issuer` cleanup                 | the account table's columns and indexes      | drops `issuer` and the indexes over it, only when `schema` declares the account table without `issuer`                                   | yes         | omit `schema`                    | a present but undeclared column is logged with `legacyIssuerCleanupStatements()` as the fix |
+| Canonical-email backfill                 | `user` rows whose `emailCanonical` is `NULL` | fills `emailCanonical`; an address another account already holds stays `NULL` and is logged by id with the account that holds it         | no          | `canonicalEmailBackfill: false`  | `authBackfillStatus` (below); the resume position is in `__lunora_auth_backfill__`          |
+| Invitation-email backfill                | `signUpInvitation` rows                      | rewrites `email` to its canonical form; a clash with another invitation is left unchanged and logged by id                               | no          | `invitationEmailBackfill: false` | the warning lists the ids; position in `__lunora_auth_backfill__`                           |
+| Date conversion (`convertAuthDatesOnce`) | date columns of the auth tables              | rewrites ISO-string dates as epoch ms, and keeps converting for a day after the first clean run so a rollout's older isolates are caught | no          | not skippable                    | its record in `__lunora_auth_backfill__` holds the first clean run                          |
 
 ### Checking the backfills
 

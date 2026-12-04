@@ -276,6 +276,35 @@ describe("ensureMigrated", () => {
         expect(database.columns("account")).not.toContain("issuer");
     });
 
+    it("keeps a declared `account.issuer` when the schema is served from another binding, and says so once", async () => {
+        expect.assertions(4);
+
+        mockGetMigrations.mockReset();
+        mockGetMigrations.mockResolvedValue(makeMigrations() as never);
+
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const database = fakeD1(seedLegacyAccount());
+        const options = { database };
+        const schema = { tables: { account: { shape: { accountId: {}, issuer: {}, providerId: {}, userId: {} } } } };
+        const settings = { schema, schemaDatabase: { name: "app-db" } };
+
+        await ensureMigrated({ options }, settings);
+        await ensureMigrated({ options }, settings);
+
+        expect(database.columns("account")).toContain("issuer");
+
+        const kept = error.mock.calls.map((call) => String(call[0])).filter((message) => /different binding objects/u.test(message));
+
+        expect(kept).toHaveLength(1);
+        expect(kept[0]).toMatch(/account\.issuer/u);
+
+        // The same database, or none given, says nothing.
+        error.mockClear();
+        await ensureMigrated({ options: { database: fakeD1(seedLegacyAccount()) } }, { schema });
+
+        expect(error.mock.calls.some((call) => /different binding objects/u.test(String(call[0])))).toBe(false);
+    });
+
     it("still drops the stray column when the schema leaves it out", async () => {
         expect.assertions(1);
 

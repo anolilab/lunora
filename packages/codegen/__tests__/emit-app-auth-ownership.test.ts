@@ -448,8 +448,8 @@ describe("emitApp — which party owns the auth tables", () => {
             expect(trace.scopes).toStrictEqual([]);
         });
 
-        it("does not hand the migrator a schema that lives in another database, or none", async () => {
-            expect.assertions(2);
+        it("hands the migrator the schema with the `.global()` database, so a declared issuer is kept whatever the binding", async () => {
+            expect.assertions(3);
 
             const other = await load(source, false);
             const differentBinding = other
@@ -465,7 +465,7 @@ describe("emitApp — which party owns the auth tables", () => {
 
             await differentBinding.getAuth({});
 
-            expect(other.trace.calls.at(-1)).toBe("ensureMigrated:null:no-schema");
+            expect(other.trace.calls.at(-1)).toBe("ensureMigrated:null:schema");
 
             const none = await load(source, false);
             const noGlobal = none
@@ -476,7 +476,8 @@ describe("emitApp — which party owns the auth tables", () => {
 
             await noGlobal.getAuth({});
 
-            expect(none.trace.calls.at(-1)).toBe("ensureMigrated:null:no-schema");
+            expect(none.trace.calls.at(-1)).toBe("ensureMigrated:null:schema");
+            expect(source).toContain("schemaDatabase: this.resolveGlobalD1(env) ?? null");
         });
 
         it("returns null from getAuth in Durable Object mode", async () => {

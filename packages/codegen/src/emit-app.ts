@@ -230,13 +230,22 @@ const composedAuthMember = (hasAuth: boolean): string =>
             },`
         : "";
 
+/** The error the init throws when no D1 binding resolves for \`.auth()\`; it mentions \`.global()\` only for an app that can have one. */
+const buildNoAuthBindingMessage = (options: ResolvedAppOptions): string => {
+    const hint = options.hasGlobal
+        ? "declare `d1` on .auth(), or a .global({ d1 }) binding that exists in env"
+        : "declare `d1` on .auth() with a binding that exists in env";
+
+    return `the auth D1 binding resolved to undefined: ${hint}`;
+};
+
 /**
  * What the migrator path hands \`ensureMigrated\`. It also runs for a schema that declares only SOME of the auth tables or
- * columns, so it is told the schema, when that schema lives in the auth database: the \`account.issuer\` cleanup then keeps a column the schema declares. Another database holds none of its tables.
+ * columns, so it is told the schema and where the schema lives: the \`account.issuer\` cleanup then keeps a column the schema declares. A declared `account.issuer` is never dropped, even when \`.auth()\` and \`.global()\` resolve to different binding objects (which it then logs).
  */
 const buildMigrateSettings = (options: ResolvedAppOptions): string =>
     options.hasGlobal
-        ? "{ backfills: this.authDeclaration.backfills, schema: this.resolveGlobalD1(env) === authBinding ? schema : undefined }"
+        ? "{ backfills: this.authDeclaration.backfills, schema, schemaDatabase: this.resolveGlobalD1(env) ?? null }"
         : "{ backfills: this.authDeclaration.backfills }";
 
 /**
@@ -372,7 +381,7 @@ const emitApp = (rawOptions: EmitAppOptions): string => {
             const authBinding = this.resolveAuthD1(env);
 
             if (!authBinding) {
-                throw new Error("the auth D1 binding resolved to undefined: declare \`d1\` on .auth(), or a .global({ d1 }) binding that exists in env");
+                throw new Error("${buildNoAuthBindingMessage(options)}");
             }
 ${schemaAuthBlock}
             // Apply the better-auth schema lazily on first request (raw-D1 Kysely

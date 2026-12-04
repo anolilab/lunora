@@ -87,6 +87,14 @@ const schemaColumnsOrOptions = (schema: AuthDataSchema, options: LunoraAuthOptio
     };
 };
 
+/** Does `schema` declare the account table with an `issuer` column? Then that column is the app's, whichever database holds it. */
+const schemaDeclaresAccountIssuer = (schema: AuthDataSchema, options: LunoraAuthOptions): boolean => {
+    const { account } = getAuthTablesWithResolvedIndexes(options).tables;
+    const columns = account === undefined ? undefined : schemaColumns(schema)(account.modelName);
+
+    return columns !== undefined && schemaDeclaresIssuer(columns);
+};
+
 /**
  * Remove the `account.issuer` column better-auth 1.7.0 required and 1.7.3 reverted (see
  * `legacy-issuer.ts`): on a database provisioned under 1.7.0-1.7.2 every sign-up fails on
@@ -476,4 +484,13 @@ const prepareAuthData = async (executor: SqlExecutor, options: LunoraAuthOptions
 };
 
 export type { AuthBackfills, AuthDataSchema, PrepareAuthDataOptions };
-export { backfillPass, dropLegacyIssuerOnce, prepareAuthData, prepareAuthDataFor, schemaColumns, schemaColumnsOrOptions, stepsFor };
+export {
+    backfillPass,
+    dropLegacyIssuerOnce,
+    prepareAuthData,
+    prepareAuthDataFor,
+    schemaColumns,
+    schemaColumnsOrOptions,
+    schemaDeclaresAccountIssuer,
+    stepsFor,
+};
