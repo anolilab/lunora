@@ -194,6 +194,10 @@ admin token. To run a file by hand instead:
 wrangler d1 execute DB --remote --file=lunora/migrations/<file>.sql
 ```
 
+A file run this way is not recorded on the worker, so a later `migrate apply` or
+`deploy --migrate` would send it again. Record it without running it:
+`lunora migrate apply --baseline-through <file> --url <url> --yes`.
+
 The file is multi-statement, so it is not a `@lunora/d1` `Migration`. Commit
 `.snapshot.json` with it, or the next diff won't see a dropped table.
 

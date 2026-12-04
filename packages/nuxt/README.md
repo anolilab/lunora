@@ -73,6 +73,8 @@ alone leaves them firing an empty Nitro hook, so a cron or queue consumer never 
 import nitro from "./.output/server/index.mjs";
 import type { ExecutionContextLike, ScheduledControllerLike } from "lunorash/runtime";
 
+// Re-export the classes your `lunora/server.ts` exports. `ShardRegistryDO` exists only
+// when the schema has `.shardBy()` tables; drop it otherwise.
 import app, { ShardDO, ShardRegistryDO, AdminRevocationDO } from "./lunora/server";
 
 export { ShardDO, ShardRegistryDO, AdminRevocationDO };

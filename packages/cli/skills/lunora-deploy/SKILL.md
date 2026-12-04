@@ -225,6 +225,10 @@ approval first, and never add them on your own initiative. To run a file yoursel
 wrangler d1 execute DB --remote --file=lunora/migrations/<file>.sql
 ```
 
+A file run this way is not recorded on the worker, so a later `migrate apply` or
+`deploy --migrate` would send it again. Record it without running it:
+`lunora migrate apply --baseline-through <file> --url <url> --yes`.
+
 See `lunora-migration-helper` for the full flow.
 
 ## Rollback

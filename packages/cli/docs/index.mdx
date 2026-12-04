@@ -1537,7 +1537,10 @@ lunora/migrations/<file>.sql`. It is a multi-statement file, so it is not a
 most of the file is redundant: the worker provisions every `.global()` table on
 first use, idempotently and additively. What it will never do is drop or
 retype, so the `DROP TABLE` / `DROP INDEX` statements and the hand-written
-block under "NOT auto-generated" are the parts worth applying.
+block under "NOT auto-generated" are the parts worth applying. A file run by hand
+is not recorded on the worker, so record it afterwards with
+`lunora migrate apply --baseline-through <file>`, or a later `migrate apply` or
+`deploy --migrate` sends it again.
 
 #### `lunora migrate d1-to-hyperdrive`
 
