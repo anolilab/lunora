@@ -1,5 +1,4 @@
 import { createRequire } from "node:module";
-import { resolve as resolvePath } from "node:path";
 
 import { cloudflare } from "@cloudflare/vite-plugin";
 import {
@@ -20,6 +19,7 @@ import bindingsProvisionPlugin from "./bindings-provision-plugin";
 import bundleMetaPlugin from "./bundle-meta-plugin";
 import { celldDevPlugin, celldDevSupport, withoutDevWhen } from "./celld-dev-plugin";
 import cloudflareCliConfigPlugin from "./cloudflare-cli-config-plugin";
+import cloudflareConfigPath from "./cloudflare-config-path";
 import codegenPlugin from "./codegen-plugin";
 import containerLogsPlugin from "./container-logs-plugin";
 import devStatePlugin from "./dev-state-plugin";
@@ -155,12 +155,6 @@ const resolveOptions = (options: LunoraPluginOptions | undefined): ResolvedLunor
  * so they're imported statically — opt out per-feature via the options rather
  * than relying on whether they're installed.
  */
-/** The Cloudflare plugin's `configPath`, made absolute against the project, or `undefined` for the project's own wrangler config. */
-const cloudflareConfigPath = (options: object, projectRoot: string): string | undefined => {
-    const { configPath } = options as { configPath?: unknown };
-
-    return typeof configPath === "string" && configPath !== "" ? resolvePath(projectRoot, configPath) : undefined;
-};
 
 const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     const resolved = resolveOptions(options);

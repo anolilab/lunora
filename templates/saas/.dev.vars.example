@@ -23,3 +23,10 @@ BETTER_AUTH_URL="http://localhost:5173"
 
 # The origin checkout and the billing portal send the customer back to.
 APP_BASE_URL="http://localhost:5173"
+
+# The origin the scheduler calls back into when a ctx.scheduler job fires. The
+# SchedulerDO reads it from its own env and never from the request (an SSRF
+# vector), so without it every ctx.scheduler.runAfter/runAt fails with
+# ORIGIN_NOT_CONFIGURED. In production: `wrangler secret put LUNORA_ORIGIN_URL`
+# with the worker's public URL.
+LUNORA_ORIGIN_URL="http://localhost:5173"

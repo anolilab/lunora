@@ -8,6 +8,8 @@ import { rspack } from "@rspack/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { lunoraRspack } from "../src/index";
+import { resolveOptions } from "../src/options";
+import { LunoraRspackPlugin } from "../src/plugin";
 import { createFixture, SCHEMA, SCHEMA_WITH_ERROR_ADVISORY, SCHEMA_WITH_GLOBAL, WRANGLER } from "./fixture";
 
 /**
@@ -89,6 +91,9 @@ const runOnce = async (compiler: Compiler): Promise<Stats> =>
         });
     });
 
+/** A `.dev.vars` line setting the scheduler origin. */
+const originLine = (value: string): string => `LUNORA_ORIGIN_URL=${JSON.stringify(value)}\n`;
+
 /** The `console.warn` lines about a Cloudflare CLI config, from a spy. */
 const cfWarnings = (warn: { mock: { calls: unknown[][] } }): string[] =>
     warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes("cloudflare.config.ts"));
@@ -126,7 +131,7 @@ const closeCompiler = async (compiler: Compiler): Promise<void> =>
 const watchRun = async (
     root: string,
     act: (buildNumber: number) => void,
-    options: { expectedBuilds: number; schemaDir?: string; settleMs: number },
+    options: { expectedBuilds: number; schemaDir?: string; settleMs: number; wranglerArgs?: string[] },
 ): Promise<{ builds: string[][]; devVarsExists: boolean }> =>
     new Promise((resolve, reject) => {
         ageFixture(root);
@@ -136,7 +141,7 @@ const watchRun = async (
             entry: "./index.js",
             mode: "development",
             output: { path: join(root, "dist") },
-            plugins: [lunoraRspack({ projectRoot: root, schemaDir: options.schemaDir })],
+            plugins: [new LunoraRspackPlugin(resolveOptions({ projectRoot: root, schemaDir: options.schemaDir }), options.wranglerArgs)],
         });
 
         const builds: string[][] = [];
@@ -564,6 +569,116 @@ describe("rspack watch (real compiler)", () => {
             // unreachable whenever `watchMode` is read before `watch()` assigns it.
             expect(readFileSync(join(root, ".dev.vars"), "utf8")).toContain("WORKER_ENV");
             expect(builds.flat()).toStrictEqual([]);
+        },
+        TEST_TIMEOUT_MS,
+    );
+
+    it(
+        "re-runs the wrangler check when .dev.vars changes, since a watch pass counts its vars",
+        async () => {
+            expect.assertions(2);
+
+            const root = fixture();
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            writeFileSync(
+                join(root, "wrangler.jsonc"),
+                WRANGLER.replace(
+                    '[{ "name": "SHARD", "class_name": "ShardDO" }]',
+                    '[{ "name": "SHARD", "class_name": "ShardDO" }, { "name": "SCHEDULER", "class_name": "SchedulerDO" }]',
+                ).replace('["ShardDO"]', '["ShardDO", "SchedulerDO"]'),
+                "utf8",
+            );
+            writeFileSync(join(root, ".dev.vars"), originLine("http://localhost:5173"), "utf8");
+
+            const originWarnings = (): string[] =>
+                warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes("LUNORA_ORIGIN_URL"));
+
+            let warningsBeforeEdit: string[] | undefined;
+
+            try {
+                await watchRun(
+                    root,
+                    (buildNumber) => {
+                        // Build 1's own writes (inferred bindings) can move the fingerprint, so the
+                        // first edit only lets them settle; the next build is then a pure local-env edit.
+                        if (buildNumber === 1) {
+                            writeFileSync(join(root, "index.js"), "console.log(1);\n", "utf8");
+                        }
+
+                        if (buildNumber === 2) {
+                            warningsBeforeEdit = originWarnings();
+
+                            // Only the local env changes: schema, tsconfig and wrangler config are untouched.
+                            writeFileSync(join(root, ".dev.vars"), originLine(""), "utf8");
+                        }
+                    },
+                    { expectedBuilds: 3, settleMs: 1000 },
+                );
+
+                expect(warningsBeforeEdit).toStrictEqual([]);
+                expect(originWarnings()).toHaveLength(1);
+            } finally {
+                warn.mockRestore();
+            }
+        },
+        TEST_TIMEOUT_MS,
+    );
+
+    it(
+        "checks the local env of the environment the worker is spawned with (--env), not CLOUDFLARE_ENV",
+        async () => {
+            expect.assertions(2);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "");
+
+            const root = fixture();
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            writeFileSync(
+                join(root, "wrangler.jsonc"),
+                WRANGLER.replace(
+                    '[{ "name": "SHARD", "class_name": "ShardDO" }]',
+                    '[{ "name": "SHARD", "class_name": "ShardDO" }, { "name": "SCHEDULER", "class_name": "SchedulerDO" }]',
+                ).replace('["ShardDO"]', '["ShardDO", "SchedulerDO"]'),
+                "utf8",
+            );
+            writeFileSync(join(root, ".dev.vars.staging"), originLine("http://localhost:5173"), "utf8");
+
+            const originWarnings = (): string[] =>
+                warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes("LUNORA_ORIGIN_URL"));
+
+            try {
+                await watchRun(root, () => {}, { expectedBuilds: 1, settleMs: 500, wranglerArgs: ["--env", "staging"] });
+
+                // `--env staging` reads `.dev.vars.staging`, which sets the var.
+                expect(originWarnings()).toStrictEqual([]);
+
+                await watchRun(root, () => {}, { expectedBuilds: 1, settleMs: 500 });
+
+                // Without it the worker reads `.dev.vars` (absent), so the var is unset.
+                expect(originWarnings()).toHaveLength(1);
+            } finally {
+                warn.mockRestore();
+                vi.unstubAllEnvs();
+            }
+        },
+        TEST_TIMEOUT_MS,
+    );
+
+    it(
+        "keeps watching when the --config the worker is given cannot be read",
+        async () => {
+            expect.assertions(1);
+
+            const root = fixture();
+
+            // Exists, so it is read, and reading a directory throws.
+            mkdirSync(join(root, "unreadable.jsonc"));
+
+            const { builds } = await watchRun(root, () => {}, { expectedBuilds: 1, settleMs: 500, wranglerArgs: ["--config", "unreadable.jsonc"] });
+
+            expect(builds.length).toBeGreaterThan(0);
         },
         TEST_TIMEOUT_MS,
     );

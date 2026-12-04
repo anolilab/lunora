@@ -75,6 +75,9 @@ const readDevVariablesRecord = (path: string): Record<string, string> | undefine
             return undefined;
         }
 
+        // `read` on a directory (EISDIR) carries no path; callers report which file failed.
+        (error as NodeJS.ErrnoException).path ??= path;
+
         throw error;
     }
 

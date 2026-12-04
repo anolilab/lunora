@@ -1039,7 +1039,11 @@ type LintTool = "biome" | "eslint" | "oxlint" | "prettier";
 
 ```ts
 interface LocalWorkerEnv {
+    devVariablesFile: string | undefined;
     env: Record<string, unknown>;
+    secrets: {
+        required: ReadonlySet<string>;
+    } | undefined;
     sources: string[];
 }
 ```
@@ -1393,6 +1397,12 @@ Re-exported from `@lunora/codegen` — signature tracked at its source.
 
 ```ts
 const acceptsConnection: (port: number) => Promise<boolean>;
+```
+
+### `activeWranglerEnvironment` (const)
+
+```ts
+const activeWranglerEnvironment: (processEnv?: Record<string, string | undefined>) => string | undefined;
 ```
 
 ### `addArgsFor` (const)
@@ -1777,6 +1787,12 @@ const isRecordedProcessCurrent: (state: DevServerState) => boolean;
 
 ```ts
 const isRunnableTarget: (target: string) => boolean;
+```
+
+### `localWorkerEnvFiles` (const)
+
+```ts
+const localWorkerEnvFiles: (options: Pick<LocalWorkerEnvOptions, "configPath" | "environment" | "projectRoot">) => string[];
 ```
 
 ### `lunoraLine` (const)
@@ -2634,6 +2650,9 @@ interface AlchemyTranslation {
 ```ts
 interface AssertWranglerOptions {
     cache?: DiscoveryCache;
+    includeLocalEnv?: boolean;
+    localConfigPath?: string;
+    localEnvironment?: string;
     projectRoot: string;
     schemaDir: string;
 }
@@ -3535,6 +3554,9 @@ interface WranglerObservabilityTraces {
 interface WranglerProjectValidationOptions {
     cache?: DiscoveryCache;
     environment?: string;
+    includeLocalEnv?: boolean;
+    localConfigPath?: string;
+    localEnvironment?: string;
     projectRoot: string;
     schemaDir?: string;
 }

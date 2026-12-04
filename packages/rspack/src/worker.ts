@@ -208,4 +208,4 @@ const startWorker = async (options: StartWorkerOptions): Promise<WorkerProcess> 
 };
 
 export type { StartWorkerOptions, WorkerProcess };
-export { DEFAULT_WORKER_PORT, printWorkerLine, resolveWorkerPort, startWorker };
+export { DEFAULT_WORKER_PORT, printWorkerLine, readWranglerTarget, resolveWorkerPort, startWorker };

@@ -7,6 +7,8 @@ import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 
 import type { DiscoveryCache } from "../discovery-cache";
+import type { LocalWorkerEnv } from "../local-worker-env";
+import { activeWranglerEnvironment, resolveLocalWorkerEnv } from "../local-worker-env";
 import join from "../path";
 import type { SchemaInfo } from "../schema-info";
 import { discoverSchemaInfo } from "../schema-info";
@@ -26,7 +28,7 @@ import { locateWorkerEntry, readWorkerEntry, scanAppChains } from "./worker-entr
 import type { WranglerConfig, WranglerContainerEntry, WranglerValidationReport } from "./wrangler-config";
 import { mergeWranglerEnvironment } from "./wrangler-environment";
 import { findWranglerFile, readWranglerJsonc } from "./wrangler-path";
-import { validateWranglerConfig } from "./wrangler-validator";
+import { validateWranglerConfigWithLocalEnv } from "./wrangler-validator";
 
 interface WranglerProjectValidationOptions {
     /** Memoises the schema discovery, shared with binding inference. */
@@ -39,6 +41,26 @@ interface WranglerProjectValidationOptions {
      * Omit to validate the top-level config only (unchanged default).
      */
     environment?: string;
+
+    /**
+     * Count the vars the local dev worker boots with (`.dev.vars`, else `.env*`, as
+     * wrangler loads them) as set. For dev front-ends only (`vite dev`, rspack watch): a deploy ships neither file,
+     * so `lunora deploy` / `doctor` must keep warning on a var that exists only there.
+     */
+    includeLocalEnv?: boolean;
+
+    /**
+     * Where the dev worker's wrangler config lives when it is not the one validated
+     * (`cloudflare({ configPath })`, `wrangler dev --config`): `.dev.vars` and `.env*` are read beside it.
+     * Only read with `includeLocalEnv`.
+     */
+    localConfigPath?: string;
+
+    /**
+     * The wrangler environment the dev worker is started with (`wrangler dev --env`), when
+     * that is not `environment`. Defaults to `environment`, then `CLOUDFLARE_ENV`. Only read with `includeLocalEnv`.
+     */
+    localEnvironment?: string;
     projectRoot: string;
     schemaDir?: string;
 }
@@ -403,6 +425,51 @@ const collectMissingEntryWarning = (location: WorkerEntryLocation): string[] => 
 };
 
 /**
+ * The env the dev worker boots with, read the way wrangler reads it. Advisory: a
+ * malformed `CLOUDFLARE_*` flag makes wrangler refuse to start with its own
+ * message, so that case falls back to `wrangler.jsonc` alone instead of adding a
+ * second one. A local file that cannot be read (a directory, no permission) is
+ * reported, because treating it as absent would name the wrong cause.
+ */
+const readLocalEnv = (
+    wrangler: WranglerConfig,
+    configPath: string,
+    projectRoot: string,
+    environment: string | undefined,
+): { env: LocalWorkerEnv | undefined; warning?: string } => {
+    try {
+        // A worker started from another config (`--config`, `cloudflare({ configPath })`) boots with that file's `vars`;
+        // a missing one is wrangler's to report.
+        const config =
+            configPath === findWranglerFile(projectRoot) || !existsSync(configPath)
+                ? wrangler
+                : (readWranglerJsonc<WranglerConfig>(configPath).parsed ?? wrangler);
+
+        return { env: resolveLocalWorkerEnv({ config, configPath, environment, projectRoot }) };
+    } catch (error: unknown) {
+        // A file-system error carries a `code`; the flag check throws a plain `Error`.
+        if (error instanceof Error && typeof (error as NodeJS.ErrnoException).code === "string") {
+            const { path } = error as NodeJS.ErrnoException;
+
+            return {
+                env: undefined,
+                warning: `could not read ${path ?? "the local dev env file"} (${error.message}) — the LUNORA_ORIGIN_URL check ignored the local dev env and used the wrangler config alone, and wrangler dev refuses a file it cannot read.`,
+            };
+        }
+
+        return { env: undefined };
+    }
+};
+
+/** An own `env.<name>` block that is an object: an inherited key (`constructor`), a `null` entry or a `null` map is not one. */
+const declaresEnvironment = (wrangler: WranglerConfig, name: string): boolean => {
+    const { env } = wrangler as { env?: unknown };
+    const block: unknown = typeof env === "object" && env !== null && Object.hasOwn(env, name) ? (env as Record<string, unknown>)[name] : undefined;
+
+    return typeof block === "object" && block !== null;
+};
+
+/**
  * File-system aware variant: reads `wrangler.jsonc`/`wrangler.json` from
  * the given project root, discovers the schema (if any), and delegates to
  * `validateWranglerConfig`. Returns the legacy
@@ -434,13 +501,20 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
         };
     }
 
+    // A dev front-end validates the environment its worker runs with, the same one whose local files are read;
+    // every other caller keeps the top level unless it names an environment. An ambient CLOUDFLARE_ENV or `--env`
+    // naming no `env.<name>` block is not this check's to refuse: the config falls back to the top level, as it did,
+    // while the local files keep that name, since wrangler still reads `.dev.vars.<name>` for it.
+    const devEnvironment = options.includeLocalEnv === true ? (options.localEnvironment ?? options.environment ?? activeWranglerEnvironment()) : undefined;
+    const environment = options.environment ?? (devEnvironment !== undefined && declaresEnvironment(wrangler, devEnvironment) ? devEnvironment : undefined);
+
     // Resolved ONCE for the FS-aware checks below, straight from the raw
     // `wrangler` — kept independent of `validateWranglerConfig`'s own
-    // equivalent merge (called with `options.environment` a few lines down)
+    // equivalent merge (called with `environment` a few lines down)
     // rather than fed this result, so there is exactly one merge input
     // (`wrangler` unmerged) and no risk of double-merging an already-merged
     // config, which would look up `merged.env` and find nothing.
-    const { error: environmentError, merged: resolvedWrangler } = mergeWranglerEnvironment(wrangler, options.environment);
+    const { error: environmentError, merged: resolvedWrangler } = mergeWranglerEnvironment(wrangler, environment);
 
     if (environmentError !== undefined) {
         return {
@@ -453,7 +527,16 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
     // Surface a parse failure as a warning rather than swallowing it — codegen
     // reports the actionable error elsewhere, but a complete miss is hard to debug.
     const { error: schemaError, info: schemaInfo } = discoverSchemaInfo(options.projectRoot, schemaDirectory, options.cache);
-    const report = validateWranglerConfig(wrangler, schemaInfo, options.environment);
+    const local =
+        options.includeLocalEnv === true
+            ? readLocalEnv(wrangler, options.localConfigPath ?? wranglerPath, options.projectRoot, devEnvironment ?? environment)
+            : undefined;
+    const localEnv = local?.env;
+    const report = validateWranglerConfigWithLocalEnv(wrangler, schemaInfo, { environment, localEnv });
+
+    if (local?.warning !== undefined) {
+        report.warnings.push(local.warning);
+    }
 
     if (schemaError !== undefined) {
         report.warnings.push(`schema parse failed in ${schemaDirectory}/schema.ts: ${schemaError}`);
@@ -488,7 +571,10 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
         // the config-only check above cannot see that — it looks for a
         // `SchedulerDO` binding a merged app never has.
         if (existsSync(join(options.projectRoot, schemaDirectory, GENERATED_DIRECTORY, "scheduler.ts"))) {
-            validateSchedulerOrigin(resolvedWrangler, options.environment, report.warnings, "the merged LunoraDO hosts the scheduler");
+            validateSchedulerOrigin(resolvedWrangler, environment, report.warnings, {
+                host: "the merged LunoraDO hosts the scheduler",
+                localEnv,
+            });
         }
     }
 

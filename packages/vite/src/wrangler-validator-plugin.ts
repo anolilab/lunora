@@ -4,9 +4,11 @@ import type { DiscoveryCache } from "@lunora/config";
 import { lunoraLine } from "@lunora/config";
 import type { WranglerConfig } from "@lunora/config/cloudflare";
 import { assertWranglerSatisfiesSchema, findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
-import type { Plugin } from "vite";
+import type { Plugin, ResolvedConfig } from "vite";
+import { loadEnv } from "vite";
 
 import { oncePerBuildSync } from "./build-session";
+import cloudflareConfigPath from "./cloudflare-config-path";
 import type { ResolvedLunoraPluginOptions } from "./types";
 
 /** Mirrors the config-layer heuristic: a container image that is a local path. */
@@ -67,11 +69,24 @@ const wranglerValidatorPlugin = (options: ResolvedLunoraPluginOptions, discovery
     let isPreview = false;
     let isBuild = false;
 
-    const validate = (): void => {
+    const validate = (config: ResolvedConfig): void => {
         // Shared with `@lunora/rspack` — same rules, same messages, only the
         // closing remedy differs.
+        // `cloudflare({ configPath })` moves the config the dev worker boots from, and wrangler reads
+        // `.dev.vars` / `.env*` beside it.
+        const localConfigPath = options.cloudflare === false ? undefined : cloudflareConfigPath(options.cloudflare, options.projectRoot);
+        const modeEnvironment = loadEnv(config.mode, config.root, "CLOUDFLARE_")["CLOUDFLARE_ENV"];
+
         assertWranglerSatisfiesSchema(
-            { ...options, cache: discovery },
+            {
+                ...options,
+                cache: discovery,
+                includeLocalEnv: !isBuild,
+                localConfigPath,
+                // `vite dev --mode <m>` can select the wrangler environment from `.env.<m>`, which the
+                // Cloudflare plugin reads the same way; an empty value is no environment.
+                localEnvironment: modeEnvironment === "" ? undefined : modeEnvironment,
+            },
             (message) => {
                 // eslint-disable-next-line no-console -- runs in `configResolved`, before Vite's logger reaches plugins
                 console.warn(message);
@@ -94,18 +109,20 @@ const wranglerValidatorPlugin = (options: ResolvedLunoraPluginOptions, discovery
         },
         // Once per `vite build`, not once per environment pass — see `oncePerBuild`.
         // Synchronous either way, so a refusal throws before any other plugin's hook runs on.
-        configResolved() {
+        configResolved(config) {
             if (isPreview) {
                 return;
             }
 
             if (isBuild) {
-                oncePerBuildSync(options, "validate-wrangler", validate);
+                oncePerBuildSync(options, "validate-wrangler", () => {
+                    validate(config);
+                });
 
                 return;
             }
 
-            validate();
+            validate(config);
         },
         enforce: "pre",
         name: "lunora:wrangler-validator",

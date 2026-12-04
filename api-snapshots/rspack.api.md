@@ -42,7 +42,7 @@ interface LunoraRspackOptions {
 ```ts
 class LunoraRspackPlugin {
     #private;
-    constructor(options: ResolvedLunoraRspackOptions);
+    constructor(options: ResolvedLunoraRspackOptions, wranglerArgs?: ReadonlyArray<string>);
     prepareDevSession(): Promise<void>;
     generateForDev(): Promise<string>;
     apply(compiler: CompilerLike): void;
