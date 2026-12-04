@@ -103,8 +103,7 @@ public final class Offline {
      * punctual. The delay comes from the envelope's {@code data.retryAfterMs} (see {@code
      * protocol/fixtures/rpc.json}'s {@code responseError.with-data}).
      */
-    public static final Set<String> RATE_LIMIT_ERROR_CODES =
-            Set.of("TOO_MANY_REQUESTS");
+    public static final Set<String> RATE_LIMIT_ERROR_CODES = Set.of("TOO_MANY_REQUESTS");
 
     /**
      * Codes that refuse the CREDENTIAL, not the write, so a replay answered with one is held
