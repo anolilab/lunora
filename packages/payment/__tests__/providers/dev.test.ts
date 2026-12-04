@@ -150,6 +150,12 @@ describe("dev payment provider", () => {
 
             expect(() => harness({ webhookSecret: "" })).toThrow(/webhook secret/);
         });
+
+        it("refuses a root base path, where no page link could ever match", () => {
+            expect.assertions(1);
+
+            expect(() => harness({ basePath: "/" })).toThrow(/sub-path/);
+        });
     });
 
     describe("subscriptions", () => {
@@ -230,6 +236,25 @@ describe("dev payment provider", () => {
             expect(changed.status).toBe(303);
             expect(row?.priceId).toBe("price_team");
             expect(row?.quantity).toBe(5);
+        });
+
+        it("keeps add-on prices when the plan changes, on the provider and in the app", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+            const ids = await subscribe(h);
+            const addOn = await h.provider.emit({
+                data: { priceIds: ["price_pro", "price_addon"], subscriptionId: ids.subscriptionId },
+                type: "subscription.updated",
+            });
+
+            await h.payment.handleWebhook(new Request(`${BASE}/payment/webhook`, { body: addOn.body, headers: addOn.headers, method: "POST" }));
+            await portalAction(h, ids, "change", { priceId: "price_team" });
+
+            const held = await h.provider.adapter.getSubscriptionStatus(ids.subscriptionId);
+
+            expect(held.priceIds).toStrictEqual(["price_team", "price_addon"]);
+            await expect(subscriptionField(h, ids.subscriptionId, "priceIds")).resolves.toStrictEqual(["price_team", "price_addon"]);
         });
 
         it("rejects a seat count that is not a whole number without emitting anything", async () => {
@@ -731,6 +756,31 @@ describe("dev payment provider", () => {
             await h.provider.emit(paymentEvent("payment.captured"));
 
             await expect(paymentState(h, "pay_1")).resolves.toBe("captured");
+        });
+
+        it("captures a failed payment through the adapter, as the event path does", async () => {
+            expect.assertions(1);
+
+            const h = harness();
+
+            await h.provider.emit(paymentEvent("payment.failed"));
+
+            await expect(h.provider.adapter.capturePayment({ sessionId: "pay_1" })).resolves.toMatchObject({ state: "captured" });
+        });
+
+        it("refuses a capture of zero or less, through the adapter and through an event", async () => {
+            expect.assertions(3);
+
+            const h = harness();
+
+            await h.provider.emit(paymentEvent("payment.authorized"));
+
+            await expect(h.provider.adapter.capturePayment({ amount: money(-1, "USD"), sessionId: "pay_1" })).rejects.toMatchObject({
+                code: "VALIDATION_ERROR",
+            });
+            await expect(h.provider.emit(paymentEvent("payment.captured", money(0, "USD")))).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+
+            await expect(paymentState(h, "pay_1")).resolves.toBe("authorized");
         });
 
         it("refuses a capture above the payment amount, through the adapter and through an event", async () => {

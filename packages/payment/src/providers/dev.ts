@@ -200,6 +200,11 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
 
     const stores = createDevStores(options.state);
     const basePath = `/${(options.basePath ?? DEFAULT_BASE_PATH).split("/").filter(Boolean).join("/")}`;
+
+    // The pages need a path of their own: at the root every page link would read `origin//checkout/…` and never match.
+    if (basePath === "/") {
+        throw new LunoraPaymentError("CONFIG_INVALID", "the dev payment provider needs `basePath` to name a sub-path, not the root");
+    }
     const pagesUrl = `${origin}${basePath}`;
     const clock = (): number => options.now?.() ?? Date.now();
 
@@ -309,8 +314,8 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
 
             const value = data.amount ?? total;
 
-            if (state === "captured" && compareMoney(value, total) > 0) {
-                throw invalid(`dev payment "${sessionId}" cannot capture more than its amount`);
+            if (state === "captured" && (compareMoney(value, zeroMoney(value.currency)) <= 0 || compareMoney(value, total) > 0)) {
+                throw invalid(`dev payment "${sessionId}" can only capture an amount above zero and up to its total`);
             }
 
             const referenceId = existing?.referenceId ?? data.referenceId ?? "";
@@ -468,7 +473,8 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
         capabilities: { checkoutExpiry: false, merchantOfRecord: false, portal: true, usageMetering: false },
 
         capturePayment: async (input) => {
-            await requirePaymentIn(input.sessionId, ["authorized"], "captured");
+            // The states the payment machine captures from: a failed attempt may still be captured, as at a real provider.
+            await requirePaymentIn(input.sessionId, ["authorized", "failed"], "captured");
             await apply({ data: { amount: input.amount, sessionId: input.sessionId }, type: "payment.captured" });
 
             return toPayment(await stores.payments.getOrThrow(input.sessionId));

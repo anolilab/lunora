@@ -66,10 +66,12 @@ const subscriptionEvent = (
             return { data, type: "subscription.canceled" };
         }
         case "change": {
-            const priceId = change.priceId ?? subscription.priceIds[0];
+            // Only the primary price changes; add-on prices the subscription also bills stay in the set.
+            const [primary, ...addOns] = subscription.priceIds;
+            const priceId = change.priceId ?? primary;
 
             return {
-                data: { ...data, priceId, priceIds: priceId === undefined ? undefined : [priceId], quantity: change.quantity },
+                data: { ...data, priceId, priceIds: priceId === undefined ? undefined : [...new Set([priceId, ...addOns])], quantity: change.quantity },
                 type: "subscription.updated",
             };
         }
