@@ -16,7 +16,7 @@ const unavailable = (surface: string, option?: string): never => {
     throw new LunoraError(
         "INTERNAL",
         option === undefined
-            ? `ctx.${surface} is not available in the in-memory @lunora/testing harness (v1)`
+            ? `ctx.${surface} is not available in the in-memory @lunora/testing harness (v1): it has no fake and no option to enable one. Keep the code that reaches it out of the unit under test, or exercise that path against a running worker (\`lunora dev\`).`
             : `ctx.${surface} is not enabled in the @lunora/testing harness — pass lunoraTest(schema, { ${option} })`,
     );
 };
