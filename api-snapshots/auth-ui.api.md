@@ -1032,7 +1032,7 @@ class ConsentCardComponent implements OnInit {
     protected readonly t = this.context().localization;
     protected state!: Signal<ConsentState>;
     protected readonly application = computed(() => this.state().request?.clientName ?? this.state().request?.clientId);
-    protected readonly scopes = computed(() => scopeLabels(this.state().request?.scope));
+    protected readonly scopes = computed(() => scopeLabels(this.state().request?.scope, this.context().localization));
     ngOnInit(): void {
         const resolved = this.consentId() ?? queryParameter("consent_id");
         const bridge = controllerSignal((context) => createConsentController(context, { autoLoad: this.enabled(), consentId: resolved }), {
@@ -1350,7 +1350,7 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
             @for (toast of toasts(); track toast.id) {
                 <div class="lunora-auth-toast" role="status">
                     <span class="lunora-auth-toast__message">{{ toast.message }}</span>
-                    <button class="lunora-auth-toast__dismiss" type="button" [attr.aria-label]="dismissLabel()" (click)="dismiss(toast.id)">×</button>
+                    <button class="lunora-auth-toast__dismiss" type="button" [attr.aria-label]="label()" (click)="dismiss(toast.id)">×</button>
                 </div>
             }
         </div>
@@ -1358,7 +1358,9 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 })
 class ErrorToasterComponent {
     protected readonly toasts = signal<ReadonlyArray<Toast>>(getToasts());
-    readonly dismissLabel = input(DEFAULT_LOCALIZATION.dismiss);
+    readonly dismissLabel = input<string>();
+    private readonly optionalContext = inject(AUTH_UI_CONTEXT, { optional: true });
+    protected readonly label = computed(() => this.dismissLabel() ?? this.optionalContext?.core().localization.dismiss ?? DEFAULT_LOCALIZATION.dismiss);
     protected readonly dismiss = dismissToast;
     constructor() {
         const unsubscribe = subscribeToasts(() => {
@@ -2575,10 +2577,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `ResourceState` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
-### `SCOPE_LABELS` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -5499,6 +5497,10 @@ interface Localization {
     revokeOthers: string;
     roleLabel: string;
     saveChanges: string;
+    scopeEmail: string;
+    scopeOfflineAccess: string;
+    scopeOpenid: string;
+    scopeProfile: string;
     sendNewCode: string;
     sessionNotFresh: string;
     sessions: string;
@@ -5921,12 +5923,6 @@ interface ResourceState<T, TExtra extends object = Record<never, never>> {
     loading: boolean;
     status: FlowStatus;
 }
-```
-
-### `SCOPE_LABELS` (const)
-
-```ts
-const SCOPE_LABELS: Readonly<Record<string, string>>;
 ```
 
 ### `SessionActions` (interface)
@@ -6807,7 +6803,7 @@ const rowActionLabel: (action: string, subject: string | undefined) => string;
 ### `scopeLabels` (const)
 
 ```ts
-const scopeLabels: (scope?: string) => ReadonlyArray<string>;
+const scopeLabels: (scope?: string, localization?: Localization) => ReadonlyArray<string>;
 ```
 
 ### `sessionLabel` (const)
@@ -7794,10 +7790,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `ResourceState` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
-### `SCOPE_LABELS` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -9483,10 +9475,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
-### `SCOPE_LABELS` (const)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
 ### `SessionActions` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -11169,10 +11157,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
-### `SCOPE_LABELS` (const)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
 ### `SessionActions` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -12668,10 +12652,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
-### `SCOPE_LABELS` (const)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
 ### `SessionActions` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -14151,10 +14131,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
-### `SCOPE_LABELS` (const)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
 ### `SessionActions` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -14910,15 +14886,6 @@ interface AuthUIReactContext {
         className?: string;
         href: string;
     }>;
-}
-```
-
-### `AuthUISolidContext` (interface)
-
-```ts
-interface AuthUISolidContext {
-    core: ControllerContext;
-    Link?: AuthUILink;
 }
 ```
 
