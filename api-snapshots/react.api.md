@@ -1216,7 +1216,7 @@ interface CustomerPortalButtonProps extends RedirectButtonOwnProps {
 ### `ProviderId` (type)
 
 ```ts
-type ProviderId = "autumn" | "creem" | "dodopayments" | "polar" | "stripe";
+type ProviderId = "autumn" | "creem" | "dev" | "dodopayments" | "polar" | "stripe";
 ```
 
 ### `RedirectTarget` (interface)

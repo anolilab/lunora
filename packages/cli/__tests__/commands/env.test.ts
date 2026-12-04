@@ -399,6 +399,22 @@ describe("lunora env", () => {
             expect(calls).toHaveLength(2);
         });
 
+        it("push leaves a development-only key such as the dev payment signing secret on this machine", async () => {
+            expect.assertions(3);
+
+            const { logger, recorded } = recordingLogger();
+
+            writeFileSync(join(workdir, ".dev.vars"), 'REAL_KEY="a-real-value"\nDEV_PAYMENT_WEBHOOK_SECRET="local-only"\n', "utf8");
+
+            const { calls, spawner } = createRecordingSpawner();
+
+            const result = await runEnvCommand({ cwd: workdir, logger, spawner, subcommand: "push", yes: true });
+
+            expect(result.code).toBe(0);
+            expect(calls.map((call) => call.descriptor.args.slice(-3).join(" "))).toStrictEqual(["secret put REAL_KEY"]);
+            expect(recorded.infos.join("\n")).toContain("DEV_PAYMENT_WEBHOOK_SECRET");
+        });
+
         it("push without --yes is refused", async () => {
             expect.assertions(3);
 
@@ -929,6 +945,25 @@ describe("lunora env", () => {
             expect(result.code).toBe(0);
             expect(readFileSync(join(workdir, ".dev.vars.production"), "utf8")).toMatch(/AUTH_SECRET="?[a-f0-9]{64}/u);
             expect(existsSync(join(workdir, ".dev.vars"))).toBe(false);
+        });
+
+        it("diff does not list a development-only key as local drift to push", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, ".dev.vars"), 'DEV_PAYMENT_WEBHOOK_SECRET="local-only"\n', "utf8");
+
+            const { logger, recorded } = recordingLogger();
+
+            await runEnvCommand({
+                cwd: workdir,
+                logger,
+                secretLister: async () => {
+                    return { names: [], ok: true };
+                },
+                subcommand: "diff",
+            });
+
+            expect(recorded.infos.join("\n")).not.toContain("DEV_PAYMENT_WEBHOOK_SECRET");
         });
 
         it("diff --from-dev-vars suggests a push of the same bare file", async () => {

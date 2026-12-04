@@ -44,6 +44,7 @@ const baseInferred = (overrides: Partial<InferredBindings> = {}): InferredBindin
         usesRequestSecretTool: false,
         usesPaymentAutumn: false,
         usesPaymentCreem: false,
+        usesPaymentDev: false,
         usesPaymentDodopayments: false,
         usesPaymentPolar: false,
         usesPayments: false,

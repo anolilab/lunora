@@ -322,6 +322,12 @@ const DEFAULT_BUNDLE_META_PATH: string;
 const DEFAULT_DEPLOY_TARGET = "cloudflare";
 ```
 
+### `DEVELOPMENT_ONLY_SECRET_KEYS` (const)
+
+```ts
+const DEVELOPMENT_ONLY_SECRET_KEYS: ReadonlySet<string>;
+```
+
 ### `DEV_BINDINGS_FILE` (const)
 
 ```ts
@@ -894,6 +900,7 @@ interface InferredBindings {
     usesNotifyWebPush: boolean;
     usesPaymentAutumn: boolean;
     usesPaymentCreem: boolean;
+    usesPaymentDev: boolean;
     usesPaymentDodopayments: boolean;
     usesPaymentPolar: boolean;
     usesPayments: boolean;
@@ -1299,6 +1306,7 @@ interface SchemaTable {
 ```ts
 interface SecretEntry {
     description: string;
+    developmentOnly?: true;
     docsUrl: string;
     key: string;
     placeholderValue: string;

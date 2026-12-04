@@ -147,6 +147,7 @@ const SUBPATH_ENTRY = {
     bridge: "bridge",
     client: "client",
     creem: "providers/creem",
+    dev: "providers/dev",
     do: "do",
     dodopayments: "providers/dodopayments",
     plugins: "plugins",

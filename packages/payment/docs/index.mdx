@@ -11,7 +11,7 @@ related:
     - to: /docs/architecture
 ---
 
-`@lunora/payment` is one provider-agnostic API over Stripe, Polar, Autumn, Dodo Payments, and Creem. Webhook
+`@lunora/payment` is one provider-agnostic API over Stripe, Polar, Autumn, Dodo Payments, and Creem, plus an offline dev provider for local work and tests. Webhook
 events are verified, normalized, and applied through an explicit
 payment/subscription state machine that makes duplicate and out-of-order
 deliveries safe by construction, and synced into a durable store that rides the

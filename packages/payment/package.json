@@ -65,6 +65,10 @@
             "types": "./dist/providers/creem.d.ts",
             "import": "./dist/providers/creem.mjs"
         },
+        "./dev": {
+            "types": "./dist/providers/dev.d.ts",
+            "import": "./dist/providers/dev.mjs"
+        },
         "./package.json": "./package.json"
     },
     "publishConfig": {

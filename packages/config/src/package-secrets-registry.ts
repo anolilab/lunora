@@ -39,6 +39,12 @@ import { isSecretKeyName } from "../../../shared/secret-key";
 interface SecretEntry {
     /** One sentence describing what this secret is and how to obtain it. */
     description: string;
+
+    /**
+     * The entry is scaffolded into `.dev.vars`, but a deployed worker never needs it (a development-only provider's
+     * signing secret), so a deploy neither requires it on the target nor pushes it there.
+     */
+    developmentOnly?: true;
     /** URL to the package or provider docs for this secret. */
     docsUrl: string;
     /** The env-var key as it appears in `.dev.vars`, e.g. `AUTH_SECRET`. */
@@ -279,6 +285,17 @@ const PACKAGE_SECRETS_REGISTRY: Readonly<Record<string, ReadonlyArray<SecretEntr
             placeholderValue: "<your-creem-webhook-secret>",
         },
     ],
+    // Development only: the dev provider refuses to build outside `development`, so this secret is
+    // never a production one. It signs the simulated webhooks the dev pages deliver.
+    "@lunora/payment/dev": [
+        {
+            description: "Signing secret for the dev payment provider's simulated webhooks, only used in development. Generate with: openssl rand -hex 32",
+            developmentOnly: true,
+            docsUrl: "https://lunora.sh/docs/packages/payment/dev",
+            key: "DEV_PAYMENT_WEBHOOK_SECRET",
+            placeholderValue: "replace-with-openssl-rand-hex-32",
+        },
+    ],
     "@lunora/payment/dodopayments": [
         {
             description: "Dodo Payments API key (bearer token) for the Dodo Payments adapter. Obtain at https://app.dodopayments.com/developer/api-keys",
@@ -356,6 +373,17 @@ const MINTABLE_SECRET_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The keys only a development-only entry declares. A deploy skips them: they stay in `.dev.vars` for local work and are
+ * never required on, nor pushed to, a deployed worker. A key that any other entry also declares is not here.
+ */
+const DEVELOPMENT_ONLY_SECRET_KEYS: ReadonlySet<string> = (() => {
+    const entries = [...CORE_SECRETS, ...Object.values(PACKAGE_SECRETS_REGISTRY).flat()];
+    const deployed = new Set(entries.filter((entry) => entry.developmentOnly !== true).map((entry) => entry.key));
+
+    return new Set(entries.filter((entry) => entry.developmentOnly === true && !deployed.has(entry.key)).map((entry) => entry.key));
+})();
+
+/**
  * The keys a project may mint, given its secret sources. The relay key is withheld only from a project that just constructs
  * `EventLogDOClient`: that worker must take its host's value, so a fresh one would only be refused. Every other project mints it,
  * including one with no relay source at all, where a generated value is never read and so does no harm.
@@ -384,6 +412,7 @@ const secretsForPackages = (packageNames: ReadonlyArray<string>): SecretEntry[] 
 export type { SecretEntry };
 export {
     CORE_SECRETS,
+    DEVELOPMENT_ONLY_SECRET_KEYS,
     MINTABLE_SECRET_KEYS,
     mintableSecretKeysFor,
     PACKAGE_SECRETS_REGISTRY,

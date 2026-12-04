@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { DeployDriver, DiscoveryCache } from "@lunora/config";
 import {
     DEV_VARS_FILE,
+    DEVELOPMENT_ONLY_SECRET_KEYS,
     generateSecretValue,
     inferLunoraBindings,
     isPlaceholderValue,
@@ -60,7 +61,8 @@ const warnDevVariablesNotPushed = (cwd: string, logger: Logger, driver: DeployDr
     let keyCount: number;
 
     try {
-        keyCount = parseDevVariableEntries(readFileSync(devVariablesPath, "utf8")).length;
+        // A development-only key is never pushed, so it is nothing to remind about.
+        keyCount = parseDevVariableEntries(readFileSync(devVariablesPath, "utf8")).filter(({ key }) => !DEVELOPMENT_ONLY_SECRET_KEYS.has(key)).length;
     } catch {
         // A read/parse failure here must never block a deploy — skip the reminder.
         return;
@@ -100,7 +102,8 @@ const resolveRequiredSecretKeys = async (
         // Scan failure → fall back to the core secrets + whatever is declared locally.
     }
 
-    const fromPackages = [...new Set(requiredSecrets(packages).map((entry) => entry.key))];
+    // A development-only key (the dev payment provider's) lives in `.dev.vars`; a deployed worker never reads it.
+    const fromPackages = [...new Set(requiredSecrets(packages).map((entry) => entry.key))].filter((key) => !DEVELOPMENT_ONLY_SECRET_KEYS.has(key));
 
     const localFiles = new Set([DEV_VARS_FILE, devVariablesFileFor(environment)].filter((file) => file !== undefined));
     const fromLocal = new Set<string>();
@@ -113,7 +116,7 @@ const resolveRequiredSecretKeys = async (
                 // Only secret-typed local vars count as "required secrets" on the worker;
                 // a non-secret var (e.g. a URL) belongs in wrangler.jsonc `vars`, not secrets.
                 for (const { key } of parseDevVariableEntries(readFileSync(devVariablesPath, "utf8"))) {
-                    if (isSecretKeyName(key)) {
+                    if (isSecretKeyName(key) && !DEVELOPMENT_ONLY_SECRET_KEYS.has(key)) {
                         fromLocal.add(key);
                     }
                 }
