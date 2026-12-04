@@ -647,12 +647,12 @@ const createAuthAuditWriter = (
     const config = typeof after === "function" ? auditHookConfigOf(after) : undefined;
     // Resolved once: the secret better-auth resolved (`options.secret`, else `secrets` or the env), and the instance a
     // hand-wrapped audit hook records its settings under.
-    let instance: Promise<{ hashKey: string | undefined; key: object | undefined }> | undefined;
     const resolveInstance = async (): Promise<{ hashKey: string | undefined; key: object | undefined }> => {
         const context = await auth?.$context;
 
         return { hashKey: context?.secret ?? auth?.options.secret, key: context?.internalAdapter };
     };
+    let instance: ReturnType<typeof resolveInstance> | undefined;
 
     // The audit before hook marks an instance that installed the trail; beside it, an after hook the registry cannot
     // read was set over the audit hook or wrapped around it by hand, and admin rows would miss its retention and
