@@ -124,7 +124,11 @@ const waitOutDeclines =
                 assertTimeoutMs("@lunora/workflow", wanted);
 
                 const left = deadline === undefined ? Number.POSITIVE_INFINITY : Math.max(0, deadline - Date.now());
-                const bounded = left < wanted ? { ...options, timeoutMs: left } : options;
+                // A first dispatch with under a second left (a step of 2s or less, the margin already
+                // taken off) is left to the engine's own step timeout: a cap of 0 would abort it at
+                // once as a retryable timeout while the shard may still apply the call.
+                const capped = left < wanted && (declinedSince !== undefined || left >= MIN_RECHECK_DISPATCH_MS);
+                const bounded = capped ? { ...options, timeoutMs: left } : options;
 
                 return await run(function_, arguments_, bounded);
             } catch (error: unknown) {

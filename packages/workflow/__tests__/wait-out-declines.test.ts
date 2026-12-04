@@ -163,6 +163,32 @@ describe("ctx.run — a DISPATCH_IN_PROGRESS decline", () => {
             expect(fetchImpl).not.toHaveBeenCalled();
         });
 
+        it.each([[{ timeoutMs: 5000 }], [undefined]])(
+            "leaves the first dispatch its requested or default timeout in a step too short to cap it (%j)",
+            async (runOptions) => {
+                expect.assertions(2);
+
+                // A 1s step is already past its deadline (timeout minus the 2s margin), so a cap
+                // would be 0ms and abort the dispatch at once.
+                const signals: AbortSignal[] = [];
+                const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+                    signals.push(init?.signal as AbortSignal);
+
+                    return new Promise<Response>((resolve) => {
+                        setTimeout(() => {
+                            resolve(Response.json({ result: "ok" }));
+                        }, 500);
+                    });
+                });
+                const pending = runCharge(fetchImpl, { timeout: "1 second" }, runOptions);
+
+                await vi.advanceTimersByTimeAsync(500);
+
+                expect(signals.map((signal) => signal.aborted)).toStrictEqual([false]);
+                await expect(pending).resolves.toBeDefined();
+            },
+        );
+
         it("bounds the first dispatch by the step's remaining time even when a longer timeoutMs is requested", async () => {
             expect.assertions(1);
 
