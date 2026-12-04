@@ -47,6 +47,11 @@
 }
 
 @layer base {
+    /* The marker `warnIfStylesheetMissing` reads: a host that mounts the studio without this stylesheet has no way
+       to notice it renders unstyled, and a shadcn host already defines the palette tokens, so none of those can serve. */
+    :root {
+        --lunora-studio-styles: loaded;
+    }
     * {
         @apply border-border outline-ring/50;
     }

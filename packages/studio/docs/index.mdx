@@ -48,6 +48,8 @@ import { mountStudio } from "@lunora/studio/mount";
 mountStudio({ baseUrl: "https://my-app.workers.dev" });
 ```
 
+Load the stylesheet once in the host with `import "@lunora/studio/styles.css"`; without it the console renders unstyled, and `<StudioApp>` logs a one-time console warning when it is missing.
+
 To embed the shell or a single panel in your own React app, import the components and render them:
 
 ```tsx

@@ -63,6 +63,8 @@ const root = mountStudio({ baseUrl: "https://my-app.workers.dev" });
 // root.unmount() to tear it down
 ```
 
+Load the stylesheet once in the host with `import "@lunora/studio/styles.css"`; without it the console renders unstyled, and `<StudioApp>` logs a one-time console warning when it is missing.
+
 `mountStudio` constructs a `LunoraAdminClient`, manages the admin token, and renders the whole console. To embed in your own React tree, render `<StudioApp>` (same self-contained shell) or compose `<Studio>` and the individual panels under a `<LunoraProvider>`. `<Studio>` and every panel need a `LunoraAdminClient` (from `@lunora/client/admin`) in that provider; a plain `LunoraClient` has no admin methods, and they refuse it:
 
 ```tsx
