@@ -65,11 +65,19 @@ const authTableOwnership = (options: LunoraAuthOptions, schema: AuthOwnershipSch
     return { kind: "mixed", missing: findings.map((finding) => describeFinding(finding)) };
 };
 
-/** The options objects whose incomplete schema was already reported, so a repeated call (an init retry) logs it once. */
-const reported = new WeakSet<object>();
+/** The options objects each message was already logged for, so a repeated call (an init retry, a per-request hand mount) logs it once. */
+const reported = { binding: new WeakSet<object>(), mixed: new WeakSet<object>(), noGlobal: new WeakSet<object>() };
 
-/** The same, for a schema that declares the auth tables while `.auth()` uses another D1 binding. */
-const reportedBinding = new WeakSet<object>();
+/** Log `message` the first time `options` reaches it. */
+const reportOnce = (seen: WeakSet<object>, options: object, message: string): void => {
+    if (seen.has(options)) {
+        return;
+    }
+
+    seen.add(options);
+    // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
+    console.error(message);
+};
 
 /** What {@link createSchemaOwnedAuth} runs before it builds the instance. */
 interface SchemaOwnedAuthSettings {
@@ -98,7 +106,7 @@ interface SchemaOwnedAuthSettings {
  * (`authTables(resolveAuthOptions(options))`). Then: provision the tables, run Lunora's data steps (no better-auth
  * migrator), build the instance over `lunoraD1Adapter` with the same provisioning, which runs once per isolate across
  * them. `null` means the migrator should own the tables: the schema declares none of them, or only some, or serves them from a
- * different D1 binding (see `schemaBinding`), and the last two log once per options object.
+ * different D1 binding or none (see `schemaBinding`), and the last two log once per options object.
  *
  * The generated `defineApp().auth({ d1, options })` calls this; an app that mounts auth by hand calls it too, and
  * falls back to `ensureMigrated` on `null`.
@@ -120,26 +128,24 @@ const createSchemaOwnedAuth = async (
     }
 
     if (ownership.kind === "mixed") {
-        if (!reported.has(options)) {
-            reported.add(options);
-            // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
-            console.error(
-                `[lunora] auth: the schema declares only some of what the auth options need, so better-auth's migrator runs instead. Missing: ${ownership.missing.join(", ")}. Declare authTables(resolveAuthOptions(options)) in the schema, with the same options, to own them all.`,
-            );
-        }
+        reportOnce(
+            reported.mixed,
+            options,
+            `[lunora] auth: the schema declares only some of what the auth options need, so better-auth's migrator runs instead. Missing: ${ownership.missing.join(", ")}. Declare authTables(resolveAuthOptions(options)) in the schema, with the same options, to own them all.`,
+        );
 
         // eslint-disable-next-line unicorn/no-null -- see above
         return null;
     }
 
     if (settings.schemaBinding !== undefined && settings.schemaBinding !== binding) {
-        if (!reportedBinding.has(options)) {
-            reportedBinding.add(options);
-            // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
-            console.error(
-                "[lunora] auth: the schema declares the auth tables, but .auth() uses a different D1 binding than .global(), so better-auth's migrator runs instead. Point both at the same binding to let the schema own them.",
-            );
-        }
+        reportOnce(
+            settings.schemaBinding === null ? reported.noGlobal : reported.binding,
+            options,
+            settings.schemaBinding === null
+                ? "[lunora] auth: the schema declares the auth tables, but no .global() D1 binding is declared, so the schema cannot provision or serve them and better-auth's migrator runs instead. Declare .global({ d1 }) with the binding .auth() uses to let the schema own them."
+                : "[lunora] auth: the schema declares the auth tables, but .auth() uses a different D1 binding than .global(), so better-auth's migrator runs instead. Point both at the same binding to let the schema own them.",
+        );
 
         // eslint-disable-next-line unicorn/no-null -- see above
         return null;

@@ -258,4 +258,41 @@ describe("createSchemaOwnedAuth", () => {
 
         await expect(createSchemaOwnedAuth(d1, { ...options }, { provision, schema, schemaBinding: d1 })).resolves.not.toBeNull();
     });
+
+    it("gives an app with no .global() binding its own message, once", async () => {
+        expect.assertions(4);
+
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const own = { ...options };
+
+        const settings = { provision, schema, schemaBinding: null };
+
+        await expect(createSchemaOwnedAuth(d1, own, settings)).resolves.toBeNull();
+        await expect(createSchemaOwnedAuth(d1, own, settings)).resolves.toBeNull();
+
+        expect(error).toHaveBeenCalledTimes(1);
+        expect(String(error.mock.calls[0]?.[0])).toMatch(/no \.global\(\) D1 binding is declared/u);
+    });
+
+    it("keeps the mismatch message for a real mismatch, and logs each kind once per options object across repeated calls", async () => {
+        expect.assertions(3);
+
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const own = { ...options };
+        const mixed = { ...options, plugins: [admin()] };
+        const partial = defineSchema(asGlobal(authTables(resolveAuthOptions({ ...options, plugins: [] }))));
+
+        for (let call = 0; call < 3; call += 1) {
+            // eslint-disable-next-line no-await-in-loop -- sequential calls, as a hand mount makes them per request
+            await createSchemaOwnedAuth(d1, own, { provision, schema, schemaBinding: {} });
+            // eslint-disable-next-line no-await-in-loop -- see above
+            await createSchemaOwnedAuth(d1, mixed, { provision, schema: partial });
+        }
+
+        const messages = error.mock.calls.map((call) => String(call[0]));
+
+        expect(messages.filter((message) => /different D1 binding/u.test(message))).toHaveLength(1);
+        expect(messages.filter((message) => /only some of what/u.test(message))).toHaveLength(1);
+        expect(messages.some((message) => /no \.global\(\)/u.test(message))).toBe(false);
+    });
 });
