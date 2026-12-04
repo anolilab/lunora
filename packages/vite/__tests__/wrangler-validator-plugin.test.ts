@@ -110,11 +110,14 @@ const runConfigHook = async (plugin: ReturnType<typeof wranglerValidatorPlugin>,
  * dev server never uses, nor validate against bindings the dev server would only
  * have provisioned later.
  */
-const runHooks = async (plugin: ReturnType<typeof wranglerValidatorPlugin>, isPreview = false): Promise<void> => {
+const runHooks = async (plugin: ReturnType<typeof wranglerValidatorPlugin>, isPreview = false, mode = "development"): Promise<void> => {
     await runConfigHook(bindingsProvisionPlugin(makeOptions(workdir)), isPreview);
     await runConfigHook(plugin, isPreview);
 
-    await (plugin.configResolved as (this: unknown) => void | Promise<void>).call(undefined);
+    await (plugin.configResolved as (this: unknown, config: { mode: string; root: string }) => void | Promise<void>).call(undefined, {
+        mode,
+        root: workdir,
+    });
 };
 
 describe("wrangler-validator-plugin", () => {
@@ -349,6 +352,50 @@ describe("wrangler-validator-plugin", () => {
                 expect(originWarnings()).toStrictEqual([]);
             } finally {
                 warn.mockRestore();
+            }
+        });
+    });
+
+    describe("the wrangler environment a vite mode selects", () => {
+        it("reads the .dev.vars of the CLOUDFLARE_ENV set in .env.<mode>", async () => {
+            expect.assertions(2);
+
+            // Unset rather than empty: Vite lets a variable already in `process.env` win over `.env.<mode>`.
+            vi.stubEnv("CLOUDFLARE_ENV", undefined);
+            writeSchema(SCHEMA_NO_GLOBAL);
+
+            const bindings = '[{ "name": "SHARD", "class_name": "ShardDO" }, { "name": "SCHEDULER", "class_name": "SchedulerDO" }]';
+            const base = WRANGLER_WITHOUT_D1.replace('[{ "name": "SHARD", "class_name": "ShardDO" }]', bindings).replace(
+                '["ShardDO"]',
+                '["ShardDO", "SchedulerDO"]',
+            );
+
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                base.replace("{", `{ "env": { "staging": { "durable_objects": { "bindings": ${bindings} } } },`),
+                "utf8",
+            );
+            // eslint-disable-next-line no-secrets/no-secrets -- an env-file fixture line, not a secret
+            writeFileSync(join(workdir, ".env.staging"), "CLOUDFLARE_ENV=staging\n", "utf8");
+            writeFileSync(join(workdir, ".dev.vars.staging"), `LUNORA_ORIGIN_URL=${JSON.stringify("http://localhost:5173")}\n`, "utf8");
+
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+            const originWarnings = (): string[] =>
+                warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes("LUNORA_ORIGIN_URL"));
+
+            try {
+                await runHooks(wranglerValidatorPlugin(makeOptions(workdir)));
+
+                // Without the mode nothing selects staging, and the top level has no origin.
+                expect(originWarnings()).toHaveLength(1);
+
+                warn.mockClear();
+                await runHooks(wranglerValidatorPlugin(makeOptions(workdir)), false, "staging");
+
+                expect(originWarnings()).toStrictEqual([]);
+            } finally {
+                warn.mockRestore();
+                vi.unstubAllEnvs();
             }
         });
     });

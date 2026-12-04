@@ -667,6 +667,21 @@ describe("rspack watch (real compiler)", () => {
     );
 
     it(
+        "keeps watching when the --config the worker is given cannot be read",
+        async () => {
+            expect.assertions(1);
+
+            const root = fixture();
+
+            // Exists, so it is read, and reading a directory throws.
+            mkdirSync(join(root, "unreadable.jsonc"));
+
+            await expect(watchRun(root, () => {}, { expectedBuilds: 1, settleMs: 500, wranglerArgs: ["--config", "unreadable.jsonc"] })).resolves.not.toThrow();
+        },
+        TEST_TIMEOUT_MS,
+    );
+
+    it(
         "clears a wrangler failure once the config is fixed, without touching the schema",
         async () => {
             expect.assertions(2);

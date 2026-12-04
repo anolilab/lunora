@@ -644,9 +644,15 @@ class LunoraRspackPlugin {
 
     /** The config and environment the dev worker is started with: `--config` / `--env` in its arguments, else `CLOUDFLARE_ENV`. */
     #localEnvTarget(): { localConfigPath: string | undefined; localEnvironment: string | undefined } {
-        const target = readWranglerTarget(this.#options.projectRoot, this.#wranglerArgs);
+        // Runs from compiler hooks outside the pass's error handling: a config that cannot be read is the pass's to
+        // report, so here it only falls back to the defaults.
+        try {
+            const target = readWranglerTarget(this.#options.projectRoot, this.#wranglerArgs);
 
-        return { localConfigPath: target?.path, localEnvironment: target?.env };
+            return { localConfigPath: target?.path, localEnvironment: target?.env };
+        } catch {
+            return { localConfigPath: undefined, localEnvironment: undefined };
+        }
     }
 
     /** Every file the local dev env is read from, existing or not. */
