@@ -28,7 +28,13 @@ export default class RateLimitError extends LunoraError {
     public constructor(status: RateLimitStatus, message?: string) {
         const { code, status: httpStatus } = STATUS_BY_REASON[status.reason ?? "rate"];
 
-        super(code, message ?? describe(status), { name: "RateLimitError", status: httpStatus });
+        // The same `retryAfterMs` hint the middleware sends: a handler that throws this error would otherwise give
+        // the client, and a durable write's retry scheduler, nothing to wait on.
+        super(code, message ?? describe(status), {
+            data: Number.isFinite(status.retryAfter) ? { retryAfterMs: Math.ceil(status.retryAfter) } : undefined,
+            name: "RateLimitError",
+            status: httpStatus,
+        });
         this.reason = status.reason;
         this.retryAfter = status.retryAfter;
     }

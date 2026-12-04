@@ -125,6 +125,8 @@ export const login = action.action(async ({ ctx, args }) => {
 });
 ```
 
+`RateLimitError` carries the same `data.retryAfterMs` hint as the middleware (rounded up, and absent for a deny-list hit, which never clears), so a client of a handler that throws it knows when to retry.
+
 <Callout type="warn">
     **DB-store consumption commits with the mutation.** A mutation's `ctx.db` writes ride its storage transaction, and a throw rolls all of them back —
     including the unit that `limit()` consumed. Written as a mutation, the example above charges nothing for a wrong password (`authenticate` throws), so only
