@@ -117,34 +117,57 @@ const UMBRELLA_IMPORT_RE = /(['"])@lunora\/(client|do|ratelimit|runtime|server|v
 const rewriteUmbrellaImports = (source: string): string =>
     source.replaceAll(UMBRELLA_IMPORT_RE, (_match, quote: string, base: string, subpath?: string) => `${quote}lunorash/${base}${subpath ?? ""}${quote}`);
 
-/** A plain, exact version: `1.7.28`, or `1.7.28-rc.2`. A range, tag or `catalog:` is not. */
+/** A plain, exact version: `1.7.28`, or `1.7.28-rc.2`. */
 const PLAIN_VERSION = /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/u;
+
+/** A semver range a package manager resolves the same way for every family member: `^1.7.28`, `~1.7.0`, `>=1.7.16 <2`, `1.x`. */
+const SHAREABLE_RANGE = /^[\d^~<>=x* .|-][\w^~<>=* .|+-]*$/u;
 
 const isBetterAuthFamily = (name: string): boolean => name === "better-auth" || name.startsWith("@better-auth/");
 
+/** The version of `better-auth` installed under the project, or `undefined` when there is no install. */
+const installedBetterAuthVersion = (projectRoot: string): string | undefined => {
+    try {
+        const { version } = JSON.parse(readFileSync(join(projectRoot, "node_modules", "better-auth", "package.json"), "utf8")) as { version?: unknown };
+
+        return typeof version === "string" && PLAIN_VERSION.test(version) ? version : undefined;
+    } catch {
+        return undefined;
+    }
+};
+
 /**
- * The `better-auth` version the project already pins, or `undefined` when it has none.
+ * What every `@better-auth/*` package an item adds should be pinned to, or `undefined`
+ * when the app has no `better-auth` to follow.
  *
  * The family versions in lockstep (a plugin built for a newer `@better-auth/core` fails
- * to link against an older one), so every `@better-auth/*` package an item adds takes
- * this version rather than the registry's. An unreadable one refuses the write: a
- * mismatched set fails at bundle time with an error that does not name the cause.
+ * to link against an older one), so the registry's version must not win over the app's.
+ * The installed version is exact and beats the specifier. With nothing installed the
+ * specifier is shared as written, and the package manager resolves the set together. A
+ * specifier that cannot be shared (`catalog:`, `workspace:`, a tag, a URL, `file:`)
+ * refuses the write instead of producing a mismatched set that fails at bundle time.
  */
-const existingBetterAuthVersion = (parsed: Record<string, Record<string, string> | undefined>): string | undefined => {
+const betterAuthFamilyVersion = (parsed: Record<string, Record<string, string> | undefined>, projectRoot: string): string | undefined => {
     const declared = parsed.dependencies?.["better-auth"] ?? parsed.devDependencies?.["better-auth"];
 
     if (declared === undefined) {
         return undefined;
     }
 
-    if (!PLAIN_VERSION.test(declared)) {
-        throw new LunoraError(
-            "BAD_REQUEST",
-            `package.json pins better-auth as "${declared}", which is not a plain version, so the @better-auth/* packages this item needs cannot be matched to it. Pin better-auth to an exact version (for example "1.7.28") and run the command again.`,
-        );
+    const installed = installedBetterAuthVersion(projectRoot);
+
+    if (installed !== undefined) {
+        return installed;
     }
 
-    return declared;
+    if (PLAIN_VERSION.test(declared) || SHAREABLE_RANGE.test(declared)) {
+        return declared;
+    }
+
+    throw new LunoraError(
+        "BAD_REQUEST",
+        `package.json declares better-auth as "${declared}" and it is not installed, so the @better-auth/* packages this item needs cannot be matched to it. Install your dependencies, or set better-auth to the exact version you want (for example "1.7.28"), and run the command again.`,
+    );
 };
 
 /**
@@ -183,7 +206,7 @@ const applyDeps = (
     let text = readFileSync(packageJsonPath, "utf8");
     const parsed = JSON.parse(text) as Record<string, Record<string, string> | undefined>;
     const added: string[] = [];
-    const betterAuthVersion = entries.some(([name]) => isBetterAuthFamily(name)) ? existingBetterAuthVersion(parsed) : undefined;
+    const betterAuthVersion = entries.some(([name]) => isBetterAuthFamily(name)) ? betterAuthFamilyVersion(parsed, projectRoot) : undefined;
 
     for (const [name, range] of entries) {
         // The umbrella already re-exports this base package via a `lunorash/*`

@@ -157,14 +157,43 @@ describe("lunora add", () => {
                 expect(readDeps()["@better-auth/passkey"]).toBe("1.7.29");
             });
 
-            it("stops with an actionable error when the app's better-auth is not a plain version", () => {
-                expect.assertions(2);
+            const install = (version: string): void => {
+                mkdirSync(join(workdir, "node_modules", "better-auth"), { recursive: true });
+                writeFileSync(join(workdir, "node_modules", "better-auth", "package.json"), JSON.stringify({ name: "better-auth", version }), "utf8");
+            };
+
+            it("pins to the installed version when the app declares a range", () => {
+                expect.assertions(1);
+
+                writeApp("^1.7.20");
+                install("1.7.28");
+                applyDeps({ "@better-auth/passkey": "1.7.29" }, workdir, makeLogger().logger);
+
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
+            });
+
+            it("reuses the declared range when nothing is installed", () => {
+                expect.assertions(1);
 
                 writeApp("^1.7.28");
+                applyDeps({ "@better-auth/passkey": "1.7.29" }, workdir, makeLogger().logger);
 
-                expect(() => applyDeps({ "@better-auth/passkey": "1.7.29" }, workdir, makeLogger().logger)).toThrow(/pin better-auth to an exact version/iu);
-                expect(readDeps()).not.toHaveProperty("@better-auth/passkey");
+                expect(readDeps()["@better-auth/passkey"]).toBe("^1.7.28");
             });
+
+            it.each(["catalog:", "workspace:*", "latest", "file:../better-auth", "https://example.com/better-auth.tgz"])(
+                "refuses %s when nothing is installed",
+                (declared) => {
+                    expect.assertions(2);
+
+                    writeApp(declared);
+
+                    expect(() => applyDeps({ "@better-auth/passkey": "1.7.29" }, workdir, makeLogger().logger)).toThrow(
+                        /set better-auth to the exact version/iu,
+                    );
+                    expect(readDeps()).not.toHaveProperty("@better-auth/passkey");
+                },
+            );
 
             it("does not read better-auth when the item adds no family package", () => {
                 expect.assertions(1);
