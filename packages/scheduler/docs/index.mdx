@@ -40,7 +40,15 @@ back on is NOT on that request: the DO reads it from its own
 server-side request forgery (SSRF) vector. Set that var (in `vars` for local dev, as a secret in production) or
 every schedule is refused with `ORIGIN_NOT_CONFIGURED`.
 
-The dispatch is signed so the receiver can refuse anonymous callers. Set `LUNORA_SCHEDULER_SECRET` (a shared HMAC secret, preferred) or `LUNORA_ADMIN_TOKEN` on the DO; with neither, every schedule is refused with `SCHEDULER_AUTH_NOT_CONFIGURED`, since each job would reach the receiver unsigned and get a 403. `lunora dev` scaffolds `LUNORA_ADMIN_TOKEN` into `.dev.vars`, so local scheduling needs no setup.
+The DO authenticates each dispatch to that origin, so the receiver can refuse anonymous
+callers. With `LUNORA_SCHEDULER_SECRET` set (a shared HMAC secret, preferred), it signs
+the body, the send time and the forwarded identity headers; the receiver refuses a
+signature whose clock differs by more than five minutes. Without the secret it falls
+back to `Authorization: Bearer ${LUNORA_ADMIN_TOKEN}`. Set one of them on both the
+`SchedulerDO` and the Worker. With neither, every schedule is refused with
+`SCHEDULER_AUTH_NOT_CONFIGURED`, since each job would reach the receiver unsigned and
+get a 403. `lunora dev` scaffolds `LUNORA_ADMIN_TOKEN` into `.dev.vars`, so local
+scheduling needs no setup.
 
 ### Standalone scheduler
 
@@ -69,11 +77,16 @@ await scheduler.cancel(id);
 
 Pass `instanceName` to isolate a tenant's jobs into a separate DO instance.
 
-Per-job `RunOptions` cover `shardKey` (routing hint) and `retry`, a retry
+Per-job `RunOptions` cover `shardKey` (routing hint), `dedupKey` (see
+[Delivery guarantee](#delivery-guarantee)), `id` (a caller-chosen job id; an id that is
+already scheduled is refused with `409 DUPLICATE_SCHEDULE_ID`) and `retry`, a retry
 policy with `maxAttempts` (default 5 — retries **after** the first dispatch, so
 six deliveries in all), `backoff` (`"exponential"` | `"linear"`),
 `baseMs` (default 30_000), and an optional `maxMs` ceiling. On exhaustion the job
-is parked under a dead-letter key rather than dropped.
+is parked under a dead-letter key rather than dropped. `retry: { forever: true }`
+keeps retrying instead, with the delay between attempts clamped to between one second
+and 30 minutes. `dead()` lists the parked jobs and `deadRetry(id)` puts one back on
+the ladder; both are on the standalone scheduler.
 
 ## Cron jobs
 
@@ -267,7 +280,7 @@ deduped for as long as the instance exists.
 
 **A re-delivery that overlaps a live attempt** is the hard one, and it comes
 from exactly one source: the Durable Object that owns the schedule being evicted
-or crashing while a dispatch is open. **Every target kind now survives it.**
+or crashing while a dispatch is open. **Every target kind survives it.**
 
 | Target             | Overlapping re-delivery                                                          |
 | ------------------ | -------------------------------------------------------------------------------- |
@@ -275,14 +288,14 @@ or crashing while a dispatch is open. **Every target kind now survives it.**
 | `workflow` / agent | Runs once. The dedup key is the instance id; a second create is a no-op.         |
 | `action`           | Runs once. The shard declines the second delivery while the first is in flight¹. |
 
-`action` used to be the exception. It is dispatched without the shard's
-single-writer gate — taking it would let any caller freeze a whole shard for the
-length of an action's outbound I/O — and its dedup row is written only once the
-handler returns, so a second delivery arriving mid-flight found nothing to dedup
-against and ran the handler again, alongside the first.
+An `action` is dispatched without the shard's single-writer gate — taking it
+would let any caller freeze a whole shard for the length of an action's outbound
+I/O — and its dedup row is written only once the handler returns, so a dedup
+row alone would let a second delivery arriving mid-flight run the handler again,
+alongside the first.
 
-The shard now claims the dedup key **before** running the handler and replaces
-the claim with the result afterwards. A delivery that arrives while the claim is
+The shard therefore claims the dedup key **before** running the handler and
+replaces the claim with the result afterwards. A delivery that arrives while the claim is
 live is answered `409 DISPATCH_IN_PROGRESS` and the handler is not entered a
 second time.
 
@@ -290,7 +303,7 @@ second time.
 
 **The decline is temporary, never terminal.** A 409 is not a success, so the
 scheduler keeps the record and re-arms it — the job is still delivered at least
-once. What it no longer does is run twice at the same time. The retry that
+once. It never runs twice at the same time. The retry that
 follows lands after the first attempt has settled and is served that attempt's
 cached result.
 

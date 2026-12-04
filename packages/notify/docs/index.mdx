@@ -43,6 +43,21 @@ sets them in `.dev.vars` (or as secrets) rather than in code:
 The key names are exported as `WEB_PUSH_ENV_KEYS` / `FCM_ENV_KEYS` so tooling can
 reference them without restating string literals.
 
+## Other `defineNotify` options
+
+- `store`: builds the subscription store from `env`. Left out, the facade falls back to
+  one non-durable in-memory store per isolate and logs a one-time warning, so set it
+  before production.
+- `chat`, `inApp`, `webhook`: `(env) => provider` factories for the single-channel
+  senders (`ctx.notify.chat`, `inApp`, `webhook`), using providers from
+  `@visulima/notification/providers/*`. At least one of `webPush` or `fcm` is still required.
+- `allowedPushOrigins`: exact origins a Web Push endpoint may register from. Unset, an
+  endpoint must be `https:` with a host that is not private, loopback or link-local; that
+  check does not resolve DNS, so set this list to close DNS rebinding.
+- `broadcastPageSize` (default 250) and `concurrency` (default 10): the page size of a
+  broadcast's walk over the store, and how many sends run at once. Both must be positive
+  integers.
+
 ## Subscriptions
 
 `ctx.push.register(...)` accepts either a web-push subscription or an FCM token,

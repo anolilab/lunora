@@ -141,7 +141,7 @@ Notification sends are external I/O, so they belong in **actions**. The
 `notify_send_outside_action` [advisor lint](/docs/concepts/advisors) enforces
 this. `ctx.push.broadcast` fans out to every stored subscription, reusing the
 engine's retry + circuit-breaker middleware and pruning subscriptions the push
-service reports as gone (Web Push 404/410, FCM's `NOT_FOUND` for a dead token):
+service reports as gone (Web Push 404/410; for an FCM device, only FCM's `UNREGISTERED` code):
 
 ```ts
 // lunora/announce.ts
@@ -179,25 +179,35 @@ still acks the message as a success:
 // producer (mutation/action)
 await enqueuePushBroadcast(ctx.queues.push, { payload: { title: "New drop", body: "…" } });
 
-// consumer (lunora/queues.ts)
-for (const message of batch.messages) {
-    const { failedIds, nextFilter } = await runPushBroadcastPage(ctx.push, message.body);
+// lunora/notify-fanout.ts — an INTERNAL ACTION, because that is where
+// `ctx.push` and `ctx.queues` exist.
+export const deliverPage = internalAction.input({ job: v.any() }).action(async ({ args: { job }, ctx }) => {
+    const { failedIds, nextFilter } = await runPushBroadcastPage(ctx.push, job);
 
     if (nextFilter !== undefined) {
         // More pages remain — enqueue the continuation. Each message still does
         // only ONE bounded page of work. Pass `nextFilter` verbatim: it carries
         // the cursor AND the remaining `filter.limit` budget.
-        await enqueuePushBroadcast(ctx.queues.push, { filter: nextFilter, payload: message.body.payload });
+        await enqueuePushBroadcast(ctx.queues.push, { filter: nextFilter, payload: job.payload });
     }
 
     // Redeliver ONLY the recipients that failed. Retrying the whole page would
     // re-POST every device it already reached.
     if (failedIds.length > 0) {
-        await enqueuePushBroadcast(ctx.queues.push, { payload: message.body.payload, retryIds: failedIds });
+        await enqueuePushBroadcast(ctx.queues.push, { payload: job.payload, retryIds: failedIds });
     }
+});
 
-    message.ack();
-}
+// lunora/queues.ts — a queue consumer's context is `{ env, log, run }`: no
+// `ctx.push`, no `ctx.queues`. It hands each message to the action above.
+export const push = defineQueue<PushBroadcastJob>({
+    handler: async (context, batch) => {
+        for (const message of batch.messages) {
+            await message.run(internal.notifyFanout.deliverPage, { job: message.body });
+            message.ack();
+        }
+    },
+});
 ```
 
 A page never throws on a partial failure — it reports `failedIds` alongside

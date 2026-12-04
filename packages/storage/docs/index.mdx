@@ -35,6 +35,12 @@ export default defineApp<Env>()
     .build();
 ```
 
+`publicBaseUrl` is optional. Omitted, a mutation, action or HTTP handler signs
+against the origin the request reached the Worker on; a query has no request
+behind it, so a query that mints URLs needs `publicBaseUrl` set. `s3` takes the
+R2 S3 credentials that `getPresignedUrl` needs (see
+[Presigned URLs](#presigned-urls-direct-to-r2)).
+
 <Callout type="warn">
     **`buckets` binds the bucket; it does not name it to the type system.** `.storage()` is a runtime object, so codegen never reads it: the
     `StorageBucketName` union that types `ctx.storage.bucket(name)` is built from your **schema** — every `v.storage("avatars")` column — plus any
@@ -279,7 +285,7 @@ the request's `Content-Type` against `result.contentType` and answer `415` when
 they differ: the pin is only worth what the serving route enforces.
 
 `getSignedUrl(key, { method, expiresInSeconds, contentType })` mints the URL.
-`expiresInSeconds` must be positive and at most 7 days. For a `PUT` URL,
+`expiresInSeconds` defaults to one hour, and must be positive and at most 7 days. For a `PUT` URL,
 `contentType` is baked into the signature so the upload is only valid with that
 exact `Content-Type`; it is ignored for `GET`. `generateUploadUrl` is the
 Convex-compatible alias for a `PUT` signed URL.
@@ -289,7 +295,9 @@ Convex-compatible alias for a `PUT` signed URL.
 `getPresignedUrl(key, { method, expiresInSeconds })` mints a native S3 presigned
 URL (SigV4) that hits R2 directly, bypassing the Worker. Use it for large
 transfers where you don't need per-request app gating. It needs R2 S3 API
-credentials, passed as `s3` to `createStorage`:
+credentials, passed as `s3` to `createStorage` (or to `.storage()`). `expiresInSeconds`
+defaults to 900 and is capped at 7 days; `s3.jurisdiction` (`"eu"` or `"fedramp"`)
+selects a jurisdiction endpoint:
 
 ```ts
 const storage = createStorage({
@@ -308,8 +316,9 @@ const url = await storage.getPresignedUrl("exports/report.csv", { method: "GET",
 
 `s3` has to reach the `createStorage` call that built the instance you are
 calling — a `Storage` without it throws an `INTERNAL` error,
-"@lunora/storage: `s3` credentials are required for getPresignedUrl()", on every call. Build the instance yourself (as above)
-when the app's `.storage()` declaration does not carry `s3`.
+"@lunora/storage: `s3` credentials are required for getPresignedUrl()", on every call. Add `s3` to the app's `.storage()` declaration, or build the
+instance yourself (as above). The `s3` credentials name one bucket, so on a
+multi-bucket declaration they sign for that bucket whichever `bucket(name)` you call.
 
 The `s3` of a `.storage({ s3 })` declaration names one R2 bucket (`s3.bucket`) and goes to the default bucket only. On a multi-bucket app, `ctx.storage.bucket("avatars").getPresignedUrl(...)` throws an `INTERNAL` error saying that bucket has no `s3` credentials, instead of signing a URL for the default bucket's R2 bucket. Build the other buckets with their own `createStorage({ s3 })` when they need presigned URLs.
 
