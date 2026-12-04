@@ -325,8 +325,29 @@ export const schema = defineSchema({
 ```
 
 The action receives `{ id, text?, metadata?, namespace?, deleted? }` and must
-accept all of them: an action whose `input` omits `metadata` or `namespace`
-rejects the scheduled args and fails every job. Because the work is scheduled,
+declare all of them: input parsing drops an undeclared field rather than
+refusing it, so an action whose `input` omits `metadata` or `namespace` runs
+without that scope and indexes or removes the row in the wrong one, silently.
+Declare them as optional and pass them on:
+
+```ts
+export const reindex = internalAction
+    .input({
+        deleted: v.optional(v.boolean()),
+        id: v.string(),
+        metadata: v.optional(v.record(v.string(), v.any())),
+        namespace: v.optional(v.string()),
+        text: v.optional(v.string()),
+    })
+    .action(async ({ args, ctx }) => {
+        const rag = docs(ctx); // the defineRag instance from above
+        const { id, metadata, namespace, text } = args;
+
+        await (args.deleted === true || text === undefined ? rag.remove({ id, namespace }) : rag.index({ id, metadata, namespace, text }));
+    });
+```
+
+Because the work is scheduled,
 re-scoping a row (a new namespace or metadata) is not atomic: its chunks stay
 retrievable in the old scope until the scheduled job runs. Lower `delayMs` to
 shorten that window.

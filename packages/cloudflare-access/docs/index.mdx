@@ -76,6 +76,10 @@ It affects local runs only — production behaviour comes from the policy you at
 `.access()` is the generated builder's method. To wire the resolver onto a worker you compose yourself, use the `extend` escape hatch (in your worker entry, which imports the generated builder from `_generated/app`):
 
 ```ts
+import { createAccessResolver } from "@lunora/cloudflare-access";
+
+import { defineApp } from "./_generated/app";
+
 export default defineApp<Env>()
     .shard((env) => env.SHARD)
     .extend(() => ({ resolveIdentity: createAccessResolver() }))
