@@ -668,7 +668,13 @@ const createAuthAuditWriter = (
         write: async (entry) => {
             instance ??= resolveInstance();
 
-            const { hashKey, key } = await instance;
+            // An auth instance that failed to set up must not cost the admin row: store it with the secret the options
+            // carry and no settings lookup, and let the next write try again.
+            const { hashKey, key } = await instance.catch(() => {
+                instance = undefined;
+
+                return { hashKey: auth?.options.secret, key: undefined };
+            });
             // appendAuthAuditEntry keeps a direct caller's failure ids when it has no key; this writer's ids come from
             // admin request bodies, so without a key there is nothing safe to store.
             const scoped =

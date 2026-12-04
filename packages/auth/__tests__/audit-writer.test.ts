@@ -237,6 +237,25 @@ describe(createAuthAuditWriter, () => {
         expect(recorded).toStrictEqual(["admin-user-ban"]);
     });
 
+    it("still stores an admin row when the auth instance failed to set up", async () => {
+        expect.assertions(1);
+
+        const failed = Promise.reject(new Error("auth setup failed"));
+
+        // Handled here so the test runner does not report the rejection the writer is meant to absorb.
+        failed.catch(() => undefined);
+
+        await createAuthAuditWriter(executor, { $context: failed, options: {} }).write({
+            actorId: "admin:root",
+            detail: {},
+            event: "admin-user-ban",
+            outcome: "success",
+            ts: 1,
+        });
+
+        await expect(createAuthAuditReader(executor).read({})).resolves.toHaveLength(1);
+    });
+
     it("keeps a row whose onRecord throws, as the hook does", async () => {
         expect.assertions(1);
 
