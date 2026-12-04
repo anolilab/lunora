@@ -81,6 +81,20 @@ describe("ctx.browser without a browser thunk, through runCodegen", () => {
         expect(flagged({ "shot.ts": USES_BROWSER }, entry)).toStrictEqual([]);
     });
 
+    it("stays quiet when a helper returns the same builder variable from two branches", () => {
+        expect.assertions(1);
+
+        const entry = join(workdir, "worker.ts");
+        const source = CONFIGURES_BROWSER.replace(
+            "export const app = defineApp()",
+            "const base = defineApp();\n\nfunction pick(flag: boolean) {\n    if (flag) {\n        return base;\n    }\n\n    return base;\n}\n\nexport const app = pick(true)",
+        );
+
+        writeFileSync(entry, source, "utf8");
+
+        expect(flagged({ "shot.ts": USES_BROWSER }, entry)).toStrictEqual([]);
+    });
+
     it("still warns when the helper returns something other than the app builder", () => {
         expect.assertions(1);
 

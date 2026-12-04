@@ -311,7 +311,8 @@ const isAppBuilderReceiver = (sourceFile: SourceFile, receiver: Node | undefined
         const values = boundValues(scope, name, root);
 
         if (values !== undefined) {
-            return values.length > 0 && values.every((value) => isAppBuilderReceiver(sourceFile, value, seen));
+            // A copy per value: two returns of the same builder variable are not a cycle.
+            return values.length > 0 && values.every((value) => isAppBuilderReceiver(sourceFile, value, new Set(seen)));
         }
     }
 
