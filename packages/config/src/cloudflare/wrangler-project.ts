@@ -510,7 +510,6 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
     // Surface a parse failure as a warning rather than swallowing it — codegen
     // reports the actionable error elsewhere, but a complete miss is hard to debug.
     const { error: schemaError, info: schemaInfo } = discoverSchemaInfo(options.projectRoot, schemaDirectory, options.cache);
-    // The environment the report validates is the one whose files the dev worker reads.
     const local =
         options.includeLocalEnv === true ? readLocalEnv(wrangler, options.localConfigPath ?? wranglerPath, options.projectRoot, environment) : undefined;
     const localEnv = local?.env;
