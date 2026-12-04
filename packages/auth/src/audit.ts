@@ -637,12 +637,22 @@ interface AuthAuditWriter {
  */
 const createAuthAuditWriter = (
     executor: SqlExecutor,
-    auth?: { $context?: Promise<{ secret: string }>; options: { hooks?: { after?: unknown; before?: unknown }; secret?: string } } | null,
+    auth?: {
+        $context?: Promise<{ internalAdapter: object; secret: string }>;
+        options: { hooks?: { after?: unknown; before?: unknown }; secret?: string };
+    } | null,
 ): AuthAuditWriter => {
     const after = auth?.options.hooks?.after;
     const before = auth?.options.hooks?.before;
-    const hashKey = auth?.options.secret;
     const config = typeof after === "function" ? auditHookConfigOf(after) : undefined;
+    // Resolved once: the secret better-auth resolved (`options.secret`, else `secrets` or the env), and the instance a
+    // hand-wrapped audit hook records its settings under.
+    let instance: Promise<{ hashKey: string | undefined; key: object | undefined }> | undefined;
+    const resolveInstance = async (): Promise<{ hashKey: string | undefined; key: object | undefined }> => {
+        const context = await auth?.$context;
+
+        return { hashKey: context?.secret ?? auth?.options.secret, key: context?.internalAdapter };
+    };
 
     // The audit before hook marks an instance that installed the trail; beside it, an after hook the registry cannot
     // read was set over the audit hook or wrapped around it by hand, and admin rows would miss its retention and
@@ -650,12 +660,15 @@ const createAuthAuditWriter = (
     if (typeof after === "function" && config === undefined && typeof before === "function" && isAuditBeforeHook(before)) {
         // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
         console.warn(
-            "@lunora/auth: the auth instance's hooks.after is not the audit hook withAuthAudit or authAuditHook installed, so admin-plane audit rows written before an auth request runs it skip its retention and onRecord export. Wrap the auth options with withAuthAudit(options, { executor, ... }), which runs your own hooks.after and then records the row, or pass your wrapper to registerAuthAuditHook(wrapper, config)",
+            "@lunora/auth: the auth instance's hooks.after is not the audit hook withAuthAudit or authAuditHook installed. If it replaced the audit hook, admin-plane audit rows never get its retention and onRecord export; if it wraps it, they get them only once an auth request has run it in this isolate. Wrap the auth options with withAuthAudit(options, { executor, ... }), which runs your own hooks.after and then records the row, or pass your wrapper to registerAuthAuditHook(wrapper, config)",
         );
     }
 
     return {
         write: async (entry) => {
+            instance ??= resolveInstance();
+
+            const { hashKey, key } = await instance;
             // appendAuthAuditEntry keeps a direct caller's failure ids when it has no key; this writer's ids come from
             // admin request bodies, so without a key there is nothing safe to store.
             const scoped =
@@ -663,9 +676,8 @@ const createAuthAuditWriter = (
                     ? { ...entry, detail: Object.fromEntries(Object.entries(entry.detail).filter(([name]) => !IDENTIFIER_DETAIL_KEYS.has(name))) }
                     : entry;
             // A hand-wrapped audit hook is unreadable from the instance, but once it has run it left its settings
-            // under the instance's secret.
-            const authContext = config === undefined ? await auth?.$context : undefined;
-            const settings = config ?? (authContext === undefined ? undefined : auditRunConfigOf(authContext.secret));
+            // under the instance.
+            const settings = config ?? (key === undefined ? undefined : auditRunConfigOf(key));
             const persisted = await appendAuthAuditEntry(executor, scoped, { hashKey, redactDetail: settings?.redactDetail, retention: settings?.retention });
 
             try {

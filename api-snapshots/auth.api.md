@@ -1247,6 +1247,7 @@ const createAuthAuditReader: (executor: SqlExecutor) => AuthAuditReader;
 ```ts
 const createAuthAuditWriter: (executor: SqlExecutor, auth?: {
     $context?: Promise<{
+        internalAdapter: object;
         secret: string;
     }>;
     options: {

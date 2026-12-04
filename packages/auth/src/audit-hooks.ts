@@ -1005,9 +1005,9 @@ const buildAuditEntry = (
  */
 const authAuditHook = (config: AuthAuditHookConfig): ReturnType<typeof createAuthMiddleware> => {
     const hook = createAuthMiddleware(async (context) => {
-        registerAuditRunConfig(context.context.secret, config);
-
         try {
+            registerAuditRunConfig(context.context.internalAdapter, config);
+
             const entry = buildAuditEntry(context, { trustProxyHeaders: config.trustProxyHeaders });
 
             if (entry !== undefined) {

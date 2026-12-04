@@ -181,6 +181,36 @@ describe(createAuthAuditWriter, () => {
         expect(recorded).toContain("admin-user-ban");
     });
 
+    it("never gives one instance's admin rows another instance's audit settings, even under the same secret", async () => {
+        expect.assertions(1);
+
+        const sinkB: string[] = [];
+        const shared = { baseURL: "http://localhost", emailAndPassword: { enabled: true }, secret: "z".repeat(32) };
+        const authB = createAuth({
+            ...shared,
+            database: memoryAdapter({ account: [], session: [], user: [], verification: [] }),
+            hooks: {
+                after: authAuditHook({
+                    executor,
+                    onRecord: (entry) => {
+                        sinkB.push(entry.event);
+                    },
+                }),
+            },
+        });
+        // A has its own after hook and no audit trail at all.
+        const authA = createAuth({
+            ...shared,
+            database: memoryAdapter({ account: [], session: [], user: [], verification: [] }),
+            hooks: { after: createAuthMiddleware(async () => undefined) },
+        });
+
+        await authB.api.signUpEmail({ body: { email: "b@example.com", name: "B", password: "correct horse battery" } });
+        await createAuthAuditWriter(executor, authA).write({ actorId: "admin:root", detail: {}, event: "admin-user-ban", outcome: "success", ts: 1 });
+
+        expect(sinkB).not.toContain("admin-user-ban");
+    });
+
     it("gives a wrapper passed to registerAuthAuditHook its settings from the first admin write", async () => {
         expect.assertions(1);
 
