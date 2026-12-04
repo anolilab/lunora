@@ -10,7 +10,7 @@ import { join } from "@visulima/path";
 import { detectPackageManager, installArgsFor } from "../../util/detect-package-manager";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
-import { confirmDepMutation, resolveDepRange, resolvePinnedDepVersions } from "./apply";
+import { confirmDepMutation, planFamilySpecifiers, resolveDepRange, resolvePinnedDepVersions } from "./apply";
 import { buildRegistryIndex, collectCatalog } from "./catalog";
 import safe from "./display";
 import { readItemFile, reconcileItems } from "./reconcile";
@@ -23,7 +23,7 @@ import { emptyResult } from "./types";
  * dependency-name → concrete-version map, so the printed range is the one that
  * will actually be written.
  */
-const printPlan = (logger: Logger, manifest: RegistryManifest, pinned?: ReadonlyMap<string, string>): void => {
+const printPlan = (logger: Logger, manifest: RegistryManifest, pinned?: ReadonlyMap<string, string>, family?: ReadonlyMap<string, string>): void => {
     const label = manifest.title ?? manifest.description;
 
     logger.info(`plan: ${safe(manifest.name)}${label ? ` — ${safe(label)}` : ""}`);
@@ -41,11 +41,11 @@ const printPlan = (logger: Logger, manifest: RegistryManifest, pinned?: Readonly
     // `pinned` for every bare `workspace:` specifier — the same resolution the
     // write path uses, so preview and package.json cannot disagree.
     for (const [dep, range] of Object.entries(manifest.deps ?? {})) {
-        logger.info(`  dep   ${safe(dep)}@${safe(resolveDepRange(range, pinned, dep))}`);
+        logger.info(`  dep   ${safe(dep)}@${safe(family?.get(dep) ?? resolveDepRange(range, pinned, dep))}`);
     }
 
     for (const [dep, range] of Object.entries(manifest.devDependencies ?? {})) {
-        logger.info(`  dev   ${safe(dep)}@${safe(resolveDepRange(range, pinned, dep))}`);
+        logger.info(`  dev   ${safe(dep)}@${safe(family?.get(dep) ?? resolveDepRange(range, pinned, dep))}`);
     }
 
     for (const binding of manifest.bindings ?? []) {
@@ -239,8 +239,16 @@ const runAddCommand = async (options: AddCommandOptions): Promise<AddCommandResu
         // same reason `init` pins. Offline, the map is empty and the tag stands.
         const pinnedVersions = await resolvePinnedDepVersions(items.map((item) => item.manifest));
 
+        // The app's `better-auth` specifier decides every `@better-auth/*` version this
+        // plan adds. Resolved before the preview (a dry run included), so the plan shows what
+        // is written, and before any write, so a refusal changes nothing.
+        const familySpecifiers = planFamilySpecifiers(
+            items.map((item) => item.manifest),
+            cwd,
+        );
+
         for (const { manifest } of items) {
-            printPlan(logger, manifest, pinnedVersions);
+            printPlan(logger, manifest, pinnedVersions, familySpecifiers);
         }
 
         // The plan IS the document: it says what this invocation resolved, and it
@@ -275,7 +283,7 @@ const runAddCommand = async (options: AddCommandOptions): Promise<AddCommandResu
         }
 
         // --- Reconcile ---
-        const { bindings, deps, skipped, written } = reconcileItems(items, cwd, logger, { overwrite: options.overwrite, pinnedVersions });
+        const { bindings, deps, skipped, written } = reconcileItems(items, cwd, logger, { familySpecifiers, overwrite: options.overwrite, pinnedVersions });
 
         reportAddResult(items, deps, written.length, skipped.length, logger, cwd);
 

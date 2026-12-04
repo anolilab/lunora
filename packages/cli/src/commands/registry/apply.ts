@@ -4,10 +4,14 @@
  * `.dev.vars` env-var scaffolding, plus the package.json mutation confirmation.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 
 import { DEV_VARS_FILE, parseDevVariableEntries, writeDevVariablesFileAtomically } from "@lunora/config/cli";
+import { LunoraError } from "@lunora/errors";
 import { dirname, join } from "@visulima/path";
 import { applyEdits, modify, parse } from "jsonc-parser";
+// eslint-disable-next-line e18e/ban-dependencies, import/no-extraneous-dependencies -- semver.satisfies is the range semantics package managers use for the installed-version check; the CLI bundles it, like features.ts and tunnel.ts do.
+import { satisfies, validRange } from "semver";
 import { isMap, isScalar, parseDocument } from "yaml";
 
 import { detectPackageManager } from "../../util/detect-package-manager";
@@ -116,6 +120,261 @@ const UMBRELLA_IMPORT_RE = /(['"])@lunora\/(client|do|ratelimit|runtime|server|v
 const rewriteUmbrellaImports = (source: string): string =>
     source.replaceAll(UMBRELLA_IMPORT_RE, (_match, quote: string, base: string, subpath?: string) => `${quote}lunorash/${base}${subpath ?? ""}${quote}`);
 
+/** File pnpm reads its settings, `allowBuilds` and the dependency catalogs among them, from. */
+const PNPM_WORKSPACE_FILE = "pnpm-workspace.yaml";
+
+/**
+ * A `better-auth` specifier a package manager resolves the same way for a plugin: an exact version, a range
+ * (`^1.7.28`, `>=1.7.16 <2`, `1.x`), or a `v`-prefixed one. A `workspace:`, a dist-tag, a URL and
+ * `file:` are none of these.
+ */
+const SHAREABLE_SPECIFIER = /^(?:v?\d|[\^~<>=*])[\w^~<>=* .|+-]*$/u;
+
+const isFamilyPackage = (name: string): boolean => name.startsWith("@better-auth/");
+
+/** A pnpm catalog reference: `catalog:` (the default catalog) or `catalog:<name>`. */
+const CATALOG_REFERENCE = /^catalog:(?<name>[\w.-]*)$/u;
+
+/** The nearest `pnpm-workspace.yaml` at or above `directory`, parsed; `undefined` when there is none. */
+const readPnpmWorkspace = (directory: string): Record<string, unknown> | undefined => {
+    for (let current = directory; ; current = dirname(current)) {
+        const path = join(current, PNPM_WORKSPACE_FILE);
+
+        if (existsSync(path)) {
+            const parsed: unknown = parseDocument(readFileSync(path, "utf8")).toJS();
+
+            return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : undefined;
+        }
+
+        if (dirname(current) === current) {
+            return undefined;
+        }
+    }
+};
+
+/** The entries of catalog `name` (`""` or `default` is the default catalog), or `undefined` when the workspace declares no such catalog. */
+const catalogEntries = (workspace: Record<string, unknown>, name: string): Record<string, string> | undefined => {
+    const catalogs = (workspace.catalogs ?? {}) as Record<string, Record<string, string> | undefined>;
+    const entries = name === "" || name === "default" ? { ...catalogs.default, ...(workspace.catalog as Record<string, string> | undefined) } : catalogs[name];
+
+    return entries !== undefined && Object.keys(entries).length > 0 ? entries : undefined;
+};
+
+type PackageManifest = Record<string, Record<string, string> | undefined>;
+
+const DEPENDENCY_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies"] as const;
+
+/** The specifier `name` is declared with in any dependency section, or `undefined`. */
+const declaredSpecifier = (parsed: PackageManifest, name: string): string | undefined => {
+    for (const section of DEPENDENCY_SECTIONS) {
+        const specifier = parsed[section]?.[name];
+
+        if (specifier !== undefined) {
+            return specifier;
+        }
+    }
+
+    return undefined;
+};
+
+/** An exact version, with an optional `v`: `1.7.28`, `v1.7.28`, `1.7.28-rc.2`. */
+const EXACT_VERSION = /^v?(?<version>\d+\.\d+\.\d+(?:-[\w.-]+)?)$/u;
+
+/**
+ * The version of `better-auth` installed for the project, or `undefined` when there is no install.
+ * Resolved the way Node does, so a copy hoisted to a parent directory (an npm, yarn or bun workspace) is found.
+ */
+const installedBetterAuthVersion = (projectRoot: string): string | undefined => {
+    try {
+        const manifest = createRequire(join(projectRoot, "package.json")).resolve("better-auth/package.json");
+        const { version } = JSON.parse(readFileSync(manifest, "utf8")) as { version?: unknown };
+
+        return typeof version === "string" ? version : undefined;
+    } catch {
+        return undefined;
+    }
+};
+
+/**
+ * What a plugin is written as for a `better-auth` specifier that is not a catalog reference. An exact
+ * version is reused as the version. A range becomes the installed version when that satisfies it, so a
+ * new plugin never resolves above the app's locked `better-auth` (a plugin NEWER than `@better-auth/core`
+ * fails to link; an older one works), and is the range as written when it does not or nothing is installed.
+ */
+const sharedSpecifier = (declared: string, projectRoot: string): string => {
+    if (!SHAREABLE_SPECIFIER.test(declared)) {
+        throw new LunoraError(
+            "BAD_REQUEST",
+            `package.json declares better-auth as "${declared}", which the @better-auth/* packages this item needs cannot share. Declare better-auth with a version or a range (for example "^1.7.28") and run the command again.`,
+        );
+    }
+
+    const exact = EXACT_VERSION.exec(declared)?.groups?.version;
+
+    if (exact !== undefined) {
+        return exact;
+    }
+
+    const installed = installedBetterAuthVersion(projectRoot);
+
+    return installed !== undefined && satisfies(installed, declared, { includePrerelease: true }) ? installed : declared;
+};
+
+/** Resolve the family specifiers for a `catalog:` / `catalog:<name>` declaration, by the rules of {@link resolveFamilySpecifiers}. */
+const resolveCatalogSpecifiers = (names: ReadonlyArray<string>, declared: string, catalogName: string, projectRoot: string): ReadonlyMap<string, string> => {
+    const specifiers = new Map<string, string>();
+    const entries = catalogEntries(readPnpmWorkspace(projectRoot) ?? {}, catalogName);
+    const catalogSpecifier = entries?.["better-auth"];
+
+    if (entries === undefined || catalogSpecifier === undefined) {
+        throw new LunoraError(
+            "BAD_REQUEST",
+            `package.json declares better-auth as "${declared}", but no ${PNPM_WORKSPACE_FILE} with a better-auth entry in that catalog was found, so the @better-auth/* packages this item needs cannot be matched to it. Declare better-auth with a version or a range (for example "^1.7.28") and run the command again.`,
+        );
+    }
+
+    // A catalog reference is reused for a plugin only while the catalog pins better-auth exactly: with a
+    // range, the plugin could resolve above the locked core on the next update.
+    const candidate = sharedSpecifier(catalogSpecifier, projectRoot);
+    const exactCatalog = EXACT_VERSION.test(catalogSpecifier);
+
+    if (!exactCatalog && candidate === catalogSpecifier) {
+        throw new LunoraError(
+            "BAD_REQUEST",
+            `The ${PNPM_WORKSPACE_FILE} catalog lists better-auth as "${catalogSpecifier}", a range, and no installed better-auth satisfies it, so the @better-auth/* packages this item needs cannot be matched to it. Pin the catalog's better-auth family to an exact version (for example "1.7.28") and run the command again.`,
+        );
+    }
+
+    const shared = candidate;
+
+    for (const name of names) {
+        const entry = entries[name];
+
+        if (entry === undefined) {
+            specifiers.set(name, shared);
+        } else if (entry === catalogSpecifier || sharedSpecifier(entry, projectRoot) === shared) {
+            specifiers.set(name, exactCatalog ? declared : shared);
+        } else {
+            throw new LunoraError(
+                "BAD_REQUEST",
+                `The ${PNPM_WORKSPACE_FILE} catalog lists better-auth as "${catalogSpecifier}" but ${name} as "${entry}", so "${declared}" would give ${name} another version than better-auth. Make the two entries agree and run the command again.`,
+            );
+        }
+    }
+
+    return specifiers;
+};
+
+/**
+ * The specifier each `@better-auth/*` package in `names` is written with. The family versions in
+ * lockstep (a plugin built for a newer `@better-auth/core` fails to link against an older one), so the
+ * registry's version must not win over the app's, and a new plugin must not resolve above the app's
+ * locked `better-auth`: see {@link sharedSpecifier}.
+ *
+ * For `catalog:` / `catalog:<name>` the catalog's `better-auth` entry is resolved the same way, and a
+ * plugin reuses the catalog reference only when the catalog's entry for it agrees with the `better-auth`
+ * one. A divergent entry refuses, since the reference would hand the plugin another version. An app with
+ * no `better-auth` keeps the registry's version.
+ *
+ * Throws when the specifier cannot be shared, so nothing is written.
+ */
+const resolveFamilySpecifiers = (names: ReadonlyArray<string>, projectRoot: string): ReadonlyMap<string, string> => {
+    const specifiers = new Map<string, string>();
+    const packageJsonPath = join(projectRoot, "package.json");
+
+    if (names.length === 0 || !existsSync(packageJsonPath)) {
+        return specifiers;
+    }
+
+    const parsed = JSON.parse(readFileSync(packageJsonPath, "utf8")) as PackageManifest;
+    const declared = declaredSpecifier(parsed, "better-auth");
+
+    if (declared === undefined) {
+        return specifiers;
+    }
+
+    const catalogName = CATALOG_REFERENCE.exec(declared)?.groups?.name;
+
+    if (catalogName === undefined) {
+        const shared = sharedSpecifier(declared, projectRoot);
+
+        for (const name of names) {
+            specifiers.set(name, shared);
+        }
+
+        return specifiers;
+    }
+
+    return resolveCatalogSpecifiers(names, declared, catalogName, projectRoot);
+};
+
+/** A range that states a minimum: `>=1.2.0`, `>1.2.0`, `^1.2.0`, `~1.2.0`. */
+const MINIMUM_RANGE = /^\s*(?:>=?|\^|~)/u;
+
+/**
+ * The minimum an item states for a dependency (`>=1.0.0-alpha.287`, `^1.2.0`), or `undefined`. An exact
+ * version in a manifest is the default for a new install, not a requirement, and a tag, a catalog reference
+ * or a bare `workspace:` alias names no version at all.
+ */
+const requiredRange = (range: string): string | undefined => {
+    const effective = range.startsWith("workspace:") ? range.slice("workspace:".length) : range;
+
+    return MINIMUM_RANGE.test(effective) ? (validRange(effective) ?? undefined) : undefined;
+};
+
+/**
+ * Refuse, before any write, an item whose dependency the app already declares as an EXACT version
+ * outside the range the item needs: `applyDeps` keeps a declared dependency as it is, so the item's
+ * files would import something that version does not ship. A declared range or tag is left to the
+ * package manager.
+ */
+const assertDeclaredVersionsSatisfy = (manifests: ReadonlyArray<RegistryManifest>, parsed: PackageManifest): void => {
+    for (const manifest of manifests) {
+        for (const [name, range] of [...Object.entries(manifest.deps ?? {}), ...Object.entries(manifest.devDependencies ?? {})]) {
+            // The better-auth family's versions belong to `resolveFamilySpecifiers`.
+            const required = name === "better-auth" || isFamilyPackage(name) ? undefined : requiredRange(range);
+            const declared = declaredSpecifier(parsed, name);
+            const version = declared === undefined ? undefined : EXACT_VERSION.exec(declared)?.groups?.version;
+
+            if (required !== undefined && version !== undefined && !satisfies(version, required, { includePrerelease: true })) {
+                throw new LunoraError(
+                    "BAD_REQUEST",
+                    `${manifest.name} needs ${name} ${required}, but package.json pins ${name} to ${version}. Update ${name} to ${required} first and run the command again.`,
+                );
+            }
+        }
+    }
+};
+
+/**
+ * The family specifiers a whole plan needs, resolved BEFORE anything is written so a refusal leaves the
+ * project unchanged. Lazy: empty unless some `@better-auth/*` package is in a manifest and missing from
+ * package.json's dependencies and devDependencies, so re-adding an item whose plugins are declared, or
+ * adding one with no family package, never reads the app's `better-auth`.
+ */
+const planFamilySpecifiers = (manifests: ReadonlyArray<RegistryManifest>, projectRoot: string): ReadonlyMap<string, string> => {
+    const packageJsonPath = join(projectRoot, "package.json");
+
+    if (!existsSync(packageJsonPath)) {
+        return new Map();
+    }
+
+    const parsed = JSON.parse(readFileSync(packageJsonPath, "utf8")) as PackageManifest;
+
+    assertDeclaredVersionsSatisfy(manifests, parsed);
+    const missing = new Set<string>();
+
+    for (const manifest of manifests) {
+        for (const name of [...Object.keys(manifest.deps ?? {}), ...Object.keys(manifest.devDependencies ?? {})]) {
+            if (isFamilyPackage(name) && declaredSpecifier(parsed, name) === undefined) {
+                missing.add(name);
+            }
+        }
+    }
+
+    return resolveFamilySpecifiers([...missing], projectRoot);
+};
+
 /**
  * Add deps to a `package.json` section (`dependencies` or `devDependencies`),
  * structurally so formatting/comments are preserved. Returns the added names.
@@ -134,6 +393,7 @@ const applyDeps = (
     section: "dependencies" | "devDependencies" = "dependencies",
     useUmbrella = false,
     pinned?: ReadonlyMap<string, string>,
+    familySpecifiers?: ReadonlyMap<string, string>,
 ): ReadonlyArray<string> => {
     const entries = Object.entries(deps);
 
@@ -152,6 +412,8 @@ const applyDeps = (
     let text = readFileSync(packageJsonPath, "utf8");
     const parsed = JSON.parse(text) as Record<string, Record<string, string> | undefined>;
     const added: string[] = [];
+    const missingFamily = entries.map(([name]) => name).filter((name) => isFamilyPackage(name) && declaredSpecifier(parsed, name) === undefined);
+    const family = familySpecifiers ?? resolveFamilySpecifiers(missingFamily, projectRoot);
 
     for (const [name, range] of entries) {
         // The umbrella already re-exports this base package via a `lunorash/*`
@@ -163,13 +425,14 @@ const applyDeps = (
         }
 
         // A dep already pinned in either section is left as the project has it.
-        if (parsed.dependencies?.[name] !== undefined || parsed.devDependencies?.[name] !== undefined) {
+        if (declaredSpecifier(parsed, name) !== undefined) {
             logger.info(`dep already present: ${name}`);
 
             continue;
         }
 
-        const edits = modify(text, [section, name], resolveDepRange(range, pinned, name), {
+        const version = family.get(name) ?? resolveDepRange(range, pinned, name);
+        const edits = modify(text, [section, name], version, {
             formattingOptions: { insertSpaces: true, tabSize: 4 },
         });
 
@@ -504,9 +767,6 @@ const applyBindings = (bindings: ReadonlyArray<RegistryBinding>, projectRoot: st
     return applied;
 };
 
-/** File pnpm reads its settings, `allowBuilds` among them, from. */
-const PNPM_WORKSPACE_FILE = "pnpm-workspace.yaml";
-
 /** Whether a directory above `cwd` holds a `pnpm-workspace.yaml`, making `cwd` a member of that workspace. */
 const hasAncestorPnpmWorkspace = (cwd: string): boolean => {
     for (let directory = dirname(cwd); ; directory = dirname(directory)) {
@@ -642,16 +902,17 @@ const applyItemResources = (
     logger: Logger,
     useUmbrella = false,
     pinned?: ReadonlyMap<string, string>,
+    familySpecifiers?: ReadonlyMap<string, string>,
 ): { bindings: string[]; deps: string[] } => {
     const deps: string[] = [];
     const bindings: string[] = [];
 
     if (manifest.deps) {
-        deps.push(...applyDeps(manifest.deps, cwd, logger, "dependencies", useUmbrella, pinned));
+        deps.push(...applyDeps(manifest.deps, cwd, logger, "dependencies", useUmbrella, pinned, familySpecifiers));
     }
 
     if (manifest.devDependencies) {
-        deps.push(...applyDeps(manifest.devDependencies, cwd, logger, "devDependencies", useUmbrella, pinned));
+        deps.push(...applyDeps(manifest.devDependencies, cwd, logger, "devDependencies", useUmbrella, pinned, familySpecifiers));
     }
 
     if (manifest.bindings) {
@@ -747,4 +1008,13 @@ const confirmDepMutation = async (items: ReadonlyArray<{ manifest: RegistryManif
     return { ok: true };
 };
 
-export { applyDeps, applyItemResources, confirmDepMutation, isCustomRegistrySource, resolveDepRange, resolvePinnedDepVersions, rewriteUmbrellaImports };
+export {
+    applyDeps,
+    applyItemResources,
+    confirmDepMutation,
+    isCustomRegistrySource,
+    planFamilySpecifiers,
+    resolveDepRange,
+    resolvePinnedDepVersions,
+    rewriteUmbrellaImports,
+};
