@@ -33,7 +33,7 @@ import { createReusableProject, runCodegenPass } from "./codegen";
 import type { CompilationLike, CompilerLike } from "./compiler";
 import { resolveRunnableTargetOrThrow } from "./options";
 import type { ResolvedLunoraRspackOptions } from "./types";
-import { readWranglerTarget } from "./worker";
+import { resolveWranglerTarget } from "./worker";
 
 /** Tap name Rspack attributes this plugin's hooks to, in stats and in profiling output. */
 const PLUGIN_NAME = "LunoraRspackPlugin";
@@ -389,6 +389,7 @@ class LunoraRspackPlugin {
             // candidate is watched as a missing one. The config codegen reads for the
             // schema directory may sit above it, so those candidates are watched too:
             // its `codegen.exclude` decides which `lunora/` files the Project is seeded with.
+            const selectedConfig = this.#localEnvTarget().localConfigPath;
             const watched = [
                 ...WRANGLER_FILES.map((name) => resolve(this.#options.projectRoot, name)),
                 ...PROJECT_CONFIG_FILENAMES.map((name) => resolve(this.#options.projectRoot, name)),
@@ -397,6 +398,7 @@ class LunoraRspackPlugin {
                 ...nearerTsconfigPaths(this.#schemaDirectory, tsconfigPath),
                 ...this.#linkedSources,
                 ...this.#localEnvFiles(),
+                ...(selectedConfig === undefined ? [] : [selectedConfig]),
             ];
 
             for (const path of new Set(watched)) {
@@ -631,8 +633,13 @@ class LunoraRspackPlugin {
      * concatenation of one part's content can impersonate another's.
      */
     #fingerprint(projectInputs: string, watching: boolean): string {
-        const wranglerPath = findWranglerFile(this.#options.projectRoot);
-        const parts = [fingerprintSchemaSources(this.#schemaDirectory), projectInputs, wranglerPath === undefined ? "" : readFileOrEmpty(wranglerPath)];
+        // Validation reads the project's own config; the worker boots from the one `--config` selects. Either may change.
+        const configs = new Set([findWranglerFile(this.#options.projectRoot), this.#localEnvTarget().localConfigPath]);
+        const parts = [
+            fingerprintSchemaSources(this.#schemaDirectory),
+            projectInputs,
+            ...[...configs].map((path) => (path === undefined ? "" : readFileOrEmpty(path))),
+        ];
 
         // A watch pass counts the local env's vars, so an edit to those files has to re-run it.
         if (watching) {
@@ -644,15 +651,11 @@ class LunoraRspackPlugin {
 
     /** The config and environment the dev worker is started with: `--config` / `--env` in its arguments, else `CLOUDFLARE_ENV`. */
     #localEnvTarget(): { localConfigPath: string | undefined; localEnvironment: string | undefined } {
-        // Runs from compiler hooks outside the pass's error handling: a config that cannot be read is the pass's to
-        // report, so here it only falls back to the defaults.
-        try {
-            const target = readWranglerTarget(this.#options.projectRoot, this.#wranglerArgs);
+        // From the arguments alone, never the file: this runs from compiler hooks outside the pass's error handling, and
+        // a selected config that is unreadable or unparseable is still the one to watch, so repairing it reruns the pass.
+        const { env, path } = resolveWranglerTarget(this.#options.projectRoot, this.#wranglerArgs);
 
-            return { localConfigPath: target?.path, localEnvironment: target?.env };
-        } catch {
-            return { localConfigPath: undefined, localEnvironment: undefined };
-        }
+        return { localConfigPath: path, localEnvironment: env };
     }
 
     /** Every file the local dev env is read from, existing or not. */

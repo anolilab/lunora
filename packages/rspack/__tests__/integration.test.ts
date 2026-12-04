@@ -684,6 +684,39 @@ describe("rspack watch (real compiler)", () => {
     );
 
     it(
+        "watches the files beside a --config it cannot read, so repairing that config reruns the pass",
+        async () => {
+            expect.assertions(1);
+
+            const root = fixture();
+
+            // Exists, so it is read, and reading a directory throws.
+            mkdirSync(join(root, "alt", "wrangler.jsonc"), { recursive: true });
+
+            // The session reaches build 3 only if the edit beside the selected config started a rebuild; `watchRun`
+            // rejects at its deadline otherwise.
+            const { builds } = await watchRun(
+                root,
+                (buildNumber) => {
+                    // Build 1's own writes can move the fingerprint, so the first edit only lets them settle.
+                    if (buildNumber === 1) {
+                        writeFileSync(join(root, "index.js"), "console.log(1);\n", "utf8");
+                    }
+
+                    // Beside the selected config, not the project's: only a watcher that followed `--config` sees it.
+                    if (buildNumber === 2) {
+                        writeFileSync(join(root, "alt", ".dev.vars"), originLine("http://localhost:5173"), "utf8");
+                    }
+                },
+                { expectedBuilds: 3, settleMs: 1000, wranglerArgs: ["--config", join("alt", "wrangler.jsonc")] },
+            );
+
+            expect(builds.length).toBeGreaterThanOrEqual(3);
+        },
+        TEST_TIMEOUT_MS,
+    );
+
+    it(
         "clears a wrangler failure once the config is fixed, without touching the schema",
         async () => {
             expect.assertions(2);
