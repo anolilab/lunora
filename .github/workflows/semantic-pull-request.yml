@@ -1,7 +1,11 @@
 "name": "Semantic Pull Request"
 
 "on": # yamllint disable-line rule:truthy
-    "pull_request_target":
+    # `pull_request`, not `pull_request_target`: GitHub blocks the latter on public repositories by
+    # default since 2026-12-02, which left this required check failing at startup on every PR. The
+    # title check needs no secrets, and on a fork PR the read-only token only costs the courtesy
+    # comment, which runs with `continue-on-error`.
+    "pull_request":
         "types":
             - "opened"
             - "reopened"
