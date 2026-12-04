@@ -767,6 +767,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `BUILT_IN_LOCALIZATIONS` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `BackupCodeSignInField` (type)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -4836,7 +4840,9 @@ interface AuthUIConfig {
     forgotPassword?: {
         method?: "link" | "otp";
     };
+    locale?: string;
     localization?: Partial<Localization>;
+    localizations?: Record<string, Partial<Localization>>;
     nav: NavAdapter;
     onError?: (error: unknown) => void;
     onSessionChange?: () => void;
@@ -4919,6 +4925,12 @@ interface AvatarUploadState {
     imageUrl?: string;
     status: FlowStatus;
 }
+```
+
+### `BUILT_IN_LOCALIZATIONS` (const)
+
+```ts
+const BUILT_IN_LOCALIZATIONS: Readonly<Record<string, Localization>>;
 ```
 
 ### `BackupCodeSignInField` (type)
@@ -6777,7 +6789,7 @@ const resolveContext: (config: AuthUIConfig, discovered?: DiscoveredConfig) => C
 ### `resolveLocalization` (const)
 
 ```ts
-const resolveLocalization: (overrides?: Partial<Localization>) => Localization;
+const resolveLocalization: (overrides?: Partial<Localization>, locale?: string, localizations?: Readonly<Record<string, Partial<Localization>>>) => Localization;
 ```
 
 ### `resolveThemeVariables` (const)
@@ -7077,7 +7089,7 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 ### `AuthUIProvider` (const)
 
 ```ts
-const AuthUIProvider: ({ authClient, avatar, basePath, children, discover, forgotPassword, Link, localization, nav, onError, onSessionChange, organization, password, plugins, redirects, social, theme, viewPaths, }: AuthUIProviderProps) => ReactElement;
+const AuthUIProvider: ({ authClient, avatar, basePath, children, discover, forgotPassword, Link, locale, localization, localizations, nav, onError, onSessionChange, organization, password, plugins, redirects, social, theme, viewPaths, }: AuthUIProviderProps) => ReactElement;
 ```
 
 ### `AuthUIProviderProps` (interface)
@@ -7149,6 +7161,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `AvatarUploadState` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `BUILT_IN_LOCALIZATIONS` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -8834,6 +8850,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `BUILT_IN_LOCALIZATIONS` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `BackupCodeSignInField` (type)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -10516,6 +10536,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `BUILT_IN_LOCALIZATIONS` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `BackupCodeSignInField` (type)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -12147,6 +12171,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `BUILT_IN_LOCALIZATIONS` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `BackupCodeSignInField` (type)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -13506,7 +13534,9 @@ interface AuthUIProviderProps {
     discover?: boolean;
     forgotPassword?: AuthUIConfig["forgotPassword"];
     Link?: Component;
+    locale?: string;
     localization?: Partial<Localization>;
+    localizations?: Record<string, Partial<Localization>>;
     nav?: NavAdapter;
     onError?: (error: unknown) => void;
     onSessionChange?: () => void;
@@ -13576,6 +13606,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `AvatarUploadState` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `BUILT_IN_LOCALIZATIONS` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
