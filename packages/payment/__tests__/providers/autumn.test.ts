@@ -152,6 +152,24 @@ describe("autumn adapter", () => {
         expect(calls.find((call) => call.name === "attach")).toBeDefined();
     });
 
+    it("treats null metadata from an untyped caller as none", async () => {
+        expect.assertions(1);
+
+        const calls: RecordedCall[] = [];
+        const adapter = createAutumnAdapter({ client: () => makeClient(calls), webhookSecret: SECRET });
+
+        await adapter.createCheckout({
+            // An untyped caller's `null`, which the check must tolerate.
+            metadata: null as unknown as undefined,
+            mode: "subscription",
+            priceId: "pro",
+            referenceId: "user_1",
+            successUrl: "https://x/ok",
+        });
+
+        expect(calls.find((call) => call.name === "attach")).toBeDefined();
+    });
+
     it("reports usage through track keyed on the reference", async () => {
         expect.assertions(3);
 

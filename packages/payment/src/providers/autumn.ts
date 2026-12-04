@@ -399,7 +399,8 @@ export const createAutumnAdapter = (options: AutumnAdapterOptions): PaymentAdapt
                 );
             }
 
-            if (input.metadata !== undefined && Object.keys(input.metadata).length > 0) {
+            // `?? {}`: untyped callers send `null` for "no metadata", which must not crash `Object.keys`.
+            if (Object.keys(input.metadata ?? {}).length > 0) {
                 throw new LunoraPaymentError("VALIDATION_ERROR", "autumn checkout: `metadata` is not supported; Autumn keys the purchase on the customer id");
             }
 
