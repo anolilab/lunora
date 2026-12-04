@@ -35,10 +35,11 @@ describe("blockingFindingsMessage", () => {
 });
 
 describe("reportCodegenFindings", () => {
-    it("counts findings accepted by an inline directive in one line instead of printing each", () => {
+    it("counts findings accepted by an inline directive in one info line instead of printing each", () => {
         expect.assertions(4);
 
         const errors: string[] = [];
+        const infos: string[] = [];
         const warnings: string[] = [];
         const reason = { file: "lunora/a.ts", line: 1, reason: "single-tenant demo" };
         const accepted = [
@@ -48,12 +49,26 @@ describe("reportCodegenFindings", () => {
 
         reportCodegenFindings(
             { advisories: [...accepted, errorAdvisory("open_rule")], platformDiagnostics: [] },
-            { error: (message) => errors.push(message), warn: (message) => warnings.push(message) },
+            { error: (message) => errors.push(message), info: (message) => infos.push(message), warn: (message) => warnings.push(message) },
         );
 
-        expect(errors).toHaveLength(1);
-        expect(errors[0]).toContain("open_rule");
-        expect(warnings).toHaveLength(1);
-        expect(warnings[0]).toContain("2 advisory findings suppressed by lunora-advisor-exempt");
+        expect(errors).toStrictEqual([expect.stringContaining("open_rule")]);
+        expect(warnings).toHaveLength(0);
+        expect(infos).toHaveLength(1);
+        expect(infos[0]).toContain("2 advisory findings suppressed by lunora-advisor-exempt");
+    });
+
+    it("falls back to warn for the count when the logger has no info channel", () => {
+        expect.assertions(1);
+
+        const warnings: string[] = [];
+        const reason = { file: "lunora/a.ts", line: 1, reason: "single-tenant demo" };
+
+        reportCodegenFindings(
+            { advisories: [{ ...errorAdvisory("accepted_rule"), suppressed: reason }], platformDiagnostics: [] },
+            { error: () => undefined, warn: (message) => warnings.push(message) },
+        );
+
+        expect(warnings).toStrictEqual([expect.stringContaining("1 advisory finding suppressed by lunora-advisor-exempt")]);
     });
 });
