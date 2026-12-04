@@ -932,8 +932,9 @@ const signIns = await readAuthAuditLog(executor, { event: "sign-in", limit: 100 
 ```
 
 Already have your own better-auth `hooks.after` (or `hooks.before`)? Don't set the
-audit hook by hand. Wrap the options with `withAuthAudit`: it runs your hook first,
-then records the row, and returns your hook's result untouched. It also registers
+audit hooks by hand. Wrap the options with `withAuthAudit`: after a request it runs
+your `hooks.after` first, then records the row, and returns your hook's result
+untouched; before a request its capture runs ahead of your `hooks.before`. It also registers
 the retention and `onRecord` settings so admin-plane rows use them:
 
 ```ts

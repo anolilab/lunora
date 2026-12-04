@@ -4,7 +4,7 @@ import { memoryAdapter } from "better-auth/adapters/memory";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createAuthAuditReader, createAuthAuditWriter } from "../src/audit";
-import { authAuditHook, withAuthAudit } from "../src/audit-hooks";
+import { authAuditBeforeHook, authAuditHook, withAuthAudit } from "../src/audit-hooks";
 import { createAuth } from "../src/create-auth";
 import type { SqlExecutor } from "../src/sql-store";
 
@@ -173,30 +173,27 @@ describe(createAuthAuditWriter, () => {
         await expect(createAuthAuditReader(executor).read({})).resolves.toHaveLength(1);
     });
 
-    it("warns when an audit hook exists but the instance's after hook is not it", () => {
+    it("warns when the instance installed the audit before hook but its after hook is not the audit hook", () => {
         expect.assertions(1);
 
         const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
-        authAuditHook({ executor });
         // The app set its own `hooks.after` over the audit hook: its retention and onRecord are out of reach.
-        createAuthAuditWriter(executor, { options: { hooks: { after: async () => undefined } } });
+        createAuthAuditWriter(executor, { options: { hooks: { after: async () => undefined, before: authAuditBeforeHook() } } });
 
         expect(warn).toHaveBeenCalledWith(expect.stringContaining("withAuthAudit(options"));
 
         warn.mockRestore();
     });
 
-    it("stays quiet about an app's own after hook when no audit hook was ever built", async () => {
+    it("stays quiet about an app's own after hook when the instance never installed the audit trail", () => {
         expect.assertions(1);
 
-        // A fresh module graph: the tests above built audit hooks, and that record is per isolate.
-        vi.resetModules();
-
-        const { createAuthAuditWriter: freshWriter } = await import("../src/audit");
         const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
-        freshWriter(executor, { options: { hooks: { after: async () => undefined } } });
+        // An audit hook built elsewhere in the isolate says nothing about this instance.
+        authAuditHook({ executor });
+        createAuthAuditWriter(executor, { options: { hooks: { after: async () => undefined } } });
 
         expect(warn).not.toHaveBeenCalled();
 

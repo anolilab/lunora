@@ -13,19 +13,23 @@ interface AuditHookSinkConfig extends AppendAuthAuditOptions {
 const AUDIT_HOOK_CONFIGS = new WeakMap<object, AuditHookSinkConfig>();
 
 /**
- * Whether this isolate built any audit hook. An unregistered `hooks.after` only loses settings when an audit hook
- * exists to lose them from; an app that never built one just has its own hook, which is not worth a warning.
+ * The audit `hooks.before` functions, as installed by `authAuditBeforeHook` or composed by `withAuthAudit`. An
+ * instance whose `hooks.before` is one of these meant to run the audit trail, so an unreadable `hooks.after` beside
+ * it has shadowed the audit hook; one without it never installed the trail, and its own after hook is no concern.
  */
-let auditHookBuilt = false;
+const AUDIT_BEFORE_HOOKS = new WeakSet<object>();
 
 const registerAuditHookConfig = (hook: object, config: AuditHookSinkConfig): void => {
     AUDIT_HOOK_CONFIGS.set(hook, config);
-    auditHookBuilt = true;
+};
+
+const registerAuditBeforeHook = (hook: object): void => {
+    AUDIT_BEFORE_HOOKS.add(hook);
 };
 
 const auditHookConfigOf = (hook: object): AuditHookSinkConfig | undefined => AUDIT_HOOK_CONFIGS.get(hook);
 
-const anyAuditHookBuilt = (): boolean => auditHookBuilt;
+const isAuditBeforeHook = (hook: object): boolean => AUDIT_BEFORE_HOOKS.has(hook);
 
-export { anyAuditHookBuilt, auditHookConfigOf, registerAuditHookConfig };
+export { auditHookConfigOf, isAuditBeforeHook, registerAuditBeforeHook, registerAuditHookConfig };
 export type { AuditHookSinkConfig };
