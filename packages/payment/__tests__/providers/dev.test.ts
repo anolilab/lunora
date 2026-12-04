@@ -558,6 +558,27 @@ describe("dev payment provider", () => {
             expect(session?.refundedAmount).toStrictEqual(money(1500, "USD"));
         });
 
+        it("reports a lost dispute apart from refunds, so reconcile does not count it twice", async () => {
+            expect.assertions(3);
+
+            const h = harness();
+            const checkout = await h.payment.createCheckout({ mode: "payment", priceId: "price_once", referenceId: "user_1", successUrl: SUCCESS });
+
+            await post(h, `/checkout/${checkout.id}/pay`);
+
+            const dispute = await h.provider.emit({
+                data: { amount: money(500, "USD"), refundId: "dp_1", reversal: "dispute", sessionId: checkout.id },
+                type: "payment.refunded",
+            });
+
+            await h.payment.handleWebhook(new Request(`${BASE}/payment/webhook`, { body: dispute.body, headers: dispute.headers, method: "POST" }));
+            await reconcile({ adapter: h.provider.adapter, paymentSessionIds: [checkout.id], singleSubscriptionPerReference: false, store: h.store });
+
+            await expect(h.provider.adapter.getPaymentStatus(checkout.id)).resolves.toMatchObject({ refundedAmount: money(0, "USD") });
+            await expect(sessionField(h, checkout.id, "refundedAmount")).resolves.toStrictEqual(money(500, "USD"));
+            await expect(sessionField(h, checkout.id, "disputedAmount")).resolves.toStrictEqual(money(500, "USD"));
+        });
+
         it("books a refund issued through the facade, partial then the rest", async () => {
             expect.assertions(3);
 

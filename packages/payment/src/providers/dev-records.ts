@@ -48,6 +48,8 @@ interface BookedRefundRecord {
     readonly amount: MoneyJSON;
     readonly id: string;
     readonly requested: { readonly amount?: MoneyJSON; readonly kind: "absolute" | "delta" };
+    /** A lost dispute rather than a refund: a provider's refunded total leaves it out, as the app's reconcile expects. */
+    readonly reversal?: "dispute";
 }
 
 interface PaymentRecord {

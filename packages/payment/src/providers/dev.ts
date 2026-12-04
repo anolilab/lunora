@@ -169,17 +169,27 @@ const toSubscription = (record: SubscriptionRecord, updatedAt: number): Subscrip
 };
 
 const toPayment = (record: PaymentRecord): PaymentSession => {
+    // The record's total counts disputes too, so the remainder stays right; what a provider reports counts refunds only,
+    // and the app's reconcile adds its own disputed amount on top.
+    let disputed = zeroMoney(fromMoneyJSON(record.refundedAmount).currency);
+
+    for (const refund of record.bookedRefunds) {
+        if (refund.reversal === "dispute") {
+            disputed = addMoney(disputed, fromMoneyJSON(refund.amount));
+        }
+    }
+
     return {
         amount: fromMoneyJSON(record.amount),
         bookedRefunds: record.bookedRefunds.map((refund) => {
-            return { amount: fromMoneyJSON(refund.amount), id: refund.id };
+            return { amount: fromMoneyJSON(refund.amount), id: refund.id, ...(refund.reversal === undefined ? {} : { reversal: refund.reversal }) };
         }),
         capturedAmount: fromMoneyJSON(record.capturedAmount),
         createdAt: record.createdAt,
         id: record.id,
         provider: "dev",
         referenceId: record.referenceId,
-        refundedAmount: fromMoneyJSON(record.refundedAmount),
+        refundedAmount: subtractMoney(fromMoneyJSON(record.refundedAmount), disputed),
         state: record.state,
         updatedAt: record.updatedAt,
     };
@@ -191,6 +201,7 @@ const withRefund = (
     refundId: string,
     amount: Money,
     requested: BookedRefundRecord["requested"],
+    reversal?: "dispute",
 ): { booked: Money; record: PaymentRecord } => {
     const remaining = remainingToRefund(record);
     const booked = compareMoney(amount, remaining) > 0 ? remaining : amount;
@@ -200,7 +211,7 @@ const withRefund = (
         booked,
         record: {
             ...record,
-            bookedRefunds: [...record.bookedRefunds, { amount: toMoneyJSON(booked), id: refundId, requested }],
+            bookedRefunds: [...record.bookedRefunds, { amount: toMoneyJSON(booked), id: refundId, requested, ...(reversal === undefined ? {} : { reversal }) }],
             refundedAmount: toMoneyJSON(refunded),
             state: compareMoney(refunded, fromMoneyJSON(record.capturedAmount)) >= 0 ? "refunded" : "partially_refunded",
         },
@@ -477,10 +488,13 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
 
         const increment = refundIncrement(existing, data, remaining);
         const refundId = data.refundId ?? newId("re");
-        const { booked, record } = withRefund(existing, refundId, increment ?? remaining, {
-            amount: data.amount === undefined ? undefined : toMoneyJSON(data.amount),
-            kind,
-        });
+        const { booked, record } = withRefund(
+            existing,
+            refundId,
+            increment ?? remaining,
+            { amount: data.amount === undefined ? undefined : toMoneyJSON(data.amount), kind },
+            data.reversal,
+        );
 
         return {
             at,
