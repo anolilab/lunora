@@ -258,18 +258,19 @@ describe("discovery through createWorker, DO mode", () => {
     });
 
     // A generated worker builds its options again for every new `env`. The paths
-    // codegen passes come from `authDiscoveryPathsFor`, so the declaration's
-    // `options(env)` — which rebuilds every plugin — runs once, not per request.
+    // codegen passes come from `authDiscoveryPathsFor`, memoised on the options
+    // object the app awaited once, so the plugins are walked once, not per request.
     it("derives the paths once across many framework-mode requests", async () => {
         expect.assertions(2);
 
         const authDo = new LunoraAuthDO({ storage: createDoStorage(new DatabaseSync(":memory:")) }, () => mcpOptions(), { internalSecret: INTERNAL_SECRET });
-        const declaration = { options: vi.fn<(env: unknown) => LunoraAuthOptions>(() => mcpOptions()) };
+        const resolved = mcpOptions();
+        const derive = vi.fn<typeof authDiscoveryPathsFor>(authDiscoveryPathsFor);
         const worker = withFrameworkWorker(
             () => new Response(null, { status: 404 }),
-            (env) => {
+            () => {
                 const wiring = createDoAuthWiring({
-                    discoveryPaths: authDiscoveryPathsFor(declaration, env),
+                    discoveryPaths: derive(resolved),
                     internalSecret: INTERNAL_SECRET,
                     namespace: {
                         get: () => {
@@ -286,6 +287,6 @@ describe("discovery through createWorker, DO mode", () => {
         const responses = await Promise.all([PRM_PATH, AS_PATH, PRM_PATH, AS_PATH, PRM_PATH].map(async (path) => await get(worker, path)));
 
         expect(responses.map((response) => response.status)).toStrictEqual([200, 200, 200, 200, 200]);
-        expect(declaration.options).toHaveBeenCalledTimes(1);
+        expect(new Set(derive.mock.results.map((result) => result.value)).size).toBe(1);
     });
 });

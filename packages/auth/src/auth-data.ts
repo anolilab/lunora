@@ -360,6 +360,12 @@ interface AuthDataSchema {
     readonly tables: Readonly<Record<string, { readonly shape: Readonly<Record<string, unknown>> }>>;
 }
 
+/** Which of Lunora's two D1 email backfills to skip, for an app that runs its own; both default to `true`. */
+interface AuthBackfills {
+    canonicalEmail?: boolean;
+    invitationEmail?: boolean;
+}
+
 /** What {@link prepareAuthData} may do before the data steps, and which of them it runs. */
 interface PrepareAuthDataOptions {
     /**
@@ -435,5 +441,5 @@ const prepareAuthData = async (executor: SqlExecutor, options: LunoraAuthOptions
     });
 };
 
-export type { AuthDataSchema, PrepareAuthDataOptions };
+export type { AuthBackfills, AuthDataSchema, PrepareAuthDataOptions };
 export { backfillPass, dropLegacyIssuerOnce, prepareAuthData, prepareAuthDataFor };

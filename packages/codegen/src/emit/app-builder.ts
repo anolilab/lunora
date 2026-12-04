@@ -55,7 +55,7 @@ interface HyperdriveGlobalDeclaration<Env> {
         : []),
     ...(options.hasAuth
         ? [
-              `/** \`.auth(...)\` declaration — better-auth options plus the storage the adapter reads. Give it \`d1\` (the default) or \`namespace\` (a Durable Object that hosts the auth tables), never both. The builder owns the lazy build + \`ensureMigrated\` dance and wires \`authHandler\` / \`resolveIdentity\` / \`authAdmin\`. */
+              `/** \`.auth(...)\` declaration — better-auth options plus the storage the adapter reads. Give it \`d1\` (the default) or \`namespace\` (a Durable Object that hosts the auth tables), never both. The builder owns the lazy build and wires \`authHandler\` / \`resolveIdentity\` / \`authAdmin\`. With \`d1\`, when the schema declares every auth table the instance needs as a D1 \`.global()\` table (\`authTables(resolveAuthOptions(options))\`), the builder provisions them, runs Lunora's data steps (no better-auth migrator) and serves through \`lunoraD1Adapter\`; when it declares none, it runs better-auth's migrator; when it declares some, it runs the migrator and logs the missing tables once. */
 interface AuthDeclaration<Env> {
     /** The D1 binding the auth SQL adapter is wired over (via \`lunoraD1Adapter\`). Omit only when using \`namespace\`. */
     d1?: Selector<Env, unknown>;
@@ -65,8 +65,10 @@ interface AuthDeclaration<Env> {
     objectName?: Selector<Env, string>;
     /** The auth Durable Object namespace — the DO-backed mode. Needed for \`@better-auth/scim\`, which requires native transactions that D1 has none of. The object owns the auth tables, so \`/api/auth/*\` and identity resolution both go through it. Typed as \`AuthNamespaceLike\` because \`createDoAuthWiring\` resolves through \`idFromName\` + \`get\` and has no \`getByName\` fallback — both members are load-bearing here, and \`ShardNamespaceLike\` leaves both optional. */
     namespace?: Selector<Env, AuthNamespaceLike>;
-    /** Build the better-auth options from \`env\` (secret, plugins, email/password, …). */
-    options: (env: Env) => LunoraAuthOptions;
+    /** Skip a data backfill the app runs itself (each defaults to \`true\`). Applies to the D1 mode, on the schema path and on the migrator path; the Durable Object mode has none. */
+    backfills?: { canonicalEmail?: boolean; invitationEmail?: boolean };
+    /** Build the better-auth options from \`env\` (secret, plugins, email/password, …). May return a promise, so the app can \`import()\` its auth module here and keep it out of the startup closure. Awaited once per init, and that result is the one every instance of the init is built from. */
+    options: (env: Env) => LunoraAuthOptions | Promise<LunoraAuthOptions>;
 }`,
           ]
         : []),
@@ -192,7 +194,7 @@ const buildMethodBlocks = (options: ResolvedAppOptions): string[] => [
           ]),
     ...(options.hasAuth
         ? [
-              `    /** Wire better-auth — the builder lazily builds the instance, runs \`ensureMigrated\`, and dispatches \`/api/auth/*\` inside the worker (instrumented for the auth-failure SLO). Pass \`d1\` for the D1-backed default, or \`namespace\` + \`internalSecret\` to host the auth tables in a Durable Object (what \`@better-auth/scim\` needs). */
+              `    /** Wire better-auth — the builder lazily builds the instance (provisioning from the schema or running \`ensureMigrated\`) and dispatches \`/api/auth/*\` inside the worker (instrumented for the auth-failure SLO). Pass \`d1\` for the D1-backed default, or \`namespace\` + \`internalSecret\` to host the auth tables in a Durable Object (what \`@better-auth/scim\` needs). */
     public auth(declaration: AuthDeclaration<Env>): this {
         // Reject the ambiguous and the empty shapes here rather than at the first
         // request: with neither storage set, auth would silently never answer, and

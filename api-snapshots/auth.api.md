@@ -386,6 +386,15 @@ interface AuthBackfillStatus {
 }
 ```
 
+### `AuthBackfills` (interface)
+
+```ts
+interface AuthBackfills {
+    canonicalEmail?: boolean;
+    invitationEmail?: boolean;
+}
+```
+
 ### `AuthCapabilities` (interface)
 
 ```ts
@@ -605,6 +614,19 @@ interface AuthOrganization {
 }
 ```
 
+### `AuthOwnershipSchema` (interface)
+
+```ts
+interface AuthOwnershipSchema {
+    readonly tables: Readonly<Record<string, {
+        readonly shardMode?: {
+            readonly backend?: string;
+            readonly kind: string;
+        };
+    }>>;
+}
+```
+
 ### `AuthPage` (interface)
 
 ```ts
@@ -688,6 +710,19 @@ interface AuthStore {
     remove: (model: string, where: ReadonlyArray<AuthWhereClause>) => Promise<number>;
     update: (model: string, where: ReadonlyArray<AuthWhereClause>, values: AuthRow) => Promise<AuthRow[]>;
 }
+```
+
+### `AuthTableOwnership` (type)
+
+```ts
+type AuthTableOwnership = {
+    kind: "migrator";
+} | {
+    kind: "mixed";
+    undeclared: string[];
+} | {
+    kind: "schema";
+};
 ```
 
 ### `AuthTeam` (interface)
@@ -994,6 +1029,16 @@ interface ReadAuthAuditOptions {
 }
 ```
 
+### `SchemaOwnedAuthSettings` (interface)
+
+```ts
+interface SchemaOwnedAuthSettings {
+    backfills?: AuthBackfills;
+    provision: NonNullable<PrepareAuthDataOptions["provision"]>;
+    schema: AuthDataSchema;
+}
+```
+
 ### `SessionIdentity` (type)
 
 ```ts
@@ -1162,9 +1207,7 @@ const authDiscoveryPaths: (options: LunoraAuthOptions) => ReadonlyArray<string>;
 ### `authDiscoveryPathsFor` (const)
 
 ```ts
-const authDiscoveryPathsFor: <Env>(declaration: {
-    options: (env: Env) => LunoraAuthOptions;
-}, env: Env) => ReadonlyArray<string>;
+const authDiscoveryPathsFor: (options: LunoraAuthOptions) => ReadonlyArray<string>;
 ```
 
 ### `authDoColumnAdditions` (const)
@@ -1183,6 +1226,12 @@ const authDoSchemaStatements: (options: LunoraAuthOptions) => string[];
 
 ```ts
 const authTableNames: (options: LunoraAuthOptions) => string[];
+```
+
+### `authTableOwnership` (const)
+
+```ts
+const authTableOwnership: (options: LunoraAuthOptions, schema: AuthOwnershipSchema) => AuthTableOwnership;
 ```
 
 ### `authTables` (const)
@@ -1270,6 +1319,12 @@ const createDoAuthWiring: (options: DoAuthWiringOptions) => DoAuthWiring;
 
 ```ts
 const createMemoryAuthStore: () => AuthStore;
+```
+
+### `createSchemaOwnedAuth` (const)
+
+```ts
+const createSchemaOwnedAuth: (binding: Parameters<typeof d1Executor>[0], options: LunoraAuthOptions, settings: SchemaOwnedAuthSettings) => Promise<LunoraAuth>;
 ```
 
 ### `createSignUpInvitation` (const)
@@ -1653,7 +1708,7 @@ const createMigrationAuth: (options: LunoraAuthOptions) => LunoraAuth;
 ```ts
 const ensureMigrated: (auth: LunoraAuth | {
     options: LunoraAuthOptions;
-}) => Promise<void>;
+}, backfills?: AuthBackfills) => Promise<void>;
 ```
 
 ## `@lunora/auth/plugins`
@@ -2191,6 +2246,10 @@ Re-exported from `@lunora/auth` — signature tracked in that section.
 
 Re-exported from `@lunora/auth` — signature tracked in that section.
 
+### `authTableOwnership` (const)
+
+Re-exported from `@lunora/auth` — signature tracked in that section.
+
 ### `createAuth` (const)
 
 Re-exported from `@lunora/auth` — signature tracked in that section.
@@ -2208,6 +2267,10 @@ Re-exported from `@lunora/auth` — signature tracked in that section.
 Re-exported from `@lunora/auth` — signature tracked in that section.
 
 ### `createDoAuthWiring` (const)
+
+Re-exported from `@lunora/auth` — signature tracked in that section.
+
+### `createSchemaOwnedAuth` (const)
 
 Re-exported from `@lunora/auth` — signature tracked in that section.
 

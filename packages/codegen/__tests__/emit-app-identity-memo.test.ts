@@ -41,7 +41,7 @@ const prepare = async (memo: typeof memoizeIdentity = memoizeIdentity, authDecla
     }
 
     // codeql[js/bad-code-sanitization] -- test-local literal rendered by codegen and compiled in-process, not user input
-    const program = `export const build = (memoizeIdentity, identityMemos, options, env, authDeclaration, effectiveCookieCache) => { ${match[1]} return options.resolveIdentity; };`;
+    const program = `export const build = (memoizeIdentity, identityMemos, options, env, getAuthOptions, effectiveCookieCache) => { ${match[1]} return options.resolveIdentity; };`;
     // codeql[js/bad-code-sanitization] -- test-local literal rendered by codegen and compiled in-process, not user input
     const compiled = transformSync(program, { loader: "ts" }).code;
     const file = join(scratch, `memo-${randomUUID()}.mjs`);
@@ -54,7 +54,7 @@ const prepare = async (memo: typeof memoizeIdentity = memoizeIdentity, authDecla
             identityMemos: WeakMap<object, unknown>,
             options: { resolveIdentity: Resolver },
             env: object,
-            authDeclaration: Declaration | undefined,
+            getAuthOptions: () => ReturnType<Declaration["options"]> | null,
             cookieCacheOf: typeof effectiveCookieCache,
         ) => Resolver;
     };
@@ -63,7 +63,14 @@ const prepare = async (memo: typeof memoizeIdentity = memoizeIdentity, authDecla
 
     return {
         build: (inner, env = defaultEnv, store = assembled) =>
-            loaded.build(memo, store, { resolveIdentity: inner }, env, authDeclaration, effectiveCookieCache),
+            loaded.build(
+                memo,
+                store,
+                { resolveIdentity: inner },
+                env,
+                () => (authDeclaration === undefined ? {} : authDeclaration.options(env)),
+                effectiveCookieCache,
+            ),
     };
 };
 

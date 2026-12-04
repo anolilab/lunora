@@ -37,7 +37,7 @@ export type {
 export { appendAuthAuditEntry, AUTH_AUDIT_TABLE, createAuthAuditReader, createAuthAuditWriter, ensureAuthAuditTable, readAuthAuditLog } from "./audit";
 export type { AuthAuditHookConfig } from "./audit-hooks";
 export { authAuditBeforeHook, authAuditHook, buildAuditEntry, eventForPath, registerAuthAuditHook, withAuthAudit } from "./audit-hooks";
-export type { AuthDataSchema, PrepareAuthDataOptions } from "./auth-data";
+export type { AuthBackfills, AuthDataSchema, PrepareAuthDataOptions } from "./auth-data";
 export { prepareAuthData } from "./auth-data";
 export type { AuthDoOptions, AuthDoState } from "./auth-do";
 export {
@@ -75,6 +75,8 @@ export { legacyIssuerCleanupStatements } from "./legacy-issuer";
 export type { LunoraAuthApiContext, WithAuthPluginsMiddleware, WithAuthPluginsOptions } from "./middleware";
 export { LunoraAuthHeadersError, withAuthPlugins } from "./middleware";
 export { default as authTables } from "./schema";
+export type { AuthOwnershipSchema, AuthTableOwnership, SchemaOwnedAuthSettings } from "./schema-owned";
+export { authTableOwnership, createSchemaOwnedAuth } from "./schema-owned";
 export type { SessionPolicy } from "./session";
 export { sessionPresets, validateSessionPolicy } from "./session";
 export type { SessionIdentity } from "./session-identity";

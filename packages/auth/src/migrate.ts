@@ -4,6 +4,7 @@ import { betterAuth } from "better-auth";
 import { getAdapter } from "better-auth/db/adapter";
 import { getMigrations } from "better-auth/db/migration";
 
+import type { AuthBackfills } from "./auth-data";
 import { backfillPass, dropLegacyIssuerOnce, prepareAuthDataFor } from "./auth-data";
 import { authCanonicalEmailColumn, backfillCanonicalEmailsThroughAdapter, warnDuplicates } from "./canonical-email";
 import type { LunoraAuth, LunoraAuthOptions } from "./create-auth";
@@ -137,6 +138,9 @@ const migrating = new WeakMap<object, Promise<void>>();
  * number of pages per call, resumed by the next) and the ISO-date conversion (`convertAuthDatesOnce`);
  * on any other database, the backfills through better-auth's adapter. None of them rejects the call.
  *
+ * `backfills.canonicalEmail` / `invitationEmail` (default `true`) skip those two D1 backfills for an app that
+ * runs its own; they do not apply to a non-D1 database.
+ *
  * Use this when better-auth's migrator owns the auth tables. When they are declared in the app's
  * Lunora schema (`authTables(options)` as `.global()` tables) the migrator cannot run over the
  * adapter — this throws `AUTH_MIGRATOR_UNSUPPORTED` for one — so call `prepareAuthData` instead.
@@ -145,7 +149,7 @@ const migrating = new WeakMap<object, Promise<void>>();
  * via `compileMigrationsSql` + `wrangler d1 execute`; this helper exists for
  * dev/playground and small deployments.
  */
-export const ensureMigrated = async (auth: LunoraAuth | { options: LunoraAuthOptions }): Promise<void> => {
+export const ensureMigrated = async (auth: LunoraAuth | { options: LunoraAuthOptions }, backfills: AuthBackfills = {}): Promise<void> => {
     const { options: given } = auth;
 
     assertMigratableDatabase(given);
@@ -179,7 +183,10 @@ export const ensureMigrated = async (auth: LunoraAuth | { options: LunoraAuthOpt
     await run;
 
     await (isD1Database(options.database)
-        ? prepareAuthDataFor(given, d1Executor(options.database), options)
+        ? prepareAuthDataFor(given, d1Executor(options.database), options, {
+              canonicalEmails: backfills.canonicalEmail ?? true,
+              invitationEmails: backfills.invitationEmail ?? true,
+          })
         : backfillPass(given, async () => backfillThroughAdapter(options)));
 };
 

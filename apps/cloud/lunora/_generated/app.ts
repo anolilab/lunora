@@ -4,7 +4,7 @@
 import type { AuthNamespaceLike, LunoraAuth, LunoraAuthOptions } from "@lunora/auth";
 import type * as LunoraAuthModule from "./authModule.js";
 import type { D1CtxDbOptions, D1DatabaseLike, D1Exec } from "@lunora/d1";
-import { abortStagedGlobalRows, applyCdcChanges, applySqlMigrationFiles, commitStagedGlobalRows, createD1CtxDb, emitD1QueryCost, exportGlobalRows, facetGlobalColumn, importGlobalRows, listGlobalTables, readD1CdcChanges, readGlobalTablePage, retryingExec, stageGlobalRows } from "@lunora/d1";
+import { abortStagedGlobalRows, applyCdcChanges, applySqlMigrationFiles, commitStagedGlobalRows, createD1CtxDb, emitD1QueryCost, exportGlobalRows, facetGlobalColumn, importGlobalRows, listGlobalTables, readD1CdcChanges, readGlobalTablePage, retryingExec, runD1GlobalTableMigrationsOnce, stageGlobalRows } from "@lunora/d1";
 import { createKvIntrospectorFromEnv } from "@lunora/bindings/kv";
 import type { DurableObjectNamespaceLike } from "@lunora/scheduler";
 import { createScheduler } from "@lunora/scheduler";
@@ -54,7 +54,7 @@ interface GlobalDeclaration<Env> {
     origin?: Selector<Env, string>;
 }
 
-/** `.auth(...)` declaration — better-auth options plus the storage the adapter reads. Give it `d1` (the default) or `namespace` (a Durable Object that hosts the auth tables), never both. The builder owns the lazy build + `ensureMigrated` dance and wires `authHandler` / `resolveIdentity` / `authAdmin`. */
+/** `.auth(...)` declaration — better-auth options plus the storage the adapter reads. Give it `d1` (the default) or `namespace` (a Durable Object that hosts the auth tables), never both. The builder owns the lazy build and wires `authHandler` / `resolveIdentity` / `authAdmin`. With `d1`, when the schema declares every auth table the instance needs as a D1 `.global()` table (`authTables(resolveAuthOptions(options))`), the builder provisions them, runs Lunora's data steps (no better-auth migrator) and serves through `lunoraD1Adapter`; when it declares none, it runs better-auth's migrator; when it declares some, it runs the migrator and logs the missing tables once. */
 interface AuthDeclaration<Env> {
     /** The D1 binding the auth SQL adapter is wired over (via `lunoraD1Adapter`). Omit only when using `namespace`. */
     d1?: Selector<Env, unknown>;
@@ -64,8 +64,10 @@ interface AuthDeclaration<Env> {
     objectName?: Selector<Env, string>;
     /** The auth Durable Object namespace — the DO-backed mode. Needed for `@better-auth/scim`, which requires native transactions that D1 has none of. The object owns the auth tables, so `/api/auth/*` and identity resolution both go through it. Typed as `AuthNamespaceLike` because `createDoAuthWiring` resolves through `idFromName` + `get` and has no `getByName` fallback — both members are load-bearing here, and `ShardNamespaceLike` leaves both optional. */
     namespace?: Selector<Env, AuthNamespaceLike>;
-    /** Build the better-auth options from `env` (secret, plugins, email/password, …). */
-    options: (env: Env) => LunoraAuthOptions;
+    /** Skip a data backfill the app runs itself (each defaults to `true`). Applies to the D1 mode, on the schema path and on the migrator path; the Durable Object mode has none. */
+    backfills?: { canonicalEmail?: boolean; invitationEmail?: boolean };
+    /** Build the better-auth options from `env` (secret, plugins, email/password, …). May return a promise, so the app can `import()` its auth module here and keep it out of the startup closure. Awaited once per init, and that result is the one every instance of the init is built from. */
+    options: (env: Env) => LunoraAuthOptions | Promise<LunoraAuthOptions>;
 }
 
 /** The composed app: a Cloudflare module worker (`fetch` / `scheduled` / optional `email`) plus the `ShardDO` class binding. */
@@ -74,6 +76,8 @@ interface ComposedApp extends LunoraWorker {
     email?: (message: unknown, env: unknown, context: ExecutionContextLike) => Promise<void>;
     /** The generated shard Durable Object class — re-export it as a named export so wrangler can bind it. */
     ShardDO: ReturnType<typeof createShardDO>;
+    /** The D1-mode auth request instance, once the single-flighted init has finished; `null` in Durable Object mode (better-auth runs inside the object) and when `.auth()` was never called. Rejects when the init failed. */
+    getAuth: (env: unknown) => Promise<LunoraAuth | null>;
 }
 
 /**
@@ -165,7 +169,7 @@ class AppBuilder<Env extends object> {
         return this;
     }
 
-    /** Wire better-auth — the builder lazily builds the instance, runs `ensureMigrated`, and dispatches `/api/auth/*` inside the worker (instrumented for the auth-failure SLO). Pass `d1` for the D1-backed default, or `namespace` + `internalSecret` to host the auth tables in a Durable Object (what `@better-auth/scim` needs). */
+    /** Wire better-auth — the builder lazily builds the instance (provisioning from the schema or running `ensureMigrated`) and dispatches `/api/auth/*` inside the worker (instrumented for the auth-failure SLO). Pass `d1` for the D1-backed default, or `namespace` + `internalSecret` to host the auth tables in a Durable Object (what `@better-auth/scim` needs). */
     public auth(declaration: AuthDeclaration<Env>): this {
         // Reject the ambiguous and the empty shapes here rather than at the first
         // request: with neither storage set, auth would silently never answer, and
@@ -342,6 +346,8 @@ class AppBuilder<Env extends object> {
         // the same isolate reuses them.
         let worker: LunoraWorker | null = null;
         let auth: LunoraAuth | null = null;
+        // The options awaited by the init: every instance of the init and the worker options below read this one.
+        let authOptions: LunoraAuthOptions | null = null;
         let authInit: Promise<void> | null = null;
         // One memo per env for THIS assembled worker: every worker it builds reuses it, but a second
         // `assemble()` has its own auth closure and must not share.
@@ -352,6 +358,11 @@ class AppBuilder<Env extends object> {
                 return;
             }
 
+            // Awaited once per init: the instances below and the worker options read this one object.
+            const resolvedOptions = await this.authDeclaration.options(env);
+
+            authOptions = resolvedOptions;
+
             const d1 = this.authDeclaration.d1;
 
             // DO-backed mode builds no instance here: better-auth runs inside the
@@ -359,6 +370,29 @@ class AppBuilder<Env extends object> {
             // dialect-bound and cannot target DO storage).
             if (!d1) {
                 return;
+            }
+
+            // Who creates the auth tables: the schema (every table the instance needs is a `.global()` table),
+            // better-auth's migrator (none is), or neither completely (some are).
+            const { authTableOwnership, createSchemaOwnedAuth } = (await loadDeferredModules()).auth;
+            const ownership = authTableOwnership(resolvedOptions, schema);
+
+            if (ownership.kind === "schema") {
+                // The schema provisions the tables first, before anything else can create them with another shape,
+                // and the ctx-db's own sweep over this binding shares the run. No better-auth migrator is loaded.
+                const binding = d1(env) as never;
+
+                auth = await createSchemaOwnedAuth(binding, resolvedOptions, {
+                    backfills: this.authDeclaration.backfills,
+                    provision: (exec) => runD1GlobalTableMigrationsOnce(binding, exec as never, schema as never),
+                    schema,
+                });
+
+                return;
+            }
+
+            if (ownership.kind === "mixed") {
+                console.error(`[lunora] auth: the schema declares only some of the auth tables; better-auth's migrator will create the rest. Declare authTables(resolveAuthOptions(options)) in the schema to own them all. Not declared: ${ownership.undeclared.join(", ")}`);
             }
 
             // Apply the better-auth schema lazily on first request (raw-D1 Kysely
@@ -377,12 +411,12 @@ class AppBuilder<Env extends object> {
             // eager schema check runs BEFORE the migration, so one
             // "the auth tables do not match…" line on a cold start is expected.
             const { createAuth, lunoraD1Adapter } = (await loadDeferredModules()).auth;
-            const requestAuth = createAuth({ ...this.authDeclaration.options(env), database: lunoraD1Adapter(d1(env) as never) });
+            const requestAuth = createAuth({ ...resolvedOptions, database: lunoraD1Adapter(d1(env) as never) });
 
             // Loaded on first request, not at module evaluation: the migrator pulls in kysely and
             // the better-auth migrator, which would otherwise sit in the worker startup closure.
             const { createMigrationAuth, ensureMigrated } = await import("@lunora/auth/migrate");
-            await ensureMigrated(createMigrationAuth({ ...this.authDeclaration.options(env), database: d1(env) as never }));
+            await ensureMigrated(createMigrationAuth({ ...resolvedOptions, database: d1(env) as never }), this.authDeclaration.backfills);
 
             auth = requestAuth;
         };
@@ -413,10 +447,15 @@ class AppBuilder<Env extends object> {
                 },
             );
 
-        const buildWorker = (env: Env, deferred: DeferredModules): LunoraWorker => createWorker(this.buildWorkerOptions(env, () => auth, identityMemos, deferred));
+        const buildWorker = (env: Env, deferred: DeferredModules): LunoraWorker => createWorker(this.buildWorkerOptions(env, () => auth, () => authOptions, identityMemos, deferred));
 
         const composed: ComposedApp = {
             ShardDO,
+            getAuth: async (env: unknown): Promise<LunoraAuth | null> => {
+                await ensureAuth(env as Env);
+
+                return auth;
+            },
             fetch: async (request: Request, rawEnv: unknown, context: ExecutionContextLike): Promise<Response> => {
                 const env = rawEnv as Env;
                 const deferred = await loadDeferredModules();
@@ -457,7 +496,7 @@ class AppBuilder<Env extends object> {
     }
 
     /** Fan the recorded declarations into the worker-side `createWorker` options. */
-    private buildWorkerOptions(env: Env, getAuth: () => LunoraAuth | null, identityMemos: IdentityMemoStore, deferred: DeferredModules): WorkerOptions {
+    private buildWorkerOptions(env: Env, getAuth: () => LunoraAuth | null, getAuthOptions: () => LunoraAuthOptions | null, identityMemos: IdentityMemoStore, deferred: DeferredModules): WorkerOptions {
         const options: WorkerOptions = {
             aiChatBinding: (env as Record<string, unknown>)["AI"] as WorkerOptions["aiChatBinding"],
             aiOptInLevel: (env as Record<string, unknown>)["LUNORA_AI_OPT_IN"] as WorkerOptions["aiOptInLevel"],
@@ -591,13 +630,16 @@ class AppBuilder<Env extends object> {
         const authNamespace = authDeclaration?.namespace;
         const authD1 = authDeclaration?.d1;
 
-        if (authDeclaration && authNamespace) {
+        // The options the init awaited; `null` when it failed, which leaves the auth wiring out for that event.
+        const authOptions = getAuthOptions();
+
+        if (authDeclaration && authNamespace && authOptions) {
             // DO-backed mode. The auth tables live inside the object and DO storage is
             // unreachable from here, so better-auth runs in there and this worker talks
             // to it. `createDoAuthWiring` is a tested function in `@lunora/auth` rather
             // than more emitted code: request-path logic in generated output can only be
             // typechecked, never unit-tested.
-            const discoveryPaths = authDiscoveryPathsFor(authDeclaration, env);
+            const discoveryPaths = authDiscoveryPathsFor(authOptions);
             const internalSecret = authDeclaration.internalSecret?.(env);
             const namespace = authNamespace(env);
             const objectName = authDeclaration.objectName?.(env);
@@ -712,21 +754,21 @@ class AppBuilder<Env extends object> {
                     identityCacheMs = Number(identityCacheRaw);
                 }
 
-                // `options(env)` is application code. A scheduled, queue or serverQuery event must
-                // not fail to construct — and so never run — because that callback throws, so a
-                // throw is caught rather than escaping.
+                // Reading the policy must not make a scheduled, queue or serverQuery event fail to
+                // construct, so a throw is caught rather than escaping.
                 let defaultMs: number;
 
                 try {
-                    const declared = authDeclaration?.options(env);
+                    const declared = getAuthOptions();
                     // The cache createAuth actually runs with, which an unset `cookieCache` alone does not say: with
                     // `admin()` it is off, and the memo must not hold a banned user's identity in its place.
-                    const cookieCache = declared === undefined ? undefined : effectiveCookieCache(declared);
+                    const cookieCache = declared === null ? undefined : effectiveCookieCache(declared);
                     // better-auth's `maxAge` is in SECONDS; its own default is longer, so an unset one reads as 60.
                     const cookieCacheSeconds = typeof cookieCache?.maxAge === "number" && cookieCache.maxAge >= 0 ? cookieCache.maxAge : 60;
 
                     // A partial object without `enabled: true` has NO cookie cache, so the memo stays per-request there.
-                    defaultMs = cookieCache === undefined || cookieCache.enabled === true ? Math.min(60_000, cookieCacheSeconds * 1000) : 0;
+                    // Options the init never produced (it failed) have no policy to read: per-request, as when it is unreadable.
+                    defaultMs = declared !== null && (cookieCache === undefined || cookieCache.enabled === true) ? Math.min(60_000, cookieCacheSeconds * 1000) : 0;
                 } catch {
                     // The policy is unreadable. Fall back to PER-REQUEST memoisation, not the 60s
                     // window: a 60s cross-request cache would let a revoked session keep

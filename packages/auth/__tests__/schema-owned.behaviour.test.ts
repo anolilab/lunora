@@ -1,0 +1,183 @@
+import { DatabaseSync } from "node:sqlite";
+
+import { runD1GlobalTableMigrations } from "@lunora/d1";
+import type { TableDefinition } from "@lunora/server";
+import { defineSchema } from "@lunora/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { LunoraAuthOptions } from "../src/create-auth";
+import { resolveAuthOptions } from "../src/create-auth";
+import { admin } from "../src/plugins";
+import authTables from "../src/schema";
+import { authTableOwnership, createSchemaOwnedAuth } from "../src/schema-owned";
+import type { SqlExecutor } from "../src/sql-store";
+
+const options: LunoraAuthOptions = {
+    baseURL: "http://localhost:3000",
+    emailAndPassword: { enabled: true },
+    plugins: [admin()],
+    secret: "lunora-schema-owned-secret-lunora-schema-owned-secret",
+};
+
+// test-only credential for an in-memory better-auth instance, never a real secret
+const PASSWORD = "correct-horse-battery-staple"; // secret-scanner:allow
+
+type Tables = Record<string, TableDefinition>;
+
+const asGlobal = (tables: Tables, backend?: "hyperdrive"): Tables =>
+    Object.fromEntries(
+        Object.entries(tables).map(([name, table]) => [
+            name,
+            (table as unknown as { global: (settings?: { backend: string }) => TableDefinition }).global(backend === undefined ? undefined : { backend }),
+        ]),
+    );
+
+// `.global()` marks a table in place, so each schema gets tables of its own.
+const fresh = (): Tables => authTables(resolveAuthOptions(options));
+const schema = defineSchema(asGlobal(fresh()));
+
+/** A D1 binding over a real `node:sqlite` database: statements execute, so a missing table fails as it does on D1. */
+const fakeD1 = (database: DatabaseSync) => {
+    const statement = (query: string, values: unknown[] = []) => {
+        return {
+            all: async (): Promise<{ results: Record<string, unknown>[] }> => {
+                return { results: database.prepare(query).all(...(values as never[])) };
+            },
+            bind: (...bound: unknown[]) => statement(query, bound),
+            query,
+            run: async (): Promise<void> => {
+                database.prepare(query).run(...(values as never[]));
+            },
+            values,
+        };
+    };
+
+    return {
+        batch: async (statements: { query: string; values: unknown[] }[]): Promise<void> => {
+            database.exec("BEGIN");
+
+            try {
+                for (const { query, values } of statements) {
+                    database.prepare(query).run(...(values as never[]));
+                }
+
+                database.exec("COMMIT");
+            } catch (error) {
+                database.exec("ROLLBACK");
+
+                throw error;
+            }
+        },
+        prepare: (query: string) => statement(query),
+    };
+};
+
+describe("authTableOwnership", () => {
+    it("is `schema` when every table the resolved options need is a D1 .global() table", () => {
+        expect.assertions(1);
+
+        expect(authTableOwnership(options, defineSchema(asGlobal(fresh())))).toStrictEqual({ kind: "schema" });
+    });
+
+    it("is `migrator` when the schema declares none of them", () => {
+        expect.assertions(1);
+
+        expect(authTableOwnership(options, defineSchema({}))).toStrictEqual({ kind: "migrator" });
+    });
+
+    it("is `mixed`, naming the missing tables, when only some are declared", () => {
+        expect.assertions(2);
+
+        const withoutRateLimit = Object.fromEntries(Object.entries(fresh()).filter(([name]) => name !== "rateLimit"));
+        const ownership = authTableOwnership(options, defineSchema(asGlobal(withoutRateLimit)));
+
+        expect(ownership.kind).toBe("mixed");
+        expect(ownership).toHaveProperty("undeclared", ["rateLimit"]);
+    });
+
+    it("does not count a plain `authTables(options)` as complete: the durable rate limiter's table is needed too", () => {
+        expect.assertions(1);
+
+        expect(authTableOwnership(options, defineSchema(asGlobal(authTables(options)))).kind).toBe("mixed");
+    });
+
+    it("does not count a table that is not a D1 .global() table", () => {
+        expect.assertions(2);
+
+        expect(authTableOwnership(options, defineSchema(fresh())).kind).toBe("migrator");
+        expect(authTableOwnership(options, defineSchema(asGlobal(fresh(), "hyperdrive"))).kind).toBe("migrator");
+    });
+
+    it("drops the rate-limit table from the needed set when rate limiting is off", () => {
+        expect.assertions(1);
+
+        const withoutRateLimit = { ...options, plugins: [admin()], rateLimit: { enabled: false } } satisfies LunoraAuthOptions;
+
+        expect(authTableOwnership(withoutRateLimit, defineSchema(asGlobal(authTables(resolveAuthOptions(withoutRateLimit)))))).toStrictEqual({
+            kind: "schema",
+        });
+    });
+});
+
+describe("createSchemaOwnedAuth", () => {
+    let database: DatabaseSync;
+    let d1: ReturnType<typeof fakeD1>;
+    let provision: ReturnType<typeof vi.fn<(executor: SqlExecutor) => Promise<void>>>;
+
+    const columnsOf = (table: string): string[] =>
+        (database.prepare(`SELECT name FROM pragma_table_info('${table}')`).all() as { name: string }[]).map((row) => row.name);
+
+    beforeEach(() => {
+        database = new DatabaseSync(":memory:");
+        d1 = fakeD1(database);
+        provision = vi.fn<(executor: SqlExecutor) => Promise<void>>(async (executor) => runD1GlobalTableMigrations(executor, schema as never));
+        vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        database.close();
+    });
+
+    it("creates the tables with the schema's shapes, with no better-auth migrator, and serves a sign-up", async () => {
+        expect.assertions(4);
+
+        const auth = await createSchemaOwnedAuth(d1, options, { provision, schema });
+        const { user } = await auth.api.signUpEmail({ body: { email: "ada@example.com", name: "Ada", password: PASSWORD } });
+
+        expect(user.email).toBe("ada@example.com");
+        // The schema's own framework column: better-auth's migrator never creates it.
+        expect(columnsOf("user")).toContain("_creationTime");
+        expect(columnsOf("rateLimit")).toContain("_creationTime");
+        // One sweep for the data steps and the adapter's statements together.
+        expect(provision).toHaveBeenCalledTimes(1);
+    });
+
+    it("passes the backfill switches through to the data steps", async () => {
+        expect.assertions(2);
+
+        database.exec(
+            'CREATE TABLE "user" ("id" text PRIMARY KEY NOT NULL, "name" text, "email" text NOT NULL, "emailVerified" integer, "image" text, "createdAt" real, "updatedAt" real, "emailCanonical" text, "_creationTime" real)',
+        );
+        database.exec(`INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES ('u1', 'A', 'Ada@Example.com', 0, 1, 1)`);
+
+        await createSchemaOwnedAuth(d1, options, { backfills: { canonicalEmail: false }, provision, schema });
+
+        expect(database.prepare('SELECT "emailCanonical" AS c FROM "user"').get()).toEqual({ c: null });
+
+        const second = new DatabaseSync(":memory:");
+
+        try {
+            second.exec(
+                'CREATE TABLE "user" ("id" text PRIMARY KEY NOT NULL, "name" text, "email" text NOT NULL, "emailVerified" integer, "image" text, "createdAt" real, "updatedAt" real, "emailCanonical" text, "_creationTime" real)',
+            );
+            second.exec(`INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES ('u1', 'A', 'Ada@Example.com', 0, 1, 1)`);
+
+            await createSchemaOwnedAuth(fakeD1(second), options, { provision, schema });
+
+            expect(second.prepare('SELECT "emailCanonical" AS c FROM "user"').get()).toEqual({ c: "ada@example.com" });
+        } finally {
+            second.close();
+        }
+    });
+});

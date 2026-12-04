@@ -33,11 +33,11 @@ const buildKvImports = (hasKvIntrospector: boolean): string[] =>
 const buildVectorImports = (hasVectors: boolean): string[] => (hasVectors ? [`import { createVectorAdminIntrospector } from "@lunora/bindings/vectors";`] : []);
 
 /** `@lunora/d1` imports for a D1-backed `.global()` app — the store factory, the admin/introspection helpers, and the retrying exec. */
-const buildGlobalImports = (hasGlobal: boolean): string[] =>
+const buildGlobalImports = (hasGlobal: boolean, hasAuth: boolean): string[] =>
     hasGlobal
         ? [
               `import type { D1CtxDbOptions, D1DatabaseLike, D1Exec } from "@lunora/d1";`,
-              `import { abortStagedGlobalRows, applyCdcChanges, applySqlMigrationFiles, commitStagedGlobalRows, createD1CtxDb, emitD1QueryCost, exportGlobalRows, facetGlobalColumn, importGlobalRows, listGlobalTables, readD1CdcChanges, readGlobalTablePage, retryingExec, stageGlobalRows } from "@lunora/d1";`,
+              `import { abortStagedGlobalRows, applyCdcChanges, applySqlMigrationFiles, commitStagedGlobalRows, createD1CtxDb, emitD1QueryCost, exportGlobalRows, facetGlobalColumn, importGlobalRows, listGlobalTables, readD1CdcChanges, readGlobalTablePage, retryingExec, ${hasAuth ? "runD1GlobalTableMigrationsOnce, " : ""}stageGlobalRows } from "@lunora/d1";`,
           ]
         : [];
 
@@ -130,7 +130,7 @@ const buildImportLines = (options: ResolvedAppOptions): string[] => {
               ]
             : []),
         ...buildAccessImports(hasAccess, hasAuth),
-        ...buildGlobalImports(hasGlobal),
+        ...buildGlobalImports(hasGlobal, hasAuth),
         ...(hasHyperdriveGlobal
             ? [
                   `import type { HyperdriveEngine } from "@lunora/hyperdrive/global";`,

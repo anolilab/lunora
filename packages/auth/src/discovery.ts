@@ -149,20 +149,19 @@ const authDiscoveryPaths = (options: LunoraAuthOptions): ReadonlyArray<string> =
     return [...new Set([...resourcePaths, authorizationServerPath(issuerPath)])];
 };
 
-/** Per declaration object: one isolate's `options(env)` is fixed, so derive it once. */
-const pathsByDeclaration = new WeakMap<object, ReadonlyArray<string>>();
+/** Per options object: an app's options are fixed for the isolate, so derive them once. */
+const pathsByOptions = new WeakMap<object, ReadonlyArray<string>>();
 
 /**
- * Derive {@link authDiscoveryPaths} for an `.auth()` declaration, memoised on the
- * declaration object. A generated worker builds its options again for every new
- * `env` object, and calling `options(env)` each time would rebuild every plugin.
+ * Derive {@link authDiscoveryPaths} for the isolate's resolved options, memoised on the options object. A
+ * generated worker builds its options again for every new `env` object; deriving each time would re-walk every plugin.
  */
-const authDiscoveryPathsFor = <Env>(declaration: { options: (env: Env) => LunoraAuthOptions }, env: Env): ReadonlyArray<string> => {
-    let paths = pathsByDeclaration.get(declaration);
+const authDiscoveryPathsFor = (options: LunoraAuthOptions): ReadonlyArray<string> => {
+    let paths = pathsByOptions.get(options);
 
     if (paths === undefined) {
-        paths = authDiscoveryPaths(declaration.options(env));
-        pathsByDeclaration.set(declaration, paths);
+        paths = authDiscoveryPaths(options);
+        pathsByOptions.set(options, paths);
     }
 
     return paths;

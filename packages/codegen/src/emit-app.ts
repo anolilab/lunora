@@ -105,10 +105,36 @@ const deferredWiring = (
  * any static `@lunora/auth` import elsewhere in the app initialise all of it at
  * startup. `""` (not written) without `@lunora/auth`.
  */
-const emitAuthModule = (hasAuth: boolean): string =>
-    hasAuth
-        ? `${GENERATED_HEADER}export { authCanonicalEmailColumn, authCredentialColumns, authCredentialTableNames, authDiscoveryPathsFor, authTableNames, createAuth, createAuthAdmin, createAuthAuditReader, createAuthAuditWriter, createDoAuthWiring, createSqlAuthDataPort, d1Executor, effectiveCookieCache, handleAuthDiscoveryRequest, handleAuthRequest, lunoraD1Adapter, resolveSessionIdentity } from "@lunora/auth/worker";\n`
-        : "";
+const emitAuthModule = (hasAuth: boolean, hasGlobal = false): string => {
+    if (!hasAuth) {
+        return "";
+    }
+
+    const names = [
+        "authCanonicalEmailColumn",
+        "authCredentialColumns",
+        "authCredentialTableNames",
+        "authDiscoveryPathsFor",
+        "authTableNames",
+        "createAuth",
+        "createAuthAdmin",
+        "createAuthAuditReader",
+        "createAuthAuditWriter",
+        "createDoAuthWiring",
+        "createSqlAuthDataPort",
+        "d1Executor",
+        "effectiveCookieCache",
+        // eslint-disable-next-line no-secrets/no-secrets -- an export name, not a credential
+        "handleAuthDiscoveryRequest",
+        "handleAuthRequest",
+        "lunoraD1Adapter",
+        "resolveSessionIdentity",
+        // Only an app with D1 `.global()` tables has a schema that can own the auth tables.
+        ...(hasGlobal ? ["authTableOwnership", "createSchemaOwnedAuth"] : []),
+    ].toSorted((a, b) => a.localeCompare(b));
+
+    return `${GENERATED_HEADER}export { ${names.join(", ")} } from "@lunora/auth/worker";\n`;
+};
 
 /**
  * Auto-wire the worker's `email()` handler for `defineAgent({ onEmail })` agents: received mail
@@ -185,6 +211,54 @@ const buildExportedTypes = (options: ResolvedAppOptions): string =>
         .toSorted((a, b) => a.localeCompare(b))
         .join(", ");
 
+/** Only an app with D1 `.global()` tables has a schema to own the auth tables; every other app keeps the migrator alone. */
+/** The `getAuth` member of the `ComposedApp` interface; empty without `.auth()`. */
+const composedAuthType = (hasAuth: boolean): string =>
+    hasAuth
+        ? `
+    /** The D1-mode auth request instance, once the single-flighted init has finished; \`null\` in Durable Object mode (better-auth runs inside the object) and when \`.auth()\` was never called. Rejects when the init failed. */
+    getAuth: (env: unknown) => Promise<LunoraAuth | null>;`
+        : "";
+
+/** The `getAuth` member of the composed worker; empty without `.auth()`. */
+const composedAuthMember = (hasAuth: boolean): string =>
+    hasAuth
+        ? `
+            getAuth: async (env: unknown): Promise<LunoraAuth | null> => {
+                await ensureAuth(env as Env);
+
+                return auth;
+            },`
+        : "";
+
+const buildSchemaAuthBlock = (options: ResolvedAppOptions): string =>
+    options.hasGlobal
+        ? `
+            // Who creates the auth tables: the schema (every table the instance needs is a \`.global()\` table),
+            // better-auth's migrator (none is), or neither completely (some are).
+            const { authTableOwnership, createSchemaOwnedAuth } = (await loadDeferredModules()).auth;
+            const ownership = authTableOwnership(resolvedOptions, schema);
+
+            if (ownership.kind === "schema") {
+                // The schema provisions the tables first, before anything else can create them with another shape,
+                // and the ctx-db's own sweep over this binding shares the run. No better-auth migrator is loaded.
+                const binding = d1(env) as never;
+
+                auth = await createSchemaOwnedAuth(binding, resolvedOptions, {
+                    backfills: this.authDeclaration.backfills,
+                    provision: (exec) => runD1GlobalTableMigrationsOnce(binding, exec as never, schema as never),
+                    schema,
+                });
+
+                return;
+            }
+
+            if (ownership.kind === "mixed") {
+                console.error(\`[lunora] auth: the schema declares only some of the auth tables; better-auth's migrator will create the rest. Declare authTables(resolveAuthOptions(options)) in the schema to own them all. Not declared: \${ownership.undeclared.join(", ")}\`);
+            }
+`
+        : "";
+
 /**
  * Emit `_generated/app.ts` — a fluent, feature-specialized worker-composition
  * builder. Only the methods for capabilities THIS app uses are emitted, so the
@@ -242,14 +316,20 @@ const emitApp = (rawOptions: EmitAppOptions): string => {
 
     // The auth lazy-init dance is woven through `build()` and `buildWorkerOptions`.
     const authState = hasAuth
-        ? `        let auth: LunoraAuth | null = null;\n        let authInit: Promise<void> | null = null;\n        // One memo per env for THIS assembled worker: every worker it builds reuses it, but a second\n        // \`assemble()\` has its own auth closure and must not share.\n        const identityMemos: IdentityMemoStore = new WeakMap();\n`
+        ? `        let auth: LunoraAuth | null = null;\n        // The options awaited by the init: every instance of the init and the worker options below read this one.\n        let authOptions: LunoraAuthOptions | null = null;\n        let authInit: Promise<void> | null = null;\n        // One memo per env for THIS assembled worker: every worker it builds reuses it, but a second\n        // \`assemble()\` has its own auth closure and must not share.\n        const identityMemos: IdentityMemoStore = new WeakMap();\n`
         : "";
+    const schemaAuthBlock = buildSchemaAuthBlock(options);
     const ensureAuthBlock = hasAuth
         ? `
         const initAuth = async (env: Env): Promise<void> => {
             if (!this.authDeclaration) {
                 return;
             }
+
+            // Awaited once per init: the instances below and the worker options read this one object.
+            const resolvedOptions = await this.authDeclaration.options(env);
+
+            authOptions = resolvedOptions;
 
             const d1 = this.authDeclaration.d1;
 
@@ -259,7 +339,7 @@ const emitApp = (rawOptions: EmitAppOptions): string => {
             if (!d1) {
                 return;
             }
-
+${schemaAuthBlock}
             // Apply the better-auth schema lazily on first request (raw-D1 Kysely
             // migrator). For production run the migrate command ahead of deploy.
             // The migration instance takes the RAW binding: better-auth migrates
@@ -276,12 +356,12 @@ const emitApp = (rawOptions: EmitAppOptions): string => {
             // eager schema check runs BEFORE the migration, so one
             // "the auth tables do not match…" line on a cold start is expected.
             const { createAuth, lunoraD1Adapter } = (await loadDeferredModules()).auth;
-            const requestAuth = createAuth({ ...this.authDeclaration.options(env), database: lunoraD1Adapter(d1(env) as never) });
+            const requestAuth = createAuth({ ...resolvedOptions, database: lunoraD1Adapter(d1(env) as never) });
 
             // Loaded on first request, not at module evaluation: the migrator pulls in kysely and
             // the better-auth migrator, which would otherwise sit in the worker startup closure.
             const { createMigrationAuth, ensureMigrated } = await import("@lunora/auth/migrate");
-            await ensureMigrated(createMigrationAuth({ ...this.authDeclaration.options(env), database: d1(env) as never }));
+            await ensureMigrated(createMigrationAuth({ ...resolvedOptions, database: d1(env) as never }), this.authDeclaration.backfills);
 
             auth = requestAuth;
         };
@@ -318,8 +398,8 @@ const emitApp = (rawOptions: EmitAppOptions): string => {
     // isolate and reads \`getAuth()\` while building (\`authAdmin\`), so a cron or queue batch that
     // built it first would leave auth unset for every later request.
     const { ensureAuthCall, ensureRawAuthCall, eventWorker, eventWorkerLine } = eventWorkerWiring(hasAuth, deferredArgument);
-    const getAuthArgument = `${hasAuth ? `() => auth, identityMemos` : `() => null`}${deferredArgument}`;
-    const getAuthParameter = `${hasAuth ? `getAuth: () => LunoraAuth | null, identityMemos: IdentityMemoStore` : `_getAuth: () => null`}${deferredParameter}`;
+    const getAuthArgument = `${hasAuth ? `() => auth, () => authOptions, identityMemos` : `() => null`}${deferredArgument}`;
+    const getAuthParameter = `${hasAuth ? `getAuth: () => LunoraAuth | null, getAuthOptions: () => LunoraAuthOptions | null, identityMemos: IdentityMemoStore` : `_getAuth: () => null`}${deferredParameter}`;
     const buildWorkerParameters = `env: Env${deferredParameter}`;
 
     // The underlying `LunoraWorker` factory. With a framework adapter present,
@@ -372,7 +452,7 @@ interface ComposedApp extends LunoraWorker {
     /** Cloudflare Email Routing entry — present only when \`.onEmail(...)\` was configured. */
     email?: (message: unknown, env: unknown, context: ExecutionContextLike) => Promise<void>;
     /** The generated shard Durable Object class — re-export it as a named export so wrangler can bind it. */
-    ShardDO: ReturnType<typeof createShardDO>;
+    ShardDO: ReturnType<typeof createShardDO>;${composedAuthType(hasAuth)}
 }
 
 /**
@@ -402,7 +482,7 @@ ${authState}${ensureAuthBlock}
 ${buildWorkerLine}
 
         const composed: ComposedApp = {
-            ShardDO,
+            ShardDO,${composedAuthMember(hasAuth)}
             fetch: async (request: Request, rawEnv: unknown, context: ExecutionContextLike): Promise<Response> => {
                 const env = rawEnv as Env;${loadDeferredLine}${ensureAuthCall}
                 worker ??= buildWorker(env${deferredArgument});

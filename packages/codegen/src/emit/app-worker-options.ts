@@ -352,13 +352,16 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
         const authNamespace = authDeclaration?.namespace;
         const authD1 = authDeclaration?.d1;
 
-        if (authDeclaration && authNamespace) {
+        // The options the init awaited; \`null\` when it failed, which leaves the auth wiring out for that event.
+        const authOptions = getAuthOptions();
+
+        if (authDeclaration && authNamespace && authOptions) {
             // DO-backed mode. The auth tables live inside the object and DO storage is
             // unreachable from here, so better-auth runs in there and this worker talks
             // to it. \`createDoAuthWiring\` is a tested function in \`@lunora/auth\` rather
             // than more emitted code: request-path logic in generated output can only be
             // typechecked, never unit-tested.
-            const discoveryPaths = authDiscoveryPathsFor(authDeclaration, env);
+            const discoveryPaths = authDiscoveryPathsFor(authOptions);
             const internalSecret = authDeclaration.internalSecret?.(env);
             const namespace = authNamespace(env);
             const objectName = authDeclaration.objectName?.(env);
@@ -473,21 +476,21 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
                     identityCacheMs = Number(identityCacheRaw);
                 }
 
-                // \`options(env)\` is application code. A scheduled, queue or serverQuery event must
-                // not fail to construct — and so never run — because that callback throws, so a
-                // throw is caught rather than escaping.
+                // Reading the policy must not make a scheduled, queue or serverQuery event fail to
+                // construct, so a throw is caught rather than escaping.
                 let defaultMs: number;
 
                 try {
-                    const declared = authDeclaration?.options(env);
+                    const declared = getAuthOptions();
                     // The cache createAuth actually runs with, which an unset \`cookieCache\` alone does not say: with
                     // \`admin()\` it is off, and the memo must not hold a banned user's identity in its place.
-                    const cookieCache = declared === undefined ? undefined : effectiveCookieCache(declared);
+                    const cookieCache = declared === null ? undefined : effectiveCookieCache(declared);
                     // better-auth's \`maxAge\` is in SECONDS; its own default is longer, so an unset one reads as 60.
                     const cookieCacheSeconds = typeof cookieCache?.maxAge === "number" && cookieCache.maxAge >= 0 ? cookieCache.maxAge : 60;
 
                     // A partial object without \`enabled: true\` has NO cookie cache, so the memo stays per-request there.
-                    defaultMs = cookieCache === undefined || cookieCache.enabled === true ? Math.min(60_000, cookieCacheSeconds * 1000) : 0;
+                    // Options the init never produced (it failed) have no policy to read: per-request, as when it is unreadable.
+                    defaultMs = declared !== null && (cookieCache === undefined || cookieCache.enabled === true) ? Math.min(60_000, cookieCacheSeconds * 1000) : 0;
                 } catch {
                     // The policy is unreadable. Fall back to PER-REQUEST memoisation, not the 60s
                     // window: a 60s cross-request cache would let a revoked session keep

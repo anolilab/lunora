@@ -825,7 +825,10 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
     // each fanned into both the DO-side `createShardDO` factory and the worker-side
     // `createWorker` options. Lives in generated code (not the dependency-free
     // `@lunora/runtime`) so it can import the add-on packages the app installed.
-    const authModuleContent = emitAuthModule(dependencies.has("@lunora/auth"));
+    const authModuleContent = emitAuthModule(
+        dependencies.has("@lunora/auth"),
+        schema.tables.some((table) => isD1GlobalTable(table)),
+    );
     const appContent = emitApp({
         agentWorkflows: agents.map((agent) => agent.className),
         // Forwarded to the object route and the D1 resolver, which pick the same
