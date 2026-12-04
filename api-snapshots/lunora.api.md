@@ -4571,10 +4571,6 @@ Re-exported from `@lunora/ratelimit` — signature tracked at its source.
 
 Re-exported from `@lunora/ratelimit` — signature tracked at its source.
 
-### `VERSION` (const)
-
-Re-exported from `@lunora/ratelimit` — signature tracked at its source.
-
 ### `availableAt` (const)
 
 Re-exported from `@lunora/ratelimit` — signature tracked at its source.
