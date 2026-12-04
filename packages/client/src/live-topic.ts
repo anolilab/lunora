@@ -69,7 +69,8 @@ const fetchId = (fetchImpl: typeof fetch | undefined): number => {
 const keyFor = (options: SubscribeLiveTopicOptions): string =>
     JSON.stringify([
         options.url,
-        fetchId(options.fetch),
+        // The stream falls back to the global `fetch`, so passing that one explicitly is the same transport.
+        fetchId(options.fetch === globalThis.fetch ? undefined : options.fetch),
         options.sessionKey,
         options.withCredentials === true,
         options.retryDelay,

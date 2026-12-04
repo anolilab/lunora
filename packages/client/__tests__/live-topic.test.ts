@@ -223,6 +223,25 @@ describe(subscribeLiveTopic, () => {
         await vi.advanceTimersByTimeAsync(5);
     });
 
+    it("shares one connection between a subscriber that omits fetch and one that passes the global fetch", async () => {
+        expect.hasAssertions();
+
+        vi.useFakeTimers();
+
+        const { connects } = stubFetch();
+        const url = "/live/global-fetch/connect";
+        const offOmitted = subscribeLiveTopic({ topic: "a", url });
+        const offExplicit = subscribeLiveTopic({ fetch: globalThis.fetch, topic: "a", url });
+
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(connects).toHaveLength(1);
+
+        offOmitted();
+        offExplicit();
+        await vi.advanceTimersByTimeAsync(5);
+    });
+
     it("does not share a connection between differently configured subscribers", async () => {
         expect.hasAssertions();
 
