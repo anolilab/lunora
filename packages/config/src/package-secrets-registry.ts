@@ -307,7 +307,7 @@ const PACKAGE_SECRETS_REGISTRY: Readonly<Record<string, ReadonlyArray<SecretEntr
             description:
                 "Dodo Payments webhook signing secret (whsec_…) for verifying event payloads. Obtain at https://app.dodopayments.com/developer/webhooks",
             docsUrl: "https://lunora.sh/docs/packages/payment#dodo-payments",
-            key: "DODO_PAYMENTS_WEBHOOK_KEY",
+            key: "DODO_PAYMENTS_WEBHOOK_SECRET",
             placeholderValue: "<your-dodo-payments-webhook-secret>",
         },
     ],
