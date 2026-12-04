@@ -369,6 +369,26 @@ describe("lunora add", () => {
                 expect(readDeps()["@better-auth/passkey"]).toBe(expected);
             });
 
+            it("names the catalog, and logs a stale install, in its messages", () => {
+                expect.assertions(2);
+
+                writeApp("catalog:auth");
+                writeCatalog("catalogs:\n    auth:\n        better-auth: latest\n");
+
+                expect(() => addPasskey()).toThrow(/the "auth" catalog declares better-auth as "latest"/u);
+
+                writeApp("^1.7.28");
+                install("1.7.20");
+
+                const { lines, logger } = makeLogger();
+
+                planFamilySpecifiers([{ deps: { "@better-auth/passkey": "1.7.29" }, files: [], name: "x" }], workdir, logger);
+
+                expect(lines.join("\n")).toContain(
+                    'installed better-auth 1.7.20 does not satisfy "^1.7.28"; pinning @better-auth/* to 1.7.28. Run your install first.',
+                );
+            });
+
             it("uses optionalDependencies over dependencies when both list better-auth", () => {
                 expect.assertions(1);
 

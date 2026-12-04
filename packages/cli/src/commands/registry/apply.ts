@@ -299,16 +299,17 @@ const isBelowMinimum = (version: string, range: string): boolean => {
 };
 
 /**
- * What a plugin is written as for a `better-auth` specifier that is not a catalog reference. An exact
- * version is reused as the version. A range becomes the installed version when that satisfies it, so a
- * new plugin never resolves above the app's locked `better-auth` (a plugin NEWER than `@better-auth/core`
- * fails to link; an older one works), and is the range as written when it does not or nothing is installed.
+ * What a plugin is written as for a `better-auth` specifier that is not a catalog reference. An exact version is
+ * reused as the version. A range gives, in order: the installed version when it satisfies the range (so a new
+ * plugin never resolves above the locked `better-auth`: a plugin NEWER than `@better-auth/core` fails to link,
+ * an older one works); else the range's minimum when that is a real floor (`>=`, `>`, `^` or `~` at or above
+ * 1.7.16); else the range as declared. `source` names where the specifier was declared, for the refusal text.
  */
-const sharedSpecifier = (declared: string, projectRoot: string, logger?: Logger): string => {
+const sharedSpecifier = (declared: string, projectRoot: string, logger?: Logger, source = "package.json"): string => {
     if (!SHAREABLE_SPECIFIER.test(declared)) {
         throw new LunoraError(
             "BAD_REQUEST",
-            `package.json declares better-auth as "${declared}", which the @better-auth/* packages this item needs cannot share. Declare better-auth with a version or a range (for example "^1.7.28") and run the command again.`,
+            `${source} declares better-auth as "${declared}", which the @better-auth/* packages this item needs cannot share. Declare better-auth with a version or a range (for example "^1.7.28") and run the command again.`,
         );
     }
 
@@ -333,7 +334,11 @@ const sharedSpecifier = (declared: string, projectRoot: string, logger?: Logger)
         return declared;
     }
 
-    logger?.info(`better-auth "${declared}" has no readable install, so the @better-auth/* packages are pinned to its minimum, ${minimum}.`);
+    logger?.info(
+        installed === undefined
+            ? `better-auth "${declared}" has no readable install, so the @better-auth/* packages are pinned to its minimum, ${minimum}.`
+            : `installed better-auth ${installed} does not satisfy "${declared}"; pinning @better-auth/* to ${minimum}. Run your install first.`,
+    );
 
     return minimum;
 };
@@ -363,7 +368,7 @@ const resolveCatalogSpecifiers = (
 
     // A catalog reference is reused for a plugin only while the catalog pins better-auth exactly: with a
     // range, the plugin could resolve above the locked core on the next update.
-    const candidate = sharedSpecifier(catalogSpecifier, projectRoot, logger);
+    const candidate = sharedSpecifier(catalogSpecifier, projectRoot, logger, `the "${catalogName === "" ? "default" : catalogName}" catalog`);
     const exactCatalog = EXACT_VERSION.test(catalogSpecifier);
 
     const shared = candidate;
