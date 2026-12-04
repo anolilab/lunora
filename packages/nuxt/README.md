@@ -60,15 +60,41 @@ export default defineNuxtConfig({
 ```
 
 Add a `worker.ts` wrapper at the project root and point `wrangler.jsonc`'s `main`
-at it, so the `ShardDO` Durable Object class is exported from the deployed worker.
+at it, so the Durable Object classes are exported from the deployed worker.
 Nitro's `cloudflare_module` output exports only the SSR handler, so `main` must
 point at the wrapper — not the raw `.output/server/index.mjs` — or `wrangler deploy`
-fails on the missing DO class:
+fails on the missing DO class. The wrapper also composes Nitro's `queue`, `email`
+and `scheduled` entrypoints with the Lunora app's: re-exporting Nitro's `default`
+alone leaves them firing an empty Nitro hook, so a cron or queue consumer never runs.
 
 ```ts
 // worker.ts
-export { default } from "./.output/server/index.mjs";
-export { ShardDO } from "./lunora/server";
+// @ts-ignore -- emitted by Nitro's `cloudflare_module` preset at build time
+import nitro from "./.output/server/index.mjs";
+import type { ExecutionContextLike, ScheduledControllerLike } from "lunorash/runtime";
+
+import app, { ShardDO, ShardRegistryDO, AdminRevocationDO } from "./lunora/server";
+
+export { ShardDO, ShardRegistryDO, AdminRevocationDO };
+
+export default {
+    ...nitro,
+
+    async email(message: unknown, environment: unknown, context: ExecutionContextLike): Promise<void> {
+        await nitro.email?.(message, environment, context);
+        await app.email?.(message, environment, context);
+    },
+
+    async queue(batch: unknown, environment: unknown, context: ExecutionContextLike): Promise<void> {
+        await nitro.queue?.(batch, environment, context);
+        await app.queue?.(batch, environment, context);
+    },
+
+    async scheduled(controller: ScheduledControllerLike, environment: unknown, context: ExecutionContextLike): Promise<void> {
+        await nitro.scheduled?.(controller, environment, context);
+        await app.scheduled(controller, environment, context);
+    },
+};
 ```
 
 ```jsonc
@@ -89,6 +115,11 @@ option, default `~~/lunora/server`) and serves it at the `/_lunora/**` route.
 
 `~~` is the project root. An entry that lives under `srcDir` (`app/lunora/server`
 on Nuxt 4) sets `lunora: { appEntry: "~/lunora/server" }`.
+
+`~/` expands to Nuxt's `srcDir`, and Nuxt 4 defaults `srcDir` to `app/`, so the
+default points at `app/lunora/server`. With `lunora/` at the project root, either
+set `srcDir: "."` (the `nuxt` template does) or set `appEntry: "~~/lunora/server"`
+(`~~/` is the root directory).
 
 The `/_lunora/**` mount is fixed: the worker routes on those exact paths and the
 generated client calls them.
@@ -120,7 +151,9 @@ Single-worker composition rides on two Nitro behaviours that vary across version
    `cloudflare_module` output exports only the SSR handler. If `wrangler deploy`
    fails with "ShardDO class not exported", check that `main` points at the
    wrapper and that it re-exports `ShardDO`. The module `warn()`s when
-   `worker.ts` is missing but can't verify wrangler's `main` points at it.
+   `worker.ts` is missing, does not appear to export `ShardDO`, or re-exports
+   Nitro's handler without composing `scheduled` / `queue` / `email`, but can't
+   verify wrangler's `main` points at it.
 
 ## Server data-loading
 

@@ -15,11 +15,11 @@ table, or a new non-unique index. Those are additive and deploy as-is.
 
 Check the table's modifier in `lunora/schema.ts` first; the tools differ.
 
-| Table                                | Where rows live                      | Structural DDL                                                 | Data backfill                          |
-| ------------------------------------ | ------------------------------------ | -------------------------------------------------------------- | -------------------------------------- |
-| default (root) or `.shardBy(key)`    | SQLite in the root / per-key ShardDO | Applied by the runtime from the schema                         | `defineMigration` + `lunora migrate`   |
-| `.global()`                          | D1 (`DB` binding)                    | Additive DDL auto-provisioned; destructive SQL applied by hand | SQL `UPDATE` via `wrangler d1 execute` |
-| `.global({ backend: "hyperdrive" })` | Postgres/MySQL via Hyperdrive        | Additive DDL auto-provisioned; no `migrate generate` support   | SQL `UPDATE` against the database      |
+| Table                                | Where rows live                      | Structural DDL                                                     | Data backfill                          |
+| ------------------------------------ | ------------------------------------ | ------------------------------------------------------------------ | -------------------------------------- |
+| default (root) or `.shardBy(key)`    | SQLite in the root / per-key ShardDO | Applied by the runtime from the schema                             | `defineMigration` + `lunora migrate`   |
+| `.global()`                          | D1 (`DB` binding)                    | Additive DDL auto-provisioned; destructive SQL via `migrate apply` | SQL `UPDATE` via `wrangler d1 execute` |
+| `.global({ backend: "hyperdrive" })` | Postgres/MySQL via Hyperdrive        | Additive DDL auto-provisioned; no `migrate generate` support       | SQL `UPDATE` against the database      |
 
 ## The pattern: widen, migrate, narrow
 
@@ -176,10 +176,13 @@ against `lunora/migrations/.snapshot.json` and writes a reviewable
 lunora migrate generate --name add_user_status
 ```
 
-No command applies that file, `lunora deploy` included. Its value is the
-statements the runtime never issues (`DROP TABLE`, `DROP INDEX`) plus a comment
-block of changes it couldn't generate (renames, backfilling `UPDATE`s), which you
-write yourself. Apply it deliberately, after review:
+Its value is the statements the runtime never issues (`DROP TABLE`,
+`DROP INDEX`) plus a comment block of changes it couldn't generate (renames,
+backfilling `UPDATE`s), which you write yourself. Apply it deliberately, after
+review, with `lunora migrate apply --url <url> --yes` (add `--allow-destructive`
+for a file that drops, renames, truncates or replaces data), or let
+`lunora deploy --migrate` send it after the deploy. `lunora migrate status --sql`
+lists which files have run. To run a file by hand instead:
 
 ```bash
 wrangler d1 execute DB --remote --file=lunora/migrations/<file>.sql

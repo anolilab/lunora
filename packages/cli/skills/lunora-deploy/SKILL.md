@@ -210,9 +210,10 @@ stage the change with `lunora-migration-helper`.
 The runtime provisions `.global()` tables itself on first use
 (`CREATE TABLE IF NOT EXISTS` plus additive `ADD COLUMN` / indexes), so additive
 changes need no step. `lunora migrate generate` writes a reviewable SQL file for
-D1-backed global tables, but no command applies it, `lunora deploy` included.
-Destructive or hand-written statements in it (drops, a backfilling `UPDATE`, a
-rename) must be applied by hand:
+D1-backed global tables. `lunora deploy --migrate` and `lunora migrate apply`
+send those files to the worker, which records each one it has run. A file that
+drops, renames, truncates or replaces data also needs `--migrate-allow-destructive`
+(deploy) or `--allow-destructive` (apply). To run a file yourself instead:
 
 ```bash
 wrangler d1 execute DB --remote --file=lunora/migrations/<file>.sql

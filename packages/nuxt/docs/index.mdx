@@ -98,6 +98,22 @@ default export is the worker (a `fetch` entrypoint), and it exports the Durable
 Object classes that the wrapper re-exports.
 
 </Step>
+<Step>
+
+Run codegen during the Nuxt build, so `lunora/_generated/` exists when pages and server routes import the typed API. Add the Lunora Vite plugin with the Cloudflare plugin off (Nitro's preset is the Cloudflare adapter here) and wrangler validation off (`main` is Nitro's output, which only exists after the build):
+
+```ts title="nuxt.config.ts"
+import { lunora } from "@lunora/vite";
+
+export default defineNuxtConfig({
+    // …
+    vite: { plugins: [lunora({ cloudflare: false, validateWrangler: false })] },
+});
+```
+
+The `nuxt` template (`lunora init -t nuxt`) ships this wiring.
+
+</Step>
 </Steps>
 
 ## Options
@@ -107,6 +123,11 @@ Configurable under the `lunora` key in `nuxt.config.ts`.
 | Option     | Default            | Description                                                                     |
 | ---------- | ------------------ | ------------------------------------------------------------------------------- |
 | `appEntry` | `~~/lunora/server` | Module specifier of the Lunora app entry, aliased to the `#lunora/app` virtual. |
+
+`~/` expands to Nuxt's `srcDir`, and Nuxt 4 defaults `srcDir` to `app/`, so the
+default points at `app/lunora/server`. With `lunora/` at the project root, either
+set `srcDir: "."` (the `nuxt` template does) or set `appEntry: "~~/lunora/server"`
+(`~~/` is the root directory).
 
 The `/_lunora/**` mount is fixed: the worker routes on those exact paths and the
 generated client calls them.
@@ -121,6 +142,17 @@ generated client calls them.
 - **The `#lunora/app` alias**: points the route's worker import at your app
   entry (`options.appEntry`), forwarded into the Nitro server bundle via
   `nuxt.options.alias`.
+- **Nitro source resolution**: a Nitro rollup plugin resolves a `.js` import
+  from `#lunora/*` or from a relative path to its `.ts` source when that file
+  exists, so the emitted `_generated/*` modules (which import with `.js`) bundle.
+- **Asset headers**: after Nitro compiles, the module writes the Lunora-managed
+  `_headers` block into the public output so static assets served without running
+  the Worker carry the security headers.
+- **Build warnings**: the module warns, without failing the build, when
+  `worker.ts` is missing, does not appear to export `ShardDO`, or re-exports
+  Nitro's handler without composing `scheduled` / `queue` / `email`; and when the
+  only plugin providing a `LunoraClient` is client-only (`*.client.ts`), because
+  `@lunora/vue`'s composables also run during SSR and throw without one.
 - **`ShardDO`** rides to the deployed worker through your root `worker.ts`
   wrapper (`wrangler.jsonc`'s `main`). The wrapper composes Nitro's SSR handler
   with the Lunora app's `queue`, `email` and `scheduled` entrypoints, and

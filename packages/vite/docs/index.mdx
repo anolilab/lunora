@@ -18,7 +18,7 @@ Run the following command in the app root:
 pnpm add -D @lunora/vite
 ```
 
-The plugin declares `vite` (`^6.1.0 || ^7.0.0 || ^8.0.0`) and `@lunora/studio` as peer dependencies, so install them in the app as well.
+The plugin declares `vite` (`^6.1.0 || ^7.0.0 || ^8.0.0`) as a peer dependency and `@lunora/studio` as an optional one, so install them in the app as well; without `@lunora/studio` the `/__lunora` Studio is not served.
 
 ## Usage
 

@@ -34,6 +34,9 @@ carries the WebSocket (`ws: true`), which is what live queries ride — the sing
 most expensive thing to get wrong by hand, because without it RPC answers
 normally and subscriptions never arrive.
 
+The plugin supplies a default, not a policy: a `/_lunora` entry already present in
+your `server.proxy` (array or record form) wins, and the form you used is kept.
+
 Two starters ship this setup: `lunora init -t rspack-react` (a React SPA the
 Worker serves as static assets) and `lunora init -t tanstack-start-react-rspack`
 (TanStack Start, whose SSR handler `src/worker.ts` composes with Lunora into one

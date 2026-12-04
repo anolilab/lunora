@@ -69,11 +69,16 @@ lunora link --url <url> [--env <name>]  # link this checkout to its deployed wor
 lunora verify [--api-spec <spec>]       # dry-run codegen + tsc --noEmit (no files written)
               [--no-typecheck] [--lazy-functions]
 lunora analyze [--format json]          # wrangler dry-run: bundle size + top modules
+lunora advisor [--all] [--min-score n]  # score the static advisor findings into a health map
+               [--baseline] [--no-write]
+lunora eval [--dir <d>] [--threshold n] # run the *.eval.ts files; non-zero below the score gate
+lunora sdk generate --lang <language>   # typed non-JS client SDK from the OpenRPC document
+            [--out <dir>] [--spec <path>]
 
 # Cloudflare only (refused on a celld or Node project)
 lunora cloudflare                       # list the tools
 lunora cloudflare alerts [status|setup|test]   # usage alerts that catch a runaway bill
-lunora cloudflare deployments <list|inspect|rollback|promote>   # history + traffic control
+lunora cloudflare deployments <list|status|inspect|rollback|promote>   # history + traffic control
              [--env <name>] [--yes] [--format json]  # json: `list` only
 lunora cloudflare profile [worker]               # on-demand CPU / heap profile (pprof) of the live Worker
 lunora cloudflare containers <build|push|images|list|info|delete> [args…]
@@ -100,6 +105,10 @@ lunora pause [status] [--reason <text>] # incident switch: refuse calls, hold jo
 lunora resume                           # undo `lunora pause`; held jobs run at once
 lunora admin-token create|list|revoke   # named, revocable admin tokens (root token only)
             [--expires-days n] [--format json]
+lunora auth seed <file> [--password-env <VAR>]  # ensure sign-in-able accounts exist on a worker
+            [--dry-run] [--prod --url <u> --yes]
+lunora cloud <deploy|rollback|eject>    # managed Lunora Cloud (LUNORA_DEPLOY_KEY)
+            [--project <id>] [--bundle <file>] [--kind <k>]
 lunora workflow <create|send-event> ... # start a workflow instance / send it an event
             [--id <id>] [--params <json>] [--payload <json>] [--format json]
 lunora introspect [--url <u>] [--tables <t1,t2>]  # scaffold schema.ts from an
@@ -462,6 +471,7 @@ lunora dev --port 7000           # custom studio port
 lunora dev --worker-port 8790    # custom wrangler dev port
 lunora dev --inspector-port 9235 # pin wrangler's devtools inspector port
 lunora dev --no-studio           # Worker + codegen only
+lunora dev --no-worker           # codegen watch + studio only; an external task runner owns the worker
 lunora dev --local               # no remote proxy session (CI without Cloudflare credentials)
 ```
 
@@ -736,8 +746,10 @@ source `wrangler.jsonc` and stubs the Durable Object and Workflow classes, so th
 are evaluated but the entry itself is not; that entry is the Vite build's output.
 
 Runs codegen, validates `wrangler.jsonc`, then invokes `wrangler deploy`.
-Pass `--migrate` to apply pending data migrations against the live worker
-immediately after a successful deploy. It also requires `--migrate-yes` (an
+Pass `--migrate` to apply pending migrations against the live worker immediately
+after a successful deploy: the generated SQL files under `lunora/migrations/` first
+(as `lunora migrate apply` does; a file that drops or replaces data also needs
+`--migrate-allow-destructive`), then the data migrations. It also requires `--migrate-yes` (an
 explicit confirmation; there is no environment variable for it), an admin token
 (`--migrate-token` or `LUNORA_ADMIN_TOKEN`), and `--migrate-url` unless this
 checkout is linked for the same `--env`. All three are checked **before**
@@ -761,6 +773,14 @@ authenticated, so drop `--temporary` once you've signed in.)
 
 `--dry-run` runs the full pre-deploy pipeline (codegen, the schema-drift gate,
 `wrangler.jsonc` validation, and the wrangler bundle) without publishing.
+
+A `lunora.config` that declares services deploys them first, then the app; pass
+`--skip-services` to deploy only the app. `--root <dir>` deploys a project other
+than the working directory (`lunora build` takes it too); a Vite or Rspack plugin
+with an explicit `projectRoot` must name the same directory. When the app sets
+`allowUnauthenticatedShardAccess` to anything but a literal `false`, any caller may
+target any shard, so deploy refuses until shards are gated with `authorizeShard`.
+`--allow-open-shards` deploys anyway and logs a warning.
 
 A successful deploy auto-writes `.lunora/project.json` (see `lunora link`) from
 the deployed URL, so follow-up commands don't need `--url`. Every real deploy
@@ -1078,6 +1098,8 @@ list: Hyperdrive, service bindings, queues, workflows, Vectorize, Analytics
 Engine, the `analytics` (Analytics SQL) binding, which reads the account's datasets, `send_email`, which would send mail through production's sender, containers, Artifacts, `lunora.config` services, a Durable Object on
 another Worker's `script_name`, a singular `route`, an R2 bucket with a
 jurisdiction, a binding that exists only inside an `env.<name>` block when no `--env` is given (a preview is otherwise planned from the top-level config, which would lack it), or any binding kind the CLI does not know.
+
+`delete --head-dir <dir>` also looks for the preview under the `lunora.appId` and Worker name of the `package.json` and wrangler config in that directory, read as data. CI passes a pull request's head files, whose identity the checkout may not share.
 
 `--env <name>` plans the preview from that Wrangler environment instead, the way Wrangler builds it for `lunora deploy --env <name>`: the top level's settings (entry point, compatibility date and flags, assets, migrations) with the environment's own laid over them, and only the vars and bindings the environment declares, since an environment does not inherit those. The preview Worker is named from the environment's own `name` (else `<name>-<env>`), so a binding that lives only in `env.<name>` gets its own preview copy. An unknown name is refused with the list of valid ones. The environment is recorded with the preview, so `delete` removes exactly what was created. Only the account it is looked up in is not recorded: when an environment names an `account_id` other than the top level's, pass the same `--env <name>` to `list` and `delete` (or set `CLOUDFLARE_ACCOUNT_ID`); without either they refuse rather than guess the account. The scaffolded CI pipelines leave it unset. A `secrets.required`
 entry has to be passed with `--secret`; the preview refuses before creating
@@ -1402,7 +1424,9 @@ lunora cloud eject dep_456 --out ./eject            # your data + BYO wrangler.j
 `deploy` sends the full binding manifest derived from your wrangler config (the
 same one `lunora info --bindings` prints), your crons, and — when wrangler has an
 `assets` section — the built files under `assets.directory`. It exits non-zero
-unless the deployment reaches `live`. `deploy --out <file>` writes that same request
+unless the deployment reaches `live`. `--kind production|preview|dev` sets the
+deployment kind (default `production`) and `--branch` records the originating git
+branch. `deploy --out <file>` writes that same request
 body to a file instead of uploading it, and needs no deploy key; `rollback` shifts
 live traffic, so it requires `--yes`; `eject` derives both configs from your own
 wrangler config, so run it from the project directory. The full reference is in the
@@ -1472,10 +1496,27 @@ transforms that run against a live worker):
 lunora migrate generate add_email_index        # diff schema.ts → emit D1 SQL
 lunora migrate create --name backfill_at       # scaffold a data-migration stub
 lunora migrate up backfill_at                  # run one data migration (dev)
+lunora migrate up backfill_at --steps 5        # cap the batches processed this run
 lunora migrate up backfill_at --prod --url <url>  # against production (requires --yes)
 lunora migrate down backfill_at                # run its `down` direction
 lunora migrate status backfill_at              # applied / pending / failed
 ```
+
+`lunora migrate apply` runs the SQL files under `lunora/migrations/` on a worker
+through its admin route, tracking which have run:
+
+```bash
+lunora migrate apply --url <url> --yes                      # run the pending files
+lunora migrate apply --url <url> --yes --allow-destructive  # also run a file that drops or replaces data
+lunora migrate apply --baseline --url <url> --yes           # record pending files as applied without running them
+lunora migrate apply --baseline-through <file> --url <url> --yes   # baseline up to and including one file
+lunora migrate status --sql --url <url>                     # list each file's state, run nothing
+```
+
+`--yes` confirms any worker that is not local. A file that drops, renames,
+truncates or replaces data also needs `--allow-destructive`, even locally; `--yes`
+does not cover it. `--dry-run` reports what `apply` would run. `--baseline` is for a
+database whose files predate tracking.
 
 `up`, `down` and `status` each take the migration id declared in
 `lunora/migrations.ts` — there is no "run everything pending" mode here;
@@ -1486,7 +1527,7 @@ tables live in per-DO SQLite, so they need no migration), diffs against
 `lunora/migrations/.snapshot.json`, and emits a timestamped SQL file. Commit
 both the SQL and the snapshot: they are deterministic.
 
-Apply the SQL with `wrangler d1 execute <database> --file
+You can also apply the SQL by hand with `wrangler d1 execute <database> --file
 lunora/migrations/<file>.sql`. It is a multi-statement file, so it is not a
 `@lunora/d1` `Migration` — that API takes one statement per entry. In practice
 most of the file is redundant: the worker provisions every `.global()` table on
@@ -1790,6 +1831,12 @@ bare rows, and applies the same check when a body does carry a marker. The
 marker is not a row and is never imported. Backup snapshots, `lunora seed`
 output and Studio's shard export end with it too.
 
+`lunora import` also takes a `npx convex export --path <dir>` directory (ids are preserved).
+`--with-storage` migrates file storage too, with a verified upload: Convex `_storage` blobs, or a
+Supabase or Firebase bucket whose objects `--storage-dir <dir>` points at. `--scan` writes a candidate
+`lunora/import-convex.json` storage-column mapping and exits, and `--verify` checks row parity and
+dangling storage references afterwards, exiting non-zero on a mismatch.
+
 `--mode` says what happens to rows the target already holds:
 
 | Mode                                       | A row whose `_id` is stored                                                 | A stored row the file lacks |
@@ -1850,7 +1897,11 @@ lunora backup retention                # what a prune would delete
 lunora backup prune                    # delete it — the only command that removes a backup
 lunora backup pitr --at 2024-06-01T12:00:00Z   # read PITR bookmark
 lunora backup pitr --at 2024-06-01T12:00:00Z --restore --yes   # restore to that point
+lunora backup pitr --restore --bookmark <bookmark> --restart --yes   # restore to an explicit bookmark, applied at once
 ```
+
+With `pitr --restore`, `--bookmark` restores to an explicit bookmark and wins over
+`--at`, and `--restart` restarts the shard now so recovery applies immediately.
 
 `create`, `list` and `restore` write to a directory (`--dir`, default
 `.lunora-backups`) or to an R2 bucket in your account (`--bucket <name>`,
@@ -2017,7 +2068,11 @@ exporting or importing the auth section, and most auth admin writes. Each needs 
 lunora admin-token create ci-deploy --expires-days 90   # prints lnat.ci-deploy.<secret> once
 lunora admin-token list                                 # created / last used / expiry, never the secret
 lunora admin-token revoke ci-deploy                     # refused everywhere within 30 seconds
+lunora admin-token create ci-migrate --scope migrations # may run additive SQL migrations
 ```
+
+`--scope` takes a comma-separated list; `migrations` lets the token run additive
+SQL migrations (`lunora migrate apply`).
 
 The secret is shown only at creation; the store keeps its SHA-256 digest.
 `--expires-days` must be a positive number. Revoking a token takes effect at once
@@ -2131,6 +2186,11 @@ lunora mcp install --force              # replace entries that already exist
 lunora mcp install --docs-only          # skip this project's local server
 ```
 
+`serve` also takes `--docs-url <origin>` to point the documentation tools at another
+docs site (default `https://lunora.sh`), and `--functions` to expose one tool per app
+function from `lunora/_generated/openrpc.json`, run as the bearer given by `--token`
+and never as the admin token (it needs an `apiSpec` that writes `openrpc.json`: `openrpc` or `both`).
+
 `install` writes two servers, and they go to different places by default:
 **`lunora-docs`**, the hosted documentation server at `https://lunora.sh/mcp`,
 is the same URL in every project, so it lands in the client's **machine-wide**
@@ -2186,6 +2246,13 @@ lunora logs
 lunora logs my-worker --format json --status error
 lunora logs --search "auth" --env staging
 ```
+
+`--durable` reads the durable log archive (`pipelineLogSink` to R2) through R2 SQL
+instead of tailing live. It needs `--table`, and filters with `--namespace`, `--since`
+/ `--until`, `--level` / `--min-level`, `--function-prefix`, `--trace-id`,
+`--shard-key`, `--user-id`, `--limit` (1 to 10000, default 500) and `--cursor` (the
+token the previous page printed); `--ndjson` prints one JSON object per line. See
+[Observability](/docs/concepts/observability) for the setup.
 
 The host comes from `--target`, then `target` in `lunora.config.*`, then
 Cloudflare. celld and Node have no log tail, so on such a project `logs` refuses
