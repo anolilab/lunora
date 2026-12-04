@@ -850,6 +850,33 @@ describe("dev payment provider", () => {
             await expect(h.provider.adapter.getPaymentStatus("pay_2")).rejects.toMatchObject({ code: "NOT_FOUND" });
         });
 
+        it("books a refund retried under the same idempotency key once", async () => {
+            expect.assertions(3);
+
+            const h = harness();
+
+            await h.provider.emit(paymentEvent("payment.captured"));
+
+            const first = await h.provider.adapter.refundPayment({ amount: money(500, "USD"), idempotencyKey: "key_r", sessionId: "pay_1" });
+            const retried = await h.provider.adapter.refundPayment({ amount: money(500, "USD"), idempotencyKey: "key_r", sessionId: "pay_1" });
+            const held = await h.provider.adapter.getPaymentStatus("pay_1");
+
+            expect(retried.refundId).toBe(first.refundId);
+            expect(held.bookedRefunds).toHaveLength(1);
+            expect(held.refundedAmount).toStrictEqual(money(500, "USD"));
+        });
+
+        it("refuses an update to a subscription the provider never started", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+
+            await expect(h.provider.emit({ data: { referenceId: "user_1", subscriptionId: "sub_ghost" }, type: "subscription.updated" })).rejects.toMatchObject(
+                { code: "VALIDATION_ERROR" },
+            );
+            await expect(h.provider.adapter.getSubscriptionStatus("sub_ghost")).rejects.toMatchObject({ code: "NOT_FOUND" });
+        });
+
         it("captures a failed payment through the adapter, as the event path does", async () => {
             expect.assertions(1);
 

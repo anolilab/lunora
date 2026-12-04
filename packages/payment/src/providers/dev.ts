@@ -312,6 +312,12 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
             }
 
             const existing = await stores.subscriptions.get(subscriptionId);
+
+            // The app's sync creates a row only from a lifecycle event; an update to a subscription it never saw is orphaned there.
+            if (existing === undefined && type === "subscription.updated") {
+                throw invalid(`subscription.updated needs an existing subscription; start "${subscriptionId}" with subscription.active`);
+            }
+
             const referenceId = existing?.referenceId ?? data.referenceId;
 
             if (referenceId === undefined) {
@@ -667,9 +673,15 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
         },
 
         refundPayment: async (input) => {
-            await requirePaymentIn(input.sessionId, ["captured", "partially_refunded"], "refunded");
+            // The facade's key names the refund, so a retried call finds the one it already booked instead of booking another.
+            const keyed = input.idempotencyKey === undefined ? undefined : `dev_re_${input.idempotencyKey}`;
+            const record = await stores.payments.getOrThrow(input.sessionId);
 
-            const { amount, refundId } = await apply({ data: { amount: input.amount, sessionId: input.sessionId }, type: "payment.refunded" });
+            if (!record.bookedRefunds.some((refund) => refund.id === keyed)) {
+                await requirePaymentIn(input.sessionId, ["captured", "partially_refunded"], "refunded");
+            }
+
+            const { amount, refundId } = await apply({ data: { amount: input.amount, refundId: keyed, sessionId: input.sessionId }, type: "payment.refunded" });
 
             if (amount === undefined || refundId === undefined) {
                 throw new LunoraPaymentError("PROVIDER_ERROR", "the dev provider booked a refund without an id or amount");
