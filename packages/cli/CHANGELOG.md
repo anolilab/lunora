@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.524](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.523...@lunora/cli@1.0.0-alpha.524) (2026-12-04)
+
+- fix(auth): mock the new plugin in the cli test and guard the audit key (#1834)
+
 ## @lunora/cli [1.0.0-alpha.523](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.522...@lunora/cli@1.0.0-alpha.523) (2026-12-02)
 
 - feat(auth): idempotent ensureUser on the admin plane and lunora auth seed (#1786)

@@ -1,3 +1,7 @@
+## @lunora/auth [1.0.0-alpha.288](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.287...@lunora/auth@1.0.0-alpha.288) (2026-12-04)
+
+- fix(auth): mock the new plugin in the cli test and guard the audit key (#1834)
+
 ## @lunora/auth [1.0.0-alpha.287](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.286...@lunora/auth@1.0.0-alpha.287) (2026-12-04)
 
 - fix(auth): give a hand-wrapped audit hook's settings to admin rows (#1832)
