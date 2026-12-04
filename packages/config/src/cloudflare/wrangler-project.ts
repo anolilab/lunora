@@ -488,8 +488,9 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
 
     // A dev front-end validates the environment its worker runs with, the same one whose local files are read;
     // every other caller keeps the top level unless it names an environment. An ambient CLOUDFLARE_ENV or `--env`
-    // naming no `env.<name>` block is not this check's to refuse: it falls back to the top level, as it did.
-    const devEnvironment = options.includeLocalEnv === true ? (options.localEnvironment ?? activeWranglerEnvironment()) : undefined;
+    // naming no `env.<name>` block is not this check's to refuse: the config falls back to the top level, as it did,
+    // while the local files keep that name, since wrangler still reads `.dev.vars.<name>` for it.
+    const devEnvironment = options.includeLocalEnv === true ? (options.localEnvironment ?? options.environment ?? activeWranglerEnvironment()) : undefined;
     const environment = options.environment ?? (devEnvironment !== undefined && wrangler.env?.[devEnvironment] !== undefined ? devEnvironment : undefined);
 
     // Resolved ONCE for the FS-aware checks below, straight from the raw
@@ -512,7 +513,9 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
     // reports the actionable error elsewhere, but a complete miss is hard to debug.
     const { error: schemaError, info: schemaInfo } = discoverSchemaInfo(options.projectRoot, schemaDirectory, options.cache);
     const local =
-        options.includeLocalEnv === true ? readLocalEnv(wrangler, options.localConfigPath ?? wranglerPath, options.projectRoot, environment) : undefined;
+        options.includeLocalEnv === true
+            ? readLocalEnv(wrangler, options.localConfigPath ?? wranglerPath, options.projectRoot, devEnvironment ?? environment)
+            : undefined;
     const localEnv = local?.env;
     const report = validateWranglerConfigWithLocalEnv(wrangler, schemaInfo, { environment, localEnv });
 
