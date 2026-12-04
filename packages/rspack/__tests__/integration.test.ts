@@ -676,7 +676,9 @@ describe("rspack watch (real compiler)", () => {
             // Exists, so it is read, and reading a directory throws.
             mkdirSync(join(root, "unreadable.jsonc"));
 
-            await expect(watchRun(root, () => {}, { expectedBuilds: 1, settleMs: 500, wranglerArgs: ["--config", "unreadable.jsonc"] })).resolves.not.toThrow();
+            const { builds } = await watchRun(root, () => {}, { expectedBuilds: 1, settleMs: 500, wranglerArgs: ["--config", "unreadable.jsonc"] });
+
+            expect(builds.length).toBeGreaterThan(0);
         },
         TEST_TIMEOUT_MS,
     );
