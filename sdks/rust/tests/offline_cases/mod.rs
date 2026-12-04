@@ -1298,7 +1298,7 @@ fn a_rate_limited_batch_slot_is_retried_and_its_hint_clamped() {
             // past the clamp.
             Ok((
                 200,
-                br#"{"results":[{"id":0,"body":{"commitCursor":1,"result":null}},{"id":1,"body":{"error":{"code":"RATE_LIMITED","data":{"retryAfterMs":900000},"message":"slow down"}}}]}"#
+                br#"{"results":[{"id":0,"body":{"commitCursor":1,"result":null}},{"id":1,"body":{"error":{"code":"TOO_MANY_REQUESTS","data":{"retryAfterMs":900000},"message":"slow down"}}}]}"#
                     .to_vec(),
             ))
         })),

@@ -104,7 +104,7 @@ public final class Offline {
      * protocol/fixtures/rpc.json}'s {@code responseError.with-data}).
      */
     public static final Set<String> RATE_LIMIT_ERROR_CODES =
-            Set.of("RATE_LIMITED", "TOO_MANY_REQUESTS");
+            Set.of("TOO_MANY_REQUESTS");
 
     /**
      * Codes that refuse the CREDENTIAL, not the write, so a replay answered with one is held

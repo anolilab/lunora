@@ -34,7 +34,7 @@ module Lunora
   # the server is asking for it later, so dropping it loses data for being
   # punctual. The delay comes from the envelope's +data.retryAfterMs+ (see
   # protocol/fixtures/rpc.json's +responseError.with-data+).
-  RATE_LIMIT_ERROR_CODES = %w[RATE_LIMITED TOO_MANY_REQUESTS].freeze
+  RATE_LIMIT_ERROR_CODES = %w[TOO_MANY_REQUESTS].freeze
 
   # A refused CREDENTIAL holds a replay rather than settling it. A write queued
   # offline replays with whatever bearer the client held when it went offline,
