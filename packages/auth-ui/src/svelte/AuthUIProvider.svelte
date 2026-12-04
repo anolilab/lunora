@@ -27,7 +27,9 @@
         children,
         discover,
         Link,
+        locale,
         localization,
+        localizations,
         nav,
         onError,
         forgotPassword,
@@ -82,7 +84,9 @@
             // reached through the wrapper above.
             avatar: { maxSize: avatar?.maxSize, upload: avatar?.upload === undefined ? undefined : upload },
             basePath,
+            locale,
             localization,
+            localizations,
             nav: {
                 navigate: (to: string): void => {
                     (nav ?? defaultNav).navigate(to);
@@ -133,9 +137,15 @@
         });
     });
 
-    // The only reactive input is the discovered payload, which settles once, so
-    // this recomputes at most once per mount.
-    const core = $derived(resolveContext(config, discovered));
+    /*
+     * `locale` is read live so a language switcher takes effect, and the `{#key}`
+     * below remounts the cards on the new table. The two table props stay
+     * untracked, like the rest of `config`: they are naturally written inline, so
+     * following their identity would remount the tree on every parent update.
+     */
+    const core = $derived(
+        resolveContext({ ...config, locale, localization: untrack(() => localization), localizations: untrack(() => localizations) }, discovered),
+    );
 
     setAuthUIContext({
         get core() {
@@ -152,7 +162,7 @@
     arrives afterwards can only reach them through a remount — the Svelte
     equivalent of React re-creating every controller when the context identity
     changes. `core` is stable until discovery settles (and already settled for a
-    late-mounting provider), so this happens at most once.
+    late-mounting provider) or `locale` changes, so this is rare.
 -->
 {#key core}
     {@render children()}

@@ -86,7 +86,9 @@ const provideAuthUI = (config: AuthUIAngularConfig): EnvironmentProviders =>
                     avatar: config.avatar,
                     basePath: config.basePath,
                     forgotPassword: config.forgotPassword,
+                    locale: config.locale,
                     localization: config.localization,
+                    localizations: config.localizations,
                     nav: {
                         navigate: (to: string) => {
                             (config.nav ?? defaultNav).navigate(to);

@@ -59,7 +59,7 @@ export {
     readLastLoginMethod,
 } from "./last-login-method";
 export type { Localization } from "./localization";
-export { DEFAULT_LOCALIZATION, resolveLocalization } from "./localization";
+export { BUILT_IN_LOCALIZATIONS, DEFAULT_LOCALIZATION, resolveLocalization } from "./localization";
 export type { MagicLinkField } from "./magic-link";
 export { createMagicLinkController } from "./magic-link";
 export { assertOk, AuthActionError, mapAuthError } from "./map-error";
@@ -69,7 +69,7 @@ export type { DeviceSessionsActions, DeviceSessionsController } from "./multi-se
 export { createDeviceSessionsController } from "./multi-session";
 export { notifyError } from "./notify-error";
 export type { AuthorizedAppsActions, AuthorizedAppsController, ConsentActions, ConsentController, ConsentOptions, ConsentState } from "./oauth-provider";
-export { createAuthorizedAppsController, createConsentController, SCOPE_LABELS, scopeLabels } from "./oauth-provider";
+export { createAuthorizedAppsController, createConsentController, scopeLabels } from "./oauth-provider";
 export { promptOneTap } from "./one-tap";
 export type { OrganizationsActions, OrganizationsController } from "./organization-list";
 export { createOrganizationsController } from "./organization-list";

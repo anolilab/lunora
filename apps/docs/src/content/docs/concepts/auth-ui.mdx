@@ -91,12 +91,22 @@ configured server-side.
 | `redirects`       | `afterSignIn`, `afterSignOut`, `signIn`, and `twoFactor` — where a user with a second factor is sent after a correct password. The last two default to `viewPaths`. |
 | `social`          | OAuth providers to render buttons for, e.g. `["github", "google"]`.                                                                                                 |
 | `basePath`        | Where better-auth is mounted. Defaults to `/api/auth`.                                                                                                              |
+| `locale`          | Active locale. `"de"` ships built in; `"de-AT"` falls back to `"de"`; anything unknown falls back to English.                                                       |
+| `localizations`   | Your own tables by locale (`{ fr: { signIn: "Connexion" } }`), layered over the built-in one; missing keys fall back to English.                                    |
 | `localization`    | Partial overrides for every string the cards render.                                                                                                                |
 | `onSessionChange` | Fires after any successful auth mutation; refresh your app's session state here.                                                                                    |
 | `onError`         | Observes failures; the card still shows the error itself.                                                                                                           |
 | `plugins`         | Force an optional flow on or off; detected from your client by default.                                                                                             |
 | `viewPaths`       | Where the auth screens live: `base` (the route they hang off) plus the segment for each.                                                                            |
 | `theme`           | Retint the cards from config; see [Making them yours](#making-them-yours).                                                                                          |
+
+Changing `locale` at runtime takes effect in the React, Solid, Vue (`<AuthUIProvider>`)
+and Svelte providers; Angular reads `locale` once, when `provideAuthUI(...)` bootstraps. A switch
+remounts the cards on the new table, so a half-filled form is cleared. Calling Vue's
+`provideAuthUI(config)` yourself, key the subtree on the locale (`<slot :key="locale" />`)
+as `<AuthUIProvider>` does; the cards read their strings once, in `setup()`.
+`"de_DE"` and `"de-DE"` are equivalent. Messages that better-auth sends from the server,
+such as a rejected password, are shown as the server sends them and are not translated.
 
 `onSessionChange` matters more than it looks. A same-origin cookie sign-in
 changes no token, so `useAuth` has nothing to react to. Wire this to whatever

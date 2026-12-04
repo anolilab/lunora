@@ -33,6 +33,7 @@
         { "from": "core/invitations.ts", "merge": "create-or-skip", "to": "lunora/auth-ui/core/invitations.ts" },
         { "from": "core/labels.ts", "merge": "create-or-skip", "to": "lunora/auth-ui/core/labels.ts" },
         { "from": "core/last-login-method.ts", "merge": "create-or-skip", "to": "lunora/auth-ui/core/last-login-method.ts" },
+        { "from": "core/localization-de.ts", "merge": "create-or-skip", "to": "lunora/auth-ui/core/localization-de.ts" },
         { "from": "core/localization.ts", "merge": "create-or-skip", "to": "lunora/auth-ui/core/localization.ts" },
         { "from": "core/magic-link.ts", "merge": "create-or-skip", "to": "lunora/auth-ui/core/magic-link.ts" },
         { "from": "core/map-error.ts", "merge": "create-or-skip", "to": "lunora/auth-ui/core/map-error.ts" },

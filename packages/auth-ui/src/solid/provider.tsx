@@ -120,7 +120,9 @@ const AuthUIProvider = (props: AuthUIProviderProps): JSX.Element => {
                 avatar: { maxSize: props.avatar?.maxSize, upload: props.avatar?.upload === undefined ? undefined : handlers.upload },
                 basePath: props.basePath,
                 forgotPassword: props.forgotPassword,
+                locale: props.locale,
                 localization: props.localization,
+                localizations: props.localizations,
                 nav: handlers.nav,
                 onError: handlers.onError,
                 onSessionChange: handlers.onSessionChange,
@@ -173,8 +175,15 @@ const useAuthUI = (): ControllerContext => {
     return value.core;
 };
 
+/**
+ * Like {@link useAuthUI} but `undefined` outside a provider, for the few pieces
+ * (the app-shell toaster) that must keep working without one. Not part of the
+ * package surface.
+ */
+const useOptionalAuthUI = (): ControllerContext | undefined => useContext(AuthUIContext)?.core;
+
 /** Read the optional framework `Link` from the nearest provider. */
 const useAuthUILink = (): AuthUILink | undefined => useContext(AuthUIContext)?.Link;
 
 export type { AuthUILink, AuthUIProviderProps };
-export { AuthUIProvider, useAuthUI, useAuthUILink };
+export { AuthUIProvider, useAuthUI, useAuthUILink, useOptionalAuthUI };

@@ -44,7 +44,7 @@ const ConsentCard = (props: ConsentCardProps = {}): JSX.Element => {
                         <strong>{state.request?.clientName ?? state.request?.clientId}</strong> {t.consentWants}
                     </p>
                     <ul class="lunora-auth-list">
-                        <For each={scopeLabels(state.request?.scope)}>
+                        <For each={scopeLabels(state.request?.scope, t)}>
                             {(scope) => (
                                 <li class="lunora-auth-list__item">
                                     <span class="lunora-auth-list__label">{scope}</span>

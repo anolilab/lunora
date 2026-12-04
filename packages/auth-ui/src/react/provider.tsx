@@ -54,7 +54,9 @@ const AuthUIProvider = ({
     discover,
     forgotPassword,
     Link,
+    locale,
     localization,
+    localizations,
     nav,
     onError,
     onSessionChange,
@@ -138,7 +140,9 @@ const AuthUIProvider = ({
         avatar: { hasUpload: avatar?.upload !== undefined, maxSize: avatar?.maxSize },
         basePath,
         forgotPassword,
+        locale,
         localization,
+        localizations,
         organization,
         password,
         plugins,
@@ -176,7 +180,9 @@ const AuthUIProvider = ({
                     avatar: { maxSize: avatar?.maxSize, upload: avatar?.upload === undefined ? undefined : handlers.upload },
                     basePath,
                     forgotPassword,
+                    locale,
                     localization,
+                    localizations,
                     nav: handlers.nav,
                     onError: handlers.onError,
                     onSessionChange: handlers.onSessionChange,
@@ -214,9 +220,16 @@ const useAuthUI = (): ControllerContext => {
     return value.core;
 };
 
+/**
+ * Like {@link useAuthUI} but `undefined` outside a provider, for the few pieces
+ * (the app-shell toaster) that must keep working without one. Not part of the
+ * package surface.
+ */
+const useOptionalAuthUI = (): ControllerContext | undefined => use(AuthUIContext)?.core;
+
 /** Read the optional framework `Link` from the nearest provider. */
 const useAuthUILink = (): AuthUIProviderProps["Link"] | undefined => use(AuthUIContext)?.Link;
 
 export type { AuthUIProviderProps };
 // eslint-disable-next-line react-refresh/only-export-components -- hooks are colocated with the provider by convention (mirrors @lunora/react's lunora-provider).
-export { AuthUIProvider, useAuthUI, useAuthUILink };
+export { AuthUIProvider, useAuthUI, useAuthUILink, useOptionalAuthUI };

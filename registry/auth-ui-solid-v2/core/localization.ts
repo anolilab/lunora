@@ -1,3 +1,5 @@
+import { DE_LOCALIZATION } from "./localization-de";
+
 /**
  * Default user-facing strings for the auth UI, overridable per-app via the
  * provider's `localization` prop. Kept framework-agnostic (plain object) so every
@@ -143,6 +145,11 @@ interface Localization {
     revokeOthers: string;
     roleLabel: string;
     saveChanges: string;
+    /** OAuth consent-screen labels for the well-known scopes; any other scope is shown verbatim. */
+    scopeEmail: string;
+    scopeOfflineAccess: string;
+    scopeOpenid: string;
+    scopeProfile: string;
     sendNewCode: string;
     sessionNotFresh: string;
     sessions: string;
@@ -323,6 +330,10 @@ const DEFAULT_LOCALIZATION: Localization = {
     revokeOthers: "Sign out other sessions",
     roleLabel: "Role",
     saveChanges: "Save changes",
+    scopeEmail: "Your email address",
+    scopeOfflineAccess: "Access while you're away",
+    scopeOpenid: "Your identity",
+    scopeProfile: "Your name and picture",
     sendNewCode: "Use a different email",
     sessionNotFresh: "For your security, sign in again before making this change.",
     sessions: "Active sessions",
@@ -367,13 +378,58 @@ const DEFAULT_LOCALIZATION: Localization = {
     verifyEmailVerifying: "Verifying your email…",
 };
 
-/** Merge a caller's partial overrides over the defaults. */
-const resolveLocalization = (overrides?: Partial<Localization>): Localization => {
-    return {
-        ...DEFAULT_LOCALIZATION,
-        ...overrides,
-    };
+/**
+ * Tables that ship with the kit, keyed by lowercase BCP 47 language tag. Add a
+ * language by adding a full `Localization` here; the parity test fails until it
+ * has every key.
+ */
+const BUILT_IN_LOCALIZATIONS: Readonly<Record<string, Localization>> = {
+    de: DE_LOCALIZATION,
+    en: DEFAULT_LOCALIZATION,
+};
+
+/**
+ * The tables that apply to `locale`, lowest precedence first: the language
+ * (`de`), then each longer prefix up to the full tag (`de-at`). Layering every level, rather than picking
+ * the most specific, lets a regional table list only what differs. Tags match
+ * case-insensitively and `_` is read as `-`, since POSIX-style locales use it.
+ */
+const findByLocale = <T>(tables: Readonly<Record<string, T>> | undefined, locale: string): T[] => {
+    if (tables === undefined) {
+        return [];
+    }
+
+    const normalize = (tag: string): string => tag.toLowerCase().replaceAll("_", "-");
+    const wanted = normalize(locale);
+    const byTag = new Map(Object.entries(tables).map(([tag, table]) => [normalize(tag), table]));
+    const subtags = wanted.split("-");
+    // Every prefix, broadest first: `zh-hant-tw` layers `zh`, then `zh-hant`, then the full tag.
+    const tags = subtags.map((_, index) => subtags.slice(0, index + 1).join("-"));
+
+    return tags.flatMap((tag) => byTag.get(tag) ?? []);
+};
+
+/**
+ * Layer, lowest to highest: English defaults, the built-in tables for `locale`
+ * (language, then regional tag), the app's `localizations` for the same, then the
+ * explicit `overrides`. An unknown locale falls through to English rather than
+ * throwing.
+ */
+const resolveLocalization = (
+    overrides?: Partial<Localization>,
+    locale?: string,
+    localizations?: Readonly<Record<string, Partial<Localization>>>,
+): Localization => {
+    const layers = locale === undefined ? [] : [...findByLocale<Partial<Localization>>(BUILT_IN_LOCALIZATIONS, locale), ...findByLocale(localizations, locale)];
+
+    const resolved: Localization = { ...DEFAULT_LOCALIZATION };
+
+    for (const layer of layers) {
+        Object.assign(resolved, layer);
+    }
+
+    return Object.assign(resolved, overrides);
 };
 
 export type { Localization };
-export { DEFAULT_LOCALIZATION, resolveLocalization };
+export { BUILT_IN_LOCALIZATIONS, DEFAULT_LOCALIZATION, resolveLocalization };
