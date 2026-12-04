@@ -89,6 +89,7 @@ class NonRetryableError extends Error {
 interface RunFunctionOptions {
     dedupId?: string;
     shardKey?: string;
+    timeoutMs?: number;
 }
 ```
 

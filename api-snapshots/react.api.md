@@ -283,7 +283,7 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 ```ts
 interface MutationHook<F extends FunctionReference> {
     data: ReturnOf<F> | undefined;
-    error: Error | null;
+    error: Error | undefined;
     isError: boolean;
     mutate: (args: ArgsOf<F>, options?: CallOptions<F>) => Promise<ReturnOf<F>>;
     pending: boolean;

@@ -617,7 +617,7 @@ const createLocalMcpServer: (options?: LocalMcpServerOptions) => Promise<Server>
 ### `createLunoraMcpServer` (const)
 
 ```ts
-const createLunoraMcpServer: (options: LunoraMcpServerOptions) => Server;
+const createLunoraMcpServer: (options: LunoraMcpServerOptions) => Promise<Server>;
 ```
 
 ### `localTools` (const)
