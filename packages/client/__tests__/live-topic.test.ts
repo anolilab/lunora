@@ -48,6 +48,30 @@ describe(subscribeLiveTopic, () => {
         vi.useRealTimers();
     });
 
+    it("connects through the client's configured fetch instead of the global one", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers();
+
+        const { connects } = stubFetch();
+        const own: string[] = [];
+        const ownFetch = vi.fn<typeof fetch>((input) => {
+            own.push(urlOf(input));
+
+            return Promise.resolve(new Response(new ReadableStream<Uint8Array>(), { headers: { "x-lunora-live-connection": "own" } }));
+        });
+        const options = liveTopicSubscription({ configuredFetch: ownFetch, url: "https://api.test" }, { __lunoraLive: "posts", topic: "post:1" });
+        const off = subscribeLiveTopic(options);
+
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(own.filter((url) => url.endsWith("/connect"))).toStrictEqual(["https://api.test/live/posts/connect"]);
+        expect(connects).toHaveLength(0);
+
+        off();
+        await vi.advanceTimersByTimeAsync(5);
+    });
+
     it("follows several topics over one connection and closes after the last unsubscribe", async () => {
         expect.hasAssertions();
 

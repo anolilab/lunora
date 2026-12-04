@@ -2,6 +2,7 @@ import { encodeWire } from "@lunora/wire";
 import { describe, expect, it, vi } from "vitest";
 
 import { RESUBSCRIBE_CONCURRENCY } from "../src/client-tuning";
+import type { LiveStreamSubscribeError } from "../src/live-stream";
 import { connectLiveStream } from "../src/live-stream";
 
 /**
@@ -101,6 +102,25 @@ const flush = async (turns = 12): Promise<void> => {
 };
 
 describe("connectLiveStream", () => {
+    it("tells a subscriber when the runtime's fetch returns no stream body", async () => {
+        expect.assertions(4);
+
+        const errors: LiveStreamSubscribeError[] = [];
+        // A buffering fetch (React Native's) hands back a response whose `body` is missing.
+        const bufferedFetch = (): Promise<Response> => Promise.resolve({ body: null, headers: new Headers(), ok: true, status: 200 } as Response);
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: bufferedFetch });
+
+        live.subscribe({ id: "s1", onError: (error) => errors.push(error), topic: "feed" });
+        await vi.waitFor(() => {
+            expect(errors).toHaveLength(1);
+        });
+
+        expect(errors[0]?.status).toBe(0);
+        expect(errors[0]?.message).toMatch(/streaming-capable fetch/u);
+
+        live.close();
+    });
+
     it("subscribes, delivers events, and unsubscribes over one connection", async () => {
         expect.assertions(5);
 

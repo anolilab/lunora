@@ -84,6 +84,8 @@ const liveTopic = <Payload>(
 
             return subscribeLiveTopic({
                 ...connection,
+                // Not part of the connection key (a function cannot be keyed): the client's fetch is fixed for its lifetime.
+                fetch: client.configuredFetch,
                 onError: (refusal) => {
                     set({ error: refusal, lastEvent });
                     latest.onError?.(refusal);

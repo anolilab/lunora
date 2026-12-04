@@ -61,7 +61,9 @@ interface LiveStreamEvent {
 /** Options for {@link LiveStream.subscribe}. */
 /** A subscribe the shard refused for good: a reconnect would only be refused again. */
 interface LiveStreamSubscribeError {
-    /** The HTTP status of the refusal, e.g. 403, 409 or 429. */
+    /** Set when the cause is not an HTTP refusal (`status` is `0`): what went wrong and how to fix it. */
+    message?: string;
+    /** The HTTP status of the refusal, e.g. 403, 409 or 429; `0` when the runtime cannot stream (see `message`). */
     status: number;
     subscriptionId: string;
     topic: string;
@@ -308,7 +310,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
     };
 
     /** Drop a subscription the shard refused for good, and tell the callers that asked for it. */
-    const refuse = (subscriptionId: string, entry: LiveSubscription, status: number): void => {
+    const refuse = (subscriptionId: string, entry: LiveSubscription, status: number, message?: string): void => {
         if (subscriptions.get(subscriptionId) !== entry) {
             return;
         }
@@ -317,7 +319,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
 
         for (const listener of entry.errors) {
             try {
-                listener({ status, subscriptionId, topic: entry.topic });
+                listener({ ...(message === undefined ? {} : { message }), status, subscriptionId, topic: entry.topic });
             } catch {
                 // A user callback threw; the other listeners and the remaining registrations still run.
             }
@@ -388,7 +390,30 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
         return true;
     };
 
+    /**
+     * The response has no readable body: React Native's `fetch` has no streaming response, so an SSE connection
+     * never delivers. Every subscription hears why. The stream stays open, not closed: a shared connection is
+     * reused by the next subscriber, and `subscribe` on a closed one throws inside a framework effect.
+     */
+    const failWithoutStreaming = (): void => {
+        const message =
+            "live stream: this runtime's fetch returned a response without a readable stream body, so live events cannot be delivered. Pass a streaming-capable fetch as the client's `fetch` option (on React Native, `fetch` from `expo/fetch`).";
+
+        for (const [id, entry] of subscriptions) {
+            refuse(id, entry, 0, message);
+        }
+    };
+
     const pump = async (response: Response): Promise<void> => {
+        // Typed non-null by lib.dom, but a buffering `fetch` (React Native) hands back a response without one.
+        const body = response.body as ReadableStream<Uint8Array> | null | undefined;
+
+        if (typeof body?.getReader !== "function") {
+            failWithoutStreaming();
+
+            return;
+        }
+
         const header = response.headers.get(LIVE_CONNECTION_HEADER);
 
         connectionId = header ?? undefined;
@@ -426,16 +451,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
             rejectReady = undefined;
         })();
 
-        const reader = response.body?.getReader();
-
-        // The connection has ended: its drain must not hold up the reconnect. With the connection id cleared, the drain
-        // stops claiming controls, and a drain that finishes later cannot resolve `ready` for a connection that is gone.
-        if (reader === undefined) {
-            connectionId = undefined;
-            registered.catch(() => undefined);
-
-            return;
-        }
+        const reader = body.getReader();
 
         const decoder = new TextDecoder();
         let buffer = "";
