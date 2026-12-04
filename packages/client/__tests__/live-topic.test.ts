@@ -242,6 +242,30 @@ describe(subscribeLiveTopic, () => {
         await vi.advanceTimersByTimeAsync(5);
     });
 
+    it("opens a new connection once the global fetch has been replaced", async () => {
+        expect.hasAssertions();
+
+        vi.useFakeTimers();
+
+        const first = stubFetch();
+        const url = "/live/replaced-fetch/connect";
+        const offBefore = subscribeLiveTopic({ topic: "a", url });
+
+        await vi.advanceTimersByTimeAsync(0);
+
+        const second = stubFetch();
+        const offAfter = subscribeLiveTopic({ topic: "a", url });
+
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(first.connects).toHaveLength(1);
+        expect(second.connects).toHaveLength(1);
+
+        offBefore();
+        offAfter();
+        await vi.advanceTimersByTimeAsync(5);
+    });
+
     it("does not share a connection between differently configured subscribers", async () => {
         expect.hasAssertions();
 
