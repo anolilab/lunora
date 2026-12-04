@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.479](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.478...@lunora/config@1.0.0-alpha.479) (2026-12-04)
+
+- fix(config): summarise exempted advisories in the bundler banner (#1821)
+
 ## @lunora/config [1.0.0-alpha.478](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.477...@lunora/config@1.0.0-alpha.478) (2026-12-01)
 
 - fix: close the review findings left open on merged pull requests (#1798)
