@@ -986,18 +986,21 @@ describe("createNotify per-isolate memoization", () => {
         warn.mockRestore();
     });
 
-    it("refuses to build without a store outside development", () => {
+    it("builds without a store outside development, and refuses the first store-backed call", async () => {
         expect.hasAssertions();
 
         const push = mockPushProvider();
         const definition: NotifyDefinition = { isLunoraNotify: true, webPush: { vapidPrivateKey: "d", vapidPublicKey: "p", vapidSubject: "s" } };
-        const build = (env: Record<string, unknown>) => () => createNotify(definition, env, { engine: mockEngine({ push: push.provider }), silent: true });
+        const build = (env: Record<string, unknown>) => createNotify(definition, env, { engine: mockEngine({ push: push.provider }), silent: true });
 
-        expect(build({})).toThrow(/no `store` configured.*d1SubscriptionStore/u);
-        expect(build({ WORKER_ENV: "production" })).toThrow(/no `store` configured/u);
+        // A handler that never pushes still gets its ctx.
+        expect(() => build({})).not.toThrow();
+
+        await expect(build({}).push.list()).rejects.toThrow(/no `store` configured.*d1SubscriptionStore/u);
+        await expect(build({ WORKER_ENV: "production" }).push.register({ subscription: okSub, userId: "u1" })).rejects.toThrow(/no `store` configured/u);
         // A leftover dev flag does not outvote a production one.
-        expect(build({ NODE_ENV: "development", WORKER_ENV: "production" })).toThrow(/no `store` configured/u);
-        expect(build({ WORKER_ENV: "development" })).not.toThrow();
+        await expect(build({ NODE_ENV: "development", WORKER_ENV: "production" }).push.list()).rejects.toThrow(/no `store` configured/u);
+        await expect(build({ WORKER_ENV: "development" }).push.list()).resolves.toStrictEqual([]);
     });
 });
 
@@ -1771,6 +1774,17 @@ describe("ctx.push topics and conditions", () => {
         const sent = JSON.parse(typeof requestBody === "string" ? requestBody : "{}") as { message: Record<string, unknown> };
 
         expect(sent.message).toMatchObject({ notification: { body: "Breaking", title: "News" }, topic: "news" });
+    });
+
+    it("sends to a topic with no store configured in production, since a topic send needs none", async () => {
+        expect.hasAssertions();
+
+        vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ name: "projects/demo-project/messages/9" }, { status: 200 }));
+
+        const definition: NotifyDefinition = { isLunoraNotify: true, fcm: { accessToken: "access-token", projectId: "demo-project" } };
+        const { push } = createNotify(definition, { WORKER_ENV: "production" }, { engine: mockEngine({ push: mockPushProvider().provider }), silent: true });
+
+        await expect(push.sendToTopic("news", { body: "x" })).resolves.toMatchObject({ successful: true });
     });
 
     it("sends to a condition", async () => {
