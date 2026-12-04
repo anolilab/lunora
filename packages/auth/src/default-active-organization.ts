@@ -8,13 +8,15 @@
  * pick their organization again on each device and each new session.
  *
  * This fills the claim when the session is created, from the user's memberships:
- * the only one when there is just one, otherwise the organization of their most
- * recent other session that is still a membership (the last one they used),
- * otherwise the first they joined. A session that already carries an
- * organization — one an endpoint or an admin chose — keeps it, and a user with no
- * membership starts with none.
+ * the only one when there is just one; otherwise the organization of the session
+ * the request is made from (a password change that revokes the others); otherwise
+ * that of their most recently active other session; otherwise the first they
+ * joined. Only an organization they still belong to is chosen. A session that
+ * already carries one — an endpoint or an admin chose it — keeps it, and a user
+ * with no membership starts with none.
  */
-import type { AuthContext, BetterAuthPlugin } from "better-auth";
+import { getCurrentAdapter } from "@better-auth/core/context";
+import type { BetterAuthPlugin } from "better-auth";
 
 const DEFAULT_ACTIVE_ORGANIZATION_ID = "lunora-default-active-organization";
 
@@ -23,10 +25,12 @@ interface MembershipRow {
 }
 
 interface SessionRow {
-    activeOrganizationId?: string | null;
+    activeOrganizationId: string;
 }
 
-const chooseOrganization = async (adapter: AuthContext["adapter"], userId: string): Promise<string | undefined> => {
+type Adapter = Awaited<ReturnType<typeof getCurrentAdapter>>;
+
+const chooseOrganization = async (adapter: Adapter, userId: string, current: string | undefined): Promise<string | undefined> => {
     const memberships = await adapter.findMany<MembershipRow>({
         model: "member",
         sortBy: { direction: "asc", field: "createdAt" },
@@ -38,22 +42,35 @@ const chooseOrganization = async (adapter: AuthContext["adapter"], userId: strin
         return first?.organizationId;
     }
 
-    const memberOf = new Set(memberships.map((membership) => membership.organizationId));
-    // The session being created is not stored yet, so every row here is an earlier one.
-    const sessions = await adapter.findMany<SessionRow>({
+    const memberOf = memberships.map((membership) => membership.organizationId);
+
+    if (current !== undefined && memberOf.includes(current)) {
+        return current;
+    }
+
+    // The session being created is not stored yet, so this is an earlier one.
+    const [recent] = await adapter.findMany<SessionRow>({
+        limit: 1,
         model: "session",
         sortBy: { direction: "desc", field: "updatedAt" },
-        where: [{ field: "userId", value: userId }],
+        where: [
+            { field: "userId", value: userId },
+            { field: "activeOrganizationId", operator: "in", value: memberOf },
+        ],
     });
-    const lastUsed = sessions.find((session) => typeof session.activeOrganizationId === "string" && memberOf.has(session.activeOrganizationId));
 
-    return lastUsed?.activeOrganizationId ?? first.organizationId;
+    return recent?.activeOrganizationId ?? first.organizationId;
 };
 
 const defaultActiveOrganization = (): BetterAuthPlugin => {
     return {
         id: DEFAULT_ACTIVE_ORGANIZATION_ID,
         init: (authContext) => {
+            // The hook reads the organization plugin's `member` model; without it every sign-in would fail at runtime.
+            if (!(authContext.options.plugins ?? []).some((plugin) => plugin.id === "organization")) {
+                throw new Error("@lunora/auth: defaultActiveOrganization() needs better-auth's organization() plugin in the same options.");
+            }
+
             return {
                 options: {
                     databaseHooks: {
@@ -66,10 +83,17 @@ const defaultActiveOrganization = (): BetterAuthPlugin => {
                                         return undefined;
                                     }
 
-                                    const adapter = endpoint?.context.adapter ?? authContext.adapter;
-                                    const organizationId = await chooseOrganization(adapter, userId);
+                                    // Inside sign-up's transaction the reads must use its adapter: a single-connection
+                                    // SQLite driver would otherwise wait on the connection the transaction holds.
+                                    const adapter = await getCurrentAdapter(endpoint?.context.adapter ?? authContext.adapter);
+                                    // Only the same user's request session counts: an admin impersonating someone carries their own.
+                                    const requestSession = endpoint?.context.session?.session as
+                                        | { activeOrganizationId?: string | null; userId?: string }
+                                        | undefined;
+                                    const current = requestSession?.userId === userId ? (requestSession.activeOrganizationId ?? undefined) : undefined;
+                                    const organizationId = await chooseOrganization(adapter, userId, current);
 
-                                    return organizationId === undefined ? undefined : { data: { ...session, activeOrganizationId: organizationId } };
+                                    return organizationId === undefined ? undefined : { data: { activeOrganizationId: organizationId } };
                                 },
                             },
                         },
