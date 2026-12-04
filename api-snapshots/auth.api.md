@@ -1246,6 +1246,9 @@ const createAuthAuditReader: (executor: SqlExecutor) => AuthAuditReader;
 
 ```ts
 const createAuthAuditWriter: (executor: SqlExecutor, auth?: {
+    $context?: Promise<{
+        secret: string;
+    }>;
     options: {
         hooks?: {
             after?: unknown;
@@ -1409,6 +1412,12 @@ const pruneSignUpInvitations: (auth: LunoraAuth, options?: {
 
 ```ts
 const readAuthAuditLog: (executor: SqlExecutor, options?: ReadAuthAuditOptions) => Promise<AuthAuditEntry[]>;
+```
+
+### `registerAuthAuditHook` (const)
+
+```ts
+const registerAuthAuditHook: (hook: object, config: AuthAuditHookConfig) => void;
 ```
 
 ### `resolveAuthOptions` (const)

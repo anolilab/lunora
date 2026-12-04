@@ -19,6 +19,20 @@ const AUDIT_HOOK_CONFIGS = new WeakMap<object, AuditHookSinkConfig>();
  */
 const AUDIT_BEFORE_HOOKS = new WeakSet<object>();
 
+/**
+ * The config of the audit hook that last ran, by the resolved auth secret of the instance it ran on. A hook the
+ * app wrapped by hand is not in {@link AUDIT_HOOK_CONFIGS}, but it still runs, so the writer finds its settings here
+ * once an auth request has passed through it. The secret is the key because it is the one value both the hook's
+ * request context and the writer's `auth.$context` resolve identically, dynamic base URLs included.
+ */
+const AUDIT_RUN_CONFIGS = new Map<string, AuditHookSinkConfig>();
+
+const registerAuditRunConfig = (secret: string, config: AuditHookSinkConfig): void => {
+    AUDIT_RUN_CONFIGS.set(secret, config);
+};
+
+const auditRunConfigOf = (secret: string): AuditHookSinkConfig | undefined => AUDIT_RUN_CONFIGS.get(secret);
+
 const registerAuditHookConfig = (hook: object, config: AuditHookSinkConfig): void => {
     AUDIT_HOOK_CONFIGS.set(hook, config);
 };
@@ -31,5 +45,5 @@ const auditHookConfigOf = (hook: object): AuditHookSinkConfig | undefined => AUD
 
 const isAuditBeforeHook = (hook: object): boolean => AUDIT_BEFORE_HOOKS.has(hook);
 
-export { auditHookConfigOf, isAuditBeforeHook, registerAuditBeforeHook, registerAuditHookConfig };
+export { auditHookConfigOf, auditRunConfigOf, isAuditBeforeHook, registerAuditBeforeHook, registerAuditHookConfig, registerAuditRunConfig };
 export type { AuditHookSinkConfig };

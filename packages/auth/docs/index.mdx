@@ -952,8 +952,26 @@ const auth = createAuth(
 );
 ```
 
-Hand-wrapping `authAuditHook` inside your own `hooks.after` hides its settings from
-the admin plane. Startup warns about it when `hooks.before` is the audit before hook
+If you wrap `authAuditHook` inside your own `hooks.after` by hand, admin-plane rows pick
+up its retention and `onRecord` once an auth request has run your wrapper; rows written
+earlier in a fresh isolate miss them. To have them from the first write, register the
+wrapper with the config you built the hook with:
+
+```ts
+import { authAuditHook, d1Executor, registerAuthAuditHook } from "@lunora/auth";
+import { createAuthMiddleware } from "better-auth/api";
+
+const auditConfig = { executor: d1Executor(env.DB), retention: 100_000 };
+const audit = authAuditHook(auditConfig);
+const after = createAuthMiddleware(async (context) => {
+    await myAfterHook(context);
+    await audit(context);
+});
+
+registerAuthAuditHook(after, auditConfig);
+```
+
+Startup warns about an unregistered wrapper when `hooks.before` is the audit before hook
 (`authAuditBeforeHook()`, which `withAuthAudit` installs); without it the writer cannot
 tell an audit setup from an app's own hook, so it stays quiet.
 

@@ -27,7 +27,7 @@ import { piiRules, redact, standardRules } from "@visulima/redact";
 
 import { maskCredentials } from "../../../shared/credential-redaction";
 import { importHmacKey } from "../../../shared/hmac-key";
-import { auditHookConfigOf, isAuditBeforeHook } from "./audit-hook-configs";
+import { auditHookConfigOf, auditRunConfigOf, isAuditBeforeHook } from "./audit-hook-configs";
 import type { SqlExecutor } from "./sql-store";
 
 /** Reserved append-only table backing the Studio "Security / audit" page. Auto-hidden from the data browser by the `__lunora` prefix. */
@@ -637,7 +637,7 @@ interface AuthAuditWriter {
  */
 const createAuthAuditWriter = (
     executor: SqlExecutor,
-    auth?: { options: { hooks?: { after?: unknown; before?: unknown }; secret?: string } } | null,
+    auth?: { $context?: Promise<{ secret: string }>; options: { hooks?: { after?: unknown; before?: unknown }; secret?: string } } | null,
 ): AuthAuditWriter => {
     const after = auth?.options.hooks?.after;
     const before = auth?.options.hooks?.before;
@@ -650,7 +650,7 @@ const createAuthAuditWriter = (
     if (typeof after === "function" && config === undefined && typeof before === "function" && isAuditBeforeHook(before)) {
         // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
         console.warn(
-            "@lunora/auth: the auth instance's hooks.after is not the audit hook withAuthAudit or authAuditHook installed, so admin-plane audit rows skip its retention and onRecord export. To keep your own hooks.after and the audit hook, wrap the auth options with withAuthAudit(options, { executor, ... }): it runs your hook and then records the row",
+            "@lunora/auth: the auth instance's hooks.after is not the audit hook withAuthAudit or authAuditHook installed, so admin-plane audit rows written before an auth request runs it skip its retention and onRecord export. Wrap the auth options with withAuthAudit(options, { executor, ... }), which runs your own hooks.after and then records the row, or pass your wrapper to registerAuthAuditHook(wrapper, config)",
         );
     }
 
@@ -662,10 +662,14 @@ const createAuthAuditWriter = (
                 entry.outcome === "failure" && hashKey === undefined && entry.detail !== undefined
                     ? { ...entry, detail: Object.fromEntries(Object.entries(entry.detail).filter(([name]) => !IDENTIFIER_DETAIL_KEYS.has(name))) }
                     : entry;
-            const persisted = await appendAuthAuditEntry(executor, scoped, { hashKey, redactDetail: config?.redactDetail, retention: config?.retention });
+            // A hand-wrapped audit hook is unreadable from the instance, but once it has run it left its settings
+            // under the instance's secret.
+            const authContext = config === undefined ? await auth?.$context : undefined;
+            const settings = config ?? (authContext === undefined ? undefined : auditRunConfigOf(authContext.secret));
+            const persisted = await appendAuthAuditEntry(executor, scoped, { hashKey, redactDetail: settings?.redactDetail, retention: settings?.retention });
 
             try {
-                await config?.onRecord?.(persisted);
+                await settings?.onRecord?.(persisted);
             } catch (error) {
                 // The row is stored; a failing export tap must not report the write as failed, as in the hook.
                 // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
