@@ -231,6 +231,13 @@ const composedAuthMember = (hasAuth: boolean): string =>
         : "";
 
 /**
+ * What the migrator path hands \`ensureMigrated\`. It also runs for a schema that declares only SOME of the auth tables or
+ * columns, so it is told the schema: the \`account.issuer\` cleanup then keeps a column the schema declares.
+ */
+const buildMigrateSettings = (options: ResolvedAppOptions): string =>
+    options.hasGlobal ? "{ backfills: this.authDeclaration.backfills, schema }" : "{ backfills: this.authDeclaration.backfills }";
+
+/**
  * With a D1 \`.global()\` available, \`.auth()\` may omit \`d1\`, and \`.global({ d1 })\` may be declared after \`.auth()\`, so a
  * \`.auth()\` with no storage at all is rejected when the app is built.
  */
@@ -336,6 +343,7 @@ const emitApp = (rawOptions: EmitAppOptions): string => {
         : "";
     const schemaAuthBlock = buildSchemaAuthBlock(options);
     const authStorageCheck = buildAuthStorageCheck(options);
+    const migrateSettings = buildMigrateSettings(options);
     const ensureAuthBlock = hasAuth
         ? `
         const initAuth = async (env: Env): Promise<void> => {
@@ -386,7 +394,7 @@ ${schemaAuthBlock}
             // Loaded on first request, not at module evaluation: the migrator pulls in kysely and
             // the better-auth migrator, which would otherwise sit in the worker startup closure.
             const { createMigrationAuth, ensureMigrated } = await import("@lunora/auth/migrate");
-            await ensureMigrated(createMigrationAuth({ ...resolvedOptions, database: authBinding as never }), this.authDeclaration.backfills);
+            await ensureMigrated(createMigrationAuth({ ...resolvedOptions, database: authBinding as never }), ${migrateSettings});
 
             auth = requestAuth;
             authOptions = resolvedOptions;

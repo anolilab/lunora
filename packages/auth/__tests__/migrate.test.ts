@@ -97,6 +97,13 @@ const fakeD1 = (setup: (database: DatabaseSync) => void = () => {}) => {
                 .all()
                 .map((row) => String((row as { name: unknown }).name)),
         prepare: (query: string) => statement(query),
+        rows: (query: string): unknown[] =>
+            database
+                .prepare(query)
+                .all()
+                .map((row) => {
+                    return { ...row };
+                }),
     };
 };
 
@@ -230,6 +237,42 @@ describe("ensureMigrated", () => {
 
         expect(database.columns("account")).not.toContain("issuer");
         expect(database.indexNames()).toStrictEqual([]);
+    });
+
+    it("keeps an `account.issuer` column the app's schema declares, and its values, when the migrator runs", async () => {
+        // A schema that declares only SOME auth tables or columns falls back to the migrator, which must not
+        // judge the column by the options alone.
+        expect.assertions(3);
+
+        mockGetMigrations.mockReset();
+        mockGetMigrations.mockResolvedValue(makeMigrations() as never);
+
+        const database = fakeD1((sqlite) => {
+            seedLegacyAccount()(sqlite);
+            sqlite.exec(
+                `INSERT INTO "account" ("id", "providerId", "issuer", "accountId", "userId") VALUES ('a1', 'github', 'https://issuer.example', 'acc', 'u1')`,
+            );
+        });
+        const schema = { tables: { account: { shape: { accountId: {}, issuer: {}, providerId: {}, userId: {} } } } };
+
+        await ensureMigrated({ options: { database } }, { schema });
+
+        expect(database.columns("account")).toContain("issuer");
+        expect(database.indexNames()).toStrictEqual(["account_issuer_accountId_uidx"]);
+        expect(database.rows('SELECT "issuer" AS issuer FROM "account"')).toStrictEqual([{ issuer: "https://issuer.example" }]);
+    });
+
+    it("still drops the stray column when the schema leaves it out", async () => {
+        expect.assertions(1);
+
+        mockGetMigrations.mockReset();
+        mockGetMigrations.mockResolvedValue(makeMigrations() as never);
+
+        const database = fakeD1(seedLegacyAccount());
+
+        await ensureMigrated({ options: { database } }, { schema: { tables: { account: { shape: { accountId: {}, providerId: {}, userId: {} } } } } });
+
+        expect(database.columns("account")).not.toContain("issuer");
     });
 
     it("finds the index under the name a renamed field gave it", async () => {

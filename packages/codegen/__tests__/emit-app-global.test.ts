@@ -275,7 +275,7 @@ describe("emitApp — auth cold start", () => {
         const output = emitApp({ ...baseOptions, hasAuth: true });
 
         expect(output).toContain(
-            "await ensureMigrated(createMigrationAuth({ ...resolvedOptions, database: authBinding as never }), this.authDeclaration.backfills);",
+            "await ensureMigrated(createMigrationAuth({ ...resolvedOptions, database: authBinding as never }), { backfills: this.authDeclaration.backfills });",
         );
         expect(output).toContain('await import("@lunora/auth/migrate")');
         expect(output).not.toContain('from "@lunora/auth/migrate"');

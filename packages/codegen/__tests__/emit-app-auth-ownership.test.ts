@@ -60,7 +60,7 @@ const FIXED_STUBS: Record<string, string> = {
     `,
     "@lunora/auth/migrate": `
         export const createMigrationAuth = (options) => { globalThis.lunoraAuthTrace.calls.push("migration-auth"); return { options }; };
-        export const ensureMigrated = async (auth, backfills) => { globalThis.lunoraAuthTrace.calls.push("ensureMigrated:" + JSON.stringify(backfills ?? null)); };
+        export const ensureMigrated = async (auth, settings) => { globalThis.lunoraAuthTrace.calls.push("ensureMigrated:" + JSON.stringify(settings.backfills ?? null) + ":" + (settings.schema === undefined ? "no-schema" : "schema")); };
     `,
     "@lunora/d1": "",
     "@lunora/runtime": "",
@@ -442,7 +442,7 @@ describe("emitApp — which party owns the auth tables", () => {
                 'schema-owned:{"invitationEmail":false}:async',
                 "createAuth",
                 "migration-auth",
-                'ensureMigrated:{"invitationEmail":false}',
+                'ensureMigrated:{"invitationEmail":false}:schema',
             ]);
             expect(trace.scopes).toStrictEqual([]);
         });

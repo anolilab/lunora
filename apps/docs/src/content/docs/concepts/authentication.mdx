@@ -269,7 +269,7 @@ const initAuth = async (env) => {
     // The schema does not declare every table and column the options need (what is
     // missing was logged): better-auth's migrator owns the tables instead.
     const auth = createAuth({ ...options, database: lunoraD1Adapter(env.DB) });
-    await ensureMigrated(createMigrationAuth({ ...options, database: env.DB }), backfills);
+    await ensureMigrated(createMigrationAuth({ ...options, database: env.DB }), { backfills, schema });
 
     return auth;
 };
@@ -292,6 +292,29 @@ export default {
 It checks that every table and column the resolved options need is declared as a
 D1 `.global()` table, then provisions the tables, runs the data steps and builds
 the instance over `lunoraD1Adapter`. The instance is held for the isolate, as above, not built per request.
+
+To get `/_lunora/admin/auth/*`, `ensureAuthUser` and `lunora auth seed` on a
+hand-mounted app, give the worker the admin plane and the audit log too. Without
+them those routes answer `AUTH_NOT_CONFIGURED`; `.auth()` wires all of it for you:
+
+```ts title="src/server/index.ts"
+import { createAuthAdmin, createAuthAuditReader, createAuthAuditWriter, d1Executor } from "@lunora/auth";
+
+// `auth` is the instance from `initAuth` above, `env.DB` the same binding.
+const authWorkerOptions = (env, auth) => {
+    // One executor for both: the audit table's provisioning is memoised per executor object.
+    const audit = d1Executor(env.DB);
+
+    return {
+        authAdmin: createAuthAdmin(auth),
+        authAuditReader: createAuthAuditReader(audit),
+        authAuditWriter: createAuthAuditWriter(audit, auth),
+    };
+};
+
+// … spread it into the options you give `createWorker`:
+// createWorker({ ...yourOptions, ...authWorkerOptions(env, await authInit) })
+```
 
 - `provision` creates the `.global()` tables before auth's first statement.
   Lunora creates them lazily on first ORM access, and better-auth's SQL bypasses

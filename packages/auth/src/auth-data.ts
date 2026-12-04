@@ -455,4 +455,4 @@ const prepareAuthData = async (executor: SqlExecutor, options: LunoraAuthOptions
 };
 
 export type { AuthBackfills, AuthDataSchema, PrepareAuthDataOptions };
-export { backfillPass, dropLegacyIssuerOnce, prepareAuthData, prepareAuthDataFor, stepsFor };
+export { backfillPass, dropLegacyIssuerOnce, prepareAuthData, prepareAuthDataFor, schemaColumns, stepsFor };

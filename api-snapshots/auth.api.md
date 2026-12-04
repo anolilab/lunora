@@ -1674,6 +1674,15 @@ Re-exported from `@lunora/auth` — signature tracked in that section.
 
 ## `@lunora/auth/migrate`
 
+### `EnsureMigratedSettings` (interface)
+
+```ts
+interface EnsureMigratedSettings {
+    backfills?: AuthBackfills;
+    schema?: AuthDataSchema;
+}
+```
+
 ### `compileMigrationsSql` (const)
 
 ```ts
@@ -1691,7 +1700,7 @@ const createMigrationAuth: (options: LunoraAuthOptions) => LunoraAuth;
 ```ts
 const ensureMigrated: (auth: LunoraAuth | {
     options: LunoraAuthOptions;
-}, backfills?: AuthBackfills) => Promise<void>;
+}, settings?: EnsureMigratedSettings) => Promise<void>;
 ```
 
 ## `@lunora/auth/plugins`

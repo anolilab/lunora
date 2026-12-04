@@ -66,7 +66,7 @@ const authTableOwnership = (options: LunoraAuthOptions, schema: AuthOwnershipSch
 };
 
 /** The options objects each message was already logged for, so a repeated call (an init retry, a per-request hand mount) logs it once. */
-const reported = { binding: new WeakSet<object>(), mixed: new WeakSet<object>(), noGlobal: new WeakSet<object>() };
+const reported = { binding: new WeakSet<object>(), mixed: new WeakSet<object>(), noGlobal: new WeakSet<object>(), required: new WeakSet<object>() };
 
 /** Log `message` the first time `options` reaches it. */
 const reportOnce = (seen: WeakSet<object>, options: object, message: string): void => {
@@ -77,6 +77,46 @@ const reportOnce = (seen: WeakSet<object>, options: object, message: string): vo
     seen.add(options);
     // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
     console.error(message);
+};
+
+/** What a column validator carries that decides whether an insert may leave it out. */
+interface ColumnValidator {
+    readonly _meta?: {
+        readonly column?: { readonly defaultFn?: unknown; readonly defaultValue?: unknown; readonly notNull?: boolean; readonly serverDefault?: unknown };
+    };
+    readonly kind?: string;
+}
+
+/** Whether an insert that leaves the column out fails: not optional, not nullable, and no default fills it. */
+const isRequiredColumn = (validator: unknown): boolean => {
+    const { _meta: meta, kind } = validator as ColumnValidator;
+    const column = meta?.column;
+
+    if (kind === "optional" || column?.defaultValue !== undefined || column?.defaultFn !== undefined || column?.serverDefault !== undefined) {
+        return false;
+    }
+
+    return column?.notNull !== false;
+};
+
+/**
+ * The columns the schema adds to an auth table that better-auth does not write and that an insert cannot leave out
+ * (`table.column`). better-auth fills none of them, so every sign-up into that table would fail on a NOT NULL constraint.
+ */
+const requiredExtraColumns = (options: LunoraAuthOptions, schema: AuthOwnershipSchema): string[] => {
+    const found: string[] = [];
+
+    for (const [name, table] of Object.entries(getExpectedSchema(resolveAuthOptions(options)))) {
+        const declared = Object.hasOwn(schema.tables, name) ? schema.tables[name] : undefined;
+
+        for (const [column, validator] of Object.entries(declared?.shape ?? {})) {
+            if (column !== "id" && column !== "_creationTime" && !Object.hasOwn(table.fields, column) && isRequiredColumn(validator)) {
+                found.push(`${name}.${column}`);
+            }
+        }
+    }
+
+    return found;
 };
 
 /** What {@link createSchemaOwnedAuth} runs before it builds the instance. */
@@ -149,6 +189,17 @@ const createSchemaOwnedAuth = async (
 
         // eslint-disable-next-line unicorn/no-null -- see above
         return null;
+    }
+
+    const required = requiredExtraColumns(options, settings.schema);
+
+    if (required.length > 0) {
+        // Stays on the schema path: the migrator would not make the column fillable either.
+        reportOnce(
+            reported.required,
+            options,
+            `[lunora] auth: the schema declares required column(s) that better-auth cannot fill: ${required.join(", ")}. Every insert into those tables fails on a NOT NULL constraint; make each column optional or give it a default.`,
+        );
     }
 
     const { provision } = settings;

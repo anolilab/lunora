@@ -2,7 +2,8 @@ import { DatabaseSync } from "node:sqlite";
 
 import { runD1GlobalTableMigrations } from "@lunora/d1";
 import type { TableDefinition } from "@lunora/server";
-import { defineSchema } from "@lunora/server";
+import { defineSchema, defineTable } from "@lunora/server";
+import { v } from "@lunora/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LunoraAuthOptions } from "../src/create-auth";
@@ -294,5 +295,47 @@ describe("createSchemaOwnedAuth", () => {
         expect(messages.filter((message) => /different D1 binding/u.test(message))).toHaveLength(1);
         expect(messages.filter((message) => /only some of what/u.test(message))).toHaveLength(1);
         expect(messages.some((message) => /no \.global\(\)/u.test(message))).toBe(false);
+    });
+
+    describe("an extra column on an auth table", () => {
+        /** The schema with `user` carrying one more column, built from the declared tables. */
+        const withUserColumn = (column: unknown) => {
+            const tables = fresh();
+            const user = tables["user"] as TableDefinition;
+
+            tables["user"] = defineTable({ ...user.shape, tenantId: column as never }).externallyManaged();
+
+            return defineSchema(asGlobal(tables));
+        };
+
+        it("names a required column better-auth cannot fill, once, and stays on the schema path", async () => {
+            expect.assertions(4);
+
+            const error = vi.spyOn(console, "error").mockImplementation(() => {});
+            const own = { ...options };
+            const extra = withUserColumn(v.string());
+
+            await expect(createSchemaOwnedAuth(d1, own, { provision, schema: extra })).resolves.not.toBeNull();
+
+            await createSchemaOwnedAuth(d1, own, { provision, schema: extra });
+
+            expect(error).toHaveBeenCalledTimes(1);
+            expect(String(error.mock.calls[0]?.[0])).toMatch(/cannot fill: user\.tenantId.*optional or give it a default/u);
+            expect(provision).toHaveBeenCalledTimes(1);
+        });
+
+        it.each([
+            ["optional", v.optional(v.string())],
+            ["nullable", v.string().nullable()],
+            ["with a default", v.string().default("none")],
+        ])("is accepted without a message when it is %s", async (_label, column) => {
+            expect.assertions(1);
+
+            const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+            await createSchemaOwnedAuth(d1, { ...options }, { provision, schema: withUserColumn(column) });
+
+            expect(error).not.toHaveBeenCalled();
+        });
     });
 });

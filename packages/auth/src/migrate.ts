@@ -4,8 +4,8 @@ import { betterAuth } from "better-auth";
 import { getAdapter } from "better-auth/db/adapter";
 import { getMigrations } from "better-auth/db/migration";
 
-import type { AuthBackfills } from "./auth-data";
-import { backfillPass, dropLegacyIssuerOnce, prepareAuthDataFor, stepsFor } from "./auth-data";
+import type { AuthBackfills, AuthDataSchema } from "./auth-data";
+import { backfillPass, dropLegacyIssuerOnce, prepareAuthDataFor, schemaColumns, stepsFor } from "./auth-data";
 import { authCanonicalEmailColumn, backfillCanonicalEmailsThroughAdapter, warnDuplicates } from "./canonical-email";
 import type { LunoraAuth, LunoraAuthOptions } from "./create-auth";
 import { prepareAuthOptions, resolveAuthOptions } from "./create-auth";
@@ -122,6 +122,15 @@ const invalidateAuthSchemaChecks = (options: LunoraAuthOptions): void => {
  */
 const migrating = new WeakMap<object, Promise<void>>();
 
+/** What {@link ensureMigrated} may be told beyond the auth instance. */
+export interface EnsureMigratedSettings {
+    /** Skip a backfill the app runs itself. */
+    backfills?: AuthBackfills;
+
+    /** The app's Lunora schema, when it declares some of the auth tables or columns. */
+    schema?: AuthDataSchema;
+}
+
 /**
  * Apply better-auth's required schema (`user`, `session`, `account`,
  * `verification`) to the configured database. Idempotent — better-auth
@@ -138,7 +147,10 @@ const migrating = new WeakMap<object, Promise<void>>();
  * number of pages per call, resumed by the next) and the ISO-date conversion (`convertAuthDatesOnce`);
  * on any other database, the backfills through better-auth's adapter. None of them rejects the call.
  *
- * `backfills.canonicalEmail` / `invitationEmail` (default `true`) skip those two D1 backfills for an app that
+ * `settings.schema` is the app's Lunora schema when it declares some of the auth tables or columns: the `account.issuer`
+ * cleanup then keeps a column the schema declares instead of judging it by the options alone.
+ *
+ * `settings.backfills.canonicalEmail` / `invitationEmail` (default `true`) skip those two D1 backfills for an app that
  * runs its own; they do not apply to a non-D1 database.
  *
  * Use this when better-auth's migrator owns the auth tables. When they are declared in the app's
@@ -149,8 +161,9 @@ const migrating = new WeakMap<object, Promise<void>>();
  * via `compileMigrationsSql` + `wrangler d1 execute`; this helper exists for
  * dev/playground and small deployments.
  */
-export const ensureMigrated = async (auth: LunoraAuth | { options: LunoraAuthOptions }, backfills: AuthBackfills = {}): Promise<void> => {
+export const ensureMigrated = async (auth: LunoraAuth | { options: LunoraAuthOptions }, settings: EnsureMigratedSettings = {}): Promise<void> => {
     const { options: given } = auth;
+    const declaredColumns = settings.schema === undefined ? undefined : schemaColumns(settings.schema);
 
     assertMigratableDatabase(given);
 
@@ -169,7 +182,7 @@ export const ensureMigrated = async (auth: LunoraAuth | { options: LunoraAuthOpt
             // Ahead of the invalidation: a verdict re-taken while the required `issuer` column is
             // still there would cache a mismatch for the isolate.
             if (isD1Database(options.database)) {
-                await dropLegacyIssuerOnce(given, d1Executor(options.database), options);
+                await dropLegacyIssuerOnce(given, d1Executor(options.database), options, declaredColumns);
             }
 
             invalidateAuthSchemaChecks(options);
@@ -183,7 +196,7 @@ export const ensureMigrated = async (auth: LunoraAuth | { options: LunoraAuthOpt
     await run;
 
     await (isD1Database(options.database)
-        ? prepareAuthDataFor(given, d1Executor(options.database), options, stepsFor(backfills))
+        ? prepareAuthDataFor(given, d1Executor(options.database), options, stepsFor(settings.backfills, declaredColumns))
         : backfillPass(given, async () => backfillThroughAdapter(options)));
 };
 
