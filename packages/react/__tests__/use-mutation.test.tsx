@@ -1,8 +1,8 @@
 import type { FunctionReference } from "@lunora/client";
 import { LunoraClient } from "@lunora/client";
 import { onlineManager, QueryClient } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ReactElement, Ref } from "react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import type { ReactElement, ReactNode, Ref } from "react";
 import { createRef, useImperativeHandle } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -80,34 +80,23 @@ describe("useMutation", () => {
 
         mock.mutation.mockRejectedValue(failure);
 
-        let hook: MutationHook<FunctionReference> | undefined;
+        const wrapper = ({ children }: { children: ReactNode }): ReactElement => <LunoraProvider client={mock.asClient}>{children}</LunoraProvider>;
+        const { result } = renderHook((): MutationHook<FunctionReference> => useMutation(makeRef("posts:create")), { wrapper });
 
-        const Probe = (): ReactElement => {
-            hook = useMutation(makeRef("posts:create"));
-
-            return <div />;
-        };
-
-        render(
-            <LunoraProvider client={mock.asClient}>
-                <Probe />
-            </LunoraProvider>,
-        );
-
-        expect(hook?.error).toBeUndefined();
+        expect(result.current.error).toBeUndefined();
 
         await act(async () => {
-            await hook?.mutate({}).catch(() => undefined);
+            await result.current.mutate({}).catch(() => undefined);
         });
 
-        expect(hook?.error).toBe(failure);
+        expect(result.current.error).toBe(failure);
 
         act(() => {
-            hook?.reset();
+            result.current.reset();
         });
 
         await waitFor(() => {
-            expect(hook?.error).toBeUndefined();
+            expect(result.current.error).toBeUndefined();
         });
     });
 
