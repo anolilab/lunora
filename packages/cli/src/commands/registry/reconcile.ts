@@ -439,7 +439,7 @@ const reconcileItems = (
     cwd: string,
     logger: Logger,
     reconcileOptions: ReconcileOptions = {},
-): { bindings: string[]; deps: string[]; skipped: string[]; written: string[] } => {
+): { bindings: string[]; deps: string[]; familySpecifiers?: ReadonlyMap<string, string>; skipped: string[]; written: string[] } => {
     const written: string[] = [];
     const skipped: string[] = [];
     const depsAdded: string[] = [];
@@ -506,7 +506,7 @@ const reconcileItems = (
         }
     }
 
-    return { bindings: bindingsApplied, deps: depsAdded, skipped, written };
+    return { bindings: bindingsApplied, deps: depsAdded, familySpecifiers, skipped, written };
 };
 
 export { readItemFile, reconcileItems };

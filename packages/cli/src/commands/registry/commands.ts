@@ -305,11 +305,13 @@ const runAddCommand = async (options: AddCommandOptions): Promise<AddCommandResu
         }
 
         // --- Reconcile ---
-        const { bindings, deps, skipped, written } = reconcileItems(items, cwd, logger, { overwrite: options.overwrite, pinnedVersions });
+        const applied = reconcileItems(items, cwd, logger, { overwrite: options.overwrite, pinnedVersions });
+        const { bindings, deps, skipped, written } = applied;
 
         reportAddResult(items, deps, written.length, skipped.length, logger, cwd);
 
-        return { bindings, code: 0, data, deps, skipped, written };
+        // The plan made after confirmation is the one that was written.
+        return { bindings, code: 0, data: { items: buildPlanSnapshot(items, applied.familySpecifiers) }, deps, skipped, written };
     } catch (error) {
         // The message can quote the untrusted manifest back (a rejected env-var
         // name, a bad path), so it is sanitized like every other render site.

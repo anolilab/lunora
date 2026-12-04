@@ -255,11 +255,22 @@ const installedBetterAuthVersion = (projectRoot: string): string | undefined => 
     }
 };
 
+/** Separates the comparators of a range. */
+const COMPARATOR_SEPARATOR = /[\s|]+/u;
+
+/** A comparator that names `-0` as a lower bound: `>=1.8.0-0`, `>1.8.0-0`, `=1.8.0-0`, `1.8.0-0`. */
+const EXPLICIT_ZERO_FLOOR = /^(?:>=?|=)?v?\d+\.\d+\.\d+-0$/u;
+
 /**
  * Whether a range opts into prereleases: some comparator names a prerelease other than the bare `-0` that `<2.0.0-0`,
  * `^` and `~` expand to.
  */
 const rangeOptionsIntoPrereleases = (range: string): boolean => {
+    // An explicit `-0` floor (`>=1.8.0-0`) is a deliberate opt-in; the `-0` that `^`, `~` and `<2.0.0-0` carry is not.
+    if (range.split(COMPARATOR_SEPARATOR).some((token) => EXPLICIT_ZERO_FLOOR.test(token))) {
+        return true;
+    }
+
     try {
         return new Range(range).set.some((comparators) =>
             comparators.some((comparator) => {
@@ -351,13 +362,16 @@ const sharedSpecifier = (declared: string, projectRoot: string, logger?: Logger,
 
 /**
  * Whether a plugin's exact catalog entry may be reused as the catalog reference. Against an exact `better-auth` entry it must
- * equal the resolved version. Against a range it must be that version, or sit within the range without being above the locked core.
+ * equal the resolved version. Against a range it must be that version, or, with an install to bound it, sit within the range
+ * without being above the installed core. With nothing installed a range never reuses the reference: the plugin could resolve
+ * above the locked core, so it is pinned to the range's minimum like the non-catalog path.
  */
 const catalogEntryUsable = (entryVersion: string, shared: string, catalogSpecifier: string, exactCatalog: boolean, installed: string | undefined): boolean =>
     entryVersion === shared ||
     (!exactCatalog &&
+        installed !== undefined &&
         satisfies(entryVersion, catalogSpecifier, { includePrerelease: rangeOptionsIntoPrereleases(catalogSpecifier) }) &&
-        (installed === undefined || !gt(entryVersion, installed)));
+        !gt(entryVersion, installed));
 
 /** Resolve the family specifiers for a `catalog:` / `catalog:<name>` declaration, by the rules of {@link resolveFamilySpecifiers}. */
 const resolveCatalogSpecifiers = (
@@ -399,11 +413,14 @@ const resolveCatalogSpecifiers = (
             specifiers.set(name, shared);
         } else if (catalogEntryUsable(entryVersion, shared, catalogSpecifier, exactCatalog, installed)) {
             specifiers.set(name, declared);
-        } else {
+        } else if (exactCatalog) {
             throw new LunoraError(
                 "BAD_REQUEST",
                 `The catalog lists better-auth as "${catalogSpecifier}" but ${name} as "${entry}", so "${declared}" would give ${name} another version than better-auth. Make the two entries agree and run the command again.`,
             );
+        } else {
+            // A range catalog: an entry that cannot be reused is not a conflict, the plugin just takes the resolved version.
+            specifiers.set(name, shared);
         }
     }
 
@@ -552,7 +569,20 @@ const planFamilySpecifiers = (manifests: ReadonlyArray<RegistryManifest>, projec
 
     const specifiers = resolveFamilySpecifiers([...missing], projectRoot, logger);
 
-    assertFamilyVersionsSatisfy(manifests, specifiers, projectRoot);
+    // A package with no resolved specifier is written at the registry's version, the first item that lists it winning.
+    const planned = new Map(specifiers);
+
+    for (const name of missing) {
+        if (!planned.has(name)) {
+            const range = manifests.map((manifest) => manifest.deps?.[name] ?? manifest.devDependencies?.[name]).find((candidate) => candidate !== undefined);
+
+            if (range !== undefined) {
+                planned.set(name, resolveDepRange(range));
+            }
+        }
+    }
+
+    assertFamilyVersionsSatisfy(manifests, planned, projectRoot);
 
     return specifiers;
 };
