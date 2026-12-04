@@ -323,6 +323,28 @@ describe("emitApp — which party owns the auth tables", () => {
             expect(built).toBe(1);
         });
 
+        it("uses the new binding when `.global()` is redeclared and the app rebuilt for the same env", async () => {
+            expect.assertions(3);
+
+            const { defineApp, trace } = await load(source, true);
+            const env = {};
+            const first = { name: "first" };
+            const second = { name: "second" };
+            const builder = defineApp()
+                .shard(() => namespace)
+                .global({ d1: () => first })
+                .auth(declare({ d1: undefined }));
+
+            await builder.build().getAuth(env);
+
+            builder.global({ d1: () => second });
+            await builder.build().getAuth(env);
+
+            expect(trace.scopes).toHaveLength(2);
+            expect(trace.scopes[0]).toBe(first);
+            expect(trace.scopes[1]).toBe(second);
+        });
+
         it("rejects `.auth()` with no d1, no namespace and no `.global()`, naming the way out", async () => {
             expect.assertions(2);
 

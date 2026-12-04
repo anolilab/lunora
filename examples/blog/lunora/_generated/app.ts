@@ -104,7 +104,7 @@ class AppBuilder<Env extends object> {
     private observabilitySink?: ShardConfig["observability"];
     private relationExistsPushDownMode?: ShardConfig["relationExistsPushDown"];
     private readonly extendFns: ((env: Env, derived: Readonly<WorkerOptions>) => Partial<WorkerOptions>)[] = [];
-    private readonly authD1Memo = new WeakMap<object, unknown>();
+    private authD1Memo = new WeakMap<object, unknown>();
     private httpRouterApp?: HttpRouterLike;
     private readonly routeMap: Record<string, Route> = {};
     private schedulerDeclaration?: SchedulerDeclaration<Env>;
@@ -197,6 +197,8 @@ class AppBuilder<Env extends object> {
         }
 
         this.authDeclaration = declaration;
+        // The binding is resolved once per env for THIS declaration; a new one starts over.
+        this.authD1Memo = new WeakMap();
 
         return this;
     }

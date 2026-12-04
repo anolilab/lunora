@@ -105,8 +105,8 @@ class AppBuilder<Env extends object> {
     private relationExistsPushDownMode?: ShardConfig["relationExistsPushDown"];
     private readonly extendFns: ((env: Env, derived: Readonly<WorkerOptions>) => Partial<WorkerOptions>)[] = [];
     private globalDeclaration?: GlobalDeclaration<Env>;
-    private readonly globalD1Memo = new WeakMap<object, D1DatabaseLike | undefined>();
-    private readonly authD1Memo = new WeakMap<object, unknown>();
+    private globalD1Memo = new WeakMap<object, D1DatabaseLike | undefined>();
+    private authD1Memo = new WeakMap<object, unknown>();
     private httpRouterApp?: HttpRouterLike;
     private readonly routeMap: Record<string, Route> = {};
     private shardRegistrySelector?: Selector<Env, ShardNamespaceLike | ShardRegistryRpc>;
@@ -196,6 +196,8 @@ class AppBuilder<Env extends object> {
         }
 
         this.authDeclaration = declaration;
+        // The binding is resolved once per env for THIS declaration; a new one starts over.
+        this.authD1Memo = new WeakMap();
 
         return this;
     }
@@ -210,6 +212,9 @@ class AppBuilder<Env extends object> {
     /** Back `.global()` (cross-tenant) tables with D1 — wires `ctx.db` routing, the studio global browser, and reverse cross-shard relations. */
     public global(declaration: GlobalDeclaration<Env>): this {
         this.globalDeclaration = declaration;
+        // A new declaration starts over, and so does `.auth()`, which falls back to this binding.
+        this.globalD1Memo = new WeakMap();
+        this.authD1Memo = new WeakMap();
 
         return this;
     }
