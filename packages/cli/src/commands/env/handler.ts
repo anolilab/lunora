@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { inferLunoraBindings, resolveProjectTarget, resolveSchemaDirectory, secretSourcesFromBindings } from "@lunora/config";
+import { DEVELOPMENT_ONLY_SECRET_KEYS, inferLunoraBindings, resolveProjectTarget, resolveSchemaDirectory, secretSourcesFromBindings } from "@lunora/config";
 import {
     DEV_VARS_EXAMPLE_FILE,
     DEV_VARS_FILE,
@@ -141,6 +141,17 @@ const redact = (value: string): string => {
 };
 
 const loadDevVariables = (devVariablesPath: string): Map<string, ParsedLine> => parseDevVariables(readDevVariablesRaw(devVariablesPath));
+
+/** The variables without development-only keys (the dev payment provider's signing secret): no deployed worker reads them. */
+const withoutDevelopmentOnlyKeys = (map: Map<string, ParsedLine>, logger: Logger): Map<string, ParsedLine> => {
+    const localOnly = [...map.keys()].filter((key) => DEVELOPMENT_ONLY_SECRET_KEYS.has(key));
+
+    if (localOnly.length > 0) {
+        logger.info(`env push: skipping ${localOnly.join(", ")} (development only, never needed by a deployed worker)`);
+    }
+
+    return new Map([...map].filter(([key]) => !DEVELOPMENT_ONLY_SECRET_KEYS.has(key)));
+};
 
 interface EnvContext {
     cwd: string;
@@ -413,7 +424,7 @@ const runEnvPush = async (context: EnvContext): Promise<EnvCommandResult> => {
         return missingSource;
     }
 
-    const map = loadDevVariables(devVariablesPath);
+    const map = withoutDevelopmentOnlyKeys(loadDevVariables(devVariablesPath), logger);
 
     if (map.size === 0) {
         logger.warn(`${devVariablesFile}: nothing to push (empty)`);
