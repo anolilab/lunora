@@ -380,7 +380,7 @@ describe("wrangler-validator-plugin", () => {
 
             writeFileSync(
                 join(workdir, "wrangler.jsonc"),
-                base.replace("{", `{ "env": { "staging": { "durable_objects": { "bindings": ${bindings} } } },`),
+                base.replace(/^\s*\{/u, `{ "env": { "staging": { "durable_objects": { "bindings": ${bindings} } } },`),
                 "utf8",
             );
             // eslint-disable-next-line no-secrets/no-secrets -- an env-file fixture line, not a secret
