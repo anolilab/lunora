@@ -15,6 +15,7 @@
  */
 import { LunoraError } from "@lunora/errors";
 
+import { isDevelopmentEnvironment } from "../../../shared/dev-environment";
 import type { MailboxSink } from "./capture-transport";
 import { createCaptureTransport } from "./capture-transport";
 import type { CloudflareSend } from "./cloudflare-transport";
@@ -28,9 +29,6 @@ type MailEnv = Record<string, unknown>;
 
 /** Reserved admin RPC the capture sink records one message through. */
 const RECORD_MAIL_OP = "__lunora_admin__:recordMail";
-/** Env-name values that denote a development deployment (`lunora dev` sets `WORKER_ENV=development`). */
-const DEV_ENVIRONMENT_PATTERN = /^(?:dev(?:elopment)?|local(?:host)?|test)$/iu;
-const ENVIRONMENT_VARS = ["CF_ENV", "ENVIRONMENT", "NODE_ENV", "WORKER_ENV"] as const;
 
 /** Options for {@link createMailerFromEnv}. */
 interface FromEnvOptions {
@@ -102,9 +100,7 @@ const shouldCaptureMail = (env: MailEnv): boolean => {
     // Every environment var that is set must look like dev. `some` captured a
     // production deploy that also carried a leftover dev `NODE_ENV`,
     // swallowing its password resets and OTPs; a non-dev value vetoes capture.
-    const values = ENVIRONMENT_VARS.map((key) => env[key]).filter((value): value is string => typeof value === "string" && value !== "");
-
-    return values.length > 0 && values.every((value) => DEV_ENVIRONMENT_PATTERN.test(value));
+    return isDevelopmentEnvironment(env);
 };
 
 /**

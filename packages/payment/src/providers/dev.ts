@@ -15,6 +15,7 @@
  * calls or from a simulated event, goes through one handler per event type ({@link Handler}), so
  * there is a single transition path; the pages live in `dev-http.ts`.
  */
+import { isDevelopmentEnvironment, nonDevelopmentEnvironment } from "../../../../shared/dev-environment";
 import type { PaymentAdapter } from "../adapter";
 import { LunoraPaymentError } from "../errors";
 import { asRecord, readBoolean, readNumber, readString, readStrings } from "../json";
@@ -272,8 +273,15 @@ const replayRefund = (booked: BookedRefundRecord, data: DevEventData, kind: "abs
 };
 
 const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymentProvider => {
-    if (options.environment !== "development") {
-        throw new LunoraPaymentError("CONFIG_INVALID", 'the dev payment provider only runs when the environment is "development"');
+    if (!isDevelopmentEnvironment(options.env)) {
+        const vetoed = nonDevelopmentEnvironment(options.env);
+
+        throw new LunoraPaymentError(
+            "CONFIG_INVALID",
+            vetoed === undefined
+                ? "the dev payment provider only runs in development, and none of CF_ENV, ENVIRONMENT, NODE_ENV or WORKER_ENV is set (lunora dev sets WORKER_ENV=development)"
+                : `the dev payment provider only runs in development, and ${vetoed[0]}=${vetoed[1]} names another environment`,
+        );
     }
 
     assertWebhookSecret(options.webhookSecret);
@@ -782,6 +790,7 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
     return { adapter, emit, handle };
 };
 
+export { isDevelopmentEnvironment } from "../../../../shared/dev-environment";
 export { createDevPaymentProvider, createMemoryDevPaymentState };
 export type {
     DevDeliver,

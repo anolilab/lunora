@@ -292,7 +292,7 @@ const PACKAGE_SECRETS_REGISTRY: Readonly<Record<string, ReadonlyArray<SecretEntr
             description: "Signing secret for the dev payment provider's simulated webhooks, only used in development. Generate with: openssl rand -hex 32",
             developmentOnly: true,
             docsUrl: "https://lunora.sh/docs/packages/payment/dev",
-            key: "DEV_PAYMENT_WEBHOOK_SECRET",
+            key: "LUNORA_DEV_PAYMENT_SECRET",
             placeholderValue: "replace-with-openssl-rand-hex-32",
         },
     ],

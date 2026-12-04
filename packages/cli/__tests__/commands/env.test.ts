@@ -404,7 +404,7 @@ describe("lunora env", () => {
 
             const { logger, recorded } = recordingLogger();
 
-            writeFileSync(join(workdir, ".dev.vars"), 'REAL_KEY="a-real-value"\nDEV_PAYMENT_WEBHOOK_SECRET="local-only"\n', "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), 'REAL_KEY="a-real-value"\nLUNORA_DEV_PAYMENT_SECRET="local-only"\n', "utf8");
 
             const { calls, spawner } = createRecordingSpawner();
 
@@ -412,7 +412,7 @@ describe("lunora env", () => {
 
             expect(result.code).toBe(0);
             expect(calls.map((call) => call.descriptor.args.slice(-3).join(" "))).toStrictEqual(["secret put REAL_KEY"]);
-            expect(recorded.infos.join("\n")).toContain("DEV_PAYMENT_WEBHOOK_SECRET");
+            expect(recorded.infos.join("\n")).toContain("LUNORA_DEV_PAYMENT_SECRET");
         });
 
         it("push without --yes is refused", async () => {
@@ -950,7 +950,7 @@ describe("lunora env", () => {
         it("diff does not list a development-only key as local drift to push", async () => {
             expect.assertions(1);
 
-            writeFileSync(join(workdir, ".dev.vars"), 'DEV_PAYMENT_WEBHOOK_SECRET="local-only"\n', "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), 'LUNORA_DEV_PAYMENT_SECRET="local-only"\n', "utf8");
 
             const { logger, recorded } = recordingLogger();
 
@@ -963,7 +963,7 @@ describe("lunora env", () => {
                 subcommand: "diff",
             });
 
-            expect(recorded.infos.join("\n")).not.toContain("DEV_PAYMENT_WEBHOOK_SECRET");
+            expect(recorded.infos.join("\n")).not.toContain("LUNORA_DEV_PAYMENT_SECRET");
         });
 
         it("diff --from-dev-vars suggests a push of the same bare file", async () => {

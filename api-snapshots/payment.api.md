@@ -1301,7 +1301,7 @@ interface DevPaymentProvider {
 interface DevPaymentProviderOptions {
     readonly basePath?: string;
     readonly baseUrl: string;
-    readonly environment: string | undefined;
+    readonly env: object;
     readonly now?: () => number;
     readonly prices?: Readonly<Record<string, Money>>;
     readonly state: DevPaymentState;
@@ -1337,6 +1337,12 @@ const createDevPaymentProvider: (options: DevPaymentProviderOptions) => DevPayme
 
 ```ts
 const createMemoryDevPaymentState: () => DevPaymentState;
+```
+
+### `isDevelopmentEnvironment` (const)
+
+```ts
+const isDevelopmentEnvironment: (env: unknown) => boolean;
 ```
 
 ## `@lunora/payment/dodopayments`

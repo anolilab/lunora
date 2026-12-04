@@ -33,7 +33,7 @@ const deliverVia =
 const harness = (overrides: Partial<DevPaymentProviderOptions> = {}, facade: { singleSubscriptionPerReference?: boolean } = {}) => {
     const provider = createDevPaymentProvider({
         baseUrl: BASE,
-        environment: "development",
+        env: { WORKER_ENV: "development" },
         prices: { price_once: money(1500, "USD") },
         state: createMemoryDevPaymentState(),
         webhookSecret: SECRET,
@@ -139,18 +139,32 @@ describe("dev payment provider", () => {
         it("takes a KV namespace as provider-side state", () => {
             expect.assertions(1);
 
-            // The guide passes `env.DEV_PAYMENT_STATE`; this fails to compile if a namespace stops fitting.
+            // The guide passes `env.LUNORA_DEV_PAYMENT_STATE`; this fails to compile if a namespace stops fitting.
             const fromKv = (kv: KVNamespace): DevPaymentState => kv;
 
             expect(fromKv).toBeTypeOf("function");
         });
 
-        it.each([undefined, "production", "Development", ""])("refuses to build when the environment is %j", (environment) => {
+        it.each([
+            [{}, /none of CF_ENV, ENVIRONMENT, NODE_ENV or WORKER_ENV is set/],
+            [{ WORKER_ENV: "" }, /none of CF_ENV, ENVIRONMENT, NODE_ENV or WORKER_ENV is set/],
+            [{ WORKER_ENV: "production" }, /WORKER_ENV=production names another environment/],
+            [{ NODE_ENV: "production", WORKER_ENV: "development" }, /NODE_ENV=production names another environment/],
+        ])("refuses to build outside development (%j)", (env, message) => {
             expect.assertions(2);
 
-            expect(() => harness({ environment })).toThrow(LunoraPaymentError);
-            expect(() => harness({ environment })).toThrow(/development/);
+            expect(() => harness({ env })).toThrow(LunoraPaymentError);
+            expect(() => harness({ env })).toThrow(message);
         });
+
+        it.each([{ WORKER_ENV: "development" }, { WORKER_ENV: "test" }, { ENVIRONMENT: "local", WORKER_ENV: "development" }, { NODE_ENV: "Development" }])(
+            "builds in development (%j)",
+            (env) => {
+                expect.assertions(1);
+
+                expect(() => harness({ env })).not.toThrow();
+            },
+        );
 
         it("refuses an empty signing secret", () => {
             expect.assertions(1);
@@ -1118,7 +1132,7 @@ describe("dev payment provider", () => {
 
             const frozen = Date.now();
             const state = createMemoryDevPaymentState();
-            const make = () => createDevPaymentProvider({ baseUrl: BASE, environment: "development", now: () => frozen, state, webhookSecret: SECRET });
+            const make = () => createDevPaymentProvider({ baseUrl: BASE, env: { WORKER_ENV: "development" }, now: () => frozen, state, webhookSecret: SECRET });
             const a = make();
             const b = make();
             const store = new MemoryPaymentStore();
@@ -1276,7 +1290,7 @@ describe("dev payment provider", () => {
 
             // The shard builds one instance (A, with the facade) and the HTTP route another (B, the pages).
             const state = createMemoryDevPaymentState();
-            const make = () => createDevPaymentProvider({ baseUrl: BASE, environment: "development", state, webhookSecret: SECRET });
+            const make = () => createDevPaymentProvider({ baseUrl: BASE, env: { WORKER_ENV: "development" }, state, webhookSecret: SECRET });
             const a = make();
             const b = make();
             const store = new MemoryPaymentStore();

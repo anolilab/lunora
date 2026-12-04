@@ -755,7 +755,7 @@ describe("the relay secret is withheld only from a client-only project", () => {
     it("mints the dev payment provider's webhook secret, which any local random value satisfies", () => {
         expect.assertions(1);
 
-        expect(MINTABLE_SECRET_KEYS.has("DEV_PAYMENT_WEBHOOK_SECRET")).toBe(true);
+        expect(MINTABLE_SECRET_KEYS.has("LUNORA_DEV_PAYMENT_SECRET")).toBe(true);
     });
 
     it("generates a blank relay line, which a host's dev file can carry before its first fill", () => {

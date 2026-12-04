@@ -41,6 +41,7 @@ import type { MessageBatchLike } from "@lunora/platform";
 import { defineQueue } from "@lunora/queue";
 import type Database from "better-sqlite3";
 
+import { setEnvironmentValues } from "../../../shared/dev-environment";
 import { allowReservedQueueName, createNodeQueueHost, preparedSendOf, RESERVED_MAIL_QUEUE_NAME } from "./node-queue-host";
 
 /** The queue name the registry's `wrangler.jsonc` example gives the mail queue. */
@@ -622,8 +623,8 @@ const captureTrigger = (env: MailEnv): string => {
         return `LUNORA_MAIL_CAPTURE=${flag}`;
     }
 
-    return ["CF_ENV", "ENVIRONMENT", "NODE_ENV", "WORKER_ENV"]
-        .flatMap((name) => (typeof env[name] === "string" && env[name] !== "" ? [`${name}=${env[name]}`] : []))
+    return setEnvironmentValues(env)
+        .map(([name, value]) => `${name}=${value}`)
         .join(", ");
 };
 
