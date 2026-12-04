@@ -15,13 +15,14 @@
  * calls or from a simulated event, goes through one handler per event type ({@link Handler}), so
  * there is a single transition path; the pages live in `dev-http.ts`.
  */
-import type { PaymentAdapter, WebhookInput } from "../adapter";
+import type { PaymentAdapter } from "../adapter";
 import { LunoraPaymentError } from "../errors";
 import { asRecord, readBoolean, readNumber, readString, readStrings } from "../json";
 import { addMoney, compareMoney, fromMoneyJSON, money, toMoneyJSON, zeroMoney } from "../money";
-import type { CustomerRef, Money, PaymentSession, PortalInput, Subscription, SubscriptionState, WebhookAction } from "../types";
+import type { Money, PaymentSession, Subscription, SubscriptionState } from "../types";
 import { assertWebhookSecret, signStandardWebhook, verifyStandardWebhook } from "../webhook";
 import { subscriptionEvent } from "./dev-events";
+import type { PreparedDevEvent } from "./dev-http";
 import { createDevHttp } from "./dev-http";
 import type { CustomerRecord, PaymentRecord, SubscriptionRecord } from "./dev-records";
 import { createDevStores, customerIdFor, remainingToRefund } from "./dev-records";
@@ -331,7 +332,7 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
     };
 
     /** The event signed as a Standard Webhooks delivery, with the write that makes it true provider-side held back. */
-    const prepare = async (event: DevPaymentEvent): Promise<{ commit: () => Promise<void>; signed: SignedDevWebhook }> => {
+    const prepare = async (event: DevPaymentEvent): Promise<PreparedDevEvent> => {
         const planned = await plan(event);
         const id = event.id ?? newId("evt");
         const body = JSON.stringify({ data: dataToWire(planned.data), id, occurredAt: planned.at, type: event.type });
@@ -429,10 +430,10 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
             return { id, provider: "dev", url: `${pagesUrl}/checkout/${id}` };
         },
 
-        createPortalSession: (input: PortalInput) =>
+        createPortalSession: (input) =>
             Promise.resolve({ url: `${pagesUrl}/portal/${encodeURIComponent(input.customerId)}?return=${encodeURIComponent(input.returnUrl)}` }),
 
-        getOrCreateCustomer: async (ref: CustomerRef) => {
+        getOrCreateCustomer: async (ref) => {
             const record = await ensureCustomer(ref.referenceId, ref.email);
 
             return { createdAt: record.createdAt, email: record.email, id: record.id, provider: "dev", referenceId: record.referenceId };
@@ -444,7 +445,7 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
 
         identifier: "dev",
 
-        parseWebhook: async ({ headers, payload }: WebhookInput): Promise<WebhookAction> => {
+        parseWebhook: async ({ headers, payload }) => {
             await verifyStandardWebhook({
                 keyEncoding: "utf8",
                 now: clock(),
@@ -513,7 +514,7 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
             changeSubscription(subscriptionId, (record) => subscriptionEvent("change", record, { priceId: patch.priceId, quantity: patch.quantity })),
     };
 
-    const handle = createDevHttp({ basePath, ensureCustomer: async (referenceId) => ensureCustomer(referenceId), newId, prepare, stores });
+    const handle = createDevHttp({ basePath, ensureCustomer, newId, prepare, stores });
 
     return { adapter, emit, handle };
 };

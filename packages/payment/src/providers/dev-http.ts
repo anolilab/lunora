@@ -6,7 +6,7 @@
 import { compareMoney, fromMoneyJSON, zeroMoney } from "../money";
 import { isPortalAction, subscriptionEvent } from "./dev-events";
 import { linkable, renderCheckoutPage, renderMessagePage, renderPortalPage } from "./dev-pages";
-import type { CheckoutRecord, CustomerRecord, DevStores, SubscriptionRecord } from "./dev-records";
+import type { CheckoutRecord, CustomerRecord, DevStores } from "./dev-records";
 import { customerById, remainingToRefund } from "./dev-records";
 import type { DevDeliver, DevPaymentEvent, SignedDevWebhook } from "./dev-types";
 
@@ -202,7 +202,7 @@ const createDevHttp = (deps: DevHttpDependencies): ((request: Request, deliver: 
                 customerId,
                 error,
                 returnUrl,
-                subscriptions: loaded.flatMap((record: SubscriptionRecord | undefined) =>
+                subscriptions: loaded.flatMap((record) =>
                     record === undefined
                         ? []
                         : [

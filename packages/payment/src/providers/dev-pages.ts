@@ -6,6 +6,7 @@ import type { SubscriptionAction } from "../state-machine";
 import { nextSubscriptionState } from "../state-machine";
 import type { Money, SubscriptionState } from "../types";
 import type { PortalAction } from "./dev-events";
+import type { CheckoutRecord } from "./dev-records";
 
 const HTML_ESCAPES: Record<string, string> = { '"': "&quot;", "&": "&amp;", "'": "&#39;", "<": "&lt;", ">": "&gt;" };
 
@@ -54,7 +55,7 @@ interface CheckoutView {
     readonly quantity: number;
     readonly referenceId: string;
     readonly refundable: boolean;
-    readonly status: "canceled" | "failed" | "open" | "paid" | "paying";
+    readonly status: CheckoutRecord["status"];
 }
 
 const renderCheckoutPage = (view: CheckoutView): string => {
