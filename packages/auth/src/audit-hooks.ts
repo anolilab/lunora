@@ -1006,7 +1006,13 @@ const buildAuditEntry = (
 const authAuditHook = (config: AuthAuditHookConfig): ReturnType<typeof createAuthMiddleware> => {
     const hook = createAuthMiddleware(async (context) => {
         try {
-            registerAuditRunConfig(context.context.internalAdapter, config);
+            // A context built outside better-auth (a test double, a hand-rolled call) may carry no instance to key on;
+            // the row still records, only the admin-plane lookup is skipped.
+            const instance: unknown = context.context.internalAdapter;
+
+            if (typeof instance === "object" && instance !== null) {
+                registerAuditRunConfig(instance, config);
+            }
 
             const entry = buildAuditEntry(context, { trustProxyHeaders: config.trustProxyHeaders });
 
