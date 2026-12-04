@@ -151,6 +151,12 @@ describe("dev payment provider", () => {
             expect(() => harness({ webhookSecret: "" })).toThrow(/webhook secret/);
         });
 
+        it("refuses a base URL that is not http(s), whose origin no page link could use", () => {
+            expect.assertions(1);
+
+            expect(() => harness({ baseUrl: "mailto:dev@example.test" })).toThrow(/http\(s\)/);
+        });
+
         it("refuses a root base path, where no page link could ever match", () => {
             expect.assertions(1);
 
@@ -278,6 +284,23 @@ describe("dev payment provider", () => {
 
             await expect(h.provider.adapter.resumeSubscription(ids.subscriptionId)).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
             await expect(h.provider.adapter.getSubscriptionStatus(ids.subscriptionId)).resolves.toMatchObject({ cancelAtPeriodEnd: false, state: "active" });
+        });
+
+        it("refuses an event that would revive a canceled subscription, and a period-end cancel of one", async () => {
+            expect.assertions(3);
+
+            const h = harness();
+            const ids = await subscribe(h);
+
+            await h.payment.cancelSubscription(ids.subscriptionId);
+
+            await expect(h.provider.emit({ data: { subscriptionId: ids.subscriptionId }, type: "subscription.active" })).rejects.toMatchObject({
+                code: "INVALID_TRANSITION",
+            });
+            await expect(h.provider.adapter.cancelSubscription(ids.subscriptionId, { atPeriodEnd: true })).rejects.toMatchObject({
+                code: "INVALID_TRANSITION",
+            });
+            await expect(h.provider.adapter.getSubscriptionStatus(ids.subscriptionId)).resolves.toMatchObject({ cancelAtPeriodEnd: false, state: "canceled" });
         });
 
         it("rejects a seat count that is not a whole number without emitting anything", async () => {
@@ -798,6 +821,17 @@ describe("dev payment provider", () => {
             expect(held.bookedRefunds?.map((refund) => refund.amount)).toStrictEqual([money(400, "USD"), money(600, "USD")]);
             await expect(h.provider.emit(absolute(900, "re_3"))).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
             await expect(h.provider.emit(absolute(1600, "re_4"))).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+        });
+
+        it("refuses a new payment that names no owner, before anything is signed or stored", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+
+            await expect(h.provider.emit({ data: { amount: money(1500, "USD"), sessionId: "pay_2" }, type: "payment.captured" })).rejects.toMatchObject({
+                code: "VALIDATION_ERROR",
+            });
+            await expect(h.provider.adapter.getPaymentStatus("pay_2")).rejects.toMatchObject({ code: "NOT_FOUND" });
         });
 
         it("captures a failed payment through the adapter, as the event path does", async () => {

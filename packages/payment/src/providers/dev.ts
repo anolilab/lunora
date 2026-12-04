@@ -19,8 +19,8 @@ import type { PaymentAdapter } from "../adapter";
 import { LunoraPaymentError } from "../errors";
 import { asRecord, readBoolean, readNumber, readString, readStrings } from "../json";
 import { addMoney, compareMoney, fromMoneyJSON, money, subtractMoney, toMoneyJSON, zeroMoney } from "../money";
-import type { PaymentAction } from "../state-machine";
-import { nextPaymentState } from "../state-machine";
+import type { PaymentAction, SubscriptionAction } from "../state-machine";
+import { nextPaymentState, nextSubscriptionState } from "../state-machine";
 import type { Money, PaymentSession, PaymentState, Subscription, SubscriptionState } from "../types";
 import { assertWebhookSecret, signStandardWebhook, verifyStandardWebhook } from "../webhook";
 import { isActionAvailable, subscriptionEvent } from "./dev-events";
@@ -54,6 +54,27 @@ const SUBSCRIPTION_STATE_BY_TYPE: Partial<Record<DevEventType, SubscriptionState
     "subscription.canceled": "canceled",
     "subscription.past_due": "past_due",
     "subscription.paused": "paused",
+};
+
+/** The state-machine action a lifecycle event takes, as the app's sync picks it; `active` from `paused` is a resume. */
+const SUBSCRIPTION_ACTION_BY_TYPE: Partial<Record<DevEventType, SubscriptionAction>> = {
+    "subscription.active": "activate",
+    "subscription.canceled": "cancel",
+    "subscription.past_due": "mark_past_due",
+    "subscription.paused": "pause",
+};
+
+/** Refuse a lifecycle event the app's state machine would reject, so the provider never holds a state the app cannot reach. */
+const assertSubscriptionTransition = (type: DevEventType, from: SubscriptionState, to: SubscriptionState, subscriptionId: string): void => {
+    if (from === to) {
+        return;
+    }
+
+    const action = to === "active" && from === "paused" ? "resume" : SUBSCRIPTION_ACTION_BY_TYPE[type];
+
+    if (action === undefined || nextSubscriptionState(from, action) !== to) {
+        throw new LunoraPaymentError("INVALID_TRANSITION", `dev subscription "${subscriptionId}" is ${from}; ${type} is not a legal next event`);
+    }
 };
 
 /** The state-machine action a payment event stands for, so an event the machine refuses is refused here too. */
@@ -218,15 +239,22 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
 
     assertWebhookSecret(options.webhookSecret);
 
-    let origin: string;
+    let parsed: URL;
 
     try {
-        ({ origin } = new URL(options.baseUrl));
+        parsed = new URL(options.baseUrl);
     } catch (error) {
         throw new LunoraPaymentError("CONFIG_INVALID", `the dev payment provider needs \`baseUrl\` to be an absolute URL (got "${options.baseUrl}")`, {
             cause: error,
         });
     }
+
+    // Any other scheme parses but has no origin (`null`), so every page link would be unreachable.
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw new LunoraPaymentError("CONFIG_INVALID", `the dev payment provider needs an http(s) \`baseUrl\` (got "${options.baseUrl}")`);
+    }
+
+    const { origin } = parsed;
 
     const stores = createDevStores(options.state);
     const basePath = `/${(options.basePath ?? DEFAULT_BASE_PATH).split("/").filter(Boolean).join("/")}`;
@@ -292,6 +320,12 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
 
             // Ordered per subscription, so two provider instances (the shard's and the route's) cannot stamp
             // one subscription's events with the same time: the facade fails closed on a tied re-entitling event.
+            const state = SUBSCRIPTION_STATE_BY_TYPE[type] ?? existing?.state ?? "active";
+
+            if (existing !== undefined) {
+                assertSubscriptionTransition(type, existing.state, state, subscriptionId);
+            }
+
             const eventAt = Math.max(at, (existing?.lastEventAt ?? 0) + 1);
             const next: SubscriptionRecord = {
                 // An immediate cancel ends any pending period-end cancel with it.
@@ -304,7 +338,7 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
                 priceIds: data.priceIds ?? (data.priceId === undefined ? existing?.priceIds : [data.priceId]) ?? [],
                 quantity: data.quantity ?? existing?.quantity ?? 1,
                 referenceId,
-                state: SUBSCRIPTION_STATE_BY_TYPE[type] ?? existing?.state ?? "active",
+                state,
             };
 
             return {
@@ -348,7 +382,12 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
                 throw invalid(`dev payment "${sessionId}" can only capture an amount above zero and up to its total`);
             }
 
-            const referenceId = existing?.referenceId ?? data.referenceId ?? "";
+            const referenceId = existing?.referenceId ?? data.referenceId;
+
+            if (referenceId === undefined) {
+                throw invalid(`${type} for a new payment needs a referenceId`);
+            }
+
             const next: PaymentRecord = {
                 amount: toMoneyJSON(total),
                 bookedRefunds: existing?.bookedRefunds ?? [],
@@ -500,7 +539,14 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
         },
 
         cancelSubscription: async (subscriptionId, cancelOptions) =>
-            changeSubscription(subscriptionId, (record) => subscriptionEvent(cancelOptions?.atPeriodEnd ? "cancel-at-period-end" : "cancel-now", record)),
+            changeSubscription(subscriptionId, (record) => {
+                // An ended subscription has no period left to cancel at the end of.
+                if (cancelOptions?.atPeriodEnd && record.state === "canceled") {
+                    throw new LunoraPaymentError("INVALID_TRANSITION", `dev subscription "${subscriptionId}" is already canceled`);
+                }
+
+                return subscriptionEvent(cancelOptions?.atPeriodEnd ? "cancel-at-period-end" : "cancel-now", record);
+            }),
 
         capabilities: { checkoutExpiry: false, merchantOfRecord: false, portal: true, usageMetering: false },
 
