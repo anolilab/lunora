@@ -44,6 +44,22 @@ describe(SignInCard, () => {
         expect(screen.getByLabelText("Password")).toBeDefined();
     });
 
+    it("renders the built-in German strings for locale de, with an app override on top", () => {
+        render(
+            <AuthUIProvider
+                authClient={stubClient()}
+                locale="de-AT"
+                localizations={{ de: { signIn: "Einloggen" } }}
+                nav={{ navigate: vi.fn(), replace: vi.fn() }}
+            >
+                <SignInCard />
+            </AuthUIProvider>,
+        );
+
+        expect(screen.getByLabelText("Passwort")).toBeDefined();
+        expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Einloggen");
+    });
+
     it("still renders its title as an h1 — a standalone auth screen is the page's only heading", () => {
         renderCard(stubClient());
 
