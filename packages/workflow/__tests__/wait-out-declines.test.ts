@@ -189,14 +189,19 @@ describe("ctx.run — a DISPATCH_IN_PROGRESS decline", () => {
             },
         );
 
-        it("bounds the first dispatch by the step's remaining time even when a longer timeoutMs is requested", async () => {
-            expect.assertions(1);
+        it("keeps the requested timeoutMs on the first dispatch, past the step deadline", async () => {
+            expect.assertions(2);
 
             const signals: AbortSignal[] = [];
-            // Deadline: 5s step timeout minus the 2s margin, so 3s.
-            const pending = runCharge(hangingUntilAborted(signals, 0), { timeout: "5 seconds" }, { timeoutMs: 30_000 }).catch((error: unknown) => error);
+            // Deadline: 5s step timeout minus the 2s margin, so 3s. The Node host does not enforce step
+            // timeouts, so capping here would abort a call the step would still have let finish.
+            const pending = runCharge(hangingUntilAborted(signals, 0), { timeout: "5 seconds" }, { timeoutMs: 10_000 }).catch((error: unknown) => error);
 
             await vi.advanceTimersByTimeAsync(3000);
+
+            expect(signals.map((signal) => signal.aborted)).toStrictEqual([false]);
+
+            await vi.advanceTimersByTimeAsync(7000);
 
             expect(signals.map((signal) => signal.aborted)).toStrictEqual([true]);
 

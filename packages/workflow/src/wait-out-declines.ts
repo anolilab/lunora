@@ -114,21 +114,18 @@ const waitOutDeclines =
     async <F extends FunctionReference>(function_: F, arguments_?: ArgsOf<F>, options?: RunFunctionOptions): Promise<unknown> => {
         const attempt = async (declinedSince: number | undefined, recheckMs: number): Promise<unknown> => {
             try {
-                // Every dispatch under a deadline, the first included, gets the shorter of what
-                // the caller asked for (or the runner's 30s default) and what the step has left,
-                // so it cannot outlive the step.
-                // Checked before the deadline clamps it: a clamped value would pass the runner's own
-                // check, so an out-of-range request would run instead of failing.
+                // Checked here, before a re-check's cap shortens it: a shortened value would pass the
+                // runner's own check, so an out-of-range request would run instead of failing.
                 const wanted = options?.timeoutMs ?? DEFAULT_DISPATCH_TIMEOUT_MS;
 
                 assertTimeoutMs("@lunora/workflow", wanted);
 
+                // Only a re-check is capped to the time the step has left. The first dispatch keeps
+                // what the caller asked for: where the host enforces step timeouts (Cloudflare) the
+                // engine already bounds it, and where it does not (the Node host), a cap would abort
+                // a call the step would still have let finish.
                 const left = deadline === undefined ? Number.POSITIVE_INFINITY : Math.max(0, deadline - Date.now());
-                // A first dispatch with under a second left (a step of 2s or less, the margin already
-                // taken off) is left to the engine's own step timeout: a cap of 0 would abort it at
-                // once as a retryable timeout while the shard may still apply the call.
-                const capped = left < wanted && (declinedSince !== undefined || left >= MIN_RECHECK_DISPATCH_MS);
-                const bounded = capped ? { ...options, timeoutMs: left } : options;
+                const bounded = declinedSince !== undefined && left < wanted ? { ...options, timeoutMs: left } : options;
 
                 return await run(function_, arguments_, bounded);
             } catch (error: unknown) {
