@@ -195,7 +195,6 @@ const buildContext = (config: AuthUIProviderProps): { context: AuthUIVueContext;
 
     return {
         context: { core, Link: config.Link },
-        // What a `locale` change calls: re-resolve from the current config.
         rebuild: (): void => {
             core.value = resolve();
         },
