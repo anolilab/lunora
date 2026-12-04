@@ -1774,7 +1774,8 @@ class SchedulerDO {
     private async signDispatch(body: string, timestamp: number): Promise<string | undefined> {
         const secret = typeof this.env.LUNORA_SCHEDULER_SECRET === "string" ? this.env.LUNORA_SCHEDULER_SECRET : undefined;
 
-        if (!secret || secret.length === 0) {
+        // A blank secret is a key anyone can guess, so it signs nothing and the bearer token is sent instead.
+        if (!secret || secret.trim().length === 0) {
             return undefined;
         }
 
@@ -2220,8 +2221,9 @@ class SchedulerDO {
 
         // The receiver refuses an unsigned dispatch, so with neither credential every job would fire into a 403
         // and retry to the dead-letter. `lunora dev` scaffolds LUNORA_ADMIN_TOKEN into `.dev.vars`, so local runs pass.
-        // A whitespace-only token counts as unset: the receiver trims the bearer it gets, so it can never match.
-        if (optionalName(this.env.LUNORA_SCHEDULER_SECRET) === undefined && optionalName(this.env.LUNORA_ADMIN_TOKEN?.trim()) === undefined) {
+        // Whitespace-only values count as unset: the receiver trims the bearer it gets, so such a token can never
+        // match, and a blank secret is never used to sign or verify.
+        if (optionalName(this.env.LUNORA_SCHEDULER_SECRET?.trim()) === undefined && optionalName(this.env.LUNORA_ADMIN_TOKEN?.trim()) === undefined) {
             return SchedulerDO.error(
                 500,
                 "SCHEDULER_AUTH_NOT_CONFIGURED",
