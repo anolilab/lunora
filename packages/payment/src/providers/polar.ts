@@ -18,6 +18,7 @@ import type { PaymentAdapter, WebhookInput } from "../adapter";
 import { LunoraPaymentError } from "../errors";
 import { asRecord, readBoolean, readEpochMs, readNumber, readString, referenceFromMetadata } from "../json";
 import { money, moneyFromMinor, zeroMoney } from "../money";
+import requireCustomerEmail from "../require-customer-email";
 import type {
     CaptureInput,
     CheckoutInput,
@@ -424,7 +425,7 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
             const customer = await client.customers
                 .create(
                     {
-                        email: ref.email ?? "",
+                        email: requireCustomerEmail("polar", ref),
                         external_id: ref.referenceId,
                         metadata: { ...ref.metadata, referenceId: ref.referenceId },
                         type: "individual",

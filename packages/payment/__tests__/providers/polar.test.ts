@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 
 import { webhooks } from "@polar-sh/sdk/2026-10";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { LunoraPaymentError } from "../../src/errors";
 import { money } from "../../src/money";
@@ -761,6 +761,20 @@ describe("polar adapter", () => {
         await adapter.refundPayment({ reason: "duplicate", sessionId: "ord_1" });
 
         expect((calls.at(-1)?.args[0] as { reason: string }).reason).toBe("duplicate");
+    });
+
+    it.each([undefined, "", "  "])("refuses to create a customer without an email (%j) before calling polar", async (email) => {
+        expect.assertions(2);
+
+        const create = vi.fn<() => Promise<unknown>>();
+        const client = { customers: { create } } as unknown as PolarClientLike;
+        const adapter = createPolarAdapter({ client: () => client, webhookSecret: SECRET });
+
+        await expect(adapter.getOrCreateCustomer({ email, referenceId: "user_1" })).rejects.toMatchObject({
+            code: "VALIDATION_ERROR",
+            message: expect.stringContaining("polar needs an email on a reference's first checkout"),
+        });
+        expect(create).not.toHaveBeenCalled();
     });
 
     it("adopts the customer already holding our external id when create conflicts (regression)", async () => {
