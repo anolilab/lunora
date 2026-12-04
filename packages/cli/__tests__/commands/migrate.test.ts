@@ -1357,6 +1357,28 @@ describe("lunora migrate d1-to-hyperdrive | hyperdrive-to-d1", () => {
         expect(errors.join("\n")).toContain("pass --tables");
     });
 
+    it.each([{ replace: false }, { replace: true }])("treats a --tables list that names no table as missing (%j)", async ({ replace }) => {
+        expect.assertions(2);
+
+        const calls: string[] = [];
+        const logger: Logger = { error: () => {}, info: () => {}, success: () => {}, warn: () => {} };
+
+        const result = await runMigrateBackendCommand({
+            cwd: dir,
+            direction: "d1-to-hyperdrive",
+            fetchImpl: recordingFetch(calls),
+            fromUrl: "https://old.example.com",
+            logger,
+            replace,
+            tables: " , ,",
+            toUrl: "https://new.example.com",
+            yes: true,
+        });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(calls).toHaveLength(0);
+    });
+
     it("never picks the tables itself, but suggests the .global() tables the schema declares", async () => {
         expect.assertions(4);
 

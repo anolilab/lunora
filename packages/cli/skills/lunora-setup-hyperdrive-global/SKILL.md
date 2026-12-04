@@ -188,8 +188,12 @@ then copy the data:
 lunora migrate d1-to-hyperdrive \
   --from-url https://old-d1.example.com --from-token "$D1_ADMIN_TOKEN" \
   --to-url   https://new-hd.example.com --to-token   "$HD_ADMIN_TOKEN" \
-  --tables settings,orders   # omit to move every global table; --out dump.ndjson keeps the dump
+  --tables settings,orders   # required; --out dump.ndjson keeps the dump
 ```
+
+`--tables` must name every `.global()` table to move. Without it the command refuses and suggests
+the tables `lunora/schema.ts` declares; add any table the schema builds through a function (such as
+`...authTables(options)`) or a package extension, which that suggestion cannot see.
 
 The command exports the source's global rows to NDJSON, imports them into the
 target, and compares row counts. It refuses to run when the source and target

@@ -882,10 +882,15 @@ const copyMode = (replace: boolean | undefined): ImportMode => (replace === true
  * tables are offered as a starting point instead.
  */
 const resolveBackendTables = (options: MigrateBackendOptions): { tables: string } | { error: string } => {
-    const { tables } = options;
+    // Parsed as the export parses it: a list such as "," that names no table would otherwise pass here
+    // and reach the export as "every table".
+    const named = (options.tables ?? "")
+        .split(",")
+        .map((table) => table.trim())
+        .filter((table) => table !== "");
 
-    if (tables !== undefined && tables.trim() !== "") {
-        return { tables };
+    if (named.length > 0) {
+        return { tables: named.join(",") };
     }
 
     if (options.replace === true) {

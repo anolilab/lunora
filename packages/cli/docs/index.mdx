@@ -1507,7 +1507,8 @@ new Hyperdrive worker alongside the old D1 one, then point the two legs at them.
 ```bash
 lunora migrate d1-to-hyperdrive \
   --from-url https://old-worker.example.workers.dev \
-  --to-url   https://new-worker.example.workers.dev
+  --to-url   https://new-worker.example.workers.dev \
+  --tables   settings,orders
 ```
 
 The two URLs must be **distinct deployments**: given one, both legs would

@@ -202,7 +202,7 @@ narrowing change with `--allow-schema-drift` rather than a no-op migration.
 ### Moving a dataset from D1 to Hyperdrive
 
 ```bash
-lunora migrate d1-to-hyperdrive --from-url https://old-worker --to-url https://new-worker
+lunora migrate d1-to-hyperdrive --from-url https://old-worker --to-url https://new-worker --tables settings,orders
 ```
 
 `--tables a,b` names the `.global()` tables to move and is required: the command
