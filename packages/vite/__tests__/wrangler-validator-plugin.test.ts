@@ -322,7 +322,7 @@ describe("wrangler-validator-plugin", () => {
 
     describe("the local dev env", () => {
         it("reads .dev.vars beside the cloudflare plugin's configPath", async () => {
-            expect.assertions(2);
+            expect.assertions(3);
 
             writeSchema(SCHEMA_NO_GLOBAL);
             writeFileSync(
@@ -348,6 +348,14 @@ describe("wrangler-validator-plugin", () => {
 
                 warn.mockClear();
                 await runHooks(wranglerValidatorPlugin({ ...makeOptions(workdir), cloudflare: { configPath: "config/wrangler.jsonc" } }));
+
+                expect(originWarnings()).toStrictEqual([]);
+
+                // An empty `configPath` means the project's own config, as the Cloudflare plugin reads it, not the
+                // project root as a file (which would read the folder above it).
+                warn.mockClear();
+                writeFileSync(join(workdir, ".dev.vars"), `LUNORA_ORIGIN_URL=${JSON.stringify("http://localhost:5173")}\n`, "utf8");
+                await runHooks(wranglerValidatorPlugin({ ...makeOptions(workdir), cloudflare: { configPath: "" } }));
 
                 expect(originWarnings()).toStrictEqual([]);
             } finally {

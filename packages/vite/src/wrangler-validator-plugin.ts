@@ -1,5 +1,4 @@
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
 
 import type { DiscoveryCache } from "@lunora/config";
 import { lunoraLine } from "@lunora/config";
@@ -9,6 +8,7 @@ import type { Plugin, ResolvedConfig } from "vite";
 import { loadEnv } from "vite";
 
 import { oncePerBuildSync } from "./build-session";
+import cloudflareConfigPath from "./cloudflare-config-path";
 import type { ResolvedLunoraPluginOptions } from "./types";
 
 /** Mirrors the config-layer heuristic: a container image that is a local path. */
@@ -74,7 +74,7 @@ const wranglerValidatorPlugin = (options: ResolvedLunoraPluginOptions, discovery
         // closing remedy differs.
         // `cloudflare({ configPath })` moves the config the dev worker boots from, and wrangler reads
         // `.dev.vars` / `.env*` beside it.
-        const configPath = options.cloudflare === false ? undefined : (options.cloudflare as { configPath?: unknown }).configPath;
+        const localConfigPath = options.cloudflare === false ? undefined : cloudflareConfigPath(options.cloudflare, options.projectRoot);
         const modeEnvironment = loadEnv(config.mode, config.root, "CLOUDFLARE_")["CLOUDFLARE_ENV"];
 
         assertWranglerSatisfiesSchema(
@@ -82,7 +82,7 @@ const wranglerValidatorPlugin = (options: ResolvedLunoraPluginOptions, discovery
                 ...options,
                 cache: discovery,
                 includeLocalEnv: !isBuild,
-                localConfigPath: typeof configPath === "string" ? resolve(options.projectRoot, configPath) : undefined,
+                localConfigPath,
                 // `vite dev --mode <m>` can select the wrangler environment from `.env.<m>`, which the
                 // Cloudflare plugin reads the same way; an empty value is no environment.
                 localEnvironment: modeEnvironment === "" ? undefined : modeEnvironment,
