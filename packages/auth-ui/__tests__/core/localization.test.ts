@@ -63,6 +63,22 @@ describe(resolveLocalization, () => {
         expect(resolved.signOut).toBe("Abmelden");
     });
 
+    it("layers the script level of a three-part tag between the language and the full tag", () => {
+        const resolved = resolveLocalization(undefined, "zh-Hant-TW", {
+            zh: { signIn: "zh", signOut: "zh", signUp: "zh" },
+            "zh-Hant": { signOut: "zh-Hant", signUp: "zh-Hant" },
+            "zh-Hant-TW": { signUp: "zh-Hant-TW" },
+        });
+
+        expect([resolved.signIn, resolved.signOut, resolved.signUp]).toStrictEqual(["zh", "zh-Hant", "zh-Hant-TW"]);
+    });
+
+    it("shows the raw scope when an app table leaves its label empty", () => {
+        const localization = resolveLocalization(undefined, "en", { en: { scopeEmail: "", scopeProfile: undefined } });
+
+        expect(scopeLabels("email profile", localization)).toStrictEqual(["email", "profile"]);
+    });
+
     it("translates the consent scope labels", () => {
         expect(scopeLabels("openid email", resolveLocalization(undefined, "de"))).toStrictEqual(["Ihre Identität", "Ihre E-Mail-Adresse"]);
     });

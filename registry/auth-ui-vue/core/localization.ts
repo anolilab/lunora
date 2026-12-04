@@ -390,8 +390,8 @@ const BUILT_IN_LOCALIZATIONS: Readonly<Record<string, Localization>> = {
 
 /**
  * The tables that apply to `locale`, lowest precedence first: the language
- * (`de`), then the full tag (`de-at`). Layering both, rather than picking the
- * most specific, lets a regional table list only what differs. Tags match
+ * (`de`), then each longer prefix up to the full tag (`de-at`). Layering every level, rather than picking
+ * the most specific, lets a regional table list only what differs. Tags match
  * case-insensitively and `_` is read as `-`, since POSIX-style locales use it.
  */
 const findByLocale = <T>(tables: Readonly<Record<string, T>> | undefined, locale: string): T[] => {
@@ -402,8 +402,9 @@ const findByLocale = <T>(tables: Readonly<Record<string, T>> | undefined, locale
     const normalize = (tag: string): string => tag.toLowerCase().replaceAll("_", "-");
     const wanted = normalize(locale);
     const byTag = new Map(Object.entries(tables).map(([tag, table]) => [normalize(tag), table]));
-    const language = wanted.split("-")[0] as string;
-    const tags = wanted === language ? [language] : [language, wanted];
+    const subtags = wanted.split("-");
+    // Every prefix, broadest first: `zh-hant-tw` layers `zh`, then `zh-hant`, then the full tag.
+    const tags = subtags.map((_, index) => subtags.slice(0, index + 1).join("-"));
 
     return tags.flatMap((tag) => byTag.get(tag) ?? []);
 };

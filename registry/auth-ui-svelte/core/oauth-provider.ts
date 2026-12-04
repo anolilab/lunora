@@ -237,7 +237,10 @@ const scopeLabels = (scope?: string, localization: Localization = DEFAULT_LOCALI
     return parts.map((part) => {
         const key = Object.hasOwn(SCOPE_LABEL_KEYS, part) ? SCOPE_LABEL_KEYS[part] : undefined;
 
-        return key === undefined ? part : localization[key];
+        // An app table with a gap (an empty or missing label) shows the raw scope rather than a blank item.
+        const label = key === undefined ? undefined : localization[key];
+
+        return label === undefined || label === "" ? part : label;
     });
 };
 
