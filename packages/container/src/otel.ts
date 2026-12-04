@@ -6,7 +6,7 @@
  * targets, so container and Worker telemetry land side by side. It reads the
  * collector endpoint + bearer from the container env (`LUNORA_OTLP_ENDPOINT` /
  * `LUNORA_OTLP_TOKEN`); with no endpoint configured it degrades to a silent
- * no-op, so a container never fails for want of telemetry.
+ * no-op, so once the container has started its telemetry never fails it.
  *
  * Nothing injects those two variables: pass them through the container
  * definition (`secrets: ["LUNORA_OTLP_ENDPOINT", "LUNORA_OTLP_TOKEN"]`, which
