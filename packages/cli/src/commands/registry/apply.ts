@@ -128,7 +128,7 @@ const PNPM_WORKSPACE_FILE = "pnpm-workspace.yaml";
  * (`^1.7.28`, `>=1.7.16 <2`, `1.x`), or a `v`-prefixed one. A `workspace:`, a dist-tag, a URL and
  * `file:` are none of these.
  */
-const SHAREABLE_SPECIFIER = /^(?:v?\d|[\^~<>=*])[\w^~<>=* .|+-]*$/u;
+const SHAREABLE_SPECIFIER = /^(?:v?\d|[\^~<>=*]|[xX](?=$|[.\s]))[\w^~<>=* .|+-]*$/u;
 
 /** `@better-auth/*` packages with a release line of their own, which the lockstep rule must not touch. */
 const INDEPENDENT_PACKAGES = new Set(["@better-auth/utils"]);
@@ -267,6 +267,12 @@ const rangeOptionsIntoPrereleases = (range: string): boolean => {
     }
 };
 
+/** The lowest better-auth `@lunora/auth` peers on, and so the lowest a plugin is ever pinned to. */
+const BETTER_AUTH_FLOOR = "1.7.16";
+
+/** A range that states a minimum: `>=1.2.0`, `>1.2.0`, `^1.2.0`, `~1.2.0`. */
+const MINIMUM_RANGE = /^\s*(?:>=?|\^|~)/u;
+
 /** An exact version as it is; a range as the lowest version it admits; `undefined` for anything else. */
 const lowestVersion = (specifier: string): string | undefined => {
     const exact = EXACT_VERSION.exec(specifier)?.groups?.version;
@@ -322,7 +328,8 @@ const sharedSpecifier = (declared: string, projectRoot: string, logger?: Logger)
     // below the core is safe, since plugins peer on core `^<their own version>`.
     const minimum = lowestVersion(declared);
 
-    if (minimum === undefined) {
+    // Only a real floor counts: `*`, `x`, `>=0` and `1.x` have a minimum no plugin was ever published at, so they stay as written.
+    if (minimum === undefined || !MINIMUM_RANGE.test(declared) || lt(minimum, BETTER_AUTH_FLOOR)) {
         return declared;
     }
 
@@ -423,9 +430,6 @@ const resolveFamilySpecifiers = (names: ReadonlyArray<string>, projectRoot: stri
 
     return resolveCatalogSpecifiers(names, declared, catalogName, projectRoot, logger);
 };
-
-/** A range that states a minimum: `>=1.2.0`, `>1.2.0`, `^1.2.0`, `~1.2.0`. */
-const MINIMUM_RANGE = /^\s*(?:>=?|\^|~)/u;
 
 /**
  * The minimum an item states for a dependency (`>=1.0.0-alpha.287`, `^1.2.0`), or `undefined`. An exact

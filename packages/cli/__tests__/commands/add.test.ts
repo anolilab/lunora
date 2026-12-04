@@ -139,7 +139,7 @@ describe("lunora add", () => {
             it.each([
                 ["1.7.28", "1.7.28"],
                 ["^1.7.28", "1.7.28"],
-                ["~1.7.0", "1.7.0"],
+                ["~1.7.0", "~1.7.0"],
                 [">=1.7.16 <2.0.0-0", "1.7.16"],
             ])("pins to the minimum of the declared %s when nothing is installed: %s", (declared, expected) => {
                 expect.assertions(1);
@@ -328,7 +328,7 @@ describe("lunora add", () => {
             });
 
             it("reads the version of the real installed better-auth", () => {
-                expect.assertions(1);
+                expect.assertions(2);
 
                 // packages/cli resolves better-auth through the workspace, whose manifest `exports` hides ./package.json.
                 const realProject = resolve(testDirectory, "..", "..", "..", "auth");
@@ -337,6 +337,10 @@ describe("lunora add", () => {
 
                 mkdirSync(app, { recursive: true });
                 // Point the walk at the real package: a symlinked node_modules, as pnpm lays it out.
+                const installedManifest = join(realProject, "node_modules", "better-auth", "package.json");
+
+                expect(existsSync(installedManifest)).toBe(true);
+
                 symlinkSync(join(realProject, "node_modules"), join(app, "node_modules"), "dir");
                 writeFileSync(join(app, "package.json"), JSON.stringify({ dependencies: { "better-auth": ">=1.7.16 <2.0.0-0" }, name: "real" }), "utf8");
                 applyDeps({ "@better-auth/passkey": "1.7.29" }, app, makeLogger().logger);
@@ -345,7 +349,24 @@ describe("lunora add", () => {
                     "@better-auth/passkey"
                 ];
 
-                expect(written).toMatch(/^\d+\.\d+\.\d+$/u);
+                const installed = (JSON.parse(readFileSync(installedManifest, "utf8")) as { version: string }).version;
+
+                expect(written).toBe(installed);
+            });
+
+            it.each([
+                ["*", "*"],
+                ["x", "x"],
+                [">=0", ">=0"],
+                ["1.x", "1.x"],
+                ["^1.7.20", "1.7.20"],
+            ])("with nothing installed, better-auth %s writes %s", (declared, expected) => {
+                expect.assertions(1);
+
+                writeApp(declared);
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe(expected);
             });
 
             it("uses optionalDependencies over dependencies when both list better-auth", () => {
