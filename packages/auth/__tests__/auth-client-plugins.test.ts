@@ -32,31 +32,6 @@ vi.mock("better-auth/client/plugins", () => {
     };
 });
 
-// eslint-disable-next-line vitest/prefer-import-in-mock -- stub, not a re-export
-vi.mock("@better-auth/passkey/client", () => {
-    return {
-        passkeyClient: () => {
-            return { id: "passkey" };
-        },
-    };
-});
-// eslint-disable-next-line vitest/prefer-import-in-mock -- stub, not a re-export
-vi.mock("@better-auth/api-key/client", () => {
-    return {
-        apiKeyClient: () => {
-            return { id: "api-key" };
-        },
-    };
-});
-// eslint-disable-next-line vitest/prefer-import-in-mock -- stub, not a re-export
-vi.mock("@better-auth/oauth-provider/client", () => {
-    return {
-        oauthProviderClient: () => {
-            return { id: "oauthProvider" };
-        },
-    };
-});
-
 describe("lunoraAuthPlugins", () => {
     it("returns nothing when every toggle is off", () => {
         expect.assertions(2);
@@ -71,15 +46,12 @@ describe("lunoraAuthPlugins", () => {
         const allOn = {
             admin: true,
             anonymous: true,
-            apiKey: true,
             deviceAuthorization: true,
             emailOtp: true,
             lastLoginMethod: true,
             magicLink: true,
             multiSession: true,
-            oauthProvider: true,
             organization: true,
-            passkey: true,
             phoneNumber: true,
             twoFactor: true,
             username: true,
@@ -92,7 +64,6 @@ describe("lunoraAuthPlugins", () => {
         expect(ids).toStrictEqual([
             "organization",
             "twoFactor",
-            "passkey",
             "magicLink",
             "emailOtp",
             "admin",
@@ -102,8 +73,6 @@ describe("lunoraAuthPlugins", () => {
             "anonymous",
             "deviceAuthorization",
             "lastLoginMethod",
-            "oauthProvider",
-            "api-key",
         ]);
     });
 
@@ -111,7 +80,7 @@ describe("lunoraAuthPlugins", () => {
         expect.assertions(2);
 
         expect(lunoraAuthPlugins({ organization: true })).toHaveLength(1);
-        expect(lunoraAuthPlugins({ admin: true, emailOtp: true, magicLink: true, organization: true, passkey: true, twoFactor: true })).toHaveLength(6);
+        expect(lunoraAuthPlugins({ admin: true, emailOtp: true, magicLink: true, organization: true, twoFactor: true })).toHaveLength(5);
     });
 });
 

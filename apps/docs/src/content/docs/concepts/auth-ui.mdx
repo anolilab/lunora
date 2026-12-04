@@ -198,14 +198,16 @@ half is a toggle in `lunora/auth-ui/client.ts`:
 
 ```ts
 import { createLunoraAuthClient } from "@lunora/auth/plugins/client";
+import { passkeyClient } from "@lunora/auth/plugins/passkey/client";
 import { createAuthClient } from "better-auth/react";
 
 export const authClient = createLunoraAuthClient(createAuthClient, {
+    // `passkey`, `oauthProvider` and `apiKey` come from their own packages: pass their client plugins here.
+    extraPlugins: [passkeyClient()],
     plugins: {
         emailOtp: true,
         magicLink: true,
         organization: true,
-        passkey: true,
         twoFactor: true,
     },
 });
@@ -314,7 +316,8 @@ to _no decision_ rather than to a default, because a broken consent screen must
 not become an approving one.
 
 Turn it on with `oauthProvider: true` in `lunora/auth-ui/client.ts` alongside the
-server plugin.
+server plugin. That file adds `oauthProviderClient()` from
+`@lunora/auth/plugins/oauth-provider/client` for you.
 
 ## Avatar and logo uploads
 

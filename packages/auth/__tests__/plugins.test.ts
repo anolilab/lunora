@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 // Loaded dynamically rather than as `import * as`: the repo's lint forbids namespace
@@ -21,13 +25,10 @@ const enterprisePlugins = await import("../src/plugins-enterprise");
 const EXPECTED_EXPORTS = [
     "admin",
     "anonymous",
-    "apiKey",
     "bearer",
     "captcha",
-    "cimd",
     "createAccessControl",
     "createInsufficientScopeError",
-    "createMcpProtectedRequestHandler",
     "customSession",
     "defaultActiveOrganization",
     "deviceAuthorization",
@@ -38,19 +39,12 @@ const EXPECTED_EXPORTS = [
     "jwt",
     "lastLoginMethod",
     "magicLink",
-    "mcp",
-    "mcpDiscoveryPaths",
     "multiSession",
     "oAuthProxy",
-    "oauthDeviceAuthorization",
-    "oauthProvider",
     "oneTap",
     "oneTimeToken",
     "organization",
-    "passkey",
     "phoneNumber",
-    "requireMcpAuth",
-    "scim",
     "siwe",
     "twoFactor",
     "uiConfig",
@@ -102,5 +96,56 @@ describe("@lunora/auth/plugins/enterprise", () => {
         // samlify, so every `@lunora/auth` consumer would otherwise pay for it on install.
         expect(Object.keys(plugins)).not.toContain("sso");
         expect(enterprisePlugins.sso).toBeTypeOf("function");
+    });
+});
+
+const sourceDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "../src");
+const OPTIONAL_PACKAGES = /["']@better-auth\/(?:api-key|cimd|mcp|oauth-provider|passkey|scim)(?:\/[a-z]+)?["']/u;
+
+/** Every source file reachable from `entry` through relative imports, so a transitive import cannot hide. */
+const reachableSources = (entry: string): Map<string, string> => {
+    const seen = new Map<string, string>();
+    const queue = [entry];
+
+    while (queue.length > 0) {
+        const name = queue.pop() as string;
+
+        if (!seen.has(name)) {
+            const text = readFileSync(resolve(sourceDirectory, `${name}.ts`), "utf8")
+                .split("\n")
+                .filter((line) => !/^\s*(?:\*|\/\/|\/\*)/u.test(line))
+                .join("\n");
+
+            seen.set(name, text);
+
+            for (const match of text.matchAll(/(?:from|import\()\s*["']\.\/([\w-]+)["']/gu)) {
+                queue.push(match[1] as string);
+            }
+        }
+    }
+
+    return seen;
+};
+
+describe("optional @better-auth packages", () => {
+    it.each(["plugins", "plugins-client", "index"])("`%s` does not reach any optional @better-auth package", (entry) => {
+        expect.assertions(1);
+
+        const offenders = [...reachableSources(entry)].filter(([, text]) => OPTIONAL_PACKAGES.test(text)).map(([name]) => name);
+
+        expect(offenders).toStrictEqual([]);
+    });
+
+    it.each([
+        ["plugins-api-key", () => import("../src/plugins-api-key"), ["apiKey"]],
+        ["plugins-cimd", () => import("../src/plugins-cimd"), ["cimd"]],
+        ["plugins-mcp", () => import("../src/plugins-mcp"), ["createMcpProtectedRequestHandler", "mcp", "mcpDiscoveryPaths", "requireMcpAuth"]],
+        ["plugins-oauth-provider", () => import("../src/plugins-oauth-provider"), ["oauthDeviceAuthorization", "oauthProvider"]],
+        ["plugins-passkey", () => import("../src/plugins-passkey"), ["passkey"]],
+        ["plugins-scim", () => import("../src/plugins-scim"), ["scim"]],
+    ] as const)("`%s` exports its plugins", async (_module, load, names) => {
+        expect.assertions(1);
+
+        expect(sortNames(Object.keys(await load()))).toStrictEqual(sortNames(names));
     });
 });

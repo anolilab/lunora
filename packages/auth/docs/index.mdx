@@ -26,22 +26,29 @@ pnpm add @lunora/auth better-auth @better-auth/core
 ```
 
 `better-auth` and `@better-auth/core` are peer dependencies (`>=1.7.16 <2.0.0-0`), so
-your app decides the version. The plugin packages that `@lunora/auth/plugins`
-re-exports are optional peers: install the ones the subpath you import needs, **at the
+your app decides the version. The `@better-auth/*` plugin packages
+are optional peers: install only the ones whose subpath you import, **at the
 same version as `better-auth`**. A newer plugin next to an older core fails at import
 with `No matching export in "@better-auth/core" … redactSecondaryStorageErrors`.
 
-| Import                                          | Also install                                                                                                                                |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@lunora/auth` and its other subpaths           | nothing                                                                                                                                     |
-| `@lunora/auth/plugins`                          | `@better-auth/api-key`, `@better-auth/cimd`, `@better-auth/mcp`, `@better-auth/oauth-provider`, `@better-auth/passkey`, `@better-auth/scim` |
-| `@lunora/auth/plugins/client`                   | `@better-auth/api-key`, `@better-auth/oauth-provider`, `@better-auth/passkey`                                                               |
-| `@lunora/auth/cimd/node`                        | `@better-auth/cimd`                                                                                                                         |
-| `@lunora/auth/plugins/enterprise` and `/client` | `@better-auth/sso`                                                                                                                          |
+| Import                                                                | Also install                                       |
+| --------------------------------------------------------------------- | -------------------------------------------------- |
+| `@lunora/auth`, `@lunora/auth/plugins`, `@lunora/auth/plugins/client` | nothing                                            |
+| `@lunora/auth/plugins/api-key` and `.../client`                       | `@better-auth/api-key`                             |
+| `@lunora/auth/plugins/cimd`, `@lunora/auth/cimd/node`                 | `@better-auth/cimd`, `@better-auth/oauth-provider` |
+| `@lunora/auth/plugins/mcp`                                            | `@better-auth/mcp`, `@better-auth/oauth-provider`  |
+| `@lunora/auth/plugins/oauth-provider` and `.../client`                | `@better-auth/oauth-provider`                      |
+| `@lunora/auth/plugins/passkey` and `.../client`                       | `@better-auth/passkey`                             |
+| `@lunora/auth/plugins/scim`                                           | `@better-auth/scim`                                |
+| `@lunora/auth/plugins/enterprise` and `.../client`                    | `@better-auth/sso`                                 |
+
+Install each at your `better-auth` version, for example
+`pnpm add @better-auth/passkey@<your better-auth version>`: a plugin built for a newer
+core fails to link against an older one.
 
 ```ts
 import { createAuth, lunoraD1Adapter } from "@lunora/auth";
-import { passkey } from "@lunora/auth/plugins";
+import { passkey } from "@lunora/auth/plugins/passkey";
 
 export const auth = createAuth({
     secret: env.AUTH_SECRET,
@@ -342,7 +349,7 @@ Callbacks are served under `/api/auth/callback/<provider>` by
 Two plugins cover what enterprise buyers ask for: sign-in through the customer's own
 identity provider, and user lifecycle driven by their directory.
 
-`scim` ships in the general plugin barrel. **`sso` does not**: it statically imports
+`scim` has its own subpath, `@lunora/auth/plugins/scim`. **`sso` does not**: it statically imports
 `samlify` for its Security Assertion Markup Language (SAML) path (pulling `xml-crypto`, `node-rsa`, and `@xmldom/xmldom`,
 ~1.1 MB), and tree-shaking keeps that out of your _bundle_ but not out of your
 _install_. So it lives behind its own subpath as an **optional peer** you install only
@@ -524,7 +531,8 @@ SQLite:
 ```ts
 // lunora/auth-do.ts — a thin subclass; the base class owns everything else.
 import { LunoraAuthDO } from "@lunora/auth";
-import { admin, scim } from "@lunora/auth/plugins";
+import { admin } from "@lunora/auth/plugins";
+import { scim } from "@lunora/auth/plugins/scim";
 
 export class AuthDO extends LunoraAuthDO {
     constructor(state: DurableObjectState, env: Env) {
@@ -668,7 +676,8 @@ Then hand better-auth a kysely dialect over it, with `transaction: true`:
 
 ```ts
 import { createAuth } from "@lunora/auth";
-import { admin, scim } from "@lunora/auth/plugins";
+import { admin } from "@lunora/auth/plugins";
+import { scim } from "@lunora/auth/plugins/scim";
 import { createHyperdrive } from "@lunora/hyperdrive";
 import { PostgresDialect } from "kysely";
 import { Pool } from "pg";

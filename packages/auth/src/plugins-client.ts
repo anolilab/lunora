@@ -10,17 +10,11 @@
  * sign-in flow) to exist. This module is the client half so consumers don't have
  * to reach into better-auth's `better-auth/client/plugins` subpath directly.
  *
- * # Required packages
+ * # Optional plugins
  *
- * `apiKeyClient`, `oauthProviderClient`, `oauthDeviceAuthorizationClient` and
- * `passkeyClient` come from `@better-auth/api-key`, `@better-auth/oauth-provider`
- * and `@better-auth/passkey`. Those are optional peers of `@lunora/auth`, and a
- * static re-export cannot defer them, so importing this subpath needs all three
- * installed, at the same version as `better-auth`:
- *
- * ```sh
- * pnpm add "@better-auth/api-key" "@better-auth/oauth-provider" "@better-auth/passkey"
- * ```
+ * Everything here needs only `better-auth`. The client halves that come from their
+ * own `@better-auth/*` package live at `@lunora/auth/plugins/api-key/client`,
+ * `/plugins/oauth-provider/client` and `/plugins/passkey/client`.
  *
  * # Wiring
  *
@@ -46,18 +40,6 @@
 // toggles (used by the scaffolded `lunora/auth-ui/client.ts`).
 export type { CreateLunoraAuthClientOptions, LunoraAuthClientPlugin, LunoraAuthPluginToggles, LunoraSessionSyncPlugin } from "./auth-client-plugins";
 export { createLunoraAuthClient, lunoraAuthPlugins, lunoraSessionSync, notifyLunoraSessionChange } from "./auth-client-plugins";
-// Client half of `apiKey` — `authClient.apiKey.create/list/delete`.
-export { apiKeyClient } from "@better-auth/api-key/client";
-// Client half of the `oauthProvider` plugin. Replaces `oidcClient`, which went with
-// the `oidcProvider` plugin better-auth removed in 1.7.
-export { oauthProviderClient } from "@better-auth/oauth-provider/client";
-// Client half of `oauthDeviceAuthorization` — drives the RFC 8628 polling loop
-// against a third-party provider's device endpoints. New in better-auth 1.7,
-// when the device grant was split out of `oauthProvider`.
-export { oauthDeviceAuthorizationClient } from "@better-auth/oauth-provider/client";
-// Passkey/WebAuthn ships its client half under `@better-auth/passkey/client`,
-// mirroring the server `passkey` re-export from `@lunora/auth/plugins`.
-export { passkeyClient } from "@better-auth/passkey/client";
 // `ssoClient` lives in `@lunora/auth/plugins/enterprise/client` — it resolves from
 // the same optional peer as the server half. `@better-auth/scim` no longer ships a
 // client half at all (an IdP drives its `/Users` endpoints server-to-server with a

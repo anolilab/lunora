@@ -16,7 +16,8 @@
  *
  * ```ts
  * import { createAuth } from "@lunora/auth";
- * import { jwt, mcp, requireMcpAuth } from "@lunora/auth/plugins";
+ * import { jwt } from "@lunora/auth/plugins";
+ * import { mcp, requireMcpAuth } from "@lunora/auth/plugins/mcp";
  * import { createAuthedMcpFetchHandler, mcpTokenScopes } from "@lunora/mcp";
  *
  * const resource = "https://api.example.com/mcp";
@@ -132,7 +133,7 @@ interface AuthedMcpFetchHandlerOptions {
     /**
      * The OAuth gate to mount the MCP server behind. Pass
      * `(handler) => requireMcpAuth(auth, handler, opts)` from
-     * `@lunora/auth/plugins`.
+     * `@lunora/auth/plugins/mcp`.
      */
     protect: McpAuthProtect;
 

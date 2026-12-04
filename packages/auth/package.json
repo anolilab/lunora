@@ -48,6 +48,42 @@
             "types": "./dist/plugins-client.d.ts",
             "import": "./dist/plugins-client.mjs"
         },
+        "./plugins/api-key": {
+            "types": "./dist/plugins-api-key.d.ts",
+            "import": "./dist/plugins-api-key.mjs"
+        },
+        "./plugins/api-key/client": {
+            "types": "./dist/plugins-api-key-client.d.ts",
+            "import": "./dist/plugins-api-key-client.mjs"
+        },
+        "./plugins/cimd": {
+            "types": "./dist/plugins-cimd.d.ts",
+            "import": "./dist/plugins-cimd.mjs"
+        },
+        "./plugins/mcp": {
+            "types": "./dist/plugins-mcp.d.ts",
+            "import": "./dist/plugins-mcp.mjs"
+        },
+        "./plugins/oauth-provider": {
+            "types": "./dist/plugins-oauth-provider.d.ts",
+            "import": "./dist/plugins-oauth-provider.mjs"
+        },
+        "./plugins/oauth-provider/client": {
+            "types": "./dist/plugins-oauth-provider-client.d.ts",
+            "import": "./dist/plugins-oauth-provider-client.mjs"
+        },
+        "./plugins/passkey": {
+            "types": "./dist/plugins-passkey.d.ts",
+            "import": "./dist/plugins-passkey.mjs"
+        },
+        "./plugins/passkey/client": {
+            "types": "./dist/plugins-passkey-client.d.ts",
+            "import": "./dist/plugins-passkey-client.mjs"
+        },
+        "./plugins/scim": {
+            "types": "./dist/plugins-scim.d.ts",
+            "import": "./dist/plugins-scim.mjs"
+        },
         "./plugins/enterprise": {
             "types": "./dist/plugins-enterprise.d.ts",
             "import": "./dist/plugins-enterprise.mjs"

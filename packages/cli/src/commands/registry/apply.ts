@@ -6,6 +6,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 import { DEV_VARS_FILE, parseDevVariableEntries, writeDevVariablesFileAtomically } from "@lunora/config/cli";
+import { LunoraError } from "@lunora/errors";
 import { dirname, join } from "@visulima/path";
 import { applyEdits, modify, parse } from "jsonc-parser";
 import { isMap, isScalar, parseDocument } from "yaml";
@@ -116,6 +117,36 @@ const UMBRELLA_IMPORT_RE = /(['"])@lunora\/(client|do|ratelimit|runtime|server|v
 const rewriteUmbrellaImports = (source: string): string =>
     source.replaceAll(UMBRELLA_IMPORT_RE, (_match, quote: string, base: string, subpath?: string) => `${quote}lunorash/${base}${subpath ?? ""}${quote}`);
 
+/** A plain, exact version: `1.7.28`, or `1.7.28-rc.2`. A range, tag or `catalog:` is not. */
+const PLAIN_VERSION = /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/u;
+
+const isBetterAuthFamily = (name: string): boolean => name === "better-auth" || name.startsWith("@better-auth/");
+
+/**
+ * The `better-auth` version the project already pins, or `undefined` when it has none.
+ *
+ * The family versions in lockstep (a plugin built for a newer `@better-auth/core` fails
+ * to link against an older one), so every `@better-auth/*` package an item adds takes
+ * this version rather than the registry's. An unreadable one refuses the write: a
+ * mismatched set fails at bundle time with an error that does not name the cause.
+ */
+const existingBetterAuthVersion = (parsed: Record<string, Record<string, string> | undefined>): string | undefined => {
+    const declared = parsed.dependencies?.["better-auth"] ?? parsed.devDependencies?.["better-auth"];
+
+    if (declared === undefined) {
+        return undefined;
+    }
+
+    if (!PLAIN_VERSION.test(declared)) {
+        throw new LunoraError(
+            "BAD_REQUEST",
+            `package.json pins better-auth as "${declared}", which is not a plain version, so the @better-auth/* packages this item needs cannot be matched to it. Pin better-auth to an exact version (for example "1.7.28") and run the command again.`,
+        );
+    }
+
+    return declared;
+};
+
 /**
  * Add deps to a `package.json` section (`dependencies` or `devDependencies`),
  * structurally so formatting/comments are preserved. Returns the added names.
@@ -152,6 +183,7 @@ const applyDeps = (
     let text = readFileSync(packageJsonPath, "utf8");
     const parsed = JSON.parse(text) as Record<string, Record<string, string> | undefined>;
     const added: string[] = [];
+    const betterAuthVersion = entries.some(([name]) => isBetterAuthFamily(name)) ? existingBetterAuthVersion(parsed) : undefined;
 
     for (const [name, range] of entries) {
         // The umbrella already re-exports this base package via a `lunorash/*`
@@ -169,7 +201,8 @@ const applyDeps = (
             continue;
         }
 
-        const edits = modify(text, [section, name], resolveDepRange(range, pinned, name), {
+        const version = betterAuthVersion !== undefined && name.startsWith("@better-auth/") ? betterAuthVersion : resolveDepRange(range, pinned, name);
+        const edits = modify(text, [section, name], version, {
             formattingOptions: { insertSpaces: true, tabSize: 4 },
         });
 

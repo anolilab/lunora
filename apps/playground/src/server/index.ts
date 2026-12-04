@@ -1,5 +1,7 @@
 import type { LunoraAuthOptions } from "@lunora/auth";
-import { admin, apiKey, organization, passkey, twoFactor } from "@lunora/auth/plugins";
+import { admin, organization, twoFactor } from "@lunora/auth/plugins";
+import { apiKey } from "@lunora/auth/plugins/api-key";
+import { passkey } from "@lunora/auth/plugins/passkey";
 import type { D1DatabaseLike } from "@lunora/d1";
 import { createMailerFromEnv } from "@lunora/mail";
 import type { ForwardableEmailMessageLike, ShardNamespaceLike as InboundShardNamespaceLike } from "@lunora/mail/inbound";

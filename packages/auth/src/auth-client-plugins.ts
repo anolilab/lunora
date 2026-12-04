@@ -17,7 +17,7 @@
  *
  * export const authClient = createAuthClient({
  *     baseURL: import.meta.env.VITE_AUTH_URL,
- *     plugins: lunoraAuthPlugins({ organization: true, twoFactor: true, passkey: true }),
+ *     plugins: lunoraAuthPlugins({ organization: true, twoFactor: true }),
  * });
  * ```
  *
@@ -25,9 +25,6 @@
  * client plugin without its server half (or vice-versa) leaves those actions
  * untyped/unavailable.
  */
-import { apiKeyClient } from "@better-auth/api-key/client";
-import { oauthProviderClient } from "@better-auth/oauth-provider/client";
-import { passkeyClient } from "@better-auth/passkey/client";
 import {
     adminClient,
     anonymousClient,
@@ -53,21 +50,22 @@ import { declareSessionSource, notifySessionChanged } from "../../../shared/sess
  * flow the UI can show but this cannot install would be a card that renders and
  * then fails at call time.
  *
+ * `apiKey`, `oauthProvider` and `passkey` are absent on purpose: their client plugins come
+ * from their own packages, so pass them in `extraPlugins` from
+ * `@lunora/auth/plugins/{api-key,oauth-provider,passkey}/client`.
+ *
  * `oneTap` is absent on purpose: Google One Tap needs a client id, not a
  * boolean, so it comes in through {@link CreateLunoraAuthClientOptions.oneTapClientId}.
  */
 interface LunoraAuthPluginToggles {
     admin?: boolean;
     anonymous?: boolean;
-    apiKey?: boolean;
     deviceAuthorization?: boolean;
     emailOtp?: boolean;
     lastLoginMethod?: boolean;
     magicLink?: boolean;
     multiSession?: boolean;
-    oauthProvider?: boolean;
     organization?: boolean;
-    passkey?: boolean;
     phoneNumber?: boolean;
     twoFactor?: boolean;
     username?: boolean;
@@ -87,7 +85,6 @@ type LunoraAuthClientPlugin = ReturnType<typeof organizationClient>;
 const PLUGIN_FACTORIES: Record<keyof LunoraAuthPluginToggles, () => LunoraAuthClientPlugin> = {
     organization: organizationClient,
     twoFactor: twoFactorClient,
-    passkey: passkeyClient,
     magicLink: magicLinkClient,
     emailOtp: emailOTPClient,
     admin: adminClient,
@@ -97,8 +94,6 @@ const PLUGIN_FACTORIES: Record<keyof LunoraAuthPluginToggles, () => LunoraAuthCl
     anonymous: anonymousClient,
     deviceAuthorization: deviceAuthorizationClient,
     lastLoginMethod: lastLoginMethodClient,
-    oauthProvider: oauthProviderClient,
-    apiKey: apiKeyClient,
 };
 
 const lunoraAuthPlugins = (toggles: LunoraAuthPluginToggles = {}): LunoraAuthClientPlugin[] => {
@@ -219,7 +214,7 @@ const lunoraSessionSync = (): LunoraSessionSyncPlugin => {
  * import { createLunoraAuthClient } from "@lunora/auth/plugins/client";
  *
  * export const authClient = createLunoraAuthClient(createAuthClient, {
- *     plugins: { organization: true, passkey: true, twoFactor: true },
+ *     plugins: { organization: true, twoFactor: true },
  * });
  * ```
  *

@@ -1,6 +1,7 @@
 import type { LunoraAuth, LunoraAuthOptions } from "@lunora/auth";
 import { createAuth, resolveAuthOptions } from "@lunora/auth";
-import { createInsufficientScopeError, jwt, mcp, mcpDiscoveryPaths, requireMcpAuth } from "@lunora/auth/plugins";
+import { createInsufficientScopeError, jwt } from "@lunora/auth/plugins";
+import { mcp, mcpDiscoveryPaths, requireMcpAuth } from "@lunora/auth/plugins/mcp";
 import type { LunoraAdminClient } from "@lunora/client/admin";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { getAuthTables } from "better-auth/db";

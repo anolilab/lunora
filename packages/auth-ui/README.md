@@ -158,7 +158,7 @@ a Miniflare-backed worker.
 ## Not included
 
 **API keys.** `@better-auth/api-key` exists as of the 1.7 line and is re-exported
-as `apiKey` from `@lunora/auth/plugins` (client half `apiKeyClient`), so the
+as `apiKey` from `@lunora/auth/plugins/api-key` (client half `apiKeyClient` from `@lunora/auth/plugins/api-key/client`), so the
 endpoints a card would call now exist — but no card is built against them yet.
 `PluginFlags.apiKey` stays an explicit-only escape hatch until one is; nothing
 sets it automatically.

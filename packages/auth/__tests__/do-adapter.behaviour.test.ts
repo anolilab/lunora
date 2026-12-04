@@ -7,7 +7,8 @@ import { lunoraD1Adapter, lunoraDoAdapter } from "../src/adapter";
 import { createAuth, resolveAuthOptions } from "../src/create-auth";
 import type { DoStorageLike } from "../src/do-store";
 import { handleAuthRequest } from "../src/handler";
-import { admin, scim } from "../src/plugins";
+import { admin } from "../src/plugins";
+import { scim } from "../src/plugins-scim";
 
 /**
  * The prototype Durable-Object-backed adapter, and the claim it exists to test:

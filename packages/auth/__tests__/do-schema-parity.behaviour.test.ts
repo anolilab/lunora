@@ -7,7 +7,8 @@ import { describe, expect, it } from "vitest";
 
 import { resolveAuthOptions } from "../src/create-auth";
 import { authDoSchemaStatements } from "../src/do-schema";
-import { admin, inviteOnly, scim } from "../src/plugins";
+import { admin, inviteOnly } from "../src/plugins";
+import { scim } from "../src/plugins-scim";
 
 /**
  * Does our DDL produce the same schema better-auth's own migrator produces?

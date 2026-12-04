@@ -15,12 +15,6 @@
         "seed": "lunora seed"
     },
     "dependencies": {
-        "@better-auth/api-key": "1.7.29",
-        "@better-auth/cimd": "1.7.29",
-        "@better-auth/mcp": "1.7.29",
-        "@better-auth/oauth-provider": "1.7.29",
-        "@better-auth/passkey": "1.7.29",
-        "@better-auth/scim": "1.7.29",
         "@lunora/auth": "^0.0.0",
         "@lunora/client": "^0.0.0",
         "@lunora/d1": "^0.0.0",

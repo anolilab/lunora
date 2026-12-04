@@ -26,6 +26,8 @@
  * subpath Solid 2 removed, so it would not resolve here at all.
  */
 import { createLunoraAuthClient } from "@lunora/auth/plugins/client";
+import { oauthProviderClient } from "@lunora/auth/plugins/oauth-provider/client";
+import { passkeyClient } from "@lunora/auth/plugins/passkey/client";
 import { createAuthClient } from "better-auth/client";
 
 import { captchaHeaders, registerAuthClientPlugins } from "./core";
@@ -102,6 +104,9 @@ export const authClient = createLunoraAuthClient(createAuthClient, {
             }
         },
     },
+    // These two client plugins come from their own packages, so they are added here
+    // rather than through the `plugins` toggles.
+    extraPlugins: [...(AUTH_PLUGINS.passkey ? [passkeyClient()] : []), ...(AUTH_PLUGINS.oauthProvider ? [oauthProviderClient()] : [])],
     oneTapClientId: ONE_TAP_CLIENT_ID,
     plugins: AUTH_PLUGINS,
 });

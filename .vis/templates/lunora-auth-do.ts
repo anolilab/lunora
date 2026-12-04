@@ -21,7 +21,8 @@ import { join } from "node:path";
 import { createTemplate } from "@visulima/vis/generate";
 
 const freshAuthDo = (className: string): string => `import { LunoraAuthDO } from "@lunora/auth";
-import { admin, scim } from "@lunora/auth/plugins";
+import { admin } from "@lunora/auth/plugins";
+import { scim } from "@lunora/auth/plugins/scim";
 
 /**
  * better-auth running inside this object, on the object's own SQLite.

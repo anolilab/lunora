@@ -139,7 +139,7 @@ Add "global_fetch_strictly_public" to "compatibility_flags" in wrangler.jsonc, s
 
 `500` — MCP resource cannot be told apart from the provider's other resources
 
-Use `mcp` from "@lunora/auth/plugins" (not `@better-auth/mcp`) and pass the plugin object as is: it records its `resource`, which the worker needs to serve the protected-resource metadata when the provider names several resources.
+Use `mcp` from "@lunora/auth/plugins/mcp" (not `@better-auth/mcp`) and pass the plugin object as is: it records its `resource`, which the worker needs to serve the protected-resource metadata when the provider names several resources.
 
 ### `AUTH_MCP_RESOURCE_INVALID`
 
