@@ -62,7 +62,8 @@ in the Studio **Mail** tab (`/__lunora`) instead of being delivered. Opening it
 verifies the address and signs you in. Open `/dashboard`, which asks you to create your
 first organization. Each later sign-in lands on the dashboard already in an organization:
 `defaultActiveOrganization()` in `lunora/auth/index.ts` starts the session in your only
-organization, else the one your most recently active session used.
+organization, else the one your most recently active session used, else the last one
+you used (remembered on your user, so it survives signing out everywhere).
 Before deploying, set `MAIL_FROM` for the deployment too (`lunora add email` writes it
 only to `.dev.vars`), along with a provider: the `SEND_EMAIL` binding `lunora add email`
 creates, or `RESEND_API_KEY`. The binding wins whenever it exists, so for Resend remove it

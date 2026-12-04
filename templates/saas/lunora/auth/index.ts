@@ -321,7 +321,9 @@ export const authOptions = (env: AuthEnv): LunoraAuthOptions => {
             // A new session starts with no active organization, and every org-scoped
             // function reads the tenant from it, so without this a returning member
             // signs in to nothing. It picks their only organization, else the one
-            // their most recently active session used, else the first they joined.
+            // their most recently active session used, else the last one they used
+            // (kept on the user, so it survives a sign-out everywhere), else the
+            // first they joined.
             defaultActiveOrganization(),
         ],
         secret: env.BETTER_AUTH_SECRET,
