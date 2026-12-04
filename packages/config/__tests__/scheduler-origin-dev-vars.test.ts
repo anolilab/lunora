@@ -219,6 +219,17 @@ describe("scheduler origin check against the local dev env", () => {
         expect(warnings.filter((line) => line.includes(ORIGIN_VAR))).toEqual([]);
     });
 
+    it("validates the environment the dev worker runs with, not the top level", () => {
+        expect.assertions(1);
+
+        // The top level carries the origin; the staging worker the dev front-end starts does not.
+        writeWrangler({ env: { staging: { ...baseBindings } }, vars: { [ORIGIN_VAR]: "https://app.example.com" } });
+
+        const { warnings } = validateWranglerProject({ includeLocalEnv: true, localEnvironment: "staging", projectRoot: root }).report;
+
+        expect(warnings.filter((line) => line.includes(ORIGIN_VAR))).toStrictEqual([expect.stringContaining(`env.staging.vars.${ORIGIN_VAR}`)]);
+    });
+
     it("reads the .dev.vars.<env> of the environment it validates, not CLOUDFLARE_ENV", () => {
         expect.assertions(3);
 

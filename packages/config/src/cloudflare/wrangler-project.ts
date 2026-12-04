@@ -486,13 +486,18 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
         };
     }
 
+    // A dev front-end validates the environment its worker runs with, the same one whose local files are read;
+    // every other caller keeps the top level unless it names an environment.
+    const environment =
+        options.includeLocalEnv === true ? (options.localEnvironment ?? options.environment ?? activeWranglerEnvironment()) : options.environment;
+
     // Resolved ONCE for the FS-aware checks below, straight from the raw
     // `wrangler` — kept independent of `validateWranglerConfig`'s own
-    // equivalent merge (called with `options.environment` a few lines down)
+    // equivalent merge (called with `environment` a few lines down)
     // rather than fed this result, so there is exactly one merge input
     // (`wrangler` unmerged) and no risk of double-merging an already-merged
     // config, which would look up `merged.env` and find nothing.
-    const { error: environmentError, merged: resolvedWrangler } = mergeWranglerEnvironment(wrangler, options.environment);
+    const { error: environmentError, merged: resolvedWrangler } = mergeWranglerEnvironment(wrangler, environment);
 
     if (environmentError !== undefined) {
         return {
@@ -507,16 +512,9 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
     const { error: schemaError, info: schemaInfo } = discoverSchemaInfo(options.projectRoot, schemaDirectory, options.cache);
     // The environment the report validates is the one whose files the dev worker reads.
     const local =
-        options.includeLocalEnv === true
-            ? readLocalEnv(
-                  wrangler,
-                  options.localConfigPath ?? wranglerPath,
-                  options.projectRoot,
-                  options.localEnvironment ?? options.environment ?? activeWranglerEnvironment(),
-              )
-            : undefined;
+        options.includeLocalEnv === true ? readLocalEnv(wrangler, options.localConfigPath ?? wranglerPath, options.projectRoot, environment) : undefined;
     const localEnv = local?.env;
-    const report = validateWranglerConfigWithLocalEnv(wrangler, schemaInfo, { environment: options.environment, localEnv });
+    const report = validateWranglerConfigWithLocalEnv(wrangler, schemaInfo, { environment, localEnv });
 
     if (local?.warning !== undefined) {
         report.warnings.push(local.warning);
@@ -555,7 +553,7 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
         // the config-only check above cannot see that — it looks for a
         // `SchedulerDO` binding a merged app never has.
         if (existsSync(join(options.projectRoot, schemaDirectory, GENERATED_DIRECTORY, "scheduler.ts"))) {
-            validateSchedulerOrigin(resolvedWrangler, options.environment, report.warnings, {
+            validateSchedulerOrigin(resolvedWrangler, environment, report.warnings, {
                 host: "the merged LunoraDO hosts the scheduler",
                 localEnv,
             });
