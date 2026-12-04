@@ -309,7 +309,8 @@ The directive is `// lunora-advisor-exempt <rule> -- <reason>` on its own line.
   summary counts it as `suppressed`.
 - **Visibility.** A suppressed finding stays in the advisory list with its reason.
   It appears in the codegen terminal output under an `N suppressed` line, as a
-  one-line count in the Vite and Rspack log, in the
+  one-line count in the Vite and Rspack log at `info` level (hidden when the
+  host's log level is `warn` or quieter), in the
   `lunora advisor` summary, in the Studio Advisors views with a Suppressed badge,
   and in the `suppressed` field of the `lunora_get_advisories` MCP tool.
 - **Not suppressible.** Runtime lints have no source site, so a directive cannot
