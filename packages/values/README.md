@@ -73,7 +73,7 @@ const result = Message.safeParse(input);
 if (!result.ok) console.error(result.error.path, result.error.expected);
 ```
 
-> This README covers the basics. For the full API, options, and guides, see the **[documentation](https://lunora.sh/docs/api/values)**.
+> This README covers the basics. For the full API, options, and guides, see the **[documentation](https://lunora.sh/docs/packages/values)**.
 
 ## Related
 

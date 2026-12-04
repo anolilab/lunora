@@ -45,7 +45,7 @@ bun add -D @lunora/testing
 `lunoraTest(schema)` runs the migrations against a fresh in-memory SQLite
 database, builds the same `ctx.db` writer the real Durable Object builds, and
 returns a harness whose methods execute a registered function's `handler`
-directly. It follows the shape of Convex's `convexTest`, and all
+directly. All
 of its methods share one database, so a write from a mutation is visible to a later
 query.
 
@@ -105,6 +105,8 @@ afterEach(() => {
 | `functions`         | `undefined`   | The registered functions by path, which the scheduler dispatches to. See [Scheduler](#scheduler).                                                                                                           |
 | `queues` / `topics` | `undefined`   | The export names of the queues and topics that `ctx.queues` and `ctx.topics` accept.                                                                                                                        |
 | `notify`            | `undefined`   | The `lunora/notify.ts` default export that builds `ctx.notify` and `ctx.push`.                                                                                                                              |
+| `now`               | wall clock    | Epoch ms that `ctx.now` returns in every context. Defaults to the wall clock when the harness is created.                                                                                                   |
+| `shardKey`          | `"__root__"`  | What `ctx.shardKey` reports. The harness runs one database, so this does not partition rows.                                                                                                                |
 
 ### Harness API
 
@@ -118,13 +120,14 @@ afterEach(() => {
 | `query(inline)`              | Run an inline `(ctx) => …` with a `QueryCtx`. Read-only in the type only — at runtime it holds the same writer `mutation` gets, so a cast can write (outside any transaction, and without notifying `subscribe`). |
 | `mutation(inline)`           | Run an inline `(ctx) => …` with a read-write `MutationCtx`.                                                                                                                                                       |
 | `action(inline)`             | Run an inline `(ctx) => …` with an `ActionCtx`.                                                                                                                                                                   |
-| `run(fn)`                    | Direct db access at mutation level (read + write), mirroring `convexTest`'s `run`.                                                                                                                                |
+| `run(fn)`                    | Direct db access at mutation level (read + write).                                                                                                                                                                |
 | `subscribe(reference, args)` | Async iterable yielding the query result now, then re-emitting after each mutation.                                                                                                                               |
 | `scheduler`                  | Controls for the in-memory scheduler (`list` / `advance` / `runPending`).                                                                                                                                         |
 | `queues`                     | What handlers enqueued through `ctx.queues` (`sent(name?)` / `clear()`).                                                                                                                                          |
 | `topics`                     | What handlers published through `ctx.topics` (`published(name?)` / `clear()`).                                                                                                                                    |
 | `notify`                     | What handlers delivered through `ctx.notify` / `ctx.push` (`sent(channel?)` / `clear()`).                                                                                                                         |
 | `withIdentity(identity)`     | Return a harness view sharing this db but reporting the given identity on `ctx.auth`.                                                                                                                             |
+| `wideEvent()`                | The wide event that handlers built through `ctx.span` during this harness's runs, so a test can assert the instrumentation. Accumulates across calls.                                                             |
 | `close()`                    | Close the underlying in-memory SQLite database. Idempotent.                                                                                                                                                       |
 
 Each `query` / `mutation` / `action` accepts **either** a registered function
@@ -490,6 +493,16 @@ test("password reset email carries a working link", async () => {
 | `pollMs`       | `250`              | Poll interval in ms.                                |
 | `timeoutMs`    | `10000`            | Give up after this many ms.                         |
 | `fetch`        | `globalThis.fetch` | Inject a `fetch` implementation (e.g. a stub).      |
+
+## Playwright double (`@lunora/testing/playwright`)
+
+`mockLunora(page, options)` answers the browser's `/_lunora` RPC and WebSocket traffic from inside a Playwright test, so an end-to-end suite runs without a worker or a Durable Object. It takes `rows` (seeded rows per table), `shapes` (the `defineShape` exports the app subscribes to), `functions` (answers for non-mutator RPC calls, by `namespace:fn`) and `path` (default `/_lunora`). The returned handle drives the server side: `insert`, `patch`, `remove`, `resync`, `rows`, `watermarks`, `suppressPokes` and `failWrites`. `@playwright/test` is an optional peer dependency, imported type-only. See [Adopt Lunora in an existing app](/docs/concepts/adopt-in-an-existing-app#test-it-without-a-worker) for an example.
+
+## Other test doubles
+
+- `agentHarness`, `recordedModel`, `finalTurn` and `toolCallTurn` test an agent without a live model. See [`@lunora/agent`](/docs/packages/agent).
+- `createFakeSecretValues` is an in-memory `SecretValueHost` whose clock a test advances with `advanceClock`.
+- `createArtifactsFake` is an in-memory Artifacts binding with `putFile` seeding and inspection controls.
 
 ## Evals — scoring model output
 

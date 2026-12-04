@@ -21,7 +21,7 @@ schema, run advisors, manage auth, and more. It ships as a React component
 library so you can mount the whole console, embed a single panel, or compose your
 own layout.
 
-It is modelled on Supabase Studio's two-zone console: a slim **icon rail** of
+Its layout has two zones: a slim **icon rail** of
 domains down the left, a **secondary nav** listing that domain's pages, and the
 active panel filling the rest. Every page is a real, shareable URL (TanStack
 Router over the History API), so deep links and back/forward work.
@@ -60,6 +60,8 @@ import { StudioApp, Studio, DataBrowser } from "@lunora/studio";
 <Studio dataEditable functions={LUNORA_FUNCTIONS} />;
 ```
 
+The components ship no styles of their own. When you embed them (or call `mountStudio`) outside `lunora dev`, import the compiled stylesheet once in your entry: `import "@lunora/studio/styles.css"`. Without it the console renders unstyled.
+
 The `<Studio>` shell takes a few host-controlled switches worth knowing:
 
 - `dataEditable`: allow row insert/edit/delete (off by default; the console is
@@ -89,17 +91,17 @@ The `<Studio>` shell takes a few host-controlled switches worth knowing:
 The icon rail has **nine domains**, top to bottom, with Settings pinned to the
 bottom. Each owns a set of pages:
 
-| Domain            | Pages                                                                                                                                  |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| **Overview**      | Home · Dashboards                                                                                                                      |
-| **Database**      | Data · SQL editor · Schema · Migrations · Vectors · Time Travel · Export / Import                                                      |
-| **Functions**     | Functions · API · Workflows · Agents · Queues                                                                                          |
-| **Auth**          | Users · Organizations · Sessions · Auth audit · Configuration                                                                          |
-| **Storage**       | Files · Access Rules · KV                                                                                                              |
-| **Observability** | Issues · Logs · Traces · Evals · Audit · Realtime · Reactors · Fan-out · Containers · Metrics · Analytics · Health · Deployment health |
-| **Advisors**      | Health score · Security · RLS Policies · Permissions · Performance                                                                     |
-| **Operations**    | Scheduled · Mail · Log drains · Notifications · Payments · Flags                                                                       |
-| **Settings**      | Settings                                                                                                                               |
+| Domain            | Pages                                                                                                                                             |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Overview**      | Home · Dashboards                                                                                                                                 |
+| **Database**      | Data · SQL editor · Schema · Migrations · Vectors · Time Travel · Export / Import                                                                 |
+| **Functions**     | Functions · API · Architecture · Workflows · Agents · Queues                                                                                      |
+| **Auth**          | Users · Organizations · Sessions · Auth audit · Configuration                                                                                     |
+| **Storage**       | Files · Access Rules · KV                                                                                                                         |
+| **Observability** | Issues · Logs · Traces · Evals · AI usage · Audit · Realtime · Reactors · Fan-out · Containers · Metrics · Analytics · Health · Deployment health |
+| **Advisors**      | Health score · Security · RLS Policies · Permissions · Performance                                                                                |
+| **Operations**    | Scheduled · Mail · Log drains · Notifications · Payments · Flags · Privacy requests                                                               |
+| **Settings**      | Settings                                                                                                                                          |
 
 Most shard-scoped pages share a **shard-key input**: Durable Objects aren't
 enumerable server-side, so you target a shard by key. The data and SQL pages
@@ -171,6 +173,9 @@ Everything that reads or shapes stored state.
   type, so an undeclared type or a payload that does not parse is refused before
   anything is sent; and tracks instances with their live status (queued /
   running / complete / errored) and output.
+- **Architecture**: _A read-only diagram of your app's modules._ Each module
+  lane lists its description, owned tables, and function count; the diagram has
+  a lane filter.
 - **Queues**: _Inspect declared Cloudflare Queues: their producer bindings,
   consumer mode, and dead-letter queue_ ([`@lunora/queue`](/docs/packages/queue)).
 
@@ -183,6 +188,8 @@ each page shows only when its better-auth plugin is enabled.
 - **Organizations**: _Browse and manage organizations, members, and
   invitations._
 - **Sessions**: _Browse and revoke active sessions across all users._
+- **Auth audit**: _Authentication and security events_, filterable by event,
+  actor, target, or IP.
 - **Configuration**: _Enabled plugins and session config_ (read-only).
 
 ## Storage
@@ -204,8 +211,14 @@ Operational streams and per-shard signal from a running deployment.
   buffer).
 - **Traces**: _Recent `ctx.trace` waterfalls for this shard_, the drill-down
   from a log line (see [observability](/docs/concepts/observability)).
+- **Evals**: _Each eval's headline score, its trend, and recent graded runs._
+- **AI usage**: _Calls, input and output tokens, and cost per model, plus the
+  recent calls._ A cost derived from a price table rather than reported by the
+  provider is badged as estimated.
 - **Audit**: _A durable log of admin state-changing operations._
 - **Realtime**: _Active WebSocket subscriptions on this shard._
+- **Reactors**: _Declared reactors with their state (active, idle, or failing),
+  last dispatch, and last error_, for one shard.
 - **Fan-out**: _Realtime fan-out cost and per-topic subscriber counts for this
   shard._
 - **Containers**: _Live Cloudflare Containers: current lifecycle state per
@@ -221,7 +234,7 @@ Operational streams and per-shard signal from a running deployment.
 
 ## Advisors
 
-The [advisors](/docs/concepts/advisors) surface: splinter-style lints over your
+The [advisors](/docs/concepts/advisors) surface: lints over your
 schema, functions, and runtime signal.
 
 - **Health score**: _One score for the deployment, the coverage split, and every
@@ -255,6 +268,10 @@ forwarding, push notifications, payments, and feature flags.
 - **Payments**: _Synced customers, subscriptions, and webhook events._
 - **Flags**: _Inspect feature flags and their live evaluation under a
   targeting context_ ([`@lunora/flags`](/docs/packages/flags)).
+- **Privacy requests**: _Open data-subject requests, with a retry for a failed
+  one._ Pass a `privacyRequests` source, built from your app's own admin
+  functions (`listOpenPrivacyRequests`, `retryPrivacyRequest`); without one the
+  page shows a "not configured" state and makes no request.
 
 ## Settings
 

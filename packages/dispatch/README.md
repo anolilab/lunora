@@ -16,7 +16,8 @@
 packages use to call back into Lunora functions. `createDispatchRunner({ env,
 label })` returns a `ctx.run`-style function that POSTs to the worker's
 `/_lunora/scheduler/dispatch` endpoint (admin-bearer authenticated) and resolves
-the function's return value; `createDispatchLogger(prefix)` is the matching
+the function's return value. It reads `LUNORA_ORIGIN_URL` and `LUNORA_ADMIN_TOKEN` from `env` on each
+call and throws a `LunoraError` naming the missing one; `createDispatchLogger(prefix)` is the matching
 console logger.
 
 Consumed by `@lunora/workflow` and `@lunora/queue` (and available to any future

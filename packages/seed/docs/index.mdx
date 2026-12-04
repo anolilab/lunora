@@ -101,7 +101,7 @@ expect(ids.users).toHaveLength(5);
 
 ## `createSeedClient` — typed, one table at a time
 
-For a Snaplet-style DX, `createSeedClient` exposes each table as a method. Call it with a count, an inclusive range, explicit partial rows, or a count callback. Foreign keys connect to rows seeded earlier in the run, FK parents are seeded automatically, and state accumulates on `$store` / `$ids` (clear it with `$reset()`).
+`createSeedClient` exposes each table as a method. Call it with a count, an inclusive range, explicit partial rows, or a count callback. Foreign keys connect to rows seeded earlier in the run, FK parents are seeded automatically, and state accumulates on `$store` / `$ids` (clear it with `$reset()`).
 
 ```ts
 import { createSeedClient } from "@lunora/seed";
@@ -168,7 +168,7 @@ lunora seed --dry-run                    # print the NDJSON, insert nothing
 lunora seed --reset                      # wipe local .wrangler/state first (local dev only)
 ```
 
-Other flags: `--allow-orphans` (let a required foreign key with no parent row take a dangling id instead of failing), `--batch-size` (rows per HTTP request, default 500), `--url` (worker URL, default `http://localhost:8787`), `--prod` (requires an explicit `--url`), `--token` / `LUNORA_ADMIN_TOKEN` (admin bearer; prefer the env var), `--yes` (skip the non-local confirmation prompt).
+Other flags: `--allow-orphans` (let a required foreign key with no parent row take a dangling id instead of failing), `--batch-size` (rows per HTTP request, default 500), `--url` (worker URL, default `http://localhost:8787`), `--prod` (target production: takes `--url`, or else the worker URL that `lunora link` recorded for production), `--token` / `LUNORA_ADMIN_TOKEN` (admin bearer; prefer the env var), `--yes` (skip the non-local confirmation prompt).
 
 <Callout type="warn">`--reset` clears local `.wrangler/state` only; it cannot be combined with `--prod` or a remote `--url`.</Callout>
 
