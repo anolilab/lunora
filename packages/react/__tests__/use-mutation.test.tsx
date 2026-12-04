@@ -72,6 +72,45 @@ const Harness = ({ onCall }: HarnessProps): ReactElement => {
 };
 
 describe("useMutation", () => {
+    it("reports `error` as undefined before a failure, the failure after it, and undefined again after reset", async () => {
+        expect.hasAssertions();
+
+        const mock = createMockClient();
+        const failure = new Error("boom");
+
+        mock.mutation.mockRejectedValue(failure);
+
+        let hook: MutationHook<FunctionReference> | undefined;
+
+        const Probe = (): ReactElement => {
+            hook = useMutation(makeRef("posts:create"));
+
+            return <div />;
+        };
+
+        render(
+            <LunoraProvider client={mock.asClient}>
+                <Probe />
+            </LunoraProvider>,
+        );
+
+        expect(hook?.error).toBeUndefined();
+
+        await act(async () => {
+            await hook?.mutate({}).catch(() => undefined);
+        });
+
+        expect(hook?.error).toBe(failure);
+
+        act(() => {
+            hook?.reset();
+        });
+
+        await waitFor(() => {
+            expect(hook?.error).toBeUndefined();
+        });
+    });
+
     it("invokes client.mutation and flips `pending` while in-flight", async () => {
         expect.hasAssertions();
 

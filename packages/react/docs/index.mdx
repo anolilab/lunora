@@ -668,7 +668,7 @@ Returns a mutation handle for a server mutation. `mutate` is awaitable, and `pen
 
 #### `MutationHook`
 
-**Type:** `MutationHook<F extends FunctionReference> { data: ReturnOf<F> | undefined; error: Error | null; isError: boolean; mutate: (args: ArgsOf<F>, options?) => Promise<ReturnOf<F>>; pending: boolean; reset: () => void; withOptimisticUpdate: (update: OptimisticUpdate<ArgsOf<F>>) => MutationHook<F> }`
+**Type:** `MutationHook<F extends FunctionReference> { data: ReturnOf<F> | undefined; error: Error | undefined; isError: boolean; mutate: (args: ArgsOf<F>, options?) => Promise<ReturnOf<F>>; pending: boolean; reset: () => void; withOptimisticUpdate: (update: OptimisticUpdate<ArgsOf<F>>) => MutationHook<F> }`
 
 The object `useMutation` returns. `withOptimisticUpdate(update)` returns a handle whose `mutate` applies `update` as the optimistic update for every call, unless a call passes its own `optimisticUpdate`.
 
