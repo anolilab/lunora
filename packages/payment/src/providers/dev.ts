@@ -622,6 +622,19 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
             const reusable = known === undefined ? undefined : await stores.checkouts.get(known.checkoutId);
 
             if (reusable?.status === "open") {
+                // Like Stripe, refuse a key that comes back with different parameters rather than hand out another checkout.
+                const same =
+                    reusable.mode === input.mode &&
+                    reusable.priceId === input.priceId &&
+                    reusable.quantity === quantity &&
+                    reusable.referenceId === input.referenceId &&
+                    reusable.successUrl === input.successUrl &&
+                    reusable.cancelUrl === input.cancelUrl;
+
+                if (!same) {
+                    throw invalid(`idempotency key "${input.idempotencyKey ?? ""}" was used for a different checkout`);
+                }
+
                 return { id: reusable.id, provider: "dev", url: `${pagesUrl}/checkout/${reusable.id}` };
             }
 

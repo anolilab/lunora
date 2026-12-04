@@ -13,7 +13,7 @@ import type { DevDeliver, DevPaymentProviderOptions, DevPaymentState } from "../
 import { createDevPaymentProvider, createMemoryDevPaymentState } from "../../src/providers/dev";
 import { reconcile } from "../../src/reconcile";
 import { MemoryPaymentStore } from "../../src/store";
-import type { PaymentSession, Subscription } from "../../src/types";
+import type { CheckoutRequest, PaymentSession, Subscription } from "../../src/types";
 
 const SECRET = "dev-fixture-signing-key"; // gitleaks:allow -- test fixture signing key, not a real secret
 const BASE = "https://app.test";
@@ -281,6 +281,35 @@ describe("dev payment provider", () => {
 
             expect(retried).toStrictEqual(first);
             expect(other.id).not.toBe(first.id);
+        });
+
+        it("refuses an idempotency key reused with a different request while its checkout is open", async () => {
+            expect.assertions(5);
+
+            const h = harness();
+            const request: CheckoutRequest = {
+                cancelUrl: CANCEL,
+                mode: "subscription",
+                priceId: "price_pro",
+                quantity: 2,
+                referenceId: "user_1",
+                successUrl: SUCCESS,
+            };
+            const create = async (changes: Partial<CheckoutRequest>) =>
+                h.provider.adapter.createCheckout({ ...request, ...changes, idempotencyKey: "key_same" });
+
+            await create({});
+
+            for (const changes of [
+                { priceId: "price_team" },
+                { quantity: 3 },
+                { successUrl: `${SUCCESS}?x=1` },
+                { cancelUrl: undefined },
+                { referenceId: "user_2" },
+            ]) {
+                // eslint-disable-next-line no-await-in-loop -- each variation is checked on its own
+                await expect(create(changes)).rejects.toMatchObject({ code: "VALIDATION_ERROR", message: expect.stringContaining("key_same") });
+            }
         });
 
         it("starts a fresh checkout under the same key once the last one is no longer open", async () => {
