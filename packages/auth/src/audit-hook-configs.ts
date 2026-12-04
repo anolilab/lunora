@@ -12,11 +12,24 @@ interface AuditHookSinkConfig extends AppendAuthAuditOptions {
  */
 const AUDIT_HOOK_CONFIGS = new WeakMap<object, AuditHookSinkConfig>();
 
+/**
+ * The audit `hooks.before` functions, as installed by `authAuditBeforeHook` or composed by `withAuthAudit`. An
+ * instance whose `hooks.before` is one of these meant to run the audit trail, so an unreadable `hooks.after` beside
+ * it has shadowed the audit hook; one without it never installed the trail, and its own after hook is no concern.
+ */
+const AUDIT_BEFORE_HOOKS = new WeakSet<object>();
+
 const registerAuditHookConfig = (hook: object, config: AuditHookSinkConfig): void => {
     AUDIT_HOOK_CONFIGS.set(hook, config);
 };
 
+const registerAuditBeforeHook = (hook: object): void => {
+    AUDIT_BEFORE_HOOKS.add(hook);
+};
+
 const auditHookConfigOf = (hook: object): AuditHookSinkConfig | undefined => AUDIT_HOOK_CONFIGS.get(hook);
 
-export { auditHookConfigOf, registerAuditHookConfig };
+const isAuditBeforeHook = (hook: object): boolean => AUDIT_BEFORE_HOOKS.has(hook);
+
+export { auditHookConfigOf, isAuditBeforeHook, registerAuditBeforeHook, registerAuditHookConfig };
 export type { AuditHookSinkConfig };

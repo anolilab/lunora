@@ -931,6 +931,32 @@ const auth = createAuth({
 const signIns = await readAuthAuditLog(executor, { event: "sign-in", limit: 100 });
 ```
 
+Already have your own better-auth `hooks.after` (or `hooks.before`)? Don't set the
+audit hooks by hand. Wrap the options with `withAuthAudit`: after a request it runs
+your `hooks.after` first, then records the row, and returns your hook's result
+untouched; before a request its capture runs ahead of your `hooks.before`. It also registers
+the retention and `onRecord` settings so admin-plane rows use them:
+
+```ts
+import { createAuth, d1Executor, lunoraD1Adapter, withAuthAudit } from "@lunora/auth";
+
+const auth = createAuth(
+    withAuthAudit(
+        {
+            secret: env.AUTH_SECRET,
+            database: lunoraD1Adapter(env.DB),
+            hooks: { after: myAfterHook }, // kept; runs before the audit record
+        },
+        { executor: d1Executor(env.DB), retention: 100_000 },
+    ),
+);
+```
+
+Hand-wrapping `authAuditHook` inside your own `hooks.after` hides its settings from
+the admin plane. Startup warns about it when `hooks.before` is the audit before hook
+(`authAuditBeforeHook()`, which `withAuthAudit` installs); without it the writer cannot
+tell an audit setup from an app's own hook, so it stays quiet.
+
 Each row captures the actor (id + email), event type, client IP/User-Agent,
 timestamp, and outcome. The built-in better-auth hook records only the request
 path in `detail` — deliberately, since the surrounding better-auth context is

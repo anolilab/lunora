@@ -17,7 +17,7 @@ import { createAuthMiddleware } from "better-auth/api";
 import { onCloudflareEdge } from "../../../shared/on-cloudflare-edge";
 import type { AppendAuthAuditEntry, AppendAuthAuditOptions, AuthAuditEvent, AuthAuditOutcome } from "./audit";
 import { appendAuthAuditEntry } from "./audit";
-import { registerAuditHookConfig } from "./audit-hook-configs";
+import { registerAuditBeforeHook, registerAuditHookConfig } from "./audit-hook-configs";
 import type { SqlExecutor } from "./sql-store";
 
 /** Configuration for {@link authAuditHook}. */
@@ -1051,8 +1051,8 @@ const authAuditHook = (config: AuthAuditHookConfig): ReturnType<typeof createAut
  * kept, never the session token. Install it as `hooks.before` next to `authAuditHook`, or let
  * {@link withAuthAudit} install both.
  */
-const authAuditBeforeHook = (): ReturnType<typeof createAuthMiddleware> =>
-    createAuthMiddleware(async (context) => {
+const authAuditBeforeHook = (): ReturnType<typeof createAuthMiddleware> => {
+    const hook = createAuthMiddleware(async (context) => {
         try {
             const { sessionToken } = (context.body ?? {}) as { sessionToken?: unknown };
 
@@ -1073,6 +1073,11 @@ const authAuditBeforeHook = (): ReturnType<typeof createAuthMiddleware> =>
         // Any other value would replace the request context or short-circuit the endpoint.
         return undefined;
     });
+
+    registerAuditBeforeHook(hook);
+
+    return hook;
+};
 
 /**
  * Merge the audit middleware into a better-auth options object: `hooks.before`
@@ -1109,6 +1114,7 @@ const withAuthAudit = <Options extends { hooks?: { after?: unknown; before?: unk
         : audit;
 
     registerAuditHookConfig(after, config);
+    registerAuditBeforeHook(before);
 
     return { ...options, hooks: { ...options.hooks, after, before } };
 };

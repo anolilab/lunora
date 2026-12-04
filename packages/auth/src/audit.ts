@@ -27,7 +27,7 @@ import { piiRules, redact, standardRules } from "@visulima/redact";
 
 import { maskCredentials } from "../../../shared/credential-redaction";
 import { importHmacKey } from "../../../shared/hmac-key";
-import { auditHookConfigOf } from "./audit-hook-configs";
+import { auditHookConfigOf, isAuditBeforeHook } from "./audit-hook-configs";
 import type { SqlExecutor } from "./sql-store";
 
 /** Reserved append-only table backing the Studio "Security / audit" page. Auto-hidden from the data browser by the `__lunora` prefix. */
@@ -635,17 +635,22 @@ interface AuthAuditWriter {
  * `onRecord`, so a SIEM tap sees the admin plane as well as sign-ins. A failure row's ids are digested under the
  * instance's `secret`, as the hook digests them; without an instance they are dropped.
  */
-const createAuthAuditWriter = (executor: SqlExecutor, auth?: { options: { hooks?: { after?: unknown }; secret?: string } } | null): AuthAuditWriter => {
+const createAuthAuditWriter = (
+    executor: SqlExecutor,
+    auth?: { options: { hooks?: { after?: unknown; before?: unknown }; secret?: string } } | null,
+): AuthAuditWriter => {
     const after = auth?.options.hooks?.after;
+    const before = auth?.options.hooks?.before;
     const hashKey = auth?.options.secret;
     const config = typeof after === "function" ? auditHookConfigOf(after) : undefined;
 
-    // An after hook it cannot read is one the app composed around the audit hook, or a different hook entirely: admin
-    // rows would then miss the hook's retention and onRecord export, and nothing else would say so.
-    if (typeof after === "function" && config === undefined) {
+    // The audit before hook marks an instance that installed the trail; beside it, an after hook the registry cannot
+    // read was set over the audit hook or wrapped around it by hand, and admin rows would miss its retention and
+    // onRecord export. Without it the app never installed the trail, and its own after hook is no concern.
+    if (typeof after === "function" && config === undefined && typeof before === "function" && isAuditBeforeHook(before)) {
         // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
         console.warn(
-            "@lunora/auth: the auth instance's hooks.after is not the audit hook withAuthAudit or authAuditHook installed, so admin-plane audit rows skip its retention and onRecord export",
+            "@lunora/auth: the auth instance's hooks.after is not the audit hook withAuthAudit or authAuditHook installed, so admin-plane audit rows skip its retention and onRecord export. To keep your own hooks.after and the audit hook, wrap the auth options with withAuthAudit(options, { executor, ... }): it runs your hook and then records the row",
         );
     }
 
