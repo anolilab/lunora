@@ -73,10 +73,30 @@ describe(resolveLocalization, () => {
         expect([resolved.signIn, resolved.signOut, resolved.signUp]).toStrictEqual(["zh", "zh-Hant", "zh-Hant-TW"]);
     });
 
-    it("shows the raw scope when an app table leaves its label empty", () => {
-        const localization = resolveLocalization(undefined, "en", { en: { scopeEmail: "", scopeProfile: undefined } });
+    it("shows the raw scope when a localization object carries an empty label", () => {
+        const localization = { ...DEFAULT_LOCALIZATION, scopeEmail: "", scopeProfile: undefined } as unknown as typeof DEFAULT_LOCALIZATION;
 
         expect(scopeLabels("email profile", localization)).toStrictEqual(["email", "profile"]);
+    });
+
+    it("keeps the built-in string where an app table leaves a gap", () => {
+        const resolved = resolveLocalization(undefined, "de", { de: { signIn: "", signUp: undefined } });
+
+        expect(resolved.signIn).toBe("Anmelden");
+        expect(resolved.signUp).toBe(BUILT_IN_LOCALIZATIONS.de?.signUp);
+        expect(resolved.signUp).not.toBe("");
+    });
+
+    it("keeps the built-in string where the overrides leave a gap", () => {
+        const resolved = resolveLocalization({ signIn: "", signOut: "Tschüss", signUp: undefined }, "de");
+
+        expect(resolved.signIn).toBe("Anmelden");
+        expect(resolved.signUp).toBe(BUILT_IN_LOCALIZATIONS.de?.signUp);
+        expect(resolved.signOut).toBe("Tschüss");
+    });
+
+    it("keeps the English default for a gap in an app-only locale", () => {
+        expect(resolveLocalization(undefined, "fr", { fr: { signIn: "" } }).signIn).toBe(DEFAULT_LOCALIZATION.signIn);
     });
 
     it("translates the consent scope labels", () => {

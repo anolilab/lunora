@@ -410,6 +410,14 @@ const findByLocale = <T>(tables: Readonly<Record<string, T>> | undefined, locale
 };
 
 /**
+ * Copies only non-empty string values: an app table with untranslated gaps
+ * (`""` from an i18n export, or an explicit `undefined`) must not blank the
+ * built-in string underneath it.
+ */
+const filled = (source: Partial<Localization> | undefined): Partial<Localization> =>
+    Object.fromEntries(Object.entries(source ?? {}).filter(([, value]) => typeof value === "string" && value !== ""));
+
+/**
  * Layer, lowest to highest: English defaults, the built-in tables for `locale`
  * (language, then regional tag), the app's `localizations` for the same, then the
  * explicit `overrides`. An unknown locale falls through to English rather than
@@ -420,15 +428,20 @@ const resolveLocalization = (
     locale?: string,
     localizations?: Readonly<Record<string, Partial<Localization>>>,
 ): Localization => {
-    const layers = locale === undefined ? [] : [...findByLocale<Partial<Localization>>(BUILT_IN_LOCALIZATIONS, locale), ...findByLocale(localizations, locale)];
-
     const resolved: Localization = { ...DEFAULT_LOCALIZATION };
 
-    for (const layer of layers) {
-        Object.assign(resolved, layer);
+    if (locale !== undefined) {
+        // Built-in tables are complete, so a plain spread is safe for them.
+        for (const table of findByLocale<Partial<Localization>>(BUILT_IN_LOCALIZATIONS, locale)) {
+            Object.assign(resolved, table);
+        }
+
+        for (const table of findByLocale(localizations, locale)) {
+            Object.assign(resolved, filled(table));
+        }
     }
 
-    return Object.assign(resolved, overrides);
+    return Object.assign(resolved, filled(overrides));
 };
 
 export type { Localization };

@@ -45,6 +45,20 @@ const flagValue = (args: ReadonlyArray<string>, long: string, short: string): st
 };
 
 /**
+ * The config path and environment `wrangler dev` is started with, from its arguments alone: `--config`/`-c`
+ * (relative to the project, else the default file) and `--env`/`-e`. Reads nothing, so a file that is missing,
+ * a directory or unparseable still names the config a watcher has to follow.
+ */
+const resolveWranglerTarget = (projectRoot: string, wranglerArgs: ReadonlyArray<string> = []): { env?: string; path: string | undefined } => {
+    const explicit = flagValue(wranglerArgs, "--config", "-c");
+
+    return {
+        env: flagValue(wranglerArgs, "--env", "-e"),
+        path: explicit === undefined ? findWranglerFile(projectRoot) : resolvePath(projectRoot, explicit),
+    };
+};
+
+/**
  * The wrangler config `wrangler dev` will actually load, given the arguments it
  * is spawned with: `--config`/`-c` picks the file (relative to the project), and
  * `--env`/`-e` the environment block — so what is read here is what wrangler
@@ -54,8 +68,7 @@ const readWranglerTarget = (
     projectRoot: string,
     wranglerArgs: ReadonlyArray<string> = [],
 ): { config: WranglerSlice; env?: string; path: string } | undefined => {
-    const explicit = flagValue(wranglerArgs, "--config", "-c");
-    const path = explicit === undefined ? findWranglerFile(projectRoot) : resolvePath(projectRoot, explicit);
+    const { env, path } = resolveWranglerTarget(projectRoot, wranglerArgs);
 
     // A `--config` naming a missing file is wrangler's to report — clearly, when
     // it starts — not a raw ENOENT from here, which would surface while the
@@ -66,7 +79,7 @@ const readWranglerTarget = (
 
     const { parsed } = readWranglerJsonc<WranglerSlice>(path);
 
-    return parsed === undefined ? undefined : { config: parsed, env: flagValue(wranglerArgs, "--env", "-e"), path };
+    return parsed === undefined ? undefined : { config: parsed, env, path };
 };
 
 /**
@@ -208,4 +221,4 @@ const startWorker = async (options: StartWorkerOptions): Promise<WorkerProcess> 
 };
 
 export type { StartWorkerOptions, WorkerProcess };
-export { DEFAULT_WORKER_PORT, printWorkerLine, readWranglerTarget, resolveWorkerPort, startWorker };
+export { DEFAULT_WORKER_PORT, printWorkerLine, readWranglerTarget, resolveWorkerPort, resolveWranglerTarget, startWorker };

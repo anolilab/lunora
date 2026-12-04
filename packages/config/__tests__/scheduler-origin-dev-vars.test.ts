@@ -220,6 +220,23 @@ describe("scheduler origin check against the local dev env", () => {
         expect(warnings.filter((line) => line.includes(ORIGIN_VAR))).toStrictEqual([]);
     });
 
+    it("warns, naming the file, when the config at localConfigPath does not parse", () => {
+        expect.assertions(2);
+
+        mkdirSync(join(root, "other"));
+        writeFileSync(join(root, "other", "wrangler.jsonc"), "{ not json");
+
+        const { warnings } = validateWranglerProject({
+            includeLocalEnv: true,
+            localConfigPath: join(root, "other", "wrangler.jsonc"),
+            projectRoot: root,
+        }).report;
+        const unparsed = warnings.filter((line) => line.includes("could not parse"));
+
+        expect(unparsed).toHaveLength(1);
+        expect(unparsed[0]).toContain(join(root, "other", "wrangler.jsonc"));
+    });
+
     it("does not crash on a null env map", () => {
         expect.assertions(1);
 
