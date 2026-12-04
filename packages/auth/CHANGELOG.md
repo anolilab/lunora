@@ -1,3 +1,7 @@
+## @lunora/auth [1.0.0-alpha.287](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.286...@lunora/auth@1.0.0-alpha.287) (2026-12-04)
+
+- fix(auth): give a hand-wrapped audit hook's settings to admin rows (#1832)
+
 ## @lunora/auth [1.0.0-alpha.286](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.285...@lunora/auth@1.0.0-alpha.286) (2026-12-04)
 
 - fix(auth): start a new session in the member's organization (#1831)
