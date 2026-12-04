@@ -14,7 +14,9 @@
  * subpath for `createStripeAdapter({ client, webhookSecret })`, which takes a
  * single options object whose `client` is a loader (`stripe` is imported on the
  * first provider call, keeping it out of the Worker's startup graph); Polar and
- * other providers are supported via the `PaymentAdapter` contract.
+ * other providers are supported via the `PaymentAdapter` contract. For local
+ * development and tests without a provider account, `@lunora/payment/dev` serves a
+ * hosted checkout and portal and signs its own webhooks (see its docs page).
  *
  * **Post-add wiring** (see `docs` in registry.json):
  *   0. **Merge the payment tables into your `lunora/schema.ts`**:

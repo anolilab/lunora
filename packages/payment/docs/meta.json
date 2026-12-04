@@ -1,4 +1,4 @@
 {
     "title": "@lunora/payment",
-    "pages": ["index", "stripe", "polar", "autumn", "dodopayments", "creem"]
+    "pages": ["index", "stripe", "polar", "autumn", "dodopayments", "creem", "dev"]
 }
