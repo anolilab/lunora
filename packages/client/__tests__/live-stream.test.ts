@@ -102,12 +102,61 @@ const flush = async (turns = 12): Promise<void> => {
 };
 
 describe("connectLiveStream", () => {
+    it("does not loop when an error callback re-subscribes under the same id", async () => {
+        expect.hasAssertions();
+
+        let calls = 0;
+        const bufferedFetch = (): Promise<Response> =>
+            Promise.resolve({ body: undefined, headers: new Headers(), ok: true, status: 200 } as unknown as Response);
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: bufferedFetch });
+        const resubscribe = (): void => {
+            calls += 1;
+
+            if (calls < 50) {
+                live.subscribe({ id: "s1", onError: resubscribe, topic: "feed" });
+            }
+        };
+
+        live.subscribe({ id: "s1", onError: resubscribe, topic: "feed" });
+        await vi.waitFor(() => {
+            expect(calls).toBeGreaterThan(0);
+        });
+
+        // One refusal per entry present when the failure was seen, not one per re-subscribe.
+        expect(calls).toBe(1);
+
+        live.close();
+    });
+
+    it("reconnects on a 204 instead of refusing the subscriptions", async () => {
+        expect.hasAssertions();
+
+        const errors: LiveStreamSubscribeError[] = [];
+        let connects = 0;
+        const noContentFetch = (): Promise<Response> => {
+            connects += 1;
+
+            return Promise.resolve(new Response(null, { status: 204 }));
+        };
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: noContentFetch, retryDelay: 1 });
+
+        live.subscribe({ id: "s1", onError: (error) => errors.push(error), topic: "feed" });
+        await vi.waitFor(() => {
+            expect(connects).toBeGreaterThan(1);
+        });
+
+        expect(errors).toStrictEqual([]);
+
+        live.close();
+    });
+
     it("tells a subscriber when the runtime's fetch returns no stream body", async () => {
-        expect.assertions(4);
+        expect.hasAssertions();
 
         const errors: LiveStreamSubscribeError[] = [];
         // A buffering fetch (React Native's) hands back a response whose `body` is missing.
-        const bufferedFetch = (): Promise<Response> => Promise.resolve({ body: null, headers: new Headers(), ok: true, status: 200 } as Response);
+        const bufferedFetch = (): Promise<Response> =>
+            Promise.resolve({ body: undefined, headers: new Headers(), ok: true, status: 200 } as unknown as Response);
         const live = connectLiveStream("https://x/live/posts/connect", { fetch: bufferedFetch });
 
         live.subscribe({ id: "s1", onError: (error) => errors.push(error), topic: "feed" });

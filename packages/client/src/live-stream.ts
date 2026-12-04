@@ -399,7 +399,11 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
         const message =
             "live stream: this runtime's fetch returned a response without a readable stream body, so live events cannot be delivered. Pass a streaming-capable fetch as the client's `fetch` option (on React Native, `fetch` from `expo/fetch`).";
 
-        for (const [id, entry] of subscriptions) {
+        // A snapshot: `refuse` deletes entries and runs their callbacks, and one that re-subscribes under the
+        // same id would otherwise be visited again, forever.
+        const pending = [...subscriptions];
+
+        for (const [id, entry] of pending) {
             refuse(id, entry, 0, message);
         }
     };
@@ -407,6 +411,14 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
     const pump = async (response: Response): Promise<void> => {
         // Typed non-null by lib.dom, but a buffering `fetch` (React Native) hands back a response without one.
         const body = response.body as ReadableStream<Uint8Array> | null | undefined;
+
+        // A null body is a connection that ended (a 204, or a proxy answering without one during a deploy):
+        // the loop reconnects. Only a body that cannot be read as a stream means the runtime cannot stream.
+        if (body === null) {
+            connectionId = undefined;
+
+            return;
+        }
 
         if (typeof body?.getReader !== "function") {
             failWithoutStreaming();
