@@ -873,6 +873,18 @@ describe("dev payment provider", () => {
             expect(held.refundedAmount).toStrictEqual(money(500, "USD"));
         });
 
+        it("refuses an event that empties a subscription's prices", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+            const ids = await subscribe(h);
+
+            await expect(h.provider.emit({ data: { priceIds: [], subscriptionId: ids.subscriptionId }, type: "subscription.updated" })).rejects.toMatchObject({
+                code: "VALIDATION_ERROR",
+            });
+            await expect(h.provider.adapter.getSubscriptionStatus(ids.subscriptionId)).resolves.toMatchObject({ priceIds: ["price_pro"] });
+        });
+
         it("refuses an update to a subscription the provider never started", async () => {
             expect.assertions(2);
 

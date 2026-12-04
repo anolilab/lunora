@@ -342,6 +342,11 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
                 assertSeats(data.quantity);
             }
 
+            // The app's sync keeps its primary price when an event names none, so an empty set would split the two records.
+            if (data.priceIds?.length === 0) {
+                throw invalid(`${type} needs at least one price in priceIds`);
+            }
+
             const existing = await stores.subscriptions.get(subscriptionId);
 
             // The app's sync creates a row only from a lifecycle event; an update to a subscription it never saw is orphaned there.
