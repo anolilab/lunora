@@ -19,6 +19,21 @@ const AUDIT_HOOK_CONFIGS = new WeakMap<object, AuditHookSinkConfig>();
  */
 const AUDIT_BEFORE_HOOKS = new WeakSet<object>();
 
+/**
+ * The config of the audit hook that last ran, by the auth instance it ran on. A hook the app wrapped by hand is not in
+ * {@link AUDIT_HOOK_CONFIGS}, but it still runs, so the writer finds its settings here once an auth request has passed
+ * through it. The key is the instance's `internalAdapter`: better-auth builds it once per instance, and every request
+ * context (dynamic base URLs included) copies the reference, so the hook and the writer's `auth.$context` reach the same
+ * object, and nothing is shared with another instance that happens to use the same secret.
+ */
+const AUDIT_RUN_CONFIGS = new WeakMap<object, AuditHookSinkConfig>();
+
+const registerAuditRunConfig = (instance: object, config: AuditHookSinkConfig): void => {
+    AUDIT_RUN_CONFIGS.set(instance, config);
+};
+
+const auditRunConfigOf = (instance: object): AuditHookSinkConfig | undefined => AUDIT_RUN_CONFIGS.get(instance);
+
 const registerAuditHookConfig = (hook: object, config: AuditHookSinkConfig): void => {
     AUDIT_HOOK_CONFIGS.set(hook, config);
 };
@@ -31,5 +46,5 @@ const auditHookConfigOf = (hook: object): AuditHookSinkConfig | undefined => AUD
 
 const isAuditBeforeHook = (hook: object): boolean => AUDIT_BEFORE_HOOKS.has(hook);
 
-export { auditHookConfigOf, isAuditBeforeHook, registerAuditBeforeHook, registerAuditHookConfig };
+export { auditHookConfigOf, auditRunConfigOf, isAuditBeforeHook, registerAuditBeforeHook, registerAuditHookConfig, registerAuditRunConfig };
 export type { AuditHookSinkConfig };

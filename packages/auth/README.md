@@ -196,7 +196,7 @@ const auth = createAuth({
 const recent = await readAuthAuditLog(executor, { event: "sign-in", limit: 100 });
 ```
 
-Already have your own `hooks.after`? Wrap the options with `withAuthAudit(options, { executor, retention, onRecord })` instead of setting the audit hook by hand: it runs your hook, then records the row, and keeps the audit settings visible to admin-plane rows.
+Already have your own `hooks.after`? Wrap the options with `withAuthAudit(options, { executor, retention, onRecord })` instead of setting the audit hook by hand: it runs your hook, then records the row, and keeps the audit settings visible to admin-plane rows. If you wrap the hook by hand instead, pass your wrapper to `registerAuthAuditHook(wrapper, config)` so admin-plane rows get the same settings from their first write.
 
 The built-in hook records only the request path in `detail`; it is free-form for entries you append yourself. Either way the payload is scrubbed with `@visulima/redact` before it is persisted, so a token/password that leaks into one never reaches the durable table. Retention defaults to unbounded (set `retention` to bound it). The store lives in the reserved `__lunora_auth_audit__` table (auto-hidden from the data browser).
 

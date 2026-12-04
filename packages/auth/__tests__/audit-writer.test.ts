@@ -1,10 +1,11 @@
 import { DatabaseSync } from "node:sqlite";
 
 import { memoryAdapter } from "better-auth/adapters/memory";
+import { createAuthMiddleware } from "better-auth/api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createAuthAuditReader, createAuthAuditWriter } from "../src/audit";
-import { authAuditBeforeHook, authAuditHook, withAuthAudit } from "../src/audit-hooks";
+import { authAuditBeforeHook, authAuditHook, registerAuthAuditHook, withAuthAudit } from "../src/audit-hooks";
 import { createAuth } from "../src/create-auth";
 import type { SqlExecutor } from "../src/sql-store";
 
@@ -150,6 +151,109 @@ describe(createAuthAuditWriter, () => {
         expect(warn).not.toHaveBeenCalled();
 
         warn.mockRestore();
+    });
+
+    it("gives a hand-wrapped audit hook's settings to admin rows once an auth request has run it", async () => {
+        expect.assertions(2);
+
+        const recorded: string[] = [];
+        const audit = authAuditHook({
+            executor,
+            onRecord: (entry) => {
+                recorded.push(entry.event);
+            },
+        });
+        // Wrapped by hand, so the instance's hooks.after is not the registered audit hook.
+        const after = createAuthMiddleware(async (context) => audit(context));
+        const auth = createAuth({
+            baseURL: "http://localhost",
+            database: memoryAdapter({ account: [], session: [], user: [], verification: [] }),
+            emailAndPassword: { enabled: true },
+            hooks: { after },
+            secret: "y".repeat(32),
+        });
+        const writer = createAuthAuditWriter(executor, auth);
+
+        await auth.api.signUpEmail({ body: { email: "wrapped@example.com", name: "Wrapped", password: "correct horse battery" } });
+        await writer.write({ actorId: "admin:root", detail: {}, event: "admin-user-ban", outcome: "success", ts: 1 });
+
+        expect(recorded).toContain("sign-up");
+        expect(recorded).toContain("admin-user-ban");
+    });
+
+    it("never gives one instance's admin rows another instance's audit settings, even under the same secret", async () => {
+        expect.assertions(1);
+
+        const sinkB: string[] = [];
+        const shared = { baseURL: "http://localhost", emailAndPassword: { enabled: true }, secret: "z".repeat(32) };
+        const authB = createAuth({
+            ...shared,
+            database: memoryAdapter({ account: [], session: [], user: [], verification: [] }),
+            hooks: {
+                after: authAuditHook({
+                    executor,
+                    onRecord: (entry) => {
+                        sinkB.push(entry.event);
+                    },
+                }),
+            },
+        });
+        // A has its own after hook and no audit trail at all.
+        const authA = createAuth({
+            ...shared,
+            database: memoryAdapter({ account: [], session: [], user: [], verification: [] }),
+            hooks: { after: createAuthMiddleware(async () => undefined) },
+        });
+
+        await authB.api.signUpEmail({ body: { email: "b@example.com", name: "B", password: "correct horse battery" } });
+        await createAuthAuditWriter(executor, authA).write({ actorId: "admin:root", detail: {}, event: "admin-user-ban", outcome: "success", ts: 1 });
+
+        expect(sinkB).not.toContain("admin-user-ban");
+    });
+
+    it("gives a wrapper passed to registerAuthAuditHook its settings from the first admin write", async () => {
+        expect.assertions(1);
+
+        const recorded: string[] = [];
+        const config = {
+            executor,
+            onRecord: (entry: { event: string }) => {
+                recorded.push(entry.event);
+            },
+        };
+        const audit = authAuditHook(config);
+        const after = createAuthMiddleware(async (context) => audit(context));
+
+        registerAuthAuditHook(after, config);
+
+        await createAuthAuditWriter(executor, { options: { hooks: { after } } }).write({
+            actorId: "admin:root",
+            detail: {},
+            event: "admin-user-ban",
+            outcome: "success",
+            ts: 1,
+        });
+
+        expect(recorded).toStrictEqual(["admin-user-ban"]);
+    });
+
+    it("still stores an admin row when the auth instance failed to set up", async () => {
+        expect.assertions(1);
+
+        const failed = Promise.reject(new Error("auth setup failed"));
+
+        // Handled here so the test runner does not report the rejection the writer is meant to absorb.
+        failed.catch(() => undefined);
+
+        await createAuthAuditWriter(executor, { $context: failed, options: {} }).write({
+            actorId: "admin:root",
+            detail: {},
+            event: "admin-user-ban",
+            outcome: "success",
+            ts: 1,
+        });
+
+        await expect(createAuthAuditReader(executor).read({})).resolves.toHaveLength(1);
     });
 
     it("keeps a row whose onRecord throws, as the hook does", async () => {
