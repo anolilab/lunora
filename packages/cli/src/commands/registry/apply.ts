@@ -11,7 +11,7 @@ import { LunoraError } from "@lunora/errors";
 import { dirname, join } from "@visulima/path";
 import { applyEdits, modify, parse } from "jsonc-parser";
 // eslint-disable-next-line e18e/ban-dependencies, import/no-extraneous-dependencies -- semver.satisfies is the range semantics package managers use for the installed-version check; the CLI bundles it, like features.ts and tunnel.ts do.
-import { minVersion, Range, satisfies, validRange } from "semver";
+import { lt, minVersion, Range, satisfies, validRange } from "semver";
 import { isMap, isScalar, parseDocument } from "yaml";
 
 import { detectPackageManager } from "../../util/detect-package-manager";
@@ -224,7 +224,7 @@ const EXACT_VERSION = /^v?(?<version>\d+\.\d+\.\d+(?:-[\w.-]+)?)$/u;
 /**
  * The version of `better-auth` installed for the project, or `undefined` when there is no install.
  * Found by walking up from the project to its workspace root, so a copy hoisted to a parent directory (an npm, yarn or bun
- * workspace) is found. Under Yarn Plug'n'Play there is no `node_modules`, so the version cannot be read and the declared range is used.
+ * workspace) is found. Under Yarn Plug'n'Play there is no `node_modules`, so the version cannot be read and the plugin is pinned to the declared range's minimum.
  */
 const installedBetterAuthVersion = (projectRoot: string): string | undefined => {
     // Walk up the `node_modules` directories rather than resolving `better-auth/package.json`: its `exports` map
@@ -267,13 +267,38 @@ const rangeOptionsIntoPrereleases = (range: string): boolean => {
     }
 };
 
+/** An exact version as it is; a range as the lowest version it admits; `undefined` for anything else. */
+const lowestVersion = (specifier: string): string | undefined => {
+    const exact = EXACT_VERSION.exec(specifier)?.groups?.version;
+
+    if (exact !== undefined) {
+        return exact;
+    }
+
+    try {
+        return validRange(specifier) === null ? undefined : (minVersion(specifier)?.version ?? undefined);
+    } catch {
+        return undefined;
+    }
+};
+
+/**
+ * Whether `version` is below the lowest version `range` admits. Only the minimum counts: `^23.0.0` is a floor the item needs,
+ * and a newer major than that is the app's own choice, not something to refuse.
+ */
+const isBelowMinimum = (version: string, range: string): boolean => {
+    const minimum = lowestVersion(range);
+
+    return minimum !== undefined && lt(version, minimum);
+};
+
 /**
  * What a plugin is written as for a `better-auth` specifier that is not a catalog reference. An exact
  * version is reused as the version. A range becomes the installed version when that satisfies it, so a
  * new plugin never resolves above the app's locked `better-auth` (a plugin NEWER than `@better-auth/core`
  * fails to link; an older one works), and is the range as written when it does not or nothing is installed.
  */
-const sharedSpecifier = (declared: string, projectRoot: string): string => {
+const sharedSpecifier = (declared: string, projectRoot: string, logger?: Logger): string => {
     if (!SHAREABLE_SPECIFIER.test(declared)) {
         throw new LunoraError(
             "BAD_REQUEST",
@@ -289,7 +314,21 @@ const sharedSpecifier = (declared: string, projectRoot: string): string => {
 
     const installed = installedBetterAuthVersion(projectRoot);
 
-    return installed !== undefined && satisfies(installed, declared, { includePrerelease: rangeOptionsIntoPrereleases(declared) }) ? installed : declared;
+    if (installed !== undefined && satisfies(installed, declared, { includePrerelease: rangeOptionsIntoPrereleases(declared) })) {
+        return installed;
+    }
+
+    // The range alone could let a new plugin resolve above an older locked core, so take its minimum: a plugin at or
+    // below the core is safe, since plugins peer on core `^<their own version>`.
+    const minimum = lowestVersion(declared);
+
+    if (minimum === undefined) {
+        return declared;
+    }
+
+    logger?.info(`better-auth "${declared}" has no readable install, so the @better-auth/* packages are pinned to its minimum, ${minimum}.`);
+
+    return minimum;
 };
 
 /** Resolve the family specifiers for a `catalog:` / `catalog:<name>` declaration, by the rules of {@link resolveFamilySpecifiers}. */
@@ -317,15 +356,8 @@ const resolveCatalogSpecifiers = (
 
     // A catalog reference is reused for a plugin only while the catalog pins better-auth exactly: with a
     // range, the plugin could resolve above the locked core on the next update.
-    const candidate = sharedSpecifier(catalogSpecifier, projectRoot);
+    const candidate = sharedSpecifier(catalogSpecifier, projectRoot, logger);
     const exactCatalog = EXACT_VERSION.test(catalogSpecifier);
-
-    if (!exactCatalog && candidate === catalogSpecifier) {
-        throw new LunoraError(
-            "BAD_REQUEST",
-            `The catalog lists better-auth as "${catalogSpecifier}", a range, and no installed better-auth satisfies it, so the @better-auth/* packages this item needs cannot be matched to it. Pin the catalog's better-auth family to an exact version (for example "1.7.28") and run the command again.`,
-        );
-    }
 
     const shared = candidate;
 
@@ -380,7 +412,7 @@ const resolveFamilySpecifiers = (names: ReadonlyArray<string>, projectRoot: stri
     const catalogName = CATALOG_REFERENCE.exec(declared)?.groups?.name;
 
     if (catalogName === undefined) {
-        const shared = sharedSpecifier(declared, projectRoot);
+        const shared = sharedSpecifier(declared, projectRoot, logger);
 
         for (const name of names) {
             specifiers.set(name, shared);
@@ -415,38 +447,22 @@ const requiredRange = (range: string): string | undefined => {
 const assertDeclaredVersionsSatisfy = (manifests: ReadonlyArray<RegistryManifest>, parsed: PackageManifest, useUmbrella: boolean): void => {
     for (const manifest of manifests) {
         for (const [name, range] of [...Object.entries(manifest.deps ?? {}), ...Object.entries(manifest.devDependencies ?? {})]) {
-            // The better-auth family's versions belong to `resolveFamilySpecifiers`.
-            const skipped = name === "better-auth" || isFamilyPackage(name) || (useUmbrella && UMBRELLA_REEXPORTED_DEPS.has(name));
+            // A package the umbrella supplies is not what the item imports; missing family packages are planned by
+            // `resolveFamilySpecifiers` (an existing exact pin is checked here like any other).
+            const skipped = useUmbrella && UMBRELLA_REEXPORTED_DEPS.has(name);
             const required = skipped ? undefined : requiredRange(range);
             const declared = declaredSpecifier(parsed, name);
             const version = declared === undefined ? undefined : EXACT_VERSION.exec(declared)?.groups?.version;
 
-            if (
-                required !== undefined &&
-                version !== undefined &&
-                !satisfies(version, required, { includePrerelease: rangeOptionsIntoPrereleases(required) })
-            ) {
+            if (required !== undefined && version !== undefined && isBelowMinimum(version, required)) {
+                const minimum = lowestVersion(required) ?? required;
+
                 throw new LunoraError(
                     "BAD_REQUEST",
-                    `${manifest.name} needs ${name} ${required}, but package.json pins ${name} to ${version}. Update ${name} to ${required} first and run the command again.`,
+                    `${manifest.name} needs ${name} ${required}, but package.json pins ${name} to ${version}. Update ${name} to at least ${minimum} first and run the command again.`,
                 );
             }
         }
-    }
-};
-
-/** An exact version as it is; a range as the lowest version it admits; `undefined` for anything else. */
-const lowestVersion = (specifier: string): string | undefined => {
-    const exact = EXACT_VERSION.exec(specifier)?.groups?.version;
-
-    if (exact !== undefined) {
-        return exact;
-    }
-
-    try {
-        return validRange(specifier) === null ? undefined : (minVersion(specifier)?.version ?? undefined);
-    } catch {
-        return undefined;
     }
 };
 
@@ -471,10 +487,10 @@ const assertFamilyVersionsSatisfy = (manifests: ReadonlyArray<RegistryManifest>,
 
             const version = lowestVersion(effective);
 
-            if (version !== undefined && !satisfies(version, required, { includePrerelease: rangeOptionsIntoPrereleases(required) })) {
+            if (version !== undefined && isBelowMinimum(version, required)) {
                 throw new LunoraError(
                     "BAD_REQUEST",
-                    `${manifest.name} needs ${name} ${required}, but the app's better-auth would give it ${version}. Upgrade better-auth (and its @better-auth/* packages) first and run the command again.`,
+                    `${manifest.name} needs ${name} ${required}, but the app's better-auth would give it ${version}. Upgrade better-auth (and its @better-auth/* packages) to at least ${lowestVersion(required) ?? required} first and run the command again.`,
                 );
             }
         }

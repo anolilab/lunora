@@ -136,13 +136,18 @@ describe("lunora add", () => {
             };
             const addPasskey = (): ReadonlyArray<string> => applyDeps({ "@better-auth/passkey": "1.7.29" }, workdir, makeLogger().logger);
 
-            it.each(["1.7.28", "^1.7.28", "~1.7.0", ">=1.7.16 <2.0.0-0"])("writes the app's specifier %s as declared", (declared) => {
+            it.each([
+                ["1.7.28", "1.7.28"],
+                ["^1.7.28", "1.7.28"],
+                ["~1.7.0", "1.7.0"],
+                [">=1.7.16 <2.0.0-0", "1.7.16"],
+            ])("pins to the minimum of the declared %s when nothing is installed: %s", (declared, expected) => {
                 expect.assertions(1);
 
                 writeApp(declared);
                 addPasskey();
 
-                expect(readDeps()["@better-auth/passkey"]).toBe(declared);
+                expect(readDeps()["@better-auth/passkey"]).toBe(expected);
             });
 
             const install = (version: string): void => {
@@ -173,23 +178,23 @@ describe("lunora add", () => {
                 expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
             });
 
-            it("keeps the declared range when the installed version is outside it", () => {
+            it("pins to the range's minimum when the installed version is outside it", () => {
                 expect.assertions(1);
 
-                writeApp("^1.7.28");
+                writeApp("1.7.28");
                 install("1.7.20");
                 addPasskey();
 
-                expect(readDeps()["@better-auth/passkey"]).toBe("^1.7.28");
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
             });
 
-            it("keeps the declared range when nothing is installed", () => {
+            it("pins to the range's minimum when nothing is installed", () => {
                 expect.assertions(1);
 
-                writeApp("^1.7.28");
+                writeApp("1.7.28");
                 addPasskey();
 
-                expect(readDeps()["@better-auth/passkey"]).toBe("^1.7.28");
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
             });
 
             it("reads better-auth from optionalDependencies, and counts a plugin declared there as present", () => {
@@ -208,7 +213,7 @@ describe("lunora add", () => {
                     (JSON.parse(readFileSync(join(workdir, "package.json"), "utf8")) as { dependencies: Record<string, string> }).dependencies[
                         "@better-auth/passkey"
                     ],
-                ).toBe("^1.7.28");
+                ).toBe("1.7.28");
             });
 
             it("keeps the registry version when the app has no better-auth", () => {
@@ -262,14 +267,14 @@ describe("lunora add", () => {
                 expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
             });
 
-            it("refuses a range catalog with no matching install, saying to pin the family exactly", () => {
-                expect.assertions(2);
+            it("pins a range catalog's minimum when nothing is installed", () => {
+                expect.assertions(1);
 
                 writeApp("catalog:auth");
                 writeCatalog("catalogs:\n    auth:\n        better-auth: ^1.7.20\n");
+                addPasskey();
 
-                expect(() => addPasskey()).toThrow(/pin the catalog's better-auth family to an exact version/iu);
-                expect(readDeps()).not.toHaveProperty("@better-auth/passkey");
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.20");
             });
 
             it("finds a better-auth hoisted to a parent directory", () => {
@@ -363,7 +368,7 @@ describe("lunora add", () => {
                 install("1.8.0-beta.1");
                 addPasskey();
 
-                expect(readDeps()["@better-auth/passkey"]).toBe(">=1.7.28 <2.0.0");
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
             });
 
             it("writes the exact version, not a floating catalog entry, for an exact better-auth pin", () => {
@@ -463,6 +468,32 @@ describe("lunora add", () => {
                 }
             });
 
+            it("compares only the minimum of an item's range: a newer major is accepted, a lower version refused", () => {
+                expect.assertions(3);
+
+                const need = (range: string): never => ({ deps: { stripe: range }, files: [], name: "payment" }) as never;
+
+                writeApp(undefined, { stripe: "24.0.0" });
+
+                expect(() => planFamilySpecifiers([need("^23.0.0")], workdir)).not.toThrow();
+
+                writeApp(undefined, { stripe: "22.9.0" });
+
+                expect(() => planFamilySpecifiers([need("^23.0.0")], workdir)).toThrow(/Update stripe to at least 23\.0\.0/u);
+                expect(() => planFamilySpecifiers([need("^22.0.0")], workdir)).not.toThrow();
+            });
+
+            it("refuses an existing exact family pin below an item's minimum", () => {
+                expect.assertions(2);
+
+                writeApp("1.7.20", { "@better-auth/passkey": "1.7.20" });
+
+                expect(() => planFamilySpecifiers([{ deps: { "@better-auth/passkey": "^1.7.29" }, files: [], name: "needy" }], workdir)).toThrow(
+                    /needy needs @better-auth\/passkey .*pins @better-auth\/passkey to 1\.7\.20/u,
+                );
+                expect(() => planFamilySpecifiers([{ deps: { "@better-auth/passkey": "^1.7.20" }, files: [], name: "ok" }], workdir)).not.toThrow();
+            });
+
             it("refuses, before any write, a dependency declared at an exact version below the item's range", async () => {
                 expect.assertions(3);
 
@@ -487,7 +518,7 @@ describe("lunora add", () => {
                     const result = await runAddCommand({ cwd: workdir, from: root, logger, names: ["ranged"], yes: true });
 
                     expect(result.code).toBe(1);
-                    expect(lines.join("\n")).toContain("Update @lunora/auth to >=1.0.0-alpha.287 first");
+                    expect(lines.join("\n")).toContain("Update @lunora/auth to at least 1.0.0-alpha.287 first");
                     expect(existsSync(join(workdir, "lunora", "ranged", "note.ts"))).toBe(false);
                 } finally {
                     rmSync(root, { force: true, recursive: true });
@@ -560,11 +591,11 @@ describe("lunora add", () => {
                     (JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as { dependencies: Record<string, string> }).dependencies[
                         "@better-auth/passkey"
                     ],
-                ).toBe("^1.7.20");
+                ).toBe("1.7.20");
             });
 
             it.each([
-                [">=1.7.16 <2.0.0-0", "1.8.0-beta.1", ">=1.7.16 <2.0.0-0"],
+                [">=1.7.16 <2.0.0-0", "1.8.0-beta.1", "1.7.16"],
                 ["^1.7.20", "1.7.28", "1.7.28"],
                 [">=1.8.0-beta.1", "1.8.0-beta.2", "1.8.0-beta.2"],
             ])("decides prerelease intent from the comparators: %s with installed %s writes %s", (declared, installed, expected) => {
@@ -619,7 +650,7 @@ describe("lunora add", () => {
 
                     await runAddCommand({ cwd: workdir, dryRun: true, from: root, logger, names: ["family"], yes: true });
 
-                    expect(lines.join("\n")).toContain("dep   @better-auth/passkey@^1.7.28");
+                    expect(lines.join("\n")).toContain("dep   @better-auth/passkey@1.7.28");
                     expect(readDeps()).not.toHaveProperty("@better-auth/passkey");
                 } finally {
                     rmSync(root, { force: true, recursive: true });
