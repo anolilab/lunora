@@ -2,6 +2,8 @@
  * The simulated events a subscription action stands for. The portal page and the adapter's own
  * cancel, resume and update calls both build them here, so one transition path serves both.
  */
+import type { SubscriptionAction } from "../state-machine";
+import { nextSubscriptionState } from "../state-machine";
 import type { SubscriptionRecord } from "./dev-records";
 import type { DevPaymentEvent } from "./dev-types";
 
@@ -10,6 +12,44 @@ type PortalAction = "cancel-at-period-end" | "cancel-now" | "change" | "past-due
 const PORTAL_ACTIONS: ReadonlySet<string> = new Set<PortalAction>(["cancel-at-period-end", "cancel-now", "change", "past-due", "pause", "recover", "resume"]);
 
 const isPortalAction = (action: string): action is PortalAction => PORTAL_ACTIONS.has(action);
+
+/** The state-machine action each state-changing portal action takes; the others only edit fields. */
+const MACHINE_ACTION: Partial<Record<PortalAction, SubscriptionAction>> = {
+    "cancel-now": "cancel",
+    "past-due": "mark_past_due",
+    pause: "pause",
+    recover: "activate",
+};
+
+/**
+ * Whether the portal may take `action` on a subscription in its current state. A state-changing action is
+ * available only when the state machine moves the subscription somewhere else, so neither the page nor a
+ * direct POST can send an event the app would refuse.
+ */
+const isActionAvailable = (action: PortalAction, subscription: Pick<SubscriptionRecord, "cancelAtPeriodEnd" | "state">): boolean => {
+    const { cancelAtPeriodEnd, state } = subscription;
+
+    if (state === "canceled") {
+        return false;
+    }
+
+    if (action === "change") {
+        return true;
+    }
+
+    if (action === "cancel-at-period-end") {
+        return !cancelAtPeriodEnd;
+    }
+
+    if (action === "resume") {
+        return cancelAtPeriodEnd || nextSubscriptionState(state, "resume") === "active";
+    }
+
+    const machine = MACHINE_ACTION[action];
+    const next = machine === undefined ? undefined : nextSubscriptionState(state, machine);
+
+    return next !== undefined && next !== state;
+};
 
 const subscriptionEvent = (
     action: PortalAction,
@@ -50,5 +90,5 @@ const subscriptionEvent = (
     }
 };
 
-export { isPortalAction, subscriptionEvent };
+export { isActionAvailable, isPortalAction, subscriptionEvent };
 export type { PortalAction };

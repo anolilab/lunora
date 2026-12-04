@@ -19,7 +19,9 @@ import type { PaymentAdapter } from "../adapter";
 import { LunoraPaymentError } from "../errors";
 import { asRecord, readBoolean, readNumber, readString, readStrings } from "../json";
 import { addMoney, compareMoney, fromMoneyJSON, money, toMoneyJSON, zeroMoney } from "../money";
-import type { Money, PaymentSession, Subscription, SubscriptionState } from "../types";
+import type { PaymentAction } from "../state-machine";
+import { nextPaymentState } from "../state-machine";
+import type { Money, PaymentSession, PaymentState, Subscription, SubscriptionState } from "../types";
 import { assertWebhookSecret, signStandardWebhook, verifyStandardWebhook } from "../webhook";
 import { subscriptionEvent } from "./dev-events";
 import type { PreparedDevEvent } from "./dev-http";
@@ -230,6 +232,9 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
                 throw invalid(`${type} for a new subscription needs a referenceId`);
             }
 
+            // Ordered per subscription, so two provider instances (the shard's and the route's) cannot stamp
+            // one subscription's events with the same time: the facade fails closed on a tied re-entitling event.
+            const eventAt = Math.max(at, (existing?.lastEventAt ?? 0) + 1);
             const next: SubscriptionRecord = {
                 // An immediate cancel ends any pending period-end cancel with it.
                 cancelAtPeriodEnd: type === "subscription.canceled" ? false : (data.cancelAtPeriodEnd ?? existing?.cancelAtPeriodEnd ?? false),
@@ -237,6 +242,7 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
                 currentPeriodEnd: data.currentPeriodEnd ?? existing?.currentPeriodEnd ?? at + PERIOD_MS,
                 currentPeriodStart: data.currentPeriodStart ?? existing?.currentPeriodStart ?? at,
                 id: subscriptionId,
+                lastEventAt: eventAt,
                 priceIds: data.priceIds ?? (data.priceId === undefined ? existing?.priceIds : [data.priceId]) ?? [],
                 quantity: data.quantity ?? existing?.quantity ?? 1,
                 referenceId,
@@ -244,7 +250,7 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
             };
 
             return {
-                at,
+                at: eventAt,
                 commit: async () => {
                     await stores.subscriptions.put(subscriptionId, next);
                     await linkSubscription(referenceId, subscriptionId);
@@ -253,32 +259,55 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
             };
         };
 
+    /** The state-machine action a payment event stands for, so an event the machine refuses is refused here too. */
+    const PAYMENT_ACTION: Partial<Record<DevEventType, PaymentAction>> = {
+        "payment.authorized": "authorize",
+        "payment.captured": "capture",
+        "payment.failed": "fail",
+    };
+
+    const assertPaymentTransition = (type: DevEventType, sessionId: string, from: PaymentState, action: PaymentAction): void => {
+        if (nextPaymentState(from, action) === undefined) {
+            throw new LunoraPaymentError("INVALID_TRANSITION", `dev payment "${sessionId}" is ${from}; ${type} is not a legal next event`);
+        }
+    };
+
     /** A payment moving to `authorized`, `captured` or `failed`; a failure with no amount to book has no payment to record. */
     const paymentHandler =
         (type: DevEventType, state: PaymentRecord["state"]): Handler =>
         async (data, at) => {
             const { sessionId } = data;
+            const action = PAYMENT_ACTION[type];
 
-            if (sessionId === undefined) {
+            if (sessionId === undefined || action === undefined) {
                 throw invalid(`${type} needs a sessionId`);
             }
 
             const existing = await stores.payments.get(sessionId);
+
+            assertPaymentTransition(type, sessionId, existing?.state ?? "initiated", action);
+
             const total = existing ? fromMoneyJSON(existing.amount) : data.amount;
 
             if (total === undefined) {
                 if (state === "failed") {
-                    return { at, commit: async () => {}, data };
+                    return { at, commit: () => Promise.resolve(), data };
                 }
 
                 throw invalid(`${type} needs an amount for a payment that does not exist yet`);
+            }
+
+            const value = data.amount ?? total;
+
+            if (state === "captured" && compareMoney(value, total) > 0) {
+                throw invalid(`dev payment "${sessionId}" cannot capture more than its amount`);
             }
 
             const referenceId = existing?.referenceId ?? data.referenceId ?? "";
             const next: PaymentRecord = {
                 amount: toMoneyJSON(total),
                 bookedRefunds: existing?.bookedRefunds ?? [],
-                capturedAmount: state === "captured" ? toMoneyJSON(data.amount ?? total) : (existing?.capturedAmount ?? toMoneyJSON(zeroMoney(total.currency))),
+                capturedAmount: state === "captured" ? toMoneyJSON(value) : (existing?.capturedAmount ?? toMoneyJSON(zeroMoney(total.currency))),
                 createdAt: existing?.createdAt ?? at,
                 id: sessionId,
                 referenceId,
@@ -287,7 +316,7 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
                 updatedAt: at,
             };
 
-            return { at, commit: async () => stores.payments.put(sessionId, next), data: { ...data, amount: data.amount ?? total, referenceId } };
+            return { at, commit: async () => stores.payments.put(sessionId, next), data: { ...data, amount: value, referenceId } };
         };
 
     const refundHandler: Handler = async (data, at) => {
@@ -298,8 +327,29 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
             throw invalid("payment.refunded needs a payment that was captured first");
         }
 
+        // A refund id already booked is a redelivery: it books nothing again, and a different amount is a mistake.
+        const repeated = data.refundId === undefined ? undefined : existing.bookedRefunds.find((refund) => refund.id === data.refundId);
+
+        if (repeated !== undefined) {
+            const bookedAmount = fromMoneyJSON(repeated.amount);
+
+            if (data.amount !== undefined && (data.amount.currency !== bookedAmount.currency || compareMoney(data.amount, bookedAmount) !== 0)) {
+                throw invalid(`dev refund "${repeated.id}" was booked for another amount`);
+            }
+
+            return { at, commit: () => Promise.resolve(), data: { ...data, amount: bookedAmount, refundId: repeated.id } };
+        }
+
+        assertPaymentTransition("payment.refunded", sessionId, existing.state, "refund");
+
+        const remaining = remainingToRefund(existing);
+
+        if (compareMoney(remaining, zeroMoney(remaining.currency)) <= 0) {
+            throw new LunoraPaymentError("INVALID_TRANSITION", `dev payment "${sessionId}" has nothing left to refund`);
+        }
+
         const refundId = data.refundId ?? newId("re");
-        const { booked, record } = withRefund(existing, refundId, data.amount ?? remainingToRefund(existing));
+        const { booked, record } = withRefund(existing, refundId, data.amount ?? remaining);
 
         return { at, commit: async () => stores.payments.put(sessionId, { ...record, updatedAt: at }), data: { ...data, amount: booked, refundId } };
     };
@@ -430,8 +480,14 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
             return { id, provider: "dev", url: `${pagesUrl}/checkout/${id}` };
         },
 
-        createPortalSession: (input) =>
-            Promise.resolve({ url: `${pagesUrl}/portal/${encodeURIComponent(input.customerId)}?return=${encodeURIComponent(input.returnUrl)}` }),
+        createPortalSession: async (input) => {
+            const id = newId("ps");
+
+            // The unguessable session id is the credential, as with a real provider's portal.
+            await stores.portalSessions.put(id, { customerId: input.customerId, id, returnUrl: input.returnUrl });
+
+            return { url: `${pagesUrl}/portal/${id}` };
+        },
 
         getOrCreateCustomer: async (ref) => {
             const record = await ensureCustomer(ref.referenceId, ref.email);
@@ -514,7 +570,7 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
             changeSubscription(subscriptionId, (record) => subscriptionEvent("change", record, { priceId: patch.priceId, quantity: patch.quantity })),
     };
 
-    const handle = createDevHttp({ basePath, ensureCustomer, newId, prepare, stores });
+    const handle = createDevHttp({ basePath, ensureCustomer, prepare, stores });
 
     return { adapter, emit, handle };
 };

@@ -24,7 +24,7 @@ interface CheckoutRecord {
     readonly priceId: string;
     readonly quantity: number;
     readonly referenceId: string;
-    /** `paying` is the claim a pay or fail holds while its event is being delivered, so a second click finds the checkout taken. */
+    /** `paying` is the claim a pay or fail holds while its event is being delivered, so a second click usually finds the checkout taken. It is not atomic: the store has no compare-and-set. */
     readonly status: "canceled" | "failed" | "open" | "paid" | "paying";
     readonly successUrl: string;
 }
@@ -35,6 +35,8 @@ interface SubscriptionRecord {
     readonly currentPeriodEnd: number;
     readonly currentPeriodStart: number;
     readonly id: string;
+    /** The time of the newest event applied, so ordering holds per subscription across provider instances. */
+    readonly lastEventAt?: number;
     readonly priceIds: ReadonlyArray<string>;
     readonly quantity: number;
     readonly referenceId: string;
@@ -51,6 +53,13 @@ interface PaymentRecord {
     readonly refundedAmount: MoneyJSON;
     readonly state: PaymentState;
     readonly updatedAt: number;
+}
+
+/** A portal link a customer opens; its unguessable id is the credential, as with a real provider's portal session. */
+interface PortalSessionRecord {
+    readonly customerId: string;
+    readonly id: string;
+    readonly returnUrl: string;
 }
 
 interface RecordStore<T> {
@@ -87,6 +96,7 @@ interface DevStores {
     /** Keyed by reference id; {@link customerIdFor} derives the customer id from it, so no reverse index is kept. */
     readonly customers: RecordStore<CustomerRecord>;
     readonly payments: RecordStore<PaymentRecord>;
+    readonly portalSessions: RecordStore<PortalSessionRecord>;
     readonly subscriptions: RecordStore<SubscriptionRecord>;
 }
 
@@ -95,6 +105,7 @@ const createDevStores = (state: DevPaymentState): DevStores => {
         checkouts: recordStore<CheckoutRecord>(state, "checkout"),
         customers: recordStore<CustomerRecord>(state, "customer"),
         payments: recordStore<PaymentRecord>(state, "payment"),
+        portalSessions: recordStore<PortalSessionRecord>(state, "portal-session"),
         subscriptions: recordStore<SubscriptionRecord>(state, "subscription"),
     };
 };
@@ -110,4 +121,4 @@ const customerById = async (stores: DevStores, customerId: string): Promise<Cust
 const remainingToRefund = (record: PaymentRecord): Money => subtractMoney(fromMoneyJSON(record.capturedAmount), fromMoneyJSON(record.refundedAmount));
 
 export { createDevStores, customerById, customerIdFor, remainingToRefund };
-export type { CheckoutRecord, CustomerRecord, DevStores, PaymentRecord, SubscriptionRecord };
+export type { CheckoutRecord, CustomerRecord, DevStores, PaymentRecord, PortalSessionRecord, SubscriptionRecord };

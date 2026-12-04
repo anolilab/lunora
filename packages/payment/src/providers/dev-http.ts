@@ -4,10 +4,10 @@
  * state is committed only when the app took it, so a page action never leaves the provider ahead of the app.
  */
 import { compareMoney, fromMoneyJSON, zeroMoney } from "../money";
-import { isPortalAction, subscriptionEvent } from "./dev-events";
+import { isActionAvailable, isPortalAction, subscriptionEvent } from "./dev-events";
 import type { Notice } from "./dev-pages";
 import { linkable, renderCheckoutPage, renderMessagePage, renderPortalPage } from "./dev-pages";
-import type { CheckoutRecord, CustomerRecord, DevStores } from "./dev-records";
+import type { CheckoutRecord, CustomerRecord, DevStores, PortalSessionRecord } from "./dev-records";
 import { customerById, remainingToRefund } from "./dev-records";
 import type { DevDeliver, DevPaymentEvent, SignedDevWebhook } from "./dev-types";
 
@@ -20,10 +20,12 @@ interface PreparedDevEvent {
 interface DevHttpDependencies {
     readonly basePath: string;
     readonly ensureCustomer: (referenceId: string) => Promise<CustomerRecord>;
-    readonly newId: (kind: string) => string;
     readonly prepare: (event: DevPaymentEvent) => Promise<PreparedDevEvent>;
     readonly stores: DevStores;
 }
+
+/** The currency the app's sync books a payment in when its event names none. */
+const DEFAULT_CURRENCY = "USD";
 
 type Route =
     | { action: string; id: string; kind: "checkout-action" }
@@ -125,17 +127,29 @@ const createDevHttp = (deps: DevHttpDependencies): ((request: Request, deliver: 
         const common = { quantity: checkout.quantity, referenceId: checkout.referenceId };
         const amount = checkout.amount === undefined ? undefined : fromMoneyJSON(checkout.amount);
 
+        // Event ids and the subscription id are fixed by the checkout, so a second delivery of the same pay lands on
+        // the same provider key and the facade's inbound idempotency drops it.
         if (action === "fail") {
-            return { data: { ...common, amount, sessionId: checkout.id }, type: "payment.failed" };
+            // The app's sync records a failed session in this currency when the event names none; a subscription
+            // checkout has no price, so state the zero explicitly and keep both sides on one record.
+            return {
+                data: { ...common, amount: amount ?? zeroMoney(DEFAULT_CURRENCY), sessionId: checkout.id },
+                id: `evt_fail_${checkout.id}`,
+                type: "payment.failed",
+            };
         }
 
         const customer = await deps.ensureCustomer(checkout.referenceId);
 
         if (checkout.mode === "payment" && amount !== undefined) {
-            return { data: { ...common, amount, customerId: customer.id, sessionId: checkout.id }, type: "payment.captured" };
+            return { data: { ...common, amount, customerId: customer.id, sessionId: checkout.id }, id: `evt_pay_${checkout.id}`, type: "payment.captured" };
         }
 
-        return { data: { ...common, customerId: customer.id, priceId: checkout.priceId, subscriptionId: deps.newId("sub") }, type: "subscription.active" };
+        return {
+            data: { ...common, customerId: customer.id, priceId: checkout.priceId, subscriptionId: `dev_sub_${checkout.id}` },
+            id: `evt_pay_${checkout.id}`,
+            type: "subscription.active",
+        };
     };
 
     const refundCheckout = async (checkout: CheckoutRecord, deliver: DevDeliver): Promise<Response> => {
@@ -152,7 +166,10 @@ const createDevHttp = (deps: DevHttpDependencies): ((request: Request, deliver: 
             : checkoutPage(checkout, notice, noticeStatus(notice));
     };
 
-    /** Pay or fail an open checkout. The `paying` claim is saved before delivery, so a second click finds it taken. */
+    /**
+     * Pay or fail an open checkout. The `paying` claim is saved before delivery so a second click usually finds it taken;
+     * the read and the put are not atomic, and the fixed event and subscription ids make an overlapping second delivery a no-op.
+     */
     const settleCheckout = async (checkout: CheckoutRecord, action: "fail" | "pay", deliver: DevDeliver): Promise<Response> => {
         await stores.checkouts.put(checkout.id, { ...checkout, status: "paying" });
 
@@ -205,21 +222,30 @@ const createDevHttp = (deps: DevHttpDependencies): ((request: Request, deliver: 
         return settleCheckout(checkout, action, deliver);
     };
 
-    const portalPage = async (customerId: string, returnUrl: string | undefined, notice?: Notice, status = 200): Promise<Response> => {
-        const customer = await customerById(stores, customerId);
+    /** The customer a portal session opens for; `undefined` for a session id that was never minted. */
+    const sessionCustomer = async (sessionId: string): Promise<{ customer: CustomerRecord; session: PortalSessionRecord } | undefined> => {
+        const session = await stores.portalSessions.get(sessionId);
+        const customer = session === undefined ? undefined : await customerById(stores, session.customerId);
 
-        if (!customer) {
-            return message("Not found", "There is no such customer.", 404);
+        return session !== undefined && customer !== undefined ? { customer, session } : undefined;
+    };
+
+    const portalPage = async (sessionId: string, notice?: Notice, status = 200): Promise<Response> => {
+        const opened = await sessionCustomer(sessionId);
+
+        if (!opened) {
+            return message("Not found", "There is no such portal session.", 404);
         }
 
+        const { customer, session } = opened;
         const loaded = await Promise.all(customer.subscriptions.map(async (id) => stores.subscriptions.get(id)));
 
         return page(
             renderPortalPage({
-                baseAction: `${basePath}/portal/${encodeURIComponent(customerId)}`,
-                customerId,
+                baseAction: `${basePath}/portal/${encodeURIComponent(sessionId)}`,
+                customerId: customer.id,
                 notice,
-                returnUrl,
+                returnUrl: session.returnUrl,
                 subscriptions: loaded.flatMap((record) =>
                     record === undefined
                         ? []
@@ -238,25 +264,27 @@ const createDevHttp = (deps: DevHttpDependencies): ((request: Request, deliver: 
         );
     };
 
-    const portalAction = async (customerId: string, subscriptionId: string, action: string, request: Request, deliver: DevDeliver): Promise<Response> => {
+    const portalAction = async (sessionId: string, subscriptionId: string, action: string, request: Request, deliver: DevDeliver): Promise<Response> => {
         const form = await request.formData().catch(() => new FormData());
-        const returnUrl = formField(form, "return") || undefined;
-        const customer = await customerById(stores, customerId);
-        const subscription = customer?.subscriptions.includes(subscriptionId) ? await stores.subscriptions.get(subscriptionId) : undefined;
+        const opened = await sessionCustomer(sessionId);
+        const subscription = opened?.customer.subscriptions.includes(subscriptionId) ? await stores.subscriptions.get(subscriptionId) : undefined;
 
         if (!subscription) {
-            return message("Not found", "There is no such subscription for this customer.", 404);
+            return message("Not found", "There is no such subscription for this portal session.", 404);
+        }
+
+        if (!isPortalAction(action)) {
+            return portalPage(sessionId, { kind: "error", text: `There is no "${action}" action.` }, 400);
+        }
+
+        if (!isActionAvailable(action, subscription)) {
+            return portalPage(sessionId, { kind: "error", text: `"${action}" is not available while the subscription is ${subscription.state}.` }, 409);
         }
 
         const quantity = Number(formField(form, "quantity") || subscription.quantity);
 
-        if (!isPortalAction(action) || (action === "change" && !(Number.isSafeInteger(quantity) && quantity >= 1))) {
-            return portalPage(
-                customerId,
-                returnUrl,
-                { kind: "error", text: "That action is not valid: check the action and that seats are a whole number of at least 1." },
-                400,
-            );
+        if (action === "change" && !(Number.isSafeInteger(quantity) && quantity >= 1)) {
+            return portalPage(sessionId, { kind: "error", text: "Seats must be a whole number of at least 1." }, 400);
         }
 
         const event = subscriptionEvent(action, subscription, {
@@ -265,17 +293,11 @@ const createDevHttp = (deps: DevHttpDependencies): ((request: Request, deliver: 
         });
         const notice = await send(event, deliver);
 
-        if (notice !== undefined) {
-            return portalPage(customerId, returnUrl, notice, noticeStatus(notice));
-        }
-
-        const carried = returnUrl === undefined ? "" : `?return=${encodeURIComponent(returnUrl)}`;
-
-        return redirect(`${basePath}/portal/${encodeURIComponent(customerId)}${carried}`);
+        return notice === undefined ? redirect(`${basePath}/portal/${encodeURIComponent(sessionId)}`) : portalPage(sessionId, notice, noticeStatus(notice));
     };
 
     return async (request, deliver) => {
-        const { pathname, searchParams } = new URL(request.url);
+        const { pathname } = new URL(request.url);
 
         if (!pathname.startsWith(`${basePath}/`)) {
             return undefined;
@@ -318,7 +340,7 @@ const createDevHttp = (deps: DevHttpDependencies): ((request: Request, deliver: 
                 return portalAction(route.id, route.subscriptionId, route.action, request, deliver);
             }
             default: {
-                return portalPage(route.id, searchParams.get("return") ?? undefined);
+                return portalPage(route.id);
             }
         }
     };
