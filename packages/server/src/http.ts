@@ -4,6 +4,7 @@ import { ValidationError } from "@lunora/values";
 import { encodeWire } from "@lunora/wire";
 import type { Context } from "hono";
 import { Hono } from "hono";
+import { MESSAGE_MATCHER_IS_ALREADY_BUILT } from "hono/router";
 
 import type { LiveTopicRef } from "../../../shared/live-stream";
 import { isHeaderName } from "../../../shared/rest-surface";
@@ -316,10 +317,10 @@ const httpRouter = (): LunoraHttpApp => {
         try {
             add(...arguments_);
         } catch (error) {
-            if (error instanceof Error && error.message.includes("matcher is already built")) {
+            if (error instanceof Error && error.message === MESSAGE_MATCHER_IS_ALREADY_BUILT) {
                 throw new LunoraError(
                     "INTERNAL_SERVER_ERROR",
-                    `httpRouter(): cannot add ${arguments_[0]} ${arguments_[1]} after the router has served a request. Add every route before the first request; a module that adds routes to a router another module built must build its own instead (e.g. export a function that returns a fresh httpRouter()), or a dev-server hot update will hit this until restart.`,
+                    `httpRouter(): cannot add ${arguments_[0]} ${arguments_[1]} after the router has served a request. Add every route before the first request; a module that adds routes to a router another module built must build its own instead (e.g. export a function that returns a fresh httpRouter()), or a dev-server hot update will hit this until restart. See https://lunora.sh/docs/concepts/http-endpoints#adding-routes-to-a-router-another-module-owns`,
                     { cause: error },
                 );
             }

@@ -184,26 +184,37 @@ rather than leaving `c.var.lunora` silently `undefined`.
 
 ## Adding routes to a router another module owns
 
-A router that has answered a request refuses new routes with `Can not add a route since the
-matcher is already built`. Under `vite dev` that bites a worker module that adds routes to an
-imported router, such as a catch-all for a framework's handler: editing a file the worker module
-imports re-runs it, while the router's own module stays cached, so the second run adds to a
-router that has already served and every later request fails until the dev server restarts.
+A router that has answered a request refuses new routes with `httpRouter(): cannot add <METHOD>
+
+<path> after the router has served a request`. Under `vite dev` that bites a worker module that
+adds routes to an imported router, such as a catch-all for a framework's handler: editing a file
+the worker module imports re-runs it, while the router's own module stays cached, so the second
+run adds to a router that has already served and every later request fails until the dev server
+restarts.
 
 Export a function that builds the router and call it from the worker module, so each run owns
 its router:
 
-```ts
-// lunora/http.ts
+```ts title="lunora/http.ts"
+import { httpAction, httpRouter } from "lunorash/server";
+
 export const createHttp = () => {
     const app = httpRouter();
 
-    app.post("/webhook", httpAction(onWebhook));
+    app.post(
+        "/webhook",
+        httpAction(async () => new Response(null, { status: 204 })),
+    );
 
     return app;
 };
+```
 
-// lunora/server.ts
+```ts title="lunora/server.ts"
+import ssr from "@tanstack/react-start/server-entry";
+
+import { createHttp } from "./http";
+
 const http = createHttp();
 
 http.all("*", async (c) => ssr.fetch(c.req.raw));
