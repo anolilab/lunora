@@ -311,6 +311,8 @@ calling — a `Storage` without it throws an `INTERNAL` error,
 "@lunora/storage: `s3` credentials are required for getPresignedUrl()", on every call. Build the instance yourself (as above)
 when the app's `.storage()` declaration does not carry `s3`.
 
+The `s3` of a `.storage({ s3 })` declaration names one R2 bucket (`s3.bucket`) and goes to the default bucket only. On a multi-bucket app, `ctx.storage.bucket("avatars").getPresignedUrl(...)` throws an `INTERNAL` error saying that bucket has no `s3` credentials, instead of signing a URL for the default bucket's R2 bucket. Build the other buckets with their own `createStorage({ s3 })` when they need presigned URLs.
+
 ## Large objects (multipart)
 
 For very large objects use R2's native multipart upload: `createMultipartUpload`

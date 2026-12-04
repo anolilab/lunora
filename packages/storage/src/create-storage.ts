@@ -656,9 +656,13 @@ export const createStorage = (options: LunoraStorageOptions): Storage => {
     // R2 S3 credentials; the worker-signed path (`getSignedUrl`) needs none.
     const getPresignedUrl = async (key: string, presignedOptions: PresignedUrlOptions = {}): Promise<string> => {
         if (!options.s3) {
+            // A `.storage({ s3 })` declaration names one R2 bucket, so only the default bucket is given it. Saying so
+            // here spares a multi-bucket app from reading "required" on an app that did configure `s3`.
             throw new LunoraError(
                 "INTERNAL",
-                "@lunora/storage: `s3` credentials are required for getPresignedUrl() — pass { accountId, accessKeyId, secretAccessKey, bucket }",
+                options.bucketName === "default"
+                    ? "@lunora/storage: `s3` credentials are required for getPresignedUrl() — pass { accountId, accessKeyId, secretAccessKey, bucket }"
+                    : `@lunora/storage: bucket "${options.bucketName}" has no \`s3\` credentials for getPresignedUrl(). The \`s3\` of \`.storage({ s3 })\` names one R2 bucket and applies to the default bucket only; build this bucket with createStorage({ s3: { accountId, accessKeyId, secretAccessKey, bucket } }) for its own R2 bucket name.`,
             );
         }
 
