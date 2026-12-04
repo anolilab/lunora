@@ -767,6 +767,35 @@ describe("dev payment provider", () => {
             await expect(h.provider.emit(refund(money(600, "USD")))).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
         });
 
+        it("refuses a refund of zero or less, through the adapter and through an event", async () => {
+            expect.assertions(3);
+
+            const h = harness();
+
+            await h.provider.emit(paymentEvent("payment.captured"));
+
+            await expect(h.provider.adapter.refundPayment({ amount: money(-500, "USD"), sessionId: "pay_1" })).rejects.toMatchObject({
+                code: "VALIDATION_ERROR",
+            });
+            await expect(h.provider.emit({ data: { amount: money(0, "USD"), sessionId: "pay_1" }, type: "payment.refunded" })).rejects.toMatchObject({
+                code: "VALIDATION_ERROR",
+            });
+
+            await expect(h.provider.adapter.getPaymentStatus("pay_1")).resolves.toMatchObject({ bookedRefunds: [], refundedAmount: money(0, "USD") });
+        });
+
+        it.each([0, -2, 1.5, Number.NaN])("refuses a checkout or a seat change of %s seats", async (quantity) => {
+            expect.assertions(2);
+
+            const h = harness();
+            const checkout = { mode: "payment", priceId: "price_once", quantity, referenceId: "user_1", successUrl: SUCCESS } as const;
+
+            await expect(h.provider.adapter.createCheckout(checkout)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+            await expect(
+                h.provider.emit({ data: { quantity, referenceId: "user_1", subscriptionId: "sub_1" }, type: "subscription.active" }),
+            ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+        });
+
         it("records a failed subscription checkout on both sides, so reconcile finds no drift", async () => {
             expect.assertions(3);
 

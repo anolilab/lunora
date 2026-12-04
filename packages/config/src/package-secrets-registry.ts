@@ -283,10 +283,10 @@ const PACKAGE_SECRETS_REGISTRY: Readonly<Record<string, ReadonlyArray<SecretEntr
     // never a production one. It signs the simulated webhooks the dev pages deliver.
     "@lunora/payment/dev": [
         {
-            description: "Signing secret for the dev payment provider's simulated webhooks. Any long random string; it is only used in development.",
+            description: "Signing secret for the dev payment provider's simulated webhooks, only used in development. Generate with: openssl rand -hex 32",
             docsUrl: "https://lunora.sh/docs/packages/payment/dev",
             key: "DEV_PAYMENT_WEBHOOK_SECRET",
-            placeholderValue: "<any-long-random-string>",
+            placeholderValue: "replace-with-openssl-rand-hex-32",
         },
     ],
     "@lunora/payment/dodopayments": [

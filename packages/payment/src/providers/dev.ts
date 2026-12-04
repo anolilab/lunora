@@ -88,6 +88,12 @@ const assertPaymentTransition = (type: DevEventType, sessionId: string, from: Pa
 
 const invalid = (message: string): LunoraPaymentError => new LunoraPaymentError("VALIDATION_ERROR", message);
 
+const assertSeats = (quantity: number): void => {
+    if (!Number.isSafeInteger(quantity) || quantity < 1) {
+        throw invalid(`a dev checkout or subscription needs a whole number of seats of at least 1 (got ${String(quantity)})`);
+    }
+};
+
 const readMoney = (value: unknown): Money | undefined => {
     const record = asRecord(value);
     const currency = readString(record, "currency");
@@ -238,6 +244,10 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
                 throw invalid(`${type} needs a subscriptionId`);
             }
 
+            if (data.quantity !== undefined) {
+                assertSeats(data.quantity);
+            }
+
             const existing = await stores.subscriptions.get(subscriptionId);
             const referenceId = existing?.referenceId ?? data.referenceId;
 
@@ -346,6 +356,10 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
 
         if (compareMoney(remaining, zeroMoney(remaining.currency)) <= 0) {
             throw new LunoraPaymentError("INVALID_TRANSITION", `dev payment "${sessionId}" has nothing left to refund`);
+        }
+
+        if (data.amount !== undefined && compareMoney(data.amount, zeroMoney(data.amount.currency)) <= 0) {
+            throw invalid("a dev refund needs an amount above zero");
         }
 
         const refundId = data.refundId ?? newId("re");
@@ -462,6 +476,9 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
 
         createCheckout: async (input) => {
             const quantity = input.quantity ?? 1;
+
+            assertSeats(quantity);
+
             const amount = input.mode === "payment" ? priceFor(input.priceId, quantity) : undefined;
             const id = newId("co");
 

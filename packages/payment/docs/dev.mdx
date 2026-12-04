@@ -47,7 +47,7 @@ limit; a remote KV namespace is not supported.
 ```sh
 # .dev.vars
 ENVIRONMENT=development
-DEV_PAYMENT_WEBHOOK_SECRET=any-long-random-string
+DEV_PAYMENT_WEBHOOK_SECRET=replace-with-openssl-rand-hex-32
 ```
 
 Build the provider in one place and use it from the shard and from the route.
