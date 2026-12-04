@@ -399,7 +399,8 @@ describe("withDeferredSchedules", () => {
                     },
                 },
             },
-            { LUNORA_ORIGIN_URL: "https://app.test" },
+            // A dispatch credential: the SchedulerDO refuses a job it could never dispatch.
+            { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" },
         );
         const client = createScheduler({
             namespace: {

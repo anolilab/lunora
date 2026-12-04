@@ -2220,7 +2220,8 @@ class SchedulerDO {
 
         // The receiver refuses an unsigned dispatch, so with neither credential every job would fire into a 403
         // and retry to the dead-letter. `lunora dev` scaffolds LUNORA_ADMIN_TOKEN into `.dev.vars`, so local runs pass.
-        if (optionalName(this.env.LUNORA_SCHEDULER_SECRET) === undefined && optionalName(this.env.LUNORA_ADMIN_TOKEN) === undefined) {
+        // A whitespace-only token counts as unset: the receiver trims the bearer it gets, so it can never match.
+        if (optionalName(this.env.LUNORA_SCHEDULER_SECRET) === undefined && optionalName(this.env.LUNORA_ADMIN_TOKEN?.trim()) === undefined) {
             return SchedulerDO.error(
                 500,
                 "SCHEDULER_AUTH_NOT_CONFIGURED",

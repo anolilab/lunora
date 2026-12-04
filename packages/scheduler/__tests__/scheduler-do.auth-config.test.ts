@@ -30,6 +30,14 @@ describe("schedule without a dispatch credential", () => {
         expect(status).toBe(500);
     });
 
+    it("treats a whitespace-only admin token as unset, since the receiver can never match it", async () => {
+        expect.assertions(1);
+
+        const { status } = await schedule({ LUNORA_ADMIN_TOKEN: "   ", LUNORA_ORIGIN_URL: "https://app.test" });
+
+        expect(status).toBe(500);
+    });
+
     it.each([{ LUNORA_SCHEDULER_SECRET: "s" }, { LUNORA_ADMIN_TOKEN: "t" }])("accepts a job when %o is set", async (credential) => {
         expect.assertions(1);
 
