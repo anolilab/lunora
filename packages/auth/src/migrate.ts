@@ -5,7 +5,7 @@ import { getAdapter } from "better-auth/db/adapter";
 import { getMigrations } from "better-auth/db/migration";
 
 import type { AuthBackfills } from "./auth-data";
-import { backfillPass, dropLegacyIssuerOnce, prepareAuthDataFor } from "./auth-data";
+import { backfillPass, dropLegacyIssuerOnce, prepareAuthDataFor, stepsFor } from "./auth-data";
 import { authCanonicalEmailColumn, backfillCanonicalEmailsThroughAdapter, warnDuplicates } from "./canonical-email";
 import type { LunoraAuth, LunoraAuthOptions } from "./create-auth";
 import { prepareAuthOptions, resolveAuthOptions } from "./create-auth";
@@ -183,10 +183,7 @@ export const ensureMigrated = async (auth: LunoraAuth | { options: LunoraAuthOpt
     await run;
 
     await (isD1Database(options.database)
-        ? prepareAuthDataFor(given, d1Executor(options.database), options, {
-              canonicalEmails: backfills.canonicalEmail ?? true,
-              invitationEmails: backfills.invitationEmail ?? true,
-          })
+        ? prepareAuthDataFor(given, d1Executor(options.database), options, stepsFor(backfills))
         : backfillPass(given, async () => backfillThroughAdapter(options)));
 };
 

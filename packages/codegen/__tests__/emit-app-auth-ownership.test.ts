@@ -12,14 +12,17 @@ import { emitApp, emitAuthModule } from "../src/emit-app";
 import baseOptions from "./emit-app-options";
 
 /**
- * Which party creates the auth tables is decided inside the emitted `initAuth`. The text assertions pin what is emitted
- * for which app; the rest bundle the emitted `app.ts` with recording stubs (the way wrangler bundles a Worker) and
- * run it, so the order of provisioning, data steps and instance construction is observed rather than read.
+ * What the emitted `initAuth` does with the answer of `createSchemaOwnedAuth` (an instance, or `null` for "the migrator
+ * owns the tables"; the decision itself is tested in `@lunora/auth`). The text assertions pin what is emitted for which
+ * app; the rest bundle the emitted `app.ts` with recording stubs (the way wrangler bundles a Worker) and run it.
  */
 
 interface Trace {
     calls: string[];
-    ownership: { kind: "migrator" | "mixed" | "schema"; undeclared?: string[] };
+    /** Whether the stubbed `createSchemaOwnedAuth` builds an instance (the schema owns the tables) or answers `null`. */
+    owned: boolean;
+    /** Each scope the provisioning was asked for, and the binding the declaration's `d1` handed out. */
+    scopes: unknown[];
 }
 
 const scratch = mkdtempSync(join(tmpdir(), "lunora-emit-app-auth-ownership-"));
@@ -30,9 +33,9 @@ const HANDLE_DISCOVERY = "handleAuthDiscoveryRequest";
 const FIXED_STUBS: Record<string, string> = {
     "./authModule.js": `
         const trace = () => globalThis.lunoraAuthTrace;
-        export const authTableOwnership = () => trace().ownership;
         export const createSchemaOwnedAuth = async (binding, options, settings) => {
             trace().calls.push("schema-owned:" + JSON.stringify(settings.backfills ?? null) + ":" + options.marker);
+            if (!trace().owned) return null;
             await settings.provision({});
             return { instance: "schema", options };
         };
@@ -78,7 +81,7 @@ const stubsFor = (source: string): Plugin => {
     const d1Stub = namesImportedFrom(source, "@lunora/d1")
         .map((name) =>
             name === PROVISION_ONCE
-                ? `export const ${name} = async (scope, exec, schema) => { globalThis.lunoraAuthTrace.calls.push("provision"); };`
+                ? `export const ${name} = async (scope, exec, schema) => { globalThis.lunoraAuthTrace.scopes.push(scope); };`
                 : `export const ${name} = () => {};`,
         )
         .join("\n");
@@ -112,8 +115,8 @@ const stubsFor = (source: string): Plugin => {
     };
 };
 
-const load = async (source: string, ownership?: Trace["ownership"]): Promise<{ defineApp: () => any; trace: Trace }> => {
-    const trace: Trace = { calls: [], ownership: ownership ?? { kind: "migrator" } };
+const load = async (source: string, owned = false): Promise<{ defineApp: () => any; trace: Trace }> => {
+    const trace: Trace = { calls: [], owned, scopes: [] };
     const outfile = join(scratch, `app-${randomUUID()}.mjs`);
 
     (globalThis as { lunoraAuthTrace?: Trace }).lunoraAuthTrace = trace;
@@ -155,15 +158,13 @@ describe("emitApp — which party owns the auth tables", () => {
 
     describe("emitted text", () => {
         it("emits the schema branch only for an app with D1 .global() tables", () => {
-            expect.assertions(6);
+            expect.assertions(4);
 
             const withGlobal = emitApp({ ...baseOptions, hasAuth: true, hasGlobal: true });
             const withoutGlobal = emitApp({ ...baseOptions, hasAuth: true });
 
-            expect(withGlobal).toContain("authTableOwnership(resolvedOptions, schema)");
             expect(withGlobal).toContain("createSchemaOwnedAuth(binding, resolvedOptions");
             expect(withGlobal).toContain(PROVISION_ONCE);
-            expect(withoutGlobal).not.toContain("authTableOwnership");
             expect(withoutGlobal).not.toContain("createSchemaOwnedAuth");
             expect(withoutGlobal).not.toContain(PROVISION_ONCE);
         });
@@ -177,33 +178,33 @@ describe("emitApp — which party owns the auth tables", () => {
             expect(output).not.toContain('from "@lunora/auth/migrate"');
         });
 
-        it("awaits the declaration's options once and builds every instance from that object", () => {
+        it("awaits the declaration's options once and types the backfills with the exported type", () => {
             expect.assertions(4);
 
             const output = emitApp({ ...baseOptions, hasAuth: true });
 
             expect(output).toContain("options: (env: Env) => LunoraAuthOptions | Promise<LunoraAuthOptions>;");
             expect(output.match(/this\.authDeclaration\.options\(env\)/gu)).toHaveLength(1);
-            expect(output).toContain("const resolvedOptions = await this.authDeclaration.options(env);");
-            expect(output).toContain("backfills?: { canonicalEmail?: boolean; invitationEmail?: boolean };");
+            expect(output).toContain("backfills?: AuthBackfills;");
+            expect(output).toContain("AuthBackfills,");
         });
 
-        it("exports the ownership helpers from the auth module only for a .global() app", () => {
-            expect.assertions(4);
+        it("exports the schema-owned helper from the auth module only for a .global() app", () => {
+            expect.assertions(3);
 
-            expect(emitAuthModule(true, true)).toContain("authTableOwnership");
             expect(emitAuthModule(true, true)).toContain("createSchemaOwnedAuth");
-            expect(emitAuthModule(true)).not.toContain("createSchemaOwnedAuth");
+            expect(emitAuthModule(true, false)).not.toContain("createSchemaOwnedAuth");
             expect(emitAuthModule(false, true)).toBe("");
         });
 
-        it("emits getAuth on the composed app only with .auth()", () => {
-            expect.assertions(3);
+        it("emits getAuth on the composed app only with .auth(), and reads the instance through one other name internally", () => {
+            expect.assertions(4);
 
             const withAuth = emitApp({ ...baseOptions, hasAuth: true });
 
             expect(withAuth).toContain("getAuth: (env: unknown) => Promise<LunoraAuth | null>;");
             expect(withAuth).toContain("getAuth: async (env: unknown): Promise<LunoraAuth | null> => {");
+            expect(withAuth.match(/\bgetAuth\b/gu)?.length).toBeLessThan(6);
             expect(emitApp(baseOptions)).not.toContain("Promise<LunoraAuth | null>");
         });
 
@@ -212,17 +213,22 @@ describe("emitApp — which party owns the auth tables", () => {
 
             const output = emitApp({ ...baseOptions, hasGlobal: true });
 
-            expect(output).not.toMatch(/authTableOwnership|createSchemaOwnedAuth|runD1GlobalTableMigrationsOnce|authOptions|resolvedOptions/u);
+            expect(output).not.toMatch(/createSchemaOwnedAuth|runD1GlobalTableMigrationsOnce|authOptions|resolvedOptions/u);
+        });
+
+        it("scopes the ctx-db's provisioning to the global declaration's binding", () => {
+            expect.assertions(1);
+
+            expect(emitApp({ ...baseOptions, hasAuth: true, hasGlobal: true })).toContain("provisionScope: database,");
         });
     });
 
     describe("emitted code, run", () => {
         const source = emitApp({ ...baseOptions, hasAuth: true, hasGlobal: true });
+        const binding = {};
         const declare = (overrides: Record<string, unknown> = {}) => {
             return {
-                d1: () => {
-                    return {};
-                },
+                d1: () => binding,
                 options: async () => {
                     return { marker: "async" };
                 },
@@ -230,10 +236,10 @@ describe("emitApp — which party owns the auth tables", () => {
             };
         };
 
-        it("provisions from the schema, runs no migrator and serves the instance through getAuth when every auth table is declared", async () => {
-            expect.assertions(4);
+        it("serves the schema-owned instance through getAuth, with no migrator, and scopes provisioning to the declared binding", async () => {
+            expect.assertions(5);
 
-            const { defineApp, trace } = await load(source, { kind: "schema" });
+            const { defineApp, trace } = await load(source, true);
             const app = defineApp()
                 .shard(() => namespace)
                 .auth(declare({ backfills: { canonicalEmail: false } }))
@@ -241,15 +247,17 @@ describe("emitApp — which party owns the auth tables", () => {
             const auth = await app.getAuth({});
 
             expect(auth).toMatchObject({ instance: "schema", options: { marker: "async" } });
-            expect(trace.calls).toStrictEqual(['schema-owned:{"canonicalEmail":false}:async', "provision"]);
-            expect(trace.calls).not.toContain("ensureMigrated:null");
+            expect(trace.calls).toStrictEqual(['schema-owned:{"canonicalEmail":false}:async']);
+            // The scope the auth path provisions under is the binding the ctx-db scopes its own sweep to.
+            expect(trace.scopes).toHaveLength(1);
+            expect(trace.scopes[0]).toBe(binding);
             await expect(app.getAuth({})).resolves.toBe(auth);
         });
 
-        it("runs a first cron event through the same single-flighted init, so the schema provisions before anything else", async () => {
+        it("builds a first cron event's auth through the same single-flighted init", async () => {
             expect.assertions(2);
 
-            const { defineApp, trace } = await load(source, { kind: "schema" });
+            const { defineApp, trace } = await load(source, true);
             const app = defineApp()
                 .shard(() => namespace)
                 .auth(declare())
@@ -261,10 +269,10 @@ describe("emitApp — which party owns the auth tables", () => {
             expect(trace.calls.some((call) => call.startsWith("ensureMigrated") || call === "createAuth")).toBe(false);
         });
 
-        it("runs the migrator path unchanged when the schema declares no auth table", async () => {
+        it("runs the migrator path, constructing before the migration, when the helper answers null", async () => {
             expect.assertions(3);
 
-            const { defineApp, trace } = await load(source, { kind: "migrator" });
+            const { defineApp, trace } = await load(source, false);
             const app = defineApp()
                 .shard(() => namespace)
                 .auth(declare({ backfills: { invitationEmail: false } }))
@@ -272,27 +280,13 @@ describe("emitApp — which party owns the auth tables", () => {
             const auth = await app.getAuth({});
 
             expect(auth).toMatchObject({ instance: "migrator", options: { marker: "async" } });
-            // Constructed before the migration, assigned after it.
-            expect(trace.calls).toStrictEqual(["createAuth", "migration-auth", 'ensureMigrated:{"invitationEmail":false}']);
-            expect(trace.calls).not.toContain("provision");
-        });
-
-        it("runs the migrator and names the undeclared tables once when only some are declared", async () => {
-            expect.assertions(3);
-
-            const error = vi.spyOn(console, "error").mockImplementation(() => {});
-            const { defineApp, trace } = await load(source, { kind: "mixed", undeclared: ["rateLimit"] });
-            const app = defineApp()
-                .shard(() => namespace)
-                .auth(declare())
-                .build();
-
-            await app.getAuth({});
-            await app.getAuth({});
-
-            expect(trace.calls).toContain("ensureMigrated:null");
-            expect(error).toHaveBeenCalledTimes(1);
-            expect(String(error.mock.calls[0]?.[0])).toMatch(/authTables\(resolveAuthOptions\(options\)\).*Not declared: rateLimit/u);
+            expect(trace.calls).toStrictEqual([
+                'schema-owned:{"invitationEmail":false}:async',
+                "createAuth",
+                "migration-auth",
+                'ensureMigrated:{"invitationEmail":false}',
+            ]);
+            expect(trace.scopes).toStrictEqual([]);
         });
 
         it("returns null from getAuth in Durable Object mode", async () => {
@@ -317,7 +311,7 @@ describe("emitApp — which party owns the auth tables", () => {
         it("rejects getAuth when the options callback rejects, and a later call retries", async () => {
             expect.assertions(2);
 
-            const { defineApp } = await load(source, { kind: "schema" });
+            const { defineApp } = await load(source, true);
             let attempts = 0;
             const app = defineApp()
                 .shard(() => namespace)

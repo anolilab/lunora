@@ -66,7 +66,7 @@ interface AuthDeclaration<Env> {
     /** The auth Durable Object namespace — the DO-backed mode. Needed for \`@better-auth/scim\`, which requires native transactions that D1 has none of. The object owns the auth tables, so \`/api/auth/*\` and identity resolution both go through it. Typed as \`AuthNamespaceLike\` because \`createDoAuthWiring\` resolves through \`idFromName\` + \`get\` and has no \`getByName\` fallback — both members are load-bearing here, and \`ShardNamespaceLike\` leaves both optional. */
     namespace?: Selector<Env, AuthNamespaceLike>;
     /** Skip a data backfill the app runs itself (each defaults to \`true\`). Applies to the D1 mode, on the schema path and on the migrator path; the Durable Object mode has none. */
-    backfills?: { canonicalEmail?: boolean; invitationEmail?: boolean };
+    backfills?: AuthBackfills;
     /** Build the better-auth options from \`env\` (secret, plugins, email/password, …). May return a promise, so the app can \`import()\` its auth module here and keep it out of the startup closure. Awaited once per init, and that result is the one every instance of the init is built from. */
     options: (env: Env) => LunoraAuthOptions | Promise<LunoraAuthOptions>;
 }`,

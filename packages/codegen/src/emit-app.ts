@@ -105,7 +105,7 @@ const deferredWiring = (
  * any static `@lunora/auth` import elsewhere in the app initialise all of it at
  * startup. `""` (not written) without `@lunora/auth`.
  */
-const emitAuthModule = (hasAuth: boolean, hasGlobal = false): string => {
+const emitAuthModule = (hasAuth: boolean, hasGlobal: boolean): string => {
     if (!hasAuth) {
         return "";
     }
@@ -130,7 +130,7 @@ const emitAuthModule = (hasAuth: boolean, hasGlobal = false): string => {
         "lunoraD1Adapter",
         "resolveSessionIdentity",
         // Only an app with D1 `.global()` tables has a schema that can own the auth tables.
-        ...(hasGlobal ? ["authTableOwnership", "createSchemaOwnedAuth"] : []),
+        ...(hasGlobal ? ["createSchemaOwnedAuth"] : []),
     ].toSorted((a, b) => a.localeCompare(b));
 
     return `${GENERATED_HEADER}export { ${names.join(", ")} } from "@lunora/auth/worker";\n`;
@@ -211,7 +211,6 @@ const buildExportedTypes = (options: ResolvedAppOptions): string =>
         .toSorted((a, b) => a.localeCompare(b))
         .join(", ");
 
-/** Only an app with D1 `.global()` tables has a schema to own the auth tables; every other app keeps the migrator alone. */
 /** The `getAuth` member of the `ComposedApp` interface; empty without `.auth()`. */
 const composedAuthType = (hasAuth: boolean): string =>
     hasAuth
@@ -231,30 +230,31 @@ const composedAuthMember = (hasAuth: boolean): string =>
             },`
         : "";
 
+/**
+ * The schema-owned branch of `initAuth`. Only an app with D1 \`.global()\` tables has a schema to own the auth tables;
+ * every other app keeps the migrator alone.
+ *
+ * Which party owns the tables (the schema, or better-auth's migrator), the data steps and the instance live in
+ * \`createSchemaOwnedAuth\`, a tested function of \`@lunora/auth\`, rather than in emitted code. \`provision\` is passed in
+ * because \`@lunora/d1\` is not a dependency of \`@lunora/auth\`. It is scoped to the binding, the same object the
+ * \`.global()\` ctx-db scopes its provisioning to, so both share one sweep per isolate.
+ */
 const buildSchemaAuthBlock = (options: ResolvedAppOptions): string =>
     options.hasGlobal
         ? `
-            // Who creates the auth tables: the schema (every table the instance needs is a \`.global()\` table),
-            // better-auth's migrator (none is), or neither completely (some are).
-            const { authTableOwnership, createSchemaOwnedAuth } = (await loadDeferredModules()).auth;
-            const ownership = authTableOwnership(resolvedOptions, schema);
+            const { createSchemaOwnedAuth } = (await loadDeferredModules()).auth;
+            const binding = d1(env) as D1DatabaseLike;
+            const owned = await createSchemaOwnedAuth(binding, resolvedOptions, {
+                backfills: this.authDeclaration.backfills,
+                provision: (exec) => runD1GlobalTableMigrationsOnce(binding, exec, schema as unknown as D1CtxDbOptions["schema"]),
+                schema,
+            });
 
-            if (ownership.kind === "schema") {
-                // The schema provisions the tables first, before anything else can create them with another shape,
-                // and the ctx-db's own sweep over this binding shares the run. No better-auth migrator is loaded.
-                const binding = d1(env) as never;
-
-                auth = await createSchemaOwnedAuth(binding, resolvedOptions, {
-                    backfills: this.authDeclaration.backfills,
-                    provision: (exec) => runD1GlobalTableMigrationsOnce(binding, exec as never, schema as never),
-                    schema,
-                });
+            if (owned) {
+                auth = owned;
+                authOptions = resolvedOptions;
 
                 return;
-            }
-
-            if (ownership.kind === "mixed") {
-                console.error(\`[lunora] auth: the schema declares only some of the auth tables; better-auth's migrator will create the rest. Declare authTables(resolveAuthOptions(options)) in the schema to own them all. Not declared: \${ownership.undeclared.join(", ")}\`);
             }
 `
         : "";
@@ -327,16 +327,17 @@ const emitApp = (rawOptions: EmitAppOptions): string => {
             }
 
             // Awaited once per init: the instances below and the worker options read this one object.
+            // \`authOptions\` is set only once the init has produced what the worker reads, so an event that
+            // builds the worker before then sees none.
             const resolvedOptions = await this.authDeclaration.options(env);
-
-            authOptions = resolvedOptions;
-
             const d1 = this.authDeclaration.d1;
 
             // DO-backed mode builds no instance here: better-auth runs inside the
             // object, which materialises its own schema (the Kysely migrator below is
             // dialect-bound and cannot target DO storage).
             if (!d1) {
+                authOptions = resolvedOptions;
+
                 return;
             }
 ${schemaAuthBlock}
@@ -364,6 +365,7 @@ ${schemaAuthBlock}
             await ensureMigrated(createMigrationAuth({ ...resolvedOptions, database: d1(env) as never }), this.authDeclaration.backfills);
 
             auth = requestAuth;
+            authOptions = resolvedOptions;
         };
 
         // Single-flighted on the PROMISE, not on \`auth\`. Every \`fetch\` awaits this
@@ -395,11 +397,11 @@ ${schemaAuthBlock}
         : "";
     const { asyncIfDeferred, deferredArgument, deferredParameter, loadDeferredLine } = deferredWiring(options);
     // Every entry point that can build the worker awaits auth first: the worker is built once per
-    // isolate and reads \`getAuth()\` while building (\`authAdmin\`), so a cron or queue batch that
+    // isolate and reads the auth instance while building (\`authAdmin\`), so a cron or queue batch that
     // built it first would leave auth unset for every later request.
     const { ensureAuthCall, ensureRawAuthCall, eventWorker, eventWorkerLine } = eventWorkerWiring(hasAuth, deferredArgument);
     const getAuthArgument = `${hasAuth ? `() => auth, () => authOptions, identityMemos` : `() => null`}${deferredArgument}`;
-    const getAuthParameter = `${hasAuth ? `getAuth: () => LunoraAuth | null, getAuthOptions: () => LunoraAuthOptions | null, identityMemos: IdentityMemoStore` : `_getAuth: () => null`}${deferredParameter}`;
+    const getAuthParameter = `${hasAuth ? `currentAuth: () => LunoraAuth | null, getAuthOptions: () => LunoraAuthOptions | null, identityMemos: IdentityMemoStore` : `_getAuth: () => null`}${deferredParameter}`;
     const buildWorkerParameters = `env: Env${deferredParameter}`;
 
     // The underlying `LunoraWorker` factory. With a framework adapter present,

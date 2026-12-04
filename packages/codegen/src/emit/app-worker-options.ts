@@ -352,7 +352,7 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
         const authNamespace = authDeclaration?.namespace;
         const authD1 = authDeclaration?.d1;
 
-        // The options the init awaited; \`null\` when it failed, which leaves the auth wiring out for that event.
+        // The options the init awaited, \`null\` until it has finished (or when it failed); that leaves the auth wiring out for the event.
         const authOptions = getAuthOptions();
 
         if (authDeclaration && authNamespace && authOptions) {
@@ -369,8 +369,8 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
                 // The OAuth discovery documents (an \`mcp()\` resource's metadata, the
                 // issuer's) are derived here from the declared options, so the worker
                 // forwards only those exact paths and no other probe reaches the object.
-                // Memoised on the declaration: each worker built for a new \`env\` runs
-                // these options again, and \`options(env)\` rebuilds every plugin.
+                // Memoised on the options object the init awaited: each worker built for a new
+                // \`env\` runs this again.
                 discoveryPaths,
                 internalSecret,${doAuthJurisdictionLine(options)}${doAuthClaimsLine(options)}
                 namespace,
@@ -395,19 +395,19 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
             // returning empty data.
         } else if (authDeclaration && authD1) {
             options.authHandler = (request) => {
-                const auth = getAuth();
+                const auth = currentAuth();
 
                 return auth ? handleAuthRequest(auth, request) : Promise.resolve(undefined);
             };
             // The OAuth discovery documents outside \`/api/auth\` (served only with an
             // \`mcp()\` or \`oauthProvider()\` plugin, and only after the app's own routes).
             options.authDiscoveryHandler = (request) => {
-                const auth = getAuth();
+                const auth = currentAuth();
 
                 return auth ? handleAuthDiscoveryRequest(auth, request) : Promise.resolve(undefined);
             };
             options.resolveIdentity = async (request) => {
-                const auth = getAuth();
+                const auth = currentAuth();
 
                 if (!auth) {
                     return null;
@@ -419,7 +419,7 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
                 // where this template cannot be.
                 return resolveSessionIdentity(auth, (request as Request).headers${d1ClaimsArgument(options)});
             };
-            const authInstance = getAuth();
+            const authInstance = currentAuth();
 
             if (authInstance) {
                 options.authAdmin = createAuthAdmin(authInstance);
@@ -479,9 +479,10 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
                 // Reading the policy must not make a scheduled, queue or serverQuery event fail to
                 // construct, so a throw is caught rather than escaping.
                 let defaultMs: number;
+                // \`null\` until auth init has finished: a cron or queue event can build the worker first.
+                const declared = getAuthOptions();
 
                 try {
-                    const declared = getAuthOptions();
                     // The cache createAuth actually runs with, which an unset \`cookieCache\` alone does not say: with
                     // \`admin()\` it is off, and the memo must not hold a banned user's identity in its place.
                     const cookieCache = declared === null ? undefined : effectiveCookieCache(declared);
@@ -529,7 +530,12 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
                     maxEntries: 2_000,
                     ttlMs: Number.isFinite(identityCacheMs) && identityCacheMs >= 0 ? identityCacheMs : defaultMs,
                 });
-                identityMemos.set(env, memo);
+
+                // Not kept while the options are unavailable: that memo has no cache window, and would
+                // stay that way for this env after auth recovers.
+                if (declared !== null) {
+                    identityMemos.set(env, memo);
+                }
             }
 
             options.resolveIdentity = memo;

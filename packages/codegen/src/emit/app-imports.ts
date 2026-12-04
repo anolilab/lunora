@@ -124,7 +124,7 @@ const buildImportLines = (options: ResolvedAppOptions): string[] => {
     return [
         ...(hasAuth
             ? [
-                  `import type { AuthNamespaceLike, LunoraAuth, LunoraAuthOptions } from "@lunora/auth";`,
+                  `import type { AuthBackfills, AuthNamespaceLike, LunoraAuth, LunoraAuthOptions } from "@lunora/auth";`,
                   // Types only: `authModule.ts` is loaded with `import()` on the first event (`loadDeferredModules`).
                   `import type * as LunoraAuthModule from "./authModule.js";`,
               ]

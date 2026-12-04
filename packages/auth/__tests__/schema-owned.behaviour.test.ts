@@ -73,7 +73,7 @@ const fakeD1 = (database: DatabaseSync) => {
 };
 
 describe("authTableOwnership", () => {
-    it("is `schema` when every table the resolved options need is a D1 .global() table", () => {
+    it("is `schema` when every table and column the resolved options need is a D1 .global() table", () => {
         expect.assertions(1);
 
         expect(authTableOwnership(options, defineSchema(asGlobal(fresh())))).toStrictEqual({ kind: "schema" });
@@ -86,19 +86,22 @@ describe("authTableOwnership", () => {
     });
 
     it("is `mixed`, naming the missing tables, when only some are declared", () => {
-        expect.assertions(2);
-
-        const withoutRateLimit = Object.fromEntries(Object.entries(fresh()).filter(([name]) => name !== "rateLimit"));
-        const ownership = authTableOwnership(options, defineSchema(asGlobal(withoutRateLimit)));
-
-        expect(ownership.kind).toBe("mixed");
-        expect(ownership).toHaveProperty("undeclared", ["rateLimit"]);
-    });
-
-    it("does not count a plain `authTables(options)` as complete: the durable rate limiter's table is needed too", () => {
         expect.assertions(1);
 
-        expect(authTableOwnership(options, defineSchema(asGlobal(authTables(options)))).kind).toBe("mixed");
+        const withoutRateLimit = Object.fromEntries(Object.entries(fresh()).filter(([name]) => name !== "rateLimit"));
+
+        expect(authTableOwnership(options, defineSchema(asGlobal(withoutRateLimit)))).toStrictEqual({ kind: "mixed", missing: ["rateLimit"] });
+    });
+
+    it("is `mixed`, naming table.column, when every table is declared but a column the options need is not", () => {
+        expect.assertions(2);
+
+        // The schema was declared without the admin plugin's columns; the options now run it.
+        const plain = { ...options, plugins: [] };
+        const ownership = authTableOwnership({ ...options, plugins: [admin()] }, defineSchema(asGlobal(authTables(resolveAuthOptions(plain)))));
+
+        expect(ownership.kind).toBe("mixed");
+        expect(ownership).toMatchObject({ missing: expect.arrayContaining(["user.role", "user.banned", "session.impersonatedBy"]) });
     });
 
     it("does not count a table that is not a D1 .global() table", () => {
@@ -111,11 +114,24 @@ describe("authTableOwnership", () => {
     it("drops the rate-limit table from the needed set when rate limiting is off", () => {
         expect.assertions(1);
 
-        const withoutRateLimit = { ...options, plugins: [admin()], rateLimit: { enabled: false } } satisfies LunoraAuthOptions;
+        const withoutRateLimit = { ...options, rateLimit: { enabled: false } } satisfies LunoraAuthOptions;
 
         expect(authTableOwnership(withoutRateLimit, defineSchema(asGlobal(authTables(resolveAuthOptions(withoutRateLimit)))))).toStrictEqual({
             kind: "schema",
         });
+    });
+
+    it("leaves a plugin table the app manages itself (`disableMigration`) out of the comparison", () => {
+        expect.assertions(1);
+
+        const selfManaged = {
+            id: "self-managed",
+            schema: { selfManaged: { disableMigration: true, fields: { label: { required: false, type: "string" as const } } } },
+        };
+        const withTable = { ...options, plugins: [selfManaged] } satisfies LunoraAuthOptions;
+
+        // The schema declares the core tables only; `selfManaged` is the app's own storage.
+        expect(authTableOwnership(withTable, defineSchema(asGlobal(fresh())))).toStrictEqual({ kind: "schema" });
     });
 });
 
@@ -143,7 +159,7 @@ describe("createSchemaOwnedAuth", () => {
         expect.assertions(4);
 
         const auth = await createSchemaOwnedAuth(d1, options, { provision, schema });
-        const { user } = await auth.api.signUpEmail({ body: { email: "ada@example.com", name: "Ada", password: PASSWORD } });
+        const { user } = await auth!.api.signUpEmail({ body: { email: "ada@example.com", name: "Ada", password: PASSWORD } });
 
         expect(user.email).toBe("ada@example.com");
         // The schema's own framework column: better-auth's migrator never creates it.
@@ -179,5 +195,27 @@ describe("createSchemaOwnedAuth", () => {
         } finally {
             second.close();
         }
+    });
+
+    it("returns null, provisions nothing and logs nothing when the schema declares none of the tables", async () => {
+        expect.assertions(3);
+
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+        await expect(createSchemaOwnedAuth(d1, options, { provision, schema: defineSchema({}) })).resolves.toBeNull();
+        expect(provision).not.toHaveBeenCalled();
+        expect(error).not.toHaveBeenCalled();
+    });
+
+    it("returns null and names what is missing when a column the options need is not declared", async () => {
+        expect.assertions(3);
+
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const plain = { ...options, plugins: [] };
+        const partial = defineSchema(asGlobal(authTables(resolveAuthOptions(plain))));
+
+        await expect(createSchemaOwnedAuth(d1, options, { provision, schema: partial })).resolves.toBeNull();
+        expect(provision).not.toHaveBeenCalled();
+        expect(String(error.mock.calls[0]?.[0])).toMatch(/Missing: .*user\.role.*authTables\(resolveAuthOptions\(options\)\)/u);
     });
 });

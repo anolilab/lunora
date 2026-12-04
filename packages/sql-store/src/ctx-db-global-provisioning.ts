@@ -29,6 +29,7 @@ import type { SchemaLike } from "@lunora/shard-engine";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
+import { memoizePromise } from "../../../shared/promise-memo";
 import { wantedGlobalColumns } from "./column-provisioning";
 import type { GlobalIndexSpec, LegacyColumnRewrite } from "./ctx-db-migrations";
 import {
@@ -440,21 +441,7 @@ const runSqlGlobalTableMigrationsOnce = (scope: object, exec: SqlCtxExec, schema
         sweepsByScope.set(scope, bySchema);
     }
 
-    let run = bySchema.get(schema);
-
-    if (run === undefined) {
-        const own = runSqlGlobalTableMigrations(exec, schema, dialect);
-
-        run = own;
-        bySchema.set(schema, own);
-        own.catch(() => {
-            if (bySchema.get(schema) === own) {
-                bySchema.delete(schema);
-            }
-        });
-    }
-
-    return run;
+    return memoizePromise(bySchema, schema, async () => runSqlGlobalTableMigrations(exec, schema, dialect));
 };
 
 export { columnNamesOfCreateTable, runSqlGlobalTableMigrations, runSqlGlobalTableMigrationsOnce };

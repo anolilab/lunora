@@ -1,40 +1,68 @@
+import type { SchemaFinding } from "@better-auth/core/db/internal";
+import { diffSchema, getExpectedSchema } from "@better-auth/core/db/internal";
+
 import { lunoraD1Adapter } from "./adapter";
 import type { AuthBackfills, AuthDataSchema, PrepareAuthDataOptions } from "./auth-data";
 import { prepareAuthData } from "./auth-data";
 import type { LunoraAuth, LunoraAuthOptions } from "./create-auth";
 import { createAuth, resolveAuthOptions } from "./create-auth";
-import { authCredentialTableNames, authTableNames } from "./data-port";
 import { d1Executor } from "./sql-store";
 
-/** The part of an app's Lunora schema the ownership check reads: each table's shard mode. */
-interface AuthOwnershipSchema {
-    readonly tables: Readonly<Record<string, { readonly shardMode?: { readonly backend?: string; readonly kind: string } }>>;
+/** The part of an app's Lunora schema the ownership check reads: each table's columns and shard mode. */
+interface AuthOwnershipSchema extends AuthDataSchema {
+    readonly tables: Readonly<
+        Record<string, { readonly shape: Readonly<Record<string, unknown>>; readonly shardMode?: { readonly backend?: string; readonly kind: string } }>
+    >;
 }
 
 /** Who creates the auth tables: the app's Lunora schema, better-auth's migrator, or a mix that needs fixing. */
-type AuthTableOwnership = { kind: "migrator" } | { kind: "mixed"; undeclared: string[] } | { kind: "schema" };
+type AuthTableOwnership = { kind: "migrator" } | { kind: "mixed"; missing: string[] } | { kind: "schema" };
+
+/** Columns every `.global()` table has besides its declared fields. */
+const FRAMEWORK_COLUMNS = ["id", "_creationTime"] as const;
+
+/** A finding as the name the developer declares: the table, or `table.column`. */
+const describeFinding = (finding: SchemaFinding): string => {
+    if (finding.kind === "missing-table") {
+        return finding.table;
+    }
+
+    return `${finding.table}.${finding.column}`;
+};
 
 /**
- * Decide who owns the tables `options` needs. A table is the schema's when it declares it as a D1 `.global()` table
- * (a `rateLimit` or plugin table counts, so declare `authTables(resolveAuthOptions(options))`). Every needed table
- * declared: `schema`. None: `migrator`. Some: `mixed`, which runs as `migrator` and names the tables the schema
- * lacks, because neither owner then creates the whole set.
+ * Decide who owns the tables the resolved options need, by the same comparison better-auth runs against a live database
+ * (`getExpectedSchema` + `diffSchema`, as `schema-check.ts` does), over the schema's D1 `.global()` tables instead. A
+ * table the app manages itself (`disableMigration`) is not compared. Every table and column present: `schema`. No
+ * migratable table declared: `migrator`. Anything else: `mixed`, which runs as `migrator` and names what is missing
+ * (`table` or `table.column`), because neither owner then creates the whole set.
  */
 const authTableOwnership = (options: LunoraAuthOptions, schema: AuthOwnershipSchema): AuthTableOwnership => {
-    const resolved = resolveAuthOptions(options);
-    const needed = [...new Set([...authTableNames(resolved), ...authCredentialTableNames(resolved)])];
-    const declared = (table: string): boolean => {
-        const mode = Object.hasOwn(schema.tables, table) ? schema.tables[table]?.shardMode : undefined;
+    const expected = getExpectedSchema(resolveAuthOptions(options));
+    const declared = Object.entries(schema.tables)
+        .filter(([, table]) => table.shardMode?.kind === "global" && table.shardMode.backend !== "hyperdrive")
+        .map(([name, table]) => {
+            return {
+                columns: [...FRAMEWORK_COLUMNS, ...Object.keys(table.shape)].map((column) => {
+                    return { hasDefault: true, name: column, nullable: true };
+                }),
+                name,
+            };
+        });
+    const findings = diffSchema(expected, declared);
 
-        return mode?.kind === "global" && mode.backend !== "hyperdrive";
-    };
-    const undeclared = needed.filter((table) => !declared(table));
-
-    if (undeclared.length === 0) {
+    if (findings.length === 0) {
         return { kind: "schema" };
     }
 
-    return undeclared.length === needed.length ? { kind: "migrator" } : { kind: "mixed", undeclared };
+    const migratable = Object.values(expected).filter((table) => table.disableMigrations !== true).length;
+    const missingTables = findings.filter((finding) => finding.kind === "missing-table").length;
+
+    if (missingTables === migratable) {
+        return { kind: "migrator" };
+    }
+
+    return { kind: "mixed", missing: findings.map((finding) => describeFinding(finding)) };
 };
 
 /** What {@link createSchemaOwnedAuth} runs before it builds the instance. */
@@ -42,28 +70,58 @@ interface SchemaOwnedAuthSettings {
     /** Skip a backfill the app runs itself. */
     backfills?: AuthBackfills;
 
-    /** Creates the schema's `.global()` tables; shared with the ctx-db's own sweep through the same scope. */
+    /** Creates the schema's `.global()` tables: `(executor) => runD1GlobalTableMigrations(executor, schema)` from `@lunora/d1`. Run once per isolate, shared with the adapter's statements. */
     provision: NonNullable<PrepareAuthDataOptions["provision"]>;
-    schema: AuthDataSchema;
+
+    /** The app's Lunora schema, the one that declares the auth tables. */
+    schema: AuthOwnershipSchema;
 }
 
 /**
- * The request instance for an app whose Lunora schema declares the auth tables: provision the tables, run the
- * data steps (no better-auth migrator), then build the instance over `lunoraD1Adapter` with the same
- * provisioning, which the executor memoises so the sweep runs once per isolate.
+ * The request instance for an app whose Lunora schema declares the auth tables, or `null` when it does not own them all.
+ *
+ * Owned means every table and column the resolved options need is declared as a D1 `.global()` table
+ * (`authTables(resolveAuthOptions(options))`). Then: provision the tables, run Lunora's data steps (no better-auth
+ * migrator), build the instance over `lunoraD1Adapter` with the same provisioning, which runs once per isolate across
+ * them. `null` means the migrator should own the tables: the schema declares none of them, or only some, in which case
+ * this logs what is missing once.
+ *
+ * The generated `defineApp().auth({ d1, options })` calls this; an app that mounts auth by hand calls it too, and
+ * falls back to `ensureMigrated` on `null`.
+ * @param binding The D1 binding that holds the tables.
+ * @param options The better-auth options; pass the same long-lived object on every call, the data steps are memoised on it.
+ * @param settings Provisioning, the schema, and the backfills to skip.
+ * @returns The instance, or `null` when the schema does not own the auth tables.
  */
 const createSchemaOwnedAuth = async (
     binding: Parameters<typeof d1Executor>[0],
     options: LunoraAuthOptions,
     settings: SchemaOwnedAuthSettings,
-): Promise<LunoraAuth> => {
+): Promise<LunoraAuth | null> => {
+    const ownership = authTableOwnership(options, settings.schema);
+
+    if (ownership.kind === "migrator") {
+        // eslint-disable-next-line unicorn/no-null -- `null`, not `undefined`, is the answer "the migrator owns the tables"
+        return null;
+    }
+
+    if (ownership.kind === "mixed") {
+        // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
+        console.error(
+            `[lunora] auth: the schema declares only some of what the auth options need, so better-auth's migrator runs instead. Missing: ${ownership.missing.join(", ")}. Declare authTables(resolveAuthOptions(options)) in the schema, with the same options, to own them all.`,
+        );
+
+        // eslint-disable-next-line unicorn/no-null -- see above
+        return null;
+    }
+
     const { provision } = settings;
 
     await prepareAuthData(d1Executor(binding), options, {
+        canonicalEmailBackfill: settings.backfills?.canonicalEmail,
+        invitationEmailBackfill: settings.backfills?.invitationEmail,
         provision,
         schema: settings.schema,
-        canonicalEmailBackfill: settings.backfills?.canonicalEmail ?? true,
-        invitationEmailBackfill: settings.backfills?.invitationEmail ?? true,
     });
 
     return createAuth({ ...options, database: lunoraD1Adapter(binding, { provision }) });

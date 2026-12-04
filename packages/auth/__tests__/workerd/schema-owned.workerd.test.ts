@@ -72,7 +72,7 @@ const ddl = async (table: string): Promise<string> => {
 const initIsolate = async (options: LunoraAuthOptions, schema: ReturnType<typeof schemaFor>) => {
     const binding = coldBinding();
 
-    return createSchemaOwnedAuth(
+    const auth = await createSchemaOwnedAuth(
         binding,
         { ...options },
         {
@@ -80,6 +80,12 @@ const initIsolate = async (options: LunoraAuthOptions, schema: ReturnType<typeof
             schema,
         },
     );
+
+    if (auth === null) {
+        throw new Error("the schema does not own the auth tables");
+    }
+
+    return auth;
 };
 
 describe("a schema-owned auth app on D1 in workerd", () => {

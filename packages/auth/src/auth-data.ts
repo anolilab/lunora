@@ -313,6 +313,15 @@ interface DataSteps {
     invitationEmails: boolean;
 }
 
+/** The steps for a set of backfill switches: each backfill runs unless switched off. The one place those defaults live. */
+const stepsFor = (backfills: AuthBackfills = {}, declaredColumns?: DeclaredColumns): DataSteps => {
+    return {
+        canonicalEmails: backfills.canonicalEmail ?? true,
+        declaredColumns,
+        invitationEmails: backfills.invitationEmail ?? true,
+    };
+};
+
 /** Every step, with the options as the declaration: what `ensureMigrated` runs. */
 const ALL_STEPS: DataSteps = { canonicalEmails: true, invitationEmails: true };
 
@@ -434,12 +443,16 @@ const prepareAuthData = async (executor: SqlExecutor, options: LunoraAuthOptions
         await provisionOnce(executor, settings.provision);
     }
 
-    await prepareAuthDataFor(options, executor, resolveAuthOptions(options), {
-        canonicalEmails: settings.canonicalEmailBackfill ?? true,
-        declaredColumns: settings.schema === undefined ? () => undefined : schemaColumns(settings.schema),
-        invitationEmails: settings.invitationEmailBackfill ?? true,
-    });
+    await prepareAuthDataFor(
+        options,
+        executor,
+        resolveAuthOptions(options),
+        stepsFor(
+            { canonicalEmail: settings.canonicalEmailBackfill, invitationEmail: settings.invitationEmailBackfill },
+            settings.schema === undefined ? () => undefined : schemaColumns(settings.schema),
+        ),
+    );
 };
 
 export type { AuthBackfills, AuthDataSchema, PrepareAuthDataOptions };
-export { backfillPass, dropLegacyIssuerOnce, prepareAuthData, prepareAuthDataFor };
+export { backfillPass, dropLegacyIssuerOnce, prepareAuthData, prepareAuthDataFor, stepsFor };

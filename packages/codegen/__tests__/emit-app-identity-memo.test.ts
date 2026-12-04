@@ -32,7 +32,11 @@ type Declaration = { options: (env: unknown) => { plugins?: { id: string }[]; se
 
 const defaultEnv = {};
 
-const prepare = async (memo: typeof memoizeIdentity = memoizeIdentity, authDeclaration?: Declaration): Promise<Built> => {
+const prepare = async (
+    memo: typeof memoizeIdentity = memoizeIdentity,
+    authDeclaration?: Declaration,
+    optionsReady: () => boolean = () => true,
+): Promise<Built> => {
     const source = emitApp({ ...baseOptions, hasAuth: true });
     const match = /(if \(options\.resolveIdentity\) \{\n[\s\S]*?\n {8}\})/u.exec(source);
 
@@ -68,7 +72,13 @@ const prepare = async (memo: typeof memoizeIdentity = memoizeIdentity, authDecla
                 store,
                 { resolveIdentity: inner },
                 env,
-                () => (authDeclaration === undefined ? {} : authDeclaration.options(env)),
+                () => {
+                    if (!optionsReady()) {
+                        return null;
+                    }
+
+                    return authDeclaration === undefined ? {} : authDeclaration.options(env);
+                },
                 effectiveCookieCache,
             ),
     };
@@ -118,6 +128,33 @@ describe("emitApp — identity memoisation", () => {
 
         expect(calls).toBe(2);
         await expect(resolve(withCookie("s=b"))).resolves.toStrictEqual({ userId: "u1" });
+    });
+
+    it("does not keep a memo built before auth init finished, so identity caching starts once it has", async () => {
+        expect.assertions(4);
+
+        const windows: number[] = [];
+        let ready = false;
+        const spyMemo = ((inner: Resolver, o: { ttlMs: number }) => {
+            windows.push(o.ttlMs);
+
+            return inner;
+        }) as unknown as typeof memoizeIdentity;
+        const { build } = await prepare(spyMemo, undefined, () => ready);
+        const store = new WeakMap<object, unknown>();
+        const env = {};
+
+        // A cron or queue event built the worker while the options were unavailable: no cache window.
+        build(() => Promise.resolve(null), env, store);
+
+        expect(windows).toStrictEqual([0]);
+        expect(store.has(env)).toBe(false);
+
+        ready = true;
+        build(() => Promise.resolve(null), env, store);
+
+        expect(windows).toStrictEqual([0, 60_000]);
+        expect(store.has(env)).toBe(true);
     });
 
     it("bypasses the cross-request cache when Cloudflare Access supplied the identity", async () => {
@@ -275,20 +312,6 @@ describe("emitApp — identity memoisation", () => {
 
             await expect(ttlFor(rolling, {})).resolves.toBe(60_000);
             await expect(ttlFor(undefined, {})).resolves.toBe(60_000);
-        });
-
-        it("falls back to per-request memoisation when the options callback throws", async () => {
-            expect.assertions(1);
-
-            const throwing: Declaration = {
-                options: () => {
-                    throw new Error("boom");
-                },
-            };
-
-            // A 60s fallback would keep a revoked session resolving for a minute under the
-            // strict preset; per-request is the safe default, and construction still succeeds.
-            await expect(ttlFor(throwing, {})).resolves.toBe(0);
         });
 
         it.each([

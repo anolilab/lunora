@@ -617,8 +617,9 @@ interface AuthOrganization {
 ### `AuthOwnershipSchema` (interface)
 
 ```ts
-interface AuthOwnershipSchema {
+interface AuthOwnershipSchema extends AuthDataSchema {
     readonly tables: Readonly<Record<string, {
+        readonly shape: Readonly<Record<string, unknown>>;
         readonly shardMode?: {
             readonly backend?: string;
             readonly kind: string;
@@ -710,19 +711,6 @@ interface AuthStore {
     remove: (model: string, where: ReadonlyArray<AuthWhereClause>) => Promise<number>;
     update: (model: string, where: ReadonlyArray<AuthWhereClause>, values: AuthRow) => Promise<AuthRow[]>;
 }
-```
-
-### `AuthTableOwnership` (type)
-
-```ts
-type AuthTableOwnership = {
-    kind: "migrator";
-} | {
-    kind: "mixed";
-    undeclared: string[];
-} | {
-    kind: "schema";
-};
 ```
 
 ### `AuthTeam` (interface)
@@ -1035,7 +1023,7 @@ interface ReadAuthAuditOptions {
 interface SchemaOwnedAuthSettings {
     backfills?: AuthBackfills;
     provision: NonNullable<PrepareAuthDataOptions["provision"]>;
-    schema: AuthDataSchema;
+    schema: AuthOwnershipSchema;
 }
 ```
 
@@ -1228,12 +1216,6 @@ const authDoSchemaStatements: (options: LunoraAuthOptions) => string[];
 const authTableNames: (options: LunoraAuthOptions) => string[];
 ```
 
-### `authTableOwnership` (const)
-
-```ts
-const authTableOwnership: (options: LunoraAuthOptions, schema: AuthOwnershipSchema) => AuthTableOwnership;
-```
-
 ### `authTables` (const)
 
 ```ts
@@ -1324,7 +1306,7 @@ const createMemoryAuthStore: () => AuthStore;
 ### `createSchemaOwnedAuth` (const)
 
 ```ts
-const createSchemaOwnedAuth: (binding: Parameters<typeof d1Executor>[0], options: LunoraAuthOptions, settings: SchemaOwnedAuthSettings) => Promise<LunoraAuth>;
+const createSchemaOwnedAuth: (binding: Parameters<typeof d1Executor>[0], options: LunoraAuthOptions, settings: SchemaOwnedAuthSettings) => Promise<LunoraAuth | null>;
 ```
 
 ### `createSignUpInvitation` (const)
@@ -2243,10 +2225,6 @@ Re-exported from `@lunora/auth` — signature tracked in that section.
 Re-exported from `@lunora/auth` — signature tracked in that section.
 
 ### `authTableNames` (const)
-
-Re-exported from `@lunora/auth` — signature tracked in that section.
-
-### `authTableOwnership` (const)
 
 Re-exported from `@lunora/auth` — signature tracked in that section.
 

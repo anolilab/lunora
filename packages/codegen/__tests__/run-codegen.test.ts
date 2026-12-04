@@ -2353,7 +2353,7 @@ export const buyReport = action.input({ url: v.string() }).action(async ({ args,
             // resolves through `idFromName` + `get` with no `getByName` fallback,
             // so both members have to be required at the declaration.
             expect(app).toContain("namespace?: Selector<Env, AuthNamespaceLike>;");
-            expect(app).toContain('import type { AuthNamespaceLike, LunoraAuth, LunoraAuthOptions } from "@lunora/auth";');
+            expect(app).toContain('import type { AuthBackfills, AuthNamespaceLike, LunoraAuth, LunoraAuthOptions } from "@lunora/auth";');
             expect(app).toContain("if (authDeclaration && authNamespace && authOptions) {");
 
             // Identity resolution becomes a call to the object, gated on the shared

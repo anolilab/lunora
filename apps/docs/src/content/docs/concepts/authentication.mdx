@@ -208,11 +208,11 @@ table the default durable rate limiter writes to.
 of each isolate it checks which of the tables the options need are D1 `.global()`
 tables in your schema:
 
-| Schema declares              | `.auth()` does                                                                                                                                                     |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| every table the options need | provisions them from the schema, runs the data steps below (no better-auth migrator), and serves through `lunoraD1Adapter`                                         |
-| none of them                 | runs better-auth's migrator, as in the previous section                                                                                                            |
-| some of them                 | runs the migrator and logs once which tables the schema lacks; declare `authTables(resolveAuthOptions(options))` in full, or none of it, so one party owns the set |
+| Schema declares                                   | `.auth()` does                                                                                                                                                                                               |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| every table and column the options need           | provisions them from the schema, runs the data steps below (no better-auth migrator), and serves through `lunoraD1Adapter`                                                                                   |
+| none of them                                      | runs better-auth's migrator, as in the previous section                                                                                                                                                      |
+| some of them (a table, or a column a plugin adds) | runs the migrator and logs once which tables and `table.column` the schema lacks; declare `authTables(resolveAuthOptions(options))` with the same options, in full, or none of it, so one party owns the set |
 
 The provisioning goes first, so a cron or queue event that is the first thing an
 isolate sees cannot make better-auth create the tables with its own column
@@ -232,17 +232,15 @@ code that needs the session API, JWKS or API-key verification without building a
 second instance. It resolves to `null` in Durable Object mode (better-auth runs
 inside the object) and rejects when the init failed.
 
-An app that mounts auth by hand instead skips better-auth's migrator and makes
-two calls:
+An app that mounts auth by hand makes one call, `createSchemaOwnedAuth`, which
+`.auth()` makes too:
 
 ```ts title="src/server/index.ts"
-import { createAuth, d1Executor, handleAuthRequest, lunoraD1Adapter, prepareAuthData } from "@lunora/auth";
-import { runD1GlobalTableMigrations } from "@lunora/d1";
+import { createSchemaOwnedAuth, handleAuthRequest } from "@lunora/auth";
+import { runD1GlobalTableMigrationsOnce } from "@lunora/d1";
 
 import { authOptions } from "../../lunora/auth";
 import schema from "../../lunora/schema";
-
-const provision = (exec) => runD1GlobalTableMigrations(exec, schema);
 
 // Built once per isolate: the data steps are memoised on this object.
 let options;
@@ -250,9 +248,15 @@ let options;
 export default {
     async fetch(request, env, ctx) {
         options ??= authOptions(env);
-        await prepareAuthData(d1Executor(env.DB), options, { provision, schema });
 
-        const auth = createAuth({ ...options, database: lunoraD1Adapter(env.DB, { provision }) });
+        const auth = await createSchemaOwnedAuth(env.DB, options, {
+            provision: (exec) => runD1GlobalTableMigrationsOnce(env.DB, exec, schema),
+            schema,
+        });
+        // `null`: the schema does not declare every table and column the options need
+        // (what is missing was logged), so run the migrator path instead.
+        if (!auth) return fallbackWorker.fetch(request, env, ctx);
+
         const authResponse = await handleAuthRequest(auth, request);
         if (authResponse) return authResponse;
 
@@ -261,24 +265,30 @@ export default {
 };
 ```
 
+It checks that every table and column the resolved options need is declared as a
+D1 `.global()` table, then provisions the tables, runs the data steps and builds
+the instance over `lunoraD1Adapter`. Hold the instance for the isolate rather
+than building it per request.
+
 - `provision` creates the `.global()` tables before auth's first statement.
   Lunora creates them lazily on first ORM access, and better-auth's SQL bypasses
   the ORM, so without it a fresh database fails with `no such table: rateLimit`.
-  It runs once per isolate per binding, shared by both calls; on a provisioned
-  database that is one catalog read.
-- `prepareAuthData` runs the data steps `ensureMigrated` runs after the migrator
-  (table below). None of them fails the request; each logs and resumes later.
-  Call it before building the auth instance, and pass the same long-lived
-  options object and settings every time: the work is memoised on them.
-- `schema` lets the `account.issuer` cleanup see the columns your schema
+  Scope it to the D1 binding (`runD1GlobalTableMigrationsOnce(env.DB, …)`): it then
+  runs once per isolate, shared with the `.global()` ctx-db's own provisioning.
+- The data steps are the ones `ensureMigrated` runs after the migrator (table
+  below). None of them fails the request; each logs and resumes later. Pass the
+  same long-lived options object every time: the work is memoised on it.
+- `schema` also lets the `account.issuer` cleanup see the columns your schema
   declares. Without it the cleanup never drops anything.
+- `backfills` skips a backfill you run yourself. To run the data steps alone, call
+  `prepareAuthData(d1Executor(env.DB), options, { provision, schema })`.
 
-| Step                                     | Reads                                        | Writes                                                                                                                                   | Destructive | Skip with                        | How to check it                                                                             |
-| ---------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------- | -------------------------------- | ------------------------------------------------------------------------------------------- |
-| `account.issuer` cleanup                 | the account table's columns and indexes      | drops `issuer` and the indexes over it, only when `schema` declares the account table without `issuer`                                   | yes         | omit `schema`                    | a present but undeclared column is logged with `legacyIssuerCleanupStatements()` as the fix |
-| Canonical-email backfill                 | `user` rows whose `emailCanonical` is `NULL` | fills `emailCanonical`; an address another account already holds stays `NULL` and is logged by id with the account that holds it         | no          | `canonicalEmailBackfill: false`  | `authBackfillStatus` (below); the resume position is in `__lunora_auth_backfill__`          |
-| Invitation-email backfill                | `signUpInvitation` rows                      | rewrites `email` to its canonical form; a clash with another invitation is left unchanged and logged by id                               | no          | `invitationEmailBackfill: false` | the warning lists the ids; position in `__lunora_auth_backfill__`                           |
-| Date conversion (`convertAuthDatesOnce`) | date columns of the auth tables              | rewrites ISO-string dates as epoch ms, and keeps converting for a day after the first clean run so a rollout's older isolates are caught | no          | not skippable                    | its record in `__lunora_auth_backfill__` holds the first clean run                          |
+| Step                                     | Reads                                        | Writes                                                                                                                                   | Destructive | Skip with                          | How to check it                                                                             |
+| ---------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ---------------------------------- | ------------------------------------------------------------------------------------------- |
+| `account.issuer` cleanup                 | the account table's columns and indexes      | drops `issuer` and the indexes over it, only when `schema` declares the account table without `issuer`                                   | yes         | omit `schema`                      | a present but undeclared column is logged with `legacyIssuerCleanupStatements()` as the fix |
+| Canonical-email backfill                 | `user` rows whose `emailCanonical` is `NULL` | fills `emailCanonical`; an address another account already holds stays `NULL` and is logged by id with the account that holds it         | no          | `backfills.canonicalEmail: false`  | `authBackfillStatus` (below); the resume position is in `__lunora_auth_backfill__`          |
+| Invitation-email backfill                | `signUpInvitation` rows                      | rewrites `email` to its canonical form; a clash with another invitation is left unchanged and logged by id                               | no          | `backfills.invitationEmail: false` | the warning lists the ids; position in `__lunora_auth_backfill__`                           |
+| Date conversion (`convertAuthDatesOnce`) | date columns of the auth tables              | rewrites ISO-string dates as epoch ms, and keeps converting for a day after the first clean run so a rollout's older isolates are caught | no          | not skippable                      | its record in `__lunora_auth_backfill__` holds the first clean run                          |
 
 ### Checking the backfills
 
