@@ -1520,7 +1520,9 @@ does not cover it. `--allow-destructive` is a confirmation, not a permission: a
 migrations-scoped admin token may only run `CREATE TABLE`, a `CREATE INDEX` that is
 not `UNIQUE`, and `ADD COLUMN`, so any other statement needs the root admin token
 (`MIGRATION_ROOT_REQUIRED` otherwise). `--dry-run` reports what `apply` would run. `--baseline` is for a
-database whose files predate tracking.
+database whose files predate tracking. `--baseline` and `--baseline-through` record
+files as applied without running them, so they always need the root admin token,
+even for additive files.
 
 `up`, `down` and `status` each take the migration id declared in
 `lunora/migrations.ts` — there is no "run everything pending" mode here;
@@ -1540,8 +1542,8 @@ retype, so the `DROP TABLE` / `DROP INDEX` statements and the hand-written
 block under "NOT auto-generated" are the parts worth applying. A file run by hand
 is not recorded on the worker, so record it afterwards with
 `lunora migrate apply --baseline-through <file>`, or a later `migrate apply` or
-`deploy --migrate` sends it again. Baselining marks every pending file up to and
-including that one as applied, so check with `lunora migrate status --sql` that
+`deploy --migrate` sends it again. Baselining needs the root admin token and marks
+every pending file up to and including that one as applied, so check with `lunora migrate status --sql` that
 every earlier file has already run.
 
 #### `lunora migrate d1-to-hyperdrive`
