@@ -216,8 +216,10 @@ changes need no step. `lunora migrate generate` writes a reviewable SQL file for
 D1-backed global tables. `lunora deploy --migrate` and `lunora migrate apply`
 send those files to the worker, which records each one it has run. A file that
 drops, renames, truncates or replaces data also needs `--migrate-allow-destructive`
-(deploy) or `--allow-destructive` (apply), and a statement beyond an additive one
-needs the root admin token. Those flags are the only confirmation for remote and
+(deploy) or `--allow-destructive` (apply). A migrations-scoped token may run only
+`CREATE TABLE`, a `CREATE INDEX` that is not `UNIQUE`, and `ADD COLUMN`; any other
+statement, including a `UNIQUE` index, a `DROP` or a row write, needs the root
+admin token, even with the destructive flag. Those flags are the only confirmation for remote and
 destructive SQL: show the user the files and the target and get their explicit
 approval first, and never add them on your own initiative. To run a file yourself instead:
 
