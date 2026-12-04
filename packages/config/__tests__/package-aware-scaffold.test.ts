@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { isSecretKeyName } from "../../../shared/secret-key";
-import { PACKAGE_SECRETS_REGISTRY, secretsForPackages } from "../src/package-secrets-registry";
+import { DEVELOPMENT_ONLY_SECRET_KEYS, MINTABLE_SECRET_KEYS, PACKAGE_SECRETS_REGISTRY, secretsForPackages } from "../src/package-secrets-registry";
 import { buildPackageSecretsBlock, ensureDevVariables, ensureDevVarsExample, isPlaceholderValue } from "../src/scaffold-dev-variables";
 
 /** Strip one layer of surrounding quotes from a raw value string. */
@@ -273,6 +273,16 @@ describe("ensureDevVarsExample", () => {
         expect.assertions(1);
 
         expect(ensureDevVarsExample(dir, ["@lunora/payment/dev"])).toContain("DEV_PAYMENT_WEBHOOK_SECRET");
+    });
+
+    it("marks the dev payment provider's secret development-only, yet still scaffolded and mintable", () => {
+        expect.assertions(4);
+
+        expect(DEVELOPMENT_ONLY_SECRET_KEYS.has("DEV_PAYMENT_WEBHOOK_SECRET")).toBe(true);
+        expect(MINTABLE_SECRET_KEYS.has("DEV_PAYMENT_WEBHOOK_SECRET")).toBe(true);
+        expect(ensureDevVarsExample(dir, ["@lunora/payment/dev"])).toContain("DEV_PAYMENT_WEBHOOK_SECRET");
+        // Only the entries marked so: a provider's real secret is never withheld from a deploy.
+        expect([...DEVELOPMENT_ONLY_SECRET_KEYS]).toStrictEqual(["DEV_PAYMENT_WEBHOOK_SECRET"]);
     });
 
     it("emits only the configured notify channel's secrets (#1039)", () => {
