@@ -159,17 +159,20 @@ const pathsByOptions = new WeakMap<object, ReadonlyArray<string>>();
 const authDiscoveryPathsFor = <Env>(source: LunoraAuthOptions | { options: (env: Env) => LunoraAuthOptions }, env?: Env): ReadonlyArray<string> => {
     // An `app.ts` written by an older codegen passes the `.auth()` declaration and the env, and its `options` returns synchronously.
     // Reading it that way keeps such a worker serving its discovery documents; the memo is then on the declaration, as it was.
-    const key: object = source;
+    // Read the memo first: calling the declaration's `options(env)` rebuilds every plugin, so a cache hit must not.
+    const cached = pathsByOptions.get(source);
+
+    if (cached !== undefined) {
+        return cached;
+    }
+
     const options =
         typeof (source as { options?: unknown }).options === "function"
             ? (source as { options: (env: Env | undefined) => LunoraAuthOptions }).options(env)
             : (source as LunoraAuthOptions);
-    let paths = pathsByOptions.get(key);
+    const paths = authDiscoveryPaths(options);
 
-    if (paths === undefined) {
-        paths = authDiscoveryPaths(options);
-        pathsByOptions.set(key, paths);
-    }
+    pathsByOptions.set(source, paths);
 
     return paths;
 };

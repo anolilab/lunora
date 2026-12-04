@@ -302,4 +302,15 @@ describe("discovery through createWorker, DO mode", () => {
         expect(authDiscoveryPathsFor(declaration, env)).toStrictEqual(fromOptions);
         expect(declaration.options).toHaveBeenCalledWith(env);
     });
+
+    // Calling the declaration's `options(env)` rebuilds every plugin, so a cached declaration must not call it again.
+    it("calls an older declaration's options only once, however often its paths are read", () => {
+        expect.assertions(2);
+
+        const declaration = { options: vi.fn<(env: unknown) => LunoraAuthOptions>(() => mcpOptions()) };
+        const first = authDiscoveryPathsFor(declaration, {});
+
+        expect(authDiscoveryPathsFor(declaration, {})).toBe(first);
+        expect(declaration.options).toHaveBeenCalledTimes(1);
+    });
 });
