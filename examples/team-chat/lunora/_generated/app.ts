@@ -372,6 +372,8 @@ class AppBuilder<Env extends object> {
             const binding = d1(env) as D1DatabaseLike;
             const owned = await createSchemaOwnedAuth(binding, resolvedOptions, {
                 backfills: this.authDeclaration.backfills,
+                // The schema's tables are served from the `.global()` binding; provisioning them over any other binding would split them.
+                schemaBinding: this.globalDeclaration?.d1(env) ?? null,
                 // The executor the ctx-db provisions through (retrying, metered), not the bare auth one; the scope stays the binding.
                 provision: async () => runD1GlobalTableMigrationsOnce(binding, buildExec(binding), schema as unknown as D1CtxDbOptions["schema"]),
                 schema,

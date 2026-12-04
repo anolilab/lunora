@@ -1,28 +1,27 @@
-import { runD1GlobalTableMigrationsOnce } from "@lunora/d1";
-import type { TableDefinition } from "@lunora/server";
-import { defineSchema, defineTable } from "@lunora/server";
-import { v } from "@lunora/values";
+import { getAuthTables } from "better-auth/db";
 import { env } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 
-import { lunoraD1Adapter } from "../../src/adapter";
+import { prepareAuthData } from "../../src/auth-data";
 import type { LunoraAuthOptions } from "../../src/create-auth";
-import { createAuth, resolveAuthOptions } from "../../src/create-auth";
-import { createMigrationAuth, ensureMigrated } from "../../src/migrate";
-import authTables from "../../src/schema";
+import { resolveAuthOptions } from "../../src/create-auth";
 import { authTableOwnership, createSchemaOwnedAuth } from "../../src/schema-owned";
+import type { SqlExecutor } from "../../src/sql-store";
+import { d1Executor } from "../../src/sql-store";
 
 /**
- * An app whose Lunora schema declares the auth tables, against a real D1 binding. What the generated `.auth()` runs for
- * such an app is `createSchemaOwnedAuth`, in the order it does there: the schema provisions first, then the data
- * steps, then the instance. A cold isolate is modelled by a new binding object and a new options object, the two keys
- * every once-per-isolate memo hangs on; the database underneath is the same one.
+ * The data steps of a schema-owned auth app against a real D1 binding. What the generated `.auth()` runs for such an
+ * app is `createSchemaOwnedAuth`: the schema provisions the tables first, then the data steps, then the instance. A
+ * cold isolate is modelled by a new binding object and a new options object, the two keys every once-per-isolate memo
+ * hangs on; the database underneath is the same one.
+ *
+ * What is left out is deliberate. The instance (`createAuth`) and the `.global()` sweep (`@lunora/d1`, which the Node
+ * suite runs) need none of D1's behaviour here, and importing them makes this file's module graph heavy enough that
+ * the pool's snapshot for the largest other file crosses the 32 MiB WebSocket message limit, which kills the worker
+ * ("Message is too large"). The tables are created by a small stand-in provision with the columns the schema declares.
  *
  * Each test owns a table-name prefix rather than a database: D1 storage is shared across the tests of a file.
  */
-
-// test-only credential for an in-memory better-auth instance, never a real secret
-const PASSWORD = "correct-horse-battery-staple"; // secret-scanner:allow
 
 const optionsFor = (prefix: string): LunoraAuthOptions => {
     return {
@@ -37,29 +36,50 @@ const optionsFor = (prefix: string): LunoraAuthOptions => {
     };
 };
 
-/** A new binding object over the same database: what a cold isolate gets from the platform. */
-const coldBinding = (): D1Database =>
-    ({
-        batch: (statements: D1PreparedStatement[]) => env.TEST_DB.batch(statements),
-        prepare: (query: string) => env.TEST_DB.prepare(query),
-    }) as unknown as D1Database;
+const COLUMN_TYPES: Record<string, string> = { boolean: "INTEGER", date: "REAL", number: "REAL", string: "TEXT" };
 
-/** The schema an app declares: every auth table `.global()`, `account` carrying an app column `issuer`. */
-const schemaFor = (options: LunoraAuthOptions, withIssuer: boolean) => {
-    const tables = authTables(resolveAuthOptions(options));
-    const account = tables[options.account?.modelName ?? "account"] as TableDefinition;
-    const declared: Record<string, TableDefinition> = {};
+interface DeclaredTable {
+    columns: string[];
+    ddl: string;
+}
 
-    for (const [name, table] of Object.entries(tables)) {
-        declared[name] =
-            withIssuer && table === account
-                ? defineTable({ ...table.shape, issuer: v.optional(v.string()) })
-                      .externallyManaged()
-                      .global()
-                : (table as unknown as { global: () => TableDefinition }).global();
+/** The tables the schema declares, as a `.global()` provisioning gives them: `id`, `_creationTime`, a typed column per field. */
+const declaredTables = (options: LunoraAuthOptions, accountIssuer: boolean): Record<string, DeclaredTable> => {
+    const declared: Record<string, DeclaredTable> = {};
+
+    for (const table of Object.values(getAuthTables(resolveAuthOptions(options)))) {
+        const fields = Object.entries(table.fields).map(([key, field]) => {
+            return { name: field.fieldName ?? key, type: COLUMN_TYPES[String(field.type)] ?? "TEXT" };
+        });
+
+        if (accountIssuer && table.modelName === options.account?.modelName) {
+            fields.push({ name: "issuer", type: "TEXT" });
+        }
+
+        const columns = [`"id" TEXT NOT NULL PRIMARY KEY`, `"_creationTime" REAL NOT NULL`, ...fields.map((field) => `"${field.name}" ${field.type}`)];
+
+        declared[table.modelName] = {
+            columns: ["id", "_creationTime", ...fields.map((field) => field.name)],
+            ddl: `CREATE TABLE IF NOT EXISTS "${table.modelName}" (${columns.join(", ")})`,
+        };
     }
 
-    return defineSchema(declared);
+    return declared;
+};
+
+/** The schema as `prepareAuthData` and the ownership check read it. */
+const schemaOf = (declared: Record<string, DeclaredTable>) => {
+    return {
+        tables: Object.fromEntries(
+            Object.entries(declared).map(([name, table]) => [
+                name,
+                {
+                    shape: Object.fromEntries(table.columns.filter((column) => column !== "id" && column !== "_creationTime").map((column) => [column, {}])),
+                    shardMode: { kind: "global" },
+                },
+            ]),
+        ),
+    };
 };
 
 const ddl = async (table: string): Promise<string> => {
@@ -68,64 +88,70 @@ const ddl = async (table: string): Promise<string> => {
     return row?.sql ?? "";
 };
 
-/** What one cold isolate runs for a schema-owned app. */
-const initIsolate = async (options: LunoraAuthOptions, schema: ReturnType<typeof schemaFor>) => {
-    const binding = coldBinding();
+/** What one cold isolate runs before it builds the instance: provision from the schema, then the data steps. Returns the statements in the order they ran. */
+const initIsolate = async (options: LunoraAuthOptions, declared: Record<string, DeclaredTable>): Promise<string[]> => {
+    const statements: string[] = [];
+    const binding = {
+        batch: (batch: D1PreparedStatement[]) => env.TEST_DB.batch(batch),
+        prepare: (query: string) => {
+            statements.push(query);
 
-    const auth = await createSchemaOwnedAuth(
-        binding,
-        { ...options },
-        {
-            provision: (exec) => runD1GlobalTableMigrationsOnce(binding, exec, schema as never),
-            schema,
+            return env.TEST_DB.prepare(query);
         },
-    );
+    } as unknown as D1Database;
+    const provision = async (executor: SqlExecutor): Promise<void> => {
+        for (const table of Object.values(declared)) {
+            // eslint-disable-next-line no-await-in-loop -- tables are created one after another, like the sequential sweep
+            await executor.run(table.ddl, []);
+        }
+    };
 
-    if (auth === null) {
-        throw new Error("the schema does not own the auth tables");
-    }
+    await prepareAuthData(d1Executor(binding), { ...options }, { provision, schema: schemaOf(declared) });
 
-    return auth;
+    return statements;
 };
 
 describe("a schema-owned auth app on D1 in workerd", () => {
     it("keeps an app column and its values across cold isolates", async () => {
         expect.assertions(4);
 
-        vi.spyOn(console, "error").mockImplementation(() => {});
-
         const options = optionsFor("owned_a");
-        const schema = schemaFor(options, true);
+        const declared = declaredTables(options, true);
 
-        expect(authTableOwnership(options, schema)).toStrictEqual({ kind: "schema" });
+        expect(authTableOwnership(options, schemaOf(declared))).toStrictEqual({ kind: "schema" });
 
-        const first = await initIsolate(options, schema);
-        const { user } = await first.api.signUpEmail({ body: { email: "ada@example.com", name: "Ada", password: PASSWORD } });
-
-        await env.TEST_DB.prepare(`UPDATE "owned_a_account" SET "issuer" = ? WHERE "userId" = ?`).bind("https://issuer.example", user.id).run();
+        await initIsolate(options, declared);
+        await env.TEST_DB.prepare(
+            `INSERT INTO "owned_a_user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "_creationTime") VALUES ('u1', 'Ada', 'ada@example.com', 0, 1, 1, 1)`,
+        ).run();
+        await env.TEST_DB.prepare(
+            `INSERT INTO "owned_a_account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt", "issuer", "_creationTime") VALUES ('a1', 'acc', 'github', 'u1', 1, 1, ?, 1)`,
+        )
+            .bind("https://issuer.example")
+            .run();
 
         // Two more cold isolates: the cleanup a migrator-owned app runs must not run here.
-        await initIsolate(options, schema);
-        await initIsolate(options, schema);
+        await initIsolate(options, declared);
+        await initIsolate(options, declared);
 
         await expect(ddl("owned_a_account")).resolves.toMatch(/"issuer"/u);
 
-        const row = await env.TEST_DB.prepare(`SELECT "issuer" AS issuer FROM "owned_a_account" WHERE "userId" = ?`).bind(user.id).first<{ issuer: string }>();
+        const row = await env.TEST_DB.prepare(`SELECT "issuer" AS issuer FROM "owned_a_account" WHERE "userId" = ?`).bind("u1").first<{ issuer: string }>();
 
         expect(row?.issuer).toBe("https://issuer.example");
         await expect(ddl("owned_a_user")).resolves.toMatch(/"_creationTime"/u);
     });
 
-    it("gives the schema's table shapes when the first event on a fresh database is a cron", async () => {
+    it("creates the tables from the schema before anything else reads them when the first event is a cron", async () => {
         expect.assertions(4);
 
-        vi.spyOn(console, "error").mockImplementation(() => {});
-
         const options = optionsFor("owned_b");
-        const schema = schemaFor(options, false);
+        const declared = declaredTables(options, false);
 
         // The generated `scheduled` entry awaits the same init a request does, and nothing has touched the database yet.
-        await initIsolate(options, schema);
+        const statements = await initIsolate(options, declared);
+
+        expect(statements[0]).toMatch(/^CREATE TABLE IF NOT EXISTS/u);
 
         const user = await ddl("owned_b_user");
 
@@ -133,29 +159,19 @@ describe("a schema-owned auth app on D1 in workerd", () => {
         // The schema's column type for a date, not the migrator's `date`.
         expect(user).toMatch(/"createdAt" REAL/u);
         expect(user).not.toMatch(/"createdAt" date/u);
-        await expect(ddl("owned_b_rateLimit")).resolves.toMatch(/"_creationTime"/u);
     });
 
-    it("leaves an app whose schema declares no auth table on better-auth's migrator, as before", async () => {
-        expect.assertions(5);
-
-        vi.spyOn(console, "error").mockImplementation(() => {});
+    it("leaves an app whose schema declares no auth table to better-auth's migrator, touching nothing", async () => {
+        expect.assertions(4);
 
         const options = optionsFor("migrated_c");
+        const provision = vi.fn<() => Promise<void>>(async () => {});
+        const empty = { tables: {} };
 
-        expect(authTableOwnership(options, defineSchema({}))).toStrictEqual({ kind: "migrator" });
-
-        // The migrator takes the platform's own binding: it recognises a D1 database by its class.
-        const requestAuth = createAuth({ ...options, database: lunoraD1Adapter(env.TEST_DB) });
-
-        await ensureMigrated(createMigrationAuth({ ...options, database: env.TEST_DB as never }));
-
-        const { user } = await requestAuth.api.signUpEmail({ body: { email: "grace@example.com", name: "Grace", password: PASSWORD } });
-
-        expect(user.email).toBe("grace@example.com");
-        // better-auth's shape: no Lunora framework column, a `date` column type.
-        await expect(ddl("migrated_c_user")).resolves.not.toMatch(/"_creationTime"/u);
-        await expect(ddl("migrated_c_user")).resolves.toMatch(/"createdAt" date/u);
-        await expect(ddl("migrated_c_account")).resolves.toMatch(/"accountId"/u);
+        expect(authTableOwnership(options, empty)).toStrictEqual({ kind: "migrator" });
+        await expect(createSchemaOwnedAuth(env.TEST_DB, options, { provision, schema: empty })).resolves.toBeNull();
+        expect(provision).not.toHaveBeenCalled();
+        // The migrator's own behaviour on D1 is covered by the legacy-issuer and convert-dates suites.
+        await expect(ddl("migrated_c_user")).resolves.toBe("");
     });
 });

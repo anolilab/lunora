@@ -238,4 +238,24 @@ describe("createSchemaOwnedAuth", () => {
         expect(error).toHaveBeenCalledTimes(2);
         expect(provision).not.toHaveBeenCalled();
     });
+
+    it("runs no provisioning and logs once when the schema's tables are served from another binding", async () => {
+        expect.assertions(4);
+
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const own = { ...options };
+        const settings = { provision, schema, schemaBinding: {} };
+
+        await expect(createSchemaOwnedAuth(d1, own, settings)).resolves.toBeNull();
+        await expect(createSchemaOwnedAuth(d1, own, settings)).resolves.toBeNull();
+
+        expect(provision).not.toHaveBeenCalled();
+        expect(String(error.mock.calls[0]?.[0])).toMatch(/different D1 binding.*\.global\(\)/u);
+    });
+
+    it("takes the schema path when the schema binding is the auth binding", async () => {
+        expect.assertions(1);
+
+        await expect(createSchemaOwnedAuth(d1, { ...options }, { provision, schema, schemaBinding: d1 })).resolves.not.toBeNull();
+    });
 });

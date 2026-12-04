@@ -243,6 +243,12 @@ import { runD1GlobalTableMigrationsOnce } from "@lunora/d1";
 import { authOptions } from "../../lunora/auth";
 import schema from "../../lunora/schema";
 
+// Creates the schema's `.global()` tables; scoped to the binding, so it runs once per isolate.
+const provision = (env) => (exec) => runD1GlobalTableMigrationsOnce(env.DB, exec, schema);
+
+// Each backfill runs unless switched off, for an app that runs its own.
+const backfills = { canonicalEmail: true, invitationEmail: true };
+
 // One init per isolate, held as a promise so concurrent first requests share it;
 // a failure is dropped so the next request retries.
 let authInit;
@@ -251,16 +257,13 @@ let options;
 const initAuth = async (env) => {
     options ??= authOptions(env);
 
-    const owned = await createSchemaOwnedAuth(env.DB, options, {
-        provision: (exec) => runD1GlobalTableMigrationsOnce(env.DB, exec, schema),
-        schema,
-    });
+    const owned = await createSchemaOwnedAuth(env.DB, options, { backfills, provision: provision(env), schema });
     if (owned) return owned;
 
     // The schema does not declare every table and column the options need (what is
     // missing was logged): better-auth's migrator owns the tables instead.
     const auth = createAuth({ ...options, database: lunoraD1Adapter(env.DB) });
-    await ensureMigrated(createMigrationAuth({ ...options, database: env.DB }));
+    await ensureMigrated(createMigrationAuth({ ...options, database: env.DB }), backfills);
 
     return auth;
 };
@@ -294,8 +297,28 @@ the instance over `lunoraD1Adapter`. The instance is held for the isolate, as ab
   same long-lived options object every time: the work is memoised on it.
 - `schema` also lets the `account.issuer` cleanup see the columns your schema
   declares. Without it the cleanup never drops anything.
-- `backfills` skips a backfill you run yourself. To run the data steps alone, call
-  `prepareAuthData(d1Executor(env.DB), options, { provision, schema })`.
+- `backfills` skips a backfill you run yourself (set it to `false`). It applies on
+  the migrator fallback too, as `ensureMigrated`'s second argument.
+
+To run the data steps on their own, without building the instance:
+
+```ts title="src/server/index.ts"
+import { d1Executor, prepareAuthData } from "@lunora/auth";
+import { runD1GlobalTableMigrationsOnce } from "@lunora/d1";
+
+import schema from "../../lunora/schema";
+
+const provision = (env) => (exec) => runD1GlobalTableMigrationsOnce(env.DB, exec, schema);
+
+// `options` is the same long-lived object on every call.
+export const prepareData = (env, options) =>
+    prepareAuthData(d1Executor(env.DB), options, {
+        canonicalEmailBackfill: true,
+        invitationEmailBackfill: true,
+        provision: provision(env),
+        schema,
+    });
+```
 
 | Step                                     | Reads                                        | Writes                                                                                                                                   | Destructive | Skip with                          | How to check it                                                                             |
 | ---------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ---------------------------------- | ------------------------------------------------------------------------------------------- |

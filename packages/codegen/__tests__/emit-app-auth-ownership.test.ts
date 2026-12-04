@@ -36,6 +36,7 @@ const FIXED_STUBS: Record<string, string> = {
         export const createSchemaOwnedAuth = async (binding, options, settings) => {
             trace().calls.push("schema-owned:" + JSON.stringify(settings.backfills ?? null) + ":" + options.marker);
             if (!trace().owned) return null;
+            if (settings.schemaBinding !== undefined && settings.schemaBinding !== binding) { trace().calls.push("binding-mismatch"); return null; }
             await settings.provision({});
             return { instance: "schema", options };
         };
@@ -251,6 +252,7 @@ describe("emitApp — which party owns the auth tables", () => {
             const { defineApp, trace } = await load(source, true);
             const app = defineApp()
                 .shard(() => namespace)
+                .global({ d1: () => binding })
                 .auth(declare({ backfills: { canonicalEmail: false } }))
                 .build();
             const auth = await app.getAuth({});
@@ -263,12 +265,55 @@ describe("emitApp — which party owns the auth tables", () => {
             await expect(app.getAuth({})).resolves.toBe(auth);
         });
 
+        it("hands the `.global()` binding to the helper, which owns the tables only when it is the auth binding", async () => {
+            expect.assertions(4);
+
+            const { defineApp, trace } = await load(source, true);
+            const app = defineApp()
+                .shard(() => namespace)
+                .global({ d1: () => binding })
+                .auth(declare())
+                .build();
+
+            await expect(app.getAuth({})).resolves.toMatchObject({ instance: "schema" });
+            expect(trace.calls).not.toContain("binding-mismatch");
+            expect(trace.scopes[0]).toBe(binding);
+            expect(trace.calls).toHaveLength(1);
+        });
+
+        it("runs the migrator when `.auth()` and `.global()` use different D1 bindings", async () => {
+            expect.assertions(3);
+
+            const { defineApp, trace } = await load(source, true);
+            const app = defineApp()
+                .shard(() => namespace)
+                .global({
+                    d1: () => {
+                        return { name: "app-db" };
+                    },
+                })
+                .auth(declare())
+                .build();
+
+            await expect(app.getAuth({})).resolves.toMatchObject({ instance: "migrator" });
+            expect(trace.calls).toContain("binding-mismatch");
+            // Nothing was provisioned over the auth binding.
+            expect(trace.scopes).toStrictEqual([]);
+        });
+
+        it("emits the global declaration's binding as the schema binding", () => {
+            expect.assertions(1);
+
+            expect(source).toContain("schemaBinding: this.globalDeclaration?.d1(env) ?? null,");
+        });
+
         it("builds a first cron event's auth through the same single-flighted init", async () => {
             expect.assertions(2);
 
             const { defineApp, trace } = await load(source, true);
             const app = defineApp()
                 .shard(() => namespace)
+                .global({ d1: () => binding })
                 .auth(declare())
                 .build();
 
