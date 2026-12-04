@@ -5,6 +5,7 @@
  */
 import { compareMoney, fromMoneyJSON, zeroMoney } from "../money";
 import { isPortalAction, subscriptionEvent } from "./dev-events";
+import type { Notice } from "./dev-pages";
 import { linkable, renderCheckoutPage, renderMessagePage, renderPortalPage } from "./dev-pages";
 import type { CheckoutRecord, CustomerRecord, DevStores } from "./dev-records";
 import { customerById, remainingToRefund } from "./dev-records";
@@ -64,40 +65,49 @@ const formField = (form: FormData, name: string): string => {
     return typeof value === "string" ? value : "";
 };
 
-/** Why the app's answer to a delivery is a failure, or `undefined` when it took the event. */
-const deliveryFailure = (result: Awaited<ReturnType<DevDeliver>>): string | undefined => {
-    if (result.status < 400 && result.applied) {
-        return undefined;
-    }
-
+/**
+ * What a delivery's answer means for the page. A real provider's state moves whether or not the app applied the
+ * event, so any answer below 400 is committed; `applied: false` is shown as a warning. From 400 up the app never
+ * took the delivery, so nothing is committed and the error is shown.
+ */
+const deliveryNotice = (result: Awaited<ReturnType<DevDeliver>>): Notice | undefined => {
     const reason = result.reason === undefined ? "" : `, ${result.reason}`;
 
-    return `The app did not take the event (webhook route answered ${String(result.status)}${reason}).`;
+    if (result.status >= 400) {
+        return { kind: "error", text: `The app's webhook route refused the event (status ${String(result.status)}${reason}). Nothing changed.` };
+    }
+
+    return result.applied
+        ? undefined
+        : { kind: "warning", text: `The app answered ${String(result.status)} but did not apply the event${reason}. The provider's state changed anyway.` };
 };
+
+/** An error is a bad gateway answer; a warning is still a page the developer is meant to read. */
+const noticeStatus = (notice: Notice): number => (notice.kind === "error" ? 502 : 200);
 
 const createDevHttp = (deps: DevHttpDependencies): ((request: Request, deliver: DevDeliver) => Promise<Response | undefined>) => {
     const { basePath, stores } = deps;
 
-    /** Deliver one event and commit it only when the app took it; the failure text otherwise. */
-    const send = async (event: DevPaymentEvent, deliver: DevDeliver): Promise<string | undefined> => {
+    /** Deliver one event and commit it unless the app refused the delivery (status 400 or above); what the page should say, if anything. */
+    const send = async (event: DevPaymentEvent, deliver: DevDeliver): Promise<Notice | undefined> => {
         const { commit, signed } = await deps.prepare(event);
-        const failure = deliveryFailure(await deliver(signed.body, signed.headers));
+        const notice = deliveryNotice(await deliver(signed.body, signed.headers));
 
-        if (failure === undefined) {
+        if (notice?.kind !== "error") {
             await commit();
         }
 
-        return failure;
+        return notice;
     };
 
-    const checkoutPage = async (checkout: CheckoutRecord, error?: string, status = 200): Promise<Response> => {
+    const checkoutPage = async (checkout: CheckoutRecord, notice?: Notice, status = 200): Promise<Response> => {
         const payment = checkout.mode === "payment" ? await stores.payments.get(checkout.id) : undefined;
 
         return page(
             renderCheckoutPage({
                 amount: checkout.amount === undefined ? undefined : fromMoneyJSON(checkout.amount),
                 baseAction: `${basePath}/checkout/${encodeURIComponent(checkout.id)}`,
-                error,
+                notice,
                 id: checkout.id,
                 mode: checkout.mode,
                 priceId: checkout.priceId,
@@ -132,35 +142,43 @@ const createDevHttp = (deps: DevHttpDependencies): ((request: Request, deliver: 
         const payment = checkout.status === "paid" && checkout.mode === "payment" ? await stores.payments.get(checkout.id) : undefined;
 
         if (payment === undefined || compareMoney(remainingToRefund(payment), zeroMoney(payment.amount.currency)) <= 0) {
-            return checkoutPage(checkout, "There is nothing to refund on this checkout.", 409);
+            return checkoutPage(checkout, { kind: "error", text: "There is nothing to refund on this checkout." }, 409);
         }
 
-        const failure = await send({ data: { referenceId: checkout.referenceId, sessionId: checkout.id }, type: "payment.refunded" }, deliver);
+        const notice = await send({ data: { referenceId: checkout.referenceId, sessionId: checkout.id }, type: "payment.refunded" }, deliver);
 
-        return failure === undefined ? redirect(`${basePath}/checkout/${encodeURIComponent(checkout.id)}`) : checkoutPage(checkout, failure, 502);
+        return notice === undefined
+            ? redirect(`${basePath}/checkout/${encodeURIComponent(checkout.id)}`)
+            : checkoutPage(checkout, notice, noticeStatus(notice));
     };
 
     /** Pay or fail an open checkout. The `paying` claim is saved before delivery, so a second click finds it taken. */
     const settleCheckout = async (checkout: CheckoutRecord, action: "fail" | "pay", deliver: DevDeliver): Promise<Response> => {
         await stores.checkouts.put(checkout.id, { ...checkout, status: "paying" });
 
-        let failure: string | undefined;
+        let notice: Notice | undefined;
 
         try {
-            failure = await send(await openCheckoutEvent(checkout, action), deliver);
+            notice = await send(await openCheckoutEvent(checkout, action), deliver);
         } catch (error) {
             await stores.checkouts.put(checkout.id, checkout);
 
             throw error;
         }
 
-        if (failure !== undefined) {
+        if (notice?.kind === "error") {
             await stores.checkouts.put(checkout.id, checkout);
 
-            return checkoutPage(checkout, failure, 502);
+            return checkoutPage(checkout, notice, noticeStatus(notice));
         }
 
-        await stores.checkouts.put(checkout.id, { ...checkout, status: action === "fail" ? "failed" : "paid" });
+        const settled: CheckoutRecord = { ...checkout, status: action === "fail" ? "failed" : "paid" };
+
+        await stores.checkouts.put(checkout.id, settled);
+
+        if (notice !== undefined) {
+            return checkoutPage(settled, notice);
+        }
 
         return redirect(action === "fail" ? `${basePath}/checkout/${encodeURIComponent(checkout.id)}` : checkout.successUrl);
     };
@@ -175,7 +193,7 @@ const createDevHttp = (deps: DevHttpDependencies): ((request: Request, deliver: 
         }
 
         if (checkout.status !== "open") {
-            return checkoutPage(checkout, `This checkout is already ${checkout.status}.`, 409);
+            return checkoutPage(checkout, { kind: "error", text: `This checkout is already ${checkout.status}.` }, 409);
         }
 
         if (action === "cancel") {
@@ -187,7 +205,7 @@ const createDevHttp = (deps: DevHttpDependencies): ((request: Request, deliver: 
         return settleCheckout(checkout, action, deliver);
     };
 
-    const portalPage = async (customerId: string, returnUrl: string | undefined, error?: string, status = 200): Promise<Response> => {
+    const portalPage = async (customerId: string, returnUrl: string | undefined, notice?: Notice, status = 200): Promise<Response> => {
         const customer = await customerById(stores, customerId);
 
         if (!customer) {
@@ -200,7 +218,7 @@ const createDevHttp = (deps: DevHttpDependencies): ((request: Request, deliver: 
             renderPortalPage({
                 baseAction: `${basePath}/portal/${encodeURIComponent(customerId)}`,
                 customerId,
-                error,
+                notice,
                 returnUrl,
                 subscriptions: loaded.flatMap((record) =>
                     record === undefined
@@ -233,17 +251,22 @@ const createDevHttp = (deps: DevHttpDependencies): ((request: Request, deliver: 
         const quantity = Number(formField(form, "quantity") || subscription.quantity);
 
         if (!isPortalAction(action) || (action === "change" && !(Number.isSafeInteger(quantity) && quantity >= 1))) {
-            return portalPage(customerId, returnUrl, "That action is not valid: check the action and that seats are a whole number of at least 1.", 400);
+            return portalPage(
+                customerId,
+                returnUrl,
+                { kind: "error", text: "That action is not valid: check the action and that seats are a whole number of at least 1." },
+                400,
+            );
         }
 
         const event = subscriptionEvent(action, subscription, {
             priceId: formField(form, "priceId").trim() || undefined,
             quantity: action === "change" ? quantity : undefined,
         });
-        const failure = await send(event, deliver);
+        const notice = await send(event, deliver);
 
-        if (failure !== undefined) {
-            return portalPage(customerId, returnUrl, failure, 502);
+        if (notice !== undefined) {
+            return portalPage(customerId, returnUrl, notice, noticeStatus(notice));
         }
 
         const carried = returnUrl === undefined ? "" : `?return=${encodeURIComponent(returnUrl)}`;

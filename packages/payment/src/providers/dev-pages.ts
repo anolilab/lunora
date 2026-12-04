@@ -23,6 +23,7 @@ const STYLE = [
     "body{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem}",
     ".banner{background:#fff3cd;border:1px solid #e0c36a;padding:.5rem 1rem;border-radius:.25rem}",
     ".error{background:#fde2e2;border:1px solid #d77;padding:.5rem 1rem;border-radius:.25rem}",
+    ".warning{background:#fff3cd;border:1px solid #c9a227;padding:.5rem 1rem;border-radius:.25rem}",
     "form{display:inline-block;margin:.25rem .25rem .25rem 0}section{border-top:1px solid #ccc;margin-top:1rem;padding-top:.5rem}",
     "input{width:12rem}",
 ].join("");
@@ -43,14 +44,28 @@ const hiddenFields = (fields: Readonly<Record<string, string>>): string =>
 const button = (action: string, label: string, fields: Readonly<Record<string, string>> = {}): string =>
     `<form method="post" action="${escapeHtml(action)}">${hiddenFields(fields)}<button type="submit">${escapeHtml(label)}</button></form>`;
 
-const errorBlock = (error: string | undefined): string => (error === undefined ? "" : `<p class="error" role="alert">${escapeHtml(error)}</p>`);
+/** A message above the page: an `error` the action failed with, or a `warning` for an action that went through but was not applied by the app. */
+interface Notice {
+    readonly kind: "error" | "warning";
+    readonly text: string;
+}
+
+const noticeBlock = (notice: Notice | undefined): string => {
+    if (notice === undefined) {
+        return "";
+    }
+
+    const role = notice.kind === "error" ? "alert" : "status";
+
+    return `<p class="${notice.kind}" role="${role}">${escapeHtml(notice.text)}</p>`;
+};
 
 interface CheckoutView {
     readonly amount?: Money;
     readonly baseAction: string;
-    readonly error?: string;
     readonly id: string;
     readonly mode: "payment" | "subscription";
+    readonly notice?: Notice;
     readonly priceId: string;
     readonly quantity: number;
     readonly referenceId: string;
@@ -79,7 +94,7 @@ const renderCheckoutPage = (view: CheckoutView): string => {
         actions = button(`${view.baseAction}/refund`, "Refund");
     }
 
-    return layout("Checkout", `${errorBlock(view.error)}<table>${rows}</table><p>${actions}</p>`);
+    return layout("Checkout", `${noticeBlock(view.notice)}<table>${rows}</table><p>${actions}</p>`);
 };
 
 interface PortalSubscriptionView {
@@ -93,7 +108,7 @@ interface PortalSubscriptionView {
 interface PortalView {
     readonly baseAction: string;
     readonly customerId: string;
-    readonly error?: string;
+    readonly notice?: Notice;
     readonly returnUrl?: string;
     readonly subscriptions: ReadonlyArray<PortalSubscriptionView>;
 }
@@ -178,9 +193,10 @@ const renderPortalPage = (input: PortalView): string => {
             : view.subscriptions.map((subscription) => portalSubscription(view, subscription)).join("");
     const back = view.returnUrl === undefined ? "" : `<p><a href="${escapeHtml(view.returnUrl)}">Back to the app</a></p>`;
 
-    return layout("Billing portal", `${errorBlock(view.error)}<p>Customer ${escapeHtml(view.customerId)}</p>${list}${back}`);
+    return layout("Billing portal", `${noticeBlock(view.notice)}<p>Customer ${escapeHtml(view.customerId)}</p>${list}${back}`);
 };
 
 const renderMessagePage = (title: string, message: string): string => layout(title, `<p>${escapeHtml(message)}</p>`);
 
+export type { Notice };
 export { linkable, renderCheckoutPage, renderMessagePage, renderPortalPage };

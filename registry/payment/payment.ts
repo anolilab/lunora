@@ -294,7 +294,7 @@ export const mySubscriptions = query.query(async ({ ctx }): Promise<Subscription
  */
 export const processWebhook = internalAction
     .input({ body: v.string(), headers: v.record(v.string(), v.string()) })
-    .action(async ({ args: { body, headers }, ctx }): Promise<{ applied: boolean; status: number }> => {
+    .action(async ({ args: { body, headers }, ctx }): Promise<{ applied: boolean; reason?: string; status: number }> => {
         // `handleWebhook` reads whichever header the configured adapter verifies with,
         // off the reconstructed request.
         const request = new Request("https://internal/payment/webhook", {
@@ -303,7 +303,8 @@ export const processWebhook = internalAction
             method: "POST",
         });
         const response = await ctx.payments.handleWebhook(request);
-        const result = (await response.json()) as { applied?: boolean };
+        const result = (await response.json()) as { applied?: boolean; reason?: string };
 
-        return { applied: result.applied ?? false, status: response.status };
+        // `reason` is what the dev payment provider's pages show when an event was not applied.
+        return { applied: result.applied ?? false, reason: result.reason, status: response.status };
     });

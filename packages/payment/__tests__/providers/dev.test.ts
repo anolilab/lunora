@@ -1,7 +1,10 @@
 import { createHmac } from "node:crypto";
 
+import type { HttpActionCtx } from "@lunora/server";
+import { httpAction, httpRouter } from "@lunora/server";
 import { describe, expect, it, vi } from "vitest";
 
+import type { LunoraPayment } from "../../src/create-payment";
 import { createPayment } from "../../src/create-payment";
 import { LunoraPaymentError } from "../../src/errors";
 import { asRecord, readBoolean, readString } from "../../src/json";
@@ -17,7 +20,17 @@ const BASE = "https://app.test";
 const SUCCESS = "https://app.test/billing/done";
 const CANCEL = "https://app.test/billing/back";
 
-const harness = (overrides: Partial<DevPaymentProviderOptions> = {}) => {
+/** The app's real webhook path: the same `handleWebhook` production runs. */
+const deliverVia =
+    (payment: LunoraPayment): DevDeliver =>
+    async (body, headers) => {
+        const response = await payment.handleWebhook(new Request(`${BASE}/payment/webhook`, { body, headers, method: "POST" }));
+        const result = asRecord(await response.json());
+
+        return { applied: readBoolean(result, "applied") === true, reason: readString(result, "reason"), status: response.status };
+    };
+
+const harness = (overrides: Partial<DevPaymentProviderOptions> = {}, facade: { singleSubscriptionPerReference?: boolean } = {}) => {
     const provider = createDevPaymentProvider({
         baseUrl: BASE,
         environment: "development",
@@ -27,14 +40,8 @@ const harness = (overrides: Partial<DevPaymentProviderOptions> = {}) => {
         ...overrides,
     });
     const store = new MemoryPaymentStore();
-    const payment = createPayment({ adapter: provider.adapter, authorize: () => true, store });
-    // The app's real webhook path: the same `handleWebhook` production runs.
-    const deliver = async (body: string, headers: Record<string, string>): Promise<{ applied: boolean; reason?: string; status: number }> => {
-        const response = await payment.handleWebhook(new Request(`${BASE}/payment/webhook`, { body, headers, method: "POST" }));
-        const result = asRecord(await response.json());
-
-        return { applied: readBoolean(result, "applied") === true, reason: readString(result, "reason"), status: response.status };
-    };
+    const payment = createPayment({ adapter: provider.adapter, authorize: () => true, store, ...facade });
+    const deliver = deliverVia(payment);
 
     return { deliver, payment, provider, store };
 };
@@ -569,8 +576,8 @@ describe("dev payment provider", () => {
             await expect(textOf(get(h, `/checkout/${checkout.id}`))).resolves.toContain("/refund");
         });
 
-        it("treats an event the app did not apply as a refusal, however it answered", async () => {
-            expect.assertions(2);
+        it("commits an event the app did not apply and warns on the page instead of redirecting", async () => {
+            expect.assertions(4);
 
             const h = harness();
             const ids = await subscribe(h);
@@ -580,9 +587,32 @@ describe("dev payment provider", () => {
                     return { applied: false, reason: "illegal_transition", status: 200 };
                 },
             );
+            const held = await h.provider.adapter.getSubscriptionStatus(ids.subscriptionId);
 
-            expect(response?.status).toBe(502);
+            expect(response?.status).toBe(200);
+            expect(response?.headers.get("location")).toBeNull();
             await expect(response?.text()).resolves.toContain("illegal_transition");
+            expect(held.state).toBe("paused");
+        });
+
+        it("commits a duplicate subscription the app stored, so it can be cancelled through the facade", async () => {
+            expect.assertions(5);
+
+            const h = harness({}, { singleSubscriptionPerReference: true });
+            const first = await subscribe(h);
+            const checkout = await h.payment.createCheckout({ mode: "subscription", priceId: "price_pro", referenceId: "user_1", successUrl: SUCCESS });
+            const response = await post(h, `/checkout/${checkout.id}/pay`);
+            const rows = await h.store.listSubscriptionsByReference("user_1");
+            const duplicate = rows.find((row) => row.id !== first.subscriptionId);
+
+            expect(response.status).toBe(200);
+            await expect(response.text()).resolves.toContain("duplicate_subscription");
+            expect(duplicate).toBeDefined();
+            await expect(textOf(get(h, `/checkout/${checkout.id}`))).resolves.toContain("paid");
+
+            const cancelled = await h.payment.cancelSubscription(duplicate?.id ?? "");
+
+            expect(cancelled.state).toBe("canceled");
         });
 
         it("claims a checkout before delivering, so a second pay during delivery creates no second subscription", async () => {
@@ -640,6 +670,41 @@ describe("dev payment provider", () => {
 
             await expect(subscriptionField(viaApi, apiIds.subscriptionId, "cancelAtPeriodEnd")).resolves.toBe(false);
             await expect(subscriptionField(viaPortal, portalIds.subscriptionId, "cancelAtPeriodEnd")).resolves.toBe(false);
+        });
+    });
+
+    describe("documented wiring", () => {
+        it("serves the pages from a second provider instance on a real router, over state shared with the shard's instance", async () => {
+            expect.assertions(6);
+
+            // The shard builds one instance (A, with the facade) and the HTTP route another (B, the pages).
+            const state = createMemoryDevPaymentState();
+            const make = () => createDevPaymentProvider({ baseUrl: BASE, environment: "development", state, webhookSecret: SECRET });
+            const a = make();
+            const b = make();
+            const store = new MemoryPaymentStore();
+            const payment = createPayment({ adapter: a.adapter, authorize: () => true, store });
+            const deliver = deliverVia(payment);
+            const app = httpRouter();
+            const servePages = httpAction(async (_ctx, request) => (await b.handle(request, deliver)) ?? new Response("Not found", { status: 404 }));
+
+            app.get("/payment/dev/*", servePages);
+            app.post("/payment/dev/*", servePages);
+
+            const dispatch = async (request: Request) => app.fetch(request, { __lunoraCtx: {} as HttpActionCtx });
+            const checkout = await payment.createCheckout({ mode: "subscription", priceId: "price_pro", referenceId: "user_1", successUrl: SUCCESS });
+            const page = await dispatch(new Request(checkout.url));
+            const paid = await dispatch(new Request(`${checkout.url}/pay`, { method: "POST" }));
+            const [row] = await store.listSubscriptionsByReference("user_1");
+            const status = await a.adapter.getSubscriptionStatus(row?.id ?? "");
+            const result = await reconcile({ adapter: a.adapter, singleSubscriptionPerReference: false, store, subscriptionIds: [row?.id ?? ""] });
+
+            expect(page.status).toBe(200);
+            expect(paid.status).toBe(303);
+            expect(paid.headers.get("location")).toBe(SUCCESS);
+            expect(status.state).toBe("active");
+            expect(result.checkedSubscriptions).toBe(1);
+            expect(result.updatedSubscriptions).toBe(0);
         });
     });
 
@@ -714,7 +779,7 @@ describe("dev payment provider", () => {
             });
 
             expect(response?.status).toBe(502);
-            await expect(response?.text()).resolves.toContain("webhook route answered 500");
+            await expect(response?.text()).resolves.toContain("webhook route refused the event (status 500");
             expect(response?.headers.get("location")).toBeNull();
         });
 
