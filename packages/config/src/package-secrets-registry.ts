@@ -279,6 +279,16 @@ const PACKAGE_SECRETS_REGISTRY: Readonly<Record<string, ReadonlyArray<SecretEntr
             placeholderValue: "<your-creem-webhook-secret>",
         },
     ],
+    // Development only: the dev provider refuses to build outside `development`, so this secret is
+    // never a production one. It signs the simulated webhooks the dev pages deliver.
+    "@lunora/payment/dev": [
+        {
+            description: "Signing secret for the dev payment provider's simulated webhooks. Any long random string; it is only used in development.",
+            docsUrl: "https://lunora.sh/docs/packages/payment/dev",
+            key: "DEV_PAYMENT_WEBHOOK_SECRET",
+            placeholderValue: "<any-long-random-string>",
+        },
+    ],
     "@lunora/payment/dodopayments": [
         {
             description: "Dodo Payments API key (bearer token) for the Dodo Payments adapter. Obtain at https://app.dodopayments.com/developer/api-keys",

@@ -167,6 +167,7 @@ const CONFIG_ONLY_SOURCES = [
     // import alone cannot say.
     ["usesPaymentAutumn", "@lunora/payment/autumn"],
     ["usesPaymentCreem", "@lunora/payment/creem"],
+    ["usesPaymentDev", "@lunora/payment/dev"],
     ["usesPaymentDodopayments", "@lunora/payment/dodopayments"],
     ["usesPaymentPolar", "@lunora/payment/polar"],
     ["usesPaymentStripe", "@lunora/payment/stripe"],
@@ -372,6 +373,8 @@ interface InferredBindings {
     usesPaymentAutumn: boolean;
     /** `@lunora/payment/creem` is imported → the Creem secrets in `.dev.vars` (no binding). */
     usesPaymentCreem: boolean;
+    /** `@lunora/payment/dev` is imported → the dev provider's webhook secret in `.dev.vars` (no binding). */
+    usesPaymentDev: boolean;
     /** `@lunora/payment/dodopayments` is imported → the Dodo Payments secrets in `.dev.vars` (no binding). */
     usesPaymentDodopayments: boolean;
     /** `@lunora/payment/polar` is imported → the Polar secrets in `.dev.vars` (no binding). */

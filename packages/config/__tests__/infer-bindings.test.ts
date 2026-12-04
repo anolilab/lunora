@@ -1059,6 +1059,18 @@ export { SupportAgentWorkflow } from "../../lunora/_generated/agents.js";
         expect(packages.filter((name) => name.startsWith("@lunora/payment/"))).toStrictEqual(["@lunora/payment/creem"]);
     });
 
+    it("reports the dev payment provider's subpath, so its webhook secret is scaffolded", async () => {
+        expect.assertions(1);
+
+        write("wrangler.jsonc", WRANGLER);
+        write("src/server/index.ts", ENTRY_SHARD_ONLY);
+        write("lunora/billing.ts", `import { createDevPaymentProvider } from "@lunora/payment/dev";\nexport const dev = createDevPaymentProvider;`);
+
+        const packages = secretSourcesFromBindings(await inferLunoraBindings({ projectRoot: root }));
+
+        expect(packages.filter((name) => name.startsWith("@lunora/payment/"))).toStrictEqual(["@lunora/payment/dev"]);
+    });
+
     it("does not infer payment for a project that does not import @lunora/payment", async () => {
         expect.assertions(1);
 

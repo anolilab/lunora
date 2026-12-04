@@ -269,6 +269,12 @@ describe("ensureDevVarsExample", () => {
         expect(content).toContain("AUTH_SECRET=");
     });
 
+    it("scaffolds the dev payment provider's webhook secret", () => {
+        expect.assertions(1);
+
+        expect(ensureDevVarsExample(dir, ["@lunora/payment/dev"])).toContain("DEV_PAYMENT_WEBHOOK_SECRET");
+    });
+
     it("emits only the configured notify channel's secrets (#1039)", () => {
         expect.assertions(2);
 

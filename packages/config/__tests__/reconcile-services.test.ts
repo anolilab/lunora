@@ -39,6 +39,7 @@ const inferred = (services: ServiceBindingIR[] | undefined): InferredBindings =>
         usesRequestSecretTool: false,
         usesPaymentAutumn: false,
         usesPaymentCreem: false,
+        usesPaymentDev: false,
         usesPaymentDodopayments: false,
         usesPaymentPolar: false,
         usesPayments: false,

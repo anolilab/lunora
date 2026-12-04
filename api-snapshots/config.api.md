@@ -894,6 +894,7 @@ interface InferredBindings {
     usesNotifyWebPush: boolean;
     usesPaymentAutumn: boolean;
     usesPaymentCreem: boolean;
+    usesPaymentDev: boolean;
     usesPaymentDodopayments: boolean;
     usesPaymentPolar: boolean;
     usesPayments: boolean;
