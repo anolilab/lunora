@@ -1,3 +1,7 @@
+## @lunora/mail [1.0.0-alpha.143](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.142...@lunora/mail@1.0.0-alpha.143) (2026-12-04)
+
+- feat(payment)!: gate the dev provider on the shared dev rule (#1841)
+
 ## @lunora/mail [1.0.0-alpha.142](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.141...@lunora/mail@1.0.0-alpha.142) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

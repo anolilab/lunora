@@ -1,3 +1,7 @@
+## @lunora/payment [1.0.0-alpha.286](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.285...@lunora/payment@1.0.0-alpha.286) (2026-12-04)
+
+- feat(payment)!: gate the dev provider on the shared dev rule (#1841)
+
 ## @lunora/payment [1.0.0-alpha.285](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.284...@lunora/payment@1.0.0-alpha.285) (2026-12-04)
 
 - feat(payment): add an offline dev payment provider (#1838)

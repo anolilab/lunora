@@ -1,3 +1,7 @@
+## @lunora/platform-node [1.0.0-alpha.235](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.234...@lunora/platform-node@1.0.0-alpha.235) (2026-12-04)
+
+- feat(payment)!: gate the dev provider on the shared dev rule (#1841)
+
 ## @lunora/platform-node [1.0.0-alpha.234](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.233...@lunora/platform-node@1.0.0-alpha.234) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
