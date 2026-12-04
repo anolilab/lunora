@@ -113,7 +113,7 @@ installed item's README and the package's `docs/` for the API.
 | Durable AI agents (tool loops, HITL, memory)  | `@lunora/agent` (`defineAgent`)                            |
 | Workers AI / RAG                              | `lunora add ai` → `@lunora/ai` (`ctx.ai`, `defineRag`)     |
 | Feature flags (OpenFeature)                   | `lunora add flags` → `@lunora/flags` (`ctx.flags`)         |
-| Payments (Stripe / Polar)                     | `lunora add payment` → `@lunora/payment`                   |
+| Payments (Stripe / Polar / offline dev)       | `lunora add payment` → `@lunora/payment`                   |
 | Agent payments (x402)                         | `@lunora/x402`                                             |
 | Push / in-app / webhook notifications         | `@lunora/notify` (`ctx.notify`, `ctx.push`)                |
 | Rate limiting                                 | `lunora add ratelimit` → `@lunora/ratelimit`               |

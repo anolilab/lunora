@@ -268,7 +268,9 @@ wrangler secret put AUTH_SECRET --env production
 wrangler secret put RESEND_API_KEY --env production
 ```
 
-Or push everything from `.dev.vars` at once with `lunora env push --yes`.
+Or push everything from `.dev.vars` at once with `lunora env push --yes`; it
+skips development-only keys such as `DEV_PAYMENT_WEBHOOK_SECRET`, which no
+deployed Worker reads.
 `--prod` targets the production environment and pushes `.dev.vars.production`
 instead, the file `lunora deploy --env production` records generated secrets in
 (see [Environments](/docs/concepts/environments)). Pipe a freshly generated value
