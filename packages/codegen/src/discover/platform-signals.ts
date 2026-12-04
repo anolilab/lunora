@@ -196,14 +196,22 @@ const isAppBuilderType = (node: Node): boolean => {
 
 /**
  * True when the identifier `root` names the app factory: it is spelled
- * `defineApp` and is not a local binding of that name. An import, or a name
- * the file never declares, still counts.
+ * `defineApp` and is not a local binding of that name, or it is an import of
+ * `defineApp` under another name. An import, or a name the file never
+ * declares, still counts.
  */
-const isAppFactory = (root: Node): boolean =>
-    root.getText() === APP_FACTORY &&
-    (root.getSymbol()?.getDeclarations() ?? []).every(
-        (declaration) => Node.isImportSpecifier(declaration) || Node.isImportClause(declaration) || isGeneratedAppDeclaration(declaration),
+const isAppFactory = (root: Node): boolean => {
+    const declarations = root.getSymbol()?.getDeclarations() ?? [];
+
+    if (declarations.some((declaration) => Node.isImportSpecifier(declaration) && declaration.getName() === APP_FACTORY)) {
+        return true;
+    }
+
+    return (
+        root.getText() === APP_FACTORY &&
+        declarations.every((declaration) => Node.isImportSpecifier(declaration) || Node.isImportClause(declaration) || isGeneratedAppDeclaration(declaration))
     );
+};
 
 /**
  * True when `receiver` denotes the app builder by name: a chain rooted at
