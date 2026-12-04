@@ -424,4 +424,37 @@ const runSqlGlobalTableMigrations = async (exec: SqlCtxExec, schema: SchemaLike,
     await provisionGlobalTablesSequentially(exec, schema, dialect, deferred);
 };
 
-export { columnNamesOfCreateTable, runSqlGlobalTableMigrations };
+/** The base sweep per scope and schema: in flight or done. A rejected run is evicted so the next caller retries. */
+const sweepsByScope = new WeakMap<object, WeakMap<object, Promise<void>>>();
+
+/**
+ * Run {@link runSqlGlobalTableMigrations} once per `scope` (the database binding) and `schema`, sharing the run
+ * with concurrent callers. The ctx-db's own provisioning and an auth path that provisions before it
+ * (`createSchemaOwnedAuth`) go through this, so a database's catalog is swept once per isolate between them.
+ */
+const runSqlGlobalTableMigrationsOnce = (scope: object, exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect): Promise<void> => {
+    let bySchema = sweepsByScope.get(scope);
+
+    if (bySchema === undefined) {
+        bySchema = new WeakMap();
+        sweepsByScope.set(scope, bySchema);
+    }
+
+    let run = bySchema.get(schema);
+
+    if (run === undefined) {
+        const own = runSqlGlobalTableMigrations(exec, schema, dialect);
+
+        run = own;
+        bySchema.set(schema, own);
+        own.catch(() => {
+            if (bySchema.get(schema) === own) {
+                bySchema.delete(schema);
+            }
+        });
+    }
+
+    return run;
+};
+
+export { columnNamesOfCreateTable, runSqlGlobalTableMigrations, runSqlGlobalTableMigrationsOnce };

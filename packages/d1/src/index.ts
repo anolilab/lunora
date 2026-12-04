@@ -17,6 +17,7 @@ export {
     runD1AggregateMigrations,
     runD1CdcMigration,
     runD1GlobalTableMigrations,
+    runD1GlobalTableMigrationsOnce,
     runD1RankMigrations,
     runD1SearchMigrations,
     sweepD1CdcRetention,
