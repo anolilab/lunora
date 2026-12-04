@@ -13,6 +13,10 @@ interface Subscription {
 }
 
 const subscriptions = vi.hoisted(() => [] as Subscription[]);
+/** The `fetch` the mocked client was configured with; a test swaps it to model a different client. */
+const currentFetch = vi.hoisted(() => {
+    return { value: undefined as typeof fetch | undefined };
+});
 
 // Only `subscribeLiveTopic` is replaced; the rest of `@lunora/client` stays real.
 vi.mock(import("@lunora/client"), async (importOriginal) => {
@@ -34,7 +38,7 @@ vi.mock(import("@lunora/client"), async (importOriginal) => {
 vi.mock(import("../src/lunora-provider"), async (importOriginal) => {
     const actual = await importOriginal();
 
-    return { ...actual, useLunora: () => ({ url: "https://api.test" }) as never };
+    return { ...actual, useLunora: () => ({ configuredFetch: currentFetch.value, url: "https://api.test" }) as never };
 });
 
 const URL = "https://api.test/live/posts/connect";
@@ -58,6 +62,7 @@ const subscriptionAt = (index: number): Subscription => {
 describe(useLiveTopic, () => {
     beforeEach(() => {
         subscriptions.length = 0;
+        currentFetch.value = undefined;
         vi.mocked(subscribeLiveTopic).mockClear();
     });
 
@@ -68,6 +73,31 @@ describe(useLiveTopic, () => {
 
         expect(subscribeLiveTopic).toHaveBeenCalledTimes(1);
         expect(subscribeLiveTopic).toHaveBeenCalledWith(expect.objectContaining({ topic: "post:1", url: URL, withCredentials: true }));
+    });
+
+    it("resubscribes when the client's configured fetch changes, but not for a new callback identity", () => {
+        expect.hasAssertions();
+
+        const first = vi.fn<typeof fetch>();
+        const second = vi.fn<typeof fetch>();
+
+        currentFetch.value = first;
+
+        const { rerender } = renderHook(({ onEvent }) => useLiveTopic(ref("post:1"), { onEvent }), { initialProps: { onEvent: () => undefined } });
+
+        expect(subscribeLiveTopic).toHaveBeenCalledTimes(1);
+        expect(subscriptionAt(0).options.fetch).toBe(first);
+
+        rerender({ onEvent: () => undefined });
+
+        expect(subscribeLiveTopic).toHaveBeenCalledTimes(1);
+
+        currentFetch.value = second;
+        rerender({ onEvent: () => undefined });
+
+        expect(subscribeLiveTopic).toHaveBeenCalledTimes(2);
+        expect(subscriptionAt(1).options.fetch).toBe(second);
+        expect(subscriptionAt(0).unsubscribe).toHaveBeenCalledTimes(1);
     });
 
     it("unsubscribes on unmount", () => {

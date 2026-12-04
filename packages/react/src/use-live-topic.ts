@@ -47,7 +47,7 @@ function useLiveTopic<Payload>(topic: LiveTopicRef<Payload>, options: UseLiveTop
     // Anything that changes which stream is opened lands in `connectionKey`; the callbacks are left
     // out so their identity never matters, and `stableWireKey` ignores property order, so the same
     // headers in a new order do not resubscribe.
-    const { headers, maxDelayMs, retryDelay, sessionKey, topic: wireTopic, url, withCredentials } = subscription;
+    const { fetch: configuredFetch, headers, maxDelayMs, retryDelay, sessionKey, topic: wireTopic, url, withCredentials } = subscription;
     const connectionKey = stableWireKey({ headers, maxDelayMs, retryDelay, sessionKey, topic: wireTopic, url, withCredentials });
 
     const [state, setState] = useState<LiveTopicState>();
@@ -86,8 +86,8 @@ function useLiveTopic<Payload>(topic: LiveTopicRef<Payload>, options: UseLiveTop
             // returns to this topic before the next event arrives.
             setState(undefined);
         };
-        // react-doctor-disable-next-line react-doctor/exhaustive-deps -- intentional: the subscription re-opens on `connectionKey`, a key over every connection field (url, topic, credentials, retry tuning, headers, sessionKey). The field values are read from `latestRef`, so a caller passing a fresh `headers` literal with the same content does not resubscribe. The callbacks are read through `latestRef` too, so their identity never resubscribes.
-    }, [connectionKey]);
+        // react-doctor-disable-next-line react-doctor/exhaustive-deps -- intentional: the subscription re-opens on `connectionKey`, a key over every connection field (url, topic, credentials, retry tuning, headers, sessionKey), and on the client's configured `fetch`, which is a function and so cannot be part of the key. The field values are read from `latestRef`, so a caller passing a fresh `headers` literal with the same content does not resubscribe. The callbacks are read through `latestRef` too, so their identity never resubscribes.
+    }, [connectionKey, configuredFetch]);
 
     return { error: current?.error, lastEvent: current?.lastEvent as Payload | undefined };
 }
