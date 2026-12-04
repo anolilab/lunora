@@ -266,6 +266,7 @@ const runAddCommand = async (options: AddCommandOptions): Promise<AddCommandResu
         const familySpecifiers = planFamilySpecifiers(
             items.map((item) => item.manifest),
             cwd,
+            logger,
         );
 
         for (const { manifest } of items) {

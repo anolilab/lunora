@@ -494,13 +494,87 @@ describe("lunora add", () => {
                 }
             });
 
-            it("stops for a catalog reference when no workspace catalog has a better-auth entry", () => {
-                expect.assertions(2);
+            it("falls back to the registry's version, with a warning, when no catalog can be read", () => {
+                expect.assertions(3);
 
                 writeApp("catalog:");
 
-                expect(() => addPasskey()).toThrow(/declare better-auth with a version or a range/iu);
-                expect(readDeps()).not.toHaveProperty("@better-auth/passkey");
+                const { lines, logger } = makeLogger();
+
+                planFamilySpecifiers([{ deps: { "@better-auth/passkey": "1.7.29" }, files: [], name: "x" }], workdir, logger);
+                applyDeps({ "@better-auth/passkey": "1.7.29" }, workdir, makeLogger().logger);
+
+                expect(lines.join("\n")).toMatch(
+                    /@better-auth\/passkey: better-auth is declared as "catalog:".*Align @better-auth\/passkey with better-auth manually/u,
+                );
+                expect(lines.join("\n")).not.toContain("pnpm-workspace.yaml");
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.29");
+            });
+
+            it("reads a Bun catalog from the root package.json", () => {
+                expect.assertions(1);
+
+                writeFileSync(
+                    join(workdir, "package.json"),
+                    JSON.stringify({
+                        dependencies: { "better-auth": "catalog:" },
+                        name: "demo",
+                        workspaces: { catalog: { "better-auth": "1.7.28" }, packages: ["."] },
+                    }),
+                    "utf8",
+                );
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
+            });
+
+            it("checks a reused catalog version and a written range against an item's minimum", () => {
+                expect.assertions(2);
+
+                const needs = [{ deps: { "@better-auth/passkey": "^1.7.29" }, files: [], name: "needy" } as never];
+
+                writeApp("catalog:auth");
+                writeCatalog('catalogs:\n    auth:\n        better-auth: 1.7.28\n        "@better-auth/passkey": 1.7.28\n');
+
+                expect(() => planFamilySpecifiers(needs, workdir)).toThrow(/needy needs @better-auth\/passkey .*would give it 1\.7\.28/u);
+
+                writeApp("^1.7.20");
+
+                expect(() => planFamilySpecifiers(needs, workdir)).toThrow(/would give it 1\.7\.20/u);
+            });
+
+            it("stops the node_modules walk at the workspace root", () => {
+                expect.assertions(1);
+
+                const workspace = join(workdir, "ws");
+                const app = join(workspace, "app");
+
+                mkdirSync(app, { recursive: true });
+                writeFileSync(join(workspace, "package.json"), JSON.stringify({ name: "ws", workspaces: ["app"] }), "utf8");
+                writeFileSync(join(app, "package.json"), JSON.stringify({ dependencies: { "better-auth": "^1.7.20" }, name: "app" }), "utf8");
+                // A stray copy above the boundary.
+                install("1.7.28");
+                applyDeps({ "@better-auth/passkey": "1.7.29" }, app, makeLogger().logger);
+
+                expect(
+                    (JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as { dependencies: Record<string, string> }).dependencies[
+                        "@better-auth/passkey"
+                    ],
+                ).toBe("^1.7.20");
+            });
+
+            it.each([
+                [">=1.7.16 <2.0.0-0", "1.8.0-beta.1", ">=1.7.16 <2.0.0-0"],
+                ["^1.7.20", "1.7.28", "1.7.28"],
+                [">=1.8.0-beta.1", "1.8.0-beta.2", "1.8.0-beta.2"],
+            ])("decides prerelease intent from the comparators: %s with installed %s writes %s", (declared, installed, expected) => {
+                expect.assertions(1);
+
+                writeApp(declared);
+                install(installed);
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe(expected);
             });
 
             it.each(["workspace:*", "latest", "file:../better-auth", "https://example.com/better-auth.tgz"])("refuses %s", (declared) => {
