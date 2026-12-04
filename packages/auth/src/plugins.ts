@@ -62,6 +62,12 @@
 export { default as apiKey } from "./api-key";
 
 /**
+ * Fills a new session's `activeOrganizationId` from the user's memberships, so an
+ * org-scoped app opens on an organization after sign-in. Lunora's own.
+ */
+export { default as defaultActiveOrganization } from "./default-active-organization";
+
+/**
  * Close self-serve sign-up to invited addresses only: an account is created only
  * for an email an administrator has invited with `createSignUpInvitation`.
  * Declares the `signUpInvitation` table it reads. Lunora's own, not a better-auth

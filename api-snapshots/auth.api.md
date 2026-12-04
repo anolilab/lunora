@@ -1750,6 +1750,12 @@ Re-exported from `@better-auth/mcp` — signature tracked at its source.
 
 Re-exported from `better-auth` — signature tracked at its source.
 
+### `defaultActiveOrganization` (const)
+
+```ts
+const defaultActiveOrganization: () => BetterAuthPlugin;
+```
+
 ### `deviceAuthorization` (const)
 
 Re-exported from `better-auth` — signature tracked at its source.
