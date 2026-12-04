@@ -86,7 +86,7 @@ describe("createQueueCaptureSink", () => {
     });
 
     it("warns once that captured messages have nowhere to go without SHARD or the admin token", async () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         // The warning is once per isolate, so a fresh module keeps an earlier test from having used it up.
         vi.resetModules();
@@ -95,9 +95,13 @@ describe("createQueueCaptureSink", () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
         try {
-            await freshSink({})([record()]);
+            const ns = namespace();
+
+            // A blank token is as good as none: no fetch with an empty bearer, and the warning still fires.
+            await freshSink({ LUNORA_ADMIN_TOKEN: "", SHARD: { get: ns.get, idFromName: ns.idFromName } })([record()]);
             await freshSink({})([record()]);
 
+            expect(ns.fetch).not.toHaveBeenCalled();
             expect(warn).toHaveBeenCalledTimes(1);
             expect(String(warn.mock.calls[0]?.[0])).toContain("LUNORA_ADMIN_TOKEN");
         } finally {

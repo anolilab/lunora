@@ -118,7 +118,8 @@ const createQueueCaptureSink = (env: QueueEnv, options: QueueCaptureOptions = {}
         }
 
         const binding = env["SHARD"] as DurableObjectNamespaceLike | undefined;
-        const adminToken = typeof env["LUNORA_ADMIN_TOKEN"] === "string" ? env["LUNORA_ADMIN_TOKEN"] : undefined;
+        // An empty token (a blank `.dev.vars` line) can authenticate nothing, so it counts as missing.
+        const adminToken = typeof env["LUNORA_ADMIN_TOKEN"] === "string" && env["LUNORA_ADMIN_TOKEN"] !== "" ? env["LUNORA_ADMIN_TOKEN"] : undefined;
 
         if (binding === undefined || adminToken === undefined) {
             if (!warnedNoCaptureTarget) {
