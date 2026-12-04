@@ -44,5 +44,5 @@ const VERSION: string = (createRequire(import.meta.url)("../package.json") as { 
 // adopters, publishes three values; this package has none yet.
 export type { CompilerLike } from "./compiler";
 export { LunoraRspackPlugin } from "./plugin";
-export type { LunoraRspackOptions } from "./types";
+export type { LunoraRspackOptions, ResolvedLunoraRspackOptions } from "./types";
 export { lunoraRspack, VERSION };
