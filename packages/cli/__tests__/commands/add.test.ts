@@ -237,14 +237,83 @@ describe("lunora add", () => {
                 expect(readDeps()["better-auth"]).toBe("catalog:auth");
             });
 
-            it("writes the catalog's better-auth version when the catalog has no entry for the plugin", () => {
+            it("writes the catalog's exact better-auth version when the catalog has no entry for the plugin", () => {
                 expect.assertions(1);
 
                 writeApp("catalog:");
-                writeCatalog("catalog:\n    better-auth: ^1.7.28\n");
+                writeCatalog("catalog:\n    better-auth: 1.7.28\n");
                 addPasskey();
 
-                expect(readDeps()["@better-auth/passkey"]).toBe("^1.7.28");
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
+            });
+
+            it("writes the installed version, not the catalog reference, when the catalog pins a range", () => {
+                expect.assertions(1);
+
+                writeApp("catalog:auth");
+                writeCatalog('catalogs:\n    auth:\n        better-auth: ^1.7.20\n        "@better-auth/passkey": ^1.7.20\n');
+                install("1.7.28");
+                addPasskey();
+
+                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
+            });
+
+            it("refuses a range catalog with no matching install, saying to pin the family exactly", () => {
+                expect.assertions(2);
+
+                writeApp("catalog:auth");
+                writeCatalog("catalogs:\n    auth:\n        better-auth: ^1.7.20\n");
+
+                expect(() => addPasskey()).toThrow(/pin the catalog's better-auth family to an exact version/iu);
+                expect(readDeps()).not.toHaveProperty("@better-auth/passkey");
+            });
+
+            it("finds a better-auth hoisted to a parent directory", () => {
+                expect.assertions(1);
+
+                const app = join(workdir, "packages", "app");
+
+                mkdirSync(app, { recursive: true });
+                writeFileSync(join(app, "package.json"), JSON.stringify({ dependencies: { "better-auth": "^1.7.20" }, name: "app" }), "utf8");
+                install("1.7.28");
+                applyDeps({ "@better-auth/passkey": "1.7.29" }, app, makeLogger().logger);
+
+                expect(
+                    (JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as { dependencies: Record<string, string> }).dependencies[
+                        "@better-auth/passkey"
+                    ],
+                ).toBe("1.7.28");
+            });
+
+            it("refuses, before any write, a dependency declared at an exact version below the item's range", async () => {
+                expect.assertions(3);
+
+                const root = mkdtempSync(join(tmpdir(), "lunora-cli-range-"));
+                const { lines, logger } = makeLogger();
+
+                try {
+                    mkdirSync(join(root, "ranged"), { recursive: true });
+                    writeFileSync(join(root, "ranged", "note.ts"), "export const note = 1;\n", "utf8");
+                    writeFileSync(
+                        join(root, "ranged", "registry.json"),
+                        JSON.stringify({
+                            deps: { "@lunora/auth": "workspace:>=1.0.0-alpha.287" },
+                            files: [{ from: "note.ts", merge: "create-or-skip", to: "lunora/ranged/note.ts" }],
+                            name: "ranged",
+                            title: "Ranged",
+                        }),
+                        "utf8",
+                    );
+                    writeApp(undefined, { "@lunora/auth": "1.0.0-alpha.280" });
+
+                    const result = await runAddCommand({ cwd: workdir, from: root, logger, names: ["ranged"], yes: true });
+
+                    expect(result.code).toBe(1);
+                    expect(lines.join("\n")).toContain("Update @lunora/auth to >=1.0.0-alpha.287 first");
+                    expect(existsSync(join(workdir, "lunora", "ranged", "note.ts"))).toBe(false);
+                } finally {
+                    rmSync(root, { force: true, recursive: true });
+                }
             });
 
             it("stops for a catalog reference when no workspace catalog has a better-auth entry", () => {

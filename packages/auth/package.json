@@ -201,7 +201,7 @@
     "peerDependencies": {
         "@better-auth/api-key": ">=1.7.16 <2.0.0-0",
         "@better-auth/cimd": ">=1.7.16 <2.0.0-0",
-        "@better-auth/core": ">=1.7.3 <2.0.0-0",
+        "@better-auth/core": ">=1.7.16 <2.0.0-0",
         "@better-auth/mcp": ">=1.7.16 <2.0.0-0",
         "@better-auth/oauth-provider": ">=1.7.16 <2.0.0-0",
         "@better-auth/passkey": ">=1.7.16 <2.0.0-0",
