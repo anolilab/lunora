@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.459](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.458...@lunora/codegen@1.0.0-alpha.459) (2026-12-04)
+
+- fix(auth): let .auth() serve an app whose schema declares the auth tables (#1820)
+
 ## @lunora/codegen [1.0.0-alpha.458](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.457...@lunora/codegen@1.0.0-alpha.458) (2026-12-01)
 
 - refactor(ai)!: move off the deprecated workers-ai-provider (#1805)

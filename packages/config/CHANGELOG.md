@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.480](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.479...@lunora/config@1.0.0-alpha.480) (2026-12-04)
+
+- fix(config): read .dev.vars when checking the scheduler origin in dev (#1824)
+
 ## @lunora/config [1.0.0-alpha.479](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.478...@lunora/config@1.0.0-alpha.479) (2026-12-04)
 
 - fix(config): summarise exempted advisories in the bundler banner (#1821)

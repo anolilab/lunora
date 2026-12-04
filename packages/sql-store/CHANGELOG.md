@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.253](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.252...@lunora/sql-store@1.0.0-alpha.253) (2026-12-04)
+
+- fix(auth): let .auth() serve an app whose schema declares the auth tables (#1820)
+
 ## @lunora/sql-store [1.0.0-alpha.252](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.251...@lunora/sql-store@1.0.0-alpha.252) (2026-12-01)
 
 - perf(server): batch checked bulk deletes and patches under RLS (#1809)

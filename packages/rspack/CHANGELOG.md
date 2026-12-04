@@ -1,3 +1,7 @@
+## @lunora/rspack [1.0.0-alpha.155](https://github.com/anolilab/lunora/compare/@lunora/rspack@1.0.0-alpha.154...@lunora/rspack@1.0.0-alpha.155) (2026-12-04)
+
+- fix(config): read .dev.vars when checking the scheduler origin in dev (#1824)
+
 ## @lunora/rspack [1.0.0-alpha.154](https://github.com/anolilab/lunora/compare/@lunora/rspack@1.0.0-alpha.153...@lunora/rspack@1.0.0-alpha.154) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
