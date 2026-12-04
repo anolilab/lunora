@@ -1,6 +1,7 @@
 import { LunoraError } from "@lunora/errors";
 import type { Notification, Provider, Receipt, SuccessReceipt } from "@visulima/notification";
 
+import { isDevelopmentEnvironment } from "../../../shared/dev-environment";
 import type { FcmTransport } from "./fcm-transport";
 import { assertFcmTarget, createFcmTransport } from "./fcm-transport";
 import { assertPushPayloadFits } from "./payload-size";
@@ -253,6 +254,15 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
     let { store } = runtime;
 
     if (store === undefined) {
+        // The in-memory store is per isolate: another isolate, or this one after it recycles, has none of the
+        // registrations, so production sends would silently reach nobody. Refused rather than warned about.
+        if (!isDevelopmentEnvironment(env)) {
+            throw new LunoraError(
+                "INTERNAL",
+                "@lunora/notify: no `store` configured. Outside development the in-memory subscription store would lose every registration when the isolate recycles. Pass `store: (env) => d1SubscriptionStore(env.DB)` to defineNotify(...). Development is a WORKER_ENV (or CF_ENV, ENVIRONMENT, NODE_ENV) of `development`, `local` or `test`.",
+            );
+        }
+
         // Reuse ONE in-memory store per isolate so registrations survive across
         // requests; warn at most once (guarded on the per-isolate runtime).
         runtime.fallbackStore ??= memorySubscriptionStore();

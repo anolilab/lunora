@@ -48,7 +48,7 @@ reference them without restating string literals.
 `ctx.push.register(...)` accepts either a web-push subscription or an FCM token,
 optionally tied to a `userId`. Two stores ship:
 
-- `memorySubscriptionStore()`: tests and dev.
+- `memorySubscriptionStore()`: tests and dev. Omitting `store` falls back to it only in development (`WORKER_ENV`, `CF_ENV`, `ENVIRONMENT` or `NODE_ENV` set, and every one set is `development`, `local` or `test`); anywhere else `createNotify` throws, because each isolate would hold its own registrations.
 - `d1SubscriptionStore(env.DB)`: durable and edge-safe.
 
 `SubscriptionStore` is a small interface (`get` / `list` / `delete` / …), so a

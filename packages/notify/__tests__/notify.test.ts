@@ -954,7 +954,7 @@ describe("createNotify per-isolate memoization", () => {
     it("reuses one in-memory fallback store so a registration survives across calls", async () => {
         expect.hasAssertions();
 
-        const env = {};
+        const env = { WORKER_ENV: "development" };
         const definition: NotifyDefinition = { isLunoraNotify: true, webPush: { vapidPrivateKey: "d", vapidPublicKey: "p", vapidSubject: "s" } };
 
         const first = createNotify(definition, env, { engine: mockEngine({ push: mockPushProvider().provider }), silent: true });
@@ -973,7 +973,7 @@ describe("createNotify per-isolate memoization", () => {
         expect.hasAssertions();
 
         const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-        const env = {};
+        const env = { WORKER_ENV: "development" };
         const push = mockPushProvider();
         const definition: NotifyDefinition = { isLunoraNotify: true, webPush: { vapidPrivateKey: "d", vapidPublicKey: "p", vapidSubject: "s" } };
 
@@ -984,6 +984,20 @@ describe("createNotify per-isolate memoization", () => {
         expect(warn).toHaveBeenCalledWith(expect.stringContaining("non-durable in-memory subscription store"));
 
         warn.mockRestore();
+    });
+
+    it("refuses to build without a store outside development", () => {
+        expect.hasAssertions();
+
+        const push = mockPushProvider();
+        const definition: NotifyDefinition = { isLunoraNotify: true, webPush: { vapidPrivateKey: "d", vapidPublicKey: "p", vapidSubject: "s" } };
+        const build = (env: Record<string, unknown>) => () => createNotify(definition, env, { engine: mockEngine({ push: push.provider }), silent: true });
+
+        expect(build({})).toThrow(/no `store` configured.*d1SubscriptionStore/u);
+        expect(build({ WORKER_ENV: "production" })).toThrow(/no `store` configured/u);
+        // A leftover dev flag does not outvote a production one.
+        expect(build({ NODE_ENV: "development", WORKER_ENV: "production" })).toThrow(/no `store` configured/u);
+        expect(build({ WORKER_ENV: "development" })).not.toThrow();
     });
 });
 
