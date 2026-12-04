@@ -25,6 +25,11 @@ only when you import it.
 
 ## Configure
 
+<Callout type="warn">
+    The pages are unauthenticated and a customer id follows from its reference id, so never route them outside development. A checkout stuck in `paying` (the
+    worker died during delivery) is reset by creating a new checkout.
+</Callout>
+
 Provider-side state must live outside the provider instance. The shard builds
 one instance for `createCheckout` and your HTTP route builds another for the
 hosted pages, and an in-memory map would give each its own copy, so the hosted
@@ -78,8 +83,9 @@ export const devPayment = (env: CloudflareBindings) =>
 `handle(request, deliver)` answers the pages under `basePath` and returns
 `undefined` for any other path, so the route falls through to the rest of your
 app. `deliver` is the app's real webhook path: it forwards the signed body and
-headers to `ctx.runAction(processWebhook, …)` and reports `{ applied, status }` (and `reason`, when your route passes it on). An event the app
-did not take (status 400 or above, or `applied: false`) is shown on the page and leaves provider-side state as it was.
+headers to `ctx.runAction(processWebhook, …)` and reports `{ applied, status }` (and `reason`, when your route passes it on). An answer of status 400 or
+above is shown as an error and leaves provider-side state as it was. Any other answer is committed, as a real provider's state moves whether or not
+the app applied the event, and `applied: false` is shown as a warning on the page.
 The headers it needs (`webhook-id`, `webhook-timestamp`, `webhook-signature`) are
 already in the webhook route's `SIGNATURE_HEADERS` allowlist.
 
@@ -139,6 +145,6 @@ against the dev adapter.
 <Callout type="warn">
     Events carry a time, and the facade drops one older than the last it applied to a subscription. After an API call that changes a subscription (`cancel`,
     `resume`, `update`) the facade stamps the row about a minute before the call. Use the real clock, or an injected `now` that only moves forward and is at
-    least the facade's `Date.now()`: a frozen clock in the past makes later portal events read as `stale`. Two events emitted in the same millisecond are still
-    ordered.
+    least the facade's `Date.now()`: a frozen clock in the past makes later portal events read as `stale`. Within one provider instance, two events emitted in
+    the same millisecond are still ordered.
 </Callout>
