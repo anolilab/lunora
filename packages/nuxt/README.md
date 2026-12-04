@@ -74,7 +74,8 @@ import nitro from "./.output/server/index.mjs";
 import type { ExecutionContextLike, ScheduledControllerLike } from "lunorash/runtime";
 
 // Re-export the classes your `lunora/server.ts` exports. `ShardRegistryDO` exists only
-// when the schema has `.shardBy()` tables; drop it otherwise.
+// when the schema has `.shardBy()` tables; drop it otherwise. An app that schedules work
+// also forwards `SchedulerDO`: `export * from "./lunora/_generated/scheduler.js";`.
 import app, { ShardDO, ShardRegistryDO, AdminRevocationDO } from "./lunora/server";
 
 export { ShardDO, ShardRegistryDO, AdminRevocationDO };
