@@ -78,6 +78,9 @@ whole deploy:
   same `--env` (a previous successful deploy links it automatically).
 - An admin token — `--migrate-token` or `LUNORA_ADMIN_TOKEN`.
 
+`--migrate-yes` is the user's confirmation, not yours: get their explicit approval
+before passing it against a live worker.
+
 ```bash
 lunora deploy --migrate --migrate-yes --migrate-url https://app.example.com
 ```
@@ -213,7 +216,10 @@ changes need no step. `lunora migrate generate` writes a reviewable SQL file for
 D1-backed global tables. `lunora deploy --migrate` and `lunora migrate apply`
 send those files to the worker, which records each one it has run. A file that
 drops, renames, truncates or replaces data also needs `--migrate-allow-destructive`
-(deploy) or `--allow-destructive` (apply). To run a file yourself instead:
+(deploy) or `--allow-destructive` (apply), and a statement beyond an additive one
+needs the root admin token. Those flags are the only confirmation for remote and
+destructive SQL: show the user the files and the target and get their explicit
+approval first, and never add them on your own initiative. To run a file yourself instead:
 
 ```bash
 wrangler d1 execute DB --remote --file=lunora/migrations/<file>.sql

@@ -49,8 +49,9 @@ reference them without restating string literals.
   one non-durable in-memory store per isolate and logs a one-time warning, so set it
   before production.
 - `chat`, `inApp`, `webhook`: `(env) => provider` factories for the single-channel
-  senders (`ctx.notify.chat`, `inApp`, `webhook`), using providers from
-  `@visulima/notification/providers/*`. At least one of `webPush` or `fcm` is still required.
+  senders (`ctx.notify.chat`, `inApp`, `webhook`). Chat and webhook providers come
+  from `@visulima/notification/providers/*`; the in-app one is `createInAppProvider`
+  from `@visulima/notification/channels/inapp`. At least one of `webPush` or `fcm` is still required.
 - `allowedPushOrigins`: exact origins a Web Push endpoint may register from. Unset, an
   endpoint must be `https:` with a host that is not private, loopback or link-local; that
   check does not resolve DNS, so set this list to close DNS rebinding.

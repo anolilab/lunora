@@ -178,11 +178,17 @@ lunora migrate generate --name add_user_status
 
 Its value is the statements the runtime never issues (`DROP TABLE`,
 `DROP INDEX`) plus a comment block of changes it couldn't generate (renames,
-backfilling `UPDATE`s), which you write yourself. Apply it deliberately, after
-review, with `lunora migrate apply --url <url> --yes` (add `--allow-destructive`
-for a file that drops, renames, truncates or replaces data), or let
-`lunora deploy --migrate` send it after the deploy. `lunora migrate status --sql`
-lists which files have run. To run a file by hand instead:
+backfilling `UPDATE`s), which you write yourself. Start with the read-only
+`lunora migrate status --sql --url <url>`, which lists which files have run.
+Applying is the user's decision, not yours: show them the SQL file and the target
+URL and get their explicit approval before running
+`lunora migrate apply --url <url> --yes` or `lunora deploy --migrate` against a
+worker that is not local. `--yes`, `--allow-destructive` and
+`--migrate-allow-destructive` are the CLI's only confirmation for remote and
+destructive SQL, so never add them on your own initiative. A file that drops,
+renames, truncates or replaces data needs `--allow-destructive`, and any statement
+beyond `CREATE TABLE`, a non-unique `CREATE INDEX` or `ADD COLUMN` needs the root
+admin token. To run a file by hand instead:
 
 ```bash
 wrangler d1 execute DB --remote --file=lunora/migrations/<file>.sql

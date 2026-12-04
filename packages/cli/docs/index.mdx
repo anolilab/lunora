@@ -749,7 +749,8 @@ Runs codegen, validates `wrangler.jsonc`, then invokes `wrangler deploy`.
 Pass `--migrate` to apply pending migrations against the live worker immediately
 after a successful deploy: the generated SQL files under `lunora/migrations/` first
 (as `lunora migrate apply` does; a file that drops or replaces data also needs
-`--migrate-allow-destructive`), then the data migrations. It also requires `--migrate-yes` (an
+`--migrate-allow-destructive`, and any statement beyond an additive one needs the
+root admin token), then the data migrations. It also requires `--migrate-yes` (an
 explicit confirmation; there is no environment variable for it), an admin token
 (`--migrate-token` or `LUNORA_ADMIN_TOKEN`), and `--migrate-url` unless this
 checkout is linked for the same `--env`. All three are checked **before**
@@ -1515,7 +1516,10 @@ lunora migrate status --sql --url <url>                     # list each file's s
 
 `--yes` confirms any worker that is not local. A file that drops, renames,
 truncates or replaces data also needs `--allow-destructive`, even locally; `--yes`
-does not cover it. `--dry-run` reports what `apply` would run. `--baseline` is for a
+does not cover it. `--allow-destructive` is a confirmation, not a permission: a
+migrations-scoped admin token may only run `CREATE TABLE`, a `CREATE INDEX` that is
+not `UNIQUE`, and `ADD COLUMN`, so any other statement needs the root admin token
+(`MIGRATION_ROOT_REQUIRED` otherwise). `--dry-run` reports what `apply` would run. `--baseline` is for a
 database whose files predate tracking.
 
 `up`, `down` and `status` each take the migration id declared in

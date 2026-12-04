@@ -296,18 +296,23 @@ if (!allowed.ok) {
     throw new LunoraError("TOO_MANY_REQUESTS", `token budget exhausted; retry in ${String(allowed.retryAfter)}ms`);
 }
 
+// A rough input estimate (about four characters a token) to charge when the call fails.
+const estimatedInputTokens = Math.ceil(prompt.length / 4);
+let result: Awaited<ReturnType<typeof generateText>>;
+
 try {
-    const { text, usage } = await generateText({ model: ctx.ai.model(), prompt });
-
-    await budget.record(userId, usage?.totalTokens ?? 0);
-
-    return text;
+    result = await generateText({ model: ctx.ai.model(), prompt });
 } catch (error) {
     // The prompt was still sent: charge what is known, then rethrow.
     await budget.record(userId, estimatedInputTokens);
 
     throw error;
 }
+
+// Outside the catch, so a failed write is not mistaken for a failed generation and charged twice.
+await budget.record(userId, result.usage?.totalTokens ?? estimatedInputTokens);
+
+return result.text;
 ```
 
 `check` runs before the call and consumes nothing: a tenant whose bucket is

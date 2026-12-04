@@ -183,8 +183,8 @@ await ctx.ai.run("@cf/meta/m2m100-1.2b", inputs, { rejectIfBusy: true });
 ## Image generation
 
 `ctx.ai.images.generate({ model, prompt, count?, seed?, size? })` returns
-`{ images, model }`, where each image carries `base64`, `url` and/or `mimeType`
-depending on the provider. The model is a Workers AI image id (`@cf/…`), or an
+`{ images, model }`, where each image carries `base64` and, when the provider
+reports it, `mimeType`. The model is a Workers AI image id (`@cf/…`), or an
 `"openai/<model>"` / `"google/<model>"` slug routed through AI Gateway. Any other
 slug throws `AI_UNKNOWN_IMAGE_MODEL`.
 

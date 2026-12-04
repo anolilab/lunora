@@ -227,8 +227,9 @@ export const subscribe = action.input({ productId: v.string() }).action(async ({
 `createCheckout` / `attach` on a reference's first checkout; without one Polar
 rejects the customer create. It pins the framework-controlled `referenceId` into
 checkout metadata **last**, so caller-supplied metadata can never override the
-attributed owner. `quantity` becomes the checkout's seat count and is refused
-(`PROVIDER_ERROR`) when the product is not seat-based. Redirect the browser to
+attributed owner. A `quantity` other than 1 becomes the checkout's seat count and
+is refused (`PROVIDER_ERROR`) when the product is not seat-based; `quantity: 1`, the
+default, is not sent, so it works on any product. Redirect the browser to
 the returned `url`; Polar hosts the checkout.
 
 <Callout type="warn">
