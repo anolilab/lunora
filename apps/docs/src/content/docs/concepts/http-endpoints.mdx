@@ -184,9 +184,8 @@ rather than leaving `c.var.lunora` silently `undefined`.
 
 ## Adding routes to a router another module owns
 
-A router that has answered a request refuses new routes with `httpRouter(): cannot add <METHOD>
-
-<path> after the router has served a request`. Under `vite dev` that bites a worker module that
+A router that has answered a request refuses new routes, with an error such as
+`httpRouter(): cannot add ALL /* after the router has served a request`. Under `vite dev` that bites a worker module that
 adds routes to an imported router, such as a catch-all for a framework's handler: editing a file
 the worker module imports re-runs it, while the router's own module stays cached, so the second
 run adds to a router that has already served and every later request fails until the dev server
