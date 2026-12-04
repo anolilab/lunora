@@ -13,6 +13,7 @@
  */
 import { LunoraError } from "@lunora/errors";
 
+import { isDevelopmentEnvironment } from "../../../shared/dev-environment";
 import type { CapturedQueueMessage, QueueCaptureSink } from "./dispatch";
 
 /** A Worker `env` projected as a plain record (vars, secrets, and bindings are `unknown`-valued). */
@@ -22,9 +23,6 @@ type QueueEnv = Record<string, unknown>;
 const RECORD_QUEUE_MESSAGE_OP = "__lunora_admin__:recordQueueMessage";
 /** Default shard the studio's Queues panel reads the consumed-message log from (the runtime's default shard). */
 const DEFAULT_ROOT_SHARD = "__root__";
-/** Env-name values that denote a development deployment (`lunora dev` sets `WORKER_ENV=development`). */
-const DEV_ENVIRONMENT_PATTERN = /^(?:dev(?:elopment)?|local(?:host)?|test)$/iu;
-const ENVIRONMENT_VARS = ["CF_ENV", "ENVIRONMENT", "NODE_ENV", "WORKER_ENV"] as const;
 
 /**
  * Cap on the capture-sink POST to the root shard. The sink is best-effort but
@@ -93,12 +91,16 @@ const shouldCaptureQueue = (env: QueueEnv): boolean => {
         );
     }
 
-    return ENVIRONMENT_VARS.some((key) => {
-        const value = env[key];
-
-        return typeof value === "string" && DEV_ENVIRONMENT_PATTERN.test(value);
-    });
+    // Every set environment var must name development, as for mail: a production deploy that also carries a
+    // leftover `NODE_ENV=development` would otherwise capture its real messages into the studio log.
+    return isDevelopmentEnvironment(env);
 };
+
+/**
+ * Whether the "capture has nowhere to record" warning has already been emitted in this isolate, so a
+ * consumer that runs constantly says it once rather than once per batch.
+ */
+let warnedNoCaptureTarget = false;
 
 /**
  * Build the {@link QueueCaptureSink} that records a processed batch into the
@@ -119,6 +121,14 @@ const createQueueCaptureSink = (env: QueueEnv, options: QueueCaptureOptions = {}
         const adminToken = typeof env["LUNORA_ADMIN_TOKEN"] === "string" ? env["LUNORA_ADMIN_TOKEN"] : undefined;
 
         if (binding === undefined || adminToken === undefined) {
+            if (!warnedNoCaptureTarget) {
+                warnedNoCaptureTarget = true;
+                // eslint-disable-next-line no-console -- one-time misconfiguration warning, as mail gives for the same case
+                console.warn(
+                    "@lunora/queue: capturing consumed messages but there is nowhere to record them — the `SHARD` binding and/or `LUNORA_ADMIN_TOKEN` is missing, so the studio Queues panel stays empty. Set both, or set LUNORA_QUEUE_CAPTURE=0 to stop capturing.",
+                );
+            }
+
             return;
         }
 

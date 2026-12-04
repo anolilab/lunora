@@ -62,6 +62,13 @@ describe("shouldCaptureQueue", () => {
         expect(shouldCaptureQueue({ NODE_ENV: "test" })).toBe(true);
         expect(shouldCaptureQueue({ WORKER_ENV: "production" })).toBe(false);
     });
+
+    it("stays off when any set environment var names production, even next to a dev one", () => {
+        expect.assertions(2);
+
+        expect(shouldCaptureQueue({ NODE_ENV: "development", WORKER_ENV: "production" })).toBe(false);
+        expect(shouldCaptureQueue({ CF_ENV: "staging", WORKER_ENV: "development" })).toBe(false);
+    });
 });
 
 describe("createQueueCaptureSink", () => {
@@ -76,6 +83,26 @@ describe("createQueueCaptureSink", () => {
 
         expect(ns.get).not.toHaveBeenCalled();
         expect(ns.fetch).not.toHaveBeenCalled();
+    });
+
+    it("warns once that captured messages have nowhere to go without SHARD or the admin token", async () => {
+        expect.assertions(2);
+
+        // The warning is once per isolate, so a fresh module keeps an earlier test from having used it up.
+        vi.resetModules();
+
+        const { createQueueCaptureSink: freshSink } = await import("../src/capture");
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+        try {
+            await freshSink({})([record()]);
+            await freshSink({})([record()]);
+
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(String(warn.mock.calls[0]?.[0])).toContain("LUNORA_ADMIN_TOKEN");
+        } finally {
+            warn.mockRestore();
+        }
     });
 
     it("no-ops on an empty batch", async () => {
