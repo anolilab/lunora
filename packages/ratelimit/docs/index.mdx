@@ -42,7 +42,8 @@ export const send = mutation.use(dbRateLimit(config, "send", { key: (ctx) => ctx
     A `RateLimiter` built with no explicit `store` falls back to `createMemoryStore` — a per-Durable-Object-instance in-memory Map. That's correct for a limit
     that only ever needs to hold within one DO instance, but it stops enforcing the configured rate the moment the instance is sharded, replicated
     (`.global()`), or recreated after eviction. `dbRateLimit` above sidesteps the question by building the limiter per call, backed by a Lunora table via
-    `ctx.db` — see [Pluggable stores](#pluggable-stores). Construction without an explicit store now warns once so the choice is visible instead of silent.
+    `ctx.db` — see [Pluggable stores](#pluggable-stores). Construction without an explicit store logs a warning, once per `new RateLimiter(...)`, so the choice
+    is visible instead of silent.
 </Callout>
 
 Like [row-level security](/docs/concepts/rls) and [data masking](/docs/concepts/masking),
@@ -193,8 +194,8 @@ export const send = mutation.use(dbRateLimit(config, "send", { key: (ctx) => ctx
 });
 ```
 
-Pass `options.store` to point at a non-default backing table/index/key column;
-the rest of `options` matches `rateLimit`'s.
+Pass `options.store` (`{ table?, keyField? }`) to point at a non-default backing
+table or key column; the rest of `options` matches `rateLimit`'s.
 
 `RateLimitMiddlewareOptions`:
 
@@ -224,12 +225,10 @@ const limiter = new RateLimiter({
 });
 ```
 
-Each entry is stored both as given and in its normalized form
-(`packages/ratelimit/src/rate-limiter.ts:133`). If you pass a `normalize` function
-(applied to every incoming `key` for case-folding, trimming, or canonicalizing
-IPs/emails), the limiter checks both the normalized and the raw form of each key.
-Normalize your deny-list entries up front anyway, so that they match the form the
-limiter stores.
+Each entry is stored both as given and in its normalized form. If you pass a
+`normalize` function (applied to every incoming `key` for case-folding, trimming,
+or canonicalizing emails), the limiter checks both the normalized and the raw
+form of each key, so an entry matches whichever way it was written.
 
 ## Pluggable stores
 
@@ -249,7 +248,8 @@ write, and those reject with a message naming `createDbStore` as the fix.
 
 `createSqlStore` creates its table (default `_lunora_rate_limits`) if missing.
 `createDbStore` expects a table you declare in your schema with a key column,
-indexed (defaults: table `rateLimits`, key column `key`). It works on a
+indexed (defaults: table `rateLimits`, key column `key`; override them with the
+`table` and `keyField` options). It works on a
 shard-local table and on a `.global()` one:
 
 ```ts
@@ -266,8 +266,9 @@ export const rateLimits = defineTable({
 ```
 
 After each write the limiter deletes up to 32 rows whose `ts` is past the limit's retention, through `by_ts`. A row
-with a negative `value` (a reserved debt) is never deleted. Tables declared before this index was added need it
-added before expiry runs; without it each sweep scans the whole table.
+with a negative `value` (a reserved debt) is never deleted. A table declared without `by_ts` still works, but each
+sweep scans the whole table. Declare the table without `.softDelete()`: a tombstoned row keeps its deterministic id,
+so the next consume for that key conflicts forever.
 
 <Callout type="info">
     Every store admits exactly the configured rate under concurrent consumes. `createMemoryStore` and `createSqlStore` are synchronous, and the limiter reads,
@@ -285,6 +286,7 @@ cents) and spends it **in arrears**, which is how tokens actually work — the
 cost is only known once the call returns.
 
 ```ts
+import { LunoraError } from "@lunora/errors";
 import { tokenBudget } from "@lunora/ratelimit";
 
 const budget = tokenBudget(limiter, "tokens");
@@ -294,11 +296,18 @@ if (!allowed.ok) {
     throw new LunoraError("TOO_MANY_REQUESTS", `token budget exhausted; retry in ${String(allowed.retryAfter)}ms`);
 }
 
-const { text, usage } = await generateText({ model: ctx.ai.model(), prompt });
+try {
+    const { text, usage } = await generateText({ model: ctx.ai.model(), prompt });
 
-await budget.record(userId, usage?.totalTokens ?? 0);
+    await budget.record(userId, usage?.totalTokens ?? 0);
 
-return text;
+    return text;
+} catch (error) {
+    // The prompt was still sent: charge what is known, then rethrow.
+    await budget.record(userId, estimatedInputTokens);
+
+    throw error;
+}
 ```
 
 `check` runs before the call and consumes nothing: a tenant whose bucket is
@@ -358,12 +367,14 @@ Holds the named limits and evaluates them. `limit` consumes, `check` peeks, and
 
 **Type:** `{ config: RateLimitConfigMap; denyList?: Iterable<string>; normalize?: (key: string) => string; now?: () => number; store?: RateLimitStore }`
 
-**Default:** `store` is an in-memory store per instance. A warning is logged once when
-you omit it.
+**Default:** `store` is an in-memory store per instance. A warning is logged each time
+you construct a limiter without it.
 
 The options for `new RateLimiter`. `denyList` denies matching keys with `reason: "deny"`.
 `now` is a clock for tests. After `normalize` runs, an IPv6 key is collapsed to its
-`/64` prefix (`packages/ratelimit/src/rate-limiter.ts:75-77`).
+`/64` prefix, and an IPv4-mapped one to the IPv4 address it wraps, so rotating
+addresses inside one delegated prefix does not buy a fresh bucket. A deny-list IPv6
+entry bans its whole `/64`.
 
 ### `rateLimit`
 
@@ -394,7 +405,10 @@ for each call.
 **Type:** `class extends LunoraError`, constructed with `(status: RateLimitStatus, message?: string)`
 
 Thrown when a limit rejects. Its wire code is `TOO_MANY_REQUESTS` (429), or
-`FORBIDDEN` (403) for a deny-list hit.
+`FORBIDDEN` (403) for a deny-list hit. It keeps `reason` and `retryAfter` as
+properties but sets no `data.retryAfterMs`: only the `rateLimit` middleware
+sends that retry hint, so a handler that throws `RateLimitError` itself gives
+clients the status and message but no delay to wait out.
 
 ### `createMemoryStore`
 
@@ -431,7 +445,8 @@ nothing, and `record(key, tokens)` runs after it.
 
 ### `ratelimitPlugin`
 
-**Type:** `(limiter: RateLimiter) => Plugin`
+**Type:** `(limiter: LimiterResolver) => Plugin`
 
-Exposes the limiter as `ctx.api.ratelimit`, and provides the enforcing middleware in
-`middleware`.
+Exposes the limiter as `ctx.api.ratelimit`, and provides the middleware that does so in
+`middleware`. `limiter` is a `RateLimiter` or a `(ctx) => RateLimiter`, as for `rateLimit`. The
+middleware only exposes the limiter; it enforces nothing until the handler calls `limit()`.

@@ -17,6 +17,8 @@ erasure, and retention holds for records the law says to keep.
   deadline, counted in calendar months under Reg. 1182/71 Art. 3(2)(c). Its `coverage` flags a table
   that no dataset covers and that no exclusion explains. Its export decides, per
   dataset, whether the archive lists Art. 15 only or Art. 15 and 20.
+- `privacyExtension`: the schema extension that adds the `privacy_requests`, `privacy_events` and
+  `privacy_archive` tables (`defineSchema(...).extend(privacyExtension)`).
 - `@lunora/privacy/workflow`: the port RPC a durable workflow needs (`dispatchPort`,
   `remotePorts`, the wire codec), derived from one method table.
 - `@lunora/privacy/eu`: the EU response time and erasure grace.

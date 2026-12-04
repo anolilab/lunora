@@ -114,7 +114,7 @@ Workers expose it at `POST /_lunora/admin/auth/users/ensure` (root admin token),
 `lunoraD1Adapter` builds its SQL from better-auth's own field list, and the tables it
 writes into are created somewhere else — by `ensureMigrated` / `compileMigrationsSql`,
 or by `authTables(options)` in your `lunora/schema.ts` plus `lunora migrate`. When the
-two halves drift, the adapter used to emit SQL against columns that were not there.
+two halves drift, the adapter would otherwise emit SQL against columns that are not there, and the failure surfaces as an opaque 500.
 
 So both adapters compare them. Before the first write — better-auth awaits the check in
 its router **ahead of the rate limiter**, which is the first thing that writes on any
@@ -931,8 +931,7 @@ public account-creating mutation with no email gate (pairs with the existing
 
 Record authentication and security events to a durable, queryable audit trail:
 sign-in, sign-up, password change, multi-factor authentication (MFA) enable/disable, token refresh, session
-revoke, account link/unlink. That is the compliance/forensics surface Supabase
-and Firebase expose. Install the better-auth `hooks.after` recorder
+revoke, account link/unlink. Install the better-auth `hooks.after` recorder
 `authAuditHook` with its `hooks.before` companion `authAuditBeforeHook`, which
 reads the owner of a session an admin revokes before the revoke deletes it (or
 compose both onto existing hooks via `withAuthAudit`):
@@ -1023,5 +1022,5 @@ secret. The identifier is trimmed and lower-cased first, so every failed attempt
 address shares one digest: a SIEM receiving rows through `onRecord` still sees the digest
 rather than the text, and can group a credential-stuffing sweep by it. If you write a failed
 row yourself with `appendAuthAuditEntry` and pass no `hashKey`, the identifier is dropped.
-Rows recorded before this change keep the plain text they were written with; purge them if
+A row recorded by an older release keeps the plain text it was written with; purge such rows if
 that matters to you.
