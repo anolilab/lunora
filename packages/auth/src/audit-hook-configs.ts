@@ -12,11 +12,20 @@ interface AuditHookSinkConfig extends AppendAuthAuditOptions {
  */
 const AUDIT_HOOK_CONFIGS = new WeakMap<object, AuditHookSinkConfig>();
 
+/**
+ * Whether this isolate built any audit hook. An unregistered `hooks.after` only loses settings when an audit hook
+ * exists to lose them from; an app that never built one just has its own hook, which is not worth a warning.
+ */
+let auditHookBuilt = false;
+
 const registerAuditHookConfig = (hook: object, config: AuditHookSinkConfig): void => {
     AUDIT_HOOK_CONFIGS.set(hook, config);
+    auditHookBuilt = true;
 };
 
 const auditHookConfigOf = (hook: object): AuditHookSinkConfig | undefined => AUDIT_HOOK_CONFIGS.get(hook);
 
-export { auditHookConfigOf, registerAuditHookConfig };
+const anyAuditHookBuilt = (): boolean => auditHookBuilt;
+
+export { anyAuditHookBuilt, auditHookConfigOf, registerAuditHookConfig };
 export type { AuditHookSinkConfig };

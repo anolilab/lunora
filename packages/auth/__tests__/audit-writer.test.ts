@@ -117,6 +117,41 @@ describe(createAuthAuditWriter, () => {
         expect(recorded).toStrictEqual(["admin-user-ban"]);
     });
 
+    it("composes an app's own hooks.after with the audit hook: both run, no warning, and admin rows reach onRecord", async () => {
+        expect.assertions(3);
+
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const appHook = vi.fn<(context: unknown) => Promise<undefined>>(async () => undefined);
+        const recorded: string[] = [];
+        const options = withAuthAudit(
+            {
+                baseURL: "http://localhost",
+                database: memoryAdapter({ account: [], session: [], user: [], verification: [] }),
+                hooks: { after: appHook },
+                secret: "x".repeat(32),
+            },
+            {
+                executor,
+                onRecord: (entry) => {
+                    recorded.push(entry.event);
+                },
+            },
+        );
+
+        await (options.hooks.after as (context: unknown) => Promise<unknown>)({ context: {}, path: "/sign-in/email" });
+
+        const auth = createAuth(options);
+        const writer = createAuthAuditWriter(executor, auth);
+
+        await writer.write({ actorId: "admin:root", detail: {}, event: "admin-user-ban", outcome: "success", ts: 1 });
+
+        expect(appHook).toHaveBeenCalledTimes(1);
+        expect(recorded).toContain("admin-user-ban");
+        expect(warn).not.toHaveBeenCalled();
+
+        warn.mockRestore();
+    });
+
     it("keeps a row whose onRecord throws, as the hook does", async () => {
         expect.assertions(1);
 
@@ -138,15 +173,32 @@ describe(createAuthAuditWriter, () => {
         await expect(createAuthAuditReader(executor).read({})).resolves.toHaveLength(1);
     });
 
-    it("warns when the instance has an after hook it cannot read the audit hook's settings from", () => {
+    it("warns when an audit hook exists but the instance's after hook is not it", () => {
         expect.assertions(1);
 
         const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
-        // The app composed its own `hooks.after` around the audit hook: its retention and onRecord are out of reach.
+        authAuditHook({ executor });
+        // The app set its own `hooks.after` over the audit hook: its retention and onRecord are out of reach.
         createAuthAuditWriter(executor, { options: { hooks: { after: async () => undefined } } });
 
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining("onRecord"));
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining("withAuthAudit(options"));
+
+        warn.mockRestore();
+    });
+
+    it("stays quiet about an app's own after hook when no audit hook was ever built", async () => {
+        expect.assertions(1);
+
+        // A fresh module graph: the tests above built audit hooks, and that record is per isolate.
+        vi.resetModules();
+
+        const { createAuthAuditWriter: freshWriter } = await import("../src/audit");
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+        freshWriter(executor, { options: { hooks: { after: async () => undefined } } });
+
+        expect(warn).not.toHaveBeenCalled();
 
         warn.mockRestore();
     });

@@ -27,7 +27,7 @@ import { piiRules, redact, standardRules } from "@visulima/redact";
 
 import { maskCredentials } from "../../../shared/credential-redaction";
 import { importHmacKey } from "../../../shared/hmac-key";
-import { auditHookConfigOf } from "./audit-hook-configs";
+import { anyAuditHookBuilt, auditHookConfigOf } from "./audit-hook-configs";
 import type { SqlExecutor } from "./sql-store";
 
 /** Reserved append-only table backing the Studio "Security / audit" page. Auto-hidden from the data browser by the `__lunora` prefix. */
@@ -640,12 +640,13 @@ const createAuthAuditWriter = (executor: SqlExecutor, auth?: { options: { hooks?
     const hashKey = auth?.options.secret;
     const config = typeof after === "function" ? auditHookConfigOf(after) : undefined;
 
-    // An after hook it cannot read is one the app composed around the audit hook, or a different hook entirely: admin
-    // rows would then miss the hook's retention and onRecord export, and nothing else would say so.
-    if (typeof after === "function" && config === undefined) {
+    // Only an audit hook that exists can be shadowed: then an unreadable after hook is one the app set over it or wrapped
+    // it in by hand, and admin rows would miss its retention and onRecord export. An app that never built one just
+    // has its own hook, and the rows are stored either way.
+    if (typeof after === "function" && config === undefined && anyAuditHookBuilt()) {
         // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
         console.warn(
-            "@lunora/auth: the auth instance's hooks.after is not the audit hook withAuthAudit or authAuditHook installed, so admin-plane audit rows skip its retention and onRecord export",
+            "@lunora/auth: the auth instance's hooks.after is not the audit hook withAuthAudit or authAuditHook installed, so admin-plane audit rows skip its retention and onRecord export. To keep your own hooks.after and the audit hook, wrap the auth options with withAuthAudit(options, { executor, ... }): it runs your hook and then records the row",
         );
     }
 
