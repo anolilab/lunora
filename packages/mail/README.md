@@ -78,7 +78,8 @@ await mailer.send({
 
 In a Worker, `createMailerFromEnv(env)` is usually what you want: it reads
 `MAIL_FROM`, captures into the studio inbox in dev, and otherwise delivers via
-the `SEND_EMAIL` binding (or `RESEND_API_KEY`).
+the `cloudflareSend` callback you pass for your `SEND_EMAIL` binding, or via
+`RESEND_API_KEY`.
 
 > This README covers the basics. For the full API, options, and guides, see the **[documentation](https://lunora.sh/docs/packages/mail)**.
 

@@ -74,8 +74,8 @@ under **Settings → Webhooks**; see [Webhooks](#webhooks) below. It becomes
 </Step>
 </Steps>
 
-Both secrets are scaffolded into your `.dev.vars` when `@lunora/payment`
-is detected:
+When a `lunora/` source imports `@lunora/payment/polar`, both secrets are
+scaffolded into `.dev.vars.example`, and your `.dev.vars` is topped up from it:
 
 ```bash title=".dev.vars"
 POLAR_ACCESS_TOKEN=<your-polar-access-token>
@@ -223,9 +223,13 @@ export const subscribe = action.input({ productId: v.string() }).action(async ({
 
 `createCheckout` reuses the reference's stored Polar customer, minting one via
 `customers.create` only on first checkout, keyed by `external_id` = your
-`referenceId`. It pins the framework-controlled `referenceId` into checkout
-metadata **last**, so caller-supplied metadata can never override the attributed
-owner. Redirect the browser to the returned `url`; Polar hosts the checkout.
+`referenceId`. Polar needs an email to create a customer, so pass `email` to
+`createCheckout` / `attach` on a reference's first checkout; without one Polar
+rejects the customer create. It pins the framework-controlled `referenceId` into
+checkout metadata **last**, so caller-supplied metadata can never override the
+attributed owner. `quantity` becomes the checkout's seat count and is refused
+(`PROVIDER_ERROR`) when the product is not seat-based. Redirect the browser to
+the returned `url`; Polar hosts the checkout.
 
 <Callout type="warn">
     Polar is a Merchant-of-Record, so there is **no** manual authorize/capture step: Polar captures at checkout. `capturePayment` and `cancelPayment` on the
@@ -247,7 +251,11 @@ const subs = await ctx.payments.listSubscriptions(ctx.auth.userId);
 
 Under the hood the adapter maps these onto Polar's SDK: `atPeriodEnd` →
 `subscriptions.update(id, { cancel_at_period_end: true })`, an immediate cancel →
-`subscriptions.revoke(id)`, a plan change → `subscriptions.update(id, { product_id })`.
+`subscriptions.revoke(id)`, a plan change → `subscriptions.update(id, { product_id })`,
+a seat change → `subscriptions.update(id, { seats })`. Polar takes the plan and the
+seat count as separate updates, so an `updateSubscription` patch that sets both
+`priceId` and `quantity` is refused with `VALIDATION_ERROR`; apply them as two
+calls.
 
 ## Entitlements: `check` and `track`
 
@@ -330,7 +338,7 @@ three Standard-Webhooks headers into the shard via `ctx.runAction`, where
 `ctx.payments` and its store exist:
 
 ```ts title="lunora/http.ts"
-import { webhookResponse } from "@lunora/payment";
+import { readWebhookBody, webhookResponse } from "@lunora/payment";
 import { httpAction, httpRouter } from "lunorash/server";
 import { processPolarWebhook } from "./billing";
 
@@ -339,7 +347,8 @@ export const app = httpRouter();
 app.post(
     "/payment/webhook",
     httpAction(async (ctx, request) => {
-        const body = await request.text();
+        // Capped at 1 MiB (413 past it): the route is public, so a bare `request.text()` would buffer any size.
+        const body = await readWebhookBody(request);
 
         // `webhookResponse`, not `Response.json(...)`: only the JSON payload crosses the
         // `runAction` hop, so building the response by hand collapses the deliberate 500 on an

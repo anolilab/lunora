@@ -91,8 +91,8 @@ choose, e.g. `pro`). You'll pass this to `attach` / `createCheckout` as the
 </Step>
 </Steps>
 
-Lunora scaffolds the two secrets into your `.dev.vars` automatically when it
-detects `@lunora/payment`:
+When a `lunora/` source imports `@lunora/payment/autumn`, Lunora scaffolds the
+two secrets into `.dev.vars.example` and tops up your `.dev.vars` from it:
 
 ```bash
 # .dev.vars
@@ -194,10 +194,10 @@ export const ShardDO = createShardDO({
             },
             webhookSecret: env.AUTUMN_WEBHOOK_SECRET,
         }),
-        // Override the default "caller owns the referenceId" rule for org/workspace keys. The thunk
-        // receives `env` only — there is no `ctx` in scope — so an org rule resolves membership from
-        // the reference itself, through a lookup you own.
-        // authorize: async (referenceId) => isMemberOfOrg(referenceId),
+        // Override the default "caller owns the referenceId" rule for org/workspace keys. It runs per
+        // request with the caller's `userId` and the request's `ctx.db`.
+        // authorize: async (orgId, { db, userId }) =>
+        //     (await db.findFirst("members", { where: { orgId, role: "owner", userId } })) !== null,
         // No `entitlements` map: Autumn is authoritative for check/listBalances.
         observability: (event) => console.log("[payment]", event.type, event),
     }),
@@ -298,7 +298,9 @@ Under the hood the adapter calls Autumn's **`billing.attach`** with `customerId`
 (your `referenceId`) and `planId` (the product/plan id). Autumn keys everything on
 the customer id, which _is_ your reference id, so there is no metadata to pin and
 no separate customer to look up: `customers.getOrCreate` is idempotent on the
-app-supplied id.
+app-supplied id. Only `referenceId`, `priceId` and `successUrl` reach Autumn:
+`mode`, `quantity`, `cancelUrl` and `metadata` have no counterpart in `billing.attach`
+and are dropped.
 
 **Gate a feature** with `check`. Because Autumn owns entitlement truth, `check`
 delegates to Autumn's live balance math ([gating docs](https://docs.useautumn.com/documentation/getting-started/gating)).
@@ -351,7 +353,7 @@ exist. Autumn's canonical headers are `svix-id`, `svix-timestamp`, and
 
 ```ts
 // lunora/http.ts
-import { webhookResponse } from "@lunora/payment";
+import { readWebhookBody, webhookResponse } from "@lunora/payment";
 import { httpAction, httpRouter } from "lunorash/server";
 import { processWebhook } from "./billing";
 
@@ -360,7 +362,8 @@ export const app = httpRouter();
 app.post(
     "/payment/webhook",
     httpAction(async (ctx, request) => {
-        const body = await request.text();
+        // Capped at 1 MiB (413 past it): the route is public, so a bare `request.text()` would buffer any size.
+        const body = await readWebhookBody(request);
 
         // `webhookResponse`, not `Response.json(...)`: only the JSON payload crosses the
         // `runAction` hop, so building the response by hand collapses the deliberate 500 on an
@@ -449,8 +452,13 @@ Lifecycle operations map onto Autumn's `billing.*` model:
   flag, so a `past_due` / `paused` grant is never silently promoted to `active`.
 - **Update / switch plan** (`updateSubscription`): a plan change is a
   `billing.attach` of the new plan; the adapter then re-reads Autumn's authoritative state.
+  A patch with `quantity` is refused with `VALIDATION_ERROR`: Autumn keys prepaid quantity
+  by feature, so use `createAutumnFeatures().checkout` with `options` for that.
 - **Resume** (`resumeSubscription`) calls `billing.update` with `cancelAction: "uncancel"`
   to undo a scheduled cancellation, then re-reads the real state.
+
+`createPortalSession` opens Autumn's portal, but its `returnUrl` argument is ignored:
+Autumn configures the return location in its own dashboard.
 
 Because Autumn abstracts the money movement through Stripe, there is **no** payment
 intent to act on directly. These adapter methods **throw** `PROVIDER_ERROR`:

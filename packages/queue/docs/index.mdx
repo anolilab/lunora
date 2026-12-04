@@ -195,8 +195,9 @@ the kebab-cased export name (`emailQueue` becomes `email-queue`). `mode` is
 **Type:** `{ deadLetterQueue?: string; maxBatchSize?: number; maxBatchTimeout?: number; maxConcurrency?: number; maxRetries?: number; retryDelay?: number }`
 
 Consumer settings written onto the queue's `queues.consumers[]` entry. `maxBatchSize`
-accepts 1 to 100 messages per batch. `maxRetries` defaults to `3` when unset
-(`packages/queue/src/dispatch.ts:157`). Options you leave out are not written.
+accepts 1 to 100 messages per batch. `maxRetries` counts retries after the first
+delivery and is treated as `3` (Cloudflare's default, so up to four deliveries) when
+unset. Options you leave out are not written.
 
 ### `QueueConsumerMode`
 
@@ -242,7 +243,7 @@ subscription's queue in parallel. `publishBatch` accepts at most 100 messages.
 
 **Type:** `<Name extends string>(options: LunoraQueuesOptions<Name>) => Queues<Name>`
 
-Builds the `ctx.queues` map of typed producers from the bindings on `env`.
+Builds the `ctx.queues` map of typed producers from the bindings you pass. Reading a name that is not in the map returns a producer whose `send` and `sendBatch` reject with an error listing the declared queues. Codegen builds the map from `env` with `createQueueContext`, so an app rarely calls this directly.
 
 ### `LunoraQueuesOptions`
 
@@ -273,7 +274,12 @@ its per-binding queue after.
 
 **Type:** `(env: QueueEnv, options?: QueueCaptureOptions) => QueueCaptureSink`
 
-Builds the sink that records queue messages to Studio's **Queues** log.
+Builds the sink that records queue messages to Studio's **Queues** log through the
+`SHARD` binding and `LUNORA_ADMIN_TOKEN`; without either it records nothing. Capture
+is best-effort and never changes delivery. `QueueCaptureOptions` takes `rootShard`
+(for a worker with a custom `defaultShardKey`) and `jurisdiction` (to match the
+worker's data-residency pin; a namespace that cannot pin it makes the write fail
+rather than record outside the boundary).
 
 ### `shouldCaptureQueue`
 

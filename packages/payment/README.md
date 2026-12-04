@@ -34,7 +34,7 @@
 
 ---
 
-One provider-agnostic payments API over Stripe and Polar. Webhook events are verified, normalized, and applied through an explicit payment/subscription state machine that makes duplicate and out-of-order deliveries safe by construction, then synced into a durable store. Outbound calls carry idempotency keys (no double-charge), and every mutation is authorized per-caller.
+One provider-agnostic payments API over Stripe, Polar, Autumn, Dodo Payments and Creem, plus an offline dev provider. Webhook events are verified, normalized, and applied through an explicit payment/subscription state machine that makes duplicate and out-of-order deliveries safe by construction, then synced into a durable store. Outbound calls carry idempotency keys (no double-charge), and every mutation is authorized per-caller.
 
 The provider is a stateless translator; the store owns all state. Switching providers is a configuration change, not a rewrite.
 
