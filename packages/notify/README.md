@@ -229,7 +229,7 @@ export const push = defineQueue<PushBroadcastJob>({
 
 ## Subscription storage
 
-`SubscriptionStore` implementations: `memorySubscriptionStore()` (non-durable, tests/dev; the implicit default only in development, where an app without a `store` otherwise throws when the store is first used, not while building) and `d1SubscriptionStore(db)` (durable, edge-safe, lazy table creation). Lifecycle: register (upsert), list/filter (by kind or user), status marking, and automatic prune of gone subscriptions on send/broadcast.
+`SubscriptionStore` implementations: `memorySubscriptionStore()` (non-durable, tests/dev) and `d1SubscriptionStore(db)` (durable, edge-safe, lazy table creation). With no `store` configured, development falls back to an in-memory store. Outside development there is no fallback: a store-backed call rejects on first use, and calls that need no store, such as topic sends, still work. Lifecycle: register (upsert), list/filter (by kind or user), status marking, and automatic prune of gone subscriptions on send/broadcast.
 
 ## Security
 
