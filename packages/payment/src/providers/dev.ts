@@ -565,10 +565,13 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
 
             const amount = input.mode === "payment" ? priceFor(input.priceId, quantity) : undefined;
             // A retried request carries the same key, and gets the checkout it already made rather than a second payable one.
+            // The facade derives the key from the request alone, so it repeats for every checkout of one plan: only a checkout
+            // still open is reused, and once it was paid, failed, canceled or got stuck, the key points at a fresh one.
             const known = input.idempotencyKey === undefined ? undefined : await stores.checkoutKeys.get(input.idempotencyKey);
+            const reusable = known === undefined ? undefined : await stores.checkouts.get(known.checkoutId);
 
-            if (known !== undefined) {
-                return { id: known.checkoutId, provider: "dev", url: `${pagesUrl}/checkout/${known.checkoutId}` };
+            if (reusable?.status === "open") {
+                return { id: reusable.id, provider: "dev", url: `${pagesUrl}/checkout/${reusable.id}` };
             }
 
             const id = newId("co");

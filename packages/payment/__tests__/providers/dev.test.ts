@@ -276,6 +276,22 @@ describe("dev payment provider", () => {
             expect(other.id).not.toBe(first.id);
         });
 
+        it("starts a fresh checkout under the same key once the last one is no longer open", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+            const request = { mode: "subscription", priceId: "price_pro", referenceId: "user_1", successUrl: SUCCESS } as const;
+            const first = await h.payment.createCheckout(request);
+
+            await post(h, `/checkout/${first.id}/cancel`);
+
+            const next = await h.payment.createCheckout(request);
+            const page = await textOf(get(h, `/checkout/${next.id}`));
+
+            expect(next.id).not.toBe(first.id);
+            expect(page).toContain(">Pay<");
+        });
+
         it("refuses to resume a subscription that is not paused and has no pending cancel", async () => {
             expect.assertions(2);
 
