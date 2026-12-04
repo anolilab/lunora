@@ -128,6 +128,21 @@ const MAX_STORAGE_BATCH = 128;
 
 /** A non-empty string, or `undefined` for anything else. */
 const optionalName = (value: unknown): string | undefined => (typeof value === "string" && value.length > 0 ? value : undefined);
+
+/**
+ * Whether the env holds a credential the dispatch receiver can accept. A blank secret is never used to sign or
+ * verify. The receiver trims the bearer it gets and compares it with its configured token as is, so an admin token
+ * that is blank or has surrounding whitespace never matches.
+ */
+const hasDispatchCredential = (env: Pick<SchedulerEnv, "LUNORA_ADMIN_TOKEN" | "LUNORA_SCHEDULER_SECRET">): boolean => {
+    if (optionalName(env.LUNORA_SCHEDULER_SECRET?.trim()) !== undefined) {
+        return true;
+    }
+
+    const trimmedToken = optionalName(env.LUNORA_ADMIN_TOKEN?.trim());
+
+    return trimmedToken !== undefined && trimmedToken === env.LUNORA_ADMIN_TOKEN;
+};
 /** Four hex digits per UTF-16 code unit: no separator character can appear in the segment. */
 const encodePoolName = (pool: string): string =>
     // eslint-disable-next-line unicorn/prefer-code-point -- code units, not code points: a lone surrogate must round-trip
@@ -2221,13 +2236,11 @@ class SchedulerDO {
 
         // The receiver refuses an unsigned dispatch, so with neither credential every job would fire into a 403
         // and retry to the dead-letter. `lunora dev` scaffolds LUNORA_ADMIN_TOKEN into `.dev.vars`, so local runs pass.
-        // Whitespace-only values count as unset: the receiver trims the bearer it gets, so such a token can never
-        // match, and a blank secret is never used to sign or verify.
-        if (optionalName(this.env.LUNORA_SCHEDULER_SECRET?.trim()) === undefined && optionalName(this.env.LUNORA_ADMIN_TOKEN?.trim()) === undefined) {
+        if (!hasDispatchCredential(this.env)) {
             return SchedulerDO.error(
                 500,
                 "SCHEDULER_AUTH_NOT_CONFIGURED",
-                "LUNORA_SCHEDULER_SECRET or LUNORA_ADMIN_TOKEN env binding must be set on the SchedulerDO, or its dispatches are unsigned and the receiver rejects every job with 403",
+                "LUNORA_SCHEDULER_SECRET or LUNORA_ADMIN_TOKEN env binding must be set on the SchedulerDO (an admin token with no leading or trailing whitespace), or its dispatches are unsigned and the receiver rejects every job with 403",
             );
         }
 
