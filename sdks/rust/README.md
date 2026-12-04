@@ -292,7 +292,8 @@ same document.
 
 One rule classifies a failed replay, whether the write went out alone or in a
 batch: a CODED envelope is classified by its code alone, whatever the HTTP
-status — `SHARD_UNAVAILABLE`, `SHARD_ERROR`, `DELIVERY_FENCED`, `TOO_MANY_REQUESTS` and the refused credentials `UNAUTHORIZED`, `TOKEN_EXPIRED`
+status — `SHARD_UNAVAILABLE`, `SHARD_ERROR`, `DELIVERY_FENCED`,
+`TOO_MANY_REQUESTS` and the refused credentials `UNAUTHORIZED`, `TOKEN_EXPIRED`
 and `UNAUTHENTICATED` (held for the next token: this client never flushes on its
 own, so call `flush_offline_queue` after `set_auth_token`, as on a reconnect; the
 identity gate below keeps that flush from sending one user's write with another's
