@@ -125,6 +125,9 @@ const portalActions = (subscription: PortalSubscriptionView): ReadonlyArray<read
 const changeForm = (action: string, subscription: PortalSubscriptionView): string =>
     [
         `<form method="post" action="${escapeHtml(action)}">`,
+        // What the form was rendered from, so the handler applies only what this form's user changed.
+        `<input type="hidden" name="currentPriceId" value="${escapeHtml(subscription.priceId)}">`,
+        `<input type="hidden" name="currentQuantity" value="${String(subscription.quantity)}">`,
         `<label>Plan <input name="priceId" value="${escapeHtml(subscription.priceId)}"></label> `,
         `<label>Seats <input name="quantity" type="number" min="1" value="${String(subscription.quantity)}"></label> `,
         `<button type="submit">Change plan / seats</button></form>`,

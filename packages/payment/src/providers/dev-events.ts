@@ -13,6 +13,9 @@ const PORTAL_ACTIONS: ReadonlySet<string> = new Set<PortalAction>(["cancel-at-pe
 
 const isPortalAction = (action: string): action is PortalAction => PORTAL_ACTIONS.has(action);
 
+/** `priceIds` with its primary price replaced by `priceId`; the add-on prices the subscription also bills stay in the set. */
+const replacePrimaryPrice = (priceIds: ReadonlyArray<string>, priceId: string): string[] => [...new Set([priceId, ...priceIds.slice(1)])];
+
 /** The state-machine action each state-changing portal action takes; the others only edit fields. */
 const MACHINE_ACTION: Partial<Record<PortalAction, SubscriptionAction>> = {
     "cancel-now": "cancel",
@@ -67,11 +70,15 @@ const subscriptionEvent = (
         }
         case "change": {
             // Only the primary price changes; add-on prices the subscription also bills stay in the set.
-            const [primary, ...addOns] = subscription.priceIds;
-            const priceId = change.priceId ?? primary;
+            const priceId = change.priceId ?? subscription.priceIds[0];
 
             return {
-                data: { ...data, priceId, priceIds: priceId === undefined ? undefined : [...new Set([priceId, ...addOns])], quantity: change.quantity },
+                data: {
+                    ...data,
+                    priceId,
+                    priceIds: priceId === undefined ? undefined : replacePrimaryPrice(subscription.priceIds, priceId),
+                    quantity: change.quantity,
+                },
                 type: "subscription.updated",
             };
         }
@@ -92,5 +99,5 @@ const subscriptionEvent = (
     }
 };
 
-export { isActionAvailable, isPortalAction, subscriptionEvent };
+export { isActionAvailable, isPortalAction, replacePrimaryPrice, subscriptionEvent };
 export type { PortalAction };

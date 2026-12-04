@@ -70,6 +70,13 @@ const paymentState = async (h: Harness, id: string) => {
     return held.state;
 };
 
+/** The refunds the dev provider holds booked on `pay_1`. */
+const bookedRefunds = async (h: Harness) => {
+    const held = await h.provider.adapter.getPaymentStatus("pay_1");
+
+    return held.bookedRefunds;
+};
+
 const textOf = async (response: Promise<Response>): Promise<string> => {
     const resolved = await response;
 
@@ -1071,6 +1078,133 @@ describe("dev payment provider", () => {
             const settled = await store.getSubscription("dev", data.subscriptionId);
 
             expect(settled?.state).toBe("active");
+        });
+    });
+
+    describe("review follow-ups", () => {
+        const captured = { data: { amount: money(1500, "USD"), referenceId: "user_1", sessionId: "pay_1" }, type: "payment.captured" } as const;
+        const refund = (refundId: string, amount?: ReturnType<typeof money>, amountKind?: "absolute" | "delta") =>
+            ({ data: { amount, amountKind, refundId, sessionId: "pay_1" }, type: "payment.refunded" }) as const;
+
+        it("answers undefined for a portal action path with trailing segments", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+            const ids = await subscribe(h);
+            const path = `/payment/dev/portal/${ids.portalId}/subscription/${ids.subscriptionId}/past-due`;
+
+            await expect(h.provider.handle(new Request(`${BASE}${path}/extra`, { method: "POST" }), h.deliver)).resolves.toBeUndefined();
+
+            const ok = await h.provider.handle(new Request(`${BASE}${path}`, { method: "POST" }), h.deliver);
+
+            expect(ok?.status).toBe(303);
+        });
+
+        it("keeps a newer plan when a stale tab posts only a seats change", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+            const ids = await subscribe(h);
+
+            await portalAction(h, ids, "change", { currentPriceId: "price_pro", currentQuantity: "1", priceId: "price_team", quantity: "1" });
+            await portalAction(h, ids, "change", { currentPriceId: "price_pro", currentQuantity: "1", priceId: "price_pro", quantity: "3" });
+
+            await expect(subscriptionField(h, ids.subscriptionId, "priceId")).resolves.toBe("price_team");
+            await expect(subscriptionField(h, ids.subscriptionId, "quantity")).resolves.toBe(3);
+        });
+
+        it("serves under a base path the URL would encode, with links that match the router", async () => {
+            expect.assertions(3);
+
+            const h = harness({ basePath: "/payment/dev tools" });
+            const checkout = await h.payment.createCheckout({ mode: "subscription", priceId: "price_pro", referenceId: "user_1", successUrl: SUCCESS });
+            const served = await h.provider.handle(new Request(checkout.url), h.deliver);
+            const html = await textOf(Promise.resolve(served ?? new Response("")));
+
+            expect(checkout.url).toBe(`${BASE}/payment/dev%20tools/checkout/${checkout.id}`);
+            expect(served?.status).toBe(200);
+            expect(html).toContain(`action="/payment/dev%20tools/checkout/${checkout.id}/pay"`);
+        });
+
+        it("replaces only the primary price when an event names just a price", async () => {
+            expect.assertions(1);
+
+            const h = harness();
+            const data = { referenceId: "user_1", subscriptionId: "dev_sub_x" };
+
+            await h.provider.emit({ data: { ...data, priceIds: ["price_a", "addon"] }, type: "subscription.active" });
+            await h.provider.emit({ data: { ...data, priceId: "price_b" }, type: "subscription.updated" });
+
+            const held = await h.provider.adapter.getSubscriptionStatus("dev_sub_x");
+
+            expect(held.priceIds).toStrictEqual(["price_b", "addon"]);
+        });
+
+        it("replays a capped refund as the booked amount when retried with the same request", async () => {
+            expect.assertions(3);
+
+            const h = harness();
+
+            await h.provider.emit(captured);
+            await h.provider.emit(refund("re_first", money(1000, "USD")));
+            await h.provider.emit(refund("re_cap", money(800, "USD")));
+
+            const again = await h.provider.emit(refund("re_cap", money(800, "USD")));
+
+            expect(JSON.parse(again.body).data.amount).toStrictEqual({ currency: "USD", minorUnits: "500" });
+            await expect(bookedRefunds(h)).resolves.toHaveLength(2);
+            await expect(h.provider.emit(refund("re_cap", money(700, "USD")))).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+        });
+
+        it("replays an absolute refund as its original total", async () => {
+            expect.assertions(4);
+
+            const h = harness();
+
+            await h.provider.emit(captured);
+            await h.provider.emit(refund("re_first", money(200, "USD")));
+            await h.provider.emit(refund("re_abs", money(500, "USD"), "absolute"));
+
+            const again = await h.provider.emit(refund("re_abs", money(500, "USD"), "absolute"));
+            const { data } = JSON.parse(again.body);
+
+            expect(data.amount).toStrictEqual({ currency: "USD", minorUnits: "500" });
+            expect(data.amountKind).toBe("absolute");
+            await expect(bookedRefunds(h)).resolves.toHaveLength(2);
+            await expect(h.provider.emit(refund("re_abs", money(500, "USD")))).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+        });
+
+        it("refuses an absolute refund without an amount before booking anything", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+
+            await h.provider.emit(captured);
+
+            await expect(h.provider.emit(refund("re_none", undefined, "absolute"))).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+            await expect(bookedRefunds(h)).resolves.toHaveLength(0);
+        });
+
+        it("refuses an empty event id before committing or signing", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+
+            await expect(
+                h.provider.emit({ data: { referenceId: "user_1", subscriptionId: "dev_sub_x" }, id: "", type: "subscription.active" }),
+            ).rejects.toMatchObject({
+                code: "VALIDATION_ERROR",
+            });
+            await expect(h.provider.adapter.getSubscriptionStatus("dev_sub_x")).rejects.toMatchObject({ code: "NOT_FOUND" });
+        });
+
+        it("reads only own keys as prices, so an inherited key is a missing price", async () => {
+            expect.assertions(2);
+
+            const request = { mode: "payment", priceId: "constructor", referenceId: "user_1", successUrl: SUCCESS } as const;
+
+            await expect(harness().payment.createCheckout(request)).rejects.toMatchObject({ code: "CONFIG_INVALID" });
+            await expect(harness({ prices: { constructor: money(100, "USD") } }).payment.createCheckout(request)).resolves.toMatchObject({ provider: "dev" });
         });
     });
 

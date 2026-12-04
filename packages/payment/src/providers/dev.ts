@@ -23,10 +23,10 @@ import type { PaymentAction, SubscriptionAction } from "../state-machine";
 import { nextPaymentState, nextSubscriptionState } from "../state-machine";
 import type { Money, PaymentSession, PaymentState, Subscription, SubscriptionState } from "../types";
 import { assertWebhookSecret, signStandardWebhook, verifyStandardWebhook } from "../webhook";
-import { isActionAvailable, subscriptionEvent } from "./dev-events";
+import { isActionAvailable, replacePrimaryPrice, subscriptionEvent } from "./dev-events";
 import type { PreparedDevEvent } from "./dev-http";
 import { createDevHttp } from "./dev-http";
-import type { CustomerRecord, PaymentRecord, SubscriptionRecord } from "./dev-records";
+import type { BookedRefundRecord, CustomerRecord, PaymentRecord, SubscriptionRecord } from "./dev-records";
 import { createDevStores, customerIdFor, remainingToRefund } from "./dev-records";
 import type {
     DevEventData,
@@ -186,7 +186,12 @@ const toPayment = (record: PaymentRecord): PaymentSession => {
 };
 
 /** Book one refund on a payment record; a refund past what was captured is capped at the remainder. */
-const withRefund = (record: PaymentRecord, refundId: string, amount: Money): { booked: Money; record: PaymentRecord } => {
+const withRefund = (
+    record: PaymentRecord,
+    refundId: string,
+    amount: Money,
+    requested: BookedRefundRecord["requested"],
+): { booked: Money; record: PaymentRecord } => {
     const remaining = remainingToRefund(record);
     const booked = compareMoney(amount, remaining) > 0 ? remaining : amount;
     const refunded = addMoney(fromMoneyJSON(record.refundedAmount), booked);
@@ -195,7 +200,7 @@ const withRefund = (record: PaymentRecord, refundId: string, amount: Money): { b
         booked,
         record: {
             ...record,
-            bookedRefunds: [...record.bookedRefunds, { amount: toMoneyJSON(booked), id: refundId }],
+            bookedRefunds: [...record.bookedRefunds, { amount: toMoneyJSON(booked), id: refundId, requested }],
             refundedAmount: toMoneyJSON(refunded),
             state: compareMoney(refunded, fromMoneyJSON(record.capturedAmount)) >= 0 ? "refunded" : "partially_refunded",
         },
@@ -232,6 +237,29 @@ const refundIncrement = (record: PaymentRecord, data: DevEventData, remaining: M
     return increment;
 };
 
+const sameMoney = (a: Money | undefined, b: Money | undefined): boolean =>
+    a === undefined || b === undefined ? a === b : a.currency === b.currency && compareMoney(a, b) === 0;
+
+/**
+ * A refund id that is already booked: an exact retry of the request that booked it books nothing and delivers the
+ * original again (the booked delta, or for an absolute request its total); any other request under that id is refused.
+ */
+const replayRefund = (booked: BookedRefundRecord, data: DevEventData, kind: "absolute" | "delta", at: number) => {
+    const bookedAmount = fromMoneyJSON(booked.amount);
+    const requested = booked.requested ?? { amount: booked.amount, kind: "delta" as const };
+    const requestedAmount = requested.amount === undefined ? undefined : fromMoneyJSON(requested.amount);
+
+    if (requested.kind !== kind || !sameMoney(requestedAmount, data.amount)) {
+        throw invalid(`dev refund "${booked.id}" was booked for another request`);
+    }
+
+    return {
+        at,
+        commit: () => Promise.resolve(),
+        data: { ...data, amount: kind === "absolute" ? requestedAmount : bookedAmount, refundId: booked.id },
+    };
+};
+
 const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymentProvider => {
     if (options.environment !== "development") {
         throw new LunoraPaymentError("CONFIG_INVALID", 'the dev payment provider only runs when the environment is "development"');
@@ -257,7 +285,10 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
     const { origin } = parsed;
 
     const stores = createDevStores(options.state);
-    const basePath = `/${(options.basePath ?? DEFAULT_BASE_PATH).split("/").filter(Boolean).join("/")}`;
+    // One canonical form for links and routing: the path as a URL serialises it, so a space or other character the URL
+    // encodes cannot make a link differ from the prefix the router matches.
+    const joinedPath = (options.basePath ?? DEFAULT_BASE_PATH).split("/").filter(Boolean).join("/");
+    const { pathname: basePath } = new URL(`/${joinedPath}`, "https://dev.invalid");
 
     // The pages need a path of their own: at the root every page link would read `origin//checkout/…` and never match.
     if (basePath === "/") {
@@ -341,7 +372,8 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
                 currentPeriodStart: data.currentPeriodStart ?? existing?.currentPeriodStart ?? at,
                 id: subscriptionId,
                 lastEventAt: eventAt,
-                priceIds: data.priceIds ?? (data.priceId === undefined ? existing?.priceIds : [data.priceId]) ?? [],
+                priceIds:
+                    data.priceIds ?? (data.priceId === undefined ? existing?.priceIds : replacePrimaryPrice(existing?.priceIds ?? [], data.priceId)) ?? [],
                 quantity: data.quantity ?? existing?.quantity ?? 1,
                 referenceId,
                 state,
@@ -417,17 +449,17 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
             throw invalid("payment.refunded needs a payment that was captured first");
         }
 
-        // A refund id already booked is a redelivery: it books nothing again, and a different amount is a mistake.
+        const kind = data.amountKind === "absolute" ? "absolute" : "delta";
+
+        if (kind === "absolute" && data.amount === undefined) {
+            throw invalid("an absolute dev refund needs the refunded total as its amount");
+        }
+
+        // A refund id already booked is a redelivery: it books nothing again, and a changed request is a mistake.
         const repeated = data.refundId === undefined ? undefined : existing.bookedRefunds.find((refund) => refund.id === data.refundId);
 
         if (repeated !== undefined) {
-            const bookedAmount = fromMoneyJSON(repeated.amount);
-
-            if (data.amount !== undefined && (data.amount.currency !== bookedAmount.currency || compareMoney(data.amount, bookedAmount) !== 0)) {
-                throw invalid(`dev refund "${repeated.id}" was booked for another amount`);
-            }
-
-            return { at, commit: () => Promise.resolve(), data: { ...data, amount: bookedAmount, refundId: repeated.id } };
+            return replayRefund(repeated, data, kind, at);
         }
 
         assertPaymentTransition("payment.refunded", sessionId, existing.state, "refund");
@@ -438,15 +470,17 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
             throw new LunoraPaymentError("INVALID_TRANSITION", `dev payment "${sessionId}" has nothing left to refund`);
         }
 
-        const absolute = data.amountKind === "absolute";
         const increment = refundIncrement(existing, data, remaining);
         const refundId = data.refundId ?? newId("re");
-        const { booked, record } = withRefund(existing, refundId, increment ?? remaining);
+        const { booked, record } = withRefund(existing, refundId, increment ?? remaining, {
+            amount: data.amount === undefined ? undefined : toMoneyJSON(data.amount),
+            kind,
+        });
 
         return {
             at,
             commit: async () => stores.payments.put(sessionId, { ...record, updatedAt: at }),
-            data: { ...data, amount: absolute ? data.amount : booked, refundId },
+            data: { ...data, amount: kind === "absolute" ? data.amount : booked, refundId },
         };
     };
 
@@ -479,6 +513,10 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
 
     /** The event signed as a Standard Webhooks delivery, with the write that makes it true provider-side held back. */
     const prepare = async (event: DevPaymentEvent): Promise<PreparedDevEvent> => {
+        if (event.id === "") {
+            throw invalid("a dev event id must not be empty");
+        }
+
         const planned = await plan(event);
         const id = event.id ?? newId("evt");
         const body = JSON.stringify({ data: dataToWire(planned.data), id, occurredAt: planned.at, type: event.type });
@@ -507,7 +545,9 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
     };
 
     const priceFor = (priceId: string, quantity: number): Money => {
-        const price = options.prices?.[priceId];
+        const prices = options.prices ?? {};
+        // Own keys only: `constructor` and the like are not prices.
+        const price = Object.hasOwn(prices, priceId) ? prices[priceId] : undefined;
 
         if (price === undefined) {
             throw new LunoraPaymentError("CONFIG_INVALID", `the dev payment provider has no price for "${priceId}"; add it to \`prices\``);

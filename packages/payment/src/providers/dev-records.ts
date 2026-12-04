@@ -43,9 +43,16 @@ interface SubscriptionRecord {
     readonly state: SubscriptionState;
 }
 
+/** One refund booked on a payment, with the request that produced it, so a retry under the same id can be recognised. */
+interface BookedRefundRecord {
+    readonly amount: MoneyJSON;
+    readonly id: string;
+    readonly requested?: { readonly amount?: MoneyJSON; readonly kind: "absolute" | "delta" };
+}
+
 interface PaymentRecord {
     readonly amount: MoneyJSON;
-    readonly bookedRefunds: ReadonlyArray<{ amount: MoneyJSON; id: string }>;
+    readonly bookedRefunds: ReadonlyArray<BookedRefundRecord>;
     readonly capturedAmount: MoneyJSON;
     readonly createdAt: number;
     readonly id: string;
@@ -124,4 +131,4 @@ const customerById = async (stores: DevStores, customerId: string): Promise<Cust
 const remainingToRefund = (record: PaymentRecord): Money => subtractMoney(fromMoneyJSON(record.capturedAmount), fromMoneyJSON(record.refundedAmount));
 
 export { createDevStores, customerById, customerIdFor, remainingToRefund };
-export type { CheckoutRecord, CustomerRecord, DevStores, PaymentRecord, PortalSessionRecord, SubscriptionRecord };
+export type { BookedRefundRecord, CheckoutRecord, CustomerRecord, DevStores, PaymentRecord, PortalSessionRecord, SubscriptionRecord };

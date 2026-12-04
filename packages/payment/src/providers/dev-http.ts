@@ -50,7 +50,7 @@ const matchRoute = (segments: ReadonlyArray<string>): Route | undefined => {
         return fourth === undefined ? { action: third, id, kind: "checkout-action" } : undefined;
     }
 
-    return third === "subscription" && fourth !== undefined && fifth !== undefined
+    return third === "subscription" && fourth !== undefined && fifth !== undefined && segments.length === 5
         ? { action: fifth, id, kind: "portal-action", subscriptionId: fourth }
         : undefined;
 };
@@ -288,9 +288,13 @@ const createDevHttp = (deps: DevHttpDependencies): ((request: Request, deliver: 
             return portalPage(sessionId, { kind: "error", text: "Seats must be a whole number of at least 1." }, 400);
         }
 
+        // A stale tab posts the plan it rendered; only a field that differs from what its form was rendered from is a change.
+        const submittedPrice = formField(form, "priceId").trim();
+        const priceChanged = submittedPrice !== "" && submittedPrice !== formField(form, "currentPriceId");
+        const quantityChanged = quantity !== Number(formField(form, "currentQuantity"));
         const event = subscriptionEvent(action, subscription, {
-            priceId: formField(form, "priceId").trim() || undefined,
-            quantity: action === "change" ? quantity : undefined,
+            priceId: priceChanged ? submittedPrice : undefined,
+            quantity: action === "change" && quantityChanged ? quantity : undefined,
         });
         const notice = await send(event, deliver);
 
