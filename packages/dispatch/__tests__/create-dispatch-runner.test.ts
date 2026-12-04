@@ -241,6 +241,18 @@ describe("createDispatchRunner", () => {
         }
     });
 
+    it.each([-1, Number.NaN, Number.POSITIVE_INFINITY, 2_147_483_648])("rejects timeoutMs %j with VALIDATION_ERROR before dispatching", async (timeoutMs) => {
+        expect.assertions(2);
+
+        const fetchImpl = vi.fn<typeof fetch>();
+
+        await expect(createDispatchRunner({ env: ENV, fetchImpl, label: "@lunora/queue" })(REF, undefined, { timeoutMs })).rejects.toMatchObject({
+            code: "VALIDATION_ERROR",
+            message: expect.stringContaining("timeoutMs"),
+        });
+        expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
     it("leaves no pending deadline timer once a fast dispatch settles", async () => {
         expect.assertions(2);
 

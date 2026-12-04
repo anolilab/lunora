@@ -350,6 +350,22 @@ interface DispatchRunnerOptions {
     traceparent?: string;
 }
 
+/** The largest delay `setTimeout` honours (a signed 32-bit int); beyond it the timer fires at once. */
+const MAX_TIMER_MS = 2_147_483_647;
+
+/**
+ * A timer longer than a signed 32-bit int, like a negative or NaN one, fires at once, which would
+ * abort the dispatch as "timed out" instead of telling the caller the value is wrong.
+ */
+const assertTimeoutMs = (label: string, timeoutMs: number): void => {
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 0 || timeoutMs > MAX_TIMER_MS) {
+        throw new LunoraError(
+            "VALIDATION_ERROR",
+            `${label}: \`timeoutMs\` must be a finite number from 0 to ${String(MAX_TIMER_MS)} (got ${String(timeoutMs)})`,
+        );
+    }
+};
+
 /**
  * Build a {@link DispatchRunFunction} that invokes a Lunora function by POSTing
  * to `/_lunora/scheduler/dispatch` with the admin bearer. The hop is
@@ -421,6 +437,9 @@ const createDispatchRunner = (options: DispatchRunnerOptions): DispatchRunFuncti
         }
 
         const timeoutMs = runOptions.timeoutMs ?? DEFAULT_DISPATCH_TIMEOUT_MS;
+
+        assertTimeoutMs(label, timeoutMs);
+
         // Bound the WHOLE dispatch — response headers AND body. One signal,
         // held in scope for the initial fetch below AND the response.text()
         // body reads further down: a slow/hanging origin can stall AFTER
