@@ -423,7 +423,7 @@ class AppBuilder<Env extends object> {
             // Loaded on first request, not at module evaluation: the migrator pulls in kysely and
             // the better-auth migrator, which would otherwise sit in the worker startup closure.
             const { createMigrationAuth, ensureMigrated } = await import("@lunora/auth/migrate");
-            await ensureMigrated(createMigrationAuth({ ...resolvedOptions, database: authBinding as never }), { backfills: this.authDeclaration.backfills, schema: this.resolveGlobalD1(env) === authBinding ? schema : undefined });
+            await ensureMigrated(createMigrationAuth({ ...resolvedOptions, database: authBinding as never }), { backfills: this.authDeclaration.backfills, schema, schemaDatabase: this.resolveGlobalD1(env) ?? null });
 
             auth = requestAuth;
             authOptions = resolvedOptions;

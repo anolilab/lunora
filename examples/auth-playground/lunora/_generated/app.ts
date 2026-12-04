@@ -267,7 +267,7 @@ class AppBuilder<Env extends object> {
             const authBinding = this.resolveAuthD1(env);
 
             if (!authBinding) {
-                throw new Error("the auth D1 binding resolved to undefined: declare `d1` on .auth(), or a .global({ d1 }) binding that exists in env");
+                throw new Error("the auth D1 binding resolved to undefined: declare `d1` on .auth() with a binding that exists in env");
             }
 
             // Apply the better-auth schema lazily on first request (raw-D1 Kysely

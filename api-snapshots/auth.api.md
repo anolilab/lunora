@@ -1196,7 +1196,9 @@ const authDiscoveryPaths: (options: LunoraAuthOptions) => ReadonlyArray<string>;
 ### `authDiscoveryPathsFor` (const)
 
 ```ts
-const authDiscoveryPathsFor: (options: LunoraAuthOptions) => ReadonlyArray<string>;
+const authDiscoveryPathsFor: <Env>(source: LunoraAuthOptions | {
+    options: (env: Env) => LunoraAuthOptions;
+}, env?: Env) => ReadonlyArray<string>;
 ```
 
 ### `authDoColumnAdditions` (const)
@@ -1680,6 +1682,7 @@ Re-exported from `@lunora/auth` — signature tracked in that section.
 interface EnsureMigratedSettings {
     backfills?: AuthBackfills;
     schema?: AuthDataSchema;
+    schemaDatabase?: unknown;
 }
 ```
 
