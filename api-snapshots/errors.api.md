@@ -860,10 +860,6 @@ const ERROR_CATALOG: {
         readonly status: 400;
         readonly title: "Invalid schedule id";
     };
-    readonly RATE_LIMITED: {
-        readonly status: 429;
-        readonly title: "Rate limited";
-    };
     readonly REPLICA_NOT_READY: {
         readonly status: 421;
         readonly title: "Replica not caught up";
