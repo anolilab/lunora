@@ -288,7 +288,9 @@ export const subscribe = action.input({ productId: v.string() }).action(async ({
 
 `billing.attach` takes only the plan and the success URL, so the adapter refuses what it
 cannot honour instead of dropping it. A checkout with `mode: "payment"`, a `quantity` other
-than `1`, or non-empty `metadata` throws `VALIDATION_ERROR` before any request. `cancelUrl`
+than `1`, or non-empty `metadata` throws `VALIDATION_ERROR` before the attach call. The facade
+creates the Autumn customer first, so a reference's first checkout may still have created that
+customer when it throws. `cancelUrl`
 is accepted and ignored, and so is a portal session's `returnUrl`: Autumn configures both in
 its dashboard.
 

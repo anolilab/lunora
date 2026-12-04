@@ -385,8 +385,9 @@ export const createAutumnAdapter = (options: AutumnAdapterOptions): PaymentAdapt
         },
 
         createCheckout: async (input: CheckoutInput): Promise<CheckoutResult> => {
-            // Refused before any request: `billing.attach` takes none of these, and dropping them
-            // would hand the buyer a different purchase than the caller asked for.
+            // Refused before the attach call, though not before the customer exists: the facade has already
+            // created it. `billing.attach` takes none of these, and dropping them would hand the buyer a
+            // different purchase than the caller asked for.
             if (input.mode === "payment") {
                 throw new LunoraPaymentError("VALIDATION_ERROR", 'autumn checkout: `mode: "payment"` is not supported; Autumn attaches plans as subscriptions');
             }
