@@ -102,28 +102,64 @@ const flush = async (turns = 12): Promise<void> => {
 };
 
 describe("connectLiveStream", () => {
-    it("does not loop when an error callback re-subscribes under the same id", async () => {
+    it("refuses a re-subscribe made from an error callback on a later task, not in the same pass", async () => {
         expect.hasAssertions();
 
         let calls = 0;
+        let firstPassOver = false;
+        let secondCallAfterFirstPass: boolean | undefined;
         const bufferedFetch = (): Promise<Response> =>
             Promise.resolve({ body: undefined, headers: new Headers(), ok: true, status: 200 } as unknown as Response);
         const live = connectLiveStream("https://x/live/posts/connect", { fetch: bufferedFetch });
         const resubscribe = (): void => {
             calls += 1;
 
-            if (calls < 50) {
+            if (calls === 1) {
+                queueMicrotask(() => {
+                    firstPassOver = true;
+                });
+            }
+
+            if (calls === 2) {
+                secondCallAfterFirstPass = firstPassOver;
+            }
+
+            if (calls < 3) {
                 live.subscribe({ id: "s1", onError: resubscribe, topic: "feed" });
             }
         };
 
         live.subscribe({ id: "s1", onError: resubscribe, topic: "feed" });
         await vi.waitFor(() => {
-            expect(calls).toBeGreaterThan(0);
+            expect(calls).toBe(3);
         });
 
-        // One refusal per entry present when the failure was seen, not one per re-subscribe.
-        expect(calls).toBe(1);
+        // Iterating the live map would have visited the re-subscribed entry again in the same pass, forever.
+        expect(secondCallAfterFirstPass).toBe(true);
+
+        live.close();
+    });
+
+    it("stops reconnecting and rejects ready once the runtime's fetch shows it cannot stream", async () => {
+        expect.hasAssertions();
+
+        let connects = 0;
+        const bufferedFetch = (): Promise<Response> => {
+            connects += 1;
+
+            return Promise.resolve({ body: undefined, headers: new Headers(), ok: true, status: 200 } as unknown as Response);
+        };
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: bufferedFetch, retryDelay: 1 });
+
+        await expect(live.ready).rejects.toThrow(/streaming-capable fetch/u);
+
+        // A subscriber arriving after the failure hears the same refusal instead of waiting forever.
+        const late = await new Promise<LiveStreamSubscribeError>((resolve) => {
+            live.subscribe({ id: "late", onError: resolve, topic: "feed" });
+        });
+
+        expect(late.message).toMatch(/streaming-capable fetch/u);
+        expect(connects).toBe(1);
 
         live.close();
     });

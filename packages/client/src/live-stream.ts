@@ -103,7 +103,7 @@ interface LiveStream {
     readonly connectionId: string | undefined;
     /** Observe every event on the connection; returns an unsubscribe handle. */
     onEvent: (handler: (event: LiveStreamEvent) => void) => () => void;
-    /** Resolves once the first connection is established (rejects only if `close`d first). */
+    /** Resolves once the first connection is established; rejects if `close`d first, or once a response shows the runtime's `fetch` cannot stream. */
     readonly ready: Promise<void>;
     /** Follow a topic; returns an unsubscribe handle. */
     subscribe: (options: LiveStreamSubscribeOptions) => () => void;
@@ -196,6 +196,11 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
     // closed-over initial value inside `run()`'s loop — it is flipped by
     // `close()` from another task, which control-flow analysis cannot see.
     const isClosed = (): boolean => closed;
+
+    /** The refusal every subscription gets once a response has shown this runtime's `fetch` cannot stream. */
+    let cannotStream: string | undefined;
+    // A function for the same reason as `isClosed`: `pump` sets `cannotStream` where the loop's narrowing cannot see it.
+    const streamingRefused = (): boolean => cannotStream !== undefined;
 
     let resolveReady: (() => void) | undefined;
     let rejectReady: ((error: Error) => void) | undefined;
@@ -392,12 +397,18 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
 
     /**
      * The response has no readable body: React Native's `fetch` has no streaming response, so an SSE connection
-     * never delivers. Every subscription hears why. The stream stays open, not closed: a shared connection is
-     * reused by the next subscriber, and `subscribe` on a closed one throws inside a framework effect.
+     * never delivers, and no reconnect can change that. Every subscription hears why, now or when it subscribes,
+     * and `ready` rejects. The stream stays open, not closed: a shared connection is reused by the next
+     * subscriber, and `subscribe` on a closed one throws inside a framework effect.
      */
     const failWithoutStreaming = (): void => {
         const message =
             "live stream: this runtime's fetch returned a response without a readable stream body, so live events cannot be delivered. Pass a streaming-capable fetch as the client's `fetch` option (on React Native, `fetch` from `expo/fetch`).";
+
+        cannotStream = message;
+        rejectReady?.(new Error(message));
+        resolveReady = undefined;
+        rejectReady = undefined;
 
         // A snapshot: `refuse` deletes entries and runs their callbacks, and one that re-subscribes under the
         // same id would otherwise be visited again, forever.
@@ -512,7 +523,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
     };
 
     const run = async (): Promise<void> => {
-        while (!isClosed()) {
+        while (!isClosed() && !streamingRefused()) {
             aborter = new AbortController();
 
             try {
@@ -539,7 +550,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
             // it would be refused, and its refusal would abort the next connect attempt.
             connectionId = undefined;
 
-            if (isClosed()) {
+            if (isClosed() || streamingRefused()) {
                 return;
             }
 
@@ -619,6 +630,16 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
 
             if (active === undefined) {
                 subscriptions.set(subscriptionId, entry);
+
+                if (cannotStream !== undefined) {
+                    const message = cannotStream;
+
+                    // On a later task, as a refusal from the server would arrive: an `onError` that subscribes again
+                    // must not recurse into this call.
+                    setTimeout(() => {
+                        refuse(subscriptionId, entry, 0, message);
+                    }, 0);
+                }
 
                 // Before the first connect there is no connection id to name, so nothing is sent: the connect
                 // registers every active subscription (`resubscribeAll`) once it has one.
