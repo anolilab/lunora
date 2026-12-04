@@ -4,7 +4,16 @@ import type { CallExpression, SourceFile } from "ts-morph";
 import { Node, Project, SyntaxKind } from "ts-morph";
 
 import { PROJECT_CONFIG_FILENAMES } from "../project-config-path";
-import { chainRootOf, descendantsOfKind, listLunoraSourceFiles, memberAccessOf, propertyKeyName, unwrapExpression } from "./ast";
+import {
+    chainRootOf,
+    descendantsOfKind,
+    isSameNode,
+    listLunoraSourceFiles,
+    memberAccessOf,
+    propertyKeyName,
+    returningFunctionOf,
+    unwrapExpression,
+} from "./ast";
 import { callsServerFactory } from "./callee";
 import { contextPropertiesRead } from "./feature-usage";
 
@@ -213,10 +222,61 @@ const isAppFactory = (root: Node): boolean => {
     );
 };
 
+/** What `helper` returns: an arrow's expression body, or the value of each `return` that leaves `helper` itself. */
+const returnedValues = (helper: Node): Node[] => {
+    const body = Node.isArrowFunction(helper) || Node.isFunctionExpression(helper) || Node.isFunctionDeclaration(helper) ? helper.getBody() : undefined;
+
+    if (body === undefined) {
+        return [];
+    }
+
+    if (!Node.isBlock(body)) {
+        return [body];
+    }
+
+    return body.getDescendantsOfKind(SyntaxKind.ReturnStatement).flatMap((statement) => {
+        const value = statement.getExpression();
+
+        return value !== undefined && isSameNode(returningFunctionOf(value), helper) ? [value] : [];
+    });
+};
+
+/** True when the identifier `root` is called right here: `root(…)`, not a reference passed along. */
+const isCalled = (root: Node): boolean => {
+    const parent = root.getParent();
+
+    return Node.isCallExpression(parent) && isSameNode(parent.getExpression(), root);
+};
+
+/**
+ * What `name` stands for where `scope` binds it: a variable's initializer or, when `root` calls it, the values the
+ * helper returns. `undefined` when `scope` does not bind `name`.
+ */
+const boundValues = (scope: Node, name: string, root: Node): (Node | undefined)[] | undefined => {
+    if (!Node.isBlock(scope) && !Node.isSourceFile(scope)) {
+        return undefined;
+    }
+
+    const declaration = scope
+        .getVariableStatements()
+        .flatMap((statement) => statement.getDeclarations())
+        .find((candidate) => candidate.getName() === name);
+
+    if (declaration !== undefined) {
+        const initializer = declaration.getInitializer();
+
+        return isCalled(root) && (Node.isArrowFunction(initializer) || Node.isFunctionExpression(initializer)) ? returnedValues(initializer) : [initializer];
+    }
+
+    const helper = isCalled(root) ? scope.getFunction(name) : undefined;
+
+    return helper === undefined ? undefined : returnedValues(helper);
+};
+
 /**
  * True when `receiver` denotes the app builder by name: a chain rooted at
- * `defineApp()`, a local variable initialised from one, or the parameter of an
- * `app` hook. Typed builders are matched at the call by {@link isAppBuilderType}.
+ * `defineApp()`, a local variable initialised from one, a call of a local
+ * helper whose every return is one, or the parameter of an `app` hook. Typed builders are matched at the call by {@link isAppBuilderType}.
  *
  * The root identifier is resolved the way the language resolves it: the
  * innermost enclosing scope that binds its name decides. A same-named object in
@@ -248,15 +308,10 @@ const isAppBuilderReceiver = (sourceFile: SourceFile, receiver: Node | undefined
             return isAppHookFunction(scope);
         }
 
-        if (Node.isBlock(scope) || Node.isSourceFile(scope)) {
-            const declaration = scope
-                .getVariableStatements()
-                .flatMap((statement) => statement.getDeclarations())
-                .find((candidate) => candidate.getName() === name);
+        const values = boundValues(scope, name, root);
 
-            if (declaration !== undefined) {
-                return isAppBuilderReceiver(sourceFile, declaration.getInitializer(), seen);
-            }
+        if (values !== undefined) {
+            return values.length > 0 && values.every((value) => isAppBuilderReceiver(sourceFile, value, seen));
         }
     }
 

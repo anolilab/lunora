@@ -67,6 +67,34 @@ describe("ctx.browser without a browser thunk, through runCodegen", () => {
         expect(flagged({ "shot.ts": USES_BROWSER }, entry)).toStrictEqual([]);
     });
 
+    it.each([
+        ["an arrow", "const makeApp = () => defineApp();"],
+        ["a function declaration", "function makeApp() {\n    return defineApp();\n}"],
+    ])("stays quiet when a worker entry configures .browser() on %s helper that returns defineApp()", (_kind, helper) => {
+        expect.assertions(1);
+
+        const entry = join(workdir, "worker.ts");
+        const source = CONFIGURES_BROWSER.replace("export const app = defineApp()", `${helper}\n\nexport const app = makeApp()`);
+
+        writeFileSync(entry, source, "utf8");
+
+        expect(flagged({ "shot.ts": USES_BROWSER }, entry)).toStrictEqual([]);
+    });
+
+    it("still warns when the helper returns something other than the app builder", () => {
+        expect.assertions(1);
+
+        const entry = join(workdir, "worker.ts");
+        const source = CONFIGURES_BROWSER.replace(
+            "export const app = defineApp()",
+            "const makeApp = () => ({ browser: (factory: unknown) => ({ build: () => factory }) });\n\nexport const app = makeApp()",
+        );
+
+        writeFileSync(entry, source, "utf8");
+
+        expect(flagged({ "shot.ts": USES_BROWSER }, entry)).toStrictEqual(["warn"]);
+    });
+
     it("stays quiet when a worker entry outside lunora/ configures .browser()", () => {
         expect.assertions(1);
 
