@@ -117,6 +117,41 @@ describe("autumn adapter", () => {
         expect(attach.customerId).toBe("user_1");
     });
 
+    it.each([
+        ["mode", { mode: "payment" as const }, /mode: "payment"/],
+        ["quantity", { quantity: 3 }, /quantity/],
+        ["metadata", { metadata: { plan: "pro" } }, /metadata/],
+    ])("refuses a checkout with an unsupported %s instead of dropping it", async (_field, extra, message) => {
+        expect.assertions(2);
+
+        const calls: RecordedCall[] = [];
+        const adapter = createAutumnAdapter({ client: () => makeClient(calls), webhookSecret: SECRET });
+
+        await expect(
+            adapter.createCheckout({ mode: "subscription", priceId: "pro", referenceId: "user_1", successUrl: "https://x/ok", ...extra }),
+        ).rejects.toMatchObject({ code: "VALIDATION_ERROR", message: expect.stringMatching(message) });
+        expect(calls.find((call) => call.name === "attach")).toBeUndefined();
+    });
+
+    it("accepts the defaults the facade sends: subscription mode, quantity 1, empty metadata, a cancelUrl", async () => {
+        expect.assertions(1);
+
+        const calls: RecordedCall[] = [];
+        const adapter = createAutumnAdapter({ client: () => makeClient(calls), webhookSecret: SECRET });
+
+        await adapter.createCheckout({
+            cancelUrl: "https://x/cancel",
+            metadata: {},
+            mode: "subscription",
+            priceId: "pro",
+            quantity: 1,
+            referenceId: "user_1",
+            successUrl: "https://x/ok",
+        });
+
+        expect(calls.find((call) => call.name === "attach")).toBeDefined();
+    });
+
     it("reports usage through track keyed on the reference", async () => {
         expect.assertions(3);
 
