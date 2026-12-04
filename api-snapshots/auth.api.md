@@ -1246,9 +1246,14 @@ const createAuthAuditReader: (executor: SqlExecutor) => AuthAuditReader;
 
 ```ts
 const createAuthAuditWriter: (executor: SqlExecutor, auth?: {
+    $context?: Promise<{
+        internalAdapter: object;
+        secret: string;
+    }>;
     options: {
         hooks?: {
             after?: unknown;
+            before?: unknown;
         };
         secret?: string;
     };
@@ -1408,6 +1413,12 @@ const pruneSignUpInvitations: (auth: LunoraAuth, options?: {
 
 ```ts
 const readAuthAuditLog: (executor: SqlExecutor, options?: ReadAuthAuditOptions) => Promise<AuthAuditEntry[]>;
+```
+
+### `registerAuthAuditHook` (const)
+
+```ts
+const registerAuthAuditHook: (hook: object, config: AuthAuditHookConfig) => void;
 ```
 
 ### `resolveAuthOptions` (const)
@@ -1748,6 +1759,12 @@ Re-exported from `@better-auth/mcp` — signature tracked at its source.
 ### `customSession` (const)
 
 Re-exported from `better-auth` — signature tracked at its source.
+
+### `defaultActiveOrganization` (const)
+
+```ts
+const defaultActiveOrganization: () => BetterAuthPlugin;
+```
 
 ### `deviceAuthorization` (const)
 

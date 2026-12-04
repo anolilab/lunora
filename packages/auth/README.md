@@ -152,6 +152,21 @@ An uninvited signup fails with the coded error `SIGN_UP_INVITE_REQUIRED` (HTTP *
 - **The studio's Users page grows a Sign-up invitations section** when the plugin is installed — invite, see pending/accepted/expired, revoke. The same three ops are on `AuthAdmin` and the client (`listAuthSignUpInvitations`, `createAuthSignUpInvitation`, `revokeAuthSignUpInvitation`), with `useSignUpInvitations()` in `@lunora/react`. Nothing prunes the table; `pruneSignUpInvitations(auth)` deletes the invitations that expired unused and returns the count.
 - **Revocation is not retroactive, and not atomic against a sign-up in flight.** better-auth does not wrap the `before` hook and the user insert in one transaction, and the adapter contract offers no conditional consume, so a revoke landing between the two lets that one account through. `AuthAdmin.removeUser` is how you undo one that already happened.
 
+### Start sessions in an organization
+
+`defaultActiveOrganization()` fills a new session's `activeOrganizationId`, which better-auth's organization plugin otherwise leaves empty until the user picks one, so an app whose functions read the tenant from that claim opens on an organization after every sign-in. It needs `organization()` in the same options and refuses to start without it.
+
+```ts
+import { defaultActiveOrganization, organization } from "@lunora/auth/plugins";
+
+const auth = createAuth({
+    // …
+    plugins: [organization(), defaultActiveOrganization()],
+});
+```
+
+The choice, among organizations the user still belongs to: the only one; else that of the session the request comes from (a password change that revokes the others); else that of their most recently active other session; else the first they joined. A session created with an organization already set (an invitation, an admin) keeps it, and a user with no membership starts with none.
+
 ### Security / audit trail
 
 Record authentication & security events (sign-in, sign-up, password change, MFA enable/disable, token refresh, session revoke, …) to a durable, queryable audit trail. Install the better-auth `hooks.after` recorder `authAuditHook` with its `hooks.before` companion `authAuditBeforeHook` (or compose both onto existing hooks via `withAuthAudit`), backed by the same D1 database as the auth tables:
@@ -180,6 +195,8 @@ const auth = createAuth({
 // Query the trail (RLS/admin-gate this in your own read):
 const recent = await readAuthAuditLog(executor, { event: "sign-in", limit: 100 });
 ```
+
+Already have your own `hooks.after`? Wrap the options with `withAuthAudit(options, { executor, retention, onRecord })` instead of setting the audit hook by hand: it runs your hook, then records the row, and keeps the audit settings visible to admin-plane rows. If you wrap the hook by hand instead, pass your wrapper to `registerAuthAuditHook(wrapper, config)` so admin-plane rows get the same settings from their first write.
 
 The built-in hook records only the request path in `detail`; it is free-form for entries you append yourself. Either way the payload is scrubbed with `@visulima/redact` before it is persisted, so a token/password that leaks into one never reaches the durable table. Retention defaults to unbounded (set `retention` to bound it). The store lives in the reserved `__lunora_auth_audit__` table (auto-hidden from the data browser).
 

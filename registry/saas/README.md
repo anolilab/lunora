@@ -88,7 +88,10 @@ organisation" — a bug that reads as data loss.
    `identity.activeOrganizationId`'s shard and `__root__`, nothing else.
 4. **Enable better-auth's `organization()` and `admin()` plugins** in
    `lunora/auth/index.ts` — they own the records this item projects — in the
-   options both the request and the migration instance are built from.
+   options both the request and the migration instance are built from. Add
+   `defaultActiveOrganization()` from `@lunora/auth/plugins` beside them: a new
+   session otherwise starts with no active organization, so a returning member
+   signs in to an empty dashboard.
 5. **Call `internal.saas.syncOrganization`** from the organization plugin's
    `organizationHooks` (create, update, delete, member added/removed) so the
    admin projection stays current. From Worker code, that is

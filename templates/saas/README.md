@@ -46,7 +46,7 @@ function AuthPage() {
         <AuthUIProvider
             authClient={authClient}
             nav={{ navigate: (to) => navigate({ to }), replace: (to) => navigate({ replace: true, to }) }}
-            redirects={{ afterSignIn: "/auth/organizations" }}
+            redirects={{ afterSignIn: "/dashboard" }}
             viewPaths={{ base: "/auth" }}
         >
             {view === "organizations" ? <OrganizationsCard /> : <AuthView view={view} />}
@@ -59,7 +59,10 @@ Sign up, then open the verification link (subject "Verify your email address"). 
 mail is set up (`MAIL_FROM` unset), `lunora dev` prints it in the dev server output as
 `[auth] email → …`. Once `lunora add email` has set `MAIL_FROM`, dev sends are captured
 in the Studio **Mail** tab (`/__lunora`) instead of being delivered. Opening it
-verifies the address and signs you in. Create an organization and open `/dashboard`.
+verifies the address and signs you in. Open `/dashboard`, which asks you to create your
+first organization. Each later sign-in lands on the dashboard already in an organization:
+`defaultActiveOrganization()` in `lunora/auth/index.ts` starts the session in your only
+organization, else the one your most recently active session used.
 Before deploying, set `MAIL_FROM` for the deployment too (`lunora add email` writes it
 only to `.dev.vars`), along with a provider: the `SEND_EMAIL` binding `lunora add email`
 creates, or `RESEND_API_KEY`. The binding wins whenever it exists, so for Resend remove it
