@@ -345,6 +345,23 @@ describe("emitApp — which party owns the auth tables", () => {
             expect(trace.scopes[1]).toBe(second);
         });
 
+        it("runs a scheduled event without auth, and names the missing binding, when the `.global()` binding is undefined", async () => {
+            expect.assertions(3);
+
+            const error = vi.spyOn(console, "error").mockImplementation(() => {});
+            const { defineApp, trace } = await load(source, true);
+            const app = defineApp()
+                .shard(() => namespace)
+                .global({ d1: () => undefined as never })
+                .auth(declare({ d1: undefined }))
+                .build();
+
+            await expect(app.scheduled({ cron: "* * * * *", scheduledTime: 0 }, {}, context)).resolves.toBeUndefined();
+
+            expect(trace.calls).toStrictEqual([]);
+            expect(error.mock.calls.flat().join(" ")).toMatch(/auth D1 binding resolved to undefined/u);
+        });
+
         it("rejects `.auth()` with no d1, no namespace and no `.global()`, naming the way out", async () => {
             expect.assertions(2);
 

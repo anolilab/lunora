@@ -360,6 +360,10 @@ const emitApp = (rawOptions: EmitAppOptions): string => {
             // One object per env (its own \`d1\`, else the \`.global()\` binding): the ownership check, the
             // provisioning scope and the adapter all see the same database.
             const authBinding = this.resolveAuthD1(env);
+
+            if (!authBinding) {
+                throw new Error("the auth D1 binding resolved to undefined: declare \`d1\` on .auth(), or a .global({ d1 }) binding that exists in env");
+            }
 ${schemaAuthBlock}
             // Apply the better-auth schema lazily on first request (raw-D1 Kysely
             // migrator). For production run the migrate command ahead of deploy.

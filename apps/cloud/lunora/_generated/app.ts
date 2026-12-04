@@ -385,6 +385,10 @@ class AppBuilder<Env extends object> {
             // provisioning scope and the adapter all see the same database.
             const authBinding = this.resolveAuthD1(env);
 
+            if (!authBinding) {
+                throw new Error("the auth D1 binding resolved to undefined: declare `d1` on .auth(), or a .global({ d1 }) binding that exists in env");
+            }
+
             const { createSchemaOwnedAuth } = (await loadDeferredModules()).auth;
             const binding = authBinding as D1DatabaseLike;
             const owned = await createSchemaOwnedAuth(binding, resolvedOptions, {
@@ -657,6 +661,9 @@ class AppBuilder<Env extends object> {
         const authDeclaration = this.authDeclaration;
         const { authCanonicalEmailColumn, authCredentialColumns, authCredentialTableNames, authDiscoveryPathsFor, authTableNames, createAuthAdmin, createAuthAuditReader, createAuthAuditWriter, createDoAuthWiring, createSqlAuthDataPort, d1Executor, effectiveCookieCache, handleAuthDiscoveryRequest, handleAuthRequest, resolveSessionIdentity } = deferred.auth;
         const authNamespace = authDeclaration?.namespace;
+        // One object per env, whether `d1` was declared or taken from `.global()`. Absent when the binding is missing from `env`:
+        // the auth wiring is then left out, so an event-only worker still builds (`initAuth` reports the missing binding).
+        const authD1Binding = authDeclaration && !authNamespace ? this.resolveAuthD1(env) : undefined;
 
         // The options the init awaited, `null` until it has finished (or when it failed); that leaves the auth wiring out for the event.
         const authOptions = getAuthOptions();
@@ -699,9 +706,7 @@ class AppBuilder<Env extends object> {
             // from the worker, which DO storage does not allow. The studio's auth pages
             // therefore report "not configured" in this mode rather than silently
             // returning empty data.
-        } else if (authDeclaration && !authNamespace) {
-            // One object per env, whether `d1` was declared or taken from `.global()`.
-            const authD1Binding = this.resolveAuthD1(env);
+        } else if (authDeclaration && !authNamespace && authD1Binding) {
 
             options.authHandler = (request) => {
                 const auth = currentAuth();
