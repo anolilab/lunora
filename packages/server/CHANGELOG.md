@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.293](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.292...@lunora/server@1.0.0-alpha.293) (2026-12-04)
+
+- fix(server): name the cause when a route lands on a served router (#1822)
+
 ## @lunora/server [1.0.0-alpha.292](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.291...@lunora/server@1.0.0-alpha.292) (2026-12-01)
 
 - perf(server): batch checked bulk deletes and patches under RLS (#1809)

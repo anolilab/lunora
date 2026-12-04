@@ -1,3 +1,7 @@
+## @lunora/advisor [1.0.0-alpha.301](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.300...@lunora/advisor@1.0.0-alpha.301) (2026-12-04)
+
+- fix(advisor): point public actions at a durable rate-limit store (#1823)
+
 ## @lunora/advisor [1.0.0-alpha.300](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.299...@lunora/advisor@1.0.0-alpha.300) (2026-12-04)
 
 - fix(config): summarise exempted advisories in the bundler banner (#1821)
