@@ -48,6 +48,14 @@ describe("ctx.browser without a browser thunk, through runCodegen", () => {
         expect(flagged({ "app-browser.ts": CONFIGURES_BROWSER, "shot.ts": USES_BROWSER })).toStrictEqual([]);
     });
 
+    it("stays quiet when .browser() is called through an element access", () => {
+        expect.assertions(1);
+
+        const source = CONFIGURES_BROWSER.replace(".browser(", '["browser"](');
+
+        expect(flagged({ "app-browser.ts": source, "shot.ts": USES_BROWSER })).toStrictEqual([]);
+    });
+
     it("stays quiet when a worker entry outside lunora/ configures .browser()", () => {
         expect.assertions(1);
 

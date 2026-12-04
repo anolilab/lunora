@@ -292,7 +292,8 @@ const callSignal = (sourceFile: SourceFile, call: CallExpression): keyof Platfor
 const declarationSignal = (sourceFile: SourceFile, call: CallExpression): keyof PlatformCodeSignals | undefined => {
     const name = calleeName(call);
 
-    if (name === "browser") {
+    // By the member, not the callee text: `defineApp()["browser"](…)` has the whole element access as its text.
+    if (memberAccessOf(call.getExpression())?.member === "browser") {
         // Name check first: resolving the receiver walks declarations, which is quadratic over every call in a large file.
         return isAppBuilderCall(sourceFile, call, "browser") ? "browserConfigured" : undefined;
     }
