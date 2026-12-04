@@ -404,3 +404,25 @@ describe("httpRouter behind a single-page app's worker", () => {
         await expect(hidden.json()).resolves.toStrictEqual({ error: "NOT_FOUND" });
     });
 });
+
+describe("httpRouter across a dev reload", () => {
+    it("names the router and the fix when a route is added after the router served a request", async () => {
+        expect.assertions(1);
+
+        const app = httpRouter();
+
+        app.get(
+            "/a",
+            httpAction(() => new Response("a")),
+        );
+        await app.fetch(new Request("https://x/a"), { __lunoraCtx: {} as HttpActionContext });
+
+        // What a hot update does when it re-runs a module that adds routes to a router a cached module built.
+        expect(() =>
+            app.all(
+                "*",
+                httpAction(() => new Response("catch-all")),
+            ),
+        ).toThrow(/httpRouter\(\): cannot add ALL \/\* after the router has served a request/u);
+    });
+});

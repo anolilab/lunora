@@ -8,7 +8,7 @@ import ssr from "@tanstack/react-start/server-entry";
 import { authOptions, getAuth } from "./auth/index.js";
 import { authorizeShard, resolveIdentity } from "./authorize-shard.js";
 import { defineApp } from "./_generated/app.js";
-import http from "./http.js";
+import { createHttp } from "./http.js";
 import { entitlementsFromPlans, PLANS } from "./plans.js";
 
 interface Env extends Record<string, unknown> {
@@ -80,6 +80,8 @@ const paymentAdapter = (env: Env): PaymentAdapter => {
  * `/_lunora/*` and `/api/auth/*` never reach the router — the runtime dispatches
  * them ahead of it.
  */
+const http = createHttp();
+
 http.all("*", async (c) => ssr.fetch(c.req.raw));
 
 /**
