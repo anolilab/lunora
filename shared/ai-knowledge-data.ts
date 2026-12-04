@@ -383,7 +383,13 @@ export const DOC_TOPICS: ReadonlyArray<{
         title: "Geospatial",
     },
     {
-        headings: ["httpAction", "HttpActionCtx", "Typed routes with httpRoute", "How routes mount in the worker"],
+        headings: [
+            "httpAction",
+            "HttpActionCtx",
+            "Typed routes with httpRoute",
+            "How routes mount in the worker",
+            "Adding routes to a router another module owns",
+        ],
         id: "concepts/http-endpoints",
         summary: "Public HTTP routes with httpAction and the Hono-based httpRouter.",
         title: "HTTP endpoints",
