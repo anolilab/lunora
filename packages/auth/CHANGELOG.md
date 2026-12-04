@@ -1,3 +1,7 @@
+## @lunora/auth [1.0.0-alpha.289](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.288...@lunora/auth@1.0.0-alpha.289) (2026-12-04)
+
+- fix(auth): let .auth() serve an app whose schema declares the auth tables (#1820)
+
 ## @lunora/auth [1.0.0-alpha.288](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.287...@lunora/auth@1.0.0-alpha.288) (2026-12-04)
 
 - fix(auth): mock the new plugin in the cli test and guard the audit key (#1834)

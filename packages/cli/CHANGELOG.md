@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.525](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.524...@lunora/cli@1.0.0-alpha.525) (2026-12-04)
+
+- fix(config): read .dev.vars when checking the scheduler origin in dev (#1824)
+
 ## @lunora/cli [1.0.0-alpha.524](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.523...@lunora/cli@1.0.0-alpha.524) (2026-12-04)
 
 - fix(auth): mock the new plugin in the cli test and guard the audit key (#1834)

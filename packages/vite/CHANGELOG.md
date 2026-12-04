@@ -1,3 +1,7 @@
+## @lunora/vite [1.0.0-alpha.435](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.434...@lunora/vite@1.0.0-alpha.435) (2026-12-04)
+
+- fix(config): read .dev.vars when checking the scheduler origin in dev (#1824)
+
 ## @lunora/vite [1.0.0-alpha.434](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.433...@lunora/vite@1.0.0-alpha.434) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
