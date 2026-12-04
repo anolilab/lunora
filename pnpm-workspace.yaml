@@ -995,8 +995,16 @@ catalogs:
     "@clerk/react": 6.19.7
     "@workos-inc/authkit-react": 0.16.3
     # EXACT-pinned (no caret). The whole better-auth family versions in lockstep —
-    # the plugin packages peer on an exact `better-auth`/`@better-auth/core`
-    # version — so a caret on one member and not another resolves a split tree.
+    # the plugin packages peer on a `better-auth`/`@better-auth/core` floor of their
+    # own version — so a caret on one member and not another resolves a split tree.
+    #
+    # These pins are what THIS repo builds and tests against. They do not reach apps:
+    # `@lunora/auth` and `@lunora/auth-ui` carry the family as peer dependencies
+    # (`>=1.7.16 <2.0.0-0`, literal — `check-peer-catalog-refs`), so an app installs
+    # the family itself and its own `better-auth` version decides which plugin
+    # versions it gets. A published exact dependency would instead put a newer plugin
+    # next to an app's older `@better-auth/core` and fail at import. Templates and
+    # registry items pin the family to this version, all members the same.
     #
     # On 1.7.29, the latest 1.7 patch (the floor stays the 1.7.16 security release, which
     # fixes 12 advisories across the family). 1.7.2 and 1.7.3 reverted the `(issuer, accountId)` account

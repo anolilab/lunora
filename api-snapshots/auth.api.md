@@ -1716,14 +1716,6 @@ Re-exported from `@lunora/auth` — signature tracked in that section.
 
 Re-exported from `@lunora/auth` — signature tracked in that section.
 
-### `LunoraRequireMcpAuthOptions` (type)
-
-```ts
-type LunoraRequireMcpAuthOptions = {
-    resource: string;
-} & RequireMcpAuthOptions;
-```
-
 ### `SignUpInvitation` (interface)
 
 Re-exported from `@lunora/auth` — signature tracked in that section.
@@ -1776,12 +1768,6 @@ Re-exported from `better-auth` — signature tracked at its source.
 
 Re-exported from `better-auth` — signature tracked at its source.
 
-### `apiKey` (const)
-
-```ts
-const apiKey: (...parameters: Parameters<typeof apiKey$1>) => ReturnType<typeof apiKey$1>;
-```
-
 ### `bearer` (const)
 
 Re-exported from `better-auth` — signature tracked at its source.
@@ -1790,10 +1776,6 @@ Re-exported from `better-auth` — signature tracked at its source.
 
 Re-exported from `better-auth` — signature tracked at its source.
 
-### `cimd` (const)
-
-Re-exported from `@better-auth/cimd` — signature tracked at its source.
-
 ### `createAccessControl` (function)
 
 Re-exported from `better-auth` — signature tracked at its source.
@@ -1801,10 +1783,6 @@ Re-exported from `better-auth` — signature tracked at its source.
 ### `createInsufficientScopeError` (function)
 
 Re-exported from `@better-auth/core` — signature tracked at its source.
-
-### `createMcpProtectedRequestHandler` (const)
-
-Re-exported from `@better-auth/mcp` — signature tracked at its source.
 
 ### `customSession` (const)
 
@@ -1850,18 +1828,6 @@ Re-exported from `better-auth` — signature tracked at its source.
 
 Re-exported from `better-auth` — signature tracked at its source.
 
-### `mcp` (const)
-
-```ts
-const mcp: (options: McpOptions) => ReturnType<typeof mcp$1>;
-```
-
-### `mcpDiscoveryPaths` (const)
-
-```ts
-const mcpDiscoveryPaths: (resource: string, authBasePath?: string) => ReadonlyArray<string>;
-```
-
 ### `multiSession` (const)
 
 Re-exported from `better-auth` — signature tracked at its source.
@@ -1869,14 +1835,6 @@ Re-exported from `better-auth` — signature tracked at its source.
 ### `oAuthProxy` (const)
 
 Re-exported from `better-auth` — signature tracked at its source.
-
-### `oauthDeviceAuthorization` (function)
-
-Re-exported from `@better-auth/oauth-provider` — signature tracked at its source.
-
-### `oauthProvider` (const)
-
-Re-exported from `@better-auth/oauth-provider` — signature tracked at its source.
 
 ### `oneTap` (const)
 
@@ -1890,23 +1848,9 @@ Re-exported from `better-auth` — signature tracked at its source.
 
 Re-exported from `better-auth` — signature tracked at its source.
 
-### `passkey` (const)
-
-Re-exported from `@better-auth/passkey` — signature tracked at its source.
-
 ### `phoneNumber` (const)
 
 Re-exported from `better-auth` — signature tracked at its source.
-
-### `requireMcpAuth` (const)
-
-```ts
-const requireMcpAuth: (auth: McpAuthInstance, handler: McpProtectedHandler, options: LunoraRequireMcpAuthOptions) => ((request: Request) => Promise<Response>);
-```
-
-### `scim` (function)
-
-Re-exported from `@better-auth/scim` — signature tracked at its source.
 
 ### `siwe` (const)
 
@@ -1925,6 +1869,32 @@ const uiConfig: (options?: UiConfigOptions) => BetterAuthPlugin;
 ### `username` (function)
 
 Re-exported from `better-auth` — signature tracked at its source.
+
+## `@lunora/auth/plugins/api-key`
+
+### `apiKey` (const)
+
+```ts
+const apiKey: (...parameters: Parameters<typeof apiKey$1>) => ReturnType<typeof apiKey$1>;
+```
+
+## `@lunora/auth/plugins/api-key/client`
+
+### `apiKeyClient` (const)
+
+Re-exported from `@better-auth/api-key` — signature tracked at its source.
+
+## `@lunora/auth/plugins/cimd`
+
+### `cimd` (const)
+
+```ts
+const cimd: (options: CimdOptions) => {
+    id: "cimd";
+    version: string;
+    init(ctx: import("better-auth").AuthContext): void;
+};
+```
 
 ## `@lunora/auth/plugins/client`
 
@@ -1952,15 +1922,12 @@ type LunoraAuthClientPlugin = ReturnType<typeof organizationClient>;
 interface LunoraAuthPluginToggles {
     admin?: boolean;
     anonymous?: boolean;
-    apiKey?: boolean;
     deviceAuthorization?: boolean;
     emailOtp?: boolean;
     lastLoginMethod?: boolean;
     magicLink?: boolean;
     multiSession?: boolean;
-    oauthProvider?: boolean;
     organization?: boolean;
-    passkey?: boolean;
     phoneNumber?: boolean;
     twoFactor?: boolean;
     username?: boolean;
@@ -1993,10 +1960,6 @@ Re-exported from `better-auth` — signature tracked at its source.
 ### `anonymousClient` (const)
 
 Re-exported from `better-auth` — signature tracked at its source.
-
-### `apiKeyClient` (const)
-
-Re-exported from `@better-auth/api-key` — signature tracked at its source.
 
 ### `createLunoraAuthClient` (const)
 
@@ -2058,14 +2021,6 @@ Re-exported from `better-auth` — signature tracked at its source.
 const notifyLunoraSessionChange: () => Promise<void>;
 ```
 
-### `oauthDeviceAuthorizationClient` (const)
-
-Re-exported from `@better-auth/oauth-provider` — signature tracked at its source.
-
-### `oauthProviderClient` (const)
-
-Re-exported from `@better-auth/oauth-provider` — signature tracked at its source.
-
 ### `oneTapClient` (const)
 
 Re-exported from `better-auth` — signature tracked at its source.
@@ -2077,10 +2032,6 @@ Re-exported from `better-auth` — signature tracked at its source.
 ### `organizationClient` (const)
 
 Re-exported from `better-auth` — signature tracked at its source.
-
-### `passkeyClient` (const)
-
-Re-exported from `@better-auth/passkey` — signature tracked at its source.
 
 ### `phoneNumberClient` (const)
 
@@ -2140,6 +2091,3673 @@ type SSOClientPlugin = ReturnType<typeof ssoClient>;
 ### `ssoClient` (const)
 
 Re-exported from `@better-auth/sso` — signature tracked at its source.
+
+## `@lunora/auth/plugins/mcp`
+
+### `LunoraRequireMcpAuthOptions` (type)
+
+```ts
+type LunoraRequireMcpAuthOptions = {
+    resource: string;
+} & RequireMcpAuthOptions;
+```
+
+### `createMcpProtectedRequestHandler` (const)
+
+```ts
+const createMcpProtectedRequestHandler: (options: McpProtectedRequestHandlerOptions, handler: McpRequestHandler) => (request: Request) => Promise<Response>;
+```
+
+### `mcp` (const)
+
+```ts
+const mcp: (options: McpOptions) => ReturnType<typeof mcp$1>;
+```
+
+### `mcpDiscoveryPaths` (const)
+
+```ts
+const mcpDiscoveryPaths: (resource: string, authBasePath?: string) => ReadonlyArray<string>;
+```
+
+### `requireMcpAuth` (const)
+
+```ts
+const requireMcpAuth: (auth: McpAuthInstance, handler: McpProtectedHandler, options: LunoraRequireMcpAuthOptions) => ((request: Request) => Promise<Response>);
+```
+
+## `@lunora/auth/plugins/oauth-provider`
+
+### `oauthDeviceAuthorization` (function)
+
+```ts
+function oauthDeviceAuthorization(options?: OAuthDeviceAuthorizationOptions): {
+    init(ctx: AuthContext): void;
+    id: "device-authorization";
+    version: string;
+    schema: {
+        deviceCode: {
+            fields: {
+                deviceCode: {
+                    type: "string";
+                    required: true;
+                };
+                userCode: {
+                    type: "string";
+                    required: true;
+                };
+                userId: {
+                    type: "string";
+                    required: false;
+                };
+                expiresAt: {
+                    type: "date";
+                    required: true;
+                };
+                status: {
+                    type: "string";
+                    required: true;
+                };
+                lastPolledAt: {
+                    type: "date";
+                    required: false;
+                };
+                pollingInterval: {
+                    type: "number";
+                    required: false;
+                };
+                clientId: {
+                    type: "string";
+                    required: false;
+                };
+                scope: {
+                    type: "string";
+                    required: false;
+                };
+            };
+            indexes: {
+                fields: [
+                    string
+                ];
+                unique: true;
+            }[];
+        };
+    };
+    endpoints: {
+        deviceCode: import("better-call").StrictEndpoint<"/device/code", {
+            method: "POST";
+            cloneRequest: true;
+            body: z.ZodObject<{
+                client_id: z.ZodString;
+                user_id: z.ZodOptional<z.ZodString>;
+                scope: z.ZodOptional<z.ZodString>;
+                client_secret: z.ZodOptional<z.ZodString>;
+                client_assertion: z.ZodOptional<z.ZodString>;
+                client_assertion_type: z.ZodOptional<z.ZodString>;
+                resource: z.ZodOptional<z.ZodUnion<readonly [
+                    z.ZodString,
+                    z.ZodArray<z.ZodString>,
+                    z.ZodLiteral<"">
+                ]>>;
+            }, z.core.$strip> | z.ZodObject<{
+                user_id: z.ZodOptional<z.ZodString>;
+                scope: z.ZodOptional<z.ZodString>;
+                client_id: z.ZodOptional<z.ZodString>;
+                client_secret: z.ZodOptional<z.ZodString>;
+                client_assertion: z.ZodOptional<z.ZodString>;
+                client_assertion_type: z.ZodOptional<z.ZodString>;
+                resource: z.ZodOptional<z.ZodUnion<readonly [
+                    z.ZodString,
+                    z.ZodArray<z.ZodString>,
+                    z.ZodLiteral<"">
+                ]>>;
+            }, z.core.$strip>;
+            error: z.ZodObject<{
+                error: z.ZodEnum<{
+                    invalid_request: "invalid_request";
+                    invalid_client: "invalid_client";
+                    unauthorized_client: "unauthorized_client";
+                    invalid_scope: "invalid_scope";
+                    server_error: "server_error";
+                    invalid_target: "invalid_target";
+                }>;
+                error_description: z.ZodString;
+            }, z.core.$strip>;
+            onValidationError: ({ issues, message }: {
+                message: string;
+                issues: readonly import("better-call").StandardSchemaV1.Issue[];
+            }) => never;
+            metadata: {
+                noStore: boolean;
+                allowedMediaTypes: string[];
+                openapi: {
+                    description: string;
+                    responses: {
+                        200: {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            device_code: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            user_code: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            verification_uri: {
+                                                type: string;
+                                                format: string;
+                                                description: string;
+                                            };
+                                            verification_uri_complete: {
+                                                type: string;
+                                                format: string;
+                                                description: string;
+                                            };
+                                            expires_in: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            interval: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                        400: {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            error: {
+                                                type: string;
+                                                enum: [
+                                                    "invalid_request",
+                                                    "invalid_client",
+                                                    "unauthorized_client",
+                                                    "invalid_scope",
+                                                    "invalid_target"
+                                                ];
+                                            };
+                                            error_description: {
+                                                type: string;
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                        500: {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            error: {
+                                                type: string;
+                                                enum: string[];
+                                            };
+                                            error_description: {
+                                                type: string;
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, {
+            device_code: string;
+            user_code: string;
+            verification_uri: string;
+            verification_uri_complete: string;
+            expires_in: number;
+            interval: number;
+        }>;
+        deviceToken: import("better-call").StrictEndpoint<"/device/token", {
+            method: "POST";
+            body: z.ZodObject<{
+                grant_type: z.ZodLiteral<"urn:ietf:params:oauth:grant-type:device_code">;
+                device_code: z.ZodString;
+                client_id: z.ZodString;
+            }, z.core.$strip>;
+            error: z.ZodObject<{
+                error: z.ZodEnum<{
+                    invalid_request: "invalid_request";
+                    invalid_client: "invalid_client";
+                    authorization_pending: "authorization_pending";
+                    slow_down: "slow_down";
+                    expired_token: "expired_token";
+                    access_denied: "access_denied";
+                    invalid_grant: "invalid_grant";
+                }>;
+                error_description: z.ZodString;
+            }, z.core.$strip>;
+            metadata: {
+                noStore: boolean;
+                openapi: {
+                    description: string;
+                    responses: {
+                        200: {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            session: {
+                                                $ref: string;
+                                            };
+                                            user: {
+                                                $ref: string;
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                        400: {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            error: {
+                                                type: string;
+                                                enum: string[];
+                                            };
+                                            error_description: {
+                                                type: string;
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, {
+            access_token: string;
+            token_type: string;
+            expires_in: number;
+            scope: string;
+        }>;
+        deviceVerify: import("better-call").StrictEndpoint<"/device", {
+            method: "GET";
+            query: z.ZodObject<{
+                user_code: z.ZodString;
+            }, z.core.$strip>;
+            error: z.ZodObject<{
+                error: z.ZodEnum<{
+                    invalid_request: "invalid_request";
+                }>;
+                error_description: z.ZodString;
+            }, z.core.$strip>;
+            metadata: {
+                openapi: {
+                    description: string;
+                    responses: {
+                        200: {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            user_code: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            status: {
+                                                type: string;
+                                                enum: string[];
+                                                description: string;
+                                            };
+                                            client_id: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            scope: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, {
+            user_code: string;
+            status: string;
+            client_id?: string | undefined;
+            scope?: string | undefined;
+        } & Partial<{
+            resource: string | string[] | undefined;
+        }>>;
+        deviceApprove: import("better-call").StrictEndpoint<"/device/approve", {
+            method: "POST";
+            body: z.ZodObject<{
+                userCode: z.ZodString;
+            }, z.core.$strip>;
+            error: z.ZodObject<{
+                error: z.ZodEnum<{
+                    invalid_request: "invalid_request";
+                    expired_token: "expired_token";
+                    access_denied: "access_denied";
+                    device_code_already_processed: "device_code_already_processed";
+                    unauthorized: "unauthorized";
+                }>;
+                error_description: z.ZodString;
+            }, z.core.$strip>;
+            requireHeaders: true;
+            metadata: {
+                openapi: {
+                    description: string;
+                    responses: {
+                        200: {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            success: {
+                                                type: string;
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, {
+            success: boolean;
+        }>;
+        deviceDeny: import("better-call").StrictEndpoint<"/device/deny", {
+            method: "POST";
+            body: z.ZodObject<{
+                userCode: z.ZodString;
+            }, z.core.$strip>;
+            error: z.ZodObject<{
+                error: z.ZodEnum<{
+                    invalid_request: "invalid_request";
+                    expired_token: "expired_token";
+                    access_denied: "access_denied";
+                    unauthorized: "unauthorized";
+                }>;
+                error_description: z.ZodString;
+            }, z.core.$strip>;
+            requireHeaders: true;
+            metadata: {
+                openapi: {
+                    description: string;
+                    responses: {
+                        200: {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            success: {
+                                                type: string;
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, {
+            success: boolean;
+        }>;
+    };
+    rateLimit: {
+        pathMatcher(path: string): path is "/device";
+        window: number;
+        max: number;
+    }[];
+    $ERROR_CODES: {
+        USER_NOT_FOUND: import("better-auth").RawError<"USER_NOT_FOUND">;
+        FAILED_TO_CREATE_SESSION: import("better-auth").RawError<"FAILED_TO_CREATE_SESSION">;
+        INVALID_DEVICE_CODE: import("better-auth").RawError<"INVALID_DEVICE_CODE">;
+        EXPIRED_DEVICE_CODE: import("better-auth").RawError<"EXPIRED_DEVICE_CODE">;
+        EXPIRED_USER_CODE: import("better-auth").RawError<"EXPIRED_USER_CODE">;
+        AUTHORIZATION_PENDING: import("better-auth").RawError<"AUTHORIZATION_PENDING">;
+        ACCESS_DENIED: import("better-auth").RawError<"ACCESS_DENIED">;
+        INVALID_USER_CODE: import("better-auth").RawError<"INVALID_USER_CODE">;
+        DEVICE_CODE_ALREADY_PROCESSED: import("better-auth").RawError<"DEVICE_CODE_ALREADY_PROCESSED">;
+        DEVICE_CODE_NOT_CLAIMED: import("better-auth").RawError<"DEVICE_CODE_NOT_CLAIMED">;
+        POLLING_TOO_FREQUENTLY: import("better-auth").RawError<"POLLING_TOO_FREQUENTLY">;
+        INVALID_DEVICE_CODE_STATUS: import("better-auth").RawError<"INVALID_DEVICE_CODE_STATUS">;
+        AUTHENTICATION_REQUIRED: import("better-auth").RawError<"AUTHENTICATION_REQUIRED">;
+    };
+    options: {
+        grant: DeviceAuthorizationGrant<Readonly<{
+            [k: string]: z.core.$ZodType<unknown, unknown, z.core.$ZodTypeInternals<unknown, unknown>>;
+        }>, Record<string, unknown>> | undefined;
+        expiresIn: import("better-auth/plugins").TimeString;
+        interval: import("better-auth/plugins").TimeString;
+        deviceCodeLength: number;
+        userCodeLength: number;
+        generateDeviceCode?: (() => string | Promise<string>) | undefined;
+        generateUserCode?: (() => string | Promise<string>) | undefined;
+        validateClient?: ((clientId: string) => boolean | Promise<boolean>) | undefined;
+        onDeviceAuthRequest?: ((clientId: string, scope: string | undefined) => void | Promise<void>) | undefined;
+        verificationUri?: string | undefined;
+        schema?: {
+            deviceCode?: {
+                modelName?: string | undefined;
+                fields?: {
+                    deviceCode?: string | undefined;
+                    userCode?: string | undefined;
+                    userId?: string | undefined;
+                    expiresAt?: string | undefined;
+                    status?: string | undefined;
+                    lastPolledAt?: string | undefined;
+                    pollingInterval?: string | undefined;
+                    clientId?: string | undefined;
+                    scope?: string | undefined;
+                } | undefined;
+            } | undefined;
+        } | undefined;
+    };
+};
+```
+
+### `oauthProvider` (const)
+
+```ts
+const oauthProvider: <O extends OAuthOptions<Scope[]>>(options: O) => {
+    id: "oauth-provider";
+    version: string;
+    options: NoInfer<O>;
+    onRequest: (request: Request, ctx: import("better-auth").AuthContext) => Promise<{
+        response: Response;
+    } | {
+        request: Request;
+    } | void>;
+    init: (ctx: import("better-auth").AuthContext) => Promise<{
+        options: {
+            databaseHooks: {
+                session: {
+                    delete: {
+                        before(session: {
+                            id: string;
+                            createdAt: Date;
+                            updatedAt: Date;
+                            userId: string;
+                            expiresAt: Date;
+                            token: string;
+                            ipAddress?: string | null | undefined;
+                            userAgent?: string | null | undefined;
+                        } & Record<string, unknown>, hookCtx: GenericEndpointContext | null): Promise<void>;
+                        after(session: {
+                            id: string;
+                            createdAt: Date;
+                            updatedAt: Date;
+                            userId: string;
+                            expiresAt: Date;
+                            token: string;
+                            ipAddress?: string | null | undefined;
+                            userAgent?: string | null | undefined;
+                        } & Record<string, unknown>, hookCtx: GenericEndpointContext | null): Promise<void>;
+                    };
+                };
+            };
+        };
+    }>;
+    hooks: {
+        before: {
+            matcher(ctx: import("better-auth").HookEndpointContext): any;
+            handler: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<void>>;
+        }[];
+        after: {
+            matcher(ctx: import("better-auth").HookEndpointContext): boolean;
+            handler: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<OAuthRedirectResult | undefined>>;
+        }[];
+    };
+    endpoints: {
+        getOAuthServerConfig: import("better-call").StrictEndpoint<"/.well-known/oauth-authorization-server", {
+            method: "GET";
+            metadata: {
+                SERVER_ONLY: true;
+            };
+        }, AuthServerMetadata>;
+        getOpenIdConfig: import("better-call").StrictEndpoint<"/.well-known/openid-configuration", {
+            method: "GET";
+            metadata: {
+                SERVER_ONLY: true;
+            };
+        }, {
+            jwks_uri?: string | undefined;
+            userinfo_endpoint: string;
+            acr_values_supported?: string[] | undefined;
+            subject_types_supported: ("public" | "pairwise")[];
+            claims_supported: string[];
+            claims_parameter_supported?: boolean | undefined;
+            end_session_endpoint: string;
+            request_parameter_supported?: boolean | undefined;
+            request_uri_parameter_supported?: boolean | undefined;
+            prompt_values_supported: Prompt[];
+            issuer: string;
+            authorization_endpoint: string;
+            token_endpoint: string;
+            registration_endpoint?: string | undefined;
+            scopes_supported?: string[] | undefined;
+            response_types_supported: "code"[];
+            response_modes_supported: "query"[];
+            grant_types_supported: GrantType[];
+            token_endpoint_auth_methods_supported?: TokenEndpointAuthMethod[] | undefined;
+            token_endpoint_auth_signing_alg_values_supported?: import("better-auth").PrivateKeyJwtSigningAlgorithm[] | undefined;
+            service_documentation?: string | undefined;
+            ui_locales_supported?: string[] | undefined;
+            op_policy_uri?: string | undefined;
+            op_tos_uri?: string | undefined;
+            revocation_endpoint?: string | undefined;
+            revocation_endpoint_auth_methods_supported?: TokenEndpointAuthMethod[] | undefined;
+            revocation_endpoint_auth_signing_alg_values_supported?: import("better-auth").PrivateKeyJwtSigningAlgorithm[] | undefined;
+            introspection_endpoint?: string | undefined;
+            introspection_endpoint_auth_methods_supported?: TokenEndpointAuthMethod[] | undefined;
+            introspection_endpoint_auth_signing_alg_values_supported?: import("better-auth").PrivateKeyJwtSigningAlgorithm[] | undefined;
+            code_challenge_methods_supported: "S256"[];
+            authorization_response_iss_parameter_supported?: boolean | undefined;
+            client_id_metadata_document_supported?: boolean | undefined;
+            backchannel_logout_supported?: boolean | undefined;
+            backchannel_logout_session_supported?: boolean | undefined;
+            dpop_signing_alg_values_supported?: import("better-auth/plugins").JWSAlgorithms[] | undefined;
+            id_token_signing_alg_values_supported: import("better-auth/plugins").JWSAlgorithms[] | [
+                "HS256"
+            ];
+        }>;
+        oauth2Authorize: import("better-call").StrictEndpoint<"/oauth2/authorize", {
+            method: ("GET" | "POST")[];
+            body: z.ZodObject<{}, z.core.$loose>;
+            redirectOnError: OAuthRedirectOnError<GenericEndpointContext, OAuthRedirectResult>;
+            metadata: {
+                allowedMediaTypes: string[];
+                openapi: {
+                    description: string;
+                    parameters: ({
+                        name: string;
+                        in: "query";
+                        required: false;
+                        schema: {
+                            type: "string";
+                            format?: undefined;
+                            minimum?: undefined;
+                            items?: undefined;
+                        };
+                        description: string;
+                    } | {
+                        name: string;
+                        in: "query";
+                        required: true;
+                        schema: {
+                            type: "string";
+                            format?: undefined;
+                            minimum?: undefined;
+                            items?: undefined;
+                        };
+                        description: string;
+                    } | {
+                        name: string;
+                        in: "query";
+                        required: false;
+                        schema: {
+                            type: "string";
+                            format: string;
+                            minimum?: undefined;
+                            items?: undefined;
+                        };
+                        description: string;
+                    } | {
+                        name: string;
+                        in: "query";
+                        required: false;
+                        schema: {
+                            type: "integer";
+                            minimum: number;
+                            format?: undefined;
+                            items?: undefined;
+                        };
+                        description: string;
+                    } | {
+                        name: string;
+                        in: "query";
+                        required: false;
+                        schema: {
+                            type: "array";
+                            items: {
+                                type: "string";
+                            };
+                            format?: undefined;
+                            minimum?: undefined;
+                        };
+                        description: string;
+                    })[];
+                    responses: {
+                        "302": {
+                            description: string;
+                            headers: {
+                                Location: {
+                                    description: string;
+                                    schema: {
+                                        type: string;
+                                        format: string;
+                                    };
+                                };
+                            };
+                        };
+                        "400": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            error: {
+                                                type: string;
+                                            };
+                                            error_description: {
+                                                type: string;
+                                            };
+                                            state: {
+                                                type: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, OAuthRedirectResult>;
+        oauth2Consent: import("better-call").StrictEndpoint<"/oauth2/consent", {
+            method: "POST";
+            body: z.ZodObject<{
+                accept: z.ZodBoolean;
+                scope: z.ZodOptional<z.ZodString>;
+                claims: z.ZodOptional<z.ZodUnion<readonly [
+                    z.ZodString,
+                    z.ZodRecord<z.ZodString, z.ZodUnknown>
+                ]>>;
+                oauth_query: z.ZodOptional<z.ZodString>;
+            }, z.core.$strip>;
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>>[];
+            metadata: {
+                openapi: {
+                    description: string;
+                    responses: {
+                        "200": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            redirect: {
+                                                type: string;
+                                                description: string;
+                                                enum: boolean[];
+                                            };
+                                            url: {
+                                                type: string;
+                                                format: string;
+                                                description: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, OAuthRedirectResult | {
+            redirect: boolean;
+            url: string;
+        }>;
+        oauth2Continue: import("better-call").StrictEndpoint<"/oauth2/continue", {
+            method: "POST";
+            body: z.ZodObject<{
+                selected: z.ZodOptional<z.ZodBoolean>;
+                created: z.ZodOptional<z.ZodBoolean>;
+                postLogin: z.ZodOptional<z.ZodBoolean>;
+                oauth_query: z.ZodOptional<z.ZodString>;
+            }, z.core.$strip>;
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>>[];
+            metadata: {
+                openapi: {
+                    description: string;
+                    responses: {
+                        "200": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            redirect: {
+                                                type: string;
+                                                description: string;
+                                                enum: boolean[];
+                                            };
+                                            url: {
+                                                type: string;
+                                                format: string;
+                                                description: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, OAuthRedirectResult>;
+        oauth2Token: import("better-call").StrictEndpoint<"/oauth2/token", {
+            method: "POST";
+            cloneRequest: true;
+            body: z.ZodObject<{
+                grant_type: z.ZodString;
+                client_id: z.ZodOptional<z.ZodString>;
+                client_secret: z.ZodOptional<z.ZodString>;
+                client_assertion: z.ZodOptional<z.ZodString>;
+                client_assertion_type: z.ZodOptional<z.ZodString>;
+                code: z.ZodOptional<z.ZodString>;
+                code_verifier: z.ZodOptional<z.ZodString>;
+                redirect_uri: z.ZodOptional<z.ZodURL>;
+                refresh_token: z.ZodOptional<z.ZodString>;
+                resource: z.ZodOptional<z.ZodUnion<readonly [
+                    z.ZodString,
+                    z.ZodArray<z.ZodString>
+                ]>>;
+                scope: z.ZodOptional<z.ZodString>;
+            }, z.core.$loose>;
+            errorCodesByField: {
+                grant_type: {
+                    missing: "invalid_request";
+                    invalid: "unsupported_grant_type";
+                };
+                resource: {
+                    invalid: "invalid_target";
+                };
+            };
+            metadata: {
+                noStore: boolean;
+                allowedMediaTypes: string[];
+                openapi: {
+                    description: string;
+                    parameters: {
+                        name: string;
+                        in: "header";
+                        required: false;
+                        schema: {
+                            type: "string";
+                        };
+                        description: string;
+                    }[];
+                    requestBody: {
+                        required: boolean;
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    type: "object";
+                                    properties: {
+                                        grant_type: {
+                                            type: string;
+                                            description: string;
+                                        };
+                                        client_id: {
+                                            type: string;
+                                            description: string;
+                                        };
+                                        client_secret: {
+                                            type: string;
+                                            description: string;
+                                        };
+                                        code: {
+                                            type: string;
+                                            description: string;
+                                        };
+                                        code_verifier: {
+                                            type: string;
+                                            description: string;
+                                        };
+                                        redirect_uri: {
+                                            type: string;
+                                            format: string;
+                                            description: string;
+                                        };
+                                        refresh_token: {
+                                            type: string;
+                                            description: string;
+                                        };
+                                        resource: {
+                                            oneOf: ({
+                                                type: string;
+                                                description: string;
+                                                items?: undefined;
+                                            } | {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                };
+                                                description: string;
+                                            })[];
+                                            description: string;
+                                        };
+                                        scope: {
+                                            type: string;
+                                            description: string;
+                                        };
+                                    };
+                                    required: string[];
+                                };
+                            };
+                        };
+                    };
+                    responses: {
+                        "200": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            access_token: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            token_type: {
+                                                type: string;
+                                                description: string;
+                                                enum: string[];
+                                            };
+                                            expires_in: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            refresh_token: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            scope: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            id_token: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                        "400": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            error: {
+                                                type: string;
+                                            };
+                                            error_description: {
+                                                type: string;
+                                            };
+                                            error_uri: {
+                                                type: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, {
+            expires_in: number;
+            access_token: string;
+            expires_at: number;
+            token_type: TokenType;
+            refresh_token: string | undefined;
+            scope: string;
+            id_token: string | undefined;
+        }>;
+        oauth2Introspect: import("better-call").StrictEndpoint<"/oauth2/introspect", {
+            method: "POST";
+            cloneRequest: true;
+            body: z.ZodObject<{
+                client_id: z.ZodOptional<z.ZodString>;
+                client_secret: z.ZodOptional<z.ZodString>;
+                client_assertion: z.ZodOptional<z.ZodString>;
+                client_assertion_type: z.ZodOptional<z.ZodString>;
+                token: z.ZodString;
+                token_type_hint: z.ZodOptional<z.ZodString>;
+            }, z.core.$strip>;
+            metadata: {
+                noStore: boolean;
+                allowedMediaTypes: string[];
+                openapi: {
+                    description: string;
+                    requestBody: {
+                        required: boolean;
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    type: "object";
+                                    properties: {
+                                        client_id: {
+                                            type: string;
+                                            description: string;
+                                        };
+                                        client_secret: {
+                                            type: string;
+                                            description: string;
+                                        };
+                                        token: {
+                                            type: string;
+                                            description: string;
+                                        };
+                                        token_type_hint: {
+                                            type: string;
+                                            description: string;
+                                        };
+                                    };
+                                    required: string[];
+                                };
+                            };
+                        };
+                    };
+                    responses: {
+                        "200": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            active: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            scope: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            client_id: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            username: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            token_type: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            exp: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            iat: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            nbf: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            sub: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            aud: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            iss: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            jti: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                        "400": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            error: {
+                                                type: string;
+                                            };
+                                            error_description: {
+                                                type: string;
+                                            };
+                                            error_uri: {
+                                                type: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, import("jose").JWTPayload>;
+        oauth2Revoke: import("better-call").StrictEndpoint<"/oauth2/revoke", {
+            method: "POST";
+            cloneRequest: true;
+            body: z.ZodObject<{
+                client_id: z.ZodOptional<z.ZodString>;
+                client_secret: z.ZodOptional<z.ZodString>;
+                client_assertion: z.ZodOptional<z.ZodString>;
+                client_assertion_type: z.ZodOptional<z.ZodString>;
+                token: z.ZodString;
+                token_type_hint: z.ZodOptional<z.ZodString>;
+            }, z.core.$strip>;
+            metadata: {
+                allowedMediaTypes: string[];
+                openapi: {
+                    description: string;
+                    requestBody: {
+                        required: boolean;
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    type: "object";
+                                    properties: {
+                                        client_id: {
+                                            type: string;
+                                            description: string;
+                                        };
+                                        client_secret: {
+                                            type: string;
+                                            description: string;
+                                        };
+                                        token: {
+                                            type: string;
+                                            description: string;
+                                        };
+                                        token_type_hint: {
+                                            type: string;
+                                            description: string;
+                                        };
+                                    };
+                                    required: string[];
+                                };
+                            };
+                        };
+                    };
+                    responses: {
+                        "200": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        description: string;
+                                    };
+                                };
+                            };
+                        };
+                        "400": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            error: {
+                                                type: string;
+                                            };
+                                            error_description: {
+                                                type: string;
+                                            };
+                                            error_uri: {
+                                                type: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, null | undefined>;
+        oauth2UserInfo: import("better-call").StrictEndpoint<"/oauth2/userinfo", {
+            method: ("GET" | "POST")[];
+            body: z.ZodOptional<z.ZodObject<{
+                access_token: z.ZodOptional<z.ZodString>;
+            }, z.core.$loose>>;
+            metadata: {
+                noStore: boolean;
+                allowedMediaTypes: string[];
+                openapi: {
+                    description: string;
+                    security: ({
+                        bearerAuth: never[];
+                        OAuth2?: undefined;
+                    } | {
+                        OAuth2: string[];
+                        bearerAuth?: undefined;
+                    })[];
+                    parameters: {
+                        name: string;
+                        in: "header";
+                        required: false;
+                        schema: {
+                            type: "string";
+                        };
+                        description: string;
+                    }[];
+                    responses: {
+                        "200": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            sub: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            email: {
+                                                type: string;
+                                                format: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            name: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            picture: {
+                                                type: string;
+                                                format: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            given_name: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            family_name: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            email_verified: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                        "401": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            error: {
+                                                type: string;
+                                            };
+                                            error_description: {
+                                                type: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                        "403": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            error: {
+                                                type: string;
+                                            };
+                                            error_description: {
+                                                type: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, {
+            sub: unknown;
+        }>;
+        oauth2EndSession: import("better-call").StrictEndpoint<"/oauth2/end-session", {
+            method: ("GET" | "POST")[];
+            body: z.ZodOptional<z.ZodObject<{
+                id_token_hint: z.ZodOptional<z.ZodString>;
+                client_id: z.ZodOptional<z.ZodString>;
+                post_logout_redirect_uri: z.ZodOptional<z.ZodURL>;
+                state: z.ZodOptional<z.ZodString>;
+            }, z.core.$strip>>;
+            query: z.ZodOptional<z.ZodObject<{
+                id_token_hint: z.ZodOptional<z.ZodString>;
+                client_id: z.ZodOptional<z.ZodString>;
+                post_logout_redirect_uri: z.ZodOptional<z.ZodURL>;
+                state: z.ZodOptional<z.ZodString>;
+            }, z.core.$strip>>;
+            metadata: {
+                noStore: boolean;
+                allowedMediaTypes: string[];
+                $Infer: {
+                    body: RPInitiatedLogoutClientInput;
+                    query: RPInitiatedLogoutFields;
+                };
+                openapi: {
+                    description: string;
+                    responses: {
+                        "200": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            redirect_uri: {
+                                                type: string;
+                                                format: string;
+                                                description: string;
+                                            };
+                                            message: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                        };
+                                    };
+                                };
+                                "text/html": {
+                                    schema: {
+                                        type: "string";
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, Response | OAuthRedirectResult | null>;
+        oauth2EndSessionConfirmation: import("better-call").StrictEndpoint<"/oauth2/end-session/confirm", {
+            method: "POST";
+            body: z.ZodObject<{
+                action: z.ZodLiteral<"confirm">;
+            }, z.core.$strip>;
+            metadata: {
+                noStore: boolean;
+                allowedMediaTypes: string[];
+                scope: "http";
+            };
+        }, Response | OAuthRedirectResult | null>;
+        registerOAuthClient: import("better-call").StrictEndpoint<"/oauth2/register", {
+            method: "POST";
+            body: z.ZodObject<{
+                redirect_uris: z.ZodOptional<z.ZodArray<z.ZodURL>>;
+                scope: z.ZodOptional<z.ZodString>;
+                client_name: z.ZodOptional<z.ZodString>;
+                client_uri: z.ZodOptional<z.ZodString>;
+                logo_uri: z.ZodOptional<z.ZodString>;
+                contacts: z.ZodOptional<z.ZodArray<z.ZodString>>;
+                tos_uri: z.ZodOptional<z.ZodString>;
+                policy_uri: z.ZodOptional<z.ZodString>;
+                software_id: z.ZodOptional<z.ZodString>;
+                software_version: z.ZodOptional<z.ZodString>;
+                software_statement: z.ZodOptional<z.ZodString>;
+                post_logout_redirect_uris: z.ZodOptional<z.ZodArray<z.ZodURL>>;
+                backchannel_logout_uri: z.ZodOptional<z.ZodURL>;
+                backchannel_logout_session_required: z.ZodOptional<z.ZodBoolean>;
+                token_endpoint_auth_method: z.ZodOptional<z.ZodString>;
+                jwks: z.ZodOptional<z.ZodObject<{
+                    keys: z.ZodArray<z.ZodRecord<z.ZodString, z.ZodUnknown>>;
+                }, z.core.$strip>>;
+                jwks_uri: z.ZodOptional<z.ZodString>;
+                grant_types: z.ZodOptional<z.ZodArray<z.ZodString>>;
+                response_types: z.ZodOptional<z.ZodArray<z.ZodEnum<{
+                    code: "code";
+                }>>>;
+                application_type: z.ZodOptional<z.ZodEnum<{
+                    web: "web";
+                    native: "native";
+                }>>;
+                subject_type: z.ZodOptional<z.ZodEnum<{
+                    public: "public";
+                    pairwise: "pairwise";
+                }>>;
+                dpop_bound_access_tokens: z.ZodOptional<z.ZodBoolean>;
+                resources: z.ZodOptional<z.ZodArray<z.ZodString>>;
+                skip_consent: z.ZodOptional<z.ZodNever>;
+            }, z.core.$strip>;
+            errorCodesByField: {
+                redirect_uris: "invalid_redirect_uri";
+                post_logout_redirect_uris: "invalid_redirect_uri";
+                software_statement: "invalid_software_statement";
+                resources: "invalid_target";
+            };
+            defaultError: "invalid_client_metadata";
+            metadata: {
+                noStore: boolean;
+                openapi: {
+                    description: string;
+                    responses: {
+                        "201": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            client_id: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            client_secret: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            client_secret_expires_at: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            scope: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            user_id: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            client_id_issued_at: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            client_name: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            client_uri: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            logo_uri: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            contacts: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                };
+                                                description: string;
+                                            };
+                                            tos_uri: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            policy_uri: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            software_id: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            software_version: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            software_statement: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            redirect_uris: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                    format: string;
+                                                };
+                                                description: string;
+                                            };
+                                            post_logout_redirect_uris: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                    format: string;
+                                                };
+                                                description: string;
+                                            };
+                                            backchannel_logout_uri: {
+                                                type: string;
+                                                format: string;
+                                                description: string;
+                                            };
+                                            backchannel_logout_session_required: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            token_endpoint_auth_method: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            grant_types: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                };
+                                                description: string;
+                                            };
+                                            response_types: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                    enum: string[];
+                                                };
+                                                description: string;
+                                            };
+                                            application_type: {
+                                                type: string;
+                                                description: string;
+                                                enum: string[];
+                                            };
+                                            resources: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                    format: string;
+                                                };
+                                                description: string;
+                                            };
+                                            disabled: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, OAuthClientRegistrationResponse>;
+        adminCreateOAuthClient: import("better-call").StrictEndpoint<"/admin/oauth2/create-client", {
+            method: "POST";
+            body: z.ZodObject<{
+                redirect_uris: z.ZodOptional<z.ZodArray<z.ZodURL>>;
+                scope: z.ZodOptional<z.ZodString>;
+                client_name: z.ZodOptional<z.ZodString>;
+                client_uri: z.ZodOptional<z.ZodString>;
+                logo_uri: z.ZodOptional<z.ZodString>;
+                contacts: z.ZodOptional<z.ZodArray<z.ZodString>>;
+                tos_uri: z.ZodOptional<z.ZodString>;
+                policy_uri: z.ZodOptional<z.ZodString>;
+                software_id: z.ZodOptional<z.ZodString>;
+                software_version: z.ZodOptional<z.ZodString>;
+                software_statement: z.ZodOptional<z.ZodString>;
+                post_logout_redirect_uris: z.ZodOptional<z.ZodArray<z.ZodURL>>;
+                backchannel_logout_uri: z.ZodOptional<z.ZodURL>;
+                backchannel_logout_session_required: z.ZodOptional<z.ZodBoolean>;
+                token_endpoint_auth_method: z.ZodOptional<z.ZodString>;
+                application_type: z.ZodOptional<z.ZodEnum<{
+                    web: "web";
+                    native: "native";
+                }>>;
+                jwks: z.ZodOptional<z.ZodObject<{
+                    keys: z.ZodArray<z.ZodRecord<z.ZodString, z.ZodUnknown>>;
+                }, z.core.$strip>>;
+                jwks_uri: z.ZodOptional<z.ZodString>;
+                grant_types: z.ZodOptional<z.ZodArray<z.ZodString>>;
+                client_credentials_scopes: z.ZodOptional<z.ZodArray<z.ZodString>>;
+                resources: z.ZodOptional<z.ZodArray<z.ZodString>>;
+                response_types: z.ZodOptional<z.ZodArray<z.ZodEnum<{
+                    code: "code";
+                }>>>;
+                client_secret_expires_at: z.ZodDefault<z.ZodOptional<z.ZodUnion<readonly [
+                    z.ZodString,
+                    z.ZodNumber
+                ]>>>;
+                skip_consent: z.ZodOptional<z.ZodBoolean>;
+                enable_end_session: z.ZodOptional<z.ZodBoolean>;
+                require_pkce: z.ZodOptional<z.ZodBoolean>;
+                dpop_bound_access_tokens: z.ZodOptional<z.ZodBoolean>;
+                subject_type: z.ZodOptional<z.ZodEnum<{
+                    public: "public";
+                    pairwise: "pairwise";
+                }>>;
+                metadata: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnknown>>;
+            }, z.core.$strip>;
+            metadata: {
+                noStore: boolean;
+                SERVER_ONLY: true;
+                openapi: {
+                    description: string;
+                    responses: {
+                        "201": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            client_id: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            client_secret: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            client_secret_expires_at: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            scope: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            client_credentials_scopes: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                };
+                                                description: string;
+                                            };
+                                            user_id: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            client_id_issued_at: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            client_name: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            client_uri: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            logo_uri: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            contacts: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                };
+                                                description: string;
+                                            };
+                                            tos_uri: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            policy_uri: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            software_id: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            software_version: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            software_statement: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            redirect_uris: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                    format: string;
+                                                };
+                                                description: string;
+                                            };
+                                            token_endpoint_auth_method: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            grant_types: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                };
+                                                description: string;
+                                            };
+                                            response_types: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                    enum: string[];
+                                                };
+                                                description: string;
+                                            };
+                                            application_type: {
+                                                type: string;
+                                                description: string;
+                                                enum: string[];
+                                            };
+                                            resources: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                    format: string;
+                                                };
+                                                description: string;
+                                            };
+                                            disabled: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            require_pkce: {
+                                                type: string;
+                                                description: string;
+                                                default: boolean;
+                                            };
+                                            metadata: {
+                                                type: string;
+                                                additionalProperties: boolean;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, OAuthClientAdministrativeResponse>;
+        createOAuthClient: import("better-call").StrictEndpoint<"/oauth2/create-client", {
+            method: "POST";
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>>[];
+            body: z.ZodObject<{
+                redirect_uris: z.ZodOptional<z.ZodArray<z.ZodURL>>;
+                scope: z.ZodOptional<z.ZodString>;
+                client_name: z.ZodOptional<z.ZodString>;
+                client_uri: z.ZodOptional<z.ZodString>;
+                logo_uri: z.ZodOptional<z.ZodString>;
+                contacts: z.ZodOptional<z.ZodArray<z.ZodString>>;
+                tos_uri: z.ZodOptional<z.ZodString>;
+                policy_uri: z.ZodOptional<z.ZodString>;
+                software_id: z.ZodOptional<z.ZodString>;
+                software_version: z.ZodOptional<z.ZodString>;
+                software_statement: z.ZodOptional<z.ZodString>;
+                post_logout_redirect_uris: z.ZodOptional<z.ZodArray<z.ZodURL>>;
+                backchannel_logout_uri: z.ZodOptional<z.ZodURL>;
+                backchannel_logout_session_required: z.ZodOptional<z.ZodBoolean>;
+                token_endpoint_auth_method: z.ZodOptional<z.ZodString>;
+                application_type: z.ZodOptional<z.ZodEnum<{
+                    web: "web";
+                    native: "native";
+                }>>;
+                jwks: z.ZodOptional<z.ZodObject<{
+                    keys: z.ZodArray<z.ZodRecord<z.ZodString, z.ZodUnknown>>;
+                }, z.core.$strip>>;
+                jwks_uri: z.ZodOptional<z.ZodString>;
+                grant_types: z.ZodOptional<z.ZodArray<z.ZodString>>;
+                response_types: z.ZodOptional<z.ZodArray<z.ZodEnum<{
+                    code: "code";
+                }>>>;
+                dpop_bound_access_tokens: z.ZodOptional<z.ZodBoolean>;
+            }, z.core.$strip>;
+            metadata: {
+                noStore: boolean;
+                openapi: {
+                    description: string;
+                    responses: {
+                        "201": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            client_id: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            client_secret: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            client_secret_expires_at: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            scope: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            user_id: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            client_id_issued_at: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            client_name: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            client_uri: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            logo_uri: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            contacts: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                };
+                                                description: string;
+                                            };
+                                            tos_uri: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            policy_uri: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            software_id: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            software_version: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            software_statement: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            redirect_uris: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                    format: string;
+                                                };
+                                                description: string;
+                                            };
+                                            token_endpoint_auth_method: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            grant_types: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                };
+                                                description: string;
+                                            };
+                                            response_types: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                    enum: string[];
+                                                };
+                                                description: string;
+                                            };
+                                            application_type: {
+                                                type: string;
+                                                description: string;
+                                                enum: string[];
+                                            };
+                                            resources: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                    format: string;
+                                                };
+                                                description: string;
+                                            };
+                                            disabled: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            metadata: {
+                                                type: string;
+                                                additionalProperties: boolean;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, OAuthClientRegistrationResponse>;
+        getOAuthClient: import("better-call").StrictEndpoint<"/oauth2/get-client", {
+            method: "GET";
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>>[];
+            query: z.ZodObject<{
+                client_id: z.ZodString;
+            }, z.core.$strip>;
+            metadata: {
+                openapi: {
+                    description: string;
+                };
+            };
+        }, OAuthClient>;
+        getOAuthClientPublic: import("better-call").StrictEndpoint<"/oauth2/public-client", {
+            method: "GET";
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>>[];
+            query: z.ZodObject<{
+                client_id: z.ZodString;
+            }, z.core.$strip>;
+            metadata: {
+                openapi: {
+                    description: string;
+                };
+            };
+        }, OAuthClient>;
+        getOAuthClientPublicPrelogin: import("better-call").StrictEndpoint<"/oauth2/public-client-prelogin", {
+            method: "POST";
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<void>>[];
+            body: z.ZodObject<{
+                client_id: z.ZodString;
+                oauth_query: z.ZodOptional<z.ZodString>;
+            }, z.core.$strip>;
+            metadata: {
+                openapi: {
+                    description: string;
+                };
+            };
+        }, OAuthClient>;
+        getOAuthClients: import("better-call").StrictEndpoint<"/oauth2/get-clients", {
+            method: "GET";
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>>[];
+            metadata: {
+                openapi: {
+                    description: string;
+                };
+            };
+        }, OAuthClient[] | null>;
+        adminUpdateOAuthClient: import("better-call").StrictEndpoint<"/admin/oauth2/update-client", {
+            method: "PATCH";
+            body: z.ZodObject<{
+                client_id: z.ZodString;
+                update: z.ZodObject<{
+                    redirect_uris: z.ZodOptional<z.ZodArray<z.ZodURL>>;
+                    scope: z.ZodOptional<z.ZodString>;
+                    client_name: z.ZodOptional<z.ZodString>;
+                    client_uri: z.ZodOptional<z.ZodString>;
+                    logo_uri: z.ZodOptional<z.ZodString>;
+                    contacts: z.ZodOptional<z.ZodArray<z.ZodString>>;
+                    tos_uri: z.ZodOptional<z.ZodString>;
+                    policy_uri: z.ZodOptional<z.ZodString>;
+                    software_id: z.ZodOptional<z.ZodString>;
+                    software_version: z.ZodOptional<z.ZodString>;
+                    software_statement: z.ZodOptional<z.ZodString>;
+                    post_logout_redirect_uris: z.ZodOptional<z.ZodArray<z.ZodURL>>;
+                    backchannel_logout_uri: z.ZodOptional<z.ZodURL>;
+                    backchannel_logout_session_required: z.ZodOptional<z.ZodBoolean>;
+                    application_type: z.ZodOptional<z.ZodEnum<{
+                        web: "web";
+                        native: "native";
+                    }>>;
+                    grant_types: z.ZodOptional<z.ZodArray<z.ZodString>>;
+                    client_credentials_scopes: z.ZodOptional<z.ZodArray<z.ZodString>>;
+                    response_types: z.ZodOptional<z.ZodArray<z.ZodEnum<{
+                        code: "code";
+                    }>>>;
+                    client_secret_expires_at: z.ZodOptional<z.ZodUnion<readonly [
+                        z.ZodString,
+                        z.ZodNumber
+                    ]>>;
+                    skip_consent: z.ZodOptional<z.ZodBoolean>;
+                    enable_end_session: z.ZodOptional<z.ZodBoolean>;
+                    disabled: z.ZodOptional<z.ZodBoolean>;
+                    dpop_bound_access_tokens: z.ZodOptional<z.ZodBoolean>;
+                    metadata: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnknown>>;
+                }, z.core.$strip>;
+            }, z.core.$strip>;
+            metadata: {
+                SERVER_ONLY: true;
+                openapi: {
+                    description: string;
+                };
+            };
+        }, OAuthClientAdministrativeResponse>;
+        updateOAuthClient: import("better-call").StrictEndpoint<"/oauth2/update-client", {
+            method: "POST";
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>>[];
+            body: z.ZodObject<{
+                client_id: z.ZodString;
+                update: z.ZodObject<{
+                    redirect_uris: z.ZodOptional<z.ZodArray<z.ZodURL>>;
+                    scope: z.ZodOptional<z.ZodString>;
+                    client_name: z.ZodOptional<z.ZodString>;
+                    client_uri: z.ZodOptional<z.ZodString>;
+                    logo_uri: z.ZodOptional<z.ZodString>;
+                    contacts: z.ZodOptional<z.ZodArray<z.ZodString>>;
+                    tos_uri: z.ZodOptional<z.ZodString>;
+                    policy_uri: z.ZodOptional<z.ZodString>;
+                    software_id: z.ZodOptional<z.ZodString>;
+                    software_version: z.ZodOptional<z.ZodString>;
+                    software_statement: z.ZodOptional<z.ZodString>;
+                    post_logout_redirect_uris: z.ZodOptional<z.ZodArray<z.ZodURL>>;
+                    backchannel_logout_uri: z.ZodOptional<z.ZodURL>;
+                    backchannel_logout_session_required: z.ZodOptional<z.ZodBoolean>;
+                    application_type: z.ZodOptional<z.ZodEnum<{
+                        web: "web";
+                        native: "native";
+                    }>>;
+                    grant_types: z.ZodOptional<z.ZodArray<z.ZodString>>;
+                    response_types: z.ZodOptional<z.ZodArray<z.ZodEnum<{
+                        code: "code";
+                    }>>>;
+                }, z.core.$strip>;
+            }, z.core.$strip>;
+            metadata: {
+                openapi: {
+                    description: string;
+                };
+            };
+        }, OAuthClientRegistrationResponse>;
+        rotateClientSecret: import("better-call").StrictEndpoint<"/oauth2/client/rotate-secret", {
+            method: "POST";
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>>[];
+            body: z.ZodObject<{
+                client_id: z.ZodString;
+            }, z.core.$strip>;
+            metadata: {
+                noStore: boolean;
+                openapi: {
+                    description: string;
+                };
+            };
+        }, OAuthClient>;
+        rotateClientKeys: import("better-call").StrictEndpoint<"/oauth2/client/rotate-keys", {
+            method: "POST";
+            body: z.ZodObject<{
+                client_assertion: z.ZodString;
+                client_assertion_type: z.ZodString;
+                jwks: z.ZodObject<{
+                    keys: z.ZodArray<z.ZodRecord<z.ZodString, z.ZodUnknown>>;
+                }, z.core.$strip>;
+            }, z.core.$strip>;
+            errorCodesByField: {
+                client_assertion: "invalid_client";
+                client_assertion_type: "invalid_client";
+                jwks: "invalid_client_metadata";
+            };
+            metadata: {
+                noStore: boolean;
+                openapi: {
+                    description: string;
+                };
+            };
+        }, {
+            client_id: string;
+            jwks: ClientJwks;
+        }>;
+        deleteOAuthClient: import("better-call").StrictEndpoint<"/oauth2/delete-client", {
+            method: "POST";
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>>[];
+            body: z.ZodObject<{
+                client_id: z.ZodString;
+            }, z.core.$strip>;
+            metadata: {
+                openapi: {
+                    description: string;
+                };
+            };
+        }, void>;
+        getOAuthConsent: import("better-call").StrictEndpoint<"/oauth2/get-consent", {
+            method: "GET";
+            query: z.ZodObject<{
+                id: z.ZodString;
+            }, z.core.$strip>;
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>>[];
+            metadata: {
+                openapi: {
+                    description: string;
+                };
+            };
+        }, OAuthConsent<Scope[]>>;
+        getOAuthConsents: import("better-call").StrictEndpoint<"/oauth2/get-consents", {
+            method: "GET";
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>>[];
+            metadata: {
+                openapi: {
+                    description: string;
+                };
+            };
+        }, OAuthConsent<Scope[]>[]>;
+        updateOAuthConsent: import("better-call").StrictEndpoint<"/oauth2/update-consent", {
+            method: "POST";
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>>[];
+            body: z.ZodObject<{
+                id: z.ZodString;
+                update: z.ZodObject<{
+                    scopes: z.ZodArray<z.ZodString>;
+                }, z.core.$strip>;
+            }, z.core.$strip>;
+            metadata: {
+                openapi: {
+                    description: string;
+                };
+            };
+        }, OAuthConsent<Scope[]> | null>;
+        deleteOAuthConsent: import("better-call").StrictEndpoint<"/oauth2/delete-consent", {
+            method: "POST";
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>>[];
+            body: z.ZodObject<{
+                id: z.ZodString;
+            }, z.core.$strip>;
+            metadata: {
+                openapi: {
+                    description: string;
+                };
+            };
+        }, void>;
+        adminCreateOAuthResource: import("better-call").StrictEndpoint<"/admin/oauth2/resources", {
+            method: "POST";
+            body: z.ZodObject<{
+                identifier: z.ZodNonOptional<z.ZodOptional<z.ZodString>>;
+                name: z.ZodOptional<z.ZodString>;
+                accessTokenTtl: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+                refreshTokenTtl: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+                signingAlgorithm: z.ZodOptional<z.ZodNullable<z.ZodEnum<{
+                    RS256: "RS256";
+                    PS256: "PS256";
+                    ES256: "ES256";
+                    ES512: "ES512";
+                    EdDSA: "EdDSA";
+                }>>>;
+                signingKeyId: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+                allowedScopes: z.ZodOptional<z.ZodNullable<z.ZodArray<z.ZodString>>>;
+                customClaims: z.ZodOptional<z.ZodNullable<z.ZodRecord<z.ZodString, z.ZodUnknown>>>;
+                dpopBoundAccessTokensRequired: z.ZodOptional<z.ZodBoolean>;
+                disabled: z.ZodOptional<z.ZodBoolean>;
+                metadata: z.ZodOptional<z.ZodNullable<z.ZodRecord<z.ZodString, z.ZodUnknown>>>;
+            }, z.core.$strip>;
+            metadata: {
+                SERVER_ONLY: true;
+            };
+        }, OAuthResource>;
+        adminListOAuthResources: import("better-call").StrictEndpoint<"/admin/oauth2/resources", {
+            method: "GET";
+            metadata: {
+                SERVER_ONLY: true;
+            };
+        }, OAuthResource[]>;
+        adminGetOAuthResource: import("better-call").StrictEndpoint<"/admin/oauth2/resources/:identifier", {
+            method: "GET";
+            metadata: {
+                SERVER_ONLY: true;
+            };
+        }, OAuthResource>;
+        adminUpdateOAuthResource: import("better-call").StrictEndpoint<"/admin/oauth2/resources/:identifier", {
+            method: "PATCH";
+            body: z.ZodObject<{
+                identifier: z.ZodOptional<z.ZodString>;
+                name: z.ZodOptional<z.ZodString>;
+                accessTokenTtl: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+                refreshTokenTtl: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+                signingAlgorithm: z.ZodOptional<z.ZodNullable<z.ZodEnum<{
+                    RS256: "RS256";
+                    PS256: "PS256";
+                    ES256: "ES256";
+                    ES512: "ES512";
+                    EdDSA: "EdDSA";
+                }>>>;
+                signingKeyId: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+                allowedScopes: z.ZodOptional<z.ZodNullable<z.ZodArray<z.ZodString>>>;
+                customClaims: z.ZodOptional<z.ZodNullable<z.ZodRecord<z.ZodString, z.ZodUnknown>>>;
+                dpopBoundAccessTokensRequired: z.ZodOptional<z.ZodBoolean>;
+                disabled: z.ZodOptional<z.ZodBoolean>;
+                metadata: z.ZodOptional<z.ZodNullable<z.ZodRecord<z.ZodString, z.ZodUnknown>>>;
+            }, z.core.$strip>;
+            metadata: {
+                SERVER_ONLY: true;
+            };
+        }, OAuthResource>;
+        adminDeleteOAuthResource: import("better-call").StrictEndpoint<"/admin/oauth2/resources/:identifier", {
+            method: "DELETE";
+            metadata: {
+                SERVER_ONLY: true;
+            };
+        }, {
+            deleted: boolean;
+        }>;
+        adminLinkClientResource: import("better-call").StrictEndpoint<"/admin/oauth2/resources/:identifier/clients/:client_id", {
+            method: "POST";
+            metadata: {
+                SERVER_ONLY: true;
+            };
+        }, {
+            linked: boolean;
+        }>;
+        adminUnlinkClientResource: import("better-call").StrictEndpoint<"/admin/oauth2/resources/:identifier/clients/:client_id", {
+            method: "DELETE";
+            metadata: {
+                SERVER_ONLY: true;
+            };
+        }, {
+            unlinked: boolean;
+        }>;
+    };
+    schema: {
+        oauthClient: {
+            modelName: string;
+            fields: {
+                clientId: {
+                    type: "string";
+                    unique: true;
+                    required: true;
+                };
+                clientSecret: {
+                    type: "string";
+                    required: false;
+                };
+                clientDiscoveryId: {
+                    type: "string";
+                    required: false;
+                };
+                disabled: {
+                    type: "boolean";
+                    defaultValue: false;
+                    required: false;
+                };
+                skipConsent: {
+                    type: "boolean";
+                    required: false;
+                };
+                enableEndSession: {
+                    type: "boolean";
+                    required: false;
+                };
+                subjectType: {
+                    type: "string";
+                    required: false;
+                };
+                scopes: {
+                    type: "string[]";
+                    required: false;
+                };
+                clientCredentialsScopes: {
+                    type: "string[]";
+                    required: false;
+                    defaultValue: never[];
+                };
+                userId: {
+                    type: "string";
+                    required: false;
+                    references: {
+                        model: string;
+                        field: string;
+                    };
+                    index: true;
+                };
+                createdAt: {
+                    type: "date";
+                    required: false;
+                };
+                updatedAt: {
+                    type: "date";
+                    required: false;
+                };
+                name: {
+                    type: "string";
+                    required: false;
+                };
+                uri: {
+                    type: "string";
+                    required: false;
+                };
+                icon: {
+                    type: "string";
+                    required: false;
+                };
+                contacts: {
+                    type: "string[]";
+                    required: false;
+                };
+                tos: {
+                    type: "string";
+                    required: false;
+                };
+                policy: {
+                    type: "string";
+                    required: false;
+                };
+                softwareId: {
+                    type: "string";
+                    required: false;
+                };
+                softwareVersion: {
+                    type: "string";
+                    required: false;
+                };
+                softwareStatement: {
+                    type: "string";
+                    required: false;
+                };
+                redirectUris: {
+                    type: "string[]";
+                    required: true;
+                };
+                postLogoutRedirectUris: {
+                    type: "string[]";
+                    required: false;
+                };
+                backchannelLogoutUri: {
+                    type: "string";
+                    required: false;
+                };
+                backchannelLogoutSessionRequired: {
+                    type: "boolean";
+                    required: false;
+                };
+                tokenEndpointAuthMethod: {
+                    type: "string";
+                    required: false;
+                };
+                applicationType: {
+                    type: "string";
+                    required: false;
+                };
+                jwks: {
+                    type: "string";
+                    required: false;
+                };
+                jwksUri: {
+                    type: "string";
+                    required: false;
+                };
+                grantTypes: {
+                    type: "string[]";
+                    required: false;
+                };
+                responseTypes: {
+                    type: "string[]";
+                    required: false;
+                };
+                requirePKCE: {
+                    type: "boolean";
+                    required: false;
+                };
+                dpopBoundAccessTokens: {
+                    type: "boolean";
+                    required: false;
+                    defaultValue: false;
+                };
+                referenceId: {
+                    type: "string";
+                    required: false;
+                };
+                metadata: {
+                    type: "json";
+                    required: false;
+                };
+            };
+        };
+        oauthResource: {
+            modelName: string;
+            fields: {
+                identifier: {
+                    type: "string";
+                    required: true;
+                    unique: true;
+                };
+                name: {
+                    type: "string";
+                    required: true;
+                };
+                accessTokenTtl: {
+                    type: "number";
+                    required: false;
+                };
+                refreshTokenTtl: {
+                    type: "number";
+                    required: false;
+                };
+                signingAlgorithm: {
+                    type: "string";
+                    required: false;
+                };
+                signingKeyId: {
+                    type: "string";
+                    required: false;
+                };
+                allowedScopes: {
+                    type: "string[]";
+                    required: false;
+                };
+                customClaims: {
+                    type: "json";
+                    required: false;
+                };
+                dpopBoundAccessTokensRequired: {
+                    type: "boolean";
+                    required: false;
+                    defaultValue: false;
+                };
+                disabled: {
+                    type: "boolean";
+                    required: false;
+                    defaultValue: false;
+                };
+                createdAt: {
+                    type: "date";
+                    required: false;
+                };
+                updatedAt: {
+                    type: "date";
+                    required: false;
+                };
+                policyVersion: {
+                    type: "number";
+                    required: false;
+                    defaultValue: number;
+                };
+                metadata: {
+                    type: "json";
+                    required: false;
+                };
+            };
+        };
+        oauthClientResource: {
+            modelName: string;
+            fields: {
+                clientId: {
+                    type: "string";
+                    required: true;
+                    references: {
+                        model: string;
+                        field: string;
+                        onDelete: "cascade";
+                    };
+                    index: true;
+                };
+                resourceId: {
+                    type: "string";
+                    required: true;
+                    references: {
+                        model: string;
+                        field: string;
+                        onDelete: "cascade";
+                    };
+                    index: true;
+                };
+                metadata: {
+                    type: "json";
+                    required: false;
+                };
+                createdAt: {
+                    type: "date";
+                    required: false;
+                };
+            };
+            indexes: {
+                fields: [
+                    string,
+                    string
+                ];
+                unique: true;
+            }[];
+        };
+        oauthRefreshToken: {
+            fields: {
+                token: {
+                    type: "string";
+                    required: true;
+                    unique: true;
+                };
+                clientId: {
+                    type: "string";
+                    required: true;
+                    references: {
+                        model: string;
+                        field: string;
+                    };
+                    index: true;
+                };
+                sessionId: {
+                    type: "string";
+                    required: false;
+                    references: {
+                        model: string;
+                        field: string;
+                        onDelete: "set null";
+                    };
+                    index: true;
+                };
+                userId: {
+                    type: "string";
+                    required: true;
+                    references: {
+                        model: string;
+                        field: string;
+                    };
+                    index: true;
+                };
+                referenceId: {
+                    type: "string";
+                    required: false;
+                };
+                authorizationCodeId: {
+                    type: "string";
+                    required: false;
+                    index: true;
+                };
+                resources: {
+                    type: "string[]";
+                    required: false;
+                };
+                requestedUserInfoClaims: {
+                    type: "string[]";
+                    required: false;
+                };
+                expiresAt: {
+                    type: "date";
+                };
+                createdAt: {
+                    type: "date";
+                };
+                revoked: {
+                    type: "date";
+                    required: false;
+                };
+                rotatedAt: {
+                    type: "date";
+                    required: false;
+                };
+                rotationReplayResponse: {
+                    type: "string";
+                    required: false;
+                };
+                rotationReplayExpiresAt: {
+                    type: "date";
+                    required: false;
+                };
+                authTime: {
+                    type: "date";
+                    required: false;
+                };
+                confirmation: {
+                    type: "json";
+                    required: false;
+                };
+                scopes: {
+                    type: "string[]";
+                    required: true;
+                };
+            };
+        };
+        oauthAccessToken: {
+            modelName: string;
+            fields: {
+                token: {
+                    type: "string";
+                    unique: true;
+                };
+                clientId: {
+                    type: "string";
+                    required: true;
+                    references: {
+                        model: string;
+                        field: string;
+                    };
+                    index: true;
+                };
+                sessionId: {
+                    type: "string";
+                    required: false;
+                    references: {
+                        model: string;
+                        field: string;
+                        onDelete: "set null";
+                    };
+                    index: true;
+                };
+                userId: {
+                    type: "string";
+                    required: false;
+                    references: {
+                        model: string;
+                        field: string;
+                    };
+                    index: true;
+                };
+                referenceId: {
+                    type: "string";
+                    required: false;
+                };
+                authorizationCodeId: {
+                    type: "string";
+                    required: false;
+                    index: true;
+                };
+                resources: {
+                    type: "string[]";
+                    required: false;
+                };
+                requestedUserInfoClaims: {
+                    type: "string[]";
+                    required: false;
+                };
+                refreshId: {
+                    type: "string";
+                    required: false;
+                    references: {
+                        model: string;
+                        field: string;
+                    };
+                    index: true;
+                };
+                expiresAt: {
+                    type: "date";
+                };
+                createdAt: {
+                    type: "date";
+                };
+                revoked: {
+                    type: "date";
+                    required: false;
+                };
+                confirmation: {
+                    type: "json";
+                    required: false;
+                };
+                scopes: {
+                    type: "string[]";
+                    required: true;
+                };
+            };
+        };
+        oauthConsent: {
+            modelName: string;
+            fields: {
+                clientId: {
+                    type: "string";
+                    required: true;
+                    references: {
+                        model: string;
+                        field: string;
+                    };
+                    index: true;
+                };
+                userId: {
+                    type: "string";
+                    required: false;
+                    references: {
+                        model: string;
+                        field: string;
+                    };
+                    index: true;
+                };
+                referenceId: {
+                    type: "string";
+                    required: false;
+                };
+                resources: {
+                    type: "string[]";
+                    required: false;
+                };
+                requestedUserInfoClaims: {
+                    type: "string[]";
+                    required: false;
+                };
+                scopes: {
+                    type: "string[]";
+                    required: true;
+                };
+                createdAt: {
+                    type: "date";
+                };
+                updatedAt: {
+                    type: "date";
+                };
+            };
+        };
+        oauthClientAssertion: {
+            modelName: string;
+            fields: {
+                expiresAt: {
+                    type: "date";
+                    required: true;
+                };
+            };
+        };
+    };
+    rateLimit: ({
+        pathMatcher: (path: string) => path is "/oauth2/token";
+        window: number;
+        max: number;
+    } | {
+        pathMatcher: (path: string) => path is "/oauth2/authorize";
+        window: number;
+        max: number;
+    } | {
+        pathMatcher: (path: string) => path is "/oauth2/introspect";
+        window: number;
+        max: number;
+    } | {
+        pathMatcher: (path: string) => path is "/oauth2/revoke";
+        window: number;
+        max: number;
+    } | {
+        pathMatcher: (path: string) => path is "/oauth2/register";
+        window: number;
+        max: number;
+    } | {
+        pathMatcher: (path: string) => path is "/oauth2/client/rotate-keys";
+        window: number;
+        max: number;
+    } | {
+        pathMatcher: (path: string) => path is "/oauth2/userinfo";
+        window: number;
+        max: number;
+    })[];
+};
+```
+
+## `@lunora/auth/plugins/oauth-provider/client`
+
+### `oauthDeviceAuthorizationClient` (const)
+
+Re-exported from `@better-auth/oauth-provider` — signature tracked at its source.
+
+### `oauthProviderClient` (const)
+
+Re-exported from `@better-auth/oauth-provider` — signature tracked at its source.
+
+## `@lunora/auth/plugins/passkey`
+
+### `passkey` (const)
+
+```ts
+const passkey: (options?: PasskeyOptions | undefined) => {
+    id: "passkey";
+    version: string;
+    init(ctx: import("better-auth").AuthContext): {
+        context: {
+            passkeyBaseURLFromRequest: boolean;
+            passkeyWildcardCoversRpID: boolean;
+        };
+    };
+    endpoints: {
+        generatePasskeyRegistrationOptions: import("better-call").StrictEndpoint<"/passkey/generate-register-options", {
+            method: "GET";
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>>[];
+            query: import("zod").ZodOptional<import("zod").ZodObject<{
+                authenticatorAttachment: import("zod").ZodOptional<import("zod").ZodEnum<{
+                    platform: "platform";
+                    "cross-platform": "cross-platform";
+                }>>;
+                name: import("zod").ZodOptional<import("zod").ZodString>;
+                context: import("zod").ZodOptional<import("zod").ZodString>;
+            }, import("zod/v4/core").$strip>>;
+            metadata: {
+                openapi: {
+                    operationId: string;
+                    description: string;
+                    parameters: import("better-call").OpenAPIParameter[];
+                    responses: {
+                        200: {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            challenge: {
+                                                type: string;
+                                            };
+                                            rp: {
+                                                type: string;
+                                                properties: {
+                                                    name: {
+                                                        type: string;
+                                                    };
+                                                    id: {
+                                                        type: string;
+                                                    };
+                                                };
+                                            };
+                                            user: {
+                                                type: string;
+                                                properties: {
+                                                    id: {
+                                                        type: string;
+                                                    };
+                                                    name: {
+                                                        type: string;
+                                                    };
+                                                    displayName: {
+                                                        type: string;
+                                                    };
+                                                };
+                                            };
+                                            pubKeyCredParams: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                    properties: {
+                                                        type: {
+                                                            type: string;
+                                                        };
+                                                        alg: {
+                                                            type: string;
+                                                        };
+                                                    };
+                                                };
+                                            };
+                                            timeout: {
+                                                type: string;
+                                            };
+                                            excludeCredentials: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                    properties: {
+                                                        id: {
+                                                            type: string;
+                                                        };
+                                                        type: {
+                                                            type: string;
+                                                        };
+                                                        transports: {
+                                                            type: string;
+                                                            items: {
+                                                                type: string;
+                                                            };
+                                                        };
+                                                    };
+                                                };
+                                            };
+                                            authenticatorSelection: {
+                                                type: string;
+                                                properties: {
+                                                    authenticatorAttachment: {
+                                                        type: string;
+                                                    };
+                                                    requireResidentKey: {
+                                                        type: string;
+                                                    };
+                                                    userVerification: {
+                                                        type: string;
+                                                    };
+                                                };
+                                            };
+                                            attestation: {
+                                                type: string;
+                                            };
+                                            extensions: {
+                                                type: string;
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, import("@simplewebauthn/server").PublicKeyCredentialCreationOptionsJSON>;
+        generatePasskeyAuthenticationOptions: import("better-call").StrictEndpoint<"/passkey/generate-authenticate-options", {
+            method: "GET";
+            metadata: {
+                openapi: {
+                    operationId: string;
+                    description: string;
+                    responses: {
+                        200: {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            challenge: {
+                                                type: string;
+                                            };
+                                            rp: {
+                                                type: string;
+                                                properties: {
+                                                    name: {
+                                                        type: string;
+                                                    };
+                                                    id: {
+                                                        type: string;
+                                                    };
+                                                };
+                                            };
+                                            user: {
+                                                type: string;
+                                                properties: {
+                                                    id: {
+                                                        type: string;
+                                                    };
+                                                    name: {
+                                                        type: string;
+                                                    };
+                                                    displayName: {
+                                                        type: string;
+                                                    };
+                                                };
+                                            };
+                                            timeout: {
+                                                type: string;
+                                            };
+                                            allowCredentials: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                    properties: {
+                                                        id: {
+                                                            type: string;
+                                                        };
+                                                        type: {
+                                                            type: string;
+                                                        };
+                                                        transports: {
+                                                            type: string;
+                                                            items: {
+                                                                type: string;
+                                                            };
+                                                        };
+                                                    };
+                                                };
+                                            };
+                                            userVerification: {
+                                                type: string;
+                                            };
+                                            authenticatorSelection: {
+                                                type: string;
+                                                properties: {
+                                                    authenticatorAttachment: {
+                                                        type: string;
+                                                    };
+                                                    requireResidentKey: {
+                                                        type: string;
+                                                    };
+                                                    userVerification: {
+                                                        type: string;
+                                                    };
+                                                };
+                                            };
+                                            extensions: {
+                                                type: string;
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, import("@simplewebauthn/server").PublicKeyCredentialRequestOptionsJSON>;
+        verifyPasskeyRegistration: import("better-call").StrictEndpoint<"/passkey/verify-registration", {
+            method: "POST";
+            body: import("zod").ZodObject<{
+                response: import("zod").ZodAny;
+                name: import("zod").ZodOptional<import("zod").ZodString>;
+                createSession: import("zod").ZodOptional<import("zod").ZodBoolean>;
+            }, import("zod/v4/core").$strip>;
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>>[];
+            metadata: {
+                openapi: {
+                    operationId: string;
+                    description: string;
+                    responses: {
+                        200: {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        readonly type: "object";
+                                        readonly allOf: readonly [
+                                            {
+                                                readonly $ref: "#/components/schemas/Passkey";
+                                            },
+                                            {
+                                                readonly type: "object";
+                                                readonly properties: {
+                                                    readonly session: {
+                                                        readonly $ref: "#/components/schemas/Session";
+                                                    };
+                                                    readonly user: {
+                                                        readonly $ref: "#/components/schemas/User";
+                                                    };
+                                                };
+                                            }
+                                        ];
+                                    };
+                                };
+                            };
+                        };
+                        400: {
+                            description: string;
+                        };
+                    };
+                };
+            };
+        }, Passkey>;
+        verifyPasskeyAuthentication: import("better-call").StrictEndpoint<"/passkey/verify-authentication", {
+            method: "POST";
+            body: import("zod").ZodObject<{
+                response: import("zod").ZodRecord<import("zod").ZodAny, import("zod").ZodAny>;
+            }, import("zod/v4/core").$strip>;
+            metadata: {
+                openapi: {
+                    operationId: string;
+                    description: string;
+                    responses: {
+                        200: {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            session: {
+                                                $ref: string;
+                                            };
+                                            user: {
+                                                $ref: string;
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+                $Infer: {
+                    body: {
+                        response: import("@simplewebauthn/server").AuthenticationResponseJSON;
+                    };
+                };
+            };
+        }, {
+            session: {
+                id: string;
+                createdAt: Date;
+                updatedAt: Date;
+                userId: string;
+                expiresAt: Date;
+                token: string;
+                ipAddress?: string | null | undefined;
+                userAgent?: string | null | undefined;
+            };
+            user: {
+                id: string;
+                createdAt: Date;
+                updatedAt: Date;
+                email: string;
+                emailVerified: boolean;
+                name: string;
+                image?: string | null | undefined;
+            };
+        }>;
+        listPasskeys: import("better-call").StrictEndpoint<"/passkey/list-user-passkeys", {
+            method: "GET";
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>>[];
+            metadata: {
+                openapi: {
+                    description: string;
+                    responses: {
+                        "200": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "array";
+                                        items: {
+                                            $ref: string;
+                                            required: string[];
+                                        };
+                                        description: string;
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, Passkey[]>;
+        deletePasskey: import("better-call").StrictEndpoint<"/passkey/delete-passkey", {
+            method: "POST";
+            body: import("zod").ZodObject<{
+                id: import("zod").ZodString;
+            }, import("zod/v4/core").$strip>;
+            use: (import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>> | import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                verifiedResource: {};
+            }>>)[];
+            metadata: {
+                openapi: {
+                    description: string;
+                    responses: {
+                        "200": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            status: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, {
+            status: boolean;
+        }>;
+        updatePasskey: import("better-call").StrictEndpoint<"/passkey/update-passkey", {
+            method: "POST";
+            body: import("zod").ZodObject<{
+                id: import("zod").ZodString;
+                name: import("zod").ZodString;
+            }, import("zod/v4/core").$strip>;
+            use: (import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>> | import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                verifiedResource: {};
+            }>>)[];
+            metadata: {
+                openapi: {
+                    description: string;
+                    responses: {
+                        "200": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            passkey: {
+                                                $ref: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, {
+            passkey: Passkey;
+        }>;
+    };
+    schema: {
+        passkey: {
+            fields: {
+                name: {
+                    type: "string";
+                    required: false;
+                };
+                publicKey: {
+                    type: "string";
+                    required: true;
+                };
+                userId: {
+                    type: "string";
+                    references: {
+                        model: string;
+                        field: string;
+                    };
+                    required: true;
+                    index: true;
+                };
+                credentialID: {
+                    type: "string";
+                    required: true;
+                    index: true;
+                };
+                counter: {
+                    type: "number";
+                    required: true;
+                };
+                deviceType: {
+                    type: "string";
+                    required: true;
+                };
+                backedUp: {
+                    type: "boolean";
+                    required: true;
+                };
+                transports: {
+                    type: "string";
+                    required: false;
+                };
+                createdAt: {
+                    type: "date";
+                    required: false;
+                };
+                aaguid: {
+                    type: "string";
+                    required: false;
+                };
+            };
+        };
+    };
+    $ERROR_CODES: {
+        ORIGIN_NOT_CONFIGURED: import("better-auth").RawError<"ORIGIN_NOT_CONFIGURED">;
+        CHALLENGE_NOT_FOUND: import("better-auth").RawError<"CHALLENGE_NOT_FOUND">;
+        YOU_ARE_NOT_ALLOWED_TO_REGISTER_THIS_PASSKEY: import("better-auth").RawError<"YOU_ARE_NOT_ALLOWED_TO_REGISTER_THIS_PASSKEY">;
+        FAILED_TO_VERIFY_REGISTRATION: import("better-auth").RawError<"FAILED_TO_VERIFY_REGISTRATION">;
+        PASSKEY_NOT_FOUND: import("better-auth").RawError<"PASSKEY_NOT_FOUND">;
+        AUTHENTICATION_FAILED: import("better-auth").RawError<"AUTHENTICATION_FAILED">;
+        UNABLE_TO_CREATE_SESSION: import("better-auth").RawError<"UNABLE_TO_CREATE_SESSION">;
+        USER_NOT_FOUND: import("better-auth").RawError<"USER_NOT_FOUND">;
+        FAILED_TO_UPDATE_PASSKEY: import("better-auth").RawError<"FAILED_TO_UPDATE_PASSKEY">;
+        PREVIOUSLY_REGISTERED: import("better-auth").RawError<"PREVIOUSLY_REGISTERED">;
+        REGISTRATION_CANCELLED: import("better-auth").RawError<"REGISTRATION_CANCELLED">;
+        AUTH_CANCELLED: import("better-auth").RawError<"AUTH_CANCELLED">;
+        UNKNOWN_ERROR: import("better-auth").RawError<"UNKNOWN_ERROR">;
+        SESSION_REQUIRED: import("better-auth").RawError<"SESSION_REQUIRED">;
+        RESOLVE_USER_REQUIRED: import("better-auth").RawError<"RESOLVE_USER_REQUIRED">;
+        RESOLVED_USER_INVALID: import("better-auth").RawError<"RESOLVED_USER_INVALID">;
+    };
+    options: PasskeyOptions | undefined;
+};
+```
+
+## `@lunora/auth/plugins/passkey/client`
+
+### `passkeyClient` (const)
+
+Re-exported from `@better-auth/passkey` — signature tracked at its source.
+
+## `@lunora/auth/plugins/scim`
+
+### `scim` (function)
+
+```ts
+function scim(options: SCIMOptions): SCIMPlugin;
+```
 
 ## `@lunora/auth/schema`
 
@@ -2299,6 +5917,14 @@ Not exported, and reachable only through a signature above. Their members
 are part of that signature's meaning, so a change here is a change to the
 public API and is gated as one. Listed once per package, sorted by name.
 
+### `ActiveAccessTokenPayload` (type)
+
+```ts
+type ActiveAccessTokenPayload = JWTPayload & {
+    active: true;
+};
+```
+
 ### `AlgorithmValidationOptions` (interface)
 
 ```ts
@@ -2308,6 +5934,96 @@ interface AlgorithmValidationOptions {
     allowedDigestAlgorithms?: string[];
     allowedKeyEncryptionAlgorithms?: string[];
     allowedDataEncryptionAlgorithms?: string[];
+}
+```
+
+### `ApiKey` (type)
+
+```ts
+type ApiKey = {
+    id: string;
+    configId: string;
+    name: string | null;
+    start: string | null;
+    prefix: string | null;
+    key: string;
+    referenceId: string;
+    refillInterval: number | null;
+    refillAmount: number | null;
+    lastRefillAt: Date | null;
+    enabled: boolean;
+    rateLimitEnabled: boolean;
+    rateLimitTimeWindow: number | null;
+    rateLimitMax: number | null;
+    requestCount: number;
+    remaining: number | null;
+    lastRequest: Date | null;
+    expiresAt: Date | null;
+    createdAt: Date;
+    updatedAt: Date;
+    metadata: Record<string, any> | null;
+    permissions?: ({
+        [key: string]: string[];
+    } | null) | undefined;
+};
+```
+
+### `ApiKeyConfigurationOptions` (interface)
+
+```ts
+interface ApiKeyConfigurationOptions {
+    configId?: LiteralString | undefined;
+    apiKeyHeaders?: (string | string[]) | undefined;
+    disableKeyHashing?: boolean | undefined;
+    customAPIKeyGetter?: ((ctx: HookEndpointContext) => string | null) | undefined;
+    customAPIKeyValidator?: ((options: {
+        ctx: GenericEndpointContext;
+        key: string;
+    }) => Awaitable<boolean>) | undefined;
+    customKeyGenerator?: (options: {
+        length: number;
+        prefix: string | undefined;
+    }) => Awaitable<string>;
+    startingCharactersConfig?: {
+        shouldStore?: boolean;
+        charactersLength?: number;
+    } | undefined;
+    defaultKeyLength?: number | undefined;
+    defaultPrefix?: string | undefined;
+    maximumPrefixLength?: number | undefined;
+    requireName?: boolean | undefined;
+    minimumPrefixLength?: number | undefined;
+    maximumNameLength?: number | undefined;
+    minimumNameLength?: number | undefined;
+    enableMetadata?: boolean | undefined;
+    keyExpiration?: {
+        defaultExpiresIn?: number | null;
+        disableCustomExpiresTime?: boolean;
+        minExpiresIn?: number;
+        maxExpiresIn?: number;
+    } | undefined;
+    rateLimit?: {
+        enabled?: boolean;
+        timeWindow?: number;
+        maxRequests?: number;
+    } | undefined;
+    enableSessionForAPIKeys?: boolean | undefined;
+    permissions?: {
+        defaultPermissions?: Statements | ((referenceId: string, ctx: GenericEndpointContext) => Awaitable<Statements>);
+    } | undefined;
+    storage?: "database" | "secondary-storage" | undefined;
+    fallbackToDatabase?: boolean | undefined;
+    customStorage?: SecondaryStorage | undefined;
+    deferUpdates?: boolean | undefined;
+    references?: "user" | "organization" | undefined;
+}
+```
+
+### `ApiKeyOptions` (interface)
+
+```ts
+interface ApiKeyOptions {
+    schema?: InferOptionSchema<ReturnType<typeof apiKeySchema>> | undefined;
 }
 ```
 
@@ -2349,6 +6065,64 @@ interface AuditHookContext {
     path?: string;
     request?: Request;
 }
+```
+
+### `AuthMethod` (type)
+
+```ts
+type AuthMethod = BuiltInAuthMethod | (string & {});
+```
+
+### `AuthServerMetadata` (interface)
+
+```ts
+interface AuthServerMetadata {
+    issuer: string;
+    authorization_endpoint: string;
+    token_endpoint: string;
+    jwks_uri?: string;
+    registration_endpoint?: string;
+    scopes_supported?: string[];
+    response_types_supported: "code"[];
+    response_modes_supported: "query"[];
+    grant_types_supported: GrantType[];
+    token_endpoint_auth_methods_supported?: TokenEndpointAuthMethod[];
+    token_endpoint_auth_signing_alg_values_supported?: PrivateKeyJwtSigningAlgorithm[];
+    service_documentation?: string;
+    ui_locales_supported?: string[];
+    op_policy_uri?: string;
+    op_tos_uri?: string;
+    revocation_endpoint?: string;
+    revocation_endpoint_auth_methods_supported?: TokenEndpointAuthMethod[];
+    revocation_endpoint_auth_signing_alg_values_supported?: PrivateKeyJwtSigningAlgorithm[];
+    introspection_endpoint?: string;
+    introspection_endpoint_auth_methods_supported?: TokenEndpointAuthMethod[];
+    introspection_endpoint_auth_signing_alg_values_supported?: PrivateKeyJwtSigningAlgorithm[];
+    code_challenge_methods_supported: "S256"[];
+    authorization_response_iss_parameter_supported?: boolean;
+    client_id_metadata_document_supported?: boolean;
+    backchannel_logout_supported?: boolean;
+    backchannel_logout_session_supported?: boolean;
+    dpop_signing_alg_values_supported?: JWSAlgorithms[];
+}
+```
+
+### `AuthorizePrompt` (type)
+
+```ts
+type AuthorizePrompt = Prompt | "login consent" | "select_account consent";
+```
+
+### `Awaitable` (type)
+
+```ts
+type Awaitable<T> = Promise<T> | T;
+```
+
+### `Awaitable` (type)
+
+```ts
+type Awaitable<T> = T | Promise<T>;
 ```
 
 ### `BackfillExecutor` (interface)
@@ -2398,6 +6172,123 @@ interface BaseSSOUserResolutionInput {
     providerUser: SSOProviderUserProfile;
     providerReference: SSOProviderReference;
 }
+```
+
+### `BuiltInAuthMethod` (type)
+
+```ts
+type BuiltInAuthMethod = "client_secret_basic" | "client_secret_post" | "private_key_jwt";
+```
+
+### `BuiltInGrantType` (type)
+
+```ts
+type BuiltInGrantType = "authorization_code" | "client_credentials" | "refresh_token";
+```
+
+### `CimdClientCreatedEvent` (interface)
+
+```ts
+interface CimdClientCreatedEvent {
+    client: SchemaClient<Scope[]>;
+    clientMetadataDocument: OAuthClientMetadata;
+    context: GenericEndpointContext;
+}
+```
+
+### `CimdClientRefreshedEvent` (interface)
+
+```ts
+interface CimdClientRefreshedEvent {
+    client: SchemaClient<Scope[]>;
+    previousClient: SchemaClient<Scope[]>;
+    clientMetadataDocument: OAuthClientMetadata;
+    context: GenericEndpointContext;
+}
+```
+
+### `CimdMetadataFetchPolicy` (interface)
+
+```ts
+interface CimdMetadataFetchPolicy {
+    minimumFetchInterval?: number | string;
+    maximumConcurrentFetches?: number;
+    maximumConcurrentFetchesPerOrigin?: number;
+    maximumFetchesPerMinute?: number;
+    maximumFetchesPerOriginPerMinute?: number;
+}
+```
+
+### `CimdMetadataProfile` (type)
+
+```ts
+type CimdMetadataProfile = "mcp-2026-07-28";
+```
+
+### `CimdOptions` (interface)
+
+```ts
+interface CimdOptions {
+    fetchClientMetadataResource: ClientMetadataResourceFetch;
+    metadataProfile?: CimdMetadataProfile;
+    metadataRevalidationInterval?: number | string;
+    metadataStaleIfError?: number | string;
+    metadataFetchPolicy?: CimdMetadataFetchPolicy;
+    maxCacheEntries?: number;
+    originBoundFields?: readonly string[];
+    isMetadataDocumentUrlAllowed?: (clientIdUrl: string, context: GenericEndpointContext) => boolean | Promise<boolean>;
+    isCrossOriginJwksUriAllowed?: (input: {
+        clientId: string;
+        jwksUri: string;
+    }, context: GenericEndpointContext) => boolean | Promise<boolean>;
+    onClientCreated?: (event: CimdClientCreatedEvent) => void | Promise<void>;
+    onClientRefreshed?: (event: CimdClientRefreshedEvent) => void | Promise<void>;
+}
+```
+
+### `ClientDiscovery` (interface)
+
+```ts
+interface ClientDiscovery {
+    readonly id: string;
+    matches: (clientId: string) => boolean;
+    resolve: (ctx: GenericEndpointContext, clientId: string, existing: SchemaClient<Scope[]> | null) => Awaitable<SchemaClient<Scope[]> | null>;
+    fetchClientMetadataResource?: ClientMetadataResourceFetch;
+    isCrossOriginJwksUriAllowed?: (input: {
+        clientId: string;
+        jwksUri: string;
+    }, context: GenericEndpointContext) => Awaitable<boolean>;
+    jwksStaleIfError?: number;
+    discoveryMetadata?: Record<string, unknown>;
+}
+```
+
+### `ClientJwks` (type)
+
+```ts
+type ClientJwks = NonNullable<OAuthClient["jwks"]>;
+```
+
+### `ClientMetadataResourceFetch` (type)
+
+```ts
+type ClientMetadataResourceFetch = (input: RequestInfo | URL, init?: RequestInit) => Awaitable<Response>;
+```
+
+### `ClientRegistrationRequest` (type)
+
+```ts
+type ClientRegistrationRequest = z.infer<typeof clientRegistrationRequestSchema>;
+```
+
+### `Confirmation` (type)
+
+```ts
+type Confirmation = {
+    jkt: string;
+} | {
+    "x5t#S256": string;
+};
 ```
 
 ### `CredentialColumns` (type)
@@ -2454,6 +6345,12 @@ type DomainVerificationEndpoints = {
 };
 ```
 
+### `GrantType` (type)
+
+```ts
+type GrantType = BuiltInGrantType | (string & {});
+```
+
 ### `InferSSOProvider` (type)
 
 ```ts
@@ -2464,16 +6361,71 @@ type InferSSOProvider<O extends SSOOptions, IsClientSide extends boolean = true>
 } & BaseSSOProvider : BaseSSOProvider) & SSOProviderAdditionalFields<O, IsClientSide>;
 ```
 
+### `InitialAccessTokenAuthorization` (interface)
+
+```ts
+interface InitialAccessTokenAuthorization {
+    referenceId?: string;
+}
+```
+
+### `InternallySupportedScopes` (type)
+
+```ts
+type InternallySupportedScopes = "openid" | "profile" | "email" | "offline_access";
+```
+
 ### `McpAuthInstance` (type)
 
 ```ts
 type McpAuthInstance = Parameters<typeof requireMcpAuth$1>[0];
 ```
 
+### `McpOptions` (interface)
+
+```ts
+interface McpOptions extends OAuthOptions<Scope[]> {
+    refreshTokenReuseInterval?: NonNullable<OAuthOptions<Scope[]>["refreshTokenReuseInterval"]>;
+    resource: string;
+}
+```
+
 ### `McpProtectedHandler` (type)
 
 ```ts
 type McpProtectedHandler = Parameters<typeof requireMcpAuth$1>[1];
+```
+
+### `McpProtectedRequestHandlerOptions` (interface)
+
+```ts
+interface McpProtectedRequestHandlerOptions {
+    issuer: string;
+    audience: string;
+    jwtVerifyOptions?: Omit<JWTVerifyOptions, "issuer" | "audience">;
+    jwksUrl?: string;
+    remoteVerify?: {
+        introspectUrl: string;
+        clientId: string;
+        clientSecret: string;
+        force?: boolean;
+        allowMissingAudience?: boolean;
+    };
+    requiredScopes?: readonly string[];
+    challengeScopes?: readonly string[];
+    isScopeSatisfied?: (requiredScope: string, grantedScopes: ReadonlySet<string>) => boolean;
+    dpop?: {
+        proofMaxAgeSeconds?: number;
+        signingAlgorithms?: readonly string[];
+        replayStore?: DpopReplayStore;
+    };
+}
+```
+
+### `McpRequestHandler` (type)
+
+```ts
+type McpRequestHandler = (request: Request, accessTokenClaims: JWTPayload) => Awaitable<Response>;
 ```
 
 ### `MiddlewareNext` (interface)
@@ -2484,6 +6436,596 @@ interface MiddlewareNext<ContextIn> {
     <Extension extends Record<string, unknown>>(options: {
         ctx: Extension;
     }): Promise<ContextIn & Extension>;
+}
+```
+
+### `OAuthAuthenticatedClient` (interface)
+
+```ts
+interface OAuthAuthenticatedClient {
+    clientId: string;
+    client: SchemaClient<Scope[]>;
+    method?: TokenEndpointAuthMethod;
+    confirmation?: Confirmation;
+}
+```
+
+### `OAuthAuthorizationQuery` (interface)
+
+```ts
+interface OAuthAuthorizationQuery {
+    response_type?: "code";
+    request?: string;
+    request_uri?: string;
+    redirect_uri: string;
+    scope?: string;
+    state?: string;
+    client_id: string;
+    prompt?: AuthorizePrompt;
+    display?: "page" | "popup" | "touch" | "wap";
+    ui_locales?: string;
+    max_age?: number;
+    acr_values?: string;
+    login_hint?: string;
+    id_token_hint?: string;
+    code_challenge?: string;
+    code_challenge_method?: "S256";
+    nonce?: string;
+    claims?: string | Record<string, unknown>;
+    dpop_jkt?: string;
+    resource?: string | string[];
+}
+```
+
+### `OAuthClaimExtensionInput` (interface)
+
+```ts
+interface OAuthClaimExtensionInput {
+    ctx: GenericEndpointContext;
+    opts: OAuthOptions<Scope[]>;
+    user?: (User & Record<string, unknown>) | null;
+    client: SchemaClient<Scope[]>;
+    scopes: string[];
+    grantType?: GrantType;
+    referenceId?: string;
+    sessionId?: string;
+    resources?: string[];
+    metadata?: Record<string, unknown>;
+}
+```
+
+### `OAuthClient` (interface)
+
+```ts
+interface OAuthClient {
+    client_id: string;
+    client_secret?: string;
+    client_secret_expires_at?: number;
+    scope?: string;
+    user_id?: string | null;
+    client_id_issued_at?: number;
+    client_name?: string;
+    client_uri?: string;
+    logo_uri?: string;
+    contacts?: string[];
+    tos_uri?: string;
+    policy_uri?: string;
+    jwks?: {
+        keys: Record<string, unknown>[];
+    };
+    jwks_uri?: string;
+    software_id?: string;
+    software_version?: string;
+    software_statement?: string;
+    redirect_uris: string[];
+    post_logout_redirect_uris?: string[];
+    backchannel_logout_uri?: string;
+    backchannel_logout_session_required?: boolean;
+    token_endpoint_auth_method?: TokenEndpointAuthMethod;
+    grant_types?: GrantType[];
+    response_types?: "code"[];
+    application_type?: "web" | "native" | null;
+    disabled?: boolean;
+    skip_consent?: boolean;
+    enable_end_session?: boolean;
+    require_pkce?: boolean;
+    dpop_bound_access_tokens?: boolean;
+    subject_type?: "public" | "pairwise";
+    reference_id?: string;
+}
+```
+
+### `OAuthClientAdministrativeResponse` (interface)
+
+```ts
+interface OAuthClientAdministrativeResponse extends OAuthClientRegistrationResponse {
+    client_credentials_scopes: Scope[];
+}
+```
+
+### `OAuthClientAuthenticationInput` (interface)
+
+```ts
+interface OAuthClientAuthenticationInput {
+    ctx: GenericEndpointContext;
+    opts: OAuthOptions<Scope[]>;
+    assertion: string;
+    assertionType: string;
+    clientId?: string;
+    expectedAudience?: string;
+}
+```
+
+### `OAuthClientAuthenticationRequest` (interface)
+
+```ts
+interface OAuthClientAuthenticationRequest {
+    scopes?: string[];
+    requireCredentials?: boolean;
+}
+```
+
+### `OAuthClientAuthenticationResult` (interface)
+
+```ts
+interface OAuthClientAuthenticationResult {
+    clientId: string;
+    confirmation?: Confirmation;
+}
+```
+
+### `OAuthClientAuthenticationStrategy` (interface)
+
+```ts
+interface OAuthClientAuthenticationStrategy {
+    assertionTypes?: string[];
+    authenticate: (input: OAuthClientAuthenticationInput) => Awaitable<OAuthClientAuthenticationResult>;
+}
+```
+
+### `OAuthClientMetadata` (type)
+
+```ts
+type OAuthClientMetadata = z.infer<typeof oauthClientMetadataSchema>;
+```
+
+### `OAuthClientRegistrationResponse` (interface)
+
+```ts
+interface OAuthClientRegistrationResponse extends OAuthClient {
+    resources?: string[];
+}
+```
+
+### `OAuthConsent` (type)
+
+```ts
+type OAuthConsent<Scopes extends readonly Scope[] = InternallySupportedScopes[]> = {
+    id: string;
+    clientId: string;
+    userId: string;
+    resources?: string[];
+    referenceId?: string;
+    requestedUserInfoClaims?: string[];
+    scopes: Scopes;
+    createdAt: Date;
+    updatedAt: Date;
+};
+```
+
+### `OAuthDeviceAuthorizationOptions` (type)
+
+```ts
+type OAuthDeviceAuthorizationOptions = Omit<DeviceAuthorizationPluginOptions<OAuthDeviceGrant>, "grant">;
+```
+
+### `OAuthDeviceGrant` (type)
+
+```ts
+type OAuthDeviceGrant = ReturnType<typeof buildOAuthDeviceGrant>;
+```
+
+### `OAuthEndpointRedirectContext` (interface)
+
+```ts
+interface OAuthEndpointRedirectContext<Ctx = unknown> {
+    error: OAuthErrorCode;
+    error_description: string;
+    ctx: Ctx;
+}
+```
+
+### `OAuthErrorCode` (type)
+
+```ts
+type OAuthErrorCode = "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "unsupported_response_type" | "invalid_scope" | "access_denied" | "server_error" | "temporarily_unavailable" | "invalid_token" | "unsupported_token_type" | "invalid_redirect_uri" | "invalid_client_metadata" | "invalid_software_statement" | "unapproved_software_statement" | "invalid_target" | "invalid_request_object" | "login_required" | "consent_required" | "interaction_required" | "account_selection_required" | "invalid_request_uri" | "request_not_supported" | "request_uri_not_supported" | "registration_not_supported" | (string & {});
+```
+
+### `OAuthExtensionGrantHandler` (type)
+
+```ts
+type OAuthExtensionGrantHandler = (input: OAuthExtensionGrantHandlerInput) => Awaitable<OAuthTokenResponse>;
+```
+
+### `OAuthExtensionGrantHandlerInput` (interface)
+
+```ts
+interface OAuthExtensionGrantHandlerInput {
+    ctx: GenericEndpointContext;
+    opts: OAuthOptions<Scope[]>;
+    grantType: GrantType;
+    provider: OAuthProviderApi;
+}
+```
+
+### `OAuthMetadataExtensionInput` (interface)
+
+```ts
+interface OAuthMetadataExtensionInput {
+    ctx: GenericEndpointContext;
+    opts: OAuthOptions<Scope[]>;
+    type: "oauth-authorization-server" | "openid-configuration";
+    document: AuthServerMetadata | OIDCMetadata;
+}
+```
+
+### `OAuthOptions` (interface)
+
+```ts
+interface OAuthOptions<Scopes extends readonly Scope[] = InternallySupportedScopes[]> {
+    schema?: InferOptionSchema<typeof schema>;
+    scopes?: Scopes;
+    requireOpenId?: boolean;
+    validateRedirectUri?: (redirectUri: string, registeredUris: readonly string[], defaultResult: boolean) => Awaitable<boolean>;
+    allowInsecureRedirectUri?: (url: URL) => boolean;
+    resources?: Array<string | OAuthResourceInput>;
+    resourceSeedMode?: "insertOnly" | "merge" | "overwrite";
+    resourceSeedScope?: "adapter" | "process";
+    cachedResources?: Set<string>;
+    enforcePerClientResources?: boolean;
+    clientRegistrationDefaultResources?: readonly string[];
+    clientRegistrationAllowedResources?: readonly string[];
+    identifierValidator?: (identifier: string) => Awaitable<boolean>;
+    resourcePrivileges?: (context: {
+        headers: Headers;
+        action: "create" | "read" | "update" | "delete" | "list" | "link" | "unlink";
+        user?: User & Record<string, unknown>;
+        session?: Session & Record<string, unknown>;
+        resourceId?: string;
+    }) => Awaitable<boolean | undefined>;
+    cachedTrustedClients?: Set<string>;
+    accessTokenExpiresIn?: number;
+    m2mAccessTokenExpiresIn?: number;
+    idTokenExpiresIn?: number;
+    refreshTokenExpiresIn?: number;
+    refreshTokenReuseInterval?: number;
+    codeExpiresIn?: number;
+    scopeExpirations?: {
+        [K in Scopes[number]]?: number | string | Date;
+    };
+    assertionMaxLifetime?: number;
+    assertionClockTolerance?: number;
+    allowClientKeyRotation?: boolean;
+    allowPublicClientPrelogin?: boolean;
+    allowUnauthenticatedClientRegistration?: boolean;
+    allowDynamicClientRegistration?: boolean;
+    validateInitialAccessToken?: (context: {
+        initialAccessToken: string;
+        headers: Headers;
+        clientMetadata: ClientRegistrationRequest;
+    }) => Awaitable<InitialAccessTokenAuthorization | false>;
+    extensions?: OAuthProviderExtension[];
+    clientRegistrationDefaultScopes?: Scopes;
+    clientRegistrationAllowedScopes?: Scopes;
+    clientRegistrationRequirePKCE?: boolean;
+    clientRegistrationDefaultApplicationType?: "web" | "native" | "infer";
+    clientRegistrationClientSecretExpiration?: number | string | Date;
+    clientReference?: (context: {
+        user?: User & Record<string, unknown>;
+        session?: Session & Record<string, unknown>;
+    }) => Awaitable<string | undefined>;
+    clientPrivileges?: (context: {
+        headers: Headers;
+        action: "create" | "read" | "update" | "delete" | "list" | "rotate" | "configure-client-credentials-scopes";
+        user?: User & Record<string, unknown>;
+        session?: Session & Record<string, unknown>;
+        clientId?: string;
+    }) => Awaitable<boolean | undefined>;
+    grantTypes?: GrantType[];
+    loginPage: string;
+    consentPage: string;
+    signup?: {
+        page?: string;
+        shouldRedirect?: (context: {
+            headers: Headers;
+            user: User & Record<string, unknown>;
+            session: Session & Record<string, unknown>;
+            scopes: Scopes;
+        }) => Awaitable<boolean | string>;
+    };
+    selectAccount?: {
+        page?: string;
+        shouldRedirect: (context: {
+            headers: Headers;
+            user: User & Record<string, unknown>;
+            session: Session & Record<string, unknown>;
+            scopes: Scopes;
+        }) => Awaitable<boolean>;
+    };
+    postLogin?: {
+        page: string;
+        consentReferenceId: (context: {
+            user: User & Record<string, unknown>;
+            session: Session & Record<string, unknown>;
+            scopes: Scopes;
+        }) => Awaitable<string | undefined>;
+        shouldRedirect: (context: {
+            headers: Headers;
+            user: User & Record<string, unknown>;
+            session: Session & Record<string, unknown>;
+            scopes: Scopes;
+            isContinuation: boolean;
+        }) => Awaitable<boolean>;
+    };
+    formatRefreshToken?: {
+        encrypt: (token: string, sessionId?: string) => Awaitable<string>;
+        decrypt: (token: string) => Awaitable<{
+            sessionId?: string;
+            token: string;
+        }>;
+    };
+    storeClientSecret?: "hashed" | "encrypted" | {
+        hash: (clientSecret: string) => Awaitable<string>;
+        verify?: (clientSecret: string, storedHash: string) => Awaitable<boolean>;
+    } | {
+        encrypt: (clientSecret: string) => Awaitable<string>;
+        decrypt: (storedSecret: string) => Awaitable<string>;
+    };
+    storeTokens?: "hashed" | {
+        hash: (token: string, type: StoreTokenType) => Awaitable<string>;
+    };
+    customUserInfoClaims?: (info: {
+        user: User & Record<string, unknown>;
+        scopes: Scopes;
+        jwt: JWTPayload;
+        requestedClaims: string[];
+    }) => Awaitable<Record<string, any>>;
+    customIdTokenClaims?: (info: {
+        user: User & Record<string, unknown>;
+        scopes: Scopes;
+        metadata?: Record<string, any>;
+    }) => Awaitable<Record<string, any>>;
+    customAccessTokenClaims?: (info: {
+        user?: (User & Record<string, unknown>) | null;
+        referenceId?: string;
+        scopes: Scopes;
+        resources?: string[];
+        metadata?: Record<string, any>;
+    }) => Awaitable<Record<string, any>>;
+    customTokenResponseFields?: (info: {
+        grantType: GrantType;
+        user?: (User & Record<string, unknown>) | null;
+        scopes: Scopes;
+        metadata?: Record<string, any>;
+        verificationValue?: VerificationValue;
+    }) => Awaitable<Record<string, unknown>>;
+    advertisedMetadata?: {
+        scopes_supported?: Scopes;
+        claims_supported?: string[];
+        token_endpoint_auth_methods_supported?: TokenEndpointAuthMethod[];
+    };
+    prefix?: {
+        opaqueAccessToken?: string;
+        refreshToken?: string;
+        clientSecret?: string;
+    };
+    generateClientId?: () => string;
+    generateClientSecret?: () => string;
+    generateOpaqueAccessToken?: () => Awaitable<string>;
+    generateRefreshToken?: () => Awaitable<string>;
+    disableJwtPlugin?: boolean;
+    rateLimit?: {
+        token?: {
+            window: number;
+            max: number;
+        } | false;
+        authorize?: {
+            window: number;
+            max: number;
+        } | false;
+        introspect?: {
+            window: number;
+            max: number;
+        } | false;
+        revoke?: {
+            window: number;
+            max: number;
+        } | false;
+        register?: {
+            window: number;
+            max: number;
+        } | false;
+        rotateClientKeys?: {
+            window: number;
+            max: number;
+        } | false;
+        userinfo?: {
+            window: number;
+            max: number;
+        } | false;
+    };
+    pairwiseSecret?: string;
+    requestUriResolver?: (input: {
+        requestUri: string;
+        clientId: string;
+        ctx: GenericEndpointContext;
+    }) => Promise<Record<string, string> | null>;
+    dpop?: {
+        proofMaxAgeSeconds?: number;
+        signingAlgorithms?: JWSAlgorithms[];
+    };
+}
+```
+
+### `OAuthProviderApi` (interface)
+
+```ts
+interface OAuthProviderApi {
+    getClient: (clientId: string) => Awaitable<SchemaClient<Scope[]> | null>;
+    authenticateClient: (request?: OAuthClientAuthenticationRequest) => Awaitable<OAuthAuthenticatedClient>;
+    issueTokens: (params: OAuthTokenIssueParams) => Awaitable<OAuthTokenResponse>;
+    hashToken: (token: string, type: StoreTokenType) => Awaitable<string>;
+    validateAccessToken: (token: string, clientId?: string) => Awaitable<JWTPayload>;
+    requireActiveAccessToken: (token: string, clientId?: string) => Awaitable<ActiveAccessTokenPayload>;
+}
+```
+
+### `OAuthProviderExtension` (interface)
+
+```ts
+interface OAuthProviderExtension {
+    grants?: Record<string, OAuthExtensionGrantHandler>;
+    clientAuthentication?: Record<string, OAuthClientAuthenticationStrategy>;
+    metadata?: (input: OAuthMetadataExtensionInput) => Record<string, unknown>;
+    claims?: {
+        accessToken?: (input: OAuthClaimExtensionInput) => Awaitable<Record<string, unknown>>;
+        idToken?: (input: OAuthClaimExtensionInput) => Awaitable<Record<string, unknown>>;
+        userInfo?: (input: OAuthUserInfoExtensionInput) => Awaitable<Record<string, unknown>>;
+    };
+    clientDiscovery?: ClientDiscovery | ClientDiscovery[];
+}
+```
+
+### `OAuthRedirectOnError` (type)
+
+```ts
+type OAuthRedirectOnError<Ctx = unknown, Result = unknown> = (result: OAuthEndpointRedirectContext<Ctx>) => Result | Promise<Result>;
+```
+
+### `OAuthRedirectResult` (type)
+
+```ts
+type OAuthRedirectResult = {
+    redirect: true;
+    url: string;
+};
+```
+
+### `OAuthRefreshToken` (interface)
+
+```ts
+interface OAuthRefreshToken<Scopes extends readonly Scope[] = InternallySupportedScopes[]> {
+    token: string;
+    sessionId?: string;
+    userId: string;
+    referenceId?: string;
+    authorizationCodeId?: string;
+    clientId?: string;
+    expiresAt: Date;
+    createdAt: Date;
+    revoked?: Date;
+    rotatedAt?: Date;
+    rotationReplayResponse?: string;
+    rotationReplayExpiresAt?: Date;
+    authTime?: Date;
+    scopes: Scopes;
+    resources?: string[];
+    requestedUserInfoClaims?: string[];
+    confirmation?: Confirmation;
+}
+```
+
+### `OAuthResource` (interface)
+
+```ts
+interface OAuthResource {
+    id: string;
+    identifier: string;
+    name: string;
+    accessTokenTtl?: number | null;
+    refreshTokenTtl?: number | null;
+    signingAlgorithm?: JWSAlgorithms | null;
+    signingKeyId?: string | null;
+    allowedScopes?: string[] | null;
+    customClaims?: Record<string, unknown> | null;
+    dpopBoundAccessTokensRequired?: boolean;
+    disabled: boolean;
+    createdAt: Date;
+    updatedAt: Date;
+    policyVersion: number;
+    metadata?: Record<string, unknown> | null;
+}
+```
+
+### `OAuthResourceInput` (interface)
+
+```ts
+interface OAuthResourceInput {
+    identifier: string;
+    name?: string;
+    accessTokenTtl?: number;
+    refreshTokenTtl?: number;
+    signingAlgorithm?: JWSAlgorithms;
+    signingKeyId?: string;
+    allowedScopes?: string[];
+    customClaims?: Record<string, unknown>;
+    dpopBoundAccessTokensRequired?: boolean;
+    disabled?: boolean;
+    metadata?: Record<string, unknown>;
+}
+```
+
+### `OAuthTokenIssueParams` (interface)
+
+```ts
+interface OAuthTokenIssueParams {
+    client: SchemaClient<Scope[]>;
+    scopes: string[];
+    user?: User;
+    referenceId?: string;
+    sessionId?: string;
+    nonce?: string;
+    refreshToken?: OAuthRefreshToken<Scope[]> & {
+        id: string;
+    };
+    authTime?: Date;
+    verificationValue?: VerificationValue;
+    resources?: string[];
+    originalResources?: string[];
+    requestedUserInfoClaims?: string[];
+    accessTokenClaims?: Record<string, unknown>;
+    idTokenClaims?: Record<string, unknown>;
+    tokenResponse?: Record<string, unknown>;
+    confirmation?: Confirmation;
+}
+```
+
+### `OAuthTokenResponse` (interface)
+
+```ts
+interface OAuthTokenResponse {
+    access_token: string;
+    expires_in: number;
+    expires_at: number;
+    token_type: TokenType;
+    refresh_token: string | undefined;
+    scope: string;
+    id_token: string | undefined;
+    [key: string]: unknown;
+}
+```
+
+### `OAuthUserInfoExtensionInput` (interface)
+
+```ts
+interface OAuthUserInfoExtensionInput {
+    ctx: GenericEndpointContext;
+    opts: OAuthOptions<Scope[]>;
+    user: User & Record<string, unknown>;
+    scopes: string[];
+    jwt: JWTPayload;
+    client?: SchemaClient<Scope[]>;
+    requestedClaims: string[];
 }
 ```
 
@@ -2499,10 +7041,159 @@ interface OIDCMapping {
 }
 ```
 
+### `OIDCMetadata` (interface)
+
+```ts
+interface OIDCMetadata extends AuthServerMetadata {
+    userinfo_endpoint: string;
+    acr_values_supported?: string[];
+    subject_types_supported: ("public" | "pairwise")[];
+    id_token_signing_alg_values_supported: JWSAlgorithms[];
+    claims_supported: string[];
+    claims_parameter_supported?: boolean;
+    end_session_endpoint: string;
+    request_parameter_supported?: boolean;
+    request_uri_parameter_supported?: boolean;
+    prompt_values_supported: Prompt[];
+}
+```
+
 ### `ParsedCert` (type)
 
 ```ts
 type ParsedCert = ReturnType<typeof parseCertificate>;
+```
+
+### `Passkey` (type)
+
+```ts
+type Passkey = {
+    id: string;
+    name?: string | undefined;
+    publicKey: string;
+    userId: string;
+    credentialID: string;
+    counter: number;
+    deviceType: CredentialDeviceType;
+    backedUp: boolean;
+    transports?: string | undefined;
+    createdAt: Date;
+    aaguid?: string | undefined;
+};
+```
+
+### `PasskeyAuthenticationOptions` (interface)
+
+```ts
+interface PasskeyAuthenticationOptions {
+    extensions?: PasskeyExtensionsResolver | undefined;
+    afterVerification?: ((args: {
+        ctx: GenericEndpointContext;
+        verification: VerifiedAuthenticationResponse;
+        clientData: AuthenticationResponseJSON;
+    }) => Awaitable<void>) | undefined;
+}
+```
+
+### `PasskeyExtensionsResolver` (type)
+
+```ts
+type PasskeyExtensionsResolver = AuthenticationExtensionsClientInputs | ((args: {
+    ctx: GenericEndpointContext;
+}) => Awaitable<AuthenticationExtensionsClientInputs | undefined>);
+```
+
+### `PasskeyOptions` (interface)
+
+```ts
+interface PasskeyOptions {
+    rpID?: string | undefined;
+    rpName?: string | undefined;
+    origin?: (string | string[] | null) | undefined;
+    authenticatorSelection?: AuthenticatorSelectionCriteria | undefined;
+    advanced?: {
+        webAuthnChallengeCookie?: string;
+    } | undefined;
+    schema?: InferOptionSchema<typeof schema> | undefined;
+    registration?: PasskeyRegistrationOptions | undefined;
+    authentication?: PasskeyAuthenticationOptions | undefined;
+}
+```
+
+### `PasskeyRegistrationOptions` (interface)
+
+```ts
+interface PasskeyRegistrationOptions {
+    requireSession?: boolean | undefined;
+    resolveUser?: ((args: {
+        ctx: GenericEndpointContext;
+        context?: string | null | undefined;
+    }) => Awaitable<PasskeyRegistrationUser>) | undefined;
+    afterVerification?: ((args: {
+        ctx: GenericEndpointContext;
+        verification: VerifiedRegistrationResponse;
+        user: PasskeyRegistrationUser;
+        clientData: RegistrationResponseJSON;
+        context?: string | null | undefined;
+    }) => Awaitable<{
+        userId?: string;
+        name?: string;
+    } | void>) | undefined;
+    extensions?: PasskeyExtensionsResolver | undefined;
+}
+```
+
+### `PasskeyRegistrationUser` (interface)
+
+```ts
+interface PasskeyRegistrationUser {
+    id: string;
+    name: string;
+    displayName?: string | undefined;
+}
+```
+
+### `Prompt` (type)
+
+```ts
+type Prompt = "none" | "consent" | "login" | "create" | "select_account";
+```
+
+### `RPInitiatedLogoutClientInput` (type)
+
+```ts
+type RPInitiatedLogoutClientInput = RPInitiatedLogoutFields | {
+    query: RPInitiatedLogoutFields;
+};
+```
+
+### `RPInitiatedLogoutFields` (type)
+
+```ts
+type RPInitiatedLogoutFields = {
+    id_token_hint?: string;
+    client_id?: string;
+    post_logout_redirect_uri?: string;
+    state?: string;
+};
+```
+
+### `RequireMcpAuthOptions` (interface)
+
+```ts
+interface RequireMcpAuthOptions {
+    resource?: string;
+    issuer?: string;
+    jwksUrl?: string;
+    challengeScopes?: readonly string[];
+    requiredScopes?: readonly string[];
+    isScopeSatisfied?: (requiredScope: string, grantedScopes: ReadonlySet<string>) => boolean;
+    dpop?: {
+        proofMaxAgeSeconds?: number;
+        signingAlgorithms?: readonly string[];
+        replayStore?: DpopReplayStore;
+    };
+}
 ```
 
 ### `Row` (type)
@@ -2585,6 +7276,552 @@ interface SAMLMapping {
     firstName?: string | undefined;
     lastName?: string | undefined;
     extraFields?: Record<string, string> | undefined;
+}
+```
+
+### `SCIMAuthenticationOptions` (interface)
+
+```ts
+interface SCIMAuthenticationOptions {
+    verifyBearerToken(input: SCIMBearerTokenVerificationInput, context: SCIMBearerTokenVerificationContext): SCIMBearerTokenVerification | null | Promise<SCIMBearerTokenVerification | null>;
+}
+```
+
+### `SCIMAuthorizationSource` (type)
+
+```ts
+type SCIMAuthorizationSource = SCIMGroupAuthorizationSource;
+```
+
+### `SCIMBearerCredentialOptions` (interface)
+
+```ts
+interface SCIMBearerCredentialOptions {
+    type: "bearer";
+    id: string;
+    token: string;
+    scopes?: readonly SCIMScope[];
+    expiresAt?: Date;
+}
+```
+
+### `SCIMBearerTokenVerification` (type)
+
+```ts
+type SCIMBearerTokenVerification = SCIMDeclaredConnectionVerificationResult | SCIMResolvedConnectionVerificationResult;
+```
+
+### `SCIMBearerTokenVerificationContext` (interface)
+
+```ts
+interface SCIMBearerTokenVerificationContext {
+    database: Pick<DBAdapter, "findOne" | "update">;
+}
+```
+
+### `SCIMBearerTokenVerificationInput` (interface)
+
+```ts
+interface SCIMBearerTokenVerificationInput {
+    token: string;
+    method: string;
+    path: string;
+    headers: Headers;
+}
+```
+
+### `SCIMCanonicalAddress` (interface)
+
+```ts
+interface SCIMCanonicalAddress {
+    formatted?: string;
+    streetAddress?: string;
+    locality?: string;
+    region?: string;
+    postalCode?: string;
+    country?: string;
+    type?: string;
+    primary?: boolean;
+}
+```
+
+### `SCIMCanonicalEmail` (interface)
+
+```ts
+interface SCIMCanonicalEmail {
+    value: string;
+    primary: boolean;
+    type?: string;
+}
+```
+
+### `SCIMCanonicalEntitlement` (interface)
+
+```ts
+interface SCIMCanonicalEntitlement {
+    value: string;
+    display?: string;
+    type?: string;
+    primary?: boolean;
+}
+```
+
+### `SCIMCanonicalManager` (type)
+
+```ts
+type SCIMCanonicalManager = {
+    value: string;
+    $ref?: string;
+} | {
+    value?: string;
+    $ref: string;
+};
+```
+
+### `SCIMCanonicalName` (interface)
+
+```ts
+interface SCIMCanonicalName {
+    formatted: string;
+    givenName?: string;
+    familyName?: string;
+    middleName?: string;
+    honorificPrefix?: string;
+    honorificSuffix?: string;
+}
+```
+
+### `SCIMCanonicalPhoneNumber` (interface)
+
+```ts
+interface SCIMCanonicalPhoneNumber {
+    value: string;
+    type?: string;
+    primary?: boolean;
+}
+```
+
+### `SCIMCanonicalRole` (interface)
+
+```ts
+interface SCIMCanonicalRole {
+    value: string;
+    display?: string;
+    type?: string;
+    primary?: boolean;
+}
+```
+
+### `SCIMCanonicalUser` (interface)
+
+```ts
+interface SCIMCanonicalUser {
+    schemas: readonly string[];
+    externalId?: string;
+    userName: string;
+    primaryEmail: string;
+    displayName: string;
+    name: SCIMCanonicalName;
+    emails: readonly SCIMCanonicalEmail[];
+    title?: string;
+    userType?: string;
+    preferredLanguage?: string;
+    locale?: string;
+    timezone?: string;
+    phoneNumbers?: readonly SCIMCanonicalPhoneNumber[];
+    addresses?: readonly SCIMCanonicalAddress[];
+    roles?: readonly SCIMCanonicalRole[];
+    entitlements?: readonly SCIMCanonicalEntitlement[];
+    enterprise?: SCIMEnterpriseUser;
+    active: boolean;
+}
+```
+
+### `SCIMCompatibilityOptions` (interface)
+
+```ts
+interface SCIMCompatibilityOptions {
+    microsoftEntra?: SCIMMicrosoftEntraCompatibilityOptions;
+}
+```
+
+### `SCIMConnection` (interface)
+
+```ts
+interface SCIMConnection {
+    id: string;
+    provisioningDomainId: string;
+}
+```
+
+### `SCIMConnectionOptions` (interface)
+
+```ts
+interface SCIMConnectionOptions {
+    id: string;
+    credentials: readonly SCIMBearerCredentialOptions[];
+    provisioningDomainId?: string;
+}
+```
+
+### `SCIMDeclaredConnectionVerificationResult` (interface)
+
+```ts
+interface SCIMDeclaredConnectionVerificationResult {
+    connectionId: string;
+    connection?: never;
+    credentialId: string;
+    scopes: readonly SCIMScope[];
+    expiresAt?: Date;
+}
+```
+
+### `SCIMDiscoveryAttribute` (interface)
+
+```ts
+interface SCIMDiscoveryAttribute {
+    name: string;
+    subAttributes?: readonly SCIMDiscoveryAttribute[];
+    [key: string]: unknown;
+}
+```
+
+### `SCIMEnterpriseUser` (interface)
+
+```ts
+interface SCIMEnterpriseUser {
+    employeeNumber?: string;
+    costCenter?: string;
+    organization?: string;
+    division?: string;
+    department?: string;
+    manager?: SCIMCanonicalManager;
+}
+```
+
+### `SCIMGroupAuthorizationSource` (interface)
+
+```ts
+interface SCIMGroupAuthorizationSource {
+    type: "group";
+    id: string;
+    externalId?: string;
+    displayName: string;
+}
+```
+
+### `SCIMIdentity` (interface)
+
+```ts
+interface SCIMIdentity {
+    resolveUser?(input: SCIMIdentityResolutionInput, context: SCIMIdentityResolutionContext): SCIMIdentityResolution | Promise<SCIMIdentityResolution>;
+    reconcileUser?(input: SCIMIdentityState, context: SCIMTransactionContext): void | Promise<void>;
+}
+```
+
+### `SCIMIdentityResolution` (type)
+
+```ts
+type SCIMIdentityResolution = {
+    action: "create";
+} | {
+    action: "link";
+    userId: string;
+    profile: "manage" | "preserve";
+};
+```
+
+### `SCIMIdentityResolutionContext` (interface)
+
+```ts
+interface SCIMIdentityResolutionContext {
+    database: Pick<DBAdapter, "count" | "findMany" | "findOne">;
+}
+```
+
+### `SCIMIdentityResolutionInput` (interface)
+
+```ts
+interface SCIMIdentityResolutionInput {
+    connectionId: string;
+    provisioningDomainId: string;
+    resource: SCIMCanonicalUser;
+}
+```
+
+### `SCIMIdentitySource` (interface)
+
+```ts
+interface SCIMIdentitySource {
+    readonly id: string;
+    readonly connectionId: string;
+    readonly provisioningDomainId: string;
+    readonly active: boolean;
+}
+```
+
+### `SCIMIdentityState` (interface)
+
+```ts
+interface SCIMIdentityState {
+    readonly userId: string;
+    readonly active: boolean;
+    readonly profileSourceId?: string;
+    readonly sources: readonly SCIMIdentitySource[];
+}
+```
+
+### `SCIMManagedBearerPrincipal` (interface)
+
+```ts
+interface SCIMManagedBearerPrincipal extends SCIMPrincipalFields {
+    type: "managed-bearer";
+}
+```
+
+### `SCIMManagedConnection` (interface)
+
+```ts
+interface SCIMManagedConnection {
+    creationRequestId: string;
+    connectionId: string;
+    provisioningDomainId: string;
+    status: SCIMManagedConnectionStatus;
+    createdAt: Date;
+    createdBy: string;
+    decommissionStartedAt: Date | null;
+    decommissionStartedBy: string | null;
+    decommissionedAt: Date | null;
+    decommissionedBy: string | null;
+}
+```
+
+### `SCIMManagedConnectionEvent` (interface)
+
+```ts
+interface SCIMManagedConnectionEvent {
+    sequence: number;
+    type: SCIMManagedConnectionEventType;
+    actorId: string;
+    credentialId: string | null;
+    createdAt: Date;
+}
+```
+
+### `SCIMManagedConnectionEventType` (type)
+
+```ts
+type SCIMManagedConnectionEventType = "connection.created" | "credential.issued" | "credential.rotated" | "credential.revoked" | "connection.decommissioning" | "connection.decommissioned";
+```
+
+### `SCIMManagedConnectionOptions` (interface)
+
+```ts
+interface SCIMManagedConnectionOptions {
+    credentialHashSecret: string;
+    maxActiveCredentials?: number;
+    lastUsedWriteIntervalSeconds?: number;
+}
+```
+
+### `SCIMManagedConnectionStatus` (type)
+
+```ts
+type SCIMManagedConnectionStatus = "active" | "decommissioning" | "decommissioned";
+```
+
+### `SCIMManagedCredential` (interface)
+
+```ts
+interface SCIMManagedCredential {
+    credentialId: string;
+    status: SCIMManagedCredentialStatus;
+    scopes: readonly SCIMScope[];
+    expiresAt: Date;
+    createdAt: Date;
+    createdBy: string;
+    lastUsedAt: Date | null;
+    revokedAt: Date | null;
+    revokedBy: string | null;
+}
+```
+
+### `SCIMManagedCredentialStatus` (type)
+
+```ts
+type SCIMManagedCredentialStatus = "active" | "expired" | "revoked" | "decommissioned";
+```
+
+### `SCIMMicrosoftEntraCompatibilityOptions` (interface)
+
+```ts
+interface SCIMMicrosoftEntraCompatibilityOptions {
+    acceptLegacyGroupSchema?: boolean;
+}
+```
+
+### `SCIMOAuthBearerPrincipal` (interface)
+
+```ts
+interface SCIMOAuthBearerPrincipal extends SCIMPrincipalFields {
+    type: "oauth-bearer";
+}
+```
+
+### `SCIMOptions` (interface)
+
+```ts
+interface SCIMOptions {
+    connections: readonly SCIMConnectionOptions[];
+    authentication?: SCIMAuthenticationOptions;
+    managedConnections?: SCIMManagedConnectionOptions;
+    identity?: SCIMIdentity;
+    projection?: SCIMProjection;
+    compatibility?: SCIMCompatibilityOptions;
+}
+```
+
+### `SCIMPlugin` (type)
+
+```ts
+type SCIMPlugin = ReturnType<typeof createSCIMPlugin>;
+```
+
+### `SCIMPrincipal` (type)
+
+```ts
+type SCIMPrincipal = SCIMStaticBearerPrincipal | SCIMManagedBearerPrincipal | SCIMOAuthBearerPrincipal;
+```
+
+### `SCIMPrincipalFields` (interface)
+
+```ts
+interface SCIMPrincipalFields {
+    connectionId: string;
+    provisioningDomainId: string;
+    credentialId: string;
+    scopes: readonly SCIMScope[];
+    expiresAt?: Date;
+}
+```
+
+### `SCIMProjectableResource` (interface)
+
+```ts
+interface SCIMProjectableResource {
+    schemas: readonly string[];
+    id: string;
+}
+```
+
+### `SCIMProjectedAttributeValue` (type)
+
+```ts
+type SCIMProjectedAttributeValue<Value> = Value extends Date ? Value : Value extends (infer Item)[] ? SCIMProjectedAttributeValue<Item>[] : Value extends readonly (infer Item)[] ? readonly SCIMProjectedAttributeValue<Item>[] : Value extends object ? {
+    [Key in keyof Value]?: SCIMProjectedAttributeValue<Value[Key]>;
+} : Value;
+```
+
+### `SCIMProjectedResource` (type)
+
+```ts
+type SCIMProjectedResource<Resource extends SCIMProjectableResource> = Pick<Resource, "schemas" | "id"> & {
+    [Key in keyof Omit<Resource, "schemas" | "id">]?: SCIMProjectedAttributeValue<Resource[Key]>;
+};
+```
+
+### `SCIMProjectedRoleGrant` (interface)
+
+```ts
+interface SCIMProjectedRoleGrant {
+    source: SCIMAuthorizationSource;
+    role: string;
+}
+```
+
+### `SCIMProjectedUserState` (interface)
+
+```ts
+interface SCIMProjectedUserState {
+    provisioningDomainId: string;
+    userId: string;
+    active: boolean;
+    sources: readonly SCIMIdentitySource[];
+    grants: readonly SCIMProjectedRoleGrant[];
+}
+```
+
+### `SCIMProjection` (interface)
+
+```ts
+interface SCIMProjection {
+    roles?: SCIMRoleProjection;
+    reconcileUser(input: SCIMProjectedUserState, context: SCIMTransactionContext): void | Promise<void>;
+}
+```
+
+### `SCIMResolvedConnectionVerificationResult` (interface)
+
+```ts
+interface SCIMResolvedConnectionVerificationResult {
+    connection: SCIMConnection;
+    connectionId?: never;
+    credentialId: string;
+    scopes: readonly SCIMScope[];
+    expiresAt?: Date;
+}
+```
+
+### `SCIMRoleExistenceInput` (interface)
+
+```ts
+interface SCIMRoleExistenceInput {
+    connectionId: string;
+    provisioningDomainId: string;
+    role: string;
+}
+```
+
+### `SCIMRoleMappingInput` (interface)
+
+```ts
+interface SCIMRoleMappingInput {
+    connectionId: string;
+    provisioningDomainId: string;
+    scimUserId: string;
+    userId: string;
+    source: SCIMAuthorizationSource;
+}
+```
+
+### `SCIMRoleProjection` (interface)
+
+```ts
+interface SCIMRoleProjection {
+    map(input: SCIMRoleMappingInput, context: SCIMTransactionContext): readonly string[] | undefined | Promise<readonly string[] | undefined>;
+    exists(input: SCIMRoleExistenceInput, context: SCIMTransactionContext): boolean | Promise<boolean>;
+}
+```
+
+### `SCIMScope` (type)
+
+```ts
+type SCIMScope = "scim.users.read" | "scim.users.write" | "scim.groups.read" | "scim.groups.write";
+```
+
+### `SCIMStaticBearerPrincipal` (interface)
+
+```ts
+interface SCIMStaticBearerPrincipal extends SCIMPrincipalFields {
+    type: "static-bearer";
+}
+```
+
+### `SCIMTransactionContext` (interface)
+
+```ts
+interface SCIMTransactionContext {
+    database: DBTransactionAdapter;
 }
 ```
 
@@ -2848,10 +8085,99 @@ type SanitizedCert = ParsedCert | {
 };
 ```
 
+### `SchemaClient` (interface)
+
+```ts
+interface SchemaClient<Scopes extends readonly Scope[] = InternallySupportedScopes[]> {
+    clientId: string;
+    clientSecret?: string;
+    clientDiscoveryId?: string | null;
+    disabled?: boolean;
+    scopes?: Scopes;
+    clientCredentialsScopes?: Scopes | null;
+    userId?: string | null;
+    createdAt?: Date;
+    updatedAt?: Date;
+    expiresAt?: Date;
+    name?: string;
+    uri?: string;
+    icon?: string;
+    contacts?: string[];
+    tos?: string;
+    policy?: string;
+    softwareId?: string;
+    softwareVersion?: string;
+    softwareStatement?: string;
+    redirectUris?: string[];
+    postLogoutRedirectUris?: string[];
+    backchannelLogoutUri?: string;
+    backchannelLogoutSessionRequired?: boolean;
+    tokenEndpointAuthMethod?: TokenEndpointAuthMethod;
+    grantTypes?: GrantType[];
+    responseTypes?: "code"[];
+    applicationType?: "web" | "native" | null;
+    jwks?: string;
+    jwksUri?: string;
+    requirePKCE?: boolean;
+    dpopBoundAccessTokens?: boolean;
+    skipConsent?: boolean;
+    enableEndSession?: boolean;
+    subjectType?: "public" | "pairwise";
+    referenceId?: string;
+    metadata?: Record<string, unknown> | string;
+}
+```
+
+### `Scope` (type)
+
+```ts
+type Scope = LiteralString | InternallySupportedScopes;
+```
+
+### `StoreTokenType` (type)
+
+```ts
+type StoreTokenType = "access_token" | "refresh_token" | "authorization_code" | (string & {});
+```
+
+### `StoredAuthorizationQuery` (interface)
+
+```ts
+interface StoredAuthorizationQuery extends Omit<OAuthAuthorizationQuery, "redirect_uri"> {
+    redirect_uri?: string;
+}
+```
+
+### `TokenEndpointAuthMethod` (type)
+
+```ts
+type TokenEndpointAuthMethod = AuthMethod | "none";
+```
+
+### `TokenType` (type)
+
+```ts
+type TokenType = "Bearer" | "DPoP";
+```
+
 ### `TransactionRunner` (type)
 
 ```ts
 type TransactionRunner = <R>(closure: () => Promise<R>) => Promise<R>;
+```
+
+### `VerificationValue` (interface)
+
+```ts
+interface VerificationValue {
+    type: "authorization_code";
+    query: StoredAuthorizationQuery;
+    sessionId: string;
+    userId: string;
+    resource?: string[];
+    referenceId?: string;
+    authTime?: number;
+}
 ```
 
 ### `WhereValue` (type)
@@ -2893,6 +8219,1398 @@ const acsEndpoint: (options?: SSOOptions) => import("better-call").StrictEndpoin
         scope: "server";
     };
 }, never>;
+```
+
+### `apiKey$1` (function)
+
+```ts
+function apiKey$1(_configurations?: (ApiKeyConfigurationOptions & ApiKeyOptions) | ApiKeyConfigurationOptions[] | undefined, _options?: ApiKeyOptions | undefined): {
+    id: "api-key";
+    version: string;
+    $ERROR_CODES: {
+        INVALID_METADATA_TYPE: import("better-auth").RawError<"INVALID_METADATA_TYPE">;
+        REFILL_AMOUNT_AND_INTERVAL_REQUIRED: import("better-auth").RawError<"REFILL_AMOUNT_AND_INTERVAL_REQUIRED">;
+        REFILL_INTERVAL_AND_AMOUNT_REQUIRED: import("better-auth").RawError<"REFILL_INTERVAL_AND_AMOUNT_REQUIRED">;
+        USER_BANNED: import("better-auth").RawError<"USER_BANNED">;
+        UNAUTHORIZED_SESSION: import("better-auth").RawError<"UNAUTHORIZED_SESSION">;
+        KEY_NOT_FOUND: import("better-auth").RawError<"KEY_NOT_FOUND">;
+        KEY_DISABLED: import("better-auth").RawError<"KEY_DISABLED">;
+        KEY_EXPIRED: import("better-auth").RawError<"KEY_EXPIRED">;
+        USAGE_EXCEEDED: import("better-auth").RawError<"USAGE_EXCEEDED">;
+        KEY_NOT_RECOVERABLE: import("better-auth").RawError<"KEY_NOT_RECOVERABLE">;
+        EXPIRES_IN_IS_TOO_SMALL: import("better-auth").RawError<"EXPIRES_IN_IS_TOO_SMALL">;
+        EXPIRES_IN_IS_TOO_LARGE: import("better-auth").RawError<"EXPIRES_IN_IS_TOO_LARGE">;
+        INVALID_REMAINING: import("better-auth").RawError<"INVALID_REMAINING">;
+        INVALID_PREFIX_LENGTH: import("better-auth").RawError<"INVALID_PREFIX_LENGTH">;
+        INVALID_NAME_LENGTH: import("better-auth").RawError<"INVALID_NAME_LENGTH">;
+        METADATA_DISABLED: import("better-auth").RawError<"METADATA_DISABLED">;
+        RATE_LIMIT_EXCEEDED: import("better-auth").RawError<"RATE_LIMIT_EXCEEDED">;
+        NO_VALUES_TO_UPDATE: import("better-auth").RawError<"NO_VALUES_TO_UPDATE">;
+        KEY_DISABLED_EXPIRATION: import("better-auth").RawError<"KEY_DISABLED_EXPIRATION">;
+        INVALID_API_KEY: import("better-auth").RawError<"INVALID_API_KEY">;
+        INVALID_USER_ID_FROM_API_KEY: import("better-auth").RawError<"INVALID_USER_ID_FROM_API_KEY">;
+        INVALID_REFERENCE_ID_FROM_API_KEY: import("better-auth").RawError<"INVALID_REFERENCE_ID_FROM_API_KEY">;
+        INVALID_API_KEY_GETTER_RETURN_TYPE: import("better-auth").RawError<"INVALID_API_KEY_GETTER_RETURN_TYPE">;
+        SERVER_ONLY_PROPERTY: import("better-auth").RawError<"SERVER_ONLY_PROPERTY">;
+        FAILED_TO_UPDATE_API_KEY: import("better-auth").RawError<"FAILED_TO_UPDATE_API_KEY">;
+        NAME_REQUIRED: import("better-auth").RawError<"NAME_REQUIRED">;
+        ORGANIZATION_ID_REQUIRED: import("better-auth").RawError<"ORGANIZATION_ID_REQUIRED">;
+        USER_NOT_MEMBER_OF_ORGANIZATION: import("better-auth").RawError<"USER_NOT_MEMBER_OF_ORGANIZATION">;
+        INSUFFICIENT_API_KEY_PERMISSIONS: import("better-auth").RawError<"INSUFFICIENT_API_KEY_PERMISSIONS">;
+        NO_DEFAULT_API_KEY_CONFIGURATION_FOUND: import("better-auth").RawError<"NO_DEFAULT_API_KEY_CONFIGURATION_FOUND">;
+        ORGANIZATION_PLUGIN_REQUIRED: import("better-auth").RawError<"ORGANIZATION_PLUGIN_REQUIRED">;
+    };
+    hooks: {
+        before: {
+            matcher: (ctx: HookEndpointContext) => boolean;
+            handler: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                user: {
+                    id: string;
+                    createdAt: Date;
+                    updatedAt: Date;
+                    email: string;
+                    emailVerified: boolean;
+                    name: string;
+                    image?: string | null | undefined;
+                };
+                session: {
+                    id: string;
+                    token: string;
+                    userId: string;
+                    userAgent: string | null;
+                    ipAddress: string | null;
+                    createdAt: Date;
+                    updatedAt: Date;
+                    expiresAt: Date;
+                };
+            } | {
+                context: import("better-call").MiddlewareContext<import("better-call").MiddlewareOptions, import("better-auth").PluginContext<import("better-auth").BetterAuthOptions> & import("better-auth").InfoContext & {
+                    options: import("better-auth").BetterAuthOptions;
+                    trustedOrigins: string[];
+                    trustedProviders: string[];
+                    isTrustedOrigin: (url: string, settings?: {
+                        allowRelativePaths: boolean;
+                    }) => boolean;
+                    oauthConfig: {
+                        skipStateCookieCheck?: boolean | undefined;
+                        storeStateStrategy: "database" | "cookie";
+                    };
+                    newSession: {
+                        session: {
+                            id: string;
+                            createdAt: Date;
+                            updatedAt: Date;
+                            userId: string;
+                            expiresAt: Date;
+                            token: string;
+                            ipAddress?: string | null | undefined;
+                            userAgent?: string | null | undefined;
+                        } & Record<string, any>;
+                        user: {
+                            id: string;
+                            createdAt: Date;
+                            updatedAt: Date;
+                            email: string;
+                            emailVerified: boolean;
+                            name: string;
+                            image?: string | null | undefined;
+                        } & Record<string, any>;
+                    } | null;
+                    session: {
+                        session: {
+                            id: string;
+                            createdAt: Date;
+                            updatedAt: Date;
+                            userId: string;
+                            expiresAt: Date;
+                            token: string;
+                            ipAddress?: string | null | undefined;
+                            userAgent?: string | null | undefined;
+                        } & Record<string, any>;
+                        user: {
+                            id: string;
+                            createdAt: Date;
+                            updatedAt: Date;
+                            email: string;
+                            emailVerified: boolean;
+                            name: string;
+                            image?: string | null | undefined;
+                        } & Record<string, any>;
+                    } | null;
+                    setNewSession: (session: {
+                        session: {
+                            id: string;
+                            createdAt: Date;
+                            updatedAt: Date;
+                            userId: string;
+                            expiresAt: Date;
+                            token: string;
+                            ipAddress?: string | null | undefined;
+                            userAgent?: string | null | undefined;
+                        } & Record<string, any>;
+                        user: {
+                            id: string;
+                            createdAt: Date;
+                            updatedAt: Date;
+                            email: string;
+                            emailVerified: boolean;
+                            name: string;
+                            image?: string | null | undefined;
+                        } & Record<string, any>;
+                    } | null) => void;
+                    socialProviders: import("better-auth").OAuthProvider[];
+                    authCookies: import("better-auth").BetterAuthCookies;
+                    logger: ReturnType<typeof import("better-auth").createLogger>;
+                    rateLimit: {
+                        enabled: boolean;
+                        window: number;
+                        max: number;
+                        storage: "memory" | "database" | "secondary-storage";
+                    } & Omit<import("better-auth").BetterAuthRateLimitOptions, "enabled" | "window" | "max" | "storage">;
+                    adapter: import("better-auth").DBAdapter<import("better-auth").BetterAuthOptions>;
+                    checkSchema?: import("@better-auth/core/db/internal").SchemaCheck | undefined;
+                    explicitSchemaCheck?: import("@better-auth/core/db/internal").SchemaCheck | undefined;
+                    internalAdapter: import("better-auth").InternalAdapter<import("better-auth").BetterAuthOptions>;
+                    createAuthCookie: (cookieName: string, overrideAttributes?: Partial<import("better-call").CookieOptions> | undefined) => import("better-auth").BetterAuthCookie;
+                    secret: string;
+                    secretConfig: string | import("better-auth").SecretConfig;
+                    sessionConfig: {
+                        updateAge: number;
+                        expiresIn: number;
+                        freshAge: number;
+                        cookieCacheSigner?: import("better-auth").CookieCacheSigner | undefined;
+                        cookieRefreshCache: false | {
+                            enabled: true;
+                            updateAge: number;
+                        };
+                    };
+                    generateId: (options: {
+                        model: import("better-auth").ModelNames;
+                        size?: number | undefined;
+                    }) => string | false;
+                    secondaryStorage: import("better-auth").SecondaryStorage | undefined;
+                    password: {
+                        hash: (password: string) => Promise<string>;
+                        verify: (data: {
+                            password: string;
+                            hash: string;
+                        }) => Promise<boolean>;
+                        config: {
+                            minPasswordLength: number;
+                            maxPasswordLength: number;
+                        };
+                        checkPassword: (userId: string, ctx: import("better-auth").GenericEndpointContext<import("better-auth").BetterAuthOptions>) => Promise<boolean>;
+                    };
+                    tables: import("better-auth").BetterAuthDBSchema;
+                    runMigrations: () => Promise<void>;
+                    publishTelemetry: (event: {
+                        type: string;
+                        anonymousId?: string | undefined;
+                        payload: Record<string, any>;
+                    }) => Promise<void>;
+                    skipOriginCheck: boolean | string[];
+                    skipCSRFCheck: boolean;
+                    runInBackground: (promise: Promise<unknown>) => void;
+                    runInBackgroundOrAwait: (promise: Promise<unknown> | void) => import("better-auth").Awaitable<unknown>;
+                } & {
+                    returned?: unknown | undefined;
+                    responseHeaders?: Headers | undefined;
+                }>;
+            }>>;
+        }[];
+    };
+    endpoints: {
+        createApiKey: import("better-call").StrictEndpoint<"/api-key/create", {
+            method: "POST";
+            body: import("zod").ZodObject<{
+                configId: import("zod").ZodOptional<import("zod").ZodString>;
+                name: import("zod").ZodOptional<import("zod").ZodString>;
+                expiresIn: import("zod").ZodDefault<import("zod").ZodNullable<import("zod").ZodOptional<import("zod").ZodNumber>>>;
+                prefix: import("zod").ZodOptional<import("zod").ZodString>;
+                remaining: import("zod").ZodDefault<import("zod").ZodNullable<import("zod").ZodOptional<import("zod").ZodNumber>>>;
+                metadata: import("zod").ZodOptional<import("zod").ZodAny>;
+                refillAmount: import("zod").ZodOptional<import("zod").ZodNumber>;
+                refillInterval: import("zod").ZodOptional<import("zod").ZodNumber>;
+                rateLimitTimeWindow: import("zod").ZodOptional<import("zod").ZodNumber>;
+                rateLimitMax: import("zod").ZodOptional<import("zod").ZodNumber>;
+                rateLimitEnabled: import("zod").ZodOptional<import("zod").ZodBoolean>;
+                permissions: import("zod").ZodOptional<import("zod").ZodRecord<import("zod").ZodString, import("zod").ZodArray<import("zod").ZodString>>>;
+                userId: import("zod").ZodOptional<import("zod").ZodCoercedString<unknown>>;
+                organizationId: import("zod").ZodOptional<import("zod").ZodCoercedString<unknown>>;
+            }, import("zod/v4/core").$strip>;
+            metadata: {
+                openapi: {
+                    description: string;
+                    responses: {
+                        "200": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            id: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            createdAt: {
+                                                type: string;
+                                                format: string;
+                                                description: string;
+                                            };
+                                            updatedAt: {
+                                                type: string;
+                                                format: string;
+                                                description: string;
+                                            };
+                                            name: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            prefix: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            start: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            key: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            enabled: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            expiresAt: {
+                                                type: string;
+                                                format: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            referenceId: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            lastRefillAt: {
+                                                type: string;
+                                                format: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            lastRequest: {
+                                                type: string;
+                                                format: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            metadata: {
+                                                type: string;
+                                                nullable: boolean;
+                                                additionalProperties: boolean;
+                                                description: string;
+                                            };
+                                            rateLimitMax: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            rateLimitTimeWindow: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            remaining: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            refillAmount: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            refillInterval: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            rateLimitEnabled: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            requestCount: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            permissions: {
+                                                type: string;
+                                                nullable: boolean;
+                                                additionalProperties: {
+                                                    type: string;
+                                                    items: {
+                                                        type: string;
+                                                    };
+                                                };
+                                                description: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, {
+            key: string;
+            metadata: any;
+            permissions: any;
+            id: string;
+            configId: string;
+            name: string | null;
+            start: string | null;
+            prefix: string | null;
+            referenceId: string;
+            refillInterval: number | null;
+            refillAmount: number | null;
+            lastRefillAt: Date | null;
+            enabled: boolean;
+            rateLimitEnabled: boolean;
+            rateLimitTimeWindow: number | null;
+            rateLimitMax: number | null;
+            requestCount: number;
+            remaining: number | null;
+            lastRequest: Date | null;
+            expiresAt: Date | null;
+            createdAt: Date;
+            updatedAt: Date;
+        }>;
+        verifyApiKey: import("better-call").StrictEndpoint<string, {
+            method: "POST";
+            body: import("zod").ZodObject<{
+                configId: import("zod").ZodOptional<import("zod").ZodString>;
+                key: import("zod").ZodString;
+                permissions: import("zod").ZodOptional<import("zod").ZodRecord<import("zod").ZodString, import("zod").ZodArray<import("zod").ZodString>>>;
+            }, import("zod/v4/core").$strip>;
+        }, {
+            valid: boolean;
+            error: {
+                message: import("better-auth").RawError<"INVALID_API_KEY">;
+                code: "KEY_NOT_FOUND";
+            };
+            key: null;
+        } | {
+            valid: boolean;
+            error: {
+                message: string | undefined;
+                code: string;
+                cause?: unknown;
+            };
+            key: null;
+        } | {
+            valid: boolean;
+            error: {
+                message: import("better-auth").RawError<"INVALID_API_KEY">;
+                code: "INVALID_API_KEY";
+            };
+            key: null;
+        } | {
+            valid: boolean;
+            error: null;
+            key: Omit<ApiKey, "key"> | null;
+        }>;
+        getApiKey: import("better-call").StrictEndpoint<"/api-key/get", {
+            method: "GET";
+            query: import("zod").ZodObject<{
+                configId: import("zod").ZodOptional<import("zod").ZodString>;
+                id: import("zod").ZodString;
+            }, import("zod/v4/core").$strip>;
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>>[];
+            metadata: {
+                openapi: {
+                    description: string;
+                    responses: {
+                        "200": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            id: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            name: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            start: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            prefix: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            userId: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            refillInterval: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            refillAmount: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            lastRefillAt: {
+                                                type: string;
+                                                format: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            enabled: {
+                                                type: string;
+                                                description: string;
+                                                default: boolean;
+                                            };
+                                            rateLimitEnabled: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            rateLimitTimeWindow: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            rateLimitMax: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            requestCount: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            remaining: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            lastRequest: {
+                                                type: string;
+                                                format: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            expiresAt: {
+                                                type: string;
+                                                format: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            createdAt: {
+                                                type: string;
+                                                format: string;
+                                                description: string;
+                                            };
+                                            updatedAt: {
+                                                type: string;
+                                                format: string;
+                                                description: string;
+                                            };
+                                            metadata: {
+                                                type: string;
+                                                nullable: boolean;
+                                                additionalProperties: boolean;
+                                                description: string;
+                                            };
+                                            permissions: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, {
+            metadata: Record<string, any> | null;
+            permissions: {
+                [key: string]: string[];
+            } | null;
+            id: string;
+            configId: string;
+            name: string | null;
+            start: string | null;
+            prefix: string | null;
+            referenceId: string;
+            refillInterval: number | null;
+            refillAmount: number | null;
+            lastRefillAt: Date | null;
+            enabled: boolean;
+            rateLimitEnabled: boolean;
+            rateLimitTimeWindow: number | null;
+            rateLimitMax: number | null;
+            requestCount: number;
+            remaining: number | null;
+            lastRequest: Date | null;
+            expiresAt: Date | null;
+            createdAt: Date;
+            updatedAt: Date;
+        }>;
+        updateApiKey: import("better-call").StrictEndpoint<"/api-key/update", {
+            method: "POST";
+            body: import("zod").ZodObject<{
+                configId: import("zod").ZodOptional<import("zod").ZodString>;
+                keyId: import("zod").ZodString;
+                userId: import("zod").ZodOptional<import("zod").ZodCoercedString<unknown>>;
+                name: import("zod").ZodOptional<import("zod").ZodString>;
+                enabled: import("zod").ZodOptional<import("zod").ZodBoolean>;
+                remaining: import("zod").ZodOptional<import("zod").ZodNumber>;
+                refillAmount: import("zod").ZodOptional<import("zod").ZodNumber>;
+                refillInterval: import("zod").ZodOptional<import("zod").ZodNumber>;
+                metadata: import("zod").ZodOptional<import("zod").ZodAny>;
+                expiresIn: import("zod").ZodNullable<import("zod").ZodOptional<import("zod").ZodNumber>>;
+                rateLimitEnabled: import("zod").ZodOptional<import("zod").ZodBoolean>;
+                rateLimitTimeWindow: import("zod").ZodOptional<import("zod").ZodNumber>;
+                rateLimitMax: import("zod").ZodOptional<import("zod").ZodNumber>;
+                permissions: import("zod").ZodNullable<import("zod").ZodOptional<import("zod").ZodRecord<import("zod").ZodString, import("zod").ZodArray<import("zod").ZodString>>>>;
+            }, import("zod/v4/core").$strip>;
+            metadata: {
+                openapi: {
+                    description: string;
+                    responses: {
+                        "200": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            id: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            name: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            start: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            prefix: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            userId: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            refillInterval: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            refillAmount: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            lastRefillAt: {
+                                                type: string;
+                                                format: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            enabled: {
+                                                type: string;
+                                                description: string;
+                                                default: boolean;
+                                            };
+                                            rateLimitEnabled: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            rateLimitTimeWindow: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            rateLimitMax: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            requestCount: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            remaining: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            lastRequest: {
+                                                type: string;
+                                                format: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            expiresAt: {
+                                                type: string;
+                                                format: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            createdAt: {
+                                                type: string;
+                                                format: string;
+                                                description: string;
+                                            };
+                                            updatedAt: {
+                                                type: string;
+                                                format: string;
+                                                description: string;
+                                            };
+                                            metadata: {
+                                                type: string;
+                                                nullable: boolean;
+                                                additionalProperties: boolean;
+                                                description: string;
+                                            };
+                                            permissions: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, {
+            metadata: Record<string, any> | null;
+            permissions: {
+                [key: string]: string[];
+            } | null;
+            id: string;
+            configId: string;
+            name: string | null;
+            start: string | null;
+            prefix: string | null;
+            referenceId: string;
+            refillInterval: number | null;
+            refillAmount: number | null;
+            lastRefillAt: Date | null;
+            enabled: boolean;
+            rateLimitEnabled: boolean;
+            rateLimitTimeWindow: number | null;
+            rateLimitMax: number | null;
+            requestCount: number;
+            remaining: number | null;
+            lastRequest: Date | null;
+            expiresAt: Date | null;
+            createdAt: Date;
+            updatedAt: Date;
+        }>;
+        deleteApiKey: import("better-call").StrictEndpoint<"/api-key/delete", {
+            method: "POST";
+            body: import("zod").ZodObject<{
+                configId: import("zod").ZodOptional<import("zod").ZodString>;
+                keyId: import("zod").ZodString;
+            }, import("zod/v4/core").$strip>;
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>>[];
+            metadata: {
+                openapi: {
+                    description: string;
+                    requestBody: {
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    type: "object";
+                                    properties: {
+                                        keyId: {
+                                            type: string;
+                                            description: string;
+                                        };
+                                    };
+                                    required: string[];
+                                };
+                            };
+                        };
+                    };
+                    responses: {
+                        "200": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            success: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, {
+            success: boolean;
+        }>;
+        listApiKeys: import("better-call").StrictEndpoint<"/api-key/list", {
+            method: "GET";
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                session: {
+                    session: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        userId: string;
+                        expiresAt: Date;
+                        token: string;
+                        ipAddress?: string | null | undefined;
+                        userAgent?: string | null | undefined;
+                    };
+                    user: Record<string, any> & {
+                        id: string;
+                        createdAt: Date;
+                        updatedAt: Date;
+                        email: string;
+                        emailVerified: boolean;
+                        name: string;
+                        image?: string | null | undefined;
+                    };
+                };
+            }>>[];
+            query: import("zod").ZodOptional<import("zod").ZodObject<{
+                configId: import("zod").ZodOptional<import("zod").ZodString>;
+                organizationId: import("zod").ZodOptional<import("zod").ZodString>;
+                limit: import("zod").ZodOptional<import("zod").ZodCoercedNumber<unknown>>;
+                offset: import("zod").ZodOptional<import("zod").ZodCoercedNumber<unknown>>;
+                sortBy: import("zod").ZodOptional<import("zod").ZodString>;
+                sortDirection: import("zod").ZodOptional<import("zod").ZodEnum<{
+                    asc: "asc";
+                    desc: "desc";
+                }>>;
+            }, import("zod/v4/core").$strip>>;
+            metadata: {
+                openapi: {
+                    description: string;
+                    responses: {
+                        "200": {
+                            description: string;
+                            content: {
+                                "application/json": {
+                                    schema: {
+                                        type: "object";
+                                        properties: {
+                                            apiKeys: {
+                                                type: string;
+                                                items: {
+                                                    type: string;
+                                                    properties: {
+                                                        id: {
+                                                            type: string;
+                                                            description: string;
+                                                        };
+                                                        name: {
+                                                            type: string;
+                                                            nullable: boolean;
+                                                            description: string;
+                                                        };
+                                                        start: {
+                                                            type: string;
+                                                            nullable: boolean;
+                                                            description: string;
+                                                        };
+                                                        prefix: {
+                                                            type: string;
+                                                            nullable: boolean;
+                                                            description: string;
+                                                        };
+                                                        userId: {
+                                                            type: string;
+                                                            description: string;
+                                                        };
+                                                        refillInterval: {
+                                                            type: string;
+                                                            nullable: boolean;
+                                                            description: string;
+                                                        };
+                                                        refillAmount: {
+                                                            type: string;
+                                                            nullable: boolean;
+                                                            description: string;
+                                                        };
+                                                        lastRefillAt: {
+                                                            type: string;
+                                                            format: string;
+                                                            nullable: boolean;
+                                                            description: string;
+                                                        };
+                                                        enabled: {
+                                                            type: string;
+                                                            description: string;
+                                                            default: boolean;
+                                                        };
+                                                        rateLimitEnabled: {
+                                                            type: string;
+                                                            description: string;
+                                                        };
+                                                        rateLimitTimeWindow: {
+                                                            type: string;
+                                                            nullable: boolean;
+                                                            description: string;
+                                                        };
+                                                        rateLimitMax: {
+                                                            type: string;
+                                                            nullable: boolean;
+                                                            description: string;
+                                                        };
+                                                        requestCount: {
+                                                            type: string;
+                                                            description: string;
+                                                        };
+                                                        remaining: {
+                                                            type: string;
+                                                            nullable: boolean;
+                                                            description: string;
+                                                        };
+                                                        lastRequest: {
+                                                            type: string;
+                                                            format: string;
+                                                            nullable: boolean;
+                                                            description: string;
+                                                        };
+                                                        expiresAt: {
+                                                            type: string;
+                                                            format: string;
+                                                            nullable: boolean;
+                                                            description: string;
+                                                        };
+                                                        createdAt: {
+                                                            type: string;
+                                                            format: string;
+                                                            description: string;
+                                                        };
+                                                        updatedAt: {
+                                                            type: string;
+                                                            format: string;
+                                                            description: string;
+                                                        };
+                                                        metadata: {
+                                                            type: string;
+                                                            nullable: boolean;
+                                                            additionalProperties: boolean;
+                                                            description: string;
+                                                        };
+                                                        permissions: {
+                                                            type: string;
+                                                            nullable: boolean;
+                                                            description: string;
+                                                        };
+                                                    };
+                                                    required: string[];
+                                                };
+                                            };
+                                            total: {
+                                                type: string;
+                                                description: string;
+                                            };
+                                            limit: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                            offset: {
+                                                type: string;
+                                                nullable: boolean;
+                                                description: string;
+                                            };
+                                        };
+                                        required: string[];
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        }, {
+            apiKeys: {
+                metadata: Record<string, any> | null;
+                permissions: {
+                    [key: string]: string[];
+                } | null;
+                id: string;
+                configId: string;
+                name: string | null;
+                start: string | null;
+                prefix: string | null;
+                referenceId: string;
+                refillInterval: number | null;
+                refillAmount: number | null;
+                lastRefillAt: Date | null;
+                enabled: boolean;
+                rateLimitEnabled: boolean;
+                rateLimitTimeWindow: number | null;
+                rateLimitMax: number | null;
+                requestCount: number;
+                remaining: number | null;
+                lastRequest: Date | null;
+                expiresAt: Date | null;
+                createdAt: Date;
+                updatedAt: Date;
+            }[];
+            total: number;
+            limit: number | undefined;
+            offset: number | undefined;
+        }>;
+        deleteAllExpiredApiKeys: import("better-call").StrictEndpoint<string, {
+            method: "POST";
+        }, {
+            success: boolean;
+            error: unknown;
+        }>;
+    };
+    schema: {
+        apikey: {
+            fields: {
+                configId: {
+                    type: "string";
+                    required: true;
+                    defaultValue: string;
+                    input: false;
+                    index: true;
+                };
+                name: {
+                    type: "string";
+                    required: false;
+                    input: false;
+                };
+                start: {
+                    type: "string";
+                    required: false;
+                    input: false;
+                };
+                referenceId: {
+                    type: "string";
+                    required: true;
+                    input: false;
+                    index: true;
+                };
+                prefix: {
+                    type: "string";
+                    required: false;
+                    input: false;
+                };
+                key: {
+                    type: "string";
+                    required: true;
+                    input: false;
+                    index: true;
+                };
+                refillInterval: {
+                    type: "number";
+                    required: false;
+                    input: false;
+                };
+                refillAmount: {
+                    type: "number";
+                    required: false;
+                    input: false;
+                };
+                lastRefillAt: {
+                    type: "date";
+                    required: false;
+                    input: false;
+                };
+                enabled: {
+                    type: "boolean";
+                    required: false;
+                    input: false;
+                    defaultValue: true;
+                };
+                rateLimitEnabled: {
+                    type: "boolean";
+                    required: false;
+                    input: false;
+                    defaultValue: true;
+                };
+                rateLimitTimeWindow: {
+                    type: "number";
+                    required: false;
+                    input: false;
+                    defaultValue: number;
+                };
+                rateLimitMax: {
+                    type: "number";
+                    required: false;
+                    input: false;
+                    defaultValue: number;
+                };
+                requestCount: {
+                    type: "number";
+                    required: false;
+                    input: false;
+                    defaultValue: number;
+                };
+                remaining: {
+                    type: "number";
+                    required: false;
+                    input: false;
+                };
+                lastRequest: {
+                    type: "date";
+                    required: false;
+                    input: false;
+                };
+                expiresAt: {
+                    type: "date";
+                    required: false;
+                    input: false;
+                };
+                createdAt: {
+                    type: "date";
+                    required: true;
+                    input: false;
+                };
+                updatedAt: {
+                    type: "date";
+                    required: true;
+                    input: false;
+                };
+                permissions: {
+                    type: "string";
+                    required: false;
+                    input: false;
+                };
+                metadata: {
+                    type: "string";
+                    required: false;
+                    input: true;
+                    transform: {
+                        input(value: import("better-auth").DBPrimitive): string;
+                        output(value: import("better-auth").DBPrimitive): any;
+                    };
+                };
+            };
+        };
+    };
+};
+```
+
+### `apiKeySchema` (const)
+
+```ts
+const apiKeySchema: ({ defaultRateLimitMax, defaultTimeWindow }: {
+    defaultTimeWindow: number;
+    defaultRateLimitMax: number;
+}) => {
+    apikey: {
+        fields: {
+            configId: {
+                type: "string";
+                required: true;
+                defaultValue: string;
+                input: false;
+                index: true;
+            };
+            name: {
+                type: "string";
+                required: false;
+                input: false;
+            };
+            start: {
+                type: "string";
+                required: false;
+                input: false;
+            };
+            referenceId: {
+                type: "string";
+                required: true;
+                input: false;
+                index: true;
+            };
+            prefix: {
+                type: "string";
+                required: false;
+                input: false;
+            };
+            key: {
+                type: "string";
+                required: true;
+                input: false;
+                index: true;
+            };
+            refillInterval: {
+                type: "number";
+                required: false;
+                input: false;
+            };
+            refillAmount: {
+                type: "number";
+                required: false;
+                input: false;
+            };
+            lastRefillAt: {
+                type: "date";
+                required: false;
+                input: false;
+            };
+            enabled: {
+                type: "boolean";
+                required: false;
+                input: false;
+                defaultValue: true;
+            };
+            rateLimitEnabled: {
+                type: "boolean";
+                required: false;
+                input: false;
+                defaultValue: true;
+            };
+            rateLimitTimeWindow: {
+                type: "number";
+                required: false;
+                input: false;
+                defaultValue: number;
+            };
+            rateLimitMax: {
+                type: "number";
+                required: false;
+                input: false;
+                defaultValue: number;
+            };
+            requestCount: {
+                type: "number";
+                required: false;
+                input: false;
+                defaultValue: number;
+            };
+            remaining: {
+                type: "number";
+                required: false;
+                input: false;
+            };
+            lastRequest: {
+                type: "date";
+                required: false;
+                input: false;
+            };
+            expiresAt: {
+                type: "date";
+                required: false;
+                input: false;
+            };
+            createdAt: {
+                type: "date";
+                required: true;
+                input: false;
+            };
+            updatedAt: {
+                type: "date";
+                required: true;
+                input: false;
+            };
+            permissions: {
+                type: "string";
+                required: false;
+                input: false;
+            };
+            metadata: {
+                type: "string";
+                required: false;
+                input: true;
+                transform: {
+                    input(value: import("better-auth").DBPrimitive): string;
+                    output(value: import("better-auth").DBPrimitive): any;
+                };
+            };
+        };
+    };
+};
+```
+
+### `buildOAuthDeviceGrant` (function)
+
+```ts
+function buildOAuthDeviceGrant(): {
+    requestSchemaFields: {
+        client_secret: z.ZodOptional<z.ZodString>;
+        client_assertion: z.ZodOptional<z.ZodString>;
+        client_assertion_type: z.ZodOptional<z.ZodString>;
+        resource: z.ZodOptional<z.ZodUnion<readonly [
+            z.ZodString,
+            z.ZodArray<z.ZodString>,
+            z.ZodLiteral<"">
+        ]>>;
+    };
+    requestErrorCodes: readonly [
+        "invalid_target"
+    ];
+    requestOpenAPIResponses: {
+        401: {
+            description: string;
+            headers: {
+                "WWW-Authenticate": {
+                    description: string;
+                    schema: {
+                        type: string;
+                        example: string;
+                    };
+                };
+            };
+            content: {
+                "application/json": {
+                    schema: {
+                        type: string;
+                        properties: {
+                            error: {
+                                type: string;
+                                enum: string[];
+                            };
+                            error_description: {
+                                type: string;
+                            };
+                        };
+                        required: string[];
+                    };
+                };
+            };
+        };
+    };
+    onRequestValidationError: (issues: readonly import("better-auth").StandardSchemaV1.Issue[]) => void;
+    deviceCodeSchemaFields: {
+        resources: {
+            type: "string[]";
+            required: false;
+        };
+        oauthClientId: {
+            type: "string";
+            required: false;
+        };
+    };
+    grants: {
+        "urn:ietf:params:oauth:grant-type:device_code": typeof exchangeOAuthDeviceCode;
+    };
+    metadata: (metadataInput: OAuthMetadataExtensionInput) => {
+        device_authorization_endpoint: string;
+    };
+    authorizeRequest: ({ ctx, request }: {
+        ctx: import("better-auth").GenericEndpointContext;
+        request: import("better-auth/plugins").DeviceAuthorizationRequest & {
+            client_secret?: string | undefined;
+            client_assertion?: string | undefined;
+            client_assertion_type?: string | undefined;
+            resource?: string | string[] | undefined;
+        };
+    }) => Promise<{
+        clientId: string;
+        deviceCodeFields: {
+            oauthClientId: string;
+            resources: string[] | undefined;
+        };
+    } | undefined>;
+    assertSessionRedemption: ({ deviceCode }: {
+        ctx: import("better-auth").GenericEndpointContext;
+        deviceCode: Record<string, unknown>;
+    }) => void;
+    getVerificationContext: (deviceCode: Record<string, unknown>) => {
+        resource: string | string[] | undefined;
+    } | undefined;
+    verificationOpenAPIProperties: {
+        resource: {
+            oneOf: ({
+                type: string;
+                items?: undefined;
+            } | {
+                type: string;
+                items: {
+                    type: string;
+                };
+            })[];
+            description: string;
+        };
+    };
+};
 ```
 
 ### `callbackSSO` (const)
@@ -2957,6 +9675,2240 @@ const callbackSSOShared: (options?: SSOOptions) => import("better-call").StrictE
 }, never>;
 ```
 
+### `clientRegistrationRequestSchema` (const)
+
+```ts
+const clientRegistrationRequestSchema: z.ZodObject<{
+    redirect_uris: z.ZodOptional<z.ZodArray<z.ZodURL>>;
+    scope: z.ZodOptional<z.ZodString>;
+    client_name: z.ZodOptional<z.ZodString>;
+    client_uri: z.ZodOptional<z.ZodString>;
+    logo_uri: z.ZodOptional<z.ZodString>;
+    contacts: z.ZodOptional<z.ZodArray<z.ZodString>>;
+    tos_uri: z.ZodOptional<z.ZodString>;
+    policy_uri: z.ZodOptional<z.ZodString>;
+    software_id: z.ZodOptional<z.ZodString>;
+    software_version: z.ZodOptional<z.ZodString>;
+    software_statement: z.ZodOptional<z.ZodString>;
+    post_logout_redirect_uris: z.ZodOptional<z.ZodArray<z.ZodURL>>;
+    backchannel_logout_uri: z.ZodOptional<z.ZodURL>;
+    backchannel_logout_session_required: z.ZodOptional<z.ZodBoolean>;
+    token_endpoint_auth_method: z.ZodOptional<z.ZodString>;
+    jwks: z.ZodOptional<z.ZodObject<{
+        keys: z.ZodArray<z.ZodRecord<z.ZodString, z.ZodUnknown>>;
+    }, z.core.$strip>>;
+    jwks_uri: z.ZodOptional<z.ZodString>;
+    grant_types: z.ZodOptional<z.ZodArray<z.ZodString>>;
+    response_types: z.ZodOptional<z.ZodArray<z.ZodEnum<{
+        code: "code";
+    }>>>;
+    application_type: z.ZodOptional<z.ZodEnum<{
+        web: "web";
+        native: "native";
+    }>>;
+    subject_type: z.ZodOptional<z.ZodEnum<{
+        public: "public";
+        pairwise: "pairwise";
+    }>>;
+    dpop_bound_access_tokens: z.ZodOptional<z.ZodBoolean>;
+    resources: z.ZodOptional<z.ZodArray<z.ZodString>>;
+    skip_consent: z.ZodOptional<z.ZodNever>;
+}, z.core.$strip>;
+```
+
+### `createSCIMPlugin` (function)
+
+```ts
+function createSCIMPlugin(options: SCIMOptions): {
+    id: "scim";
+    version: string;
+    init(ctx: import("better-auth").AuthContext): void;
+    onRequest(request: Request, ctx: import("better-auth").AuthContext): Promise<{
+        response: Response;
+        request?: undefined;
+    } | {
+        request: Request;
+        response?: undefined;
+    } | undefined>;
+    endpoints: {
+        decommissionSCIMConnection: import("better-call").StrictEndpoint<string, {
+            method: "POST";
+            body: import("zod").ZodObject<{
+                connectionId: import("zod").ZodString;
+                provisioningDomainId: import("zod").ZodOptional<import("zod").ZodString>;
+            }, import("zod/v4/core").$strip>;
+        }, {
+            connectionId: string;
+            provisioningDomainId: string;
+            status: "reconciling" | "complete";
+            decommissionedAt: Date | null;
+            completedAt: Date | null;
+            retryAfter: Date | null;
+            reconciledUsers: number;
+            batches: number;
+        }>;
+        reconcileSCIMProjection: import("better-call").StrictEndpoint<string, {
+            method: "POST";
+            body: import("zod").ZodObject<{
+                provisioningDomainId: import("zod").ZodString;
+            }, import("zod/v4/core").$strip>;
+        }, {
+            provisioningDomainId: string;
+            reconciledUsers: number;
+            batches: number;
+        }>;
+        createSCIMGroup: import("better-call").StrictEndpoint<"/scim/v2/Groups", {
+            method: "POST";
+            body: import("zod").ZodObject<{
+                schemas: import("zod").ZodArray<import("zod").ZodLiteral<"urn:ietf:params:scim:schemas:core:2.0:Group">>;
+                externalId: import("zod").ZodOptional<import("zod").ZodString>;
+                displayName: import("zod").ZodString;
+                members: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodObject<{
+                    value: import("zod").ZodString;
+                    type: import("zod").ZodOptional<import("zod").ZodString>;
+                }, import("zod/v4/core").$strip>>>;
+            }, import("zod/v4/core").$strip>;
+            query: import("zod").ZodOptional<import("zod").ZodObject<{
+                attributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+                excludedAttributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+            }, import("zod/v4/core").$strip>>;
+            metadata: Record<string, unknown>;
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                scimConnection: SCIMConnection;
+                scimPrincipal: SCIMPrincipal;
+            }>>[];
+        }, SCIMProjectedResource<{
+            members: {
+                value: string;
+                $ref: string;
+                display: string;
+                type: "User";
+            }[];
+            displayName: string;
+            meta: {
+                resourceType: string;
+                created: Date;
+                lastModified: Date;
+                location: string;
+            };
+            externalId?: string | undefined;
+            schemas: string[];
+            id: string;
+        }>>;
+        deleteSCIMGroup: import("better-call").StrictEndpoint<"/scim/v2/Groups/:groupId", {
+            method: "DELETE";
+            metadata: Record<string, unknown>;
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                scimConnection: SCIMConnection;
+                scimPrincipal: SCIMPrincipal;
+            }>>[];
+        }, void>;
+        getSCIMGroup: import("better-call").StrictEndpoint<"/scim/v2/Groups/:groupId", {
+            method: "GET";
+            query: import("zod").ZodOptional<import("zod").ZodObject<{
+                attributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+                excludedAttributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+            }, import("zod/v4/core").$strip>>;
+            metadata: Record<string, unknown>;
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                scimConnection: SCIMConnection;
+                scimPrincipal: SCIMPrincipal;
+            }>>[];
+        }, SCIMProjectedResource<{
+            members: {
+                value: string;
+                $ref: string;
+                display: string;
+                type: "User";
+            }[];
+            displayName: string;
+            meta: {
+                resourceType: string;
+                created: Date;
+                lastModified: Date;
+                location: string;
+            };
+            externalId?: string | undefined;
+            schemas: string[];
+            id: string;
+        }>>;
+        listSCIMGroups: import("better-call").StrictEndpoint<"/scim/v2/Groups", {
+            method: "GET";
+            query: import("zod").ZodOptional<import("zod").ZodObject<{
+                attributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+                excludedAttributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+                filter: import("zod").ZodOptional<import("zod").ZodString>;
+                startIndex: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodNumber
+                ]>>;
+                count: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodNumber
+                ]>>;
+            }, import("zod/v4/core").$strip>>;
+            metadata: Record<string, unknown>;
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                scimConnection: SCIMConnection;
+                scimPrincipal: SCIMPrincipal;
+            }>>[];
+        }, {
+            schemas: string[];
+            totalResults: number;
+            startIndex: number;
+            itemsPerPage: number;
+            Resources: SCIMProjectedResource<{
+                members: {
+                    value: string;
+                    $ref: string;
+                    display: string;
+                    type: "User";
+                }[];
+                displayName: string;
+                meta: {
+                    resourceType: string;
+                    created: Date;
+                    lastModified: Date;
+                    location: string;
+                };
+                externalId?: string | undefined;
+                schemas: string[];
+                id: string;
+            }>[];
+        }>;
+        patchSCIMGroup: import("better-call").StrictEndpoint<"/scim/v2/Groups/:groupId", {
+            method: "PATCH";
+            body: import("zod").ZodObject<{
+                schemas: import("zod").ZodArray<import("zod").ZodLiteral<"urn:ietf:params:scim:api:messages:2.0:PatchOp">>;
+                Operations: import("zod").ZodArray<import("zod").ZodObject<{
+                    op: import("zod").ZodPipe<import("zod").ZodDefault<import("zod").ZodString>, import("zod").ZodEnum<{
+                        replace: "replace";
+                        add: "add";
+                        remove: "remove";
+                    }>>;
+                    path: import("zod").ZodOptional<import("zod").ZodString>;
+                    value: import("zod").ZodOptional<import("zod").ZodUnknown>;
+                }, import("zod/v4/core").$strip>>;
+            }, import("zod/v4/core").$strip>;
+            query: import("zod").ZodOptional<import("zod").ZodObject<{
+                attributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+                excludedAttributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+            }, import("zod/v4/core").$strip>>;
+            metadata: Record<string, unknown>;
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                scimConnection: SCIMConnection;
+                scimPrincipal: SCIMPrincipal;
+            }>>[];
+        }, SCIMProjectedResource<{
+            members: {
+                value: string;
+                $ref: string;
+                display: string;
+                type: "User";
+            }[];
+            displayName: string;
+            meta: {
+                resourceType: string;
+                created: Date;
+                lastModified: Date;
+                location: string;
+            };
+            externalId?: string | undefined;
+            schemas: string[];
+            id: string;
+        }>>;
+        replaceSCIMGroup: import("better-call").StrictEndpoint<"/scim/v2/Groups/:groupId", {
+            method: "PUT";
+            body: import("zod").ZodObject<{
+                schemas: import("zod").ZodArray<import("zod").ZodLiteral<"urn:ietf:params:scim:schemas:core:2.0:Group">>;
+                externalId: import("zod").ZodOptional<import("zod").ZodString>;
+                displayName: import("zod").ZodString;
+                members: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodObject<{
+                    value: import("zod").ZodString;
+                    type: import("zod").ZodOptional<import("zod").ZodString>;
+                }, import("zod/v4/core").$strip>>>;
+            }, import("zod/v4/core").$strip>;
+            query: import("zod").ZodOptional<import("zod").ZodObject<{
+                attributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+                excludedAttributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+            }, import("zod/v4/core").$strip>>;
+            metadata: Record<string, unknown>;
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                scimConnection: SCIMConnection;
+                scimPrincipal: SCIMPrincipal;
+            }>>[];
+        }, SCIMProjectedResource<{
+            members: {
+                value: string;
+                $ref: string;
+                display: string;
+                type: "User";
+            }[];
+            displayName: string;
+            meta: {
+                resourceType: string;
+                created: Date;
+                lastModified: Date;
+                location: string;
+            };
+            externalId?: string | undefined;
+            schemas: string[];
+            id: string;
+        }>>;
+        createSCIMUser: import("better-call").StrictEndpoint<"/scim/v2/Users", {
+            method: "POST";
+            body: import("zod").ZodObject<{
+                schemas: import("zod").ZodPipe<import("zod").ZodArray<import("zod").ZodString>, import("zod").ZodTransform<("urn:ietf:params:scim:schemas:core:2.0:User" | "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User")[], string[]>>;
+                userName: import("zod").ZodString;
+                externalId: import("zod").ZodOptional<import("zod").ZodString>;
+                displayName: import("zod").ZodOptional<import("zod").ZodString>;
+                name: import("zod").ZodOptional<import("zod").ZodObject<{
+                    formatted: import("zod").ZodOptional<import("zod").ZodString>;
+                    givenName: import("zod").ZodOptional<import("zod").ZodString>;
+                    familyName: import("zod").ZodOptional<import("zod").ZodString>;
+                    middleName: import("zod").ZodOptional<import("zod").ZodString>;
+                    honorificPrefix: import("zod").ZodOptional<import("zod").ZodString>;
+                    honorificSuffix: import("zod").ZodOptional<import("zod").ZodString>;
+                }, import("zod/v4/core").$strip>>;
+                emails: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodObject<{
+                    value: import("zod").ZodEmail;
+                    primary: import("zod").ZodOptional<import("zod").ZodBoolean>;
+                    type: import("zod").ZodOptional<import("zod").ZodPipe<import("zod").ZodString, import("zod").ZodTransform<string, string>>>;
+                }, import("zod/v4/core").$strip>>>;
+                title: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                userType: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                preferredLanguage: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                locale: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                timezone: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                phoneNumbers: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodObject<{
+                    value: import("zod").ZodString;
+                    type: import("zod").ZodOptional<import("zod").ZodPipe<import("zod").ZodString, import("zod").ZodTransform<string, string>>>;
+                    primary: import("zod").ZodOptional<import("zod").ZodBoolean>;
+                }, import("zod/v4/core").$strip>>>;
+                addresses: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodObject<{
+                    formatted: import("zod").ZodOptional<import("zod").ZodString>;
+                    streetAddress: import("zod").ZodOptional<import("zod").ZodString>;
+                    locality: import("zod").ZodOptional<import("zod").ZodString>;
+                    region: import("zod").ZodOptional<import("zod").ZodString>;
+                    postalCode: import("zod").ZodOptional<import("zod").ZodString>;
+                    country: import("zod").ZodOptional<import("zod").ZodString>;
+                    type: import("zod").ZodOptional<import("zod").ZodPipe<import("zod").ZodString, import("zod").ZodTransform<string, string>>>;
+                    primary: import("zod").ZodOptional<import("zod").ZodBoolean>;
+                }, import("zod/v4/core").$strip>>>;
+                roles: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodObject<{
+                    value: import("zod").ZodString;
+                    display: import("zod").ZodOptional<import("zod").ZodString>;
+                    type: import("zod").ZodOptional<import("zod").ZodPipe<import("zod").ZodString, import("zod").ZodTransform<string, string>>>;
+                    primary: import("zod").ZodOptional<import("zod").ZodBoolean>;
+                }, import("zod/v4/core").$strip>>>;
+                entitlements: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodObject<{
+                    value: import("zod").ZodString;
+                    display: import("zod").ZodOptional<import("zod").ZodString>;
+                    type: import("zod").ZodOptional<import("zod").ZodPipe<import("zod").ZodString, import("zod").ZodTransform<string, string>>>;
+                    primary: import("zod").ZodOptional<import("zod").ZodBoolean>;
+                }, import("zod/v4/core").$strip>>>;
+                active: import("zod").ZodOptional<import("zod").ZodBoolean>;
+                "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": import("zod").ZodOptional<import("zod").ZodPipe<import("zod").ZodObject<{
+                    manager: import("zod").ZodOptional<import("zod").ZodPipe<import("zod").ZodUnion<readonly [
+                        import("zod").ZodString,
+                        import("zod").ZodObject<{
+                            value: import("zod").ZodOptional<import("zod").ZodString>;
+                            $ref: import("zod").ZodOptional<import("zod").ZodString>;
+                            displayName: import("zod").ZodOptional<import("zod").ZodString>;
+                        }, import("zod/v4/core").$strip>,
+                        import("zod").ZodArray<import("zod").ZodObject<{
+                            value: import("zod").ZodOptional<import("zod").ZodString>;
+                            $ref: import("zod").ZodOptional<import("zod").ZodString>;
+                            displayName: import("zod").ZodOptional<import("zod").ZodString>;
+                        }, import("zod/v4/core").$strip>>
+                    ]>, import("zod").ZodTransform<{
+                        $ref?: string | undefined;
+                        value: string;
+                    } | {
+                        $ref: string;
+                    } | undefined, string | {
+                        value?: string | undefined;
+                        $ref?: string | undefined;
+                        displayName?: string | undefined;
+                    } | {
+                        value?: string | undefined;
+                        $ref?: string | undefined;
+                        displayName?: string | undefined;
+                    }[]>>>;
+                    employeeNumber: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                    costCenter: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                    organization: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                    division: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                    department: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                }, import("zod/v4/core").$strip>, import("zod").ZodTransform<{
+                    manager?: {
+                        $ref?: string | undefined;
+                        value: string;
+                    } | {
+                        $ref: string;
+                    } | undefined;
+                    employeeNumber?: string | undefined;
+                    costCenter?: string | undefined;
+                    organization?: string | undefined;
+                    division?: string | undefined;
+                    department?: string | undefined;
+                }, {
+                    manager?: {
+                        $ref?: string | undefined;
+                        value: string;
+                    } | {
+                        $ref: string;
+                    } | undefined;
+                    employeeNumber?: string | undefined;
+                    costCenter?: string | undefined;
+                    organization?: string | undefined;
+                    division?: string | undefined;
+                    department?: string | undefined;
+                }>>>;
+            }, import("zod/v4/core").$strip>;
+            query: import("zod").ZodOptional<import("zod").ZodObject<{
+                attributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+                excludedAttributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+            }, import("zod/v4/core").$strip>>;
+            metadata: Record<string, unknown>;
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                scimConnection: SCIMConnection;
+                scimPrincipal: SCIMPrincipal;
+            }>>[];
+        }, SCIMProjectedResource<{
+            meta: {
+                resourceType: string;
+                created: Date;
+                lastModified: Date;
+                location: string;
+            };
+            "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"?: {
+                manager?: {
+                    $ref?: string | undefined;
+                    value: string;
+                } | {
+                    $ref: string;
+                } | undefined;
+                employeeNumber?: string | undefined;
+                costCenter?: string | undefined;
+                organization?: string | undefined;
+                division?: string | undefined;
+                department?: string | undefined;
+            } | undefined;
+            userName: string;
+            displayName: string;
+            active: boolean;
+            externalId?: string | undefined;
+            id: string;
+            schemas: ("urn:ietf:params:scim:schemas:core:2.0:User" | "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User")[];
+            name: {
+                formatted: string;
+                givenName?: string | undefined;
+                familyName?: string | undefined;
+                middleName?: string | undefined;
+                honorificPrefix?: string | undefined;
+                honorificSuffix?: string | undefined;
+            };
+            emails: {
+                value: string;
+                primary: boolean;
+                type?: string | undefined;
+            }[];
+            title?: string | undefined;
+            userType?: string | undefined;
+            preferredLanguage?: string | undefined;
+            locale?: string | undefined;
+            timezone?: string | undefined;
+            phoneNumbers?: {
+                value: string;
+                type?: string | undefined;
+                primary?: boolean | undefined;
+            }[] | undefined;
+            addresses?: {
+                formatted?: string | undefined;
+                streetAddress?: string | undefined;
+                locality?: string | undefined;
+                region?: string | undefined;
+                postalCode?: string | undefined;
+                country?: string | undefined;
+                type?: string | undefined;
+                primary?: boolean | undefined;
+            }[] | undefined;
+            roles?: {
+                value: string;
+                display?: string | undefined;
+                type?: string | undefined;
+                primary?: boolean | undefined;
+            }[] | undefined;
+            entitlements?: {
+                value: string;
+                display?: string | undefined;
+                type?: string | undefined;
+                primary?: boolean | undefined;
+            }[] | undefined;
+        }>>;
+        deleteSCIMUser: import("better-call").StrictEndpoint<"/scim/v2/Users/:userId", {
+            method: "DELETE";
+            metadata: Record<string, unknown>;
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                scimConnection: SCIMConnection;
+                scimPrincipal: SCIMPrincipal;
+            }>>[];
+        }, void>;
+        getSCIMUser: import("better-call").StrictEndpoint<"/scim/v2/Users/:userId", {
+            method: "GET";
+            query: import("zod").ZodOptional<import("zod").ZodObject<{
+                attributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+                excludedAttributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+            }, import("zod/v4/core").$strip>>;
+            metadata: Record<string, unknown>;
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                scimConnection: SCIMConnection;
+                scimPrincipal: SCIMPrincipal;
+            }>>[];
+        }, SCIMProjectedResource<{
+            meta: {
+                resourceType: string;
+                created: Date;
+                lastModified: Date;
+                location: string;
+            };
+            "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"?: {
+                manager?: {
+                    $ref?: string | undefined;
+                    value: string;
+                } | {
+                    $ref: string;
+                } | undefined;
+                employeeNumber?: string | undefined;
+                costCenter?: string | undefined;
+                organization?: string | undefined;
+                division?: string | undefined;
+                department?: string | undefined;
+            } | undefined;
+            userName: string;
+            displayName: string;
+            active: boolean;
+            externalId?: string | undefined;
+            id: string;
+            schemas: ("urn:ietf:params:scim:schemas:core:2.0:User" | "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User")[];
+            name: {
+                formatted: string;
+                givenName?: string | undefined;
+                familyName?: string | undefined;
+                middleName?: string | undefined;
+                honorificPrefix?: string | undefined;
+                honorificSuffix?: string | undefined;
+            };
+            emails: {
+                value: string;
+                primary: boolean;
+                type?: string | undefined;
+            }[];
+            title?: string | undefined;
+            userType?: string | undefined;
+            preferredLanguage?: string | undefined;
+            locale?: string | undefined;
+            timezone?: string | undefined;
+            phoneNumbers?: {
+                value: string;
+                type?: string | undefined;
+                primary?: boolean | undefined;
+            }[] | undefined;
+            addresses?: {
+                formatted?: string | undefined;
+                streetAddress?: string | undefined;
+                locality?: string | undefined;
+                region?: string | undefined;
+                postalCode?: string | undefined;
+                country?: string | undefined;
+                type?: string | undefined;
+                primary?: boolean | undefined;
+            }[] | undefined;
+            roles?: {
+                value: string;
+                display?: string | undefined;
+                type?: string | undefined;
+                primary?: boolean | undefined;
+            }[] | undefined;
+            entitlements?: {
+                value: string;
+                display?: string | undefined;
+                type?: string | undefined;
+                primary?: boolean | undefined;
+            }[] | undefined;
+        }>>;
+        listSCIMUsers: import("better-call").StrictEndpoint<"/scim/v2/Users", {
+            method: "GET";
+            query: import("zod").ZodOptional<import("zod").ZodObject<{
+                attributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+                excludedAttributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+                filter: import("zod").ZodOptional<import("zod").ZodString>;
+                startIndex: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodNumber
+                ]>>;
+                count: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodNumber
+                ]>>;
+            }, import("zod/v4/core").$strip>>;
+            metadata: Record<string, unknown>;
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                scimConnection: SCIMConnection;
+                scimPrincipal: SCIMPrincipal;
+            }>>[];
+        }, {
+            schemas: string[];
+            totalResults: number;
+            startIndex: number;
+            itemsPerPage: number;
+            Resources: SCIMProjectedResource<{
+                meta: {
+                    resourceType: string;
+                    created: Date;
+                    lastModified: Date;
+                    location: string;
+                };
+                "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"?: {
+                    manager?: {
+                        $ref?: string | undefined;
+                        value: string;
+                    } | {
+                        $ref: string;
+                    } | undefined;
+                    employeeNumber?: string | undefined;
+                    costCenter?: string | undefined;
+                    organization?: string | undefined;
+                    division?: string | undefined;
+                    department?: string | undefined;
+                } | undefined;
+                userName: string;
+                displayName: string;
+                active: boolean;
+                externalId?: string | undefined;
+                id: string;
+                schemas: ("urn:ietf:params:scim:schemas:core:2.0:User" | "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User")[];
+                name: {
+                    formatted: string;
+                    givenName?: string | undefined;
+                    familyName?: string | undefined;
+                    middleName?: string | undefined;
+                    honorificPrefix?: string | undefined;
+                    honorificSuffix?: string | undefined;
+                };
+                emails: {
+                    value: string;
+                    primary: boolean;
+                    type?: string | undefined;
+                }[];
+                title?: string | undefined;
+                userType?: string | undefined;
+                preferredLanguage?: string | undefined;
+                locale?: string | undefined;
+                timezone?: string | undefined;
+                phoneNumbers?: {
+                    value: string;
+                    type?: string | undefined;
+                    primary?: boolean | undefined;
+                }[] | undefined;
+                addresses?: {
+                    formatted?: string | undefined;
+                    streetAddress?: string | undefined;
+                    locality?: string | undefined;
+                    region?: string | undefined;
+                    postalCode?: string | undefined;
+                    country?: string | undefined;
+                    type?: string | undefined;
+                    primary?: boolean | undefined;
+                }[] | undefined;
+                roles?: {
+                    value: string;
+                    display?: string | undefined;
+                    type?: string | undefined;
+                    primary?: boolean | undefined;
+                }[] | undefined;
+                entitlements?: {
+                    value: string;
+                    display?: string | undefined;
+                    type?: string | undefined;
+                    primary?: boolean | undefined;
+                }[] | undefined;
+            }>[];
+        }>;
+        patchSCIMUser: import("better-call").StrictEndpoint<"/scim/v2/Users/:userId", {
+            method: "PATCH";
+            body: import("zod").ZodObject<{
+                schemas: import("zod").ZodArray<import("zod").ZodLiteral<"urn:ietf:params:scim:api:messages:2.0:PatchOp">>;
+                Operations: import("zod").ZodArray<import("zod").ZodObject<{
+                    op: import("zod").ZodPipe<import("zod").ZodDefault<import("zod").ZodString>, import("zod").ZodEnum<{
+                        replace: "replace";
+                        add: "add";
+                        remove: "remove";
+                    }>>;
+                    path: import("zod").ZodOptional<import("zod").ZodString>;
+                    value: import("zod").ZodOptional<import("zod").ZodUnknown>;
+                }, import("zod/v4/core").$strip>>;
+            }, import("zod/v4/core").$strip>;
+            query: import("zod").ZodOptional<import("zod").ZodObject<{
+                attributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+                excludedAttributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+            }, import("zod/v4/core").$strip>>;
+            metadata: Record<string, unknown>;
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                scimConnection: SCIMConnection;
+                scimPrincipal: SCIMPrincipal;
+            }>>[];
+        }, SCIMProjectedResource<{
+            meta: {
+                resourceType: string;
+                created: Date;
+                lastModified: Date;
+                location: string;
+            };
+            "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"?: {
+                manager?: {
+                    $ref?: string | undefined;
+                    value: string;
+                } | {
+                    $ref: string;
+                } | undefined;
+                employeeNumber?: string | undefined;
+                costCenter?: string | undefined;
+                organization?: string | undefined;
+                division?: string | undefined;
+                department?: string | undefined;
+            } | undefined;
+            userName: string;
+            displayName: string;
+            active: boolean;
+            externalId?: string | undefined;
+            id: string;
+            schemas: ("urn:ietf:params:scim:schemas:core:2.0:User" | "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User")[];
+            name: {
+                formatted: string;
+                givenName?: string | undefined;
+                familyName?: string | undefined;
+                middleName?: string | undefined;
+                honorificPrefix?: string | undefined;
+                honorificSuffix?: string | undefined;
+            };
+            emails: {
+                value: string;
+                primary: boolean;
+                type?: string | undefined;
+            }[];
+            title?: string | undefined;
+            userType?: string | undefined;
+            preferredLanguage?: string | undefined;
+            locale?: string | undefined;
+            timezone?: string | undefined;
+            phoneNumbers?: {
+                value: string;
+                type?: string | undefined;
+                primary?: boolean | undefined;
+            }[] | undefined;
+            addresses?: {
+                formatted?: string | undefined;
+                streetAddress?: string | undefined;
+                locality?: string | undefined;
+                region?: string | undefined;
+                postalCode?: string | undefined;
+                country?: string | undefined;
+                type?: string | undefined;
+                primary?: boolean | undefined;
+            }[] | undefined;
+            roles?: {
+                value: string;
+                display?: string | undefined;
+                type?: string | undefined;
+                primary?: boolean | undefined;
+            }[] | undefined;
+            entitlements?: {
+                value: string;
+                display?: string | undefined;
+                type?: string | undefined;
+                primary?: boolean | undefined;
+            }[] | undefined;
+        }>>;
+        replaceSCIMUser: import("better-call").StrictEndpoint<"/scim/v2/Users/:userId", {
+            method: "PUT";
+            body: import("zod").ZodObject<{
+                schemas: import("zod").ZodPipe<import("zod").ZodArray<import("zod").ZodString>, import("zod").ZodTransform<("urn:ietf:params:scim:schemas:core:2.0:User" | "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User")[], string[]>>;
+                userName: import("zod").ZodString;
+                externalId: import("zod").ZodOptional<import("zod").ZodString>;
+                displayName: import("zod").ZodOptional<import("zod").ZodString>;
+                name: import("zod").ZodOptional<import("zod").ZodObject<{
+                    formatted: import("zod").ZodOptional<import("zod").ZodString>;
+                    givenName: import("zod").ZodOptional<import("zod").ZodString>;
+                    familyName: import("zod").ZodOptional<import("zod").ZodString>;
+                    middleName: import("zod").ZodOptional<import("zod").ZodString>;
+                    honorificPrefix: import("zod").ZodOptional<import("zod").ZodString>;
+                    honorificSuffix: import("zod").ZodOptional<import("zod").ZodString>;
+                }, import("zod/v4/core").$strip>>;
+                emails: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodObject<{
+                    value: import("zod").ZodEmail;
+                    primary: import("zod").ZodOptional<import("zod").ZodBoolean>;
+                    type: import("zod").ZodOptional<import("zod").ZodPipe<import("zod").ZodString, import("zod").ZodTransform<string, string>>>;
+                }, import("zod/v4/core").$strip>>>;
+                title: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                userType: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                preferredLanguage: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                locale: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                timezone: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                phoneNumbers: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodObject<{
+                    value: import("zod").ZodString;
+                    type: import("zod").ZodOptional<import("zod").ZodPipe<import("zod").ZodString, import("zod").ZodTransform<string, string>>>;
+                    primary: import("zod").ZodOptional<import("zod").ZodBoolean>;
+                }, import("zod/v4/core").$strip>>>;
+                addresses: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodObject<{
+                    formatted: import("zod").ZodOptional<import("zod").ZodString>;
+                    streetAddress: import("zod").ZodOptional<import("zod").ZodString>;
+                    locality: import("zod").ZodOptional<import("zod").ZodString>;
+                    region: import("zod").ZodOptional<import("zod").ZodString>;
+                    postalCode: import("zod").ZodOptional<import("zod").ZodString>;
+                    country: import("zod").ZodOptional<import("zod").ZodString>;
+                    type: import("zod").ZodOptional<import("zod").ZodPipe<import("zod").ZodString, import("zod").ZodTransform<string, string>>>;
+                    primary: import("zod").ZodOptional<import("zod").ZodBoolean>;
+                }, import("zod/v4/core").$strip>>>;
+                roles: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodObject<{
+                    value: import("zod").ZodString;
+                    display: import("zod").ZodOptional<import("zod").ZodString>;
+                    type: import("zod").ZodOptional<import("zod").ZodPipe<import("zod").ZodString, import("zod").ZodTransform<string, string>>>;
+                    primary: import("zod").ZodOptional<import("zod").ZodBoolean>;
+                }, import("zod/v4/core").$strip>>>;
+                entitlements: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodObject<{
+                    value: import("zod").ZodString;
+                    display: import("zod").ZodOptional<import("zod").ZodString>;
+                    type: import("zod").ZodOptional<import("zod").ZodPipe<import("zod").ZodString, import("zod").ZodTransform<string, string>>>;
+                    primary: import("zod").ZodOptional<import("zod").ZodBoolean>;
+                }, import("zod/v4/core").$strip>>>;
+                active: import("zod").ZodOptional<import("zod").ZodBoolean>;
+                "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": import("zod").ZodOptional<import("zod").ZodPipe<import("zod").ZodObject<{
+                    manager: import("zod").ZodOptional<import("zod").ZodPipe<import("zod").ZodUnion<readonly [
+                        import("zod").ZodString,
+                        import("zod").ZodObject<{
+                            value: import("zod").ZodOptional<import("zod").ZodString>;
+                            $ref: import("zod").ZodOptional<import("zod").ZodString>;
+                            displayName: import("zod").ZodOptional<import("zod").ZodString>;
+                        }, import("zod/v4/core").$strip>,
+                        import("zod").ZodArray<import("zod").ZodObject<{
+                            value: import("zod").ZodOptional<import("zod").ZodString>;
+                            $ref: import("zod").ZodOptional<import("zod").ZodString>;
+                            displayName: import("zod").ZodOptional<import("zod").ZodString>;
+                        }, import("zod/v4/core").$strip>>
+                    ]>, import("zod").ZodTransform<{
+                        $ref?: string | undefined;
+                        value: string;
+                    } | {
+                        $ref: string;
+                    } | undefined, string | {
+                        value?: string | undefined;
+                        $ref?: string | undefined;
+                        displayName?: string | undefined;
+                    } | {
+                        value?: string | undefined;
+                        $ref?: string | undefined;
+                        displayName?: string | undefined;
+                    }[]>>>;
+                    employeeNumber: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                    costCenter: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                    organization: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                    division: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                    department: import("zod").ZodOptional<import("zod").ZodPreprocess<import("zod").ZodString, unknown>>;
+                }, import("zod/v4/core").$strip>, import("zod").ZodTransform<{
+                    manager?: {
+                        $ref?: string | undefined;
+                        value: string;
+                    } | {
+                        $ref: string;
+                    } | undefined;
+                    employeeNumber?: string | undefined;
+                    costCenter?: string | undefined;
+                    organization?: string | undefined;
+                    division?: string | undefined;
+                    department?: string | undefined;
+                }, {
+                    manager?: {
+                        $ref?: string | undefined;
+                        value: string;
+                    } | {
+                        $ref: string;
+                    } | undefined;
+                    employeeNumber?: string | undefined;
+                    costCenter?: string | undefined;
+                    organization?: string | undefined;
+                    division?: string | undefined;
+                    department?: string | undefined;
+                }>>>;
+            }, import("zod/v4/core").$strip>;
+            query: import("zod").ZodOptional<import("zod").ZodObject<{
+                attributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+                excludedAttributes: import("zod").ZodOptional<import("zod").ZodUnion<readonly [
+                    import("zod").ZodString,
+                    import("zod").ZodArray<import("zod").ZodString>
+                ]>>;
+            }, import("zod/v4/core").$strip>>;
+            metadata: Record<string, unknown>;
+            use: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<{
+                scimConnection: SCIMConnection;
+                scimPrincipal: SCIMPrincipal;
+            }>>[];
+        }, SCIMProjectedResource<{
+            meta: {
+                resourceType: string;
+                created: Date;
+                lastModified: Date;
+                location: string;
+            };
+            "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"?: {
+                manager?: {
+                    $ref?: string | undefined;
+                    value: string;
+                } | {
+                    $ref: string;
+                } | undefined;
+                employeeNumber?: string | undefined;
+                costCenter?: string | undefined;
+                organization?: string | undefined;
+                division?: string | undefined;
+                department?: string | undefined;
+            } | undefined;
+            userName: string;
+            displayName: string;
+            active: boolean;
+            externalId?: string | undefined;
+            id: string;
+            schemas: ("urn:ietf:params:scim:schemas:core:2.0:User" | "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User")[];
+            name: {
+                formatted: string;
+                givenName?: string | undefined;
+                familyName?: string | undefined;
+                middleName?: string | undefined;
+                honorificPrefix?: string | undefined;
+                honorificSuffix?: string | undefined;
+            };
+            emails: {
+                value: string;
+                primary: boolean;
+                type?: string | undefined;
+            }[];
+            title?: string | undefined;
+            userType?: string | undefined;
+            preferredLanguage?: string | undefined;
+            locale?: string | undefined;
+            timezone?: string | undefined;
+            phoneNumbers?: {
+                value: string;
+                type?: string | undefined;
+                primary?: boolean | undefined;
+            }[] | undefined;
+            addresses?: {
+                formatted?: string | undefined;
+                streetAddress?: string | undefined;
+                locality?: string | undefined;
+                region?: string | undefined;
+                postalCode?: string | undefined;
+                country?: string | undefined;
+                type?: string | undefined;
+                primary?: boolean | undefined;
+            }[] | undefined;
+            roles?: {
+                value: string;
+                display?: string | undefined;
+                type?: string | undefined;
+                primary?: boolean | undefined;
+            }[] | undefined;
+            entitlements?: {
+                value: string;
+                display?: string | undefined;
+                type?: string | undefined;
+                primary?: boolean | undefined;
+            }[] | undefined;
+        }>>;
+        getSCIMServiceProviderConfig: import("better-call").StrictEndpoint<"/scim/v2/ServiceProviderConfig", {
+            method: "GET";
+            metadata: Record<string, unknown>;
+        }, {
+            schemas: string[];
+            patch: {
+                supported: boolean;
+            };
+            bulk: {
+                supported: boolean;
+                maxOperations: number;
+                maxPayloadSize: number;
+            };
+            filter: {
+                supported: boolean;
+                maxResults: number;
+            };
+            changePassword: {
+                supported: boolean;
+            };
+            sort: {
+                supported: boolean;
+            };
+            etag: {
+                supported: boolean;
+            };
+            authenticationSchemes: {
+                name: string;
+                description: string;
+                specUri: string;
+                type: string;
+                primary: boolean;
+            }[];
+            meta: {
+                resourceType: string;
+                location: string;
+            };
+        }>;
+        getSCIMSchemas: import("better-call").StrictEndpoint<"/scim/v2/Schemas", {
+            method: "GET";
+            metadata: Record<string, unknown>;
+        }, {
+            schemas: string[];
+            totalResults: number;
+            startIndex: number;
+            itemsPerPage: number;
+            Resources: ({
+                meta: {
+                    location: string;
+                    resourceType: string;
+                } | {
+                    location: string;
+                    resourceType: string;
+                } | {
+                    location: string;
+                    resourceType: string;
+                };
+                id: string;
+                schemas: string[];
+                name: string;
+                description: string;
+                attributes: ({
+                    name: string;
+                    type: string;
+                    multiValued: boolean;
+                    description: string;
+                    required: boolean;
+                    caseExact: boolean;
+                    mutability: string;
+                    returned: string;
+                    uniqueness: string;
+                    subAttributes?: undefined;
+                } | {
+                    name: string;
+                    type: string;
+                    multiValued: boolean;
+                    description: string;
+                    required: boolean;
+                    mutability: string;
+                    returned: string;
+                    uniqueness: string;
+                    subAttributes: ({
+                        name: string;
+                        type: string;
+                        multiValued: boolean;
+                        description: string;
+                        required: boolean;
+                        caseExact: boolean;
+                        mutability: string;
+                        returned: string;
+                        uniqueness: string;
+                        referenceTypes?: undefined;
+                        canonicalValues?: undefined;
+                    } | {
+                        name: string;
+                        type: string;
+                        referenceTypes: string[];
+                        multiValued: boolean;
+                        description: string;
+                        required: boolean;
+                        caseExact: boolean;
+                        mutability: string;
+                        returned: string;
+                        uniqueness: string;
+                        canonicalValues?: undefined;
+                    } | {
+                        name: string;
+                        type: string;
+                        multiValued: boolean;
+                        description: string;
+                        required: boolean;
+                        caseExact: boolean;
+                        canonicalValues: string[];
+                        mutability: string;
+                        returned: string;
+                        uniqueness: string;
+                        referenceTypes?: undefined;
+                    })[];
+                    caseExact?: undefined;
+                })[];
+            } | {
+                meta: {
+                    location: string;
+                    resourceType: string;
+                } | {
+                    location: string;
+                    resourceType: string;
+                } | {
+                    location: string;
+                    resourceType: string;
+                };
+                id: string;
+                schemas: string[];
+                name: string;
+                description: string;
+                attributes: ({
+                    name: string;
+                    type: string;
+                    multiValued: boolean;
+                    description: string;
+                    required: boolean;
+                    caseExact: boolean;
+                    mutability: "readWrite" | "readOnly";
+                    returned: string;
+                    uniqueness: "server" | "none";
+                } | {
+                    name: string;
+                    type: string;
+                    multiValued: boolean;
+                    description: string;
+                    required: boolean;
+                    subAttributes: readonly SCIMDiscoveryAttribute[];
+                    mutability: string;
+                    returned: string;
+                    uniqueness: string;
+                } | {
+                    name: string;
+                    type: string;
+                    multiValued: boolean;
+                    description: string;
+                    required: boolean;
+                    mutability: string;
+                    returned: string;
+                    subAttributes?: undefined;
+                    uniqueness?: undefined;
+                } | {
+                    name: string;
+                    type: string;
+                    multiValued: boolean;
+                    description: string;
+                    required: boolean;
+                    subAttributes: {
+                        name: string;
+                        type: string;
+                        multiValued: boolean;
+                        description: string;
+                        required: boolean;
+                        caseExact: boolean;
+                        mutability: "readWrite" | "readOnly";
+                        returned: string;
+                        uniqueness: "server" | "none";
+                    }[];
+                    mutability: string;
+                    returned: string;
+                    uniqueness: string;
+                })[];
+            } | {
+                meta: {
+                    location: string;
+                    resourceType: string;
+                } | {
+                    location: string;
+                    resourceType: string;
+                } | {
+                    location: string;
+                    resourceType: string;
+                };
+                id: string;
+                schemas: string[];
+                name: string;
+                description: string;
+                attributes: ({
+                    name: string;
+                    type: string;
+                    multiValued: boolean;
+                    description: string;
+                    required: boolean;
+                    caseExact: boolean;
+                    mutability: "readWrite" | "readOnly";
+                    returned: string;
+                    uniqueness: "server" | "none";
+                } | {
+                    name: string;
+                    type: string;
+                    multiValued: boolean;
+                    description: string;
+                    required: boolean;
+                    subAttributes: ({
+                        name: string;
+                        type: string;
+                        multiValued: boolean;
+                        description: string;
+                        required: boolean;
+                        caseExact: boolean;
+                        mutability: "readWrite" | "readOnly";
+                        returned: string;
+                        uniqueness: "server" | "none";
+                    } | {
+                        name: string;
+                        type: string;
+                        referenceTypes: string[];
+                        multiValued: boolean;
+                        description: string;
+                        required: boolean;
+                        caseExact: boolean;
+                        mutability: string;
+                        returned: string;
+                        uniqueness: string;
+                    })[];
+                    mutability: string;
+                    returned: string;
+                    uniqueness: string;
+                })[];
+            })[];
+        }>;
+        getSCIMSchema: import("better-call").StrictEndpoint<"/scim/v2/Schemas/:schemaId", {
+            method: "GET";
+            metadata: Record<string, unknown>;
+        }, {
+            meta: {
+                location: string;
+                resourceType: string;
+            } | {
+                location: string;
+                resourceType: string;
+            } | {
+                location: string;
+                resourceType: string;
+            };
+            id: string;
+            schemas: string[];
+            name: string;
+            description: string;
+            attributes: ({
+                name: string;
+                type: string;
+                multiValued: boolean;
+                description: string;
+                required: boolean;
+                caseExact: boolean;
+                mutability: string;
+                returned: string;
+                uniqueness: string;
+                subAttributes?: undefined;
+            } | {
+                name: string;
+                type: string;
+                multiValued: boolean;
+                description: string;
+                required: boolean;
+                mutability: string;
+                returned: string;
+                uniqueness: string;
+                subAttributes: ({
+                    name: string;
+                    type: string;
+                    multiValued: boolean;
+                    description: string;
+                    required: boolean;
+                    caseExact: boolean;
+                    mutability: string;
+                    returned: string;
+                    uniqueness: string;
+                    referenceTypes?: undefined;
+                    canonicalValues?: undefined;
+                } | {
+                    name: string;
+                    type: string;
+                    referenceTypes: string[];
+                    multiValued: boolean;
+                    description: string;
+                    required: boolean;
+                    caseExact: boolean;
+                    mutability: string;
+                    returned: string;
+                    uniqueness: string;
+                    canonicalValues?: undefined;
+                } | {
+                    name: string;
+                    type: string;
+                    multiValued: boolean;
+                    description: string;
+                    required: boolean;
+                    caseExact: boolean;
+                    canonicalValues: string[];
+                    mutability: string;
+                    returned: string;
+                    uniqueness: string;
+                    referenceTypes?: undefined;
+                })[];
+                caseExact?: undefined;
+            })[];
+        } | {
+            meta: {
+                location: string;
+                resourceType: string;
+            } | {
+                location: string;
+                resourceType: string;
+            } | {
+                location: string;
+                resourceType: string;
+            };
+            id: string;
+            schemas: string[];
+            name: string;
+            description: string;
+            attributes: ({
+                name: string;
+                type: string;
+                multiValued: boolean;
+                description: string;
+                required: boolean;
+                caseExact: boolean;
+                mutability: "readWrite" | "readOnly";
+                returned: string;
+                uniqueness: "server" | "none";
+            } | {
+                name: string;
+                type: string;
+                multiValued: boolean;
+                description: string;
+                required: boolean;
+                subAttributes: readonly SCIMDiscoveryAttribute[];
+                mutability: string;
+                returned: string;
+                uniqueness: string;
+            } | {
+                name: string;
+                type: string;
+                multiValued: boolean;
+                description: string;
+                required: boolean;
+                mutability: string;
+                returned: string;
+                subAttributes?: undefined;
+                uniqueness?: undefined;
+            } | {
+                name: string;
+                type: string;
+                multiValued: boolean;
+                description: string;
+                required: boolean;
+                subAttributes: {
+                    name: string;
+                    type: string;
+                    multiValued: boolean;
+                    description: string;
+                    required: boolean;
+                    caseExact: boolean;
+                    mutability: "readWrite" | "readOnly";
+                    returned: string;
+                    uniqueness: "server" | "none";
+                }[];
+                mutability: string;
+                returned: string;
+                uniqueness: string;
+            })[];
+        } | {
+            meta: {
+                location: string;
+                resourceType: string;
+            } | {
+                location: string;
+                resourceType: string;
+            } | {
+                location: string;
+                resourceType: string;
+            };
+            id: string;
+            schemas: string[];
+            name: string;
+            description: string;
+            attributes: ({
+                name: string;
+                type: string;
+                multiValued: boolean;
+                description: string;
+                required: boolean;
+                caseExact: boolean;
+                mutability: "readWrite" | "readOnly";
+                returned: string;
+                uniqueness: "server" | "none";
+            } | {
+                name: string;
+                type: string;
+                multiValued: boolean;
+                description: string;
+                required: boolean;
+                subAttributes: ({
+                    name: string;
+                    type: string;
+                    multiValued: boolean;
+                    description: string;
+                    required: boolean;
+                    caseExact: boolean;
+                    mutability: "readWrite" | "readOnly";
+                    returned: string;
+                    uniqueness: "server" | "none";
+                } | {
+                    name: string;
+                    type: string;
+                    referenceTypes: string[];
+                    multiValued: boolean;
+                    description: string;
+                    required: boolean;
+                    caseExact: boolean;
+                    mutability: string;
+                    returned: string;
+                    uniqueness: string;
+                })[];
+                mutability: string;
+                returned: string;
+                uniqueness: string;
+            })[];
+        }>;
+        getSCIMResourceTypes: import("better-call").StrictEndpoint<"/scim/v2/ResourceTypes", {
+            method: "GET";
+            metadata: Record<string, unknown>;
+        }, {
+            schemas: string[];
+            totalResults: number;
+            startIndex: number;
+            itemsPerPage: number;
+            Resources: ({
+                meta: {
+                    location: string;
+                    resourceType: string;
+                } | {
+                    location: string;
+                    resourceType: string;
+                };
+                schemas: string[];
+                id: string;
+                name: string;
+                endpoint: string;
+                description: string;
+                schema: string;
+            } | {
+                meta: {
+                    location: string;
+                    resourceType: string;
+                } | {
+                    location: string;
+                    resourceType: string;
+                };
+                schemas: string[];
+                id: string;
+                name: string;
+                endpoint: string;
+                description: string;
+                schema: "urn:ietf:params:scim:schemas:core:2.0:User";
+                schemaExtensions: {
+                    schema: "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User";
+                    required: false;
+                }[];
+            })[];
+        }>;
+        getSCIMResourceType: import("better-call").StrictEndpoint<"/scim/v2/ResourceTypes/:resourceTypeId", {
+            method: "GET";
+            metadata: Record<string, unknown>;
+        }, {
+            meta: {
+                location: string;
+                resourceType: string;
+            } | {
+                location: string;
+                resourceType: string;
+            };
+            schemas: string[];
+            id: string;
+            name: string;
+            endpoint: string;
+            description: string;
+            schema: string;
+        } | {
+            meta: {
+                location: string;
+                resourceType: string;
+            } | {
+                location: string;
+                resourceType: string;
+            };
+            schemas: string[];
+            id: string;
+            name: string;
+            endpoint: string;
+            description: string;
+            schema: "urn:ietf:params:scim:schemas:core:2.0:User";
+            schemaExtensions: {
+                schema: "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User";
+                required: false;
+            }[];
+        }>;
+        createSCIMManagedConnection: import("better-call").StrictEndpoint<string, {
+            method: "POST";
+            body: import("zod").ZodObject<{
+                scopes: import("zod").ZodReadonly<import("zod").ZodArray<import("zod").ZodEnum<{
+                    "scim.users.read": "scim.users.read";
+                    "scim.users.write": "scim.users.write";
+                    "scim.groups.read": "scim.groups.read";
+                    "scim.groups.write": "scim.groups.write";
+                }>>>;
+                expiresAt: import("zod").ZodDate;
+                creationRequestId: import("zod").ZodString;
+                provisioningDomainId: import("zod").ZodString;
+                actorId: import("zod").ZodString;
+            }, import("zod/v4/core").$strip>;
+            metadata: {
+                noStore: boolean;
+            };
+        }, {
+            connection: SCIMManagedConnection;
+            credential: SCIMManagedCredential;
+            token: string;
+        }>;
+        listSCIMManagedConnections: import("better-call").StrictEndpoint<string, {
+            method: "POST";
+            body: import("zod").ZodObject<{
+                provisioningDomainId: import("zod").ZodString;
+            }, import("zod/v4/core").$strip>;
+        }, {
+            connections: SCIMManagedConnection[];
+        }>;
+        getSCIMManagedConnection: import("better-call").StrictEndpoint<string, {
+            method: "POST";
+            body: import("zod").ZodObject<{
+                connectionId: import("zod").ZodString;
+                provisioningDomainId: import("zod").ZodString;
+            }, import("zod/v4/core").$strip>;
+        }, {
+            connection: SCIMManagedConnection;
+            credentials: SCIMManagedCredential[];
+        }>;
+        rotateSCIMManagedCredential: import("better-call").StrictEndpoint<string, {
+            method: "POST";
+            body: import("zod").ZodObject<{
+                scopes: import("zod").ZodReadonly<import("zod").ZodArray<import("zod").ZodEnum<{
+                    "scim.users.read": "scim.users.read";
+                    "scim.users.write": "scim.users.write";
+                    "scim.groups.read": "scim.groups.read";
+                    "scim.groups.write": "scim.groups.write";
+                }>>>;
+                expiresAt: import("zod").ZodDate;
+                connectionId: import("zod").ZodString;
+                provisioningDomainId: import("zod").ZodString;
+                actorId: import("zod").ZodString;
+            }, import("zod/v4/core").$strip>;
+            metadata: {
+                noStore: boolean;
+            };
+        }, {
+            connection: SCIMManagedConnection;
+            credential: SCIMManagedCredential;
+            token: string;
+        }>;
+        revokeSCIMManagedCredential: import("better-call").StrictEndpoint<string, {
+            method: "POST";
+            body: import("zod").ZodObject<{
+                connectionId: import("zod").ZodString;
+                provisioningDomainId: import("zod").ZodString;
+                credentialId: import("zod").ZodString;
+                actorId: import("zod").ZodString;
+            }, import("zod/v4/core").$strip>;
+        }, {
+            connection: SCIMManagedConnection;
+            credentials: SCIMManagedCredential[];
+        }>;
+        listSCIMManagedConnectionEvents: import("better-call").StrictEndpoint<string, {
+            method: "POST";
+            body: import("zod").ZodObject<{
+                connectionId: import("zod").ZodString;
+                provisioningDomainId: import("zod").ZodString;
+                limit: import("zod").ZodDefault<import("zod").ZodOptional<import("zod").ZodNumber>>;
+                offset: import("zod").ZodDefault<import("zod").ZodOptional<import("zod").ZodNumber>>;
+                sortDirection: import("zod").ZodOptional<import("zod").ZodEnum<{
+                    asc: "asc";
+                    desc: "desc";
+                }>>;
+            }, import("zod/v4/core").$strip>;
+        }, {
+            events: SCIMManagedConnectionEvent[];
+            limit: number;
+            offset: number;
+            total: number;
+        }>;
+        decommissionSCIMManagedConnection: import("better-call").StrictEndpoint<string, {
+            method: "POST";
+            body: import("zod").ZodObject<{
+                connectionId: import("zod").ZodString;
+                provisioningDomainId: import("zod").ZodString;
+                actorId: import("zod").ZodString;
+            }, import("zod/v4/core").$strip>;
+        }, {
+            decommission: {
+                status: "complete";
+                retryAfter: null;
+            };
+            connection: SCIMManagedConnection;
+            credentials: SCIMManagedCredential[];
+        } | {
+            decommission: {
+                connectionId: string;
+                provisioningDomainId: string;
+                status: "reconciling" | "complete";
+                decommissionedAt: Date | null;
+                completedAt: Date | null;
+                retryAfter: Date | null;
+                reconciledUsers: number;
+                batches: number;
+            };
+            connection: SCIMManagedConnection;
+            credentials: SCIMManagedCredential[];
+        }>;
+    };
+    onResponse(response: Response): Promise<{
+        response: Response;
+    } | undefined>;
+    hooks: {
+        before: {
+            matcher: (context: import("better-auth").HookEndpointContext) => boolean;
+            handler: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<void>>;
+        }[];
+        after: {
+            matcher: (context: import("better-auth").HookEndpointContext) => boolean;
+            handler: import("better-call").Middleware<import("better-call").MiddlewareOptions, (inputContext: import("better-call").MiddlewareInputContext<import("better-call").MiddlewareOptions>) => Promise<void>>;
+        }[];
+    };
+    schema: {
+        scimConnectionBinding: {
+            fields: {
+                connectionId: {
+                    type: "string";
+                    required: true;
+                    index: true;
+                };
+                connectionKey: {
+                    type: "string";
+                    required: true;
+                    unique: true;
+                    returned: false;
+                };
+                provisioningDomainId: {
+                    type: "string";
+                    required: true;
+                };
+                createdAt: {
+                    type: "date";
+                    required: true;
+                };
+                decommissionedAt: {
+                    type: "date";
+                    required: false;
+                };
+                decommissionStatus: {
+                    type: "string";
+                    required: true;
+                    defaultValue: string;
+                };
+                decommissionCursorUserId: {
+                    type: "string";
+                    required: false;
+                    returned: false;
+                };
+                decommissionReconciledUserCount: {
+                    type: "number";
+                    required: true;
+                    defaultValue: number;
+                };
+                decommissionBatchCount: {
+                    type: "number";
+                    required: true;
+                    defaultValue: number;
+                };
+                decommissionRevision: {
+                    type: "number";
+                    required: true;
+                    defaultValue: number;
+                    returned: false;
+                };
+                decommissionCompletedAt: {
+                    type: "date";
+                    required: false;
+                };
+                decommissionLeaseId: {
+                    type: "string";
+                    required: false;
+                    returned: false;
+                };
+                decommissionLeaseExpiresAt: {
+                    type: "date";
+                    required: false;
+                    returned: false;
+                };
+            };
+        };
+        scimIdentityTombstone: {
+            fields: {
+                connectionId: {
+                    type: "string";
+                    required: true;
+                    index: true;
+                };
+                provisioningDomainId: {
+                    type: "string";
+                    required: true;
+                    index: true;
+                };
+                externalId: {
+                    type: "string";
+                    required: true;
+                };
+                externalIdKey: {
+                    type: "string";
+                    required: true;
+                    unique: true;
+                    returned: false;
+                };
+                userId: {
+                    type: "string";
+                    required: true;
+                    index: true;
+                    references: {
+                        model: string;
+                        field: string;
+                    };
+                };
+                profile: {
+                    type: "string";
+                    required: true;
+                };
+                deletedAt: {
+                    type: "date";
+                    required: true;
+                };
+            };
+        };
+        scimSubject: {
+            fields: {
+                userId: {
+                    type: "string";
+                    required: true;
+                    unique: true;
+                    references: {
+                        model: string;
+                        field: string;
+                    };
+                };
+                profileSourceId: {
+                    type: "string";
+                    required: false;
+                    index: true;
+                };
+                revision: {
+                    type: "number";
+                    required: true;
+                };
+                createdAt: {
+                    type: "date";
+                    required: true;
+                };
+                updatedAt: {
+                    type: "date";
+                    required: true;
+                };
+            };
+        };
+        scimUser: {
+            fields: {
+                connectionId: {
+                    type: "string";
+                    required: true;
+                    index: true;
+                };
+                provisioningDomainId: {
+                    type: "string";
+                    required: true;
+                    index: true;
+                };
+                userId: {
+                    type: "string";
+                    required: true;
+                    index: true;
+                    references: {
+                        model: string;
+                        field: string;
+                    };
+                };
+                connectionUserKey: {
+                    type: "string";
+                    required: true;
+                    unique: true;
+                    returned: false;
+                };
+                userName: {
+                    type: "string";
+                    required: true;
+                };
+                userNameKey: {
+                    type: "string";
+                    required: true;
+                    unique: true;
+                    returned: false;
+                };
+                primaryEmail: {
+                    type: "string";
+                    required: true;
+                };
+                workEmailValueIndex: {
+                    type: "string";
+                    required: true;
+                    returned: false;
+                };
+                emailValueIndex: {
+                    type: "string";
+                    required: true;
+                    returned: false;
+                };
+                displayName: {
+                    type: "string";
+                    required: true;
+                };
+                formattedName: {
+                    type: "string";
+                    required: true;
+                };
+                givenName: {
+                    type: "string";
+                    required: false;
+                };
+                familyName: {
+                    type: "string";
+                    required: false;
+                };
+                serializedEmails: {
+                    type: "string";
+                    required: true;
+                    returned: false;
+                };
+                serializedAttributes: {
+                    type: "string";
+                    required: false;
+                    returned: false;
+                };
+                externalId: {
+                    type: "string";
+                    required: false;
+                };
+                externalIdKey: {
+                    type: "string";
+                    required: false;
+                    unique: true;
+                    returned: false;
+                };
+                active: {
+                    type: "boolean";
+                    required: true;
+                };
+                orderKey: {
+                    type: "string";
+                    required: true;
+                    unique: true;
+                    returned: false;
+                };
+                createdAt: {
+                    type: "date";
+                    required: true;
+                };
+                updatedAt: {
+                    type: "date";
+                    required: true;
+                };
+            };
+        };
+        scimProjectionGrant: {
+            fields: {
+                connectionId: {
+                    type: "string";
+                    required: true;
+                    index: true;
+                };
+                provisioningDomainId: {
+                    type: "string";
+                    required: true;
+                    index: true;
+                };
+                scimUserId: {
+                    type: "string";
+                    required: true;
+                    index: true;
+                    references: {
+                        model: string;
+                        field: string;
+                    };
+                };
+                userId: {
+                    type: "string";
+                    required: true;
+                    index: true;
+                    references: {
+                        model: string;
+                        field: string;
+                    };
+                };
+                sourceKind: {
+                    type: "string";
+                    required: true;
+                };
+                sourceId: {
+                    type: "string";
+                    required: true;
+                };
+                sourceValue: {
+                    type: "string";
+                    required: false;
+                };
+                role: {
+                    type: "string";
+                    required: true;
+                };
+                grantKey: {
+                    type: "string";
+                    required: true;
+                    unique: true;
+                    returned: false;
+                };
+                createdAt: {
+                    type: "date";
+                    required: true;
+                };
+                updatedAt: {
+                    type: "date";
+                    required: true;
+                };
+            };
+        };
+        scimGroup: {
+            fields: {
+                connectionId: {
+                    type: "string";
+                    required: true;
+                    index: true;
+                };
+                provisioningDomainId: {
+                    type: "string";
+                    required: true;
+                    index: true;
+                };
+                revision: {
+                    type: "number";
+                    required: true;
+                    defaultValue: number;
+                    returned: false;
+                };
+                displayName: {
+                    type: "string";
+                    required: true;
+                };
+                displayNameKey: {
+                    type: "string";
+                    required: true;
+                    unique: true;
+                    returned: false;
+                };
+                externalId: {
+                    type: "string";
+                    required: false;
+                };
+                externalIdKey: {
+                    type: "string";
+                    required: false;
+                    unique: true;
+                    returned: false;
+                };
+                orderKey: {
+                    type: "string";
+                    required: true;
+                    unique: true;
+                    returned: false;
+                };
+                createdAt: {
+                    type: "date";
+                    required: true;
+                };
+                updatedAt: {
+                    type: "date";
+                    required: true;
+                };
+            };
+        };
+        scimGroupMember: {
+            fields: {
+                connectionId: {
+                    type: "string";
+                    required: true;
+                    index: true;
+                };
+                groupId: {
+                    type: "string";
+                    required: true;
+                    index: true;
+                    references: {
+                        model: string;
+                        field: string;
+                    };
+                };
+                scimUserId: {
+                    type: "string";
+                    required: true;
+                    index: true;
+                    references: {
+                        model: string;
+                        field: string;
+                    };
+                };
+                membershipKey: {
+                    type: "string";
+                    required: true;
+                    unique: true;
+                    returned: false;
+                };
+                createdAt: {
+                    type: "date";
+                    required: true;
+                };
+            };
+        };
+        scimManagedConnection?: {
+            readonly fields: {
+                readonly creationRequestId: {
+                    readonly type: "string";
+                    readonly required: true;
+                    readonly unique: true;
+                };
+                readonly connectionId: {
+                    readonly type: "string";
+                    readonly required: true;
+                    readonly unique: true;
+                };
+                readonly provisioningDomainId: {
+                    readonly type: "string";
+                    readonly required: true;
+                    readonly index: true;
+                };
+                readonly status: {
+                    readonly type: "string";
+                    readonly required: true;
+                };
+                readonly revision: {
+                    readonly type: "number";
+                    readonly required: true;
+                    readonly returned: false;
+                };
+                readonly createdAt: {
+                    readonly type: "date";
+                    readonly required: true;
+                };
+                readonly createdBy: {
+                    readonly type: "string";
+                    readonly required: true;
+                };
+                readonly decommissionStartedAt: {
+                    readonly type: "date";
+                    readonly required: false;
+                };
+                readonly decommissionStartedBy: {
+                    readonly type: "string";
+                    readonly required: false;
+                };
+                readonly decommissionedAt: {
+                    readonly type: "date";
+                    readonly required: false;
+                };
+                readonly decommissionedBy: {
+                    readonly type: "string";
+                    readonly required: false;
+                };
+            };
+        } | undefined;
+        scimManagedCredential?: {
+            readonly fields: {
+                readonly connectionRecordId: {
+                    readonly type: "string";
+                    readonly required: true;
+                    readonly index: true;
+                    readonly references: {
+                        readonly model: "scimManagedConnection";
+                        readonly field: "id";
+                        readonly onDelete: "cascade";
+                    };
+                };
+                readonly credentialId: {
+                    readonly type: "string";
+                    readonly required: true;
+                    readonly unique: true;
+                };
+                readonly tokenDigest: {
+                    readonly type: "string";
+                    readonly required: true;
+                    readonly returned: false;
+                };
+                readonly hashVersion: {
+                    readonly type: "string";
+                    readonly required: true;
+                    readonly returned: false;
+                };
+                readonly activeSlotKey: {
+                    readonly type: "string";
+                    readonly required: true;
+                    readonly unique: true;
+                    readonly returned: false;
+                };
+                readonly status: {
+                    readonly type: "string";
+                    readonly required: true;
+                };
+                readonly serializedScopes: {
+                    readonly type: "string";
+                    readonly required: true;
+                    readonly returned: false;
+                };
+                readonly expiresAt: {
+                    readonly type: "date";
+                    readonly required: true;
+                };
+                readonly createdAt: {
+                    readonly type: "date";
+                    readonly required: true;
+                };
+                readonly createdBy: {
+                    readonly type: "string";
+                    readonly required: true;
+                };
+                readonly lastUsedAt: {
+                    readonly type: "date";
+                    readonly required: false;
+                };
+                readonly revokedAt: {
+                    readonly type: "date";
+                    readonly required: false;
+                };
+                readonly revokedBy: {
+                    readonly type: "string";
+                    readonly required: false;
+                };
+                readonly decommissionedAt: {
+                    readonly type: "date";
+                    readonly required: false;
+                };
+            };
+        } | undefined;
+        scimManagedConnectionEvent?: {
+            readonly fields: {
+                readonly connectionRecordId: {
+                    readonly type: "string";
+                    readonly required: true;
+                    readonly index: true;
+                    readonly references: {
+                        readonly model: "scimManagedConnection";
+                        readonly field: "id";
+                        readonly onDelete: "cascade";
+                    };
+                };
+                readonly eventKey: {
+                    readonly type: "string";
+                    readonly required: true;
+                    readonly unique: true;
+                    readonly returned: false;
+                };
+                readonly sequence: {
+                    readonly type: "number";
+                    readonly required: true;
+                };
+                readonly type: {
+                    readonly type: "string";
+                    readonly required: true;
+                };
+                readonly actorId: {
+                    readonly type: "string";
+                    readonly required: true;
+                };
+                readonly credentialId: {
+                    readonly type: "string";
+                    readonly required: false;
+                };
+                readonly createdAt: {
+                    readonly type: "date";
+                    readonly required: true;
+                };
+            };
+        } | undefined;
+    };
+    options: SCIMOptions;
+};
+```
+
 ### `deleteSSOProvider` (const)
 
 ```ts
@@ -3009,6 +11961,12 @@ const deleteSSOProvider: (options?: SSOOptions) => import("better-call").StrictE
 }, {
     success: boolean;
 }>;
+```
+
+### `exchangeOAuthDeviceCode` (function)
+
+```ts
+function exchangeOAuthDeviceCode(input: OAuthExtensionGrantHandlerInput): Promise<OAuthTokenResponse>;
 ```
 
 ### `getSSOProvider` (const)
@@ -3205,6 +12163,56 @@ const listSSOProviders: (options?: SSOOptions) => import("better-call").StrictEn
         spMetadataUrl: string;
     }[];
 }>;
+```
+
+### `mcp$1` (const)
+
+```ts
+const mcp$1: (options: McpOptions) => ReturnType<typeof oauthProvider>;
+```
+
+### `oauthClientMetadataSchema` (const)
+
+```ts
+const oauthClientMetadataSchema: z.ZodObject<{
+    contacts: z.ZodOptional<z.ZodArray<z.ZodString>>;
+    jwks: z.ZodOptional<z.ZodObject<{
+        keys: z.ZodArray<z.ZodRecord<z.ZodString, z.ZodUnknown>>;
+    }, z.core.$strip>>;
+    resources: z.ZodOptional<z.ZodArray<z.ZodString>>;
+    scope: z.ZodOptional<z.ZodString>;
+    redirect_uris: z.ZodOptional<z.ZodArray<z.ZodURL>>;
+    client_name: z.ZodOptional<z.ZodString>;
+    client_uri: z.ZodOptional<z.ZodString>;
+    logo_uri: z.ZodOptional<z.ZodString>;
+    tos_uri: z.ZodOptional<z.ZodString>;
+    policy_uri: z.ZodOptional<z.ZodString>;
+    software_id: z.ZodOptional<z.ZodString>;
+    software_version: z.ZodOptional<z.ZodString>;
+    software_statement: z.ZodOptional<z.ZodString>;
+    post_logout_redirect_uris: z.ZodOptional<z.ZodArray<z.ZodURL>>;
+    backchannel_logout_uri: z.ZodOptional<z.ZodURL>;
+    backchannel_logout_session_required: z.ZodOptional<z.ZodBoolean>;
+    token_endpoint_auth_method: z.ZodOptional<z.ZodString>;
+    jwks_uri: z.ZodOptional<z.ZodString>;
+    grant_types: z.ZodOptional<z.ZodArray<z.ZodString>>;
+    response_types: z.ZodOptional<z.ZodArray<z.ZodEnum<{
+        code: "code";
+    }>>>;
+    application_type: z.ZodOptional<z.ZodEnum<{
+        web: "web";
+        native: "native";
+    }>>;
+    subject_type: z.ZodOptional<z.ZodEnum<{
+        public: "public";
+        pairwise: "pairwise";
+    }>>;
+    dpop_bound_access_tokens: z.ZodOptional<z.ZodBoolean>;
+    client_id: z.ZodString;
+    client_secret: z.ZodOptional<z.ZodString>;
+    client_secret_expires_at: z.ZodOptional<z.ZodNumber>;
+    client_id_issued_at: z.ZodOptional<z.ZodNumber>;
+}, z.core.$loose>;
 ```
 
 ### `parseCertificate` (function)
@@ -3477,6 +12485,561 @@ const requestDomainVerification: (options: SSOOptions) => import("better-call").
 }, {
     domainVerificationToken: string;
 }>;
+```
+
+### `requireMcpAuth$1` (const)
+
+```ts
+const requireMcpAuth$1: <Auth extends {
+    options: BetterAuthOptions;
+    $context: Promise<Pick<AuthContext, "baseURL" | "getPlugin"> & DpopReplayAuthContext>;
+}>(auth: Auth, handler: (request: Request, accessTokenClaims: JWTPayload) => Awaitable<Response>, opts?: RequireMcpAuthOptions) => (req: Request) => Promise<Response>;
+```
+
+### `schema` (const)
+
+```ts
+const schema: {
+    oauthClient: {
+        modelName: string;
+        fields: {
+            clientId: {
+                type: "string";
+                unique: true;
+                required: true;
+            };
+            clientSecret: {
+                type: "string";
+                required: false;
+            };
+            clientDiscoveryId: {
+                type: "string";
+                required: false;
+            };
+            disabled: {
+                type: "boolean";
+                defaultValue: false;
+                required: false;
+            };
+            skipConsent: {
+                type: "boolean";
+                required: false;
+            };
+            enableEndSession: {
+                type: "boolean";
+                required: false;
+            };
+            subjectType: {
+                type: "string";
+                required: false;
+            };
+            scopes: {
+                type: "string[]";
+                required: false;
+            };
+            clientCredentialsScopes: {
+                type: "string[]";
+                required: false;
+                defaultValue: never[];
+            };
+            userId: {
+                type: "string";
+                required: false;
+                references: {
+                    model: string;
+                    field: string;
+                };
+                index: true;
+            };
+            createdAt: {
+                type: "date";
+                required: false;
+            };
+            updatedAt: {
+                type: "date";
+                required: false;
+            };
+            name: {
+                type: "string";
+                required: false;
+            };
+            uri: {
+                type: "string";
+                required: false;
+            };
+            icon: {
+                type: "string";
+                required: false;
+            };
+            contacts: {
+                type: "string[]";
+                required: false;
+            };
+            tos: {
+                type: "string";
+                required: false;
+            };
+            policy: {
+                type: "string";
+                required: false;
+            };
+            softwareId: {
+                type: "string";
+                required: false;
+            };
+            softwareVersion: {
+                type: "string";
+                required: false;
+            };
+            softwareStatement: {
+                type: "string";
+                required: false;
+            };
+            redirectUris: {
+                type: "string[]";
+                required: true;
+            };
+            postLogoutRedirectUris: {
+                type: "string[]";
+                required: false;
+            };
+            backchannelLogoutUri: {
+                type: "string";
+                required: false;
+            };
+            backchannelLogoutSessionRequired: {
+                type: "boolean";
+                required: false;
+            };
+            tokenEndpointAuthMethod: {
+                type: "string";
+                required: false;
+            };
+            applicationType: {
+                type: "string";
+                required: false;
+            };
+            jwks: {
+                type: "string";
+                required: false;
+            };
+            jwksUri: {
+                type: "string";
+                required: false;
+            };
+            grantTypes: {
+                type: "string[]";
+                required: false;
+            };
+            responseTypes: {
+                type: "string[]";
+                required: false;
+            };
+            requirePKCE: {
+                type: "boolean";
+                required: false;
+            };
+            dpopBoundAccessTokens: {
+                type: "boolean";
+                required: false;
+                defaultValue: false;
+            };
+            referenceId: {
+                type: "string";
+                required: false;
+            };
+            metadata: {
+                type: "json";
+                required: false;
+            };
+        };
+    };
+    oauthResource: {
+        modelName: string;
+        fields: {
+            identifier: {
+                type: "string";
+                required: true;
+                unique: true;
+            };
+            name: {
+                type: "string";
+                required: true;
+            };
+            accessTokenTtl: {
+                type: "number";
+                required: false;
+            };
+            refreshTokenTtl: {
+                type: "number";
+                required: false;
+            };
+            signingAlgorithm: {
+                type: "string";
+                required: false;
+            };
+            signingKeyId: {
+                type: "string";
+                required: false;
+            };
+            allowedScopes: {
+                type: "string[]";
+                required: false;
+            };
+            customClaims: {
+                type: "json";
+                required: false;
+            };
+            dpopBoundAccessTokensRequired: {
+                type: "boolean";
+                required: false;
+                defaultValue: false;
+            };
+            disabled: {
+                type: "boolean";
+                required: false;
+                defaultValue: false;
+            };
+            createdAt: {
+                type: "date";
+                required: false;
+            };
+            updatedAt: {
+                type: "date";
+                required: false;
+            };
+            policyVersion: {
+                type: "number";
+                required: false;
+                defaultValue: number;
+            };
+            metadata: {
+                type: "json";
+                required: false;
+            };
+        };
+    };
+    oauthClientResource: {
+        modelName: string;
+        fields: {
+            clientId: {
+                type: "string";
+                required: true;
+                references: {
+                    model: string;
+                    field: string;
+                    onDelete: "cascade";
+                };
+                index: true;
+            };
+            resourceId: {
+                type: "string";
+                required: true;
+                references: {
+                    model: string;
+                    field: string;
+                    onDelete: "cascade";
+                };
+                index: true;
+            };
+            metadata: {
+                type: "json";
+                required: false;
+            };
+            createdAt: {
+                type: "date";
+                required: false;
+            };
+        };
+        indexes: {
+            fields: [
+                string,
+                string
+            ];
+            unique: true;
+        }[];
+    };
+    oauthRefreshToken: {
+        fields: {
+            token: {
+                type: "string";
+                required: true;
+                unique: true;
+            };
+            clientId: {
+                type: "string";
+                required: true;
+                references: {
+                    model: string;
+                    field: string;
+                };
+                index: true;
+            };
+            sessionId: {
+                type: "string";
+                required: false;
+                references: {
+                    model: string;
+                    field: string;
+                    onDelete: "set null";
+                };
+                index: true;
+            };
+            userId: {
+                type: "string";
+                required: true;
+                references: {
+                    model: string;
+                    field: string;
+                };
+                index: true;
+            };
+            referenceId: {
+                type: "string";
+                required: false;
+            };
+            authorizationCodeId: {
+                type: "string";
+                required: false;
+                index: true;
+            };
+            resources: {
+                type: "string[]";
+                required: false;
+            };
+            requestedUserInfoClaims: {
+                type: "string[]";
+                required: false;
+            };
+            expiresAt: {
+                type: "date";
+            };
+            createdAt: {
+                type: "date";
+            };
+            revoked: {
+                type: "date";
+                required: false;
+            };
+            rotatedAt: {
+                type: "date";
+                required: false;
+            };
+            rotationReplayResponse: {
+                type: "string";
+                required: false;
+            };
+            rotationReplayExpiresAt: {
+                type: "date";
+                required: false;
+            };
+            authTime: {
+                type: "date";
+                required: false;
+            };
+            confirmation: {
+                type: "json";
+                required: false;
+            };
+            scopes: {
+                type: "string[]";
+                required: true;
+            };
+        };
+    };
+    oauthAccessToken: {
+        modelName: string;
+        fields: {
+            token: {
+                type: "string";
+                unique: true;
+            };
+            clientId: {
+                type: "string";
+                required: true;
+                references: {
+                    model: string;
+                    field: string;
+                };
+                index: true;
+            };
+            sessionId: {
+                type: "string";
+                required: false;
+                references: {
+                    model: string;
+                    field: string;
+                    onDelete: "set null";
+                };
+                index: true;
+            };
+            userId: {
+                type: "string";
+                required: false;
+                references: {
+                    model: string;
+                    field: string;
+                };
+                index: true;
+            };
+            referenceId: {
+                type: "string";
+                required: false;
+            };
+            authorizationCodeId: {
+                type: "string";
+                required: false;
+                index: true;
+            };
+            resources: {
+                type: "string[]";
+                required: false;
+            };
+            requestedUserInfoClaims: {
+                type: "string[]";
+                required: false;
+            };
+            refreshId: {
+                type: "string";
+                required: false;
+                references: {
+                    model: string;
+                    field: string;
+                };
+                index: true;
+            };
+            expiresAt: {
+                type: "date";
+            };
+            createdAt: {
+                type: "date";
+            };
+            revoked: {
+                type: "date";
+                required: false;
+            };
+            confirmation: {
+                type: "json";
+                required: false;
+            };
+            scopes: {
+                type: "string[]";
+                required: true;
+            };
+        };
+    };
+    oauthConsent: {
+        modelName: string;
+        fields: {
+            clientId: {
+                type: "string";
+                required: true;
+                references: {
+                    model: string;
+                    field: string;
+                };
+                index: true;
+            };
+            userId: {
+                type: "string";
+                required: false;
+                references: {
+                    model: string;
+                    field: string;
+                };
+                index: true;
+            };
+            referenceId: {
+                type: "string";
+                required: false;
+            };
+            resources: {
+                type: "string[]";
+                required: false;
+            };
+            requestedUserInfoClaims: {
+                type: "string[]";
+                required: false;
+            };
+            scopes: {
+                type: "string[]";
+                required: true;
+            };
+            createdAt: {
+                type: "date";
+            };
+            updatedAt: {
+                type: "date";
+            };
+        };
+    };
+    oauthClientAssertion: {
+        modelName: string;
+        fields: {
+            expiresAt: {
+                type: "date";
+                required: true;
+            };
+        };
+    };
+};
+```
+
+### `schema` (const)
+
+```ts
+const schema: {
+    passkey: {
+        fields: {
+            name: {
+                type: "string";
+                required: false;
+            };
+            publicKey: {
+                type: "string";
+                required: true;
+            };
+            userId: {
+                type: "string";
+                references: {
+                    model: string;
+                    field: string;
+                };
+                required: true;
+                index: true;
+            };
+            credentialID: {
+                type: "string";
+                required: true;
+                index: true;
+            };
+            counter: {
+                type: "number";
+                required: true;
+            };
+            deviceType: {
+                type: "string";
+                required: true;
+            };
+            backedUp: {
+                type: "boolean";
+                required: true;
+            };
+            transports: {
+                type: "string";
+                required: false;
+            };
+            createdAt: {
+                type: "date";
+                required: false;
+            };
+            aaguid: {
+                type: "string";
+                required: false;
+            };
+        };
+    };
+};
 ```
 
 ### `signInSSO` (const)

@@ -4,7 +4,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthAdmin } from "../src/admin";
 import { createAuthAdmin } from "../src/admin";
 import { createAuth } from "../src/create-auth";
-import { admin, deviceAuthorization, jwt, oauthProvider, organization, passkey, twoFactor } from "../src/plugins";
+import { admin, deviceAuthorization, jwt, organization, twoFactor } from "../src/plugins";
+import { oauthProvider } from "../src/plugins-oauth-provider";
+import { passkey } from "../src/plugins-passkey";
 
 /**
  * Round-trip behaviour for `createAuthAdmin`, exercised against the real

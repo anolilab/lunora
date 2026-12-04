@@ -19,6 +19,8 @@
         "fallow:health": "fallow health --score"
     },
     "dependencies": {
+        "@better-auth/api-key": "catalog:auth",
+        "@better-auth/passkey": "catalog:auth",
         "@lunora/auth": "workspace:*",
         "@lunora/auth-ui": "workspace:*",
         "@lunora/bindings": "workspace:*",

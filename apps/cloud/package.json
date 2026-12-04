@@ -23,6 +23,8 @@
     },
     "dependencies": {
         "@base-ui/react": "catalog:ui",
+        "@better-auth/oauth-provider": "catalog:auth",
+        "@better-auth/passkey": "catalog:auth",
         "@fontsource-variable/geist": "catalog:ui",
         "@fontsource-variable/geist-mono": "catalog:ui",
         "@hugeicons/core-free-icons": "catalog:ui",

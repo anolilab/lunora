@@ -91,7 +91,7 @@ box that gives you:
 
 ```ts title="lunora/auth.ts"
 import { createAuth } from "@lunora/auth";
-import { passkey } from "@lunora/auth/plugins";
+import { passkey } from "@lunora/auth/plugins/passkey";
 
 export const buildAuth = (env: { AUTH_SECRET: string; DB: unknown }) =>
     createAuth({

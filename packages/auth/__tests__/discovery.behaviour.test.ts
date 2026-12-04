@@ -10,7 +10,9 @@ import { createAuth } from "../src/create-auth";
 import { authDiscoveryPaths, authDiscoveryPathsFor, handleAuthDiscoveryRequest } from "../src/discovery";
 import { createDoAuthWiring } from "../src/do-wiring";
 import { handleAuthRequest } from "../src/handler";
-import { jwt, mcp, oauthProvider } from "../src/plugins";
+import { jwt } from "../src/plugins";
+import { mcp } from "../src/plugins-mcp";
+import { oauthProvider } from "../src/plugins-oauth-provider";
 import createDoStorage from "./helpers/do-storage";
 import createMemoryAuth from "./helpers/memory-auth";
 

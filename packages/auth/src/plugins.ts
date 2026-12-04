@@ -8,6 +8,13 @@
  * `@lunora/auth/plugins` so users don't need to know about better-auth's
  * subpath imports.
  *
+ * # Optional plugins
+ *
+ * Everything here needs only `better-auth`. The plugins that come from their own
+ * `@better-auth/*` package each have a subpath, so an app installs only the ones it
+ * imports: `/plugins/api-key`, `/plugins/cimd`, `/plugins/mcp`, `/plugins/oauth-provider`,
+ * `/plugins/passkey` and `/plugins/scim` (client halves at `.../client`).
+ *
  * # Wiring
  *
  * ```ts
@@ -49,19 +56,6 @@
  */
 
 /**
- * SCIM 2.0 server — directory-driven user provisioning, so an enterprise IdP can
- * create/update/deactivate users without anyone signing in. Users only (no
- * `/Groups`), and deactivation needs the `admin` plugin. See the package docs for
- * the setup and its security-relevant defaults.
- */
-
-// Programmatic API keys: non-session credentials a user or service mints for
-// scripts, CI, and machine clients, with their own expiry, rate limits, and
-// permissions. Its own package rather than a `better-auth/plugins` subpath. Wrapped so
-// the admin plane can read where the keys are stored.
-export { default as apiKey } from "./api-key";
-
-/**
  * Fills a new session's `activeOrganizationId` from the user's memberships, so an
  * org-scoped app opens on an organization after sign-in. Lunora's own.
  */
@@ -76,24 +70,6 @@ export { default as defaultActiveOrganization } from "./default-active-organizat
 export type { InviteOnlyOptions, IssuedSignUpInvitation, SignUpInvitation } from "./invite-only";
 export { inviteOnly } from "./invite-only";
 
-// OAuth-protected Model Context Protocol servers — pairs with `@lunora/mcp`,
-// whose `createAuthedMcpFetchHandler` mounts a Lunora MCP server behind
-// `requireMcpAuth`. better-auth 1.7 moved these out of its core barrel into
-// `@better-auth/mcp` and renamed `withMcpAuth` to `requireMcpAuth`.
-//
-// `mcp` is better-auth's, recording its `resource` so the Lunora worker can serve
-// the protected-resource and authorization-server metadata outside the auth base
-// path. `requireMcpAuth(auth, handler, opts)` protects a route on the SAME
-// deployment as the authorization server: it reads issuer/JWKS defaults off the
-// auth instance. It is Lunora's wrapper, which makes `resource` required —
-// better-auth's `baseURL` default is an audience no `mcp()` token carries.
-// `mcpDiscoveryPaths` names the two `.well-known` paths, for routing them by hand.
-// `createMcpProtectedRequestHandler(options, handler)` is the split-deployment
-// form — a resource server that only holds verification config, no auth
-// instance. It replaced 1.7.0-rc's `mcpHandler`, which the GA release dropped.
-export type { LunoraRequireMcpAuthOptions } from "./mcp-auth";
-export { mcp, mcpDiscoveryPaths, requireMcpAuth } from "./mcp-auth";
-
 /**
  * Publish which plugins and social providers this deployment enabled, at
  * `GET {basePath}/ui-config`, so an auth UI configures itself instead of making
@@ -101,31 +77,6 @@ export { mcp, mcpDiscoveryPaths, requireMcpAuth } from "./mcp-auth";
  */
 export type { UiConfigOptions, UiConfigOrganization, UiConfigPayload } from "./ui-config";
 export { uiConfig } from "./ui-config";
-
-// Client ID Metadata Documents: a client uses an HTTPS URL as its `client_id`, and
-// the authorization server fetches the client's metadata from it instead of
-// requiring registration. This is the client-registration path MCP 2026-07-28 pins
-// (`metadataProfile: "mcp-2026-07-28"`), and how MCP hosts connect to an
-// `mcp()` server unassisted. Opt-in: nothing fetches until you add the plugin.
-// It needs a fetch transport that keeps those fetches on the public internet —
-// `workersCimdFetch()` from `@lunora/auth/cimd/workers` on Cloudflare Workers,
-// the default export of `@lunora/auth/cimd/node` on Node.
-export { cimd } from "@better-auth/cimd";
-export { createMcpProtectedRequestHandler } from "@better-auth/mcp";
-
-// Turn your app into an OAuth/OpenID Connect provider other apps sign in with.
-// Replaces the `oidcProvider` plugin, which better-auth deprecated in 1.6 and
-// removed in 1.7; the factory is named `oauthProvider` in its new home.
-export { oauthProvider } from "@better-auth/oauth-provider";
-// The OAuth device authorization grant (RFC 8628) as an extension to the
-// provider above, for clients with no browser or no keyboard. 1.7 split it out
-// of `oauthProvider` into its own opt-in plugin, so a provider that does not
-// want the device endpoints no longer serves them. Distinct from the
-// `deviceAuthorization` re-export below, which is the device grant for THIS
-// app's own sign-in rather than for third-party OAuth clients.
-export { oauthDeviceAuthorization } from "@better-auth/oauth-provider";
-export { passkey } from "@better-auth/passkey";
-export { scim } from "@better-auth/scim";
 
 // RFC 6750 step-up: the insufficient-scope failure a protected MCP handler throws
 // so `requireMcpAuth` answers 403 with a `WWW-Authenticate` challenge naming the

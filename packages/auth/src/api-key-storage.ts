@@ -14,7 +14,7 @@ const API_KEY_STORAGE = "lunoraApiKeyStorage";
 
 /**
  * The storage configuration of the installed `api-key` plugin, or `undefined` when none is
- * installed or it was not built by the `@lunora/auth/plugins` wrapper (so its storage is unknown).
+ * installed or it was not built by the `@lunora/auth/plugins/api-key` wrapper (so its storage is unknown).
  */
 const apiKeyStorage = (plugins: ReadonlyArray<{ id: string }> | undefined): ReadonlyArray<ApiKeyStorageRecord> | undefined => {
     const plugin = plugins?.find((candidate) => candidate.id === "api-key") as Record<string, unknown> | undefined;

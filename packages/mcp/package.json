@@ -81,6 +81,8 @@
         "@modelcontextprotocol/sdk": "catalog:mcp"
     },
     "devDependencies": {
+        "@better-auth/mcp": "catalog:auth",
+        "@better-auth/oauth-provider": "catalog:auth",
         "@lunora/auth": "^1.0.0-alpha.283",
         "@lunora/x402": "1.0.0-alpha.117",
         "@types/node": "catalog:types",

@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createAuth } from "../src/create-auth";
 import { handleAuthRequest } from "../src/handler";
-import { scim } from "../src/plugins";
 import { sso } from "../src/plugins-enterprise";
+import { scim } from "../src/plugins-scim";
 import authTables from "../src/schema";
 import signInAndCookie from "./_helpers/auth-session";
 

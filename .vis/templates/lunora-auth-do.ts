@@ -21,7 +21,8 @@ import { join } from "node:path";
 import { createTemplate } from "@visulima/vis/generate";
 
 const freshAuthDo = (className: string): string => `import { LunoraAuthDO } from "@lunora/auth";
-import { admin, scim } from "@lunora/auth/plugins";
+import { admin } from "@lunora/auth/plugins";
+import { scim } from "@lunora/auth/plugins/scim";
 
 /**
  * better-auth running inside this object, on the object's own SQLite.
@@ -82,6 +83,7 @@ export default createTemplate({
             files: { lunora: { "auth-do.ts": freshAuthDo(className) } },
             suggestions: [
                 `Created lunora/auth-do.ts with the ${className} class.`,
+                "Install the SCIM plugin it imports, at the same version as your better-auth: `pnpm add @better-auth/scim@<your better-auth version>`. `@lunora/auth/plugins/scim` needs it, and @lunora/auth does not install it for you.",
                 `Re-export it from your worker entry (\`export { ${className} } from "../lunora/auth-do";\`) — that is what makes the config layer add the durable_objects binding and the new_sqlite_classes migration.`,
                 `Point the builder at it: \`.auth({ namespace: (env) => env.AUTH_DO, internalSecret: (env) => env.AUTH_DO_SECRET, options: (env) => ({ ... }) })\`. Pass \`d1\` OR \`namespace\`, never both.`,
                 "Set AUTH_SECRET, AUTH_DO_SECRET and SCIM_TOKEN in .dev.vars (and as deployed secrets).",

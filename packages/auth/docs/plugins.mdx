@@ -20,13 +20,16 @@ better-auth's. Lunora re-exports the factories under
 
 ## Supported plugins
 
-Re-exported from `@lunora/auth/plugins`:
+Re-exported from `@lunora/auth/plugins`, except the six that come from their own
+`@better-auth/*` package. Those have a subpath each, so an app installs only the
+packages for the plugins it imports (see the install table in the package overview).
+Their client halves are at `.../client`, for example
+`@lunora/auth/plugins/passkey/client`:
 
 ```ts
 import {
     admin,
     anonymous,
-    apiKey,
     bearer,
     captcha,
     createAccessControl,
@@ -39,22 +42,21 @@ import {
     jwt,
     lastLoginMethod,
     magicLink,
-    mcp,
     multiSession,
-    oauthDeviceAuthorization,
-    oauthProvider,
     oAuthProxy,
     oneTap,
     oneTimeToken,
     organization,
-    passkey,
     phoneNumber,
-    requireMcpAuth,
-    scim,
     siwe,
     twoFactor,
     username,
 } from "@lunora/auth/plugins";
+import { apiKey } from "@lunora/auth/plugins/api-key";
+import { mcp, requireMcpAuth } from "@lunora/auth/plugins/mcp";
+import { oauthDeviceAuthorization, oauthProvider } from "@lunora/auth/plugins/oauth-provider";
+import { passkey } from "@lunora/auth/plugins/passkey";
+import { scim } from "@lunora/auth/plugins/scim";
 ```
 
 Each factory configures one better-auth feature. Add the ones you want to
@@ -111,7 +113,7 @@ plaintext is returned once, from the call that creates it.
 
 ```ts
 import { createAuth } from "@lunora/auth";
-import { apiKey } from "@lunora/auth/plugins";
+import { apiKey } from "@lunora/auth/plugins/api-key";
 
 createAuth({
     database: lunoraD1Adapter(env.DB),
@@ -130,14 +132,14 @@ the same migration step as the other plugins' tables (see
 [Migrations](#migrations)), and the schema check names it when it is missing.
 
 **Creating and revoking keys** happens over the signed-in session, through the
-client half. Either pass the helper's flag to `lunoraAuthPlugins`, or add
-`apiKeyClient()` yourself:
+client half. Add `apiKeyClient()` from `@lunora/auth/plugins/api-key/client`:
 
 ```ts
 import { createAuthClient } from "better-auth/react";
 import { createLunoraAuthClient } from "@lunora/auth/plugins/client";
+import { apiKeyClient } from "@lunora/auth/plugins/api-key/client";
 
-const authClient = createLunoraAuthClient(createAuthClient, { plugins: { apiKey: true } });
+const authClient = createLunoraAuthClient(createAuthClient, { extraPlugins: [apiKeyClient()] });
 
 const { data, error } = await authClient.apiKey.create({ name: "ci" });
 

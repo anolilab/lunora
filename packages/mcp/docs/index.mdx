@@ -349,7 +349,8 @@ that plugin; the resource server is the handler:
 ```ts
 // lunora/auth.ts
 import { createAuth } from "@lunora/auth";
-import { jwt, mcp } from "@lunora/auth/plugins";
+import { jwt } from "@lunora/auth/plugins";
+import { mcp } from "@lunora/auth/plugins/mcp";
 
 // The canonical protected-resource id (RFC 8707 / RFC 9728). Issued tokens are
 // audience-bound to it. HTTPS, no query or fragment.
@@ -374,7 +375,7 @@ export const auth = createAuth({
 
 ```ts
 // The MCP route.
-import { requireMcpAuth } from "@lunora/auth/plugins";
+import { requireMcpAuth } from "@lunora/auth/plugins/mcp";
 import { createAuthedMcpFetchHandler, mcpTokenScopes } from "@lunora/mcp";
 
 import { auth, mcpResource } from "./auth";
@@ -427,7 +428,7 @@ outside the `/api/auth/*` base path, and a Lunora worker built with `.auth(...)`
 serves them for you: it derives exactly those two paths from the auth options
 (the `resource` of `mcp()`, the issuer's base path) and answers them only when
 an `mcp()` or `oauthProvider()` plugin is configured. Use `mcp` from
-`@lunora/auth/plugins` rather than `@better-auth/mcp`: Lunora's records its
+`@lunora/auth/plugins/mcp` rather than `@better-auth/mcp`: Lunora's records its
 `resource`, which is how the worker knows the first path. Without that record,
 the worker falls back to the provider's only resource, and `createAuth` throws
 `AUTH_MCP_RESOURCE_AMBIGUOUS` when there are several to choose from.
@@ -442,7 +443,7 @@ itself. `mcpDiscoveryPaths(resource)` derives both paths from the resource URL
 (pass the auth `basePath` as a second argument if you changed it):
 
 ```ts
-import { mcpDiscoveryPaths } from "@lunora/auth/plugins";
+import { mcpDiscoveryPaths } from "@lunora/auth/plugins/mcp";
 
 import { auth, mcpResource } from "./auth";
 
@@ -487,7 +488,8 @@ scope="lunora:write", resource_metadata="…"`, which the client's auth layer
 turns into a new authorization for that scope:
 
 ```ts
-import { createInsufficientScopeError, requireMcpAuth } from "@lunora/auth/plugins";
+import { createInsufficientScopeError } from "@lunora/auth/plugins";
+import { requireMcpAuth } from "@lunora/auth/plugins/mcp";
 import { createAuthedMcpFetchHandler } from "@lunora/mcp";
 
 import { auth, mcpResource } from "./auth";
@@ -530,7 +532,9 @@ connect to a server they have never seen. Add the `cimd()` plugin next to
 ```ts
 import { createAuth } from "@lunora/auth";
 import workersCimdFetch from "@lunora/auth/cimd/workers";
-import { cimd, jwt, mcp } from "@lunora/auth/plugins";
+import { jwt } from "@lunora/auth/plugins";
+import { cimd } from "@lunora/auth/plugins/cimd";
+import { mcp } from "@lunora/auth/plugins/mcp";
 
 export const auth = createAuth({
     database: env.DB,

@@ -41,16 +41,33 @@ Part of the [Lunora](https://github.com/anolilab/lunora) framework — a type-sa
 ## Install
 
 ```sh
-npm install @lunora/auth
+npm install @lunora/auth better-auth @better-auth/core
 ```
 
 ```sh
-yarn add @lunora/auth
+yarn add @lunora/auth better-auth @better-auth/core
 ```
 
 ```sh
-pnpm add @lunora/auth
+pnpm add @lunora/auth better-auth @better-auth/core
 ```
+
+`better-auth` and `@better-auth/core` are peer dependencies (`>=1.7.16 <2.0.0-0`): your app picks the version, and the floor is the 1.7.16 security release. The `@better-auth/*` plugin packages are optional peers too, so install only the ones whose subpath you import, **at the same version as `better-auth`**. Mixing versions fails at import, for example `No matching export in "@better-auth/core" for import "redactSecondaryStorageErrors"` when a newer plugin sits beside an older core.
+
+| Import                                                                | Also install                                       |
+| --------------------------------------------------------------------- | -------------------------------------------------- |
+| `@lunora/auth`, `@lunora/auth/plugins`, `@lunora/auth/plugins/client` | nothing                                            |
+| `@lunora/auth/plugins/api-key` and `.../client`                       | `@better-auth/api-key`                             |
+| `@lunora/auth/plugins/cimd`, `@lunora/auth/cimd/node`                 | `@better-auth/cimd`, `@better-auth/oauth-provider` |
+| `@lunora/auth/plugins/mcp`                                            | `@better-auth/mcp`, `@better-auth/oauth-provider`  |
+| `@lunora/auth/plugins/oauth-provider` and `.../client`                | `@better-auth/oauth-provider`                      |
+| `@lunora/auth/plugins/passkey` and `.../client`                       | `@better-auth/passkey`                             |
+| `@lunora/auth/plugins/scim`                                           | `@better-auth/scim`                                |
+| `@lunora/auth/plugins/enterprise` and `.../client`                    | `@better-auth/sso`                                 |
+
+Install each at your `better-auth` version, for example
+`pnpm add @better-auth/passkey@<your better-auth version>`: a plugin built for a newer
+core fails to link against an older one.
 
 ## Usage
 
