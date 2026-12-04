@@ -2,6 +2,7 @@ import { LunoraError } from "@lunora/errors";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { defineStep } from "../src/define-step";
+import { isNonRetryableError } from "../src/errors";
 import { createWorkflowRunContext } from "../src/run-context";
 import type { RunFunctionOptions, WorkflowEventLike, WorkflowStepConfigLike, WorkflowStepLike } from "../src/types";
 
@@ -154,12 +155,15 @@ describe("ctx.run — a DISPATCH_IN_PROGRESS decline", () => {
             });
         };
 
-        it.each([2_147_483_648, Number.NaN, -1])("rejects timeoutMs %j with VALIDATION_ERROR inside a short step, without dispatching", async (timeoutMs) => {
-            expect.assertions(2);
+        it.each([2_147_483_648, Number.NaN, -1])("fails the step for good on timeoutMs %j, without dispatching", async (timeoutMs) => {
+            expect.assertions(3);
 
             const fetchImpl = vi.fn<typeof fetch>();
+            const error: unknown = await runCharge(fetchImpl, { timeout: "5 seconds" }, { timeoutMs }).catch((error_: unknown) => error_);
 
-            await expect(runCharge(fetchImpl, { timeout: "5 seconds" }, { timeoutMs })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+            // The same value fails every attempt, so the engine must not retry the step.
+            expect(isNonRetryableError(error)).toBe(true);
+            expect((error as Error).cause).toMatchObject({ code: "VALIDATION_ERROR" });
             expect(fetchImpl).not.toHaveBeenCalled();
         });
 
