@@ -75,6 +75,34 @@ describe("public_mutation_without_ratelimit", () => {
         });
     });
 
+    it("names the durable dbRateLimit path for an action, and the action detail only for an action", () => {
+        expect.assertions(3);
+
+        const [action, mutation] = publicMutationWithoutRatelimit.run({
+            procedureProtections: [procedure({ exportName: "share", kind: "action" }), procedure({ exportName: "save" })],
+            schema: schema(),
+        });
+
+        expect(action?.detail).toContain("dbRateLimit");
+        expect(mutation?.detail).not.toContain("dbRateLimit");
+        expect(publicMutationWithoutRatelimit.remediation).toContain("dbRateLimit");
+    });
+
+    it("warns a sensitive mutation that a thrown handler refunds the unit", () => {
+        expect.assertions(5);
+
+        const [login, save] = publicMutationWithoutRatelimit.run({
+            procedureProtections: [procedure({ exportName: "login" }), procedure({ exportName: "save" })],
+            schema: schema(),
+        });
+
+        expect(login?.detail).toContain("refunds the unit");
+        expect(login?.detail).toContain("make this mutation internal");
+        expect(publicMutationWithoutRatelimit.remediation).toContain('table: "ratelimit_buckets"');
+        expect(save?.detail).not.toContain("refunds the unit");
+        expect(publicMutationWithoutRatelimit.remediation).toContain("rolls the consumed unit back");
+    });
+
     it("does not call a benign write auth-sensitive on a substring match", () => {
         expect.assertions(2);
 
