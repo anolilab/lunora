@@ -18,12 +18,12 @@
 import type { PaymentAdapter } from "../adapter";
 import { LunoraPaymentError } from "../errors";
 import { asRecord, readBoolean, readNumber, readString, readStrings } from "../json";
-import { addMoney, compareMoney, fromMoneyJSON, money, toMoneyJSON, zeroMoney } from "../money";
+import { addMoney, compareMoney, fromMoneyJSON, money, subtractMoney, toMoneyJSON, zeroMoney } from "../money";
 import type { PaymentAction } from "../state-machine";
 import { nextPaymentState } from "../state-machine";
 import type { Money, PaymentSession, PaymentState, Subscription, SubscriptionState } from "../types";
 import { assertWebhookSecret, signStandardWebhook, verifyStandardWebhook } from "../webhook";
-import { subscriptionEvent } from "./dev-events";
+import { isActionAvailable, subscriptionEvent } from "./dev-events";
 import type { PreparedDevEvent } from "./dev-http";
 import { createDevHttp } from "./dev-http";
 import type { CustomerRecord, PaymentRecord, SubscriptionRecord } from "./dev-records";
@@ -179,6 +179,36 @@ const withRefund = (record: PaymentRecord, refundId: string, amount: Money): { b
             state: compareMoney(refunded, fromMoneyJSON(record.capturedAmount)) >= 0 ? "refunded" : "partially_refunded",
         },
     };
+};
+
+/**
+ * The amount a refund event adds, or `undefined` to refund the rest. An absolute amount is the refunded total to date, as
+ * the app's sync reads it, so only its increase is new; it must grow and stay within what was captured.
+ */
+const refundIncrement = (record: PaymentRecord, data: DevEventData, remaining: Money): Money | undefined => {
+    if (data.amount === undefined) {
+        return undefined;
+    }
+
+    if (data.amountKind !== "absolute") {
+        if (compareMoney(data.amount, zeroMoney(data.amount.currency)) <= 0) {
+            throw invalid("a dev refund needs an amount above zero");
+        }
+
+        return data.amount;
+    }
+
+    const increment = subtractMoney(data.amount, fromMoneyJSON(record.refundedAmount));
+
+    if (compareMoney(increment, zeroMoney(increment.currency)) <= 0) {
+        throw invalid("an absolute dev refund total must exceed the total refunded so far");
+    }
+
+    if (compareMoney(increment, remaining) > 0) {
+        throw invalid("an absolute dev refund total cannot exceed what was captured");
+    }
+
+    return increment;
 };
 
 const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymentProvider => {
@@ -363,14 +393,16 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
             throw new LunoraPaymentError("INVALID_TRANSITION", `dev payment "${sessionId}" has nothing left to refund`);
         }
 
-        if (data.amount !== undefined && compareMoney(data.amount, zeroMoney(data.amount.currency)) <= 0) {
-            throw invalid("a dev refund needs an amount above zero");
-        }
-
+        const absolute = data.amountKind === "absolute";
+        const increment = refundIncrement(existing, data, remaining);
         const refundId = data.refundId ?? newId("re");
-        const { booked, record } = withRefund(existing, refundId, data.amount ?? remaining);
+        const { booked, record } = withRefund(existing, refundId, increment ?? remaining);
 
-        return { at, commit: async () => stores.payments.put(sessionId, { ...record, updatedAt: at }), data: { ...data, amount: booked, refundId } };
+        return {
+            at,
+            commit: async () => stores.payments.put(sessionId, { ...record, updatedAt: at }),
+            data: { ...data, amount: absolute ? data.amount : booked, refundId },
+        };
     };
 
     /** An event that reports something the provider keeps no state for. */
@@ -486,6 +518,13 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
             assertSeats(quantity);
 
             const amount = input.mode === "payment" ? priceFor(input.priceId, quantity) : undefined;
+            // A retried request carries the same key, and gets the checkout it already made rather than a second payable one.
+            const known = input.idempotencyKey === undefined ? undefined : await stores.checkoutKeys.get(input.idempotencyKey);
+
+            if (known !== undefined) {
+                return { id: known.checkoutId, provider: "dev", url: `${pagesUrl}/checkout/${known.checkoutId}` };
+            }
+
             const id = newId("co");
 
             await stores.checkouts.put(id, {
@@ -499,6 +538,10 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
                 status: "open",
                 successUrl: input.successUrl,
             });
+
+            if (input.idempotencyKey !== undefined) {
+                await stores.checkoutKeys.put(input.idempotencyKey, { checkoutId: id });
+            }
 
             return { id, provider: "dev", url: `${pagesUrl}/checkout/${id}` };
         },
@@ -586,7 +629,15 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
             return { ...toPayment(await stores.payments.getOrThrow(input.sessionId)), refundId, refundedAmount: amount };
         },
 
-        resumeSubscription: async (subscriptionId) => changeSubscription(subscriptionId, (record) => subscriptionEvent("resume", record)),
+        resumeSubscription: async (subscriptionId) =>
+            changeSubscription(subscriptionId, (record) => {
+                // Only a paused subscription or a pending period-end cancel has anything to resume.
+                if (!isActionAvailable("resume", record)) {
+                    throw new LunoraPaymentError("INVALID_TRANSITION", `dev subscription "${subscriptionId}" is ${record.state} with nothing to resume`);
+                }
+
+                return subscriptionEvent("resume", record);
+            }),
 
         updateSubscription: async (subscriptionId, patch) =>
             changeSubscription(subscriptionId, (record) => subscriptionEvent("change", record, { priceId: patch.priceId, quantity: patch.quantity })),

@@ -92,6 +92,8 @@ const recordStore = <T>(state: DevPaymentState, kind: string): RecordStore<T> =>
 };
 
 interface DevStores {
+    /** Keyed by the facade's outbound idempotency key, so a retried checkout request returns the checkout it already made. */
+    readonly checkoutKeys: RecordStore<{ readonly checkoutId: string }>;
     readonly checkouts: RecordStore<CheckoutRecord>;
     /** Keyed by reference id; {@link customerIdFor} derives the customer id from it, so no reverse index is kept. */
     readonly customers: RecordStore<CustomerRecord>;
@@ -102,6 +104,7 @@ interface DevStores {
 
 const createDevStores = (state: DevPaymentState): DevStores => {
     return {
+        checkoutKeys: recordStore<{ readonly checkoutId: string }>(state, "checkout-key"),
         checkouts: recordStore<CheckoutRecord>(state, "checkout"),
         customers: recordStore<CustomerRecord>(state, "customer"),
         payments: recordStore<PaymentRecord>(state, "payment"),

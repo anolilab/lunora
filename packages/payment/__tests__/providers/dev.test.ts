@@ -257,6 +257,29 @@ describe("dev payment provider", () => {
             await expect(subscriptionField(h, ids.subscriptionId, "priceIds")).resolves.toStrictEqual(["price_team", "price_addon"]);
         });
 
+        it("returns the same checkout for a retried request with the same idempotency key", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+            const request = { mode: "subscription", priceId: "price_pro", referenceId: "user_1", successUrl: SUCCESS } as const;
+            const first = await h.provider.adapter.createCheckout({ ...request, idempotencyKey: "key_1" });
+            const retried = await h.provider.adapter.createCheckout({ ...request, idempotencyKey: "key_1" });
+            const other = await h.provider.adapter.createCheckout({ ...request, idempotencyKey: "key_2" });
+
+            expect(retried).toStrictEqual(first);
+            expect(other.id).not.toBe(first.id);
+        });
+
+        it("refuses to resume a subscription that is not paused and has no pending cancel", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+            const ids = await subscribe(h);
+
+            await expect(h.provider.adapter.resumeSubscription(ids.subscriptionId)).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
+            await expect(h.provider.adapter.getSubscriptionStatus(ids.subscriptionId)).resolves.toMatchObject({ cancelAtPeriodEnd: false, state: "active" });
+        });
+
         it("rejects a seat count that is not a whole number without emitting anything", async () => {
             expect.assertions(2);
 
@@ -756,6 +779,25 @@ describe("dev payment provider", () => {
             await h.provider.emit(paymentEvent("payment.captured"));
 
             await expect(paymentState(h, "pay_1")).resolves.toBe("captured");
+        });
+
+        it("books only the increase of an absolute refund total, as the app's sync reads it", async () => {
+            expect.assertions(4);
+
+            const h = harness();
+            const absolute = (minorUnits: number, refundId: string) =>
+                ({ data: { amount: money(minorUnits, "USD"), amountKind: "absolute", refundId, sessionId: "pay_1" }, type: "payment.refunded" }) as const;
+
+            await h.provider.emit(paymentEvent("payment.captured"));
+            await h.provider.emit(absolute(400, "re_1"));
+            await h.provider.emit(absolute(1000, "re_2"));
+
+            const held = await h.provider.adapter.getPaymentStatus("pay_1");
+
+            expect(held.refundedAmount).toStrictEqual(money(1000, "USD"));
+            expect(held.bookedRefunds?.map((refund) => refund.amount)).toStrictEqual([money(400, "USD"), money(600, "USD")]);
+            await expect(h.provider.emit(absolute(900, "re_3"))).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+            await expect(h.provider.emit(absolute(1600, "re_4"))).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
         });
 
         it("captures a failed payment through the adapter, as the event path does", async () => {
