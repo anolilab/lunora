@@ -88,6 +88,19 @@ describe("public_mutation_without_ratelimit", () => {
         expect(publicMutationWithoutRatelimit.remediation).toContain("dbRateLimit");
     });
 
+    it("warns a sensitive mutation that a thrown handler refunds the unit", () => {
+        expect.assertions(3);
+
+        const [login, save] = publicMutationWithoutRatelimit.run({
+            procedureProtections: [procedure({ exportName: "login" }), procedure({ exportName: "save" })],
+            schema: schema(),
+        });
+
+        expect(login?.detail).toContain("refunds the unit");
+        expect(save?.detail).not.toContain("refunds the unit");
+        expect(publicMutationWithoutRatelimit.remediation).toContain("rolls the consumed unit back");
+    });
+
     it("does not call a benign write auth-sensitive on a substring match", () => {
         expect.assertions(2);
 
