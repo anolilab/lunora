@@ -485,6 +485,10 @@ not stored, so a large answer costs a cache miss rather than a failed action.
   or Durable Object needed).
 - `@lunora/server/drizzle`: drizzle's SQLite schema-definition surface, used by
   the generated `_generated/drizzle.*` files.
+- `@lunora/server/otel`: `createOtelTracer(ctx)`, which adapts a handler's `ctx`
+  into an `@opentelemetry/api` `Tracer`. A library instrumented against the OTel
+  API (for example an AI SDK's `experimental_telemetry`) then emits real
+  `ctx.trace` spans instead of spans to the no-op global provider a Worker has.
 - `@lunora/server/data-model` / `@lunora/server/types`: type-only helpers.
 
 ## API reference
