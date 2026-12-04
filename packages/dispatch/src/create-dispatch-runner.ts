@@ -581,6 +581,7 @@ const createDispatchRunner = (options: DispatchRunnerOptions): DispatchRunFuncti
 
 export type { DeclinedMessageContext, DeclinedMessageLike };
 export {
+    assertTimeoutMs,
     createDispatchRunner,
     DEFAULT_DISPATCH_TIMEOUT_MS,
     DEFAULT_QUEUE_MAX_RETRIES,

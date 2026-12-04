@@ -42,7 +42,7 @@
  * have ended; the next attempt resumes the wait.
  */
 // eslint-disable-next-line import/no-extraneous-dependencies -- @lunora/dispatch is a devDependency on purpose: packem inlines it into this bundle, so it is not a published runtime dep
-import { DEFAULT_DISPATCH_TIMEOUT_MS, DISPATCH_CLAIM_CEILING_MS, isDispatchDecline } from "@lunora/dispatch";
+import { assertTimeoutMs, DEFAULT_DISPATCH_TIMEOUT_MS, DISPATCH_CLAIM_CEILING_MS, isDispatchDecline } from "@lunora/dispatch";
 
 import type { ArgsOf, FunctionReference } from "../../../shared/function-reference";
 import type { RunFunctionOptions, WorkflowRunFunction, WorkflowStepConfigLike } from "./types";
@@ -117,7 +117,12 @@ const waitOutDeclines =
                 // Every dispatch under a deadline, the first included, gets the shorter of what
                 // the caller asked for (or the runner's 30s default) and what the step has left,
                 // so it cannot outlive the step.
+                // Checked before the deadline clamps it: a clamped value would pass the runner's own
+                // check, so an out-of-range request would run instead of failing.
                 const wanted = options?.timeoutMs ?? DEFAULT_DISPATCH_TIMEOUT_MS;
+
+                assertTimeoutMs("@lunora/workflow", wanted);
+
                 const left = deadline === undefined ? Number.POSITIVE_INFINITY : Math.max(0, deadline - Date.now());
                 const bounded = left < wanted ? { ...options, timeoutMs: left } : options;
 

@@ -154,6 +154,15 @@ describe("ctx.run — a DISPATCH_IN_PROGRESS decline", () => {
             });
         };
 
+        it.each([2_147_483_648, Number.NaN, -1])("rejects timeoutMs %j with VALIDATION_ERROR inside a short step, without dispatching", async (timeoutMs) => {
+            expect.assertions(2);
+
+            const fetchImpl = vi.fn<typeof fetch>();
+
+            await expect(runCharge(fetchImpl, { timeout: "5 seconds" }, { timeoutMs })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+            expect(fetchImpl).not.toHaveBeenCalled();
+        });
+
         it("bounds the first dispatch by the step's remaining time even when a longer timeoutMs is requested", async () => {
             expect.assertions(1);
 
