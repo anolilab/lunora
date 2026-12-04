@@ -440,12 +440,14 @@ const readLocalEnv = (
     try {
         // A worker started from another config (`--config`, `cloudflare({ configPath })`) boots with that file's `vars`;
         // a missing one is wrangler's to report.
-        const config =
-            configPath === findWranglerFile(projectRoot) || !existsSync(configPath)
-                ? wrangler
-                : (readWranglerJsonc<WranglerConfig>(configPath).parsed ?? wrangler);
+        const isAlternate = configPath !== findWranglerFile(projectRoot) && existsSync(configPath);
+        const alternate = isAlternate ? readWranglerJsonc<WranglerConfig>(configPath).parsed : undefined;
+        const env = resolveLocalWorkerEnv({ config: alternate ?? wrangler, configPath, environment, projectRoot });
 
-        return { env: resolveLocalWorkerEnv({ config, configPath, environment, projectRoot }) };
+        // The fallback stays, but the check would otherwise run on vars the worker never boots with, unannounced.
+        return isAlternate && alternate === undefined
+            ? { env, warning: `could not parse ${configPath} as JSONC — the LUNORA_ORIGIN_URL check used the project wrangler config instead.` }
+            : { env };
     } catch (error: unknown) {
         // A file-system error carries a `code`; the flag check throws a plain `Error`.
         if (error instanceof Error && typeof (error as NodeJS.ErrnoException).code === "string") {
