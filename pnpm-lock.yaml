@@ -1358,6 +1358,9 @@ importers:
       '@aws-sdk/s3-request-presigner':
         specifier: 3.1179.0
         version: 3.1179.0
+      '@better-auth/passkey':
+        specifier: catalog:auth
+        version: 1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0))(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-auth@1.7.29(0bac7d80385f5cd1f50e3ce3c215b416))(better-call@1.4.6(zod@4.6.7))(nanostores@1.3.0)
       '@bufbuild/protobuf':
         specifier: 2.17.0
         version: 2.17.0
@@ -1497,6 +1500,12 @@ importers:
       '@base-ui/react':
         specifier: catalog:ui
         version: 1.9.0(@types/react@19.3.3)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@better-auth/oauth-provider':
+        specifier: catalog:auth
+        version: 1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0))(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-auth@1.7.29(0bac7d80385f5cd1f50e3ce3c215b416))(better-call@1.4.6(zod@4.6.7))
+      '@better-auth/passkey':
+        specifier: catalog:auth
+        version: 1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0))(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-auth@1.7.29(0bac7d80385f5cd1f50e3ce3c215b416))(better-call@1.4.6(zod@4.6.7))(nanostores@1.3.0)
       '@fontsource-variable/geist':
         specifier: catalog:ui
         version: 5.3.0
@@ -2000,6 +2009,12 @@ importers:
 
   apps/playground:
     dependencies:
+      '@better-auth/api-key':
+        specifier: catalog:auth
+        version: 1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0))(@better-auth/utils@0.5.1)(better-auth@1.7.29(b7aec209a0ff4f4b30f8f1fe6ea8f2ed))(better-call@1.4.6(zod@4.6.7))
+      '@better-auth/passkey':
+        specifier: catalog:auth
+        version: 1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0))(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-auth@1.7.29(b7aec209a0ff4f4b30f8f1fe6ea8f2ed))(better-call@1.4.6(zod@4.6.7))(nanostores@1.3.0)
       '@lunora/auth':
         specifier: workspace:*
         version: link:../../packages/auth
@@ -4621,6 +4636,12 @@ importers:
         specifier: catalog:mcp
         version: 1.32.2(@cfworker/json-schema@4.1.7)(supports-color@10.2.2)(zod@4.6.7)
     devDependencies:
+      '@better-auth/mcp':
+        specifier: catalog:auth
+        version: 1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0))(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-auth@1.7.29(388f3859555b871872fc01a0910528bc))(better-call@1.4.6(zod@4.6.7))
+      '@better-auth/oauth-provider':
+        specifier: catalog:auth
+        version: 1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0))(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-auth@1.7.29(388f3859555b871872fc01a0910528bc))(better-call@1.4.6(zod@4.6.7))
       '@lunora/auth':
         specifier: workspace:*
         version: link:../auth
@@ -26822,6 +26843,14 @@ snapshots:
       better-call: 1.4.6(zod@4.6.7)
       zod: 4.6.7
 
+  '@better-auth/api-key@1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0))(@better-auth/utils@0.5.1)(better-auth@1.7.29(b7aec209a0ff4f4b30f8f1fe6ea8f2ed))(better-call@1.4.6(zod@4.6.7))':
+    dependencies:
+      '@better-auth/core': 1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0)
+      '@better-auth/utils': 0.5.1
+      better-auth: 1.7.29(b7aec209a0ff4f4b30f8f1fe6ea8f2ed)
+      better-call: 1.4.6(zod@4.6.7)
+      zod: 4.6.7
+
   '@better-auth/cimd@1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0))(@better-auth/oauth-provider@1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0))(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-auth@1.7.29(388f3859555b871872fc01a0910528bc))(better-call@1.4.6(zod@4.6.7)))(better-auth@1.7.29(388f3859555b871872fc01a0910528bc))(better-call@1.4.6(zod@4.6.7))':
     dependencies:
       '@better-auth/core': 1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0)
@@ -26905,6 +26934,16 @@ snapshots:
       '@better-auth/core': 1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0)
       '@better-auth/utils': 0.5.1
 
+  '@better-auth/oauth-provider@1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0))(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-auth@1.7.29(0bac7d80385f5cd1f50e3ce3c215b416))(better-call@1.4.6(zod@4.6.7))':
+    dependencies:
+      '@better-auth/core': 1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0)
+      '@better-auth/utils': 0.5.1
+      '@better-fetch/fetch': 1.3.3
+      better-auth: 1.7.29(0bac7d80385f5cd1f50e3ce3c215b416)
+      better-call: 1.4.6(zod@4.6.7)
+      jose: 6.2.18
+      zod: 4.6.7
+
   '@better-auth/oauth-provider@1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0))(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-auth@1.7.29(388f3859555b871872fc01a0910528bc))(better-call@1.4.6(zod@4.6.7))':
     dependencies:
       '@better-auth/core': 1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0)
@@ -26915,6 +26954,18 @@ snapshots:
       jose: 6.2.18
       zod: 4.6.7
 
+  '@better-auth/passkey@1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0))(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-auth@1.7.29(0bac7d80385f5cd1f50e3ce3c215b416))(better-call@1.4.6(zod@4.6.7))(nanostores@1.3.0)':
+    dependencies:
+      '@better-auth/core': 1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0)
+      '@better-auth/utils': 0.5.1
+      '@better-fetch/fetch': 1.3.3
+      '@simplewebauthn/browser': 13.3.0
+      '@simplewebauthn/server': 13.3.3
+      better-auth: 1.7.29(0bac7d80385f5cd1f50e3ce3c215b416)
+      better-call: 1.4.6(zod@4.6.7)
+      nanostores: 1.3.0
+      zod: 4.6.7
+
   '@better-auth/passkey@1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0))(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-auth@1.7.29(388f3859555b871872fc01a0910528bc))(better-call@1.4.6(zod@4.6.7))(nanostores@1.3.0)':
     dependencies:
       '@better-auth/core': 1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0)
@@ -26923,6 +26974,18 @@ snapshots:
       '@simplewebauthn/browser': 13.3.0
       '@simplewebauthn/server': 13.3.3
       better-auth: 1.7.29(388f3859555b871872fc01a0910528bc)
+      better-call: 1.4.6(zod@4.6.7)
+      nanostores: 1.3.0
+      zod: 4.6.7
+
+  '@better-auth/passkey@1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0))(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-auth@1.7.29(b7aec209a0ff4f4b30f8f1fe6ea8f2ed))(better-call@1.4.6(zod@4.6.7))(nanostores@1.3.0)':
+    dependencies:
+      '@better-auth/core': 1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.3.0)
+      '@better-auth/utils': 0.5.1
+      '@better-fetch/fetch': 1.3.3
+      '@simplewebauthn/browser': 13.3.0
+      '@simplewebauthn/server': 13.3.3
+      better-auth: 1.7.29(b7aec209a0ff4f4b30f8f1fe6ea8f2ed)
       better-call: 1.4.6(zod@4.6.7)
       nanostores: 1.3.0
       zod: 4.6.7

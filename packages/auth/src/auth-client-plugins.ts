@@ -25,6 +25,7 @@
  * client plugin without its server half (or vice-versa) leaves those actions
  * untyped/unavailable.
  */
+import { LunoraError } from "@lunora/errors";
 import {
     adminClient,
     anonymousClient,
@@ -96,7 +97,31 @@ const PLUGIN_FACTORIES: Record<keyof LunoraAuthPluginToggles, () => LunoraAuthCl
     lastLoginMethod: lastLoginMethodClient,
 };
 
+/**
+ * Toggles that used to install a client plugin from an optional package. The key is read from
+ * an untyped config at runtime (a JS file, a variable that dodged the excess-property check),
+ * where silently ignoring it would leave the app without the plugin and no hint why.
+ */
+const MOVED_TOGGLES = {
+    apiKey: ["apiKeyClient", "@lunora/auth/plugins/api-key/client"],
+    oauthProvider: ["oauthProviderClient", "@lunora/auth/plugins/oauth-provider/client"],
+    passkey: ["passkeyClient", "@lunora/auth/plugins/passkey/client"],
+} as const;
+
+const assertNoMovedToggles = (toggles: object): void => {
+    for (const [toggle, [factory, subpath]] of Object.entries(MOVED_TOGGLES)) {
+        if ((toggles as Record<string, unknown>)[toggle]) {
+            throw new LunoraError(
+                "BAD_REQUEST",
+                `The "${toggle}" toggle was removed because its client plugin comes from an optional package. Import { ${factory} } from "${subpath}" and pass it in \`extraPlugins\`.`,
+            );
+        }
+    }
+};
+
 const lunoraAuthPlugins = (toggles: LunoraAuthPluginToggles = {}): LunoraAuthClientPlugin[] => {
+    assertNoMovedToggles(toggles);
+
     const plugins: LunoraAuthClientPlugin[] = [];
 
     for (const key of Object.keys(PLUGIN_FACTORIES) as (keyof LunoraAuthPluginToggles)[]) {

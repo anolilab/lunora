@@ -10,7 +10,7 @@ import { join } from "@visulima/path";
 import { detectPackageManager, installArgsFor } from "../../util/detect-package-manager";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
-import { confirmDepMutation, resolveDepRange, resolvePinnedDepVersions } from "./apply";
+import { confirmDepMutation, planFamilySpecifiers, resolveDepRange, resolvePinnedDepVersions } from "./apply";
 import { buildRegistryIndex, collectCatalog } from "./catalog";
 import safe from "./display";
 import { readItemFile, reconcileItems } from "./reconcile";
@@ -261,6 +261,13 @@ const runAddCommand = async (options: AddCommandOptions): Promise<AddCommandResu
             return { ...empty, data };
         }
 
+        // The app's `better-auth` specifier decides every `@better-auth/*` version this
+        // plan adds. Resolved before the prompt and any write, so a refusal changes nothing.
+        const familySpecifiers = planFamilySpecifiers(
+            items.map((item) => item.manifest),
+            cwd,
+        );
+
         // --- Confirm package.json mutation (if any item adds deps) ---
         const confirmation = await confirmDepMutation(items, options);
 
@@ -275,7 +282,7 @@ const runAddCommand = async (options: AddCommandOptions): Promise<AddCommandResu
         }
 
         // --- Reconcile ---
-        const { bindings, deps, skipped, written } = reconcileItems(items, cwd, logger, { overwrite: options.overwrite, pinnedVersions });
+        const { bindings, deps, skipped, written } = reconcileItems(items, cwd, logger, { familySpecifiers, overwrite: options.overwrite, pinnedVersions });
 
         reportAddResult(items, deps, written.length, skipped.length, logger, cwd);
 

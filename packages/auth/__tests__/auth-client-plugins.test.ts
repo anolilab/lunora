@@ -222,3 +222,25 @@ describe("lunoraSessionSync", () => {
         expect(heard).toStrictEqual([1, 2]);
     });
 });
+
+describe("removed toggles", () => {
+    it.each([
+        ["apiKey", "@lunora/auth/plugins/api-key/client"],
+        ["oauthProvider", "@lunora/auth/plugins/oauth-provider/client"],
+        ["passkey", "@lunora/auth/plugins/passkey/client"],
+    ])("throws for a truthy `%s` toggle, naming the subpath and `extraPlugins`", (toggle, subpath) => {
+        expect.assertions(2);
+
+        // Held in a variable, so the excess-property check never sees it.
+        const legacy: Record<string, boolean> = { [toggle]: true };
+
+        expect(() => lunoraAuthPlugins(legacy)).toThrow(subpath);
+        expect(() => createLunoraAuthClient((options) => options, { plugins: legacy })).toThrow(/extraPlugins/u);
+    });
+
+    it("ignores a legacy toggle that is switched off", () => {
+        expect.assertions(1);
+
+        expect(lunoraAuthPlugins({ passkey: false } as Record<string, boolean>)).toStrictEqual([]);
+    });
+});

@@ -118,7 +118,7 @@ const mcpResourceOf = (plugin: PluginLike): string | undefined => {
     if (resources.length > 1 && Array.isArray(provider?.clientRegistrationDefaultResources)) {
         throw new LunoraError(
             "AUTH_MCP_RESOURCE_AMBIGUOUS",
-            `@lunora/auth cannot tell which of the provider's resources (${resources.join(", ")}) is the MCP resource. Use \`mcp\` from "@lunora/auth/plugins", which records it, and pass the plugin object as is.`,
+            `@lunora/auth cannot tell which of the provider's resources (${resources.join(", ")}) is the MCP resource. Use \`mcp\` from "@lunora/auth/plugins/mcp", which records it, and pass the plugin object as is.`,
         );
     }
 

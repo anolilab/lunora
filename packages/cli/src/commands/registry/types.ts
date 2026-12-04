@@ -159,9 +159,10 @@ type ReconcileOutcome = { kind: "skipped" | "written"; path: string };
  * Per-run reconcile modifiers. `pinnedVersions` is the plan's resolved
  * dependency-name → concrete-version map (see `resolvePinnedDepVersions`), so
  * `workspace:*` ranges land in package.json as the exact published version the
- * CLI's release channel currently points at rather than a floating dist-tag.
+ * CLI's release channel currently points at rather than a floating dist-tag. `familySpecifiers` is the
+ * plan's `@better-auth/*` package → specifier map, resolved before anything is written.
  */
-type ReconcileOptions = { diff?: boolean; overwrite?: boolean; pinnedVersions?: ReadonlyMap<string, string> };
+type ReconcileOptions = { diff?: boolean; familySpecifiers?: ReadonlyMap<string, string>; overwrite?: boolean; pinnedVersions?: ReadonlyMap<string, string> };
 
 /** An empty (no-op) command result; spread to set a non-zero `code`. */
 const emptyResult = (): AddCommandResult => {

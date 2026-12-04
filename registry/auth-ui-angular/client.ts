@@ -85,6 +85,10 @@ const authBaseUrl = (): string | undefined => {
     return undefined;
 };
 
+// `passkey` and `oauthProvider` are not toggles of the helper: their client plugins
+// come from their own packages and go in `extraPlugins` below.
+const { oauthProvider: withOAuthProvider, passkey: withPasskey, ...standardPlugins } = AUTH_PLUGINS;
+
 export const authClient = createLunoraAuthClient(createAuthClient, {
     baseURL: authBaseUrl(),
     /*
@@ -102,9 +106,9 @@ export const authClient = createLunoraAuthClient(createAuthClient, {
     },
     // These two client plugins come from their own packages, so they are added here
     // rather than through the `plugins` toggles.
-    extraPlugins: [...(AUTH_PLUGINS.passkey ? [passkeyClient()] : []), ...(AUTH_PLUGINS.oauthProvider ? [oauthProviderClient()] : [])],
+    extraPlugins: [...(withPasskey ? [passkeyClient()] : []), ...(withOAuthProvider ? [oauthProviderClient()] : [])],
     oneTapClientId: ONE_TAP_CLIENT_ID,
-    plugins: AUTH_PLUGINS,
+    plugins: standardPlugins,
 });
 
 registerAuthClientPlugins(authClient, { ...AUTH_PLUGINS, oneTap: ONE_TAP_CLIENT_ID !== undefined });
