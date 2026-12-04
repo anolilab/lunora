@@ -1023,8 +1023,8 @@ interface ReadAuthAuditOptions {
 interface SchemaOwnedAuthSettings {
     backfills?: AuthBackfills;
     provision: NonNullable<PrepareAuthDataOptions["provision"]>;
-    schemaBinding?: object | null;
     schema: AuthOwnershipSchema;
+    schemaBinding?: object | null;
 }
 ```
 
