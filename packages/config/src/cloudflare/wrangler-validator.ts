@@ -12,6 +12,7 @@
  * `{ problems, wranglerPath }` shape kept for backward compatibility.
  */
 
+import type { LocalWorkerEnv } from "../local-worker-env";
 import type { SchemaInfo } from "../schema-info";
 import { MERGED_DURABLE_OBJECT } from "../worker-entry";
 import {
@@ -127,16 +128,16 @@ interface WranglerValidationContext {
     environment?: string;
 
     /**
-     * What the local dev worker boots with beyond `vars` (`.dev.vars` / `.env`). Only a
+     * What the local dev worker boots with (`vars` merged with `.dev.vars` / `.env`). Only a
      * dev front-end supplies it: a deploy never ships those files.
      */
-    localVariables?: Readonly<Record<string, unknown>>;
+    localEnv?: LocalWorkerEnv;
 }
 
 const validateWranglerConfigWithLocalEnv = (
     wranglerInput: WranglerConfig | undefined,
     schema: SchemaInfo | undefined,
-    { environment, localVariables }: WranglerValidationContext,
+    { environment, localEnv }: WranglerValidationContext,
 ): WranglerValidationReport => {
     const errors: string[] = [];
     const warnings: string[] = [];
@@ -241,7 +242,7 @@ const validateWranglerConfigWithLocalEnv = (
     validateCache(wrangler, errors);
     validateExports(wrangler, errors);
     validateCorsVariables(wrangler, errors);
-    validateSchedulerOrigin(wrangler, environment, warnings, { localVariables });
+    validateSchedulerOrigin(wrangler, environment, warnings, { localEnv });
 
     return { errors, valid: errors.length === 0, warnings };
 };

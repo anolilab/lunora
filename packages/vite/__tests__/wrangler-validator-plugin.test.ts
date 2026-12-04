@@ -317,6 +317,42 @@ describe("wrangler-validator-plugin", () => {
         });
     });
 
+    describe("the local dev env", () => {
+        it("reads .dev.vars beside the cloudflare plugin's configPath", async () => {
+            expect.assertions(2);
+
+            writeSchema(SCHEMA_NO_GLOBAL);
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                WRANGLER_WITHOUT_D1.replace(
+                    '[{ "name": "SHARD", "class_name": "ShardDO" }]',
+                    '[{ "name": "SHARD", "class_name": "ShardDO" }, { "name": "SCHEDULER", "class_name": "SchedulerDO" }]',
+                ).replace('["ShardDO"]', '["ShardDO", "SchedulerDO"]'),
+                "utf8",
+            );
+            mkdirSync(join(workdir, "config"));
+            writeFileSync(join(workdir, "config", ".dev.vars"), `LUNORA_ORIGIN_URL=${JSON.stringify("http://localhost:5173")}\n`, "utf8");
+
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+            const originWarnings = (): string[] =>
+                warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes("LUNORA_ORIGIN_URL"));
+
+            try {
+                await runHooks(wranglerValidatorPlugin(makeOptions(workdir)));
+
+                // Beside the default config there is no `.dev.vars`, so the var is unset.
+                expect(originWarnings()).toHaveLength(1);
+
+                warn.mockClear();
+                await runHooks(wranglerValidatorPlugin({ ...makeOptions(workdir), cloudflare: { configPath: "config/wrangler.jsonc" } }));
+
+                expect(originWarnings()).toStrictEqual([]);
+            } finally {
+                warn.mockRestore();
+            }
+        });
+    });
+
     describe("vite preview", () => {
         it("validates nothing under preview, which resolves as a `serve` command", async () => {
             expect.assertions(1);

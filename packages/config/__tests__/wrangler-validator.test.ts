@@ -328,7 +328,7 @@ describe("wrangler-validator", () => {
                 // put` value, and kill the dev server on the run that wrote the binding.
                 expect(report.valid).toBe(true);
                 expect(originWarnings(report)).toHaveLength(1);
-                expect(originWarnings(report)[0]).toContain(`vars.${ORIGIN_VAR} is unset`);
+                expect(originWarnings(report)[0]).toContain(`${ORIGIN_VAR} is not set in the wrangler config (vars)`);
             });
 
             it("stays silent once the var carries a non-empty value", () => {

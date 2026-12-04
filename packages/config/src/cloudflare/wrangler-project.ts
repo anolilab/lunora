@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 
 import type { DiscoveryCache } from "../discovery-cache";
+import type { LocalWorkerEnv } from "../local-worker-env";
 import { activeWranglerEnvironment, resolveLocalWorkerEnv } from "../local-worker-env";
 import join from "../path";
 import type { SchemaInfo } from "../schema-info";
@@ -47,6 +48,19 @@ interface WranglerProjectValidationOptions {
      * so `lunora deploy` / `doctor` must keep warning on a var that exists only there.
      */
     includeLocalEnv?: boolean;
+
+    /**
+     * Where the dev worker's wrangler config lives when it is not the one validated
+     * (`cloudflare({ configPath })`, `wrangler dev --config`): `.dev.vars` and `.env*` are read beside it.
+     * Only read with `includeLocalEnv`.
+     */
+    localConfigPath?: string;
+
+    /**
+     * The wrangler environment the dev worker is started with (`wrangler dev --env`), when
+     * that is not `environment`. Defaults to `environment`, then `CLOUDFLARE_ENV`. Only read with `includeLocalEnv`.
+     */
+    localEnvironment?: string;
     projectRoot: string;
     schemaDir?: string;
 }
@@ -413,18 +427,30 @@ const collectMissingEntryWarning = (location: WorkerEntryLocation): string[] => 
 /**
  * The env the dev worker boots with, read the way wrangler reads it. Advisory: a
  * malformed `CLOUDFLARE_*` flag makes wrangler refuse to start with its own
- * message, so this check falls back to `wrangler.jsonc` alone instead of adding a second one.
+ * message, so that case falls back to `wrangler.jsonc` alone instead of adding a
+ * second one. A local file that cannot be read (a directory, no permission) is
+ * reported, because treating it as absent would name the wrong cause.
  */
-const readLocalVariables = (
+const readLocalEnv = (
     wrangler: WranglerConfig,
-    wranglerPath: string,
+    configPath: string,
     projectRoot: string,
     environment: string | undefined,
-): Record<string, unknown> | undefined => {
+): { env: LocalWorkerEnv | undefined; warning?: string } => {
     try {
-        return resolveLocalWorkerEnv({ config: wrangler, configPath: wranglerPath, environment, projectRoot }).env;
-    } catch {
-        return undefined;
+        return { env: resolveLocalWorkerEnv({ config: wrangler, configPath, environment, projectRoot }) };
+    } catch (error: unknown) {
+        // A file-system error carries a `code`; the flag check throws a plain `Error`.
+        if (error instanceof Error && typeof (error as NodeJS.ErrnoException).code === "string") {
+            const { path } = error as NodeJS.ErrnoException;
+
+            return {
+                env: undefined,
+                warning: `could not read ${path ?? "the local dev env file"} (${error.message}) — the LUNORA_ORIGIN_URL check ignored the local dev env and used the wrangler config alone, and wrangler dev refuses a file it cannot read.`,
+            };
+        }
+
+        return { env: undefined };
     }
 };
 
@@ -480,11 +506,21 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
     // reports the actionable error elsewhere, but a complete miss is hard to debug.
     const { error: schemaError, info: schemaInfo } = discoverSchemaInfo(options.projectRoot, schemaDirectory, options.cache);
     // The environment the report validates is the one whose files the dev worker reads.
-    const localVariables =
+    const local =
         options.includeLocalEnv === true
-            ? readLocalVariables(wrangler, wranglerPath, options.projectRoot, options.environment ?? activeWranglerEnvironment())
+            ? readLocalEnv(
+                  wrangler,
+                  options.localConfigPath ?? wranglerPath,
+                  options.projectRoot,
+                  options.localEnvironment ?? options.environment ?? activeWranglerEnvironment(),
+              )
             : undefined;
-    const report = validateWranglerConfigWithLocalEnv(wrangler, schemaInfo, { environment: options.environment, localVariables });
+    const localEnv = local?.env;
+    const report = validateWranglerConfigWithLocalEnv(wrangler, schemaInfo, { environment: options.environment, localEnv });
+
+    if (local?.warning !== undefined) {
+        report.warnings.push(local.warning);
+    }
 
     if (schemaError !== undefined) {
         report.warnings.push(`schema parse failed in ${schemaDirectory}/schema.ts: ${schemaError}`);
@@ -521,7 +557,7 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
         if (existsSync(join(options.projectRoot, schemaDirectory, GENERATED_DIRECTORY, "scheduler.ts"))) {
             validateSchedulerOrigin(resolvedWrangler, options.environment, report.warnings, {
                 host: "the merged LunoraDO hosts the scheduler",
-                localVariables,
+                localEnv,
             });
         }
     }

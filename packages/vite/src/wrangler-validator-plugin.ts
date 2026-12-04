@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
 
 import type { DiscoveryCache } from "@lunora/config";
 import { lunoraLine } from "@lunora/config";
@@ -70,8 +71,17 @@ const wranglerValidatorPlugin = (options: ResolvedLunoraPluginOptions, discovery
     const validate = (): void => {
         // Shared with `@lunora/rspack` — same rules, same messages, only the
         // closing remedy differs.
+        // `cloudflare({ configPath })` moves the config the dev worker boots from, and wrangler reads
+        // `.dev.vars` / `.env*` beside it.
+        const configPath = options.cloudflare === false ? undefined : (options.cloudflare as { configPath?: unknown }).configPath;
+
         assertWranglerSatisfiesSchema(
-            { ...options, cache: discovery, includeLocalEnv: !isBuild },
+            {
+                ...options,
+                cache: discovery,
+                includeLocalEnv: !isBuild,
+                localConfigPath: typeof configPath === "string" ? resolve(options.projectRoot, configPath) : undefined,
+            },
             (message) => {
                 // eslint-disable-next-line no-console -- runs in `configResolved`, before Vite's logger reaches plugins
                 console.warn(message);

@@ -24,6 +24,12 @@ interface AssertWranglerOptions {
     /** Dev front-ends only: count `.dev.vars` / `.env*` vars as set — see the project validator options. */
     includeLocalEnv?: boolean;
 
+    /** Where the dev worker's wrangler config lives, when not the validated one — see the project validator options. */
+    localConfigPath?: string;
+
+    /** The wrangler environment the dev worker is started with — see the project validator options. */
+    localEnvironment?: string;
+
     /** Absolute path to the project root holding `wrangler.jsonc`. */
     projectRoot: string;
 
@@ -46,6 +52,8 @@ const assertWranglerSatisfiesSchema = (options: AssertWranglerOptions, warn: (me
     const result = validateWranglerProject({
         cache: options.cache,
         includeLocalEnv: options.includeLocalEnv,
+        localConfigPath: options.localConfigPath,
+        localEnvironment: options.localEnvironment,
         projectRoot: options.projectRoot,
         schemaDir: options.schemaDir,
     });
