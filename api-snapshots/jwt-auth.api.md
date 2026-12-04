@@ -145,12 +145,6 @@ const firstToken: (...sources: TokenSource[]) => TokenSource;
 const headerToken: (name: string) => TokenSource;
 ```
 
-### `httpsOrigin` (const)
-
-```ts
-const httpsOrigin: (value: string, name: string) => string;
-```
-
 ### `jwtIdentityResolver` (const)
 
 ```ts
@@ -161,12 +155,6 @@ const jwtIdentityResolver: (options: JwtIdentityResolverOptions) => JwtIdentityR
 
 ```ts
 const jwtVerifier: (options: JwtVerifierOptions) => JwtVerifier;
-```
-
-### `nonEmpty` (const)
-
-```ts
-const nonEmpty: (value: unknown) => string | undefined;
 ```
 
 ### `supabase` (const)
