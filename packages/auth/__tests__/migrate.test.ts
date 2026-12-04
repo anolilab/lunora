@@ -277,7 +277,7 @@ describe("ensureMigrated", () => {
     });
 
     it("keeps a declared `account.issuer` when the schema is served from another binding, and says so once", async () => {
-        expect.assertions(4);
+        expect.assertions(5);
 
         mockGetMigrations.mockReset();
         mockGetMigrations.mockResolvedValue(makeMigrations() as never);
@@ -301,6 +301,12 @@ describe("ensureMigrated", () => {
         // The same database, or none given, says nothing.
         error.mockClear();
         await ensureMigrated({ options: { database: fakeD1(seedLegacyAccount()) } }, { schema });
+
+        expect(error.mock.calls.some((call) => /different binding objects/u.test(String(call[0])))).toBe(false);
+
+        // No `.global()` binding resolved (`null`): nothing to point the auth binding at, so no mismatch line either.
+        error.mockClear();
+        await ensureMigrated({ options: { database: fakeD1(seedLegacyAccount()) } }, { schema, schemaDatabase: null });
 
         expect(error.mock.calls.some((call) => /different binding objects/u.test(String(call[0])))).toBe(false);
     });

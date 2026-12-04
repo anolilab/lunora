@@ -177,7 +177,9 @@ export const ensureMigrated = async (auth: LunoraAuth | { options: LunoraAuthOpt
 
     if (
         settings.schema !== undefined &&
+        // `null` means no `.global()` binding resolved: `createSchemaOwnedAuth` already says so, and there is no second binding to blame.
         settings.schemaDatabase !== undefined &&
+        settings.schemaDatabase !== null &&
         settings.schemaDatabase !== given.database &&
         schemaDeclaresAccountIssuer(settings.schema, resolveAuthOptions(given)) &&
         !reportedKept.has(given)
