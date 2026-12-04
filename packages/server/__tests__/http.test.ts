@@ -67,6 +67,24 @@ describe("httpAction", () => {
         await expect(response.json()).resolves.toMatchObject({ code: "PAYLOAD_TOO_LARGE" });
     });
 
+    it("sends a thrown LunoraError's data, so a 429 carries its retry hint", async () => {
+        expect.assertions(2);
+
+        const app = httpRouter();
+
+        app.post(
+            "/raw",
+            httpAction(() => {
+                throw new LunoraError("TOO_MANY_REQUESTS", "slow down", { data: { retryAfterMs: 1500 } });
+            }),
+        );
+
+        const response = await app.fetch(new Request("https://x/raw", { method: "POST" }), { __lunoraCtx: context });
+
+        expect(response.status).toBe(429);
+        await expect(response.json()).resolves.toMatchObject({ code: "TOO_MANY_REQUESTS", data: { retryAfterMs: 1500 } });
+    });
+
     it("still lets anything that is not a LunoraError escape to the host", async () => {
         expect.assertions(1);
 
