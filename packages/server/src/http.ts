@@ -307,6 +307,26 @@ const httpRouter = (): LunoraHttpApp => {
     const app = new Hono<LunoraHttpEnv>();
     const hasRoute = routeMatcher(app);
     const use = app.use.bind(app);
+    const add = app.router.add.bind(app.router);
+
+    // Every route method lands here. Hono's own refusal names neither the router nor the fix, and under `vite dev` it
+    // surfaces as a 500 on every request: a hot update re-runs the module that adds the route, while the module that
+    // built this router stays cached with a matcher it already compiled.
+    app.router.add = (...arguments_: Parameters<typeof add>) => {
+        try {
+            add(...arguments_);
+        } catch (error) {
+            if (error instanceof Error && error.message.includes("matcher is already built")) {
+                throw new LunoraError(
+                    "INTERNAL_SERVER_ERROR",
+                    `httpRouter(): cannot add ${arguments_[0]} ${arguments_[1]} after the router has served a request. Add every route before the first request; a module that adds routes to a router another module built must build its own instead (e.g. export a function that returns a fresh httpRouter()), or a dev-server hot update will hit this until restart.`,
+                    { cause: error },
+                );
+            }
+
+            throw error;
+        }
+    };
 
     httpRouters.add(app);
 
