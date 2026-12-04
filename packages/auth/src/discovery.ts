@@ -149,21 +149,30 @@ const authDiscoveryPaths = (options: LunoraAuthOptions): ReadonlyArray<string> =
     return [...new Set([...resourcePaths, authorizationServerPath(issuerPath)])];
 };
 
-/** Per declaration object: one isolate's `options(env)` is fixed, so derive it once. */
-const pathsByDeclaration = new WeakMap<object, ReadonlyArray<string>>();
+/** Per options object (or, for an older `app.ts`, per `.auth()` declaration): an app's options are fixed for the isolate, so derive them once. */
+const pathsByOptions = new WeakMap<object, ReadonlyArray<string>>();
 
 /**
- * Derive {@link authDiscoveryPaths} for an `.auth()` declaration, memoised on the
- * declaration object. A generated worker builds its options again for every new
- * `env` object, and calling `options(env)` each time would rebuild every plugin.
+ * Derive {@link authDiscoveryPaths} for the isolate's resolved options, memoised on the options object. Also accepts the older `(declaration, env)` call. A
+ * generated worker builds its options again for every new `env` object; deriving each time would re-walk every plugin.
  */
-const authDiscoveryPathsFor = <Env>(declaration: { options: (env: Env) => LunoraAuthOptions }, env: Env): ReadonlyArray<string> => {
-    let paths = pathsByDeclaration.get(declaration);
+const authDiscoveryPathsFor = <Env>(source: LunoraAuthOptions | { options: (env: Env) => LunoraAuthOptions }, env?: Env): ReadonlyArray<string> => {
+    // An `app.ts` written by an older codegen passes the `.auth()` declaration and the env, and its `options` returns synchronously.
+    // Reading it that way keeps such a worker serving its discovery documents; the memo is then on the declaration, as it was.
+    // Read the memo first: calling the declaration's `options(env)` rebuilds every plugin, so a cache hit must not.
+    const cached = pathsByOptions.get(source);
 
-    if (paths === undefined) {
-        paths = authDiscoveryPaths(declaration.options(env));
-        pathsByDeclaration.set(declaration, paths);
+    if (cached !== undefined) {
+        return cached;
     }
+
+    const options =
+        typeof (source as { options?: unknown }).options === "function"
+            ? (source as { options: (env: Env | undefined) => LunoraAuthOptions }).options(env)
+            : (source as LunoraAuthOptions);
+    const paths = authDiscoveryPaths(options);
+
+    pathsByOptions.set(source, paths);
 
     return paths;
 };

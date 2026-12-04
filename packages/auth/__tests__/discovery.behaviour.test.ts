@@ -258,18 +258,19 @@ describe("discovery through createWorker, DO mode", () => {
     });
 
     // A generated worker builds its options again for every new `env`. The paths
-    // codegen passes come from `authDiscoveryPathsFor`, so the declaration's
-    // `options(env)` — which rebuilds every plugin — runs once, not per request.
+    // codegen passes come from `authDiscoveryPathsFor`, memoised on the options
+    // object the app awaited once, so the plugins are walked once, not per request.
     it("derives the paths once across many framework-mode requests", async () => {
         expect.assertions(2);
 
         const authDo = new LunoraAuthDO({ storage: createDoStorage(new DatabaseSync(":memory:")) }, () => mcpOptions(), { internalSecret: INTERNAL_SECRET });
-        const declaration = { options: vi.fn<(env: unknown) => LunoraAuthOptions>(() => mcpOptions()) };
+        const resolved = mcpOptions();
+        const derive = vi.fn<typeof authDiscoveryPathsFor>(authDiscoveryPathsFor);
         const worker = withFrameworkWorker(
             () => new Response(null, { status: 404 }),
-            (env) => {
+            () => {
                 const wiring = createDoAuthWiring({
-                    discoveryPaths: authDiscoveryPathsFor(declaration, env),
+                    discoveryPaths: derive(resolved),
                     internalSecret: INTERNAL_SECRET,
                     namespace: {
                         get: () => {
@@ -286,6 +287,30 @@ describe("discovery through createWorker, DO mode", () => {
         const responses = await Promise.all([PRM_PATH, AS_PATH, PRM_PATH, AS_PATH, PRM_PATH].map(async (path) => await get(worker, path)));
 
         expect(responses.map((response) => response.status)).toStrictEqual([200, 200, 200, 200, 200]);
+        expect(new Set(derive.mock.results.map((result) => result.value)).size).toBe(1);
+    });
+
+    // An `app.ts` written by an older codegen calls `authDiscoveryPathsFor(declaration, env)`; reading its paths as
+    // empty would silently stop the discovery documents from reaching the auth object.
+    it("still reads the paths from an older `(declaration, env)` call", () => {
+        expect.assertions(2);
+
+        const declaration = { options: vi.fn<(env: unknown) => LunoraAuthOptions>(() => mcpOptions()) };
+        const env = {};
+        const fromOptions = authDiscoveryPathsFor(mcpOptions());
+
+        expect(authDiscoveryPathsFor(declaration, env)).toStrictEqual(fromOptions);
+        expect(declaration.options).toHaveBeenCalledWith(env);
+    });
+
+    // Calling the declaration's `options(env)` rebuilds every plugin, so a cached declaration must not call it again.
+    it("calls an older declaration's options only once, however often its paths are read", () => {
+        expect.assertions(2);
+
+        const declaration = { options: vi.fn<(env: unknown) => LunoraAuthOptions>(() => mcpOptions()) };
+        const first = authDiscoveryPathsFor(declaration, {});
+
+        expect(authDiscoveryPathsFor(declaration, {})).toBe(first);
         expect(declaration.options).toHaveBeenCalledTimes(1);
     });
 });

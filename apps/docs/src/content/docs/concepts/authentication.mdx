@@ -188,7 +188,9 @@ And call it **once per isolate**, holding the promise rather than a flag, becaus
 better-auth emits a bare `CREATE TABLE`: two concurrent runs against a fresh
 database leave the loser with `table user already exists`, and since this sits
 ahead of the router that 500s every route. `defineApp().auth(...)` does both for
-you.
+you, whenever better-auth's migrator owns the tables (see
+[Auth tables in your Lunora schema](#auth-tables-in-your-lunora-schema) for the
+other case).
 
 On this path better-auth owns those tables. Don't also declare `user` / `session`
 / `account` / `verification` / `rateLimit` in `lunora/schema.ts` — two owners for
@@ -200,28 +202,86 @@ plans an `ALTER TABLE … ADD COLUMN … NOT NULL` that SQLite rejects outright.
 The other owner is Lunora: declare `authTables(resolveAuthOptions(options))` as
 `.global()` tables in `lunora/schema.ts`, so functions can query and patch them
 through `ctx.db`. Resolve the options first: that is what adds the `rateLimit`
-table the default durable rate limiter writes to. Then skip better-auth's
-migrator entirely, and make two calls instead:
+table the default durable rate limiter writes to.
+
+**`defineApp().auth({ options })` handles this for you.** At the first event
+of each isolate it checks which of the tables the options need are D1 `.global()`
+tables in your schema:
+
+| Schema declares                                   | `.auth()` does                                                                                                                                                                                               |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| every table and column the options need           | provisions them from the schema, runs the data steps below (no better-auth migrator), and serves through `lunoraD1Adapter`                                                                                   |
+| none of them                                      | runs better-auth's migrator, as in the previous section                                                                                                                                                      |
+| some of them (a table, or a column a plugin adds) | runs the migrator and logs once which tables and `table.column` the schema lacks; declare `authTables(resolveAuthOptions(options))` with the same options, in full, or none of it, so one party owns the set |
+
+The provisioning goes first, so a cron or queue event that is the first thing an
+isolate sees cannot make better-auth create the tables with its own column
+layout. It runs once per isolate and is shared with the `.global()` ctx-db's own
+provisioning of the same binding. Three `AuthDeclaration` fields help an app on
+this path:
+
+- `d1` can be left out when `.global({ d1 })` is declared: `.auth()` then uses the
+  `.global()` binding, and `.auth({ options })` is enough. An explicit `d1` must
+  resolve to the same database object as `.global()` for the schema to own the auth
+  tables; with another binding the schema does not own them, a line in the log says
+  so, and the migrator runs. Each selector is called once per `env`, so a selector
+  that wraps the binding (timing, tracing) still gives one object.
+- `options` may return a promise, awaited once per init, so the auth module can be
+  `import()`ed inside it and stay out of the Worker's startup closure.
+- `backfills: { canonicalEmail: false, invitationEmail: false }` skips Lunora's
+  D1 backfills (each defaults to `true`) for an app that runs its own, for
+  example a canonical-email backfill with a duplicate preflight. It applies to
+  the migrator path too.
+
+The built app exposes the same instance through `await app.getAuth(env)`, for
+code that needs the session API, JWKS or API-key verification without building a
+second instance. It resolves to `null` in Durable Object mode (better-auth runs
+inside the object) and rejects when the init failed.
+
+An app that mounts auth by hand makes one call, `createSchemaOwnedAuth`, which
+`.auth()` makes too:
 
 ```ts title="src/server/index.ts"
-import { createAuth, d1Executor, handleAuthRequest, lunoraD1Adapter, prepareAuthData } from "@lunora/auth";
-import { runD1GlobalTableMigrations } from "@lunora/d1";
+import { createAuth, createSchemaOwnedAuth, handleAuthRequest, lunoraD1Adapter } from "@lunora/auth";
+import { createMigrationAuth, ensureMigrated } from "@lunora/auth/migrate";
+import { runD1GlobalTableMigrationsOnce } from "@lunora/d1";
 
 import { authOptions } from "../../lunora/auth";
 import schema from "../../lunora/schema";
 
-const provision = (exec) => runD1GlobalTableMigrations(exec, schema);
+// Creates the schema's `.global()` tables; scoped to the binding, so it runs once per isolate.
+const provision = (env) => (exec) => runD1GlobalTableMigrationsOnce(env.DB, exec, schema);
 
-// Built once per isolate: the data steps are memoised on this object.
+// Each backfill runs unless switched off, for an app that runs its own.
+const backfills = { canonicalEmail: true, invitationEmail: true };
+
+// One init per isolate, held as a promise so concurrent first requests share it;
+// a failure is dropped so the next request retries.
+let authInit;
 let options;
+
+const initAuth = async (env) => {
+    options ??= authOptions(env);
+
+    const owned = await createSchemaOwnedAuth(env.DB, options, { backfills, provision: provision(env), schema });
+    if (owned) return owned;
+
+    // The schema does not declare every table and column the options need (what is
+    // missing was logged): better-auth's migrator owns the tables instead.
+    const auth = createAuth({ ...options, database: lunoraD1Adapter(env.DB) });
+    await ensureMigrated(createMigrationAuth({ ...options, database: env.DB }), { backfills, schema });
+
+    return auth;
+};
 
 export default {
     async fetch(request, env, ctx) {
-        options ??= authOptions(env);
-        await prepareAuthData(d1Executor(env.DB), options, { provision, schema });
+        authInit ??= initAuth(env).catch((error) => {
+            authInit = undefined;
+            throw error;
+        });
 
-        const auth = createAuth({ ...options, database: lunoraD1Adapter(env.DB, { provision }) });
-        const authResponse = await handleAuthRequest(auth, request);
+        const authResponse = await handleAuthRequest(await authInit, request);
         if (authResponse) return authResponse;
 
         // … hand off to your Lunora worker
@@ -229,17 +289,65 @@ export default {
 };
 ```
 
+It checks that every table and column the resolved options need is declared as a
+D1 `.global()` table, then provisions the tables, runs the data steps and builds
+the instance over `lunoraD1Adapter`. The instance is held for the isolate, as above, not built per request.
+
+To get `/_lunora/admin/auth/*`, `ensureAuthUser` and `lunora auth seed` on a
+hand-mounted app, give the worker the admin plane and the audit log too. Without
+them those routes answer `AUTH_NOT_CONFIGURED`; `.auth()` wires all of it for you:
+
+```ts title="src/server/index.ts"
+import { createAuthAdmin, createAuthAuditReader, createAuthAuditWriter, d1Executor } from "@lunora/auth";
+
+// `auth` is the instance from `initAuth` above, `env.DB` the same binding.
+const authWorkerOptions = (env, auth) => {
+    // One executor for both: the audit table's provisioning is memoised per executor object.
+    const audit = d1Executor(env.DB);
+
+    return {
+        authAdmin: createAuthAdmin(auth),
+        authAuditReader: createAuthAuditReader(audit),
+        authAuditWriter: createAuthAuditWriter(audit, auth),
+    };
+};
+
+// … spread it into the options you give `createWorker`:
+// createWorker({ ...yourOptions, ...authWorkerOptions(env, await authInit) })
+```
+
 - `provision` creates the `.global()` tables before auth's first statement.
   Lunora creates them lazily on first ORM access, and better-auth's SQL bypasses
   the ORM, so without it a fresh database fails with `no such table: rateLimit`.
-  It runs once per isolate per binding, shared by both calls; on a provisioned
-  database that is one catalog read.
-- `prepareAuthData` runs the data steps `ensureMigrated` runs after the migrator
-  (table below). None of them fails the request; each logs and resumes later.
-  Call it before building the auth instance, and pass the same long-lived
-  options object and settings every time: the work is memoised on them.
-- `schema` lets the `account.issuer` cleanup see the columns your schema
+  Scope it to the D1 binding (`runD1GlobalTableMigrationsOnce(env.DB, …)`): it then
+  runs once per isolate, shared with the `.global()` ctx-db's own provisioning.
+- The data steps are the ones `ensureMigrated` runs after the migrator (table
+  below). None of them fails the request; each logs and resumes later. Pass the
+  same long-lived options object every time: the work is memoised on it.
+- `schema` also lets the `account.issuer` cleanup see the columns your schema
   declares. Without it the cleanup never drops anything.
+- `backfills` skips a backfill you run yourself (set it to `false`). It applies on
+  the migrator fallback too, as `ensureMigrated`'s second argument.
+
+To run the data steps on their own, without building the instance:
+
+```ts title="src/server/index.ts"
+import { d1Executor, prepareAuthData } from "@lunora/auth";
+import { runD1GlobalTableMigrationsOnce } from "@lunora/d1";
+
+import schema from "../../lunora/schema";
+
+const provision = (env) => (exec) => runD1GlobalTableMigrationsOnce(env.DB, exec, schema);
+
+// `options` is the same long-lived object on every call.
+export const prepareData = (env, options) =>
+    prepareAuthData(d1Executor(env.DB), options, {
+        canonicalEmailBackfill: true,
+        invitationEmailBackfill: true,
+        provision: provision(env),
+        schema,
+    });
+```
 
 | Step                                     | Reads                                        | Writes                                                                                                                                   | Destructive | Skip with                        | How to check it                                                                             |
 | ---------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------- | -------------------------------- | ------------------------------------------------------------------------------------------- |

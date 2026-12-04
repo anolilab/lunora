@@ -386,6 +386,15 @@ interface AuthBackfillStatus {
 }
 ```
 
+### `AuthBackfills` (interface)
+
+```ts
+interface AuthBackfills {
+    canonicalEmail?: boolean;
+    invitationEmail?: boolean;
+}
+```
+
 ### `AuthCapabilities` (interface)
 
 ```ts
@@ -602,6 +611,20 @@ interface AuthOrganization {
     id: string;
     name?: null | string;
     slug?: null | string;
+}
+```
+
+### `AuthOwnershipSchema` (interface)
+
+```ts
+interface AuthOwnershipSchema extends AuthDataSchema {
+    readonly tables: Readonly<Record<string, {
+        readonly shape: Readonly<Record<string, unknown>>;
+        readonly shardMode?: {
+            readonly backend?: string;
+            readonly kind: string;
+        };
+    }>>;
 }
 ```
 
@@ -994,6 +1017,17 @@ interface ReadAuthAuditOptions {
 }
 ```
 
+### `SchemaOwnedAuthSettings` (interface)
+
+```ts
+interface SchemaOwnedAuthSettings {
+    backfills?: AuthBackfills;
+    provision: NonNullable<PrepareAuthDataOptions["provision"]>;
+    schema: AuthOwnershipSchema;
+    schemaBinding?: object | null;
+}
+```
+
 ### `SessionIdentity` (type)
 
 ```ts
@@ -1162,9 +1196,9 @@ const authDiscoveryPaths: (options: LunoraAuthOptions) => ReadonlyArray<string>;
 ### `authDiscoveryPathsFor` (const)
 
 ```ts
-const authDiscoveryPathsFor: <Env>(declaration: {
+const authDiscoveryPathsFor: <Env>(source: LunoraAuthOptions | {
     options: (env: Env) => LunoraAuthOptions;
-}, env: Env) => ReadonlyArray<string>;
+}, env?: Env) => ReadonlyArray<string>;
 ```
 
 ### `authDoColumnAdditions` (const)
@@ -1270,6 +1304,12 @@ const createDoAuthWiring: (options: DoAuthWiringOptions) => DoAuthWiring;
 
 ```ts
 const createMemoryAuthStore: () => AuthStore;
+```
+
+### `createSchemaOwnedAuth` (const)
+
+```ts
+const createSchemaOwnedAuth: (binding: Parameters<typeof d1Executor>[0], options: LunoraAuthOptions, settings: SchemaOwnedAuthSettings) => Promise<LunoraAuth | null>;
 ```
 
 ### `createSignUpInvitation` (const)
@@ -1636,6 +1676,16 @@ Re-exported from `@lunora/auth` — signature tracked in that section.
 
 ## `@lunora/auth/migrate`
 
+### `EnsureMigratedSettings` (interface)
+
+```ts
+interface EnsureMigratedSettings {
+    backfills?: AuthBackfills;
+    schema?: AuthDataSchema;
+    schemaDatabase?: unknown;
+}
+```
+
 ### `compileMigrationsSql` (const)
 
 ```ts
@@ -1653,7 +1703,7 @@ const createMigrationAuth: (options: LunoraAuthOptions) => LunoraAuth;
 ```ts
 const ensureMigrated: (auth: LunoraAuth | {
     options: LunoraAuthOptions;
-}) => Promise<void>;
+}, settings?: EnsureMigratedSettings) => Promise<void>;
 ```
 
 ## `@lunora/auth/plugins`
@@ -2208,6 +2258,10 @@ Re-exported from `@lunora/auth` — signature tracked in that section.
 Re-exported from `@lunora/auth` — signature tracked in that section.
 
 ### `createDoAuthWiring` (const)
+
+Re-exported from `@lunora/auth` — signature tracked in that section.
+
+### `createSchemaOwnedAuth` (const)
 
 Re-exported from `@lunora/auth` — signature tracked in that section.
 

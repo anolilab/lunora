@@ -420,6 +420,12 @@ const runSqlCdcMigration: (exec: SqlCtxExec, dialect: SqlDialect) => Promise<voi
 const runSqlGlobalTableMigrations: (exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect) => Promise<void>;
 ```
 
+### `runSqlGlobalTableMigrationsOnce` (const)
+
+```ts
+const runSqlGlobalTableMigrationsOnce: (scope: object, exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect) => Promise<void>;
+```
+
 ### `runSqlRankMigrations` (const)
 
 ```ts

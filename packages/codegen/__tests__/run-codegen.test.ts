@@ -2353,8 +2353,8 @@ export const buyReport = action.input({ url: v.string() }).action(async ({ args,
             // resolves through `idFromName` + `get` with no `getByName` fallback,
             // so both members have to be required at the declaration.
             expect(app).toContain("namespace?: Selector<Env, AuthNamespaceLike>;");
-            expect(app).toContain('import type { AuthNamespaceLike, LunoraAuth, LunoraAuthOptions } from "@lunora/auth";');
-            expect(app).toContain("if (authDeclaration && authNamespace) {");
+            expect(app).toContain('import type { AuthBackfills, AuthNamespaceLike, LunoraAuth, LunoraAuthOptions } from "@lunora/auth";');
+            expect(app).toContain("if (authDeclaration && authNamespace && authOptions) {");
 
             // Identity resolution becomes a call to the object, gated on the shared
             // secret, because DO storage is unreachable from the worker.
@@ -2364,7 +2364,7 @@ export const buyReport = action.input({ url: v.string() }).action(async ({ args,
             expect(app).toContain("options.authJurisdictionMove = authWiring.jurisdictionMove;");
             // Discovery paths are derived in the worker, so only those exact paths
             // cost a round-trip to the object.
-            expect(app).toContain("const discoveryPaths = authDiscoveryPathsFor(authDeclaration, env);");
+            expect(app).toContain("const discoveryPaths = authDiscoveryPathsFor(authOptions);");
             expect(app).toContain("options.authDiscoveryHandler = authWiring.discoveryHandler;");
 
             // Both modes must be rejected together — silently doing nothing is worse.

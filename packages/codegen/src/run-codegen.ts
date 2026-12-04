@@ -825,7 +825,11 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
     // each fanned into both the DO-side `createShardDO` factory and the worker-side
     // `createWorker` options. Lives in generated code (not the dependency-free
     // `@lunora/runtime`) so it can import the add-on packages the app installed.
-    const authModuleContent = emitAuthModule(dependencies.has("@lunora/auth"));
+    const hasD1Global = schema.tables.some((table) => isD1GlobalTable(table));
+    const authModuleContent = emitAuthModule(
+        dependencies.has("@lunora/auth"),
+        schema.tables.some((table) => isD1GlobalTable(table)),
+    );
     const appContent = emitApp({
         agentWorkflows: agents.map((agent) => agent.className),
         // Forwarded to the object route and the D1 resolver, which pick the same
@@ -862,7 +866,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         // `hasGlobal` means **D1-backed** global tables (the `.global()` / D1
         // app-builder wiring); Hyperdrive-backed globals are gated separately by
         // `hasHyperdriveGlobal` so an app picks the right binding+package.
-        hasGlobal: schema.tables.some((table) => isD1GlobalTable(table)),
+        hasGlobal: hasD1Global,
         hasHyperdriveGlobal: schema.tables.some((table) => isHyperdriveGlobalTable(table)),
         // Auto-wire the studio's KV introspector on the SAME condition the nav
         // gates its tab on (`studioFeatures.kv` = ctx.kv usage OR a declared

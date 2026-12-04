@@ -124,7 +124,7 @@ import { SQL, sql } from "drizzle-orm";
 import { assertWithinBatchCap, resolveBatchCap } from "../../../shared/batch-cap";
 import { readFieldPath } from "../../../shared/json-field-path";
 import asSql from "./as-sql";
-import { runSqlGlobalTableMigrations } from "./ctx-db-global-provisioning";
+import { runSqlGlobalTableMigrationsOnce } from "./ctx-db-global-provisioning";
 import { runSqlAggregateMigrations, runSqlRankMigrations } from "./ctx-db-migrations";
 import type { SearchStage } from "./ctx-db-search";
 import { createSearchSync, reconcileSearchRow, runSqlSearch, runSqlSearchMigrations } from "./ctx-db-search";
@@ -2103,7 +2103,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             // migration below also indexes a page of existing rows, so it keeps the deadline.
             const ddl = options.exec;
 
-            await runSqlGlobalTableMigrations(ddl, schema, dialect);
+            await runSqlGlobalTableMigrationsOnce(provisionScope, ddl, schema, dialect);
             await runSqlAggregateMigrations(ddl, schema, dialect);
             await runSqlRankMigrations(ddl, schema, dialect);
             // The search companions record their backfill progress, so the state

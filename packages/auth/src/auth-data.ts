@@ -67,6 +67,35 @@ const schemaColumns =
     };
 
 /**
+ * The columns of the migrator path, read like {@link schemaColumns}: a table the schema declares is judged by its columns, one it does not
+ * declare by the options' own, as when no schema is given. An app whose schema holds no (or only some of the) auth
+ * tables is still migrated by better-auth, and its legacy `issuer` column has to go all the same.
+ */
+const schemaColumnsOrOptions = (schema: AuthDataSchema, options: LunoraAuthOptions): DeclaredColumns => {
+    const declared = schemaColumns(schema);
+
+    return (table) => {
+        const fromSchema = declared(table);
+
+        if (fromSchema !== undefined) {
+            return fromSchema;
+        }
+
+        const found = Object.values(getAuthTablesWithResolvedIndexes(options).tables).find((candidate) => candidate.modelName === table);
+
+        return found === undefined ? undefined : Object.entries(found.fields).map(([key, field]) => field.fieldName ?? key);
+    };
+};
+
+/** Does `schema` declare the account table with an `issuer` column? Then that column is the app's, whichever database holds it. */
+const schemaDeclaresAccountIssuer = (schema: AuthDataSchema, options: LunoraAuthOptions): boolean => {
+    const { account } = getAuthTablesWithResolvedIndexes(options).tables;
+    const columns = account === undefined ? undefined : schemaColumns(schema)(account.modelName);
+
+    return columns !== undefined && schemaDeclaresIssuer(columns);
+};
+
+/**
  * Remove the `account.issuer` column better-auth 1.7.0 required and 1.7.3 reverted (see
  * `legacy-issuer.ts`): on a database provisioned under 1.7.0-1.7.2 every sign-up fails on
  * `NOT NULL constraint failed: account.issuer` until it is gone, and better-auth's migrator
@@ -313,6 +342,15 @@ interface DataSteps {
     invitationEmails: boolean;
 }
 
+/** The steps for a set of backfill switches: each backfill runs unless switched off. The one place those defaults live. */
+const stepsFor = (backfills: AuthBackfills = {}, declaredColumns?: DeclaredColumns): DataSteps => {
+    return {
+        canonicalEmails: backfills.canonicalEmail ?? true,
+        declaredColumns,
+        invitationEmails: backfills.invitationEmail ?? true,
+    };
+};
+
 /** Every step, with the options as the declaration: what `ensureMigrated` runs. */
 const ALL_STEPS: DataSteps = { canonicalEmails: true, invitationEmails: true };
 
@@ -358,6 +396,12 @@ const prepareAuthDataFor = async (optionsKey: object, executor: SqlExecutor, opt
  */
 interface AuthDataSchema {
     readonly tables: Readonly<Record<string, { readonly shape: Readonly<Record<string, unknown>> }>>;
+}
+
+/** Which of Lunora's two D1 email backfills to skip, for an app that runs its own; both default to `true`. */
+interface AuthBackfills {
+    canonicalEmail?: boolean;
+    invitationEmail?: boolean;
 }
 
 /** What {@link prepareAuthData} may do before the data steps, and which of them it runs. */
@@ -428,12 +472,25 @@ const prepareAuthData = async (executor: SqlExecutor, options: LunoraAuthOptions
         await provisionOnce(executor, settings.provision);
     }
 
-    await prepareAuthDataFor(options, executor, resolveAuthOptions(options), {
-        canonicalEmails: settings.canonicalEmailBackfill ?? true,
-        declaredColumns: settings.schema === undefined ? () => undefined : schemaColumns(settings.schema),
-        invitationEmails: settings.invitationEmailBackfill ?? true,
-    });
+    await prepareAuthDataFor(
+        options,
+        executor,
+        resolveAuthOptions(options),
+        stepsFor(
+            { canonicalEmail: settings.canonicalEmailBackfill, invitationEmail: settings.invitationEmailBackfill },
+            settings.schema === undefined ? () => undefined : schemaColumns(settings.schema),
+        ),
+    );
 };
 
-export type { AuthDataSchema, PrepareAuthDataOptions };
-export { backfillPass, dropLegacyIssuerOnce, prepareAuthData, prepareAuthDataFor };
+export type { AuthBackfills, AuthDataSchema, PrepareAuthDataOptions };
+export {
+    backfillPass,
+    dropLegacyIssuerOnce,
+    prepareAuthData,
+    prepareAuthDataFor,
+    schemaColumns,
+    schemaColumnsOrOptions,
+    schemaDeclaresAccountIssuer,
+    stepsFor,
+};

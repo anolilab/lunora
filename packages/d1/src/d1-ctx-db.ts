@@ -18,6 +18,7 @@ import {
     runSqlAggregateMigrations,
     runSqlCdcMigration,
     runSqlGlobalTableMigrations,
+    runSqlGlobalTableMigrationsOnce,
     runSqlRankMigrations,
     runSqlSearchMigrations,
     sweepSqlCdcRetention,
@@ -34,6 +35,13 @@ const createD1ContextDatabase = (options: D1ContextDatabaseOptions): ReturnType<
 
 /** Auto-provision the schema's `.global()` tables in D1 (idempotent `CREATE TABLE IF NOT EXISTS`). */
 const runD1GlobalTableMigrations = (exec: SqlCtxExec, schema: SchemaLike): Promise<void> => runSqlGlobalTableMigrations(exec, schema, sqliteDialect);
+
+/**
+ * Run {@link runD1GlobalTableMigrations} once per `scope` (the D1 binding) and schema, shared with the ctx-db's own sweep over
+ * the same binding, so the catalog is read once per isolate whichever runs first.
+ */
+const runD1GlobalTableMigrationsOnce = (scope: object, exec: SqlCtxExec, schema: SchemaLike): Promise<void> =>
+    runSqlGlobalTableMigrationsOnce(scope, exec, schema, sqliteDialect);
 
 /** Materialize the `__agg_<index>` companion tables for the schema's aggregate indexes. */
 const runD1AggregateMigrations = (exec: SqlCtxExec, schema: SchemaLike): Promise<void> => runSqlAggregateMigrations(exec, schema, sqliteDialect);
@@ -75,6 +83,7 @@ export {
     runD1AggregateMigrations,
     runD1CdcMigration,
     runD1GlobalTableMigrations,
+    runD1GlobalTableMigrationsOnce,
     runD1RankMigrations,
     runD1SearchMigrations,
     sweepD1CdcRetention,

@@ -12,5 +12,6 @@ export { authCredentialColumns, authCredentialTableNames, authTableNames, create
 export { authDiscoveryPathsFor, handleAuthDiscoveryRequest } from "./discovery";
 export { createDoAuthWiring } from "./do-wiring";
 export { handleAuthRequest } from "./handler";
+export { createSchemaOwnedAuth } from "./schema-owned";
 export { resolveSessionIdentity } from "./session-identity";
 export { d1Executor } from "./sql-store";

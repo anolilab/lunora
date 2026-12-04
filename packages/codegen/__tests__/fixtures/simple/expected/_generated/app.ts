@@ -67,6 +67,7 @@ class AppBuilder<Env extends object> {
     private relationExistsPushDownMode?: ShardConfig["relationExistsPushDown"];
     private readonly extendFns: ((env: Env, derived: Readonly<WorkerOptions>) => Partial<WorkerOptions>)[] = [];
     private globalDeclaration?: GlobalDeclaration<Env>;
+    private globalD1Memo = new WeakMap<object, D1DatabaseLike | undefined>();
     private httpRouterApp?: HttpRouterLike;
     private readonly routeMap: Record<string, Route> = {};
     private shardRegistrySelector?: Selector<Env, ShardNamespaceLike | ShardRegistryRpc>;
@@ -148,6 +149,8 @@ class AppBuilder<Env extends object> {
     /** Back `.global()` (cross-tenant) tables with D1 — wires `ctx.db` routing, the studio global browser, and reverse cross-shard relations. */
     public global(declaration: GlobalDeclaration<Env>): this {
         this.globalDeclaration = declaration;
+        // A new declaration starts over, and so does `.auth()`, which falls back to this binding.
+        this.globalD1Memo = new WeakMap();
 
         return this;
     }
@@ -219,7 +222,7 @@ class AppBuilder<Env extends object> {
                 ? {
                       d1: (rawEnv: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; userId?: string | null | undefined }) => {
                           const env = rawEnv as Env;
-                          const database = this.globalDeclaration?.d1(env);
+                          const database = this.resolveGlobalD1(env);
 
                           if (!database) {
                               return undefined;
@@ -308,6 +311,15 @@ class AppBuilder<Env extends object> {
         }
 
         return composed;
+    }
+
+    /** The `.global()` D1 binding for this env, resolved once. */
+    private resolveGlobalD1(env: Env): D1DatabaseLike | undefined {
+        if (!this.globalD1Memo.has(env)) {
+            this.globalD1Memo.set(env, this.globalDeclaration?.d1(env));
+        }
+
+        return this.globalD1Memo.get(env);
     }
 
     /**
@@ -463,7 +475,7 @@ class AppBuilder<Env extends object> {
         }
 
         if (this.globalDeclaration) {
-            const database = this.globalDeclaration.d1(env);
+            const database = this.resolveGlobalD1(env);
 
             if (database) {
                 options.globalIntrospector = buildGlobalIntrospector(database);

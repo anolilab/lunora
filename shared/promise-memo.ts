@@ -41,6 +41,16 @@
 import { evictOldestEntry } from "./evict-oldest";
 
 /**
+ * What {@link memoizePromise} needs of its cache. A `Map` fits, and so does a `WeakMap` keyed on an object (a
+ * binding, a schema), which only a cache without a FIFO bound may be.
+ */
+interface PromiseCache<K, V> {
+    delete: (key: K) => unknown;
+    get: (key: K) => Promise<V> | undefined;
+    set: (key: K, value: Promise<V>) => unknown;
+}
+
+/**
  * The promise stored under `key`, starting (and storing) one via `start` on the
  * first call.
  *
@@ -53,13 +63,13 @@ import { evictOldestEntry } from "./evict-oldest";
  * new one is stored, never on a hit (a hit adds no entry). Omit it for a cache
  * whose keys are a closed set — a declared tool name, a `functionPath` — where
  * there is nothing to bound.
- * @param map The cache. Insertion-ordered, so the bound evicts FIFO.
+ * @param map The cache. With `maxEntries` it must be an insertion-ordered `Map`, so the bound evicts FIFO.
  * @param key The cache key.
  * @param start Starts the work. Called only on a miss.
  * @param maxEntries Optional FIFO bound on the map's size.
  * @returns The cached or freshly started promise.
  */
-const memoizePromise = <K, V>(map: Map<K, Promise<V>>, key: K, start: () => Promise<V>, maxEntries?: number): Promise<V> => {
+const memoizePromise = <K, V>(map: PromiseCache<K, V>, key: K, start: () => Promise<V>, maxEntries?: number): Promise<V> => {
     const cached = map.get(key);
 
     if (cached !== undefined) {
@@ -67,7 +77,7 @@ const memoizePromise = <K, V>(map: Map<K, Promise<V>>, key: K, start: () => Prom
     }
 
     if (maxEntries !== undefined) {
-        evictOldestEntry(map, maxEntries);
+        evictOldestEntry(map as Map<K, Promise<V>>, maxEntries);
     }
 
     const pending = start().catch((error: unknown) => {
@@ -86,4 +96,5 @@ const memoizePromise = <K, V>(map: Map<K, Promise<V>>, key: K, start: () => Prom
     return pending;
 };
 
+export type { PromiseCache };
 export { memoizePromise };

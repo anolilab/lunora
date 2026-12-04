@@ -4,7 +4,8 @@ import { betterAuth } from "better-auth";
 import { getAdapter } from "better-auth/db/adapter";
 import { getMigrations } from "better-auth/db/migration";
 
-import { backfillPass, dropLegacyIssuerOnce, prepareAuthDataFor } from "./auth-data";
+import type { AuthBackfills, AuthDataSchema } from "./auth-data";
+import { backfillPass, dropLegacyIssuerOnce, prepareAuthDataFor, schemaColumnsOrOptions, schemaDeclaresAccountIssuer, stepsFor } from "./auth-data";
 import { authCanonicalEmailColumn, backfillCanonicalEmailsThroughAdapter, warnDuplicates } from "./canonical-email";
 import type { LunoraAuth, LunoraAuthOptions } from "./create-auth";
 import { prepareAuthOptions, resolveAuthOptions } from "./create-auth";
@@ -121,6 +122,25 @@ const invalidateAuthSchemaChecks = (options: LunoraAuthOptions): void => {
  */
 const migrating = new WeakMap<object, Promise<void>>();
 
+/** The options objects already told that a declared `account.issuer` was kept across bindings. */
+const reportedKept = new WeakSet<object>();
+
+/** What {@link ensureMigrated} may be told beyond the auth instance. */
+export interface EnsureMigratedSettings {
+    /** Skip a backfill the app runs itself. */
+    backfills?: AuthBackfills;
+
+    /** The app's Lunora schema, when it declares some of the auth tables or columns. */
+    schema?: AuthDataSchema;
+
+    /**
+     * The D1 binding the schema's tables are served from, when the app has one. A declared `account.issuer` is kept
+     * whatever the binding; when this is another object than the auth database, that is logged once, because it means
+     * `.auth()` and `.global()` resolve to different binding objects.
+     */
+    schemaDatabase?: unknown;
+}
+
 /**
  * Apply better-auth's required schema (`user`, `session`, `account`,
  * `verification`) to the configured database. Idempotent — better-auth
@@ -137,6 +157,12 @@ const migrating = new WeakMap<object, Promise<void>>();
  * number of pages per call, resumed by the next) and the ISO-date conversion (`convertAuthDatesOnce`);
  * on any other database, the backfills through better-auth's adapter. None of them rejects the call.
  *
+ * `settings.schema` is the app's Lunora schema when it declares some of the auth tables or columns: the `account.issuer`
+ * cleanup then keeps a column the schema declares instead of judging it by the options alone.
+ *
+ * `settings.backfills.canonicalEmail` / `invitationEmail` (default `true`) skip those two D1 backfills for an app that
+ * runs its own; they do not apply to a non-D1 database.
+ *
  * Use this when better-auth's migrator owns the auth tables. When they are declared in the app's
  * Lunora schema (`authTables(options)` as `.global()` tables) the migrator cannot run over the
  * adapter — this throws `AUTH_MIGRATOR_UNSUPPORTED` for one — so call `prepareAuthData` instead.
@@ -145,8 +171,25 @@ const migrating = new WeakMap<object, Promise<void>>();
  * via `compileMigrationsSql` + `wrangler d1 execute`; this helper exists for
  * dev/playground and small deployments.
  */
-export const ensureMigrated = async (auth: LunoraAuth | { options: LunoraAuthOptions }): Promise<void> => {
+export const ensureMigrated = async (auth: LunoraAuth | { options: LunoraAuthOptions }, settings: EnsureMigratedSettings = {}): Promise<void> => {
     const { options: given } = auth;
+    const declaredColumns = settings.schema === undefined ? undefined : schemaColumnsOrOptions(settings.schema, resolveAuthOptions(given));
+
+    if (
+        settings.schema !== undefined &&
+        // `null` means no `.global()` binding resolved: `createSchemaOwnedAuth` already says so, and there is no second binding to blame.
+        settings.schemaDatabase !== undefined &&
+        settings.schemaDatabase !== null &&
+        settings.schemaDatabase !== given.database &&
+        schemaDeclaresAccountIssuer(settings.schema, resolveAuthOptions(given)) &&
+        !reportedKept.has(given)
+    ) {
+        reportedKept.add(given);
+        // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
+        console.error(
+            "@lunora/auth: the schema declares an `account.issuer` column, so it is kept, but .auth() and .global() resolve to different binding objects, so the migrator ran for that database. Point both at the same binding to let the schema own the auth tables.",
+        );
+    }
 
     assertMigratableDatabase(given);
 
@@ -165,7 +208,7 @@ export const ensureMigrated = async (auth: LunoraAuth | { options: LunoraAuthOpt
             // Ahead of the invalidation: a verdict re-taken while the required `issuer` column is
             // still there would cache a mismatch for the isolate.
             if (isD1Database(options.database)) {
-                await dropLegacyIssuerOnce(given, d1Executor(options.database), options);
+                await dropLegacyIssuerOnce(given, d1Executor(options.database), options, declaredColumns);
             }
 
             invalidateAuthSchemaChecks(options);
@@ -179,7 +222,7 @@ export const ensureMigrated = async (auth: LunoraAuth | { options: LunoraAuthOpt
     await run;
 
     await (isD1Database(options.database)
-        ? prepareAuthDataFor(given, d1Executor(options.database), options)
+        ? prepareAuthDataFor(given, d1Executor(options.database), options, stepsFor(settings.backfills, declaredColumns))
         : backfillPass(given, async () => backfillThroughAdapter(options)));
 };
 

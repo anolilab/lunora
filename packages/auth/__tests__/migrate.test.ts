@@ -97,6 +97,13 @@ const fakeD1 = (setup: (database: DatabaseSync) => void = () => {}) => {
                 .all()
                 .map((row) => String((row as { name: unknown }).name)),
         prepare: (query: string) => statement(query),
+        rows: (query: string): unknown[] =>
+            database
+                .prepare(query)
+                .all()
+                .map((row) => {
+                    return { ...row };
+                }),
     };
 };
 
@@ -230,6 +237,91 @@ describe("ensureMigrated", () => {
 
         expect(database.columns("account")).not.toContain("issuer");
         expect(database.indexNames()).toStrictEqual([]);
+    });
+
+    it("keeps an `account.issuer` column the app's schema declares, and its values, when the migrator runs", async () => {
+        // A schema that declares only SOME auth tables or columns falls back to the migrator, which must not
+        // judge the column by the options alone.
+        expect.assertions(3);
+
+        mockGetMigrations.mockReset();
+        mockGetMigrations.mockResolvedValue(makeMigrations() as never);
+
+        const database = fakeD1((sqlite) => {
+            seedLegacyAccount()(sqlite);
+            sqlite.exec(
+                `INSERT INTO "account" ("id", "providerId", "issuer", "accountId", "userId") VALUES ('a1', 'github', 'https://issuer.example', 'acc', 'u1')`,
+            );
+        });
+        const schema = { tables: { account: { shape: { accountId: {}, issuer: {}, providerId: {}, userId: {} } } } };
+
+        await ensureMigrated({ options: { database } }, { schema });
+
+        expect(database.columns("account")).toContain("issuer");
+        expect(database.indexNames()).toStrictEqual(["account_issuer_accountId_uidx"]);
+        expect(database.rows('SELECT "issuer" AS issuer FROM "account"')).toStrictEqual([{ issuer: "https://issuer.example" }]);
+    });
+
+    it("still drops a stray `issuer` when the schema declares no auth table at all", async () => {
+        // An app whose auth tables the migrator owns: its schema holds other tables only, and says nothing about `account`.
+        expect.assertions(1);
+
+        mockGetMigrations.mockReset();
+        mockGetMigrations.mockResolvedValue(makeMigrations() as never);
+
+        const database = fakeD1(seedLegacyAccount());
+
+        await ensureMigrated({ options: { database } }, { schema: { tables: { todos: { shape: { title: {} } } } } });
+
+        expect(database.columns("account")).not.toContain("issuer");
+    });
+
+    it("keeps a declared `account.issuer` when the schema is served from another binding, and says so once", async () => {
+        expect.assertions(5);
+
+        mockGetMigrations.mockReset();
+        mockGetMigrations.mockResolvedValue(makeMigrations() as never);
+
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const database = fakeD1(seedLegacyAccount());
+        const options = { database };
+        const schema = { tables: { account: { shape: { accountId: {}, issuer: {}, providerId: {}, userId: {} } } } };
+        const settings = { schema, schemaDatabase: { name: "app-db" } };
+
+        await ensureMigrated({ options }, settings);
+        await ensureMigrated({ options }, settings);
+
+        expect(database.columns("account")).toContain("issuer");
+
+        const kept = error.mock.calls.map((call) => String(call[0])).filter((message) => /different binding objects/u.test(message));
+
+        expect(kept).toHaveLength(1);
+        expect(kept[0]).toMatch(/account\.issuer/u);
+
+        // The same database, or none given, says nothing.
+        error.mockClear();
+        await ensureMigrated({ options: { database: fakeD1(seedLegacyAccount()) } }, { schema });
+
+        expect(error.mock.calls.some((call) => /different binding objects/u.test(String(call[0])))).toBe(false);
+
+        // No `.global()` binding resolved (`null`): nothing to point the auth binding at, so no mismatch line either.
+        error.mockClear();
+        await ensureMigrated({ options: { database: fakeD1(seedLegacyAccount()) } }, { schema, schemaDatabase: null });
+
+        expect(error.mock.calls.some((call) => /different binding objects/u.test(String(call[0])))).toBe(false);
+    });
+
+    it("still drops the stray column when the schema leaves it out", async () => {
+        expect.assertions(1);
+
+        mockGetMigrations.mockReset();
+        mockGetMigrations.mockResolvedValue(makeMigrations() as never);
+
+        const database = fakeD1(seedLegacyAccount());
+
+        await ensureMigrated({ options: { database } }, { schema: { tables: { account: { shape: { accountId: {}, providerId: {}, userId: {} } } } } });
+
+        expect(database.columns("account")).not.toContain("issuer");
     });
 
     it("finds the index under the name a renamed field gave it", async () => {

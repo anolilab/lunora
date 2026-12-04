@@ -29,6 +29,7 @@ import type { SchemaLike } from "@lunora/shard-engine";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
+import { memoizePromise } from "../../../shared/promise-memo";
 import { wantedGlobalColumns } from "./column-provisioning";
 import type { GlobalIndexSpec, LegacyColumnRewrite } from "./ctx-db-migrations";
 import {
@@ -424,4 +425,23 @@ const runSqlGlobalTableMigrations = async (exec: SqlCtxExec, schema: SchemaLike,
     await provisionGlobalTablesSequentially(exec, schema, dialect, deferred);
 };
 
-export { columnNamesOfCreateTable, runSqlGlobalTableMigrations };
+/** The base sweep per scope and schema: in flight or done. A rejected run is evicted so the next caller retries. */
+const sweepsByScope = new WeakMap<object, WeakMap<object, Promise<void>>>();
+
+/**
+ * Run {@link runSqlGlobalTableMigrations} once per `scope` (the database binding) and `schema`, sharing the run
+ * with concurrent callers. The ctx-db's own provisioning and an auth path that provisions before it
+ * (`createSchemaOwnedAuth`) go through this, so a database's catalog is swept once per isolate between them.
+ */
+const runSqlGlobalTableMigrationsOnce = (scope: object, exec: SqlCtxExec, schema: SchemaLike, dialect: SqlDialect): Promise<void> => {
+    let bySchema = sweepsByScope.get(scope);
+
+    if (bySchema === undefined) {
+        bySchema = new WeakMap();
+        sweepsByScope.set(scope, bySchema);
+    }
+
+    return memoizePromise(bySchema, schema, async () => runSqlGlobalTableMigrations(exec, schema, dialect));
+};
+
+export { columnNamesOfCreateTable, runSqlGlobalTableMigrations, runSqlGlobalTableMigrationsOnce };

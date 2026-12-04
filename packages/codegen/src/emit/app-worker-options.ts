@@ -183,7 +183,7 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
     ...(options.hasGlobal
         ? [
               `        if (this.globalDeclaration) {
-            const database = this.globalDeclaration.d1(env);
+            const database = this.resolveGlobalD1(env);
 
             if (database) {
                 options.globalIntrospector = buildGlobalIntrospector(database);
@@ -350,15 +350,20 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
         const authDeclaration = this.authDeclaration;
         const { authCanonicalEmailColumn, authCredentialColumns, authCredentialTableNames, authDiscoveryPathsFor, authTableNames, createAuthAdmin, createAuthAuditReader, createAuthAuditWriter, createDoAuthWiring, createSqlAuthDataPort, d1Executor, effectiveCookieCache, handleAuthDiscoveryRequest, handleAuthRequest, resolveSessionIdentity } = deferred.auth;
         const authNamespace = authDeclaration?.namespace;
-        const authD1 = authDeclaration?.d1;
+        // One object per env, whether \`d1\` was declared or taken from \`.global()\`. Absent when the binding is missing from \`env\`:
+        // the auth wiring is then left out, so an event-only worker still builds (\`initAuth\` reports the missing binding).
+        const authD1Binding = authDeclaration && !authNamespace ? this.resolveAuthD1(env) : undefined;
 
-        if (authDeclaration && authNamespace) {
+        // The options the init awaited, \`null\` until it has finished (or when it failed); that leaves the auth wiring out for the event.
+        const authOptions = getAuthOptions();
+
+        if (authDeclaration && authNamespace && authOptions) {
             // DO-backed mode. The auth tables live inside the object and DO storage is
             // unreachable from here, so better-auth runs in there and this worker talks
             // to it. \`createDoAuthWiring\` is a tested function in \`@lunora/auth\` rather
             // than more emitted code: request-path logic in generated output can only be
             // typechecked, never unit-tested.
-            const discoveryPaths = authDiscoveryPathsFor(authDeclaration, env);
+            const discoveryPaths = authDiscoveryPathsFor(authOptions);
             const internalSecret = authDeclaration.internalSecret?.(env);
             const namespace = authNamespace(env);
             const objectName = authDeclaration.objectName?.(env);
@@ -366,8 +371,8 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
                 // The OAuth discovery documents (an \`mcp()\` resource's metadata, the
                 // issuer's) are derived here from the declared options, so the worker
                 // forwards only those exact paths and no other probe reaches the object.
-                // Memoised on the declaration: each worker built for a new \`env\` runs
-                // these options again, and \`options(env)\` rebuilds every plugin.
+                // Memoised on the options object the init awaited: each worker built for a new
+                // \`env\` runs this again.
                 discoveryPaths,
                 internalSecret,${doAuthJurisdictionLine(options)}${doAuthClaimsLine(options)}
                 namespace,
@@ -390,21 +395,22 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
             // from the worker, which DO storage does not allow. The studio's auth pages
             // therefore report "not configured" in this mode rather than silently
             // returning empty data.
-        } else if (authDeclaration && authD1) {
+        } else if (authDeclaration && !authNamespace && authD1Binding) {
+
             options.authHandler = (request) => {
-                const auth = getAuth();
+                const auth = currentAuth();
 
                 return auth ? handleAuthRequest(auth, request) : Promise.resolve(undefined);
             };
             // The OAuth discovery documents outside \`/api/auth\` (served only with an
             // \`mcp()\` or \`oauthProvider()\` plugin, and only after the app's own routes).
             options.authDiscoveryHandler = (request) => {
-                const auth = getAuth();
+                const auth = currentAuth();
 
                 return auth ? handleAuthDiscoveryRequest(auth, request) : Promise.resolve(undefined);
             };
             options.resolveIdentity = async (request) => {
-                const auth = getAuth();
+                const auth = currentAuth();
 
                 if (!auth) {
                     return null;
@@ -416,13 +422,13 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
                 // where this template cannot be.
                 return resolveSessionIdentity(auth, (request as Request).headers${d1ClaimsArgument(options)});
             };
-            const authInstance = getAuth();
+            const authInstance = currentAuth();
 
             if (authInstance) {
                 options.authAdmin = createAuthAdmin(authInstance);
             }
             // One executor for both: the audit table's provisioning is memoised per executor object.
-            const authAuditExecutor = d1Executor(authD1(env) as never);
+            const authAuditExecutor = d1Executor(authD1Binding as never);
 
             options.authAuditReader = createAuthAuditReader(authAuditExecutor);
             // \`authAdmin\` writes the auth tables directly, past the audit hook; its routes record through this,
@@ -432,7 +438,7 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
             // schema declares (\`authTables(...)\`) already travels as a \`.global()\` row.
             options.authData = authInstance
                 ? createSqlAuthDataPort(
-                      d1Executor(authD1(env) as never),
+                      d1Executor(authD1Binding as never),
                       authTableNames(authInstance.options).filter((table) => options.resolveTableSharding?.(table) === undefined),
                       authCredentialTableNames(authInstance.options).filter((table) => options.resolveTableSharding?.(table) === undefined),
                       authCredentialColumns(authInstance.options),
@@ -473,21 +479,22 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
                     identityCacheMs = Number(identityCacheRaw);
                 }
 
-                // \`options(env)\` is application code. A scheduled, queue or serverQuery event must
-                // not fail to construct — and so never run — because that callback throws, so a
-                // throw is caught rather than escaping.
+                // Reading the policy must not make a scheduled, queue or serverQuery event fail to
+                // construct, so a throw is caught rather than escaping.
                 let defaultMs: number;
+                // \`null\` until auth init has finished: a cron or queue event can build the worker first.
+                const declared = getAuthOptions();
 
                 try {
-                    const declared = authDeclaration?.options(env);
                     // The cache createAuth actually runs with, which an unset \`cookieCache\` alone does not say: with
                     // \`admin()\` it is off, and the memo must not hold a banned user's identity in its place.
-                    const cookieCache = declared === undefined ? undefined : effectiveCookieCache(declared);
+                    const cookieCache = declared === null ? undefined : effectiveCookieCache(declared);
                     // better-auth's \`maxAge\` is in SECONDS; its own default is longer, so an unset one reads as 60.
                     const cookieCacheSeconds = typeof cookieCache?.maxAge === "number" && cookieCache.maxAge >= 0 ? cookieCache.maxAge : 60;
 
                     // A partial object without \`enabled: true\` has NO cookie cache, so the memo stays per-request there.
-                    defaultMs = cookieCache === undefined || cookieCache.enabled === true ? Math.min(60_000, cookieCacheSeconds * 1000) : 0;
+                    // Options the init never produced (it failed) have no policy to read: per-request, as when it is unreadable.
+                    defaultMs = declared !== null && (cookieCache === undefined || cookieCache.enabled === true) ? Math.min(60_000, cookieCacheSeconds * 1000) : 0;
                 } catch {
                     // The policy is unreadable. Fall back to PER-REQUEST memoisation, not the 60s
                     // window: a 60s cross-request cache would let a revoked session keep
@@ -526,7 +533,12 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
                     maxEntries: 2_000,
                     ttlMs: Number.isFinite(identityCacheMs) && identityCacheMs >= 0 ? identityCacheMs : defaultMs,
                 });
-                identityMemos.set(env, memo);
+
+                // Not kept while the options are unavailable: that memo has no cache window, and would
+                // stay that way for this env after auth recovers.
+                if (declared !== null) {
+                    identityMemos.set(env, memo);
+                }
             }
 
             options.resolveIdentity = memo;
