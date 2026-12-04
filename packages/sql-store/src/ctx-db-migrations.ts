@@ -14,12 +14,12 @@
  */
 
 import { LunoraError } from "@lunora/errors";
-import type { RankIndexDefinitionLike, SchemaLike, ValidatorLike } from "@lunora/shard-engine";
+import type { RankIndexDefinitionLike, SchemaLike } from "@lunora/shard-engine";
 import { aggregateTableName, rankTableName, sortColumnName } from "@lunora/shard-engine";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
-import { validatorAcceptsNull } from "../../../shared/accepts-null";
+import { requiresNotNull } from "../../../shared/requires-not-null";
 import { addColumnIfMissing, alterGlobalTableDrift, globalColumnAffinity, relaxNullAcceptingColumns } from "./column-provisioning";
 import type { SqlDialect } from "./dialect-types";
 import type { SqlCtxExec } from "./sql-exec";
@@ -94,10 +94,6 @@ const assertIndexableUniqueIndexes = (tableName: string, definition: SchemaLike[
         }
     }
 };
-
-/** Does `validator`'s column get `NOT NULL`? Shared with {@link relaxNullAcceptingColumns}, which repairs tables provisioned before null-accepting kinds were exempt. */
-const requiresNotNull = (validator: ValidatorLike): boolean =>
-    validator._meta?.column?.notNull === true && validator.kind !== "optional" && !validatorAcceptsNull(validator);
 
 /** Build the column DDL for a global table as a drizzle `SQL`: framework columns plus a typed column per declared field. */
 const globalTableColumnsDdl = (tableName: string, definition: SchemaLike["tables"][string], dialect: SqlDialect): SQL => {

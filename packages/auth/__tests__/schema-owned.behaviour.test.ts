@@ -320,14 +320,16 @@ describe("createSchemaOwnedAuth", () => {
             await createSchemaOwnedAuth(d1, own, { provision, schema: extra });
 
             expect(error).toHaveBeenCalledTimes(1);
-            expect(String(error.mock.calls[0]?.[0])).toMatch(/cannot fill: user\.tenantId.*optional or give it a default/u);
+            expect(String(error.mock.calls[0]?.[0])).toMatch(/cannot fill: user\.tenantId.*optional or nullable/u);
             expect(provision).toHaveBeenCalledTimes(1);
         });
 
         it.each([
             ["optional", v.optional(v.string())],
             ["nullable", v.string().nullable()],
-            ["with a default", v.string().default("none")],
+            ["`v.any()`", v.any()],
+            ["a union with `v.null()`", v.union(v.string(), v.null())],
+            ["a validator with no column flags (provisioning adds no NOT NULL)", { kind: "string" }],
         ])("is accepted without a message when it is %s", async (_label, column) => {
             expect.assertions(1);
 
@@ -336,6 +338,20 @@ describe("createSchemaOwnedAuth", () => {
             await createSchemaOwnedAuth(d1, { ...options }, { provision, schema: withUserColumn(column) });
 
             expect(error).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ["a literal `.default(...)`", v.string().default("none")],
+            ["a JS-only `$defaultFn`", v.string().$defaultFn(() => "none")],
+        ])("still names it with %s, since provisioning writes no SQL default", async (_label, column) => {
+            expect.assertions(2);
+
+            const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+            await createSchemaOwnedAuth(d1, { ...options }, { provision, schema: withUserColumn(column) });
+
+            expect(error).toHaveBeenCalledTimes(1);
+            expect(String(error.mock.calls[0]?.[0])).toContain("user.tenantId");
         });
     });
 });

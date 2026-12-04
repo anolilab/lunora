@@ -262,6 +262,20 @@ describe("ensureMigrated", () => {
         expect(database.rows('SELECT "issuer" AS issuer FROM "account"')).toStrictEqual([{ issuer: "https://issuer.example" }]);
     });
 
+    it("still drops a stray `issuer` when the schema declares no auth table at all", async () => {
+        // An app whose auth tables the migrator owns: its schema holds other tables only, and says nothing about `account`.
+        expect.assertions(1);
+
+        mockGetMigrations.mockReset();
+        mockGetMigrations.mockResolvedValue(makeMigrations() as never);
+
+        const database = fakeD1(seedLegacyAccount());
+
+        await ensureMigrated({ options: { database } }, { schema: { tables: { todos: { shape: { title: {} } } } } });
+
+        expect(database.columns("account")).not.toContain("issuer");
+    });
+
     it("still drops the stray column when the schema leaves it out", async () => {
         expect.assertions(1);
 

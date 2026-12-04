@@ -1,6 +1,7 @@
 import type { SchemaFinding } from "@better-auth/core/db/internal";
 import { diffSchema, getExpectedSchema } from "@better-auth/core/db/internal";
 
+import { requiresNotNull } from "../../../shared/requires-not-null";
 import { lunoraD1Adapter } from "./adapter";
 import type { AuthBackfills, AuthDataSchema, PrepareAuthDataOptions } from "./auth-data";
 import { prepareAuthData } from "./auth-data";
@@ -79,29 +80,10 @@ const reportOnce = (seen: WeakSet<object>, options: object, message: string): vo
     console.error(message);
 };
 
-/** What a column validator carries that decides whether an insert may leave it out. */
-interface ColumnValidator {
-    readonly _meta?: {
-        readonly column?: { readonly defaultFn?: unknown; readonly defaultValue?: unknown; readonly notNull?: boolean; readonly serverDefault?: unknown };
-    };
-    readonly kind?: string;
-}
-
-/** Whether an insert that leaves the column out fails: not optional, not nullable, and no default fills it. */
-const isRequiredColumn = (validator: unknown): boolean => {
-    const { _meta: meta, kind } = validator as ColumnValidator;
-    const column = meta?.column;
-
-    if (kind === "optional" || column?.defaultValue !== undefined || column?.defaultFn !== undefined || column?.serverDefault !== undefined) {
-        return false;
-    }
-
-    return column?.notNull !== false;
-};
-
 /**
- * The columns the schema adds to an auth table that better-auth does not write and that an insert cannot leave out
- * (`table.column`). better-auth fills none of them, so every sign-up into that table would fail on a NOT NULL constraint.
+ * The columns the schema adds to an auth table that better-auth does not write and that provisioning makes `NOT NULL`
+ * (`table.column`), by the same rule the DDL uses. better-auth fills none of them and a Lunora `.default(...)` is no SQL
+ * default, so every sign-up into that table would fail on the constraint.
  */
 const requiredExtraColumns = (options: LunoraAuthOptions, schema: AuthOwnershipSchema): string[] => {
     const found: string[] = [];
@@ -110,7 +92,12 @@ const requiredExtraColumns = (options: LunoraAuthOptions, schema: AuthOwnershipS
         const declared = Object.hasOwn(schema.tables, name) ? schema.tables[name] : undefined;
 
         for (const [column, validator] of Object.entries(declared?.shape ?? {})) {
-            if (column !== "id" && column !== "_creationTime" && !Object.hasOwn(table.fields, column) && isRequiredColumn(validator)) {
+            if (
+                column !== "id" &&
+                column !== "_creationTime" &&
+                !Object.hasOwn(table.fields, column) &&
+                requiresNotNull(validator as Parameters<typeof requiresNotNull>[0])
+            ) {
                 found.push(`${name}.${column}`);
             }
         }
@@ -198,7 +185,7 @@ const createSchemaOwnedAuth = async (
         reportOnce(
             reported.required,
             options,
-            `[lunora] auth: the schema declares required column(s) that better-auth cannot fill: ${required.join(", ")}. Every insert into those tables fails on a NOT NULL constraint; make each column optional or give it a default.`,
+            `[lunora] auth: the schema declares required column(s) that better-auth cannot fill: ${required.join(", ")}. Every insert into those tables fails on a NOT NULL constraint; make each column optional or nullable (a Lunora default is not an SQL default).`,
         );
     }
 

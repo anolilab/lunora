@@ -67,6 +67,27 @@ const schemaColumns =
     };
 
 /**
+ * The columns of the migrator path, read like {@link schemaColumns}: a table the schema declares is judged by its columns, one it does not
+ * declare by the options' own, as when no schema is given. An app whose schema holds no (or only some of the) auth
+ * tables is still migrated by better-auth, and its legacy `issuer` column has to go all the same.
+ */
+const schemaColumnsOrOptions = (schema: AuthDataSchema, options: LunoraAuthOptions): DeclaredColumns => {
+    const declared = schemaColumns(schema);
+
+    return (table) => {
+        const fromSchema = declared(table);
+
+        if (fromSchema !== undefined) {
+            return fromSchema;
+        }
+
+        const found = Object.values(getAuthTablesWithResolvedIndexes(options).tables).find((candidate) => candidate.modelName === table);
+
+        return found === undefined ? undefined : Object.entries(found.fields).map(([key, field]) => field.fieldName ?? key);
+    };
+};
+
+/**
  * Remove the `account.issuer` column better-auth 1.7.0 required and 1.7.3 reverted (see
  * `legacy-issuer.ts`): on a database provisioned under 1.7.0-1.7.2 every sign-up fails on
  * `NOT NULL constraint failed: account.issuer` until it is gone, and better-auth's migrator
@@ -455,4 +476,4 @@ const prepareAuthData = async (executor: SqlExecutor, options: LunoraAuthOptions
 };
 
 export type { AuthBackfills, AuthDataSchema, PrepareAuthDataOptions };
-export { backfillPass, dropLegacyIssuerOnce, prepareAuthData, prepareAuthDataFor, schemaColumns, stepsFor };
+export { backfillPass, dropLegacyIssuerOnce, prepareAuthData, prepareAuthDataFor, schemaColumns, schemaColumnsOrOptions, stepsFor };

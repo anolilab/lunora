@@ -427,12 +427,13 @@ describe("emitApp — which party owns the auth tables", () => {
             expect(trace.calls.some((call) => call.startsWith("ensureMigrated") || call === "createAuth")).toBe(false);
         });
 
-        it("runs the migrator path, constructing before the migration, when the helper answers null", async () => {
+        it("runs the migrator path, constructing before the migration, and tells it the schema when the schema is in the auth database", async () => {
             expect.assertions(3);
 
             const { defineApp, trace } = await load(source, false);
             const app = defineApp()
                 .shard(() => namespace)
+                .global({ d1: () => binding })
                 .auth(declare({ backfills: { invitationEmail: false } }))
                 .build();
             const auth = await app.getAuth({});
@@ -445,6 +446,37 @@ describe("emitApp — which party owns the auth tables", () => {
                 'ensureMigrated:{"invitationEmail":false}:schema',
             ]);
             expect(trace.scopes).toStrictEqual([]);
+        });
+
+        it("does not hand the migrator a schema that lives in another database, or none", async () => {
+            expect.assertions(2);
+
+            const other = await load(source, false);
+            const differentBinding = other
+                .defineApp()
+                .shard(() => namespace)
+                .global({
+                    d1: () => {
+                        return { name: "app-db" };
+                    },
+                })
+                .auth(declare())
+                .build();
+
+            await differentBinding.getAuth({});
+
+            expect(other.trace.calls.at(-1)).toBe("ensureMigrated:null:no-schema");
+
+            const none = await load(source, false);
+            const noGlobal = none
+                .defineApp()
+                .shard(() => namespace)
+                .auth(declare())
+                .build();
+
+            await noGlobal.getAuth({});
+
+            expect(none.trace.calls.at(-1)).toBe("ensureMigrated:null:no-schema");
         });
 
         it("returns null from getAuth in Durable Object mode", async () => {

@@ -232,10 +232,12 @@ const composedAuthMember = (hasAuth: boolean): string =>
 
 /**
  * What the migrator path hands \`ensureMigrated\`. It also runs for a schema that declares only SOME of the auth tables or
- * columns, so it is told the schema: the \`account.issuer\` cleanup then keeps a column the schema declares.
+ * columns, so it is told the schema, when that schema lives in the auth database: the \`account.issuer\` cleanup then keeps a column the schema declares. Another database holds none of its tables.
  */
 const buildMigrateSettings = (options: ResolvedAppOptions): string =>
-    options.hasGlobal ? "{ backfills: this.authDeclaration.backfills, schema }" : "{ backfills: this.authDeclaration.backfills }";
+    options.hasGlobal
+        ? "{ backfills: this.authDeclaration.backfills, schema: this.resolveGlobalD1(env) === authBinding ? schema : undefined }"
+        : "{ backfills: this.authDeclaration.backfills }";
 
 /**
  * With a D1 \`.global()\` available, \`.auth()\` may omit \`d1\`, and \`.global({ d1 })\` may be declared after \`.auth()\`, so a

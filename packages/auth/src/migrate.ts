@@ -5,7 +5,7 @@ import { getAdapter } from "better-auth/db/adapter";
 import { getMigrations } from "better-auth/db/migration";
 
 import type { AuthBackfills, AuthDataSchema } from "./auth-data";
-import { backfillPass, dropLegacyIssuerOnce, prepareAuthDataFor, schemaColumns, stepsFor } from "./auth-data";
+import { backfillPass, dropLegacyIssuerOnce, prepareAuthDataFor, schemaColumnsOrOptions, stepsFor } from "./auth-data";
 import { authCanonicalEmailColumn, backfillCanonicalEmailsThroughAdapter, warnDuplicates } from "./canonical-email";
 import type { LunoraAuth, LunoraAuthOptions } from "./create-auth";
 import { prepareAuthOptions, resolveAuthOptions } from "./create-auth";
@@ -163,7 +163,7 @@ export interface EnsureMigratedSettings {
  */
 export const ensureMigrated = async (auth: LunoraAuth | { options: LunoraAuthOptions }, settings: EnsureMigratedSettings = {}): Promise<void> => {
     const { options: given } = auth;
-    const declaredColumns = settings.schema === undefined ? undefined : schemaColumns(settings.schema);
+    const declaredColumns = settings.schema === undefined ? undefined : schemaColumnsOrOptions(settings.schema, resolveAuthOptions(given));
 
     assertMigratableDatabase(given);
 
