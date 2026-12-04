@@ -89,3 +89,64 @@ export const privacy_requests = sqliteTable("privacy_requests", {
     bySubject: index("bySubject").on(t.subjectId, t.type),
     byStatus: index("byStatus").on(t.status, t.dueAt),
 }));
+
+export const consent_audit = sqliteTable("consent_audit", {
+    _id: text("_id").primaryKey(),
+    _creationTime: integer("_creationTime").notNull(),
+    action: text("action").notNull(),
+    at: real("at").notNull(),
+    detail: text("detail"),
+    subjectId: text("subjectId"),
+}, (t) => ({
+    bySubject: index("bySubject").on(t.subjectId),
+}));
+
+export const consent_domain = sqliteTable("consent_domain", {
+    _id: text("_id").primaryKey(),
+    _creationTime: integer("_creationTime").notNull(),
+    domainId: text("domainId").notNull(),
+    host: text("host").notNull(),
+}, (t) => ({
+    byDomainId: index("byDomainId").on(t.domainId),
+}));
+
+export const consent_record = sqliteTable("consent_record", {
+    _id: text("_id").primaryKey(),
+    _creationTime: integer("_creationTime").notNull(),
+    choice: text("choice"),
+    consentAction: text("consentAction"),
+    consentId: text("consentId").notNull(),
+    country: text("country"),
+    domainId: text("domainId").notNull(),
+    fingerprint: text("fingerprint"),
+    givenAt: real("givenAt").notNull(),
+    gpc: integer("gpc", { mode: "boolean" }),
+    ipAddress: text("ipAddress"),
+    language: text("language"),
+    metadata: text("metadata"),
+    policyId: text("policyId").notNull(),
+    preferences: text("preferences").notNull(),
+    recordedAt: real("recordedAt").notNull(),
+    region: text("region"),
+    subjectId: text("subjectId").notNull(),
+    type: text("type").notNull(),
+    uiSource: text("uiSource"),
+    userAgent: text("userAgent"),
+}, (t) => ({
+    byConsentId: index("byConsentId").on(t.consentId),
+    bySubject: index("bySubject").on(t.subjectId, t.givenAt),
+}));
+
+export const consent_subject = sqliteTable("consent_subject", {
+    _id: text("_id").primaryKey(),
+    _creationTime: integer("_creationTime").notNull(),
+    createdAt: real("createdAt").notNull(),
+    externalId: text("externalId"),
+    identityProvider: text("identityProvider"),
+    linkedAt: real("linkedAt"),
+    secretHash: text("secretHash"),
+    subjectId: text("subjectId").notNull(),
+}, (t) => ({
+    bySubjectId: index("bySubjectId").on(t.subjectId),
+    byExternalId: index("byExternalId").on(t.externalId),
+}));

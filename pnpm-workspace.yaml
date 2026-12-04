@@ -399,6 +399,9 @@ catalogs:
     # brings in (sonarjs 4.0.3 has no `vitest-mock-at-module-scope`) and fails at config load.
     "@eslint-community/eslint-plugin-eslint-comments": 4.8.1
     eslint-plugin-no-secrets: 2.3.3
+    # @anolilab/eslint-config 28.0.1 imports this plugin at config load, but declares it as an optional
+    # peer, so pnpm never installs it. Without the pin, eslint cannot load the root config.
+    eslint-plugin-oxlint: 1.62.0
     eslint-plugin-regexp: 3.3.1
     eslint-plugin-sonarjs: 4.2.2
     oxlint-plugin-react-doctor: 0.9.21
@@ -835,6 +838,17 @@ catalogs:
     # PDF summary copy: a maintained fork of pdf-lib with the same API (MIT). The original
     # was last published 2022-05-12. Re-check the workerd output before raising this pin.
     "@cantoo/pdf-lib": 2.11.1
+  consent:
+    # The c15t 3.3.0 wire contract (valibot schemas for every request and response). Exact pin: the
+    # contract moves between minor versions, and a bump is a deliberate change with its own fixtures
+    # (plan 695 D4).
+    "@c15t/schema": 3.2.0
+    # The translations the init route serves. The same version @c15t/backend 3.3.0 pins, so the
+    # policy resolver and the strings come from one release (plan 695 D4).
+    "@c15t/translations": 3.2.2
+    # The validator @c15t/schema 3.2.0 imports. Pinned to the same version so the handler and the
+    # schema share one copy (the root override keeps it at or above 1.4.2).
+    valibot: 1.4.2
   workflow:
     "@visulima/workflow": 4.0.0
   # x402 agentic payments (@lunora/x402) — the Coinbase/x402 v2 protocol SDK

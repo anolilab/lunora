@@ -10,6 +10,14 @@ export interface InternalApiTypes {
         restorePrivacyErasures: FunctionReference<"action", {}, { id: string; subjects: number; }>;
         retryPrivacyRequest: FunctionReference<"mutation", { requestId: string }, { requestId: string; status: "restarted"; }>;
     };
+    consent: {
+        findRecord: FunctionReference<"query", { consentId: string }, import("@lunora/privacy/consent").ConsentRecord | null>;
+        findSubject: FunctionReference<"query", { subjectId: string }, import("@lunora/privacy/consent").ConsentSubject | null>;
+        findSubjectsByExternalId: FunctionReference<"query", { externalId: string }, readonly import("@lunora/privacy/consent").ConsentSubject[]>;
+        linkSubject: FunctionReference<"mutation", { audit: { action: string; at: number; detail?: string; subjectId: string }; link: { externalId: string; identityProvider: string; linkedAt: number }; subjectId: string }, boolean>;
+        listRecords: FunctionReference<"query", { subjectId: string }, import("@lunora/privacy/consent").ConsentRecord[]>;
+        recordDecision: FunctionReference<"mutation", { write: { audit: { action: string; at: number; detail?: string; subjectId: string }; domain: { domainId: string; host: string }; record: { choice?: Record<string, unknown>; consentAction?: string; consentId: string; country?: string; domainId: string; fingerprint?: string; givenAt: number; gpc?: boolean; ipAddress?: string; language?: string; metadata?: Record<string, unknown>; policyId: string; preferences: Record<string, boolean>; recordedAt: number; region?: string; subjectId: string; type: string; uiSource?: string; userAgent?: string }; subject: { createdAt: number; externalId?: string; identityProvider?: string; linkedAt?: number; secretHash?: string; subjectId: string } } }, import("@lunora/privacy/consent").RecordConsentResult>;
+    };
     requests: {
         exportFile: FunctionReference<"query", { key: string }, import("../privacy-files.js").StoredFile | null>;
         privacyPort: FunctionReference<"mutation", { method: string; payload: string }, string>;
@@ -23,6 +31,14 @@ export const internal: InternalApiTypes = {
         listOpenPrivacyRequests: { __lunoraRef: "admin:listOpenPrivacyRequests" },
         restorePrivacyErasures: { __lunoraRef: "admin:restorePrivacyErasures" },
         retryPrivacyRequest: { __lunoraRef: "admin:retryPrivacyRequest" },
+    },
+    consent: {
+        findRecord: { __lunoraRef: "consent:findRecord" },
+        findSubject: { __lunoraRef: "consent:findSubject" },
+        findSubjectsByExternalId: { __lunoraRef: "consent:findSubjectsByExternalId" },
+        linkSubject: { __lunoraRef: "consent:linkSubject" },
+        listRecords: { __lunoraRef: "consent:listRecords" },
+        recordDecision: { __lunoraRef: "consent:recordDecision" },
     },
     requests: {
         exportFile: { __lunoraRef: "requests:exportFile" },

@@ -1,0 +1,434 @@
+[
+  {
+    "scenario": "first-visit-accept-all",
+    "acceptLanguage": "en-US",
+    "countryCode": "GB",
+    "body": {
+      "branding": "c15t",
+      "hosting": "self-hosted",
+      "location": {
+        "countryCode": "GB",
+        "regionCode": null
+      },
+      "policyResolution": {
+        "fingerprints": {
+          "choice": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+          "notice": "7f05073243a60d3d057f8945113f5282024b4f5bcd13933e35952534ad1cf423",
+          "policy": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+          "legacyMaterial": "7d6f3c71d9c6c6dae0730bd6cfec93f79dbdee423f854ae0efd43e974b657230"
+        },
+        "matchedBy": "country",
+        "policy": {
+          "model": "opt-in",
+          "prompt": "choice",
+          "scopeMode": "permissive",
+          "actions": {
+            "allowed": [
+              "accept",
+              "customize",
+              "reject"
+            ],
+            "equivalent": [
+              [
+                "accept",
+                "reject"
+              ]
+            ],
+            "required": [
+              "accept",
+              "reject"
+            ]
+          },
+          "copyRevision": null,
+          "id": "europe_opt_in",
+          "preselectedCategories": [],
+          "privacySignals": {
+            "gpc": {
+              "denyCategories": []
+            }
+          },
+          "proof": {
+            "storeIp": true,
+            "storeLanguage": true,
+            "storeUserAgent": true
+          },
+          "rights": [
+            "disclosure",
+            "preferences"
+          ],
+          "scope": [
+            "experience",
+            "functionality",
+            "marketing",
+            "measurement"
+          ],
+          "validity": {
+            "choiceMs": 31536000000,
+            "noticeMs": 31536000000
+          }
+        },
+        "policyId": "europe_opt_in",
+        "status": "matched",
+        "version": 1
+      },
+      "translations": {
+        "language": "en",
+        "translations": {
+          "common": {
+            "acceptAll": "Accept All",
+            "acknowledge": "OK",
+            "close": "Close",
+            "customize": "Customize",
+            "dismiss": "Dismiss",
+            "rejectAll": "Reject All",
+            "save": "Save Settings",
+            "securedBy": "Secured by"
+          },
+          "consentGate": {
+            "actionButton": "Enable {category} consent",
+            "error": "This content could not be loaded.",
+            "loading": "Loading content…",
+            "policyBlocked": "This content is unavailable under your region's consent policy.",
+            "title": "Accept {category} consent to view this content."
+          },
+          "consentManagerDialog": {
+            "description": "Customize your privacy settings here. You can choose which types of cookies and tracking technologies you allow.",
+            "title": "Privacy Settings",
+            "vendors": {
+              "disabledByCategory": "Turn on this category to choose vendors.",
+              "privacyPolicy": "Privacy policy",
+              "switchLabel": "Allow {vendor}",
+              "title": "Vendors ({count})"
+            }
+          },
+          "consentTypes": {
+            "experience": {
+              "description": "These cookies help us provide a better user experience and test new features.",
+              "title": "Experience"
+            },
+            "functionality": {
+              "description": "These cookies enable enhanced functionality and personalization of the website.",
+              "title": "Functionality"
+            },
+            "marketing": {
+              "description": "These cookies are used to deliver relevant advertisements and track their effectiveness.",
+              "title": "Marketing"
+            },
+            "measurement": {
+              "description": "These cookies help us understand how visitors interact with the website and improve its performance.",
+              "title": "Analytics"
+            },
+            "necessary": {
+              "description": "These cookies are essential for the website to function properly and cannot be disabled.",
+              "title": "Strictly Necessary"
+            }
+          },
+          "cookieBanner": {
+            "description": "This site uses cookies to improve your browsing experience, analyze site traffic, and show personalized content.",
+            "noticeDescription": "We use cookies and similar technologies to run this site, measure traffic, and personalize content and ads. You can opt out or manage your preferences at any time.",
+            "noticeTitle": "Privacy notice",
+            "title": "We value your privacy"
+          },
+          "legalLinks": {
+            "cookiePolicy": "Cookie Policy",
+            "privacyPolicy": "Privacy Policy",
+            "termsOfService": "Terms of Service"
+          },
+          "rights": {
+            "optOut": "Do not sell or share my data",
+            "preferences": "Manage preferences"
+          }
+        }
+      },
+      "vendors": []
+    }
+  },
+  {
+    "scenario": "locale-de-DE-accept-all",
+    "acceptLanguage": "de-DE",
+    "countryCode": "GB",
+    "body": {
+      "branding": "c15t",
+      "hosting": "self-hosted",
+      "location": {
+        "countryCode": "GB",
+        "regionCode": null
+      },
+      "policyResolution": {
+        "fingerprints": {
+          "choice": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+          "notice": "7f05073243a60d3d057f8945113f5282024b4f5bcd13933e35952534ad1cf423",
+          "policy": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+          "legacyMaterial": "7d6f3c71d9c6c6dae0730bd6cfec93f79dbdee423f854ae0efd43e974b657230"
+        },
+        "matchedBy": "country",
+        "policy": {
+          "model": "opt-in",
+          "prompt": "choice",
+          "scopeMode": "permissive",
+          "actions": {
+            "allowed": [
+              "accept",
+              "customize",
+              "reject"
+            ],
+            "equivalent": [
+              [
+                "accept",
+                "reject"
+              ]
+            ],
+            "required": [
+              "accept",
+              "reject"
+            ]
+          },
+          "copyRevision": null,
+          "id": "europe_opt_in",
+          "preselectedCategories": [],
+          "privacySignals": {
+            "gpc": {
+              "denyCategories": []
+            }
+          },
+          "proof": {
+            "storeIp": true,
+            "storeLanguage": true,
+            "storeUserAgent": true
+          },
+          "rights": [
+            "disclosure",
+            "preferences"
+          ],
+          "scope": [
+            "experience",
+            "functionality",
+            "marketing",
+            "measurement"
+          ],
+          "validity": {
+            "choiceMs": 31536000000,
+            "noticeMs": 31536000000
+          }
+        },
+        "policyId": "europe_opt_in",
+        "status": "matched",
+        "version": 1
+      },
+      "translations": {
+        "language": "de",
+        "translations": {
+          "common": {
+            "acceptAll": "Alle akzeptieren",
+            "acknowledge": "OK",
+            "close": "Schließen",
+            "customize": "Anpassen",
+            "dismiss": "Ausblenden",
+            "rejectAll": "Alle ablehnen",
+            "save": "Einstellungen speichern",
+            "securedBy": "Gesichert durch"
+          },
+          "consentGate": {
+            "actionButton": "Zustimmung für {category} aktivieren",
+            "error": "This content could not be loaded.",
+            "loading": "Loading content…",
+            "policyBlocked": "This content is unavailable under your region's consent policy.",
+            "title": "Akzeptieren Sie {category}, um diesen Inhalt anzuzeigen."
+          },
+          "consentManagerDialog": {
+            "description": "Passe deine Datenschutz-Einstellungen hier an. Wähle aus, welche Arten von Cookies und Tracking-Technologien zugelassen werden.",
+            "title": "Einstellungen",
+            "vendors": {
+              "disabledByCategory": "Aktiviere diese Kategorie, um Anbieter auszuwählen.",
+              "privacyPolicy": "Datenschutzerklärung",
+              "switchLabel": "{vendor} zulassen",
+              "title": "Anbieter ({count})"
+            }
+          },
+          "consentTypes": {
+            "experience": {
+              "description": "Diese Cookies helfen uns dabei, ein besseres Nutzerlebnis zu bieten und neue Funktionen zu testen.",
+              "title": "Erfahrung"
+            },
+            "functionality": {
+              "description": "Diese Cookies ermöglichen erweiterte Funktionalitäten und eine Personalisierung der Website.",
+              "title": "Funktionalität"
+            },
+            "marketing": {
+              "description": "Diese Cookies werden verwendet, um relevante Werbung anzuzeigen und ihre Wirksamkeit zu messen.",
+              "title": "Marketing"
+            },
+            "measurement": {
+              "description": "Diese Cookies helfen uns zu verstehen, wie Besucher mit der Website interagieren um die Surf-Erfahrung zu verbessern.",
+              "title": "Analyse"
+            },
+            "necessary": {
+              "description": "Diese Cookies sind für das reibungslose Funktionieren der Website unerlässlich und können nicht deaktiviert werden.",
+              "title": "Unbedingt erforderliche Cookies"
+            }
+          },
+          "cookieBanner": {
+            "description": "Diese Website verwendet Cookies, um deine Surf-Erfahrung zu verbessern, den Seitenverkehr zu analysieren und persönliche Inhalte anzuzeigen.",
+            "noticeDescription": "Wir verwenden Cookies und ähnliche Technologien, um diese Website zu betreiben, den Traffic zu messen und Inhalte sowie Werbung zu personalisieren. Du kannst jederzeit widersprechen oder deine Einstellungen verwalten.",
+            "noticeTitle": "Datenschutzhinweis",
+            "title": "Wir respektieren deine Privatsphäre."
+          },
+          "legalLinks": {
+            "cookiePolicy": "Cookie-Richtlinie",
+            "privacyPolicy": "Datenschutzerklärung",
+            "termsOfService": "Nutzungsbedingungen"
+          },
+          "rights": {
+            "optOut": "Meine Daten nicht verkaufen oder weitergeben",
+            "preferences": "Einstellungen verwalten"
+          }
+        }
+      },
+      "vendors": []
+    }
+  },
+  {
+    "scenario": "locale-fr-FR-accept-all",
+    "acceptLanguage": "fr-FR",
+    "countryCode": "GB",
+    "body": {
+      "branding": "c15t",
+      "hosting": "self-hosted",
+      "location": {
+        "countryCode": "GB",
+        "regionCode": null
+      },
+      "policyResolution": {
+        "fingerprints": {
+          "choice": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+          "notice": "7f05073243a60d3d057f8945113f5282024b4f5bcd13933e35952534ad1cf423",
+          "policy": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+          "legacyMaterial": "7d6f3c71d9c6c6dae0730bd6cfec93f79dbdee423f854ae0efd43e974b657230"
+        },
+        "matchedBy": "country",
+        "policy": {
+          "model": "opt-in",
+          "prompt": "choice",
+          "scopeMode": "permissive",
+          "actions": {
+            "allowed": [
+              "accept",
+              "customize",
+              "reject"
+            ],
+            "equivalent": [
+              [
+                "accept",
+                "reject"
+              ]
+            ],
+            "required": [
+              "accept",
+              "reject"
+            ]
+          },
+          "copyRevision": null,
+          "id": "europe_opt_in",
+          "preselectedCategories": [],
+          "privacySignals": {
+            "gpc": {
+              "denyCategories": []
+            }
+          },
+          "proof": {
+            "storeIp": true,
+            "storeLanguage": true,
+            "storeUserAgent": true
+          },
+          "rights": [
+            "disclosure",
+            "preferences"
+          ],
+          "scope": [
+            "experience",
+            "functionality",
+            "marketing",
+            "measurement"
+          ],
+          "validity": {
+            "choiceMs": 31536000000,
+            "noticeMs": 31536000000
+          }
+        },
+        "policyId": "europe_opt_in",
+        "status": "matched",
+        "version": 1
+      },
+      "translations": {
+        "language": "fr",
+        "translations": {
+          "common": {
+            "acceptAll": "Accepter tout",
+            "acknowledge": "OK",
+            "close": "Fermer",
+            "customize": "Personnaliser",
+            "dismiss": "Fermer",
+            "rejectAll": "Tout rejeter",
+            "save": "Enregistrer les paramètres",
+            "securedBy": "Sécurisé par"
+          },
+          "consentGate": {
+            "actionButton": "Activer le consentement {category}",
+            "error": "This content could not be loaded.",
+            "loading": "Loading content…",
+            "policyBlocked": "This content is unavailable under your region's consent policy.",
+            "title": "Acceptez {category} pour afficher ce contenu."
+          },
+          "consentManagerDialog": {
+            "description": "Personnalisez vos paramètres de confidentialité ici. Vous pouvez choisir les types de cookies et de technologies de suivi que vous autorisez.",
+            "title": "Paramètres de confidentialité",
+            "vendors": {
+              "disabledByCategory": "Activez cette catégorie pour choisir des fournisseurs.",
+              "privacyPolicy": "Politique de confidentialité",
+              "switchLabel": "Autoriser {vendor}",
+              "title": "Fournisseurs ({count})"
+            }
+          },
+          "consentTypes": {
+            "experience": {
+              "description": "Ces cookies nous permettent de fournir une meilleure expérience utilisateur et de tester de nouvelles fonctionnalités.",
+              "title": "Expérience"
+            },
+            "functionality": {
+              "description": "Ces cookies permettent d'améliorer la fonctionnalité et la personnalisation du site web.",
+              "title": "Fonctionnalité"
+            },
+            "marketing": {
+              "description": "Ces cookies sont utilisés pour offrir des publicités pertinentes et suivre leur efficacité.",
+              "title": "Marketing"
+            },
+            "measurement": {
+              "description": "Ces cookies nous permettent de comprendre comment les visiteurs interagissent avec le site web et améliorent ses performances.",
+              "title": "Analyse"
+            },
+            "necessary": {
+              "description": "Ces cookies sont essentiels pour que le site web fonctionne correctement et ne peuvent pas être désactivés.",
+              "title": "Strictement nécessaire"
+            }
+          },
+          "cookieBanner": {
+            "description": "Ce site utilise des cookies pour améliorer votre expérience de navigation, analyser le trafic du site et afficher du contenu personnalisé.",
+            "noticeDescription": "Nous utilisons des cookies et des technologies similaires pour faire fonctionner ce site, mesurer le trafic et personnaliser le contenu et les publicités. Vous pouvez vous désinscrire ou gérer vos préférences à tout moment.",
+            "noticeTitle": "Avis de confidentialité",
+            "title": "Nous respectons votre vie privée"
+          },
+          "legalLinks": {
+            "cookiePolicy": "Politique des Cookies",
+            "privacyPolicy": "Politique de Confidentialité",
+            "termsOfService": "Conditions de Service"
+          },
+          "rights": {
+            "optOut": "Ne pas vendre ni partager mes données",
+            "preferences": "Gérer les préférences"
+          }
+        }
+      },
+      "vendors": []
+    }
+  }
+]
