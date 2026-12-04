@@ -236,8 +236,8 @@ const composedAuthMember = (hasAuth: boolean): string =>
  *
  * Which party owns the tables (the schema, or better-auth's migrator), the data steps and the instance live in
  * \`createSchemaOwnedAuth\`, a tested function of \`@lunora/auth\`, rather than in emitted code. \`provision\` is passed in
- * because \`@lunora/d1\` is not a dependency of \`@lunora/auth\`. It is scoped to the binding, the same object the
- * \`.global()\` ctx-db scopes its provisioning to, so both share one sweep per isolate.
+ * because \`@lunora/d1\` is not a dependency of \`@lunora/auth\`. It runs through \`buildExec\`, like the ctx-db's own sweep, and is
+ * scoped to the binding, the same object the \`.global()\` ctx-db scopes its provisioning to, so both share one sweep per isolate.
  */
 const buildSchemaAuthBlock = (options: ResolvedAppOptions): string =>
     options.hasGlobal
@@ -246,7 +246,8 @@ const buildSchemaAuthBlock = (options: ResolvedAppOptions): string =>
             const binding = d1(env) as D1DatabaseLike;
             const owned = await createSchemaOwnedAuth(binding, resolvedOptions, {
                 backfills: this.authDeclaration.backfills,
-                provision: (exec) => runD1GlobalTableMigrationsOnce(binding, exec, schema as unknown as D1CtxDbOptions["schema"]),
+                // The executor the ctx-db provisions through (retrying, metered), not the bare auth one; the scope stays the binding.
+                provision: async () => runD1GlobalTableMigrationsOnce(binding, buildExec(binding), schema as unknown as D1CtxDbOptions["schema"]),
                 schema,
             });
 

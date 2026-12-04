@@ -236,28 +236,43 @@ An app that mounts auth by hand makes one call, `createSchemaOwnedAuth`, which
 `.auth()` makes too:
 
 ```ts title="src/server/index.ts"
-import { createSchemaOwnedAuth, handleAuthRequest } from "@lunora/auth";
+import { createAuth, createSchemaOwnedAuth, handleAuthRequest, lunoraD1Adapter } from "@lunora/auth";
+import { createMigrationAuth, ensureMigrated } from "@lunora/auth/migrate";
 import { runD1GlobalTableMigrationsOnce } from "@lunora/d1";
 
 import { authOptions } from "../../lunora/auth";
 import schema from "../../lunora/schema";
 
-// Built once per isolate: the data steps are memoised on this object.
+// One init per isolate, held as a promise so concurrent first requests share it;
+// a failure is dropped so the next request retries.
+let authInit;
 let options;
+
+const initAuth = async (env) => {
+    options ??= authOptions(env);
+
+    const owned = await createSchemaOwnedAuth(env.DB, options, {
+        provision: (exec) => runD1GlobalTableMigrationsOnce(env.DB, exec, schema),
+        schema,
+    });
+    if (owned) return owned;
+
+    // The schema does not declare every table and column the options need (what is
+    // missing was logged): better-auth's migrator owns the tables instead.
+    const auth = createAuth({ ...options, database: lunoraD1Adapter(env.DB) });
+    await ensureMigrated(createMigrationAuth({ ...options, database: env.DB }));
+
+    return auth;
+};
 
 export default {
     async fetch(request, env, ctx) {
-        options ??= authOptions(env);
-
-        const auth = await createSchemaOwnedAuth(env.DB, options, {
-            provision: (exec) => runD1GlobalTableMigrationsOnce(env.DB, exec, schema),
-            schema,
+        authInit ??= initAuth(env).catch((error) => {
+            authInit = undefined;
+            throw error;
         });
-        // `null`: the schema does not declare every table and column the options need
-        // (what is missing was logged), so run the migrator path instead.
-        if (!auth) return fallbackWorker.fetch(request, env, ctx);
 
-        const authResponse = await handleAuthRequest(auth, request);
+        const authResponse = await handleAuthRequest(await authInit, request);
         if (authResponse) return authResponse;
 
         // … hand off to your Lunora worker
@@ -267,8 +282,7 @@ export default {
 
 It checks that every table and column the resolved options need is declared as a
 D1 `.global()` table, then provisions the tables, runs the data steps and builds
-the instance over `lunoraD1Adapter`. Hold the instance for the isolate rather
-than building it per request.
+the instance over `lunoraD1Adapter`. The instance is held for the isolate, as above, not built per request.
 
 - `provision` creates the `.global()` tables before auth's first statement.
   Lunora creates them lazily on first ORM access, and better-auth's SQL bypasses

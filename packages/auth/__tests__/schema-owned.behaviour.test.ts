@@ -218,4 +218,24 @@ describe("createSchemaOwnedAuth", () => {
         expect(provision).not.toHaveBeenCalled();
         expect(String(error.mock.calls[0]?.[0])).toMatch(/Missing: .*user\.role.*authTables\(resolveAuthOptions\(options\)\)/u);
     });
+
+    it("names what is missing once per options object, however often it is called", async () => {
+        expect.assertions(3);
+
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        // Its own options object: an earlier test may have reported `options` already.
+        const own = { ...options };
+        const partial = defineSchema(asGlobal(authTables(resolveAuthOptions({ ...options, plugins: [] }))));
+
+        await createSchemaOwnedAuth(d1, own, { provision, schema: partial });
+        await createSchemaOwnedAuth(d1, own, { provision, schema: partial });
+
+        expect(error).toHaveBeenCalledTimes(1);
+
+        // A different options object is a different app init, and reports on its own.
+        await createSchemaOwnedAuth(d1, { ...own }, { provision, schema: partial });
+
+        expect(error).toHaveBeenCalledTimes(2);
+        expect(provision).not.toHaveBeenCalled();
+    });
 });

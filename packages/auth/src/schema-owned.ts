@@ -65,6 +65,9 @@ const authTableOwnership = (options: LunoraAuthOptions, schema: AuthOwnershipSch
     return { kind: "mixed", missing: findings.map((finding) => describeFinding(finding)) };
 };
 
+/** The options objects whose incomplete schema was already reported, so a repeated call (an init retry) logs it once. */
+const reported = new WeakSet<object>();
+
 /** What {@link createSchemaOwnedAuth} runs before it builds the instance. */
 interface SchemaOwnedAuthSettings {
     /** Skip a backfill the app runs itself. */
@@ -84,7 +87,7 @@ interface SchemaOwnedAuthSettings {
  * (`authTables(resolveAuthOptions(options))`). Then: provision the tables, run Lunora's data steps (no better-auth
  * migrator), build the instance over `lunoraD1Adapter` with the same provisioning, which runs once per isolate across
  * them. `null` means the migrator should own the tables: the schema declares none of them, or only some, in which case
- * this logs what is missing once.
+ * this logs what is missing, once per options object.
  *
  * The generated `defineApp().auth({ d1, options })` calls this; an app that mounts auth by hand calls it too, and
  * falls back to `ensureMigrated` on `null`.
@@ -106,10 +109,13 @@ const createSchemaOwnedAuth = async (
     }
 
     if (ownership.kind === "mixed") {
-        // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
-        console.error(
-            `[lunora] auth: the schema declares only some of what the auth options need, so better-auth's migrator runs instead. Missing: ${ownership.missing.join(", ")}. Declare authTables(resolveAuthOptions(options)) in the schema, with the same options, to own them all.`,
-        );
+        if (!reported.has(options)) {
+            reported.add(options);
+            // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
+            console.error(
+                `[lunora] auth: the schema declares only some of what the auth options need, so better-auth's migrator runs instead. Missing: ${ownership.missing.join(", ")}. Declare authTables(resolveAuthOptions(options)) in the schema, with the same options, to own them all.`,
+            );
+        }
 
         // eslint-disable-next-line unicorn/no-null -- see above
         return null;

@@ -377,7 +377,8 @@ class AppBuilder<Env extends object> {
             const binding = d1(env) as D1DatabaseLike;
             const owned = await createSchemaOwnedAuth(binding, resolvedOptions, {
                 backfills: this.authDeclaration.backfills,
-                provision: (exec) => runD1GlobalTableMigrationsOnce(binding, exec, schema as unknown as D1CtxDbOptions["schema"]),
+                // The executor the ctx-db provisions through (retrying, metered), not the bare auth one; the scope stays the binding.
+                provision: async () => runD1GlobalTableMigrationsOnce(binding, buildExec(binding), schema as unknown as D1CtxDbOptions["schema"]),
                 schema,
             });
 

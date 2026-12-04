@@ -221,6 +221,15 @@ describe("emitApp — which party owns the auth tables", () => {
 
             expect(emitApp({ ...baseOptions, hasAuth: true, hasGlobal: true })).toContain("provisionScope: database,");
         });
+
+        it("provisions through the retrying, metered ctx-db executor, scoped to the binding", () => {
+            expect.assertions(2);
+
+            const output = emitApp({ ...baseOptions, hasAuth: true, hasGlobal: true });
+
+            expect(output).toContain(`${PROVISION_ONCE}(binding, buildExec(binding), schema as unknown as D1CtxDbOptions["schema"])`);
+            expect(output).not.toContain(`exec) => ${PROVISION_ONCE}`);
+        });
     });
 
     describe("emitted code, run", () => {
