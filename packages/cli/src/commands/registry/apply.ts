@@ -11,7 +11,7 @@ import { LunoraError } from "@lunora/errors";
 import { dirname, join } from "@visulima/path";
 import { applyEdits, modify, parse } from "jsonc-parser";
 // eslint-disable-next-line e18e/ban-dependencies, import/no-extraneous-dependencies -- semver.satisfies is the range semantics package managers use for the installed-version check; the CLI bundles it, like features.ts and tunnel.ts do.
-import { lt, minVersion, Range, satisfies, validRange } from "semver";
+import { gt, lt, minVersion, Range, satisfies, valid, validRange } from "semver";
 import { isMap, isScalar, parseDocument } from "yaml";
 
 import { detectPackageManager } from "../../util/detect-package-manager";
@@ -219,7 +219,13 @@ const declaredSpecifier = (parsed: PackageManifest, name: string): string | unde
 };
 
 /** An exact version, with an optional `v`: `1.7.28`, `v1.7.28`, `1.7.28-rc.2`. */
-const EXACT_VERSION = /^v?(?<version>\d+\.\d+\.\d+(?:-[\w.-]+)?)$/u;
+const EXACT_VERSION = /^v?\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/u;
+
+const LEADING_V = /^v/u;
+
+/** The parsed version of an exact specifier (build metadata dropped), or `undefined` for a range, tag or anything else. */
+const exactVersion = (specifier: string): string | undefined =>
+    EXACT_VERSION.test(specifier) ? (valid(specifier.replace(LEADING_V, "")) ?? undefined) : undefined;
 
 /**
  * The version of `better-auth` installed for the project, or `undefined` when there is no install.
@@ -275,7 +281,7 @@ const MINIMUM_RANGE = /^\s*(?:>=?|\^|~)/u;
 
 /** An exact version as it is; a range as the lowest version it admits; `undefined` for anything else. */
 const lowestVersion = (specifier: string): string | undefined => {
-    const exact = EXACT_VERSION.exec(specifier)?.groups?.version;
+    const exact = exactVersion(specifier);
 
     if (exact !== undefined) {
         return exact;
@@ -313,7 +319,7 @@ const sharedSpecifier = (declared: string, projectRoot: string, logger?: Logger,
         );
     }
 
-    const exact = EXACT_VERSION.exec(declared)?.groups?.version;
+    const exact = exactVersion(declared);
 
     if (exact !== undefined) {
         return exact;
@@ -343,6 +349,16 @@ const sharedSpecifier = (declared: string, projectRoot: string, logger?: Logger,
     return minimum;
 };
 
+/**
+ * Whether a plugin's exact catalog entry may be reused as the catalog reference. Against an exact `better-auth` entry it must
+ * equal the resolved version. Against a range it must be that version, or sit within the range without being above the locked core.
+ */
+const catalogEntryUsable = (entryVersion: string, shared: string, catalogSpecifier: string, exactCatalog: boolean, installed: string | undefined): boolean =>
+    entryVersion === shared ||
+    (!exactCatalog &&
+        satisfies(entryVersion, catalogSpecifier, { includePrerelease: rangeOptionsIntoPrereleases(catalogSpecifier) }) &&
+        (installed === undefined || !gt(entryVersion, installed)));
+
 /** Resolve the family specifiers for a `catalog:` / `catalog:<name>` declaration, by the rules of {@link resolveFamilySpecifiers}. */
 const resolveCatalogSpecifiers = (
     names: ReadonlyArray<string>,
@@ -369,19 +385,20 @@ const resolveCatalogSpecifiers = (
     // A catalog reference is reused for a plugin only while the catalog pins better-auth exactly: with a
     // range, the plugin could resolve above the locked core on the next update.
     const candidate = sharedSpecifier(catalogSpecifier, projectRoot, logger, `the "${catalogName === "" ? "default" : catalogName}" catalog`);
-    const exactCatalog = EXACT_VERSION.test(catalogSpecifier);
+    const exactCatalog = exactVersion(catalogSpecifier) !== undefined;
+    const installed = installedBetterAuthVersion(projectRoot);
 
     const shared = candidate;
 
     for (const name of names) {
         const entry = entries[name];
-        const entryVersion = entry === undefined ? undefined : EXACT_VERSION.exec(entry)?.groups?.version;
+        const entryVersion = entry === undefined ? undefined : exactVersion(entry);
 
         if (entry === undefined || entryVersion === undefined) {
             // No entry, or a floating one that could resolve above the locked core: write the version itself.
             specifiers.set(name, shared);
-        } else if (entryVersion === shared) {
-            specifiers.set(name, exactCatalog ? declared : shared);
+        } else if (catalogEntryUsable(entryVersion, shared, catalogSpecifier, exactCatalog, installed)) {
+            specifiers.set(name, declared);
         } else {
             throw new LunoraError(
                 "BAD_REQUEST",
@@ -461,7 +478,7 @@ const assertDeclaredVersionsSatisfy = (manifests: ReadonlyArray<RegistryManifest
             const skipped = useUmbrella && UMBRELLA_REEXPORTED_DEPS.has(name);
             const required = skipped ? undefined : requiredRange(range);
             const declared = declaredSpecifier(parsed, name);
-            const version = declared === undefined ? undefined : EXACT_VERSION.exec(declared)?.groups?.version;
+            const version = declared === undefined ? undefined : exactVersion(declared);
 
             if (required !== undefined && version !== undefined && isBelowMinimum(version, required)) {
                 const minimum = lowestVersion(required) ?? required;

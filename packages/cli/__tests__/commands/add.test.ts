@@ -389,6 +389,61 @@ describe("lunora add", () => {
                 );
             });
 
+            it("treats an exact pin with build metadata as exact", () => {
+                expect.assertions(1);
+
+                writeApp(undefined, { stripe: "22.0.0+vendor.1" });
+
+                expect(() => planFamilySpecifiers([{ deps: { stripe: "^23.0.0" }, files: [], name: "payment" }], workdir)).toThrow(
+                    /Update stripe to at least 23\.0\.0/u,
+                );
+            });
+
+            describe("a range catalog with an exact plugin entry", () => {
+                const rangeCatalog = (): void => {
+                    writeApp("catalog:auth");
+                    writeCatalog('catalogs:\n    auth:\n        better-auth: ^1.7.20\n        "@better-auth/passkey": 1.7.25\n');
+                };
+
+                it("reuses the catalog reference on a fresh clone", () => {
+                    expect.assertions(1);
+
+                    rangeCatalog();
+                    addPasskey();
+
+                    expect(readDeps()["@better-auth/passkey"]).toBe("catalog:auth");
+                });
+
+                it("reuses it when the installed better-auth equals the entry", () => {
+                    expect.assertions(1);
+
+                    rangeCatalog();
+                    install("1.7.25");
+                    addPasskey();
+
+                    expect(readDeps()["@better-auth/passkey"]).toBe("catalog:auth");
+                });
+
+                it("reuses it when the installed better-auth is higher than the entry", () => {
+                    expect.assertions(1);
+
+                    rangeCatalog();
+                    install("1.7.28");
+                    addPasskey();
+
+                    expect(readDeps()["@better-auth/passkey"]).toBe("catalog:auth");
+                });
+
+                it("refuses an entry above the installed better-auth", () => {
+                    expect.assertions(1);
+
+                    rangeCatalog();
+                    install("1.7.22");
+
+                    expect(() => addPasskey()).toThrow(/would give @better-auth\/passkey another version/u);
+                });
+            });
+
             it("uses optionalDependencies over dependencies when both list better-auth", () => {
                 expect.assertions(1);
 
