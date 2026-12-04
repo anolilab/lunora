@@ -38,6 +38,9 @@ vi.mock("@lunora/auth/plugins", () => {
         admin: () => {
             return {};
         },
+        defaultActiveOrganization: () => {
+            return {};
+        },
         emailOTP: (options: unknown) => options,
         magicLink: (options: unknown) => options,
         organization: () => {
