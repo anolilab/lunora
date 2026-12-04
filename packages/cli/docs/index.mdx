@@ -1540,7 +1540,9 @@ retype, so the `DROP TABLE` / `DROP INDEX` statements and the hand-written
 block under "NOT auto-generated" are the parts worth applying. A file run by hand
 is not recorded on the worker, so record it afterwards with
 `lunora migrate apply --baseline-through <file>`, or a later `migrate apply` or
-`deploy --migrate` sends it again.
+`deploy --migrate` sends it again. Baselining marks every pending file up to and
+including that one as applied, so check with `lunora migrate status --sql` that
+every earlier file has already run.
 
 #### `lunora migrate d1-to-hyperdrive`
 
@@ -1839,7 +1841,8 @@ marker is not a row and is never imported. Backup snapshots, `lunora seed`
 output and Studio's shard export end with it too.
 
 `lunora import` also takes a `npx convex export --path <dir>` directory (ids are preserved).
-`--with-storage` migrates file storage too, with a verified upload: Convex `_storage` blobs, or a
+`--with-storage` migrates file storage too (from a Convex export made with
+`npx convex export --include-file-storage --path <dir>`), with a verified upload: Convex `_storage` blobs, or a
 Supabase or Firebase bucket whose objects `--storage-dir <dir>` points at. `--scan` writes a candidate
 `lunora/import-convex.json` storage-column mapping and exits, and `--verify` checks row parity and
 dangling storage references afterwards, exiting non-zero on a mismatch.
