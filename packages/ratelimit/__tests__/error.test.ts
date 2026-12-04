@@ -46,6 +46,15 @@ describe("rateLimitError", () => {
         expect(new RateLimitError({ ok: false, reason: "rate", retryAfter: 99.2 }, "slow down").data).toStrictEqual({ retryAfterMs: 100 });
     });
 
+    it("sets no retry hint for a deny-list hit, even with a finite retryAfter", () => {
+        expect.assertions(2);
+
+        const error = new RateLimitError({ ok: false, reason: "deny", retryAfter: 500 });
+
+        expect(error.code).toBe("FORBIDDEN");
+        expect(error.data).toBeUndefined();
+    });
+
     it("sets no retry hint when retryAfter is unbounded", () => {
         expect.assertions(1);
 

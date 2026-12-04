@@ -29,9 +29,10 @@ export default class RateLimitError extends LunoraError {
         const { code, status: httpStatus } = STATUS_BY_REASON[status.reason ?? "rate"];
 
         // The same `retryAfterMs` hint the middleware sends: a handler that throws this error would otherwise give
-        // the client, and a durable write's retry scheduler, nothing to wait on.
+        // the client, and a durable write's retry scheduler, nothing to wait on. Never for a deny-list hit: it is a
+        // permanent 403, and a hint would have a durable write replayed against it.
         super(code, message ?? describe(status), {
-            data: Number.isFinite(status.retryAfter) ? { retryAfterMs: Math.ceil(status.retryAfter) } : undefined,
+            data: status.reason !== "deny" && Number.isFinite(status.retryAfter) ? { retryAfterMs: Math.ceil(status.retryAfter) } : undefined,
             name: "RateLimitError",
             status: httpStatus,
         });

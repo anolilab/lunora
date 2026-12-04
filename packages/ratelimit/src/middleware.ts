@@ -132,7 +132,7 @@ const rateLimit = <Context>(limiter: LimiterResolver<Context>, name: string, opt
         if (!status.ok) {
             const reason = status.reason ?? "rate";
             const mapped = STATUS_BY_REASON[reason];
-            const retryAfterMs = Number.isFinite(status.retryAfter) ? Math.ceil(status.retryAfter) : undefined;
+            const retryAfterMs = reason !== "deny" && Number.isFinite(status.retryAfter) ? Math.ceil(status.retryAfter) : undefined;
 
             throw new LunoraError(mapped.code, options.message ?? defaultMessage(name, reason, retryAfterMs), {
                 status: mapped.status,
