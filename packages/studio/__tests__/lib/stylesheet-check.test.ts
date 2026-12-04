@@ -74,4 +74,21 @@ describe(warnIfStylesheetMissing, () => {
         expect(warn).toHaveBeenCalledTimes(1);
         expect(warn).toHaveBeenCalledWith(expect.stringContaining("@lunora/studio/styles.css"));
     });
+
+    it("still warns for a Studio that stays mounted when another one unmounts before load", () => {
+        expect.assertions(1);
+
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+        vi.spyOn(document, "readyState", "get").mockReturnValue("loading");
+        stubMarker("");
+
+        warnIfStylesheetMissing();
+        const cleanupSecond = warnIfStylesheetMissing();
+
+        cleanupSecond();
+        globalThis.dispatchEvent(new Event("load"));
+
+        expect(warn).toHaveBeenCalledTimes(1);
+    });
 });

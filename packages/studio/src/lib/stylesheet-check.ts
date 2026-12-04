@@ -32,10 +32,16 @@ const warnIfStylesheetMissing = (): (() => void) => {
         return () => undefined;
     }
 
-    window.addEventListener("load", check, { once: true });
+    // A listener of its own: the window would keep one copy of a shared `check`, so one Studio's cleanup would
+    // cancel the check another mounted Studio still waits on.
+    const onLoad = (): void => {
+        check();
+    };
+
+    window.addEventListener("load", onLoad, { once: true });
 
     return () => {
-        window.removeEventListener("load", check);
+        window.removeEventListener("load", onLoad);
     };
 };
 
