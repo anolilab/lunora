@@ -1,3 +1,5 @@
+import { DE_LOCALIZATION } from "./localization-de";
+
 /**
  * Default user-facing strings for the auth UI, overridable per-app via the
  * provider's `localization` prop. Kept framework-agnostic (plain object) so every
@@ -367,13 +369,45 @@ const DEFAULT_LOCALIZATION: Localization = {
     verifyEmailVerifying: "Verifying your email…",
 };
 
-/** Merge a caller's partial overrides over the defaults. */
-const resolveLocalization = (overrides?: Partial<Localization>): Localization => {
+/**
+ * Tables that ship with the kit, keyed by lowercase BCP 47 language tag. Add a
+ * language by adding a full `Localization` here; the parity test fails until it
+ * has every key.
+ */
+const BUILT_IN_LOCALIZATIONS: Readonly<Record<string, Localization>> = {
+    de: DE_LOCALIZATION,
+    en: DEFAULT_LOCALIZATION,
+};
+
+/** `de-AT` → `de-at`, then `de`: a regional tag falls back to its language. */
+const findByLocale = <T>(tables: Readonly<Record<string, T>> | undefined, locale: string): T | undefined => {
+    if (tables === undefined) {
+        return undefined;
+    }
+
+    const wanted = locale.toLowerCase();
+    const byTag = new Map(Object.entries(tables).map(([tag, table]) => [tag.toLowerCase(), table]));
+
+    return byTag.get(wanted) ?? byTag.get(wanted.split("-")[0] as string);
+};
+
+/**
+ * Layer, lowest to highest: English defaults, the built-in table for `locale`,
+ * the app's `localizations[locale]`, then the explicit `overrides`. An unknown
+ * locale falls through to English rather than throwing.
+ */
+const resolveLocalization = (
+    overrides?: Partial<Localization>,
+    locale?: string,
+    localizations?: Readonly<Record<string, Partial<Localization>>>,
+): Localization => {
     return {
         ...DEFAULT_LOCALIZATION,
+        ...(locale === undefined ? undefined : findByLocale(BUILT_IN_LOCALIZATIONS, locale)),
+        ...(locale === undefined ? undefined : findByLocale(localizations, locale)),
         ...overrides,
     };
 };
 
 export type { Localization };
-export { DEFAULT_LOCALIZATION, resolveLocalization };
+export { BUILT_IN_LOCALIZATIONS, DEFAULT_LOCALIZATION, resolveLocalization };

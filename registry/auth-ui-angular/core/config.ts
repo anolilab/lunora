@@ -167,7 +167,18 @@ interface AuthUIConfig {
      * the app knows which flow it means to offer.
      */
     forgotPassword?: { method?: "link" | "otp" };
+
+    /**
+     * Active locale (`"de"`, `"de-AT"`). Selects a built-in table, or an entry of
+     * `localizations`; unknown locales fall back to English.
+     */
+    locale?: string;
+
+    /** Explicit per-key overrides, applied last over whatever `locale` selected. */
     localization?: Partial<Localization>;
+
+    /** App-supplied tables by locale, layered over the built-in one for that locale. */
+    localizations?: Record<string, Partial<Localization>>;
     nav: NavAdapter;
 
     /** Surfaced to `onError`; the flow still sets `formError` for display. */
@@ -427,7 +438,7 @@ const resolveContext = (config: AuthUIConfig, discovered?: DiscoveredConfig): Co
         basePath: config.basePath ?? DEFAULT_BASE_PATH,
         credentials: discovered?.emailAndPassword ?? true,
         forgotPasswordMethod: config.forgotPassword?.method ?? "link",
-        localization: resolveLocalization(config.localization),
+        localization: resolveLocalization(config.localization, config.locale, config.localizations),
         nav: config.nav,
         onError: guardCallback(config.onError),
         onSessionChange: (): void => {

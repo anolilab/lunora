@@ -27,7 +27,9 @@
         children,
         discover,
         Link,
+        locale,
         localization,
+        localizations,
         nav,
         onError,
         forgotPassword,
@@ -82,7 +84,9 @@
             // reached through the wrapper above.
             avatar: { maxSize: avatar?.maxSize, upload: avatar?.upload === undefined ? undefined : upload },
             basePath,
+            locale,
             localization,
+            localizations,
             nav: {
                 navigate: (to: string): void => {
                     (nav ?? defaultNav).navigate(to);

@@ -55,7 +55,9 @@ interface AuthUIProviderProps {
      * …). Falls back to a plain `<a>` when omitted.
      */
     Link?: Component;
+    locale?: string;
     localization?: Partial<Localization>;
+    localizations?: Record<string, Partial<Localization>>;
     /** Router bridge; defaults to a `location`-based fallback (`defaultNav`). */
     nav?: NavAdapter;
     onError?: (error: unknown) => void;
@@ -124,7 +126,9 @@ const buildContext = (config: AuthUIProviderProps): AuthUIVueContext => {
                 avatar: { maxSize: config.avatar?.maxSize, upload: config.avatar?.upload === undefined ? undefined : handlers.upload },
                 basePath: config.basePath,
                 forgotPassword: config.forgotPassword,
+                locale: config.locale,
                 localization: config.localization,
+                localizations: config.localizations,
                 nav: handlers.nav,
                 onError: handlers.onError,
                 onSessionChange: handlers.onSessionChange,

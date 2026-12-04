@@ -59,7 +59,7 @@ export {
     readLastLoginMethod,
 } from "./last-login-method";
 export type { Localization } from "./localization";
-export { DEFAULT_LOCALIZATION, resolveLocalization } from "./localization";
+export { BUILT_IN_LOCALIZATIONS, DEFAULT_LOCALIZATION, resolveLocalization } from "./localization";
 export type { MagicLinkField } from "./magic-link";
 export { createMagicLinkController } from "./magic-link";
 export { assertOk, AuthActionError, mapAuthError } from "./map-error";

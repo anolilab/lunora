@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+
+import { BUILT_IN_LOCALIZATIONS, DEFAULT_LOCALIZATION, resolveLocalization } from "../../src/core/localization";
+
+const placeholders = (text: string): string[] => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1] as string).toSorted((a, b) => a.localeCompare(b));
+const sortedKeys = (table: object): string[] => Object.keys(table).toSorted((a, b) => a.localeCompare(b));
+
+describe("built-in localizations", () => {
+    const englishKeys = sortedKeys(DEFAULT_LOCALIZATION);
+
+    describe.each(Object.entries(BUILT_IN_LOCALIZATIONS))("%s", (_locale, table) => {
+        it("has exactly the English keys", () => {
+            expect(sortedKeys(table)).toStrictEqual(englishKeys);
+        });
+
+        it("keeps every placeholder token", () => {
+            for (const key of englishKeys) {
+                expect(placeholders(table[key as keyof typeof table]), key).toStrictEqual(
+                    placeholders(DEFAULT_LOCALIZATION[key as keyof typeof DEFAULT_LOCALIZATION]),
+                );
+            }
+        });
+    });
+});
+
+describe(resolveLocalization, () => {
+    it("defaults to English", () => {
+        expect(resolveLocalization()).toStrictEqual(DEFAULT_LOCALIZATION);
+    });
+
+    it("selects a built-in table, including from a regional tag", () => {
+        expect(resolveLocalization(undefined, "de").signIn).toBe("Anmelden");
+        expect(resolveLocalization(undefined, "de-AT").signIn).toBe("Anmelden");
+    });
+
+    it("falls back to English for an unknown locale", () => {
+        expect(resolveLocalization(undefined, "xx")).toStrictEqual(DEFAULT_LOCALIZATION);
+    });
+
+    it("layers app tables over the built-in one, then explicit overrides", () => {
+        const resolved = resolveLocalization({ signUp: "Los" }, "de", { de: { signIn: "Einloggen", signUp: "x" } });
+
+        expect(resolved.signIn).toBe("Einloggen");
+        expect(resolved.signUp).toBe("Los");
+        expect(resolved.signOut).toBe("Abmelden");
+    });
+
+    it("supports a locale only the app defines, filling gaps from English", () => {
+        const resolved = resolveLocalization(undefined, "fr", { fr: { signIn: "Connexion" } });
+
+        expect(resolved.signIn).toBe("Connexion");
+        expect(resolved.signOut).toBe("Sign out");
+    });
+});
