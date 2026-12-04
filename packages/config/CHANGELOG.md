@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.481](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.480...@lunora/config@1.0.0-alpha.481) (2026-12-04)
+
+- fix: follow up review findings on localization, origin check and rspack watch (#1835)
+
 ## @lunora/config [1.0.0-alpha.480](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.479...@lunora/config@1.0.0-alpha.480) (2026-12-04)
 
 - fix(config): read .dev.vars when checking the scheduler origin in dev (#1824)

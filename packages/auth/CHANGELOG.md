@@ -1,3 +1,7 @@
+## @lunora/auth [1.0.0-alpha.290](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.289...@lunora/auth@1.0.0-alpha.290) (2026-12-04)
+
+- feat(auth): remember a member's last organization across sign-outs (#1837)
+
 ## @lunora/auth [1.0.0-alpha.289](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.288...@lunora/auth@1.0.0-alpha.289) (2026-12-04)
 
 - fix(auth): let .auth() serve an app whose schema declares the auth tables (#1820)

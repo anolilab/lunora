@@ -1,3 +1,7 @@
+## @lunora/rspack [1.0.0-alpha.156](https://github.com/anolilab/lunora/compare/@lunora/rspack@1.0.0-alpha.155...@lunora/rspack@1.0.0-alpha.156) (2026-12-04)
+
+- fix: follow up review findings on localization, origin check and rspack watch (#1835)
+
 ## @lunora/rspack [1.0.0-alpha.155](https://github.com/anolilab/lunora/compare/@lunora/rspack@1.0.0-alpha.154...@lunora/rspack@1.0.0-alpha.155) (2026-12-04)
 
 - fix(config): read .dev.vars when checking the scheduler origin in dev (#1824)
