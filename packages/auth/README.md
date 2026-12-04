@@ -41,16 +41,33 @@ Part of the [Lunora](https://github.com/anolilab/lunora) framework — a type-sa
 ## Install
 
 ```sh
-npm install @lunora/auth
+npm install @lunora/auth better-auth @better-auth/core
 ```
 
 ```sh
-yarn add @lunora/auth
+yarn add @lunora/auth better-auth @better-auth/core
 ```
 
 ```sh
-pnpm add @lunora/auth
+pnpm add @lunora/auth better-auth @better-auth/core
 ```
+
+`better-auth` and `@better-auth/core` are peer dependencies (`>=1.7.16 <2.0.0-0`): your app picks the version, and the floor is the 1.7.16 security release. The plugin packages `@lunora/auth/plugins` re-exports are optional peers too, so install the ones the subpath you import needs, **at the same version as `better-auth`**. Mixing versions fails at import, for example `No matching export in "@better-auth/core" for import "redactSecondaryStorageErrors"` when a newer plugin sits beside an older core.
+
+| Import                                             | Also install                                                                                                                           |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `@lunora/auth` (and the other subpaths below)      | nothing                                                                                                                                |
+| `@lunora/auth/plugins`                             | `@better-auth/api-key` `@better-auth/cimd` `@better-auth/mcp` `@better-auth/oauth-provider` `@better-auth/passkey` `@better-auth/scim` |
+| `@lunora/auth/plugins/client`                      | `@better-auth/api-key` `@better-auth/oauth-provider` `@better-auth/passkey`                                                            |
+| `@lunora/auth/cimd/node`                           | `@better-auth/cimd`                                                                                                                    |
+| `@lunora/auth/plugins/enterprise` and `.../client` | `@better-auth/sso`                                                                                                                     |
+
+```sh
+pnpm add @better-auth/api-key@1.7.29 @better-auth/cimd@1.7.29 @better-auth/mcp@1.7.29 \
+  @better-auth/oauth-provider@1.7.29 @better-auth/passkey@1.7.29 @better-auth/scim@1.7.29
+```
+
+(Replace `1.7.29` with the version of `better-auth` you installed.)
 
 ## Usage
 

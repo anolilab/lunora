@@ -6,9 +6,16 @@
     "docs": "Mount handleAuthRequest in your Worker entry (see the README), set BETTER_AUTH_SECRET (a 32+ char secret — `openssl rand -base64 32`) and BETTER_AUTH_URL. `lunora init` / `lunora add auth` prompt for the D1 database name (or pass `--db`); the low-level `lunora registry add auth` writes the `database_name` placeholder. Either way, create the database (`wrangler d1 create <name>`) and put its id in wrangler.jsonc's DB binding. In dev, ensureMigrated(auth) auto-applies the schema; in production prefer compileMigrationsSql(auth.options) piped to `wrangler d1 execute`. Verification + reset emails are captured into the studio's Mail tab in dev; for real delivery run `lunora add email` (adds the SEND_EMAIL binding) or set RESEND_API_KEY.",
     "requires": [],
     "deps": {
+        "@better-auth/api-key": "1.7.29",
+        "@better-auth/cimd": "1.7.29",
+        "@better-auth/mcp": "1.7.29",
+        "@better-auth/oauth-provider": "1.7.29",
+        "@better-auth/passkey": "1.7.29",
+        "@better-auth/scim": "1.7.29",
         "@lunora/auth": "workspace:*",
         "@lunora/mail": "workspace:*",
-        "@lunora/server": "workspace:*"
+        "@lunora/server": "workspace:*",
+        "better-auth": "1.7.29"
     },
     "bindings": [
         {

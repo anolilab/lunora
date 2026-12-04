@@ -8,6 +8,19 @@
  * `@lunora/auth/plugins` so users don't need to know about better-auth's
  * subpath imports.
  *
+ * # Required packages
+ *
+ * `apiKey`, `cimd`, `mcp`, `oauthProvider`, `passkey` and `scim` come from their own
+ * `@better-auth/*` packages. They are optional peers of `@lunora/auth`, and this
+ * barrel re-exports them statically, so importing the subpath needs all six installed,
+ * at the same version as `better-auth` (a plugin built for a newer core fails to link
+ * against an older one):
+ *
+ * ```sh
+ * pnpm add "@better-auth/api-key" "@better-auth/cimd" "@better-auth/mcp" \
+ *   "@better-auth/oauth-provider" "@better-auth/passkey" "@better-auth/scim"
+ * ```
+ *
  * # Wiring
  *
  * ```ts

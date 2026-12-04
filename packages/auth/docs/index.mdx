@@ -19,6 +19,26 @@ sessions. This package adds the Cloudflare wiring: a D1 adapter, a
 `/api/auth/*` router, schema migrations, a `ctx.authApi` middleware, an admin
 surface for the studio, and standalone Turnstile helpers.
 
+## Install
+
+```sh
+pnpm add @lunora/auth better-auth @better-auth/core
+```
+
+`better-auth` and `@better-auth/core` are peer dependencies (`>=1.7.16 <2.0.0-0`), so
+your app decides the version. The plugin packages that `@lunora/auth/plugins`
+re-exports are optional peers: install the ones the subpath you import needs, **at the
+same version as `better-auth`**. A newer plugin next to an older core fails at import
+with `No matching export in "@better-auth/core" … redactSecondaryStorageErrors`.
+
+| Import                                          | Also install                                                                                                                                |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@lunora/auth` and its other subpaths           | nothing                                                                                                                                     |
+| `@lunora/auth/plugins`                          | `@better-auth/api-key`, `@better-auth/cimd`, `@better-auth/mcp`, `@better-auth/oauth-provider`, `@better-auth/passkey`, `@better-auth/scim` |
+| `@lunora/auth/plugins/client`                   | `@better-auth/api-key`, `@better-auth/oauth-provider`, `@better-auth/passkey`                                                               |
+| `@lunora/auth/cimd/node`                        | `@better-auth/cimd`                                                                                                                         |
+| `@lunora/auth/plugins/enterprise` and `/client` | `@better-auth/sso`                                                                                                                          |
+
 ```ts
 import { createAuth, lunoraD1Adapter } from "@lunora/auth";
 import { passkey } from "@lunora/auth/plugins";

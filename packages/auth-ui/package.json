@@ -45,8 +45,7 @@
     },
     "dependencies": {
         "@lunora/auth": "workspace:*",
-        "@lunora/errors": "workspace:*",
-        "better-auth": "catalog:auth"
+        "@lunora/errors": "workspace:*"
     },
     "devDependencies": {
         "@angular/common": "catalog:angular",
@@ -54,6 +53,9 @@
         "@angular/compiler-cli": "catalog:angular",
         "@angular/core": "catalog:angular",
         "@angular/platform-browser": "catalog:angular",
+        "@better-auth/api-key": "catalog:auth",
+        "@better-auth/oauth-provider": "catalog:auth",
+        "@better-auth/passkey": "catalog:auth",
         "@solidjs/testing-library": "catalog:frontend",
         "@solidjs/web": "catalog:solid2",
         "@sveltejs/vite-plugin-svelte": "catalog:frontend",
@@ -68,6 +70,7 @@
         "@typescript-eslint/parser": "catalog:lint",
         "@vitejs/plugin-vue": "catalog:frontend",
         "@vitest/coverage-v8": "catalog:test",
+        "better-auth": "catalog:auth",
         "eslint-plugin-svelte": "catalog:lint",
         "eslint-plugin-vue": "catalog:lint",
         "jsdom": "catalog:frontend",
@@ -88,6 +91,10 @@
         "zone.js": "catalog:angular"
     },
     "peerDependencies": {
+        "@better-auth/api-key": ">=1.7.16 <2.0.0-0",
+        "@better-auth/oauth-provider": ">=1.7.16 <2.0.0-0",
+        "@better-auth/passkey": ">=1.7.16 <2.0.0-0",
+        "better-auth": ">=1.7.16 <2.0.0-0",
         "react": "^19.2.7"
     },
     "peerDependenciesMeta": {

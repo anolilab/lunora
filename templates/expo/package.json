@@ -17,7 +17,13 @@
         "lint:types": "lunora codegen && tsc --noEmit"
     },
     "dependencies": {
+        "@better-auth/api-key": "1.7.29",
+        "@better-auth/cimd": "1.7.29",
         "@better-auth/expo": "1.7.29",
+        "@better-auth/mcp": "1.7.29",
+        "@better-auth/oauth-provider": "1.7.29",
+        "@better-auth/passkey": "1.7.29",
+        "@better-auth/scim": "1.7.29",
         "@lunora/auth": "^0.0.0",
         "@lunora/react-native": "^0.0.0",
         "@react-native-async-storage/async-storage": "2.2.0",

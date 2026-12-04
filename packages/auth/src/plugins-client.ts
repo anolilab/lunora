@@ -10,6 +10,18 @@
  * sign-in flow) to exist. This module is the client half so consumers don't have
  * to reach into better-auth's `better-auth/client/plugins` subpath directly.
  *
+ * # Required packages
+ *
+ * `apiKeyClient`, `oauthProviderClient`, `oauthDeviceAuthorizationClient` and
+ * `passkeyClient` come from `@better-auth/api-key`, `@better-auth/oauth-provider`
+ * and `@better-auth/passkey`. Those are optional peers of `@lunora/auth`, and a
+ * static re-export cannot defer them, so importing this subpath needs all three
+ * installed, at the same version as `better-auth`:
+ *
+ * ```sh
+ * pnpm add "@better-auth/api-key" "@better-auth/oauth-provider" "@better-auth/passkey"
+ * ```
+ *
  * # Wiring
  *
  * ```ts
