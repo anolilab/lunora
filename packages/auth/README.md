@@ -167,7 +167,7 @@ const auth = createAuth({
 });
 ```
 
-The choice, among organizations the user still belongs to: the only one; else that of the session the request comes from (a password change that revokes the others); else that of their most recently active other session; else the first they joined. A session created with an organization already set (an invitation, an admin) keeps it, and a user with no membership starts with none.
+The choice, among organizations the user still belongs to: the only one; else that of the session the request comes from (a password change that revokes the others); else that of their most recently active other session; else the last organization they used, remembered in a nullable `user.lastActiveOrganizationId` column the plugin adds (so it survives a sign-out on every device; apply your next migration to get the column); else the first they joined. A session created with an organization already set (an invitation, an admin) keeps it, and a user with no membership starts with none.
 
 ### Security / audit trail
 

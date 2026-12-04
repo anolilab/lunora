@@ -8,6 +8,12 @@ import { defaultActiveOrganization, organization } from "../src/plugins";
 const SECRET = "x".repeat(32);
 const PASSWORD = "correct horse battery";
 
+interface UserRow {
+    email: string;
+    id: string;
+    lastActiveOrganizationId?: string | null;
+}
+
 interface SessionRow {
     activeOrganizationId?: string | null;
     token: string;
@@ -117,6 +123,96 @@ describe(defaultActiveOrganization, () => {
         const session = await signIn("left@example.com");
 
         expect(session.activeOrganizationId).toBe(first.id);
+    });
+
+    const users = (): UserRow[] => database["user"] as UserRow[];
+
+    /** Signs in, switches to `organizationId` through the endpoint, then signs out everywhere. */
+    const useThenSignOutEverywhere = async (email: string, organizationId: string): Promise<void> => {
+        const signedIn = await auth.api.signInEmail({ body: { email, password: PASSWORD }, returnHeaders: true });
+
+        await auth.api.setActiveOrganization({ body: { organizationId }, headers: new Headers({ cookie: cookieOf(signedIn.headers) }) });
+
+        // Every device signs out: no session row is left to read an organization from.
+        sessions().length = 0;
+    };
+
+    it("lands on the last organization used after every session is gone", async () => {
+        expect.assertions(2);
+
+        const userId = await signUp("back@example.com");
+
+        await adminApi.createOrganization({ name: "First", ownerId: userId });
+
+        const second = await adminApi.createOrganization({ name: "Second", ownerId: userId });
+
+        await useThenSignOutEverywhere("back@example.com", second.id);
+
+        expect(sessions()).toHaveLength(0);
+
+        const session = await signIn("back@example.com");
+
+        expect(session.activeOrganizationId).toBe(second.id);
+    });
+
+    it("falls back to the first organization when the remembered one was left", async () => {
+        expect.assertions(1);
+
+        const userId = await signUp("quit@example.com");
+        const first = await adminApi.createOrganization({ name: "First", ownerId: userId });
+
+        await adminApi.createOrganization({ name: "Second", ownerId: userId });
+
+        const third = await adminApi.createOrganization({ name: "Third", ownerId: userId });
+
+        await useThenSignOutEverywhere("quit@example.com", third.id);
+        // The user leaves the remembered organization.
+        database["member"] = (database["member"] as { organizationId: string }[]).filter((member) => member.organizationId !== third.id);
+
+        const session = await signIn("quit@example.com");
+
+        expect(session.activeOrganizationId).toBe(first.id);
+    });
+
+    it("records the organization on the user when it is set active", async () => {
+        expect.assertions(2);
+
+        const userId = await signUp("note@example.com");
+
+        await adminApi.createOrganization({ name: "First", ownerId: userId });
+
+        const second = await adminApi.createOrganization({ name: "Second", ownerId: userId });
+        const signedIn = await auth.api.signInEmail({ body: { email: "note@example.com", password: PASSWORD }, returnHeaders: true });
+
+        expect(users().find((user) => user.id === userId)?.lastActiveOrganizationId).toBeDefined();
+
+        await auth.api.setActiveOrganization({ body: { organizationId: second.id }, headers: new Headers({ cookie: cookieOf(signedIn.headers) }) });
+
+        expect(users().find((user) => user.id === userId)?.lastActiveOrganizationId).toBe(second.id);
+    });
+
+    it("signs in even when remembering the organization fails", async () => {
+        expect.assertions(1);
+
+        const userId = await signUp("flaky@example.com");
+
+        await adminApi.createOrganization({ name: "First", ownerId: userId });
+        await adminApi.createOrganization({ name: "Second", ownerId: userId });
+
+        const { internalAdapter } = await auth.$context;
+        const original = internalAdapter.updateUser;
+
+        internalAdapter.updateUser = async () => {
+            throw new Error("write failed");
+        };
+
+        try {
+            const session = await signIn("flaky@example.com");
+
+            expect(session.activeOrganizationId).toBeDefined();
+        } finally {
+            internalAdapter.updateUser = original;
+        }
     });
 
     it("keeps an organization the session was created with", async () => {
