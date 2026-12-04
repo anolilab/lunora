@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { defineStep } from "../src/define-step";
 import { createWorkflowRunContext } from "../src/run-context";
-import type { WorkflowEventLike, WorkflowStepConfigLike, WorkflowStepLike } from "../src/types";
+import type { RunFunctionOptions, WorkflowEventLike, WorkflowStepConfigLike, WorkflowStepLike } from "../src/types";
 
 const ENV = { LUNORA_ADMIN_TOKEN: "secret", LUNORA_ORIGIN_URL: "https://app.example.com" };
 const EVENT: WorkflowEventLike<Record<string, never>> = { instanceId: "inst-1", payload: {}, timestamp: new Date(0), workflowName: "order-pipeline" };
@@ -101,9 +101,9 @@ describe("ctx.run — a DISPATCH_IN_PROGRESS decline", () => {
                 (callback as (context: unknown) => Promise<unknown>)({ attempt: 1, config, step: { count: 1, name } }),
         } as unknown as WorkflowStepLike;
 
-        const runCharge = (fetchImpl: typeof fetch, config: WorkflowStepConfigLike) =>
+        const runCharge = (fetchImpl: typeof fetch, config: WorkflowStepConfigLike, runOptions?: RunFunctionOptions) =>
             createWorkflowRunContext({ env: ENV, event: EVENT, exportName: "orderPipeline", fetchImpl, step: stepApi }).runStep(
-                defineStep("charge", { args: {}, handler: async (context) => context.run({ __lunoraRef: "orders:charge" }) }),
+                defineStep("charge", { args: {}, handler: async (context) => context.run({ __lunoraRef: "orders:charge" }, undefined, runOptions) }),
                 {},
                 { config },
             );
@@ -131,6 +131,59 @@ describe("ctx.run — a DISPATCH_IN_PROGRESS decline", () => {
             await vi.advanceTimersByTimeAsync(60 * 60_000);
 
             expect(fetchImpl).toHaveBeenCalledTimes(dispatches);
+        });
+
+        /** A fetch that never answers; a real fetch rejects when its signal aborts. */
+        const hangingUntilAborted = (signals: AbortSignal[], decline: number) => {
+            let calls = 0;
+
+            return vi.fn<typeof fetch>(async (_url, init) => {
+                calls += 1;
+
+                if (calls <= decline) {
+                    return declined();
+                }
+
+                signals.push(init?.signal as AbortSignal);
+
+                return new Promise<Response>((_resolve, reject) => {
+                    init?.signal?.addEventListener("abort", () => {
+                        reject(init.signal?.reason as Error);
+                    });
+                });
+            });
+        };
+
+        it("bounds the first dispatch by the step's remaining time even when a longer timeoutMs is requested", async () => {
+            expect.assertions(1);
+
+            const signals: AbortSignal[] = [];
+            // Deadline: 5s step timeout minus the 2s margin, so 3s.
+            const pending = runCharge(hangingUntilAborted(signals, 0), { timeout: "5 seconds" }, { timeoutMs: 30_000 }).catch((error: unknown) => error);
+
+            await vi.advanceTimersByTimeAsync(3000);
+
+            expect(signals.map((signal) => signal.aborted)).toStrictEqual([true]);
+
+            await pending;
+        });
+
+        it("keeps a requested timeoutMs shorter than the time left on a re-check after a decline", async () => {
+            expect.assertions(2);
+
+            const signals: AbortSignal[] = [];
+            const pending = runCharge(hangingUntilAborted(signals, 1), { timeout: "60 seconds" }, { timeoutMs: 1500 }).catch((error: unknown) => error);
+
+            // Declined at 0s, re-dispatched at 1s: the requested 1.5s ends it at 2.5s, not after the ~57s left.
+            await vi.advanceTimersByTimeAsync(2499);
+
+            expect(signals.map((signal) => signal.aborted)).toStrictEqual([false]);
+
+            await vi.advanceTimersByTimeAsync(1);
+
+            expect(signals.map((signal) => signal.aborted)).toStrictEqual([true]);
+
+            await pending;
         });
 
         it("gives a re-check that may run the call no more timeoutMs than the attempt has left", async () => {

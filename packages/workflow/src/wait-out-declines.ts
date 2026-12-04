@@ -114,13 +114,12 @@ const waitOutDeclines =
     async <F extends FunctionReference>(function_: F, arguments_?: ArgsOf<F>, options?: RunFunctionOptions): Promise<unknown> => {
         const attempt = async (declinedSince: number | undefined, recheckMs: number): Promise<unknown> => {
             try {
-                // A re-check can find the claim gone and run the call itself, and a
-                // dispatch may take the runner's whole 30s default; under a deadline it is
-                // given no more than what is left, so it cannot outlive the step.
-                const bounded =
-                    declinedSince === undefined || deadline === undefined
-                        ? options
-                        : { ...options, timeoutMs: Math.min(DEFAULT_DISPATCH_TIMEOUT_MS, deadline - Date.now()) };
+                // Every dispatch under a deadline, the first included, gets the shorter of what
+                // the caller asked for (or the runner's 30s default) and what the step has left,
+                // so it cannot outlive the step.
+                const wanted = options?.timeoutMs ?? DEFAULT_DISPATCH_TIMEOUT_MS;
+                const left = deadline === undefined ? Number.POSITIVE_INFINITY : Math.max(0, deadline - Date.now());
+                const bounded = left < wanted ? { ...options, timeoutMs: left } : options;
 
                 return await run(function_, arguments_, bounded);
             } catch (error: unknown) {
