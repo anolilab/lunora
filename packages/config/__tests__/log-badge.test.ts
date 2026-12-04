@@ -35,19 +35,25 @@ describe("blockingFindingsMessage", () => {
 });
 
 describe("reportCodegenFindings", () => {
-    it("logs an ERROR accepted by an inline directive as a warning with its reason", () => {
-        expect.assertions(2);
+    it("counts findings accepted by an inline directive in one line instead of printing each", () => {
+        expect.assertions(4);
 
         const errors: string[] = [];
         const warnings: string[] = [];
-        const accepted = { ...errorAdvisory("accepted_rule"), suppressed: { file: "lunora/a.ts", line: 1, reason: "single-tenant demo" } };
+        const reason = { file: "lunora/a.ts", line: 1, reason: "single-tenant demo" };
+        const accepted = [
+            { ...errorAdvisory("accepted_rule"), suppressed: reason },
+            { ...errorAdvisory("other_rule"), level: "WARN" as const, suppressed: reason },
+        ];
 
         reportCodegenFindings(
-            { advisories: [accepted], platformDiagnostics: [] },
+            { advisories: [...accepted, errorAdvisory("open_rule")], platformDiagnostics: [] },
             { error: (message) => errors.push(message), warn: (message) => warnings.push(message) },
         );
 
-        expect(errors).toStrictEqual([]);
-        expect(warnings[0]).toContain("suppressed: single-tenant demo");
+        expect(errors).toHaveLength(1);
+        expect(errors[0]).toContain("open_rule");
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toContain("2 advisory findings suppressed by lunora-advisor-exempt");
     });
 });
