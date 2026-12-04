@@ -87,6 +87,9 @@ option, default `~~/lunora/server`) and serves it at the `/_lunora/**` route.
 | ---------- | ------------------ | --------------------------------------------------------- |
 | `appEntry` | `~~/lunora/server` | Module specifier of the Lunora app entry (`#lunora/app`). |
 
+`~~` is the project root. An entry that lives under `srcDir` (`app/lunora/server`
+on Nuxt 4) sets `lunora: { appEntry: "~/lunora/server" }`.
+
 The `/_lunora/**` mount is fixed: the worker routes on those exact paths and the
 generated client calls them.
 
