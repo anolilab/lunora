@@ -10,7 +10,7 @@ import { join } from "@visulima/path";
 import { detectPackageManager, installArgsFor } from "../../util/detect-package-manager";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
-import { confirmDepMutation, planFamilySpecifiers, resolveDepRange, resolvePinnedDepVersions } from "./apply";
+import { confirmDepMutation, declaredDependency, planFamilySpecifiers, resolveDepRange, resolvePinnedDepVersions } from "./apply";
 import { buildRegistryIndex, collectCatalog } from "./catalog";
 import safe from "./display";
 import { readItemFile, reconcileItems } from "./reconcile";
@@ -23,7 +23,22 @@ import { emptyResult } from "./types";
  * dependency-name → concrete-version map, so the printed range is the one that
  * will actually be written.
  */
-const printPlan = (logger: Logger, manifest: RegistryManifest, pinned?: ReadonlyMap<string, string>, family?: ReadonlyMap<string, string>): void => {
+const printPlan = (
+    logger: Logger,
+    manifest: RegistryManifest,
+    pinned?: ReadonlyMap<string, string>,
+    family?: ReadonlyMap<string, string>,
+    cwd?: string,
+): void => {
+    // A dependency the app already declares is left as it is, so the plan shows that, not a write.
+    const line = (kind: string, dep: string, range: string): string => {
+        const existing = cwd === undefined ? undefined : declaredDependency(cwd, dep);
+
+        return existing === undefined
+            ? `  ${kind} ${safe(dep)}@${safe(family?.get(dep) ?? resolveDepRange(range, pinned, dep))}`
+            : `  ${kind} ${safe(dep)}@${safe(existing)} (unchanged)`;
+    };
+
     const label = manifest.title ?? manifest.description;
 
     logger.info(`plan: ${safe(manifest.name)}${label ? ` — ${safe(label)}` : ""}`);
@@ -41,11 +56,11 @@ const printPlan = (logger: Logger, manifest: RegistryManifest, pinned?: Readonly
     // `pinned` for every bare `workspace:` specifier — the same resolution the
     // write path uses, so preview and package.json cannot disagree.
     for (const [dep, range] of Object.entries(manifest.deps ?? {})) {
-        logger.info(`  dep   ${safe(dep)}@${safe(family?.get(dep) ?? resolveDepRange(range, pinned, dep))}`);
+        logger.info(line("dep  ", dep, range));
     }
 
     for (const [dep, range] of Object.entries(manifest.devDependencies ?? {})) {
-        logger.info(`  dev   ${safe(dep)}@${safe(family?.get(dep) ?? resolveDepRange(range, pinned, dep))}`);
+        logger.info(line("dev  ", dep, range));
     }
 
     for (const binding of manifest.bindings ?? []) {
@@ -74,7 +89,7 @@ const printPlan = (logger: Logger, manifest: RegistryManifest, pinned?: Readonly
 };
 
 /** Build the `--format json` plan snapshot for the resolved items. */
-const buildPlanSnapshot = (items: ReadonlyArray<{ manifest: RegistryManifest }>): RegistryPlanItem[] =>
+const buildPlanSnapshot = (items: ReadonlyArray<{ manifest: RegistryManifest }>, family: ReadonlyMap<string, string> = new Map()): RegistryPlanItem[] =>
     items.map(({ manifest }) => {
         return {
             // Include the concrete value so a JSON-plan consumer can audit the
@@ -95,6 +110,12 @@ const buildPlanSnapshot = (items: ReadonlyArray<{ manifest: RegistryManifest }>)
             }),
             name: manifest.name,
             requires: manifest.requires ?? [],
+            // The `@better-auth/*` versions this run will write, for a consumer auditing the plan.
+            resolvedDependencies: Object.fromEntries(
+                [...Object.keys(manifest.deps ?? {}), ...Object.keys(manifest.devDependencies ?? {})]
+                    .filter((name) => family.has(name))
+                    .map((name) => [name, family.get(name) as string]),
+            ),
             title: manifest.title,
         };
     });
@@ -248,12 +269,12 @@ const runAddCommand = async (options: AddCommandOptions): Promise<AddCommandResu
         );
 
         for (const { manifest } of items) {
-            printPlan(logger, manifest, pinnedVersions, familySpecifiers);
+            printPlan(logger, manifest, pinnedVersions, familySpecifiers, cwd);
         }
 
         // The plan IS the document: it says what this invocation resolved, and it
         // is the whole answer under `--dry-run`.
-        const data = { items: buildPlanSnapshot(items) };
+        const data = { items: buildPlanSnapshot(items, familySpecifiers) };
 
         if (options.dryRun) {
             logger.info("dry-run: stopping before any files are written");
@@ -283,7 +304,7 @@ const runAddCommand = async (options: AddCommandOptions): Promise<AddCommandResu
         }
 
         // --- Reconcile ---
-        const { bindings, deps, skipped, written } = reconcileItems(items, cwd, logger, { familySpecifiers, overwrite: options.overwrite, pinnedVersions });
+        const { bindings, deps, skipped, written } = reconcileItems(items, cwd, logger, { overwrite: options.overwrite, pinnedVersions });
 
         reportAddResult(items, deps, written.length, skipped.length, logger, cwd);
 

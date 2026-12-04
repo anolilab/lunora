@@ -127,6 +127,8 @@ interface RegistryPlanItem {
     files: { merge: RegistryFile["merge"]; to: string }[];
     name: string;
     requires: ReadonlyArray<string>;
+    /** The family package versions this run will write (empty when none). */
+    resolvedDependencies?: Record<string, string>;
     title?: string;
 }
 

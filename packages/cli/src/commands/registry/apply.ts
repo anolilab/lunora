@@ -4,8 +4,8 @@
  * `.dev.vars` env-var scaffolding, plus the package.json mutation confirmation.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 
+import { projectUsesUmbrella } from "@lunora/config";
 import { DEV_VARS_FILE, parseDevVariableEntries, writeDevVariablesFileAtomically } from "@lunora/config/cli";
 import { LunoraError } from "@lunora/errors";
 import { dirname, join } from "@visulima/path";
@@ -130,7 +130,10 @@ const PNPM_WORKSPACE_FILE = "pnpm-workspace.yaml";
  */
 const SHAREABLE_SPECIFIER = /^(?:v?\d|[\^~<>=*])[\w^~<>=* .|+-]*$/u;
 
-const isFamilyPackage = (name: string): boolean => name.startsWith("@better-auth/");
+/** `@better-auth/*` packages with a release line of their own, which the lockstep rule must not touch. */
+const INDEPENDENT_PACKAGES = new Set(["@better-auth/utils"]);
+
+const isFamilyPackage = (name: string): boolean => name.startsWith("@better-auth/") && !INDEPENDENT_PACKAGES.has(name);
 
 /** A pnpm catalog reference: `catalog:` (the default catalog) or `catalog:<name>`. */
 const CATALOG_REFERENCE = /^catalog:(?<name>[\w.-]*)$/u;
@@ -162,7 +165,8 @@ const catalogEntries = (workspace: Record<string, unknown>, name: string): Recor
 
 type PackageManifest = Record<string, Record<string, string> | undefined>;
 
-const DEPENDENCY_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies"] as const;
+// Order of precedence when a package is listed in several sections: npm lets `optionalDependencies` override `dependencies`.
+const DEPENDENCY_SECTIONS = ["optionalDependencies", "dependencies", "devDependencies"] as const;
 
 /** The specifier `name` is declared with in any dependency section, or `undefined`. */
 const declaredSpecifier = (parsed: PackageManifest, name: string): string | undefined => {
@@ -182,18 +186,35 @@ const EXACT_VERSION = /^v?(?<version>\d+\.\d+\.\d+(?:-[\w.-]+)?)$/u;
 
 /**
  * The version of `better-auth` installed for the project, or `undefined` when there is no install.
- * Resolved the way Node does, so a copy hoisted to a parent directory (an npm, yarn or bun workspace) is found.
+ * Found by walking up from the project, so a copy hoisted to a parent directory (an npm, yarn or bun workspace) is found.
  */
 const installedBetterAuthVersion = (projectRoot: string): string | undefined => {
-    try {
-        const manifest = createRequire(join(projectRoot, "package.json")).resolve("better-auth/package.json");
-        const { version } = JSON.parse(readFileSync(manifest, "utf8")) as { version?: unknown };
+    // Walk up the `node_modules` directories rather than resolving `better-auth/package.json`: its `exports` map
+    // does not expose `./package.json`, so a Node resolution of that subpath fails for every installed copy.
+    for (let directory = projectRoot; ; directory = dirname(directory)) {
+        const manifest = join(directory, "node_modules", "better-auth", "package.json");
 
-        return typeof version === "string" ? version : undefined;
-    } catch {
-        return undefined;
+        if (existsSync(manifest)) {
+            try {
+                const { version } = JSON.parse(readFileSync(manifest, "utf8")) as { version?: unknown };
+
+                return typeof version === "string" ? version : undefined;
+            } catch {
+                return undefined;
+            }
+        }
+
+        if (dirname(directory) === directory) {
+            return undefined;
+        }
     }
 };
+
+/** A range that names a prerelease itself (`>=1.8.0-beta.1`), which is the only way it opts into prereleases. */
+/** A version that is itself a prerelease. */
+const PRERELEASE_VERSION = /-/u;
+
+const PRERELEASE_IN_RANGE = /\d-[\da-z]/iu;
 
 /**
  * What a plugin is written as for a `better-auth` specifier that is not a catalog reference. An exact
@@ -217,7 +238,7 @@ const sharedSpecifier = (declared: string, projectRoot: string): string => {
 
     const installed = installedBetterAuthVersion(projectRoot);
 
-    return installed !== undefined && satisfies(installed, declared, { includePrerelease: true }) ? installed : declared;
+    return installed !== undefined && satisfies(installed, declared, { includePrerelease: PRERELEASE_IN_RANGE.test(declared) }) ? installed : declared;
 };
 
 /** Resolve the family specifiers for a `catalog:` / `catalog:<name>` declaration, by the rules of {@link resolveFamilySpecifiers}. */
@@ -249,10 +270,12 @@ const resolveCatalogSpecifiers = (names: ReadonlyArray<string>, declared: string
 
     for (const name of names) {
         const entry = entries[name];
+        const entryVersion = entry === undefined ? undefined : EXACT_VERSION.exec(entry)?.groups?.version;
 
-        if (entry === undefined) {
+        if (entry === undefined || entryVersion === undefined) {
+            // No entry, or a floating one that could resolve above the locked core: write the version itself.
             specifiers.set(name, shared);
-        } else if (entry === catalogSpecifier || sharedSpecifier(entry, projectRoot) === shared) {
+        } else if (entryVersion === shared) {
             specifiers.set(name, exactCatalog ? declared : shared);
         } else {
             throw new LunoraError(
@@ -328,18 +351,41 @@ const requiredRange = (range: string): string | undefined => {
  * files would import something that version does not ship. A declared range or tag is left to the
  * package manager.
  */
-const assertDeclaredVersionsSatisfy = (manifests: ReadonlyArray<RegistryManifest>, parsed: PackageManifest): void => {
+const assertDeclaredVersionsSatisfy = (manifests: ReadonlyArray<RegistryManifest>, parsed: PackageManifest, useUmbrella: boolean): void => {
     for (const manifest of manifests) {
         for (const [name, range] of [...Object.entries(manifest.deps ?? {}), ...Object.entries(manifest.devDependencies ?? {})]) {
             // The better-auth family's versions belong to `resolveFamilySpecifiers`.
-            const required = name === "better-auth" || isFamilyPackage(name) ? undefined : requiredRange(range);
+            const skipped = name === "better-auth" || isFamilyPackage(name) || (useUmbrella && UMBRELLA_REEXPORTED_DEPS.has(name));
+            const required = skipped ? undefined : requiredRange(range);
             const declared = declaredSpecifier(parsed, name);
             const version = declared === undefined ? undefined : EXACT_VERSION.exec(declared)?.groups?.version;
 
-            if (required !== undefined && version !== undefined && !satisfies(version, required, { includePrerelease: true })) {
+            if (
+                required !== undefined &&
+                version !== undefined &&
+                !satisfies(version, required, { includePrerelease: PRERELEASE_IN_RANGE.test(required) || PRERELEASE_VERSION.test(version) })
+            ) {
                 throw new LunoraError(
                     "BAD_REQUEST",
                     `${manifest.name} needs ${name} ${required}, but package.json pins ${name} to ${version}. Update ${name} to ${required} first and run the command again.`,
+                );
+            }
+        }
+    }
+};
+
+/** Refuse a planned plugin version below the minimum an item states for it, naming the item. */
+const assertFamilyVersionsSatisfy = (manifests: ReadonlyArray<RegistryManifest>, specifiers: ReadonlyMap<string, string>): void => {
+    for (const manifest of manifests) {
+        for (const [name, range] of [...Object.entries(manifest.deps ?? {}), ...Object.entries(manifest.devDependencies ?? {})]) {
+            const planned = specifiers.get(name);
+            const version = planned === undefined ? undefined : EXACT_VERSION.exec(planned)?.groups?.version;
+            const required = requiredRange(range);
+
+            if (version !== undefined && required !== undefined && !satisfies(version, required, { includePrerelease: PRERELEASE_IN_RANGE.test(required) })) {
+                throw new LunoraError(
+                    "BAD_REQUEST",
+                    `${manifest.name} needs ${name} ${required}, but the app's better-auth would give it ${version}. Upgrade better-auth (and its @better-auth/* packages) first and run the command again.`,
                 );
             }
         }
@@ -361,7 +407,8 @@ const planFamilySpecifiers = (manifests: ReadonlyArray<RegistryManifest>, projec
 
     const parsed = JSON.parse(readFileSync(packageJsonPath, "utf8")) as PackageManifest;
 
-    assertDeclaredVersionsSatisfy(manifests, parsed);
+    assertDeclaredVersionsSatisfy(manifests, parsed, projectUsesUmbrella(projectRoot));
+
     const missing = new Set<string>();
 
     for (const manifest of manifests) {
@@ -372,7 +419,18 @@ const planFamilySpecifiers = (manifests: ReadonlyArray<RegistryManifest>, projec
         }
     }
 
-    return resolveFamilySpecifiers([...missing], projectRoot);
+    const specifiers = resolveFamilySpecifiers([...missing], projectRoot);
+
+    assertFamilyVersionsSatisfy(manifests, specifiers);
+
+    return specifiers;
+};
+
+/** The specifier `name` is declared with in the project's package.json, or `undefined`. */
+const declaredDependency = (projectRoot: string, name: string): string | undefined => {
+    const packageJsonPath = join(projectRoot, "package.json");
+
+    return existsSync(packageJsonPath) ? declaredSpecifier(JSON.parse(readFileSync(packageJsonPath, "utf8")) as PackageManifest, name) : undefined;
 };
 
 /**
@@ -1012,6 +1070,7 @@ export {
     applyDeps,
     applyItemResources,
     confirmDepMutation,
+    declaredDependency,
     isCustomRegistrySource,
     planFamilySpecifiers,
     resolveDepRange,
