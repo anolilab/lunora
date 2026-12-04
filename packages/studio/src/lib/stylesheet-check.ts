@@ -18,17 +18,25 @@ const check = (): void => {
 /**
  * Warn once when the host has not loaded `@lunora/studio/styles.css`. A stylesheet still loading would read as
  * missing, so a page that has not finished loading is checked after its `load` event.
+ * @returns a cleanup that removes a still-pending `load` listener, so a Studio that unmounts first neither warns
+ * afterwards nor uses up the one-time warning for a later mount
  */
-const warnIfStylesheetMissing = (): void => {
+const warnIfStylesheetMissing = (): (() => void) => {
     if (typeof document === "undefined") {
-        return;
+        return () => undefined;
     }
 
     if (document.readyState === "complete") {
         check();
-    } else {
-        window.addEventListener("load", check, { once: true });
+
+        return () => undefined;
     }
+
+    window.addEventListener("load", check, { once: true });
+
+    return () => {
+        window.removeEventListener("load", check);
+    };
 };
 
 /** Forget the one-time warning, so a test can exercise it again. */

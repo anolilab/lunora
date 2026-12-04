@@ -143,13 +143,13 @@ const StudioShell = ({ basePath, clearToken, client, i18n, onTokenChange, rulesI
  * or `<Studio>` under your own provider instead.
  */
 const StudioApp = ({ adminToken, basePath, baseUrl, client: injectedClient, rulesInstalled, studio, locale }: StudioAppProps = {}): ReactElement => {
-    useEffect(() => {
-        // Not gated on development: a production build inlines NODE_ENV and drops the branch, so a dev-only check would
-        // never reach an installed host. A test run has no stylesheet, so it is the one environment skipped.
-        if (process.env.NODE_ENV !== "test") {
-            warnIfStylesheetMissing();
-        }
-    }, []);
+    useEffect(
+        () =>
+            // Not gated on development: a production build inlines NODE_ENV and drops the branch, so a dev-only check would
+            // never reach an installed host. A test run has no stylesheet, so it is the one environment skipped.
+            process.env.NODE_ENV === "test" ? undefined : warnIfStylesheetMissing(),
+        [],
+    );
 
     // Seed from the prop, else a token persisted in a prior session (so a reload
     // doesn't force a re-paste). The prop wins when explicitly provided.
