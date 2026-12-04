@@ -24,6 +24,8 @@
 import type { ControllerContext } from "./config";
 import type { ResourceState } from "./create-resource-controller";
 import { createResourceController } from "./create-resource-controller";
+import type { Localization } from "./localization";
+import { DEFAULT_LOCALIZATION } from "./localization";
 import { assertOk, mapAuthError } from "./map-error";
 import { isSafeRedirect } from "./redirect-to";
 import { createStore } from "./store";
@@ -214,12 +216,12 @@ const createAuthorizedAppsController = (context: ControllerContext, options: { a
 /** OAuth scope strings are space-separated. Hoisted so it compiles once. */
 const SCOPE_SEPARATOR = /\s+/u;
 
-/** Human-readable scope labels; anything unknown falls back to the raw scope. */
-const SCOPE_LABELS: Readonly<Record<string, string>> = {
-    email: "Your email address",
-    offline_access: "Access while you're away",
-    openid: "Your identity",
-    profile: "Your name and picture",
+/** Which `Localization` key labels each well-known scope; anything else falls back to the raw scope. */
+const SCOPE_LABEL_KEYS: Readonly<Record<string, "scopeEmail" | "scopeOfflineAccess" | "scopeOpenid" | "scopeProfile">> = {
+    email: "scopeEmail",
+    offline_access: "scopeOfflineAccess",
+    openid: "scopeOpenid",
+    profile: "scopeProfile",
 };
 
 /**
@@ -229,11 +231,15 @@ const SCOPE_LABELS: Readonly<Record<string, string>> = {
  * that omits what it couldn't describe is consenting to something you weren't
  * shown.
  */
-const scopeLabels = (scope?: string): ReadonlyArray<string> => {
+const scopeLabels = (scope?: string, localization: Localization = DEFAULT_LOCALIZATION): ReadonlyArray<string> => {
     const parts = (scope ?? "").split(SCOPE_SEPARATOR).filter((part) => part !== "");
 
-    return parts.map((part) => SCOPE_LABELS[part] ?? part);
+    return parts.map((part) => {
+        const key = Object.hasOwn(SCOPE_LABEL_KEYS, part) ? SCOPE_LABEL_KEYS[part] : undefined;
+
+        return key === undefined ? part : localization[key];
+    });
 };
 
 export type { AuthorizedAppsActions, AuthorizedAppsController, ConsentActions, ConsentController, ConsentOptions, ConsentState };
-export { createAuthorizedAppsController, createConsentController, SCOPE_LABELS, scopeLabels };
+export { createAuthorizedAppsController, createConsentController, scopeLabels };

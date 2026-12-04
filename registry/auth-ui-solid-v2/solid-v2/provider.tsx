@@ -176,8 +176,8 @@ const AuthUIProvider = (props: AuthUIProviderProps): JSX.Element => {
     );
 };
 
-/** Read the resolved core controller context from the nearest provider. */
-const useAuthUI = (): ControllerContext => {
+/** The nearest provider's context, or `undefined` when there is none. */
+const useProviderContext = (): AuthUISolidContext | undefined => {
     let value: AuthUISolidContext | undefined;
 
     try {
@@ -186,12 +186,19 @@ const useAuthUI = (): ControllerContext => {
         /*
          * Solid 2 throws rather than handing back an `undefined` context default
          * — `ContextNotFoundError`, or `NoOwnerError` outside a reactive owner.
-         * Both mean "no provider above this call", which the guard below reports
-         * by name; without the catch a missing provider surfaces as a bare
+         * Both mean "no provider above this call", which the callers report or
+         * tolerate; without the catch a missing provider surfaces as a bare
          * framework error.
          */
         value = undefined;
     }
+
+    return value;
+};
+
+/** Read the resolved core controller context from the nearest provider. */
+const useAuthUI = (): ControllerContext => {
+    const value = useProviderContext();
 
     if (!value) {
         throw new LunoraError("INTERNAL", "useAuthUI must be used inside <AuthUIProvider />");
@@ -200,8 +207,15 @@ const useAuthUI = (): ControllerContext => {
     return value.core;
 };
 
+/**
+ * Like {@link useAuthUI} but `undefined` outside a provider, for the few pieces
+ * (the app-shell toaster) that must keep working without one. Not part of the
+ * package surface.
+ */
+const useOptionalAuthUI = (): ControllerContext | undefined => useProviderContext()?.core;
+
 /** Read the optional framework `Link` from the nearest provider. */
 const useAuthUILink = (): AuthUILink | undefined => useContext(AuthUIContext)?.Link;
 
 export type { AuthUILink, AuthUIProviderProps };
-export { AuthUIProvider, useAuthUI, useAuthUILink };
+export { AuthUIProvider, useAuthUI, useAuthUILink, useOptionalAuthUI };

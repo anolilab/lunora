@@ -32,5 +32,11 @@ provideAuthUI(props);
 </script>
 
 <template>
-    <slot />
+    <!--
+        Keyed on the locale: cards read their strings once in `setup()`, so a
+        language switch re-creates the subtree instead of leaving them on the old
+        table. Discovery does not need this (see above); a locale change is rare
+        and deliberate, so losing a half-typed form there is acceptable.
+    -->
+    <slot :key="props.locale ?? ''" />
 </template>

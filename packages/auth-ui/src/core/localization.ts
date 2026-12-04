@@ -145,6 +145,11 @@ interface Localization {
     revokeOthers: string;
     roleLabel: string;
     saveChanges: string;
+    /** OAuth consent-screen labels for the well-known scopes; any other scope is shown verbatim. */
+    scopeEmail: string;
+    scopeOfflineAccess: string;
+    scopeOpenid: string;
+    scopeProfile: string;
     sendNewCode: string;
     sessionNotFresh: string;
     sessions: string;
@@ -325,6 +330,10 @@ const DEFAULT_LOCALIZATION: Localization = {
     revokeOthers: "Sign out other sessions",
     roleLabel: "Role",
     saveChanges: "Save changes",
+    scopeEmail: "Your email address",
+    scopeOfflineAccess: "Access while you're away",
+    scopeOpenid: "Your identity",
+    scopeProfile: "Your name and picture",
     sendNewCode: "Use a different email",
     sessionNotFresh: "For your security, sign in again before making this change.",
     sessions: "Active sessions",
@@ -379,34 +388,46 @@ const BUILT_IN_LOCALIZATIONS: Readonly<Record<string, Localization>> = {
     en: DEFAULT_LOCALIZATION,
 };
 
-/** `de-AT` → `de-at`, then `de`: a regional tag falls back to its language. */
-const findByLocale = <T>(tables: Readonly<Record<string, T>> | undefined, locale: string): T | undefined => {
+/**
+ * The tables that apply to `locale`, lowest precedence first: the language
+ * (`de`), then the full tag (`de-at`). Layering both, rather than picking the
+ * most specific, lets a regional table list only what differs. Tags match
+ * case-insensitively and `_` is read as `-`, since POSIX-style locales use it.
+ */
+const findByLocale = <T>(tables: Readonly<Record<string, T>> | undefined, locale: string): T[] => {
     if (tables === undefined) {
-        return undefined;
+        return [];
     }
 
-    const wanted = locale.toLowerCase();
-    const byTag = new Map(Object.entries(tables).map(([tag, table]) => [tag.toLowerCase(), table]));
+    const normalize = (tag: string): string => tag.toLowerCase().replaceAll("_", "-");
+    const wanted = normalize(locale);
+    const byTag = new Map(Object.entries(tables).map(([tag, table]) => [normalize(tag), table]));
+    const language = wanted.split("-")[0] as string;
+    const tags = wanted === language ? [language] : [language, wanted];
 
-    return byTag.get(wanted) ?? byTag.get(wanted.split("-")[0] as string);
+    return tags.flatMap((tag) => byTag.get(tag) ?? []);
 };
 
 /**
- * Layer, lowest to highest: English defaults, the built-in table for `locale`,
- * the app's `localizations[locale]`, then the explicit `overrides`. An unknown
- * locale falls through to English rather than throwing.
+ * Layer, lowest to highest: English defaults, the built-in tables for `locale`
+ * (language, then regional tag), the app's `localizations` for the same, then the
+ * explicit `overrides`. An unknown locale falls through to English rather than
+ * throwing.
  */
 const resolveLocalization = (
     overrides?: Partial<Localization>,
     locale?: string,
     localizations?: Readonly<Record<string, Partial<Localization>>>,
 ): Localization => {
-    return {
-        ...DEFAULT_LOCALIZATION,
-        ...(locale === undefined ? undefined : findByLocale(BUILT_IN_LOCALIZATIONS, locale)),
-        ...(locale === undefined ? undefined : findByLocale(localizations, locale)),
-        ...overrides,
-    };
+    const layers = locale === undefined ? [] : [...findByLocale<Partial<Localization>>(BUILT_IN_LOCALIZATIONS, locale), ...findByLocale(localizations, locale)];
+
+    const resolved: Localization = { ...DEFAULT_LOCALIZATION };
+
+    for (const layer of layers) {
+        Object.assign(resolved, layer);
+    }
+
+    return Object.assign(resolved, overrides);
 };
 
 export type { Localization };

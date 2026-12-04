@@ -14,18 +14,20 @@
         authClient,
         card,
         consentId,
+        locale,
         nav,
         oauthProvider = true,
     }: {
         authClient: AuthUIConfig["authClient"];
         card: "authorized-apps" | "consent";
         consentId?: string;
+        locale?: string;
         nav: AuthUIConfig["nav"];
         oauthProvider?: boolean;
     } = $props();
 </script>
 
-<AuthUIProvider {authClient} discover={false} {nav} plugins={{ oauthProvider }}>
+<AuthUIProvider {authClient} discover={false} {locale} {nav} plugins={{ oauthProvider }}>
     {#if card === "consent"}
         <ConsentCard {consentId} />
     {:else}

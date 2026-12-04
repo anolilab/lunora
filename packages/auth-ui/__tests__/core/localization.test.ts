@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { BUILT_IN_LOCALIZATIONS, DEFAULT_LOCALIZATION, resolveLocalization } from "../../src/core/localization";
+import { scopeLabels } from "../../src/core/oauth-provider";
 
 const placeholders = (text: string): string[] => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1] as string).toSorted((a, b) => a.localeCompare(b));
 const sortedKeys = (table: object): string[] => Object.keys(table).toSorted((a, b) => a.localeCompare(b));
@@ -43,6 +44,27 @@ describe(resolveLocalization, () => {
         expect(resolved.signIn).toBe("Einloggen");
         expect(resolved.signUp).toBe("Los");
         expect(resolved.signOut).toBe("Abmelden");
+    });
+
+    it("reads an underscore tag like a hyphenated one", () => {
+        expect(resolveLocalization(undefined, "de_DE").signIn).toBe("Anmelden");
+        expect(resolveLocalization(undefined, "fr_CA", { "fr-CA": { signIn: "Ouvrir" } }).signIn).toBe("Ouvrir");
+    });
+
+    it("layers the language before the region at each level", () => {
+        const resolved = resolveLocalization(undefined, "de-AT", {
+            de: { signIn: "Einloggen", signUp: "Registrieren" },
+            "de-AT": { signUp: "Servus" },
+        });
+
+        // The app's `de` entry survives under its `de-AT` entry, and both beat the built-in table.
+        expect(resolved.signIn).toBe("Einloggen");
+        expect(resolved.signUp).toBe("Servus");
+        expect(resolved.signOut).toBe("Abmelden");
+    });
+
+    it("translates the consent scope labels", () => {
+        expect(scopeLabels("openid email", resolveLocalization(undefined, "de"))).toStrictEqual(["Ihre Identität", "Ihre E-Mail-Adresse"]);
     });
 
     it("supports a locale only the app defines, filling gaps from English", () => {

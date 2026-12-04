@@ -39,7 +39,7 @@
         {:else if $flow.request !== undefined}
             <p class="lunora-auth-note"><strong>{$flow.request?.clientName ?? $flow.request?.clientId}</strong> {t.consentWants}</p>
             <ul class="lunora-auth-list">
-                {#each scopeLabels($flow.request?.scope) as scope (scope)}
+                {#each scopeLabels($flow.request?.scope, t) as scope (scope)}
                     <li class="lunora-auth-list__item">
                         <span class="lunora-auth-list__label">{scope}</span>
                     </li>

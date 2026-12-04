@@ -100,6 +100,11 @@ configured server-side.
 | `viewPaths`       | Where the auth screens live: `base` (the route they hang off) plus the segment for each.                                                                            |
 | `theme`           | Retint the cards from config; see [Making them yours](#making-them-yours).                                                                                          |
 
+Changing `locale` at runtime takes effect in the React, Solid, Vue (`<AuthUIProvider>`)
+and Svelte providers; Angular reads `locale` once, when `provideAuthUI(...)` bootstraps.
+`"de_DE"` and `"de-DE"` are equivalent. Messages that better-auth sends from the server,
+such as a rejected password, are shown as the server sends them and are not translated.
+
 `onSessionChange` matters more than it looks. A same-origin cookie sign-in
 changes no token, so `useAuth` has nothing to react to. Wire this to whatever
 re-resolves your identity and the rest of the app follows the sign-in.

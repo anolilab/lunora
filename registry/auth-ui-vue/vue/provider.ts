@@ -1,5 +1,5 @@
 import type { App, Component, InjectionKey, ShallowRef } from "vue";
-import { inject, provide, shallowRef } from "vue";
+import { inject, provide, shallowRef, watch } from "vue";
 
 import type { AuthUIConfig, AvatarConfig, ControllerContext, NavAdapter, PluginFlags, RedirectConfig, ViewPaths } from "../core/config";
 import { DEFAULT_BASE_PATH, resolveContext } from "../core/config";
@@ -76,7 +76,7 @@ interface AuthUIProviderProps {
 }
 
 /** Normalize the user-facing config into the injectable Vue context. */
-const buildContext = (config: AuthUIProviderProps): AuthUIVueContext => {
+const buildContext = (config: AuthUIProviderProps): { context: AuthUIVueContext; rebuild: () => void } => {
     /*
      * Callbacks are naturally written inline (`:nav="{ navigate: (to) => router.push(to) }"`),
      * so a fresh identity arrives whenever the parent re-renders. Reading them at
@@ -116,7 +116,9 @@ const buildContext = (config: AuthUIProviderProps): AuthUIVueContext => {
         },
     };
 
-    const resolve = (discovered?: DiscoveredConfig): ControllerContext =>
+    let discovered: DiscoveredConfig | undefined;
+
+    const resolve = (): ControllerContext =>
         resolveContext(
             {
                 authClient: config.authClient,
@@ -168,13 +170,14 @@ const buildContext = (config: AuthUIProviderProps): AuthUIVueContext => {
         let stop: (() => void) | undefined;
 
         const sync = (): void => {
-            const { config: discovered, status } = handle.getState();
+            const { config: state, status } = handle.getState();
 
             // Only a *payload* is new information. An unreachable endpoint must
             // not churn the identity, or every deployment without `uiConfig()`
             // would pay a subtree rebuild to learn nothing.
-            if (discovered !== undefined) {
-                core.value = resolve(discovered);
+            if (state !== undefined) {
+                discovered = state;
+                core.value = resolve();
             }
 
             // Discovery settles exactly once, so the subscription is dropped as
@@ -190,7 +193,13 @@ const buildContext = (config: AuthUIProviderProps): AuthUIVueContext => {
         sync();
     }
 
-    return { core, Link: config.Link };
+    return {
+        context: { core, Link: config.Link },
+        // What a `locale` change calls: re-resolve from the current config.
+        rebuild: (): void => {
+            core.value = resolve();
+        },
+    };
 };
 
 /**
@@ -206,7 +215,9 @@ const buildContext = (config: AuthUIProviderProps): AuthUIVueContext => {
  * `<AuthUIProvider>` scopes the context to a subtree.
  */
 const createAuthUI = (config: AuthUIProviderProps): { install: (app: App) => void } => {
-    const context = buildContext(config);
+    // `locale` is read once here: a plain config object has nothing to watch.
+    // Use `<AuthUIProvider>` when the language can change at runtime.
+    const { context } = buildContext(config);
 
     return {
         install(app: App): void {
@@ -222,9 +233,22 @@ const createAuthUI = (config: AuthUIProviderProps): { install: (app: App) => voi
  * `<AuthUIProvider>` SFC. Must run synchronously inside `setup()`.
  */
 const provideAuthUI = (config: AuthUIProviderProps): ShallowRef<ControllerContext> => {
-    const context = buildContext(config);
+    const { context, rebuild } = buildContext(config);
 
     provide(AUTH_UI_INJECTION_KEY, context);
+
+    /*
+     * Only `locale` is watched: `localization` / `localizations` are naturally
+     * written inline, so their identity changes on every parent render and
+     * rebuilding on it would churn the context mid-typing. A language switcher
+     * changes `locale`; the resolve reads the current tables when it does.
+     */
+    watch(
+        () => config.locale,
+        () => {
+            rebuild();
+        },
+    );
 
     return context.core;
 };
