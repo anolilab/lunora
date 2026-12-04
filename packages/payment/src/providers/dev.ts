@@ -246,7 +246,7 @@ const sameMoney = (a: Money | undefined, b: Money | undefined): boolean =>
  */
 const replayRefund = (booked: BookedRefundRecord, data: DevEventData, kind: "absolute" | "delta", at: number) => {
     const bookedAmount = fromMoneyJSON(booked.amount);
-    const requested = booked.requested ?? { amount: booked.amount, kind: "delta" as const };
+    const { requested } = booked;
     const requestedAmount = requested.amount === undefined ? undefined : fromMoneyJSON(requested.amount);
 
     if (requested.kind !== kind || !sameMoney(requestedAmount, data.amount)) {

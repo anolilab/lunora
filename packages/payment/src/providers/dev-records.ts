@@ -47,7 +47,7 @@ interface SubscriptionRecord {
 interface BookedRefundRecord {
     readonly amount: MoneyJSON;
     readonly id: string;
-    readonly requested?: { readonly amount?: MoneyJSON; readonly kind: "absolute" | "delta" };
+    readonly requested: { readonly amount?: MoneyJSON; readonly kind: "absolute" | "delta" };
 }
 
 interface PaymentRecord {
