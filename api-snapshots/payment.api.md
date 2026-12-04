@@ -1258,9 +1258,8 @@ const createCreemAdapter: (options: CreemAdapterOptions) => PaymentAdapter;
 ### `DevDeliver` (type)
 
 ```ts
-type DevDeliver = (body: string, headers: Record<string, string>) => Promise<{
-    applied: boolean;
-    status: number;
+type DevDeliver = (body: string, headers: Record<string, string>) => Promise<Pick<WebhookOutcome, "applied" | "status"> & {
+    reason?: string;
 }>;
 ```
 

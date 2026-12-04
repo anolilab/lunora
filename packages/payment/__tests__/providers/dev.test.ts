@@ -487,6 +487,162 @@ describe("dev payment provider", () => {
         });
     });
 
+    describe("provider state follows the app", () => {
+        const refusing: DevDeliver = async () => {
+            return { applied: false, status: 500 };
+        };
+
+        it("delivers the provider's own period and price, so reconcile finds no drift on a paid checkout", async () => {
+            expect.assertions(4);
+
+            const h = harness();
+            const checkout = await h.payment.createCheckout({
+                mode: "subscription",
+                priceId: "price_pro",
+                quantity: 3,
+                referenceId: "user_1",
+                successUrl: SUCCESS,
+            });
+
+            await post(h, `/checkout/${checkout.id}/pay`);
+
+            const [row] = await h.store.listSubscriptionsByReference("user_1");
+            const result = await reconcile({
+                adapter: h.provider.adapter,
+                singleSubscriptionPerReference: false,
+                store: h.store,
+                subscriptionIds: [row?.id ?? ""],
+            });
+
+            expect(row?.currentPeriodEnd).toBeDefined();
+            expect(row?.quantity).toBe(3);
+            expect(result.checkedSubscriptions).toBe(1);
+            expect(result.updatedSubscriptions).toBe(0);
+        });
+
+        it("leaves a checkout open, and creates nothing, when the app refuses the pay", async () => {
+            expect.assertions(4);
+
+            const h = harness();
+            const checkout = await h.payment.createCheckout({ mode: "subscription", priceId: "price_pro", referenceId: "user_1", successUrl: SUCCESS });
+            const refused = await h.provider.handle(new Request(`${BASE}/payment/dev/checkout/${checkout.id}/pay`, { method: "POST" }), refusing);
+            const html = await textOf(get(h, `/checkout/${checkout.id}`));
+
+            expect(refused?.status).toBe(502);
+            expect(html).toContain("/pay");
+            await expect(h.store.listSubscriptionsByReference("user_1")).resolves.toStrictEqual([]);
+            await expect(statusOf(post(h, `/checkout/${checkout.id}/pay`))).resolves.toBe(303);
+        });
+
+        it("leaves a subscription as it was when the app refuses a portal action", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+            const ids = await subscribe(h);
+            const response = await h.provider.handle(
+                new Request(`${BASE}/payment/dev/portal/${ids.customerId}/subscription/${ids.subscriptionId}/pause`, { method: "POST" }),
+                refusing,
+            );
+
+            expect(response?.status).toBe(502);
+
+            const held = await h.provider.adapter.getSubscriptionStatus(ids.subscriptionId);
+
+            expect(held.state).toBe("active");
+        });
+
+        it("leaves a payment refundable when the app refuses the refund", async () => {
+            expect.assertions(3);
+
+            const h = harness();
+            const checkout = await h.payment.createCheckout({ mode: "payment", priceId: "price_once", referenceId: "user_1", successUrl: SUCCESS });
+
+            await post(h, `/checkout/${checkout.id}/pay`);
+
+            const response = await h.provider.handle(new Request(`${BASE}/payment/dev/checkout/${checkout.id}/refund`, { method: "POST" }), refusing);
+
+            expect(response?.status).toBe(502);
+
+            const held = await h.provider.adapter.getPaymentStatus(checkout.id);
+
+            expect(held.state).toBe("captured");
+            await expect(textOf(get(h, `/checkout/${checkout.id}`))).resolves.toContain("/refund");
+        });
+
+        it("treats an event the app did not apply as a refusal, however it answered", async () => {
+            expect.assertions(2);
+
+            const h = harness();
+            const ids = await subscribe(h);
+            const response = await h.provider.handle(
+                new Request(`${BASE}/payment/dev/portal/${ids.customerId}/subscription/${ids.subscriptionId}/pause`, { method: "POST" }),
+                async () => {
+                    return { applied: false, reason: "illegal_transition", status: 200 };
+                },
+            );
+
+            expect(response?.status).toBe(502);
+            await expect(response?.text()).resolves.toContain("illegal_transition");
+        });
+
+        it("claims a checkout before delivering, so a second pay during delivery creates no second subscription", async () => {
+            expect.assertions(3);
+
+            const h = harness();
+            const checkout = await h.payment.createCheckout({ mode: "subscription", priceId: "price_pro", referenceId: "user_1", successUrl: SUCCESS });
+            let second: Response | undefined;
+            const response = await h.provider.handle(
+                new Request(`${BASE}/payment/dev/checkout/${checkout.id}/pay`, { method: "POST" }),
+                async (body, headers) => {
+                    second = await h.provider.handle(new Request(`${BASE}/payment/dev/checkout/${checkout.id}/pay`, { method: "POST" }), h.deliver);
+
+                    return h.deliver(body, headers);
+                },
+            );
+
+            expect(response?.status).toBe(303);
+            expect(second?.status).toBe(409);
+            await expect(h.store.listSubscriptionsByReference("user_1")).resolves.toHaveLength(1);
+        });
+
+        it("offers only the portal actions the state machine allows", async () => {
+            expect.assertions(4);
+
+            const h = harness();
+            const ids = await subscribe(h);
+            const offered = async () => textOf(get(h, `/portal/${ids.customerId}`));
+
+            await expect(offered()).resolves.toContain("/past-due");
+
+            await portalAction(h, ids, "pause");
+
+            const paused = await offered();
+
+            expect(paused).not.toContain("/past-due");
+            expect(paused).not.toContain("/pause");
+            expect(paused).toContain("/resume");
+        });
+
+        it("ends a pending period-end cancel the same way through the API and the portal", async () => {
+            expect.assertions(2);
+
+            const viaApi = harness();
+            const apiIds = await subscribe(viaApi);
+
+            await viaApi.payment.cancelSubscription(apiIds.subscriptionId, { atPeriodEnd: true });
+            await viaApi.payment.cancelSubscription(apiIds.subscriptionId);
+
+            const viaPortal = harness();
+            const portalIds = await subscribe(viaPortal);
+
+            await portalAction(viaPortal, portalIds, "cancel-at-period-end");
+            await portalAction(viaPortal, portalIds, "cancel-now");
+
+            await expect(subscriptionField(viaApi, apiIds.subscriptionId, "cancelAtPeriodEnd")).resolves.toBe(false);
+            await expect(subscriptionField(viaPortal, portalIds.subscriptionId, "cancelAtPeriodEnd")).resolves.toBe(false);
+        });
+    });
+
     describe("pages", () => {
         it("renders checkout values escaped", async () => {
             expect.assertions(3);

@@ -2,7 +2,10 @@
  * Server-rendered pages of the development payment provider. Plain HTML with no script: every
  * action is a `POST` form, and every interpolated value passes through {@link escapeHtml}.
  */
+import type { SubscriptionAction } from "../state-machine";
+import { nextSubscriptionState } from "../state-machine";
 import type { Money, SubscriptionState } from "../types";
+import type { PortalAction } from "./dev-events";
 
 const HTML_ESCAPES: Record<string, string> = { '"': "&quot;", "&": "&amp;", "'": "&#39;", "<": "&lt;", ">": "&gt;" };
 
@@ -51,7 +54,7 @@ interface CheckoutView {
     readonly quantity: number;
     readonly referenceId: string;
     readonly refundable: boolean;
-    readonly status: "canceled" | "failed" | "open" | "paid";
+    readonly status: "canceled" | "failed" | "open" | "paid" | "paying";
 }
 
 const renderCheckoutPage = (view: CheckoutView): string => {
@@ -94,36 +97,51 @@ interface PortalView {
     readonly subscriptions: ReadonlyArray<PortalSubscriptionView>;
 }
 
-/** The actions a subscription offers in its current state, as `[path segment, label]`. */
-const portalActions = (subscription: PortalSubscriptionView): ReadonlyArray<readonly [string, string]> => {
-    if (subscription.state === "canceled") {
-        return [];
-    }
+const PORTAL_LABELS: Readonly<Record<Exclude<PortalAction, "change">, string>> = {
+    "cancel-at-period-end": "Cancel at period end",
+    "cancel-now": "Cancel now",
+    "past-due": "Mark past due",
+    pause: "Pause",
+    recover: "Recover (active)",
+    resume: "Resume",
+};
 
+/** The state-machine action each state-changing portal action takes; the others only edit fields. */
+const MACHINE_ACTION: Partial<Record<PortalAction, SubscriptionAction>> = {
+    "cancel-now": "cancel",
+    "past-due": "mark_past_due",
+    pause: "pause",
+    recover: "activate",
+};
+
+/**
+ * The actions a subscription offers in its current state. A state-changing one is offered only when the state
+ * machine moves the subscription somewhere else, so the page never offers an event the app would refuse.
+ */
+const portalActions = (subscription: PortalSubscriptionView): ReadonlyArray<readonly [Exclude<PortalAction, "change">, string]> => {
     const { cancelAtPeriodEnd, state } = subscription;
-    const actions: (readonly [string, string])[] = [["cancel-now", "Cancel now"]];
+    const offered = (action: Exclude<PortalAction, "change">): boolean => {
+        if (state === "canceled") {
+            return false;
+        }
 
-    if (!cancelAtPeriodEnd) {
-        actions.push(["cancel-at-period-end", "Cancel at period end"]);
-    }
+        if (action === "cancel-at-period-end") {
+            return !cancelAtPeriodEnd;
+        }
 
-    if (cancelAtPeriodEnd || state === "paused") {
-        actions.push(["resume", "Resume"]);
-    }
+        if (action === "resume") {
+            return cancelAtPeriodEnd || nextSubscriptionState(state, "resume") === "active";
+        }
 
-    if (state !== "past_due") {
-        actions.push(["past-due", "Mark past due"]);
-    }
+        const machine = MACHINE_ACTION[action];
+        const next = machine === undefined ? undefined : nextSubscriptionState(state, machine);
 
-    if (state !== "active") {
-        actions.push(["recover", "Recover (active)"]);
-    }
+        return next !== undefined && next !== state;
+    };
 
-    if (state !== "paused") {
-        actions.push(["pause", "Pause"]);
-    }
-
-    return actions;
+    return (Object.keys(PORTAL_LABELS) as Exclude<PortalAction, "change">[])
+        .filter((action) => offered(action))
+        .map((action) => [action, PORTAL_LABELS[action]] as const);
 };
 
 const changeForm = (action: string, subscription: PortalSubscriptionView, carried: Readonly<Record<string, string>>): string =>
@@ -164,5 +182,4 @@ const renderPortalPage = (input: PortalView): string => {
 
 const renderMessagePage = (title: string, message: string): string => layout(title, `<p>${escapeHtml(message)}</p>`);
 
-export { escapeHtml, linkable, renderCheckoutPage, renderMessagePage, renderPortalPage };
-export type { CheckoutView, PortalSubscriptionView, PortalView };
+export { linkable, renderCheckoutPage, renderMessagePage, renderPortalPage };
