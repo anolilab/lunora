@@ -164,7 +164,8 @@ const emitFlagsFragments = (hasFlags: boolean, flagsSpecifier: string): HelperFr
  * `ctx.flags` — with the `notify_send_outside_action` lint (not the type) keeping
  * non-deterministic sends out of query/mutation handlers. `@lunora/notify` is an
  * add-on install, so — unlike `ctx.flags` — its specifier is never umbrella-
- * remapped. `createNotify` does not throw while building (a missing `store` refuses on first store use instead), so there is no stub fallback.
+ * remapped. `createNotify` does not throw while building (a missing `store`
+ * refuses on first store use instead), so there is no stub fallback.
  */
 const emitNotifyFragments = (hasNotify: boolean): HelperFragments => {
     if (!hasNotify) {

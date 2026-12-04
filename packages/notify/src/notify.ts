@@ -153,16 +153,17 @@ const runtimeFor = (definition: NotifyDefinition, env: NotifyEnv): NotifyRuntime
  * A store whose every method rejects with the missing-`store` error. Stands in outside development, where the
  * in-memory fallback would lose registrations; the error surfaces on the first call that needs a store.
  */
-const refusingStore = (): SubscriptionStore =>
-    new Proxy({} as SubscriptionStore, {
-        get: () => (): Promise<never> =>
-            Promise.reject(
-                new LunoraError(
-                    "INTERNAL",
-                    "@lunora/notify: no `store` configured. Outside development the in-memory subscription store would lose every registration when the isolate recycles. Pass `store: (env) => d1SubscriptionStore(env.DB)` to defineNotify(...). Development is a WORKER_ENV (or CF_ENV, ENVIRONMENT, NODE_ENV) of `development`, `local` or `test`.",
-                ),
+const refusingStore = (): SubscriptionStore => {
+    const refuse = (): Promise<never> =>
+        Promise.reject(
+            new LunoraError(
+                "INTERNAL",
+                "@lunora/notify: no `store` configured. Outside development the in-memory subscription store would lose every registration when the isolate recycles. Pass `store: (env) => d1SubscriptionStore(env.DB)` to defineNotify(...). Development is a WORKER_ENV (or CF_ENV, ENVIRONMENT, NODE_ENV) of `development`, `local` or `test`.",
             ),
-    });
+        );
+
+    return { delete: refuse, deleteOwned: refuse, get: refuse, list: refuse, markStatus: refuse, put: refuse };
+};
 
 /** Options for {@link createNotify}. */
 export interface CreateNotifyOptions {
