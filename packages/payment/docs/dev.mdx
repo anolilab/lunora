@@ -91,6 +91,11 @@ The headers it needs (`webhook-id`, `webhook-timestamp`, `webhook-signature`) ar
 already in the webhook route's `SIGNATURE_HEADERS` allowlist.
 
 ```ts
+import { env as workerEnv } from "cloudflare:workers";
+
+// The Worker's bindings, narrowed to the generated type (see the payment registry item).
+const env = workerEnv as CloudflareBindings;
+
 const servePages = httpAction(async (ctx, request) => {
     const response = await devPayment(env).handle(request, async (body, headers) => ctx.runAction(processWebhook, { body, headers }));
 
