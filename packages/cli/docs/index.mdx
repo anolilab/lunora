@@ -1513,10 +1513,11 @@ lunora migrate d1-to-hyperdrive \
 The two URLs must be **distinct deployments**: given one, both legs would
 address the same database and the run would report "counts match" having done
 nothing, so the command refuses. `--from-token` / `--to-token` each fall back to
-`--token` (prefer `LUNORA_ADMIN_TOKEN`). `--tables a,b` limits the move to named
-`.global()` tables (default: every `.global()` table declared in
-`lunora/schema.ts`, read from the current directory; with no schema there, pass
-`--tables`; `--replace` always needs it), and `--out <path>` keeps the
+`--token` (prefer `LUNORA_ADMIN_TOKEN`). `--tables a,b` names the `.global()`
+tables to move, and it is required: an export without a list also carries
+shard-local rows, and a table built by a function spread or a package extension
+cannot be found statically, so the command suggests the tables `lunora/schema.ts`
+declares but never picks them itself. `--out <path>` keeps the
 intermediate NDJSON dump — without it the dump is staged in a private `0700`
 temp directory and discarded. Sharded tables are untouched: they live in
 per-Durable-Object SQLite, not in D1.

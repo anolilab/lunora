@@ -422,7 +422,7 @@ const discoverGlobalTables = (cwd: string): string[] | undefined => {
     try {
         const project = new Project({ skipAddingFilesFromTsConfig: true });
 
-        return discoverSchema(project, schemaPath)
+        return discoverSchema(project, schemaPath, cwd)
             .tables.filter((table) => table.shardMode === "global")
             .map((table) => table.name);
     } catch {
@@ -831,7 +831,7 @@ interface MigrateBackendOptions {
     prod?: boolean;
     /** Overwrite rows the target already holds instead of reporting them as conflicts. */
     replace?: boolean;
-    /** Comma-separated `.global()` tables to move; omit to move every `.global()` table in `lunora/schema.ts` (required with `replace`). */
+    /** Comma-separated `.global()` tables to move. Required: without it the command refuses and suggests the tables `lunora/schema.ts` declares. */
     tables?: string;
     toToken?: string;
     /** Target deployment. Defaults to `--url`/localhost. */
@@ -875,38 +875,34 @@ const shortfallWarning = (replace: boolean, counts: { exported: number; inserted
 const copyMode = (replace: boolean | undefined): ImportMode => (replace === true ? "upsert" : "append");
 
 /**
- * The table list for the export: the caller's own, else the `.global()` tables in `lunora/schema.ts`. An export
- * with no list also carries shard-local rows, and a missing schema is an error, never a fallback to "everything".
+ * The table list for the export, which the caller must name. An export with no list also carries
+ * shard-local rows, and static discovery cannot see every `.global()` table (one built by a function
+ * spread such as `...authTables(options)`, or added by a package extension), so a list the command
+ * picked itself could silently leave tables behind while the run reports success. The discovered
+ * tables are offered as a starting point instead.
  */
-const resolveBackendTables = (options: MigrateBackendOptions, logger: Logger): { tables: string } | { error: string } => {
+const resolveBackendTables = (options: MigrateBackendOptions): { tables: string } | { error: string } => {
     const { tables } = options;
 
     if (tables !== undefined && tables.trim() !== "") {
         return { tables };
     }
 
-    // `--replace` overwrites rows in the target, so it never rides on a list the command picked for itself.
     if (options.replace === true) {
         return {
             error: "--replace needs --tables naming the .global() tables to move: an export without a table list also carries shard-local rows, and --replace would overwrite them in the target",
         };
     }
 
-    const globalTables = discoverGlobalTables(options.cwd ?? process.cwd());
+    const discovered = discoverGlobalTables(options.cwd ?? process.cwd());
+    const suggestion =
+        discovered === undefined || discovered.length === 0
+            ? ""
+            : ` lunora/schema.ts declares ${discovered.join(", ")}; add any .global() table it builds through a function or a package extension.`;
 
-    if (globalTables === undefined) {
-        return {
-            error: "no --tables given and lunora/schema.ts could not be read here: run from the project root or pass --tables naming the .global() tables to move",
-        };
-    }
-
-    if (globalTables.length === 0) {
-        return { error: "no --tables given and lunora/schema.ts declares no .global() table: there is nothing to move" };
-    }
-
-    logger.info(`No --tables given: moving the .global() table(s) from lunora/schema.ts (${globalTables.join(", ")}).`);
-
-    return { tables: globalTables.join(",") };
+    return {
+        error: `pass --tables naming every .global() table to move: without it the export also carries shard-local rows.${suggestion}`,
+    };
 };
 
 /**
@@ -950,7 +946,7 @@ const runMigrateBackendCommand = async (options: MigrateBackendOptions): Promise
         return { bytes: 0, code: EXIT_CODE.USAGE, error, exported: 0, imported: 0, replaced: 0 };
     }
 
-    const resolved = resolveBackendTables(options, logger);
+    const resolved = resolveBackendTables(options);
 
     if ("error" in resolved) {
         logger.error(resolved.error);

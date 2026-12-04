@@ -1357,6 +1357,45 @@ describe("lunora migrate d1-to-hyperdrive | hyperdrive-to-d1", () => {
         expect(errors.join("\n")).toContain("pass --tables");
     });
 
+    it("never picks the tables itself, but suggests the .global() tables the schema declares", async () => {
+        expect.assertions(4);
+
+        const errors: string[] = [];
+        const logger: Logger = { error: (message: string) => errors.push(message), info: () => {}, success: () => {}, warn: () => {} };
+        const calls: string[] = [];
+
+        // Static discovery cannot see a table built by a function spread or a package extension, so an
+        // automatic list could leave tables behind while the run reports success.
+        mkdirSync(join(dir, "lunora"), { recursive: true });
+        writeFileSync(
+            join(dir, "lunora", "schema.ts"),
+            `import { defineSchema, defineTable, v } from "@lunora/server";
+
+export const schema = defineSchema({
+    messages: defineTable({ text: v.string() }),
+    settings: defineTable({ key: v.string() }).global(),
+    orders: defineTable({ sku: v.string() }).global({ backend: "hyperdrive" }),
+});
+`,
+            "utf8",
+        );
+
+        const result = await runMigrateBackendCommand({
+            cwd: dir,
+            direction: "d1-to-hyperdrive",
+            fetchImpl: recordingFetch(calls),
+            fromUrl: "https://old.example.com",
+            logger,
+            toUrl: "https://new.example.com",
+            yes: true,
+        });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(calls).toHaveLength(0);
+        expect(errors.join("\n")).toContain("settings, orders");
+        expect(errors.join("\n")).not.toContain("messages");
+    });
+
     it("rolls back the other way, naming Hyperdrive as the source and D1 as the target", async () => {
         expect.assertions(4);
 
@@ -1399,29 +1438,14 @@ describe("lunora migrate d1-to-hyperdrive | hyperdrive-to-d1", () => {
             };
         };
 
-        // Mixed schema: only the .global() tables (either backend) may be exported, never the shard-local one.
-        mkdirSync(join(dir, "lunora"), { recursive: true });
-        writeFileSync(
-            join(dir, "lunora", "schema.ts"),
-            `import { defineSchema, defineTable, v } from "@lunora/server";
-
-export const schema = defineSchema({
-    messages: defineTable({ text: v.string() }),
-    settings: defineTable({ key: v.string() }).global(),
-    orders: defineTable({ sku: v.string() }).global({ backend: "hyperdrive" }),
-});
-`,
-            "utf8",
-        );
-
         const result = await runMigrateBackendCommand({
-            cwd: dir,
             direction: "hyperdrive-to-d1",
             fetchImpl,
             fromToken: "source-token",
             fromUrl: "https://new.example.com",
             logger,
             out: join(dir, "dump.ndjson"),
+            tables: "settings,orders",
             toToken: "target-token",
             toUrl: "https://old.example.com",
             yes: true,
