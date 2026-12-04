@@ -157,6 +157,58 @@ describe(defaultActiveOrganization, () => {
         expect(sessions().at(-1)?.activeOrganizationId).toBe(second.id);
     });
 
+    it("reads earlier sessions from secondary storage when they are not in the database", async () => {
+        expect.assertions(1);
+
+        const store = new Map<string, string>();
+        const storageAuth: any = createAuth({
+            baseURL: "http://localhost",
+            // No `session` table: with secondary storage and no database fallback, sessions live only in the store.
+            database: memoryAdapter({ account: [], invitation: [], member: [], organization: [], user: [], verification: [] }),
+            emailAndPassword: { enabled: true },
+            plugins: [organization(), defaultActiveOrganization()],
+            secondaryStorage: {
+                delete: (key: string) => {
+                    store.delete(key);
+                },
+                get: (key: string) => store.get(key) ?? null,
+                getAndDelete: (key: string) => {
+                    const value = store.get(key) ?? null;
+
+                    store.delete(key);
+
+                    return value;
+                },
+                increment: (key: string) => {
+                    const next = Number(store.get(key) ?? 0) + 1;
+
+                    store.set(key, String(next));
+
+                    return next;
+                },
+                set: (key: string, value: string) => {
+                    store.set(key, value);
+                },
+            },
+            secret: SECRET,
+        });
+        const storageAdmin = createAuthAdmin(storageAuth);
+        const { user } = await storageAuth.api.signUpEmail({ body: { email: "kv@example.com", name: "kv", password: PASSWORD } });
+
+        await storageAdmin.createOrganization({ name: "First", ownerId: user.id });
+
+        const second = await storageAdmin.createOrganization({ name: "Second", ownerId: user.id });
+        const signedIn = await storageAuth.api.signInEmail({ body: { email: "kv@example.com", password: PASSWORD }, returnHeaders: true });
+
+        await storageAuth.api.setActiveOrganization({ body: { organizationId: second.id }, headers: new Headers({ cookie: cookieOf(signedIn.headers) }) });
+
+        const { token } = await storageAuth.api.signInEmail({ body: { email: "kv@example.com", password: PASSWORD } });
+        const { internalAdapter } = await storageAuth.$context;
+        const created = await internalAdapter.findSession(token);
+
+        expect(created?.session.activeOrganizationId).toBe(second.id);
+    });
+
     it("refuses to start without the organization plugin", async () => {
         expect.assertions(1);
 

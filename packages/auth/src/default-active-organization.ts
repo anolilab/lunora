@@ -25,12 +25,16 @@ interface MembershipRow {
 }
 
 interface SessionRow {
-    activeOrganizationId: string;
+    activeOrganizationId?: string | null;
+    updatedAt: Date | number | string;
 }
 
 type Adapter = Awaited<ReturnType<typeof getCurrentAdapter>>;
 
-const chooseOrganization = async (adapter: Adapter, userId: string, current: string | undefined): Promise<string | undefined> => {
+/** better-auth's `internalAdapter.listSessions`, which reads secondary storage when sessions live there. */
+type ListSessions = (userId: string) => Promise<SessionRow[]>;
+
+const chooseOrganization = async (adapter: Adapter, listSessions: ListSessions, userId: string, current: string | undefined): Promise<string | undefined> => {
     const memberships = await adapter.findMany<MembershipRow>({
         model: "member",
         sortBy: { direction: "asc", field: "createdAt" },
@@ -42,22 +46,21 @@ const chooseOrganization = async (adapter: Adapter, userId: string, current: str
         return first?.organizationId;
     }
 
-    const memberOf = memberships.map((membership) => membership.organizationId);
+    const memberOf = new Set(memberships.map((membership) => membership.organizationId));
 
-    if (current !== undefined && memberOf.includes(current)) {
+    if (current !== undefined && memberOf.has(current)) {
         return current;
     }
 
-    // The session being created is not stored yet, so this is an earlier one.
-    const [recent] = await adapter.findMany<SessionRow>({
-        limit: 1,
-        model: "session",
-        sortBy: { direction: "desc", field: "updatedAt" },
-        where: [
-            { field: "userId", value: userId },
-            { field: "activeOrganizationId", operator: "in", value: memberOf },
-        ],
-    });
+    // Through listSessions, not the `session` model: with `secondaryStorage` the sessions may not be in the database at
+    // all. The session being created is not stored yet, so every one listed is earlier.
+    const sessions = await listSessions(userId);
+    const [recent] = sessions
+        .filter(
+            (session): session is SessionRow & { activeOrganizationId: string } =>
+                typeof session.activeOrganizationId === "string" && memberOf.has(session.activeOrganizationId),
+        )
+        .toSorted((left, right) => new Date(right.updatedAt).getTime() - new Date(left.updatedAt).getTime());
 
     return recent?.activeOrganizationId ?? first.organizationId;
 };
@@ -91,7 +94,8 @@ const defaultActiveOrganization = (): BetterAuthPlugin => {
                                         | { activeOrganizationId?: string | null; userId?: string }
                                         | undefined;
                                     const current = requestSession?.userId === userId ? (requestSession.activeOrganizationId ?? undefined) : undefined;
-                                    const organizationId = await chooseOrganization(adapter, userId, current);
+                                    const { internalAdapter } = endpoint?.context ?? authContext;
+                                    const organizationId = await chooseOrganization(adapter, async (id) => internalAdapter.listSessions(id), userId, current);
 
                                     return organizationId === undefined ? undefined : { data: { activeOrganizationId: organizationId } };
                                 },
