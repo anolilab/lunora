@@ -20,7 +20,7 @@
  */
 import type { LunoraAuth, LunoraAuthOptions } from "@lunora/auth";
 import { createAuth, isDevEnvironment, lunoraD1Adapter } from "@lunora/auth";
-import { admin, organization, uiConfig } from "@lunora/auth/plugins";
+import { admin, defaultActiveOrganization, organization, uiConfig } from "@lunora/auth/plugins";
 import { isLunoraError } from "@lunora/errors";
 import { createMailerFromEnv } from "@lunora/mail";
 import { APIError } from "better-auth/api";
@@ -318,6 +318,11 @@ export const authOptions = (env: AuthEnv): LunoraAuthOptions => {
                 },
             }),
             admin(),
+            // A new session starts with no active organization, and every org-scoped
+            // function reads the tenant from it, so without this a returning member
+            // signs in to nothing. It picks their only organization, else the one
+            // they last used, else the first they joined.
+            defaultActiveOrganization(),
         ],
         secret: env.BETTER_AUTH_SECRET,
         /*

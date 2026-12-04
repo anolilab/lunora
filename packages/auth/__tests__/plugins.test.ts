@@ -29,6 +29,7 @@ const EXPECTED_EXPORTS = [
     "createInsufficientScopeError",
     "createMcpProtectedRequestHandler",
     "customSession",
+    "defaultActiveOrganization",
     "deviceAuthorization",
     "emailOTP",
     "genericOAuth",
