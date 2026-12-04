@@ -15,7 +15,7 @@ independently tree-shakeable subpaths:
 | `@lunora/x402/pay`    | **pay**    | Your action/agent **buys** — pay an x402-gated resource on the way out.                            |
 
 The root export (`@lunora/x402`) carries only the shared config/types
-(`X402Network`, `FacilitatorConfig`, price helpers).
+(`X402Network`, `FacilitatorConfig`, `X402Price`, the network helpers and `resolveFacilitatorUrl`).
 
 ## Status
 

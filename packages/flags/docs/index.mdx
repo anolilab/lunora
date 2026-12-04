@@ -31,6 +31,8 @@ bun add @lunora/flags
 
 </Tabs>
 
+`@openfeature/server-sdk` is installed with `@lunora/flags`. Add `@cloudflare/flagship` to use the Flagship provider, and `@openfeature/web-sdk` as well for the `@lunora/flags/web` subpath.
+
 Create `lunora/flags.ts` with the `defineFlags` export shown in the next section.
 Inside the Lunora repository, `vis generate lunora-flags` scaffolds the same file.
 
@@ -55,7 +57,7 @@ export default defineFlags({
 });
 ```
 
-The `provider` is either a Flagship config or any factory `(env) => OpenFeatureProvider`. `identify` derives the default `targetingKey` from each request's auth, so per-user targeting works without threading the key through every call.
+The `provider` is a factory `(env) => OpenFeatureProvider`: `flagshipProvider(...)`, `memoryProvider(...)` and `envProvider(...)` each return one, and you can write your own. `hooks` (OpenFeature hooks run on every evaluation) and `logger` are optional. `identify` derives the default `targetingKey` from each request's auth, so per-user targeting works without threading the key through every call.
 
 HTTP mode's `authToken` takes either the literal token or a thunk resolved against the Worker `env` at construction, so the secret never has to be inlined in source. A thunk that resolves to anything but a non-empty string throws rather than sending `Bearer undefined`.
 
@@ -190,8 +192,8 @@ The entries below cover the public exports. The full list is in
 **Type:** `(config: FlagsConfig) => FlagsDefinition`
 
 Configures the flags provider for the app. `config.provider` is required and takes
-a Flagship config or an `(env) => Provider` factory. `identify` and `logger` are
-optional. Codegen imports the default export of `lunora/flags.ts`.
+a `(env) => Provider` factory, such as the result of `flagshipProvider`. `identify`, `logger`
+and `hooks` are optional. Codegen imports the default export of `lunora/flags.ts`.
 
 ### `flagshipProvider(options)`
 
@@ -229,10 +231,11 @@ Returns `true` when `value` is a `defineFlags` result.
 
 ### `FlagshipClientProvider`
 
-**Type:** `class` (re-exported from `@cloudflare/flagship`)
+**Type:** `class` (exported from `@lunora/flags/web`, re-exported from `@cloudflare/flagship/web`)
 
-The Flagship client provider class that `flagshipProvider` uses. See the
-`@cloudflare/flagship` package for its constructor options.
+The browser OpenFeature provider for the `@openfeature/web-sdk` escape hatch. It is not what
+`flagshipProvider` uses on the server. See the `@cloudflare/flagship` package for its
+constructor options.
 
 ## Studio
 

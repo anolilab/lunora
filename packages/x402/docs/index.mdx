@@ -17,7 +17,7 @@ independently tree-shakeable subpaths:
 | `@lunora/x402/pay`    | **pay**    | Your action/agent **buys**: pay an x402-gated resource on the way out.                            |
 
 The root export (`@lunora/x402`) carries only the shared config/types
-(`X402Network`, `FacilitatorConfig`, price helpers).
+(`X402Network`, `FacilitatorConfig`, `X402Price`, the network helpers and `resolveFacilitatorUrl`).
 
 <Tabs items={["pnpm","npm","yarn","bun"]}>
 
@@ -418,7 +418,7 @@ that settle-after runs it before settling.
 
 ## Other exports
 
-The helpers below are exported from the subpaths named in each heading. The
+The network helpers and `resolveFacilitatorUrl` are exported from the root and re-exported from both rails. `toPaymentEventRow` is exported from `@lunora/x402/charge`, and the pay helpers below from `@lunora/x402/pay`. The
 [charge rail](#the-charge-rail-sell-a-resource) and [pay rail](#the-pay-rail-buy-a-resource)
 sections describe how they are used.
 
@@ -457,6 +457,18 @@ default stablecoins. See [The spend policy](#the-spend-policy).
 
 Builds the pay rail directly. The returned `X402Pay` has the `fetch` shown in
 [The pay rail](#the-pay-rail-buy-a-resource).
+
+### `lazyX402Pay(config, deps)`
+
+**Type:** `(config: X402PayConfig, deps: X402PayDeps) => X402Pay`
+
+A synchronous variant of `createX402Pay` that builds the rail on the first `fetch` call and memoises it, including a failed build. Codegen wires `ctx.x402` to it, so the per-run cap scopes to one `ctx`.
+
+### `usdToAtomic(usd, decimals?)`
+
+**Type:** `(usd: X402Price, decimals?: number) => bigint`
+
+Converts a USD amount to atomic stablecoin units exactly. `decimals` defaults to 6. It throws on a malformed amount, including exponential notation.
 
 ### `X402Receipt` and `X402ReceiptSink`
 

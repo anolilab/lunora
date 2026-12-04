@@ -201,7 +201,7 @@ name, timing, success/failure).
   `status.code === 2`) and flat spans (OTLP has no ambient parent to nest under).
 
 ```ts
-import { defineAgent } from "@lunora/agent";
+import { defineAgent } from "@lunora/agent/core";
 import { combineTelemetry, consoleTelemetry, otlpTelemetry, sentryTelemetry } from "@lunora/agent/telemetry";
 import * as Sentry from "@sentry/cloudflare";
 
@@ -499,8 +499,8 @@ await chat.declineSecret(toolCallId);
 ```
 
 The same hooks exist as Vue composables (`useAgent`/`useAgentChat`), Solid
-primitives (`createAgent`/`createAgentChat`), and Svelte store factories
-(`agent`/`agentChat`).
+primitives (`createAgent`/`createAgentChat`), Svelte store factories
+(`agent`/`agentChat`), and Angular's `agent`/`agentChat`.
 
 **Token streaming.** The turn seam has a streaming counterpart (`streamText`
 via `createStreamGenerate`) and the hooks expose a `stream` option feeding
@@ -575,9 +575,8 @@ const { state, error } = useAgentState<PlanState>({ api, threadKey });
 // state?.step, state?.plan — live, undefined until first seeded/pushed
 ```
 
-`useAgentState` ships in `@lunora/react` today; the Vue/Solid/Svelte
-equivalents are a follow-up (the server surface and the subscription are already
-in place). State sync is **opt-in**: an agent without `initialState` and tools
+`useAgentState` ships in `@lunora/react` and `@lunora/vue`; Solid has
+`createAgentState`, and Svelte and Angular have `agentState`. State sync is **opt-in**: an agent without `initialState` and tools
 that never touch `getState`/`setState` behaves exactly as before, and the
 `state` column stays absent on its threads.
 
@@ -609,7 +608,7 @@ import { agentAsTool, functionTool, mcpTools } from "@lunora/agent";
 tools: {
     lookupOrder: functionTool("orders:byId", { description: "Look up an order by id.", inputSchema }),
     research: agentAsTool({ description: "Delegate deep research.", name: "researcher" }),
-    ...mcpTools({ client: docsClient, prefix: "docs_" }),
+    ...(await mcpTools({ client: docsClient, prefix: "docs_" })),
 }
 ```
 
