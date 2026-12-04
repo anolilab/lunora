@@ -284,14 +284,14 @@ It returns an `isError` result if the path doesn't exist.
 
 ## Building a server programmatically
 
-`createLunoraMcpServer` returns a transport-agnostic MCP `Server`. Pass a `url`
+`createLunoraMcpServer` returns a promise of a transport-agnostic MCP `Server`. Pass a `url`
 (and optional `token`), and the tools dispatch against a `LunoraClient` built
 from them:
 
 ```ts
 import { createLunoraMcpServer } from "@lunora/mcp";
 
-const server = createLunoraMcpServer({ url: "https://app.example.workers.dev", token: "..." });
+const server = await createLunoraMcpServer({ url: "https://app.example.workers.dev", token: "..." });
 
 await server.connect(myTransport);
 ```

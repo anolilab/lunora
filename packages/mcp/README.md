@@ -209,7 +209,7 @@ Or build a transport-agnostic server programmatically:
 ```ts
 import { createLunoraMcpServer } from "@lunora/mcp";
 
-const server = createLunoraMcpServer({ url: "https://app.example.workers.dev", token: "..." });
+const server = await createLunoraMcpServer({ url: "https://app.example.workers.dev", token: "..." });
 await server.connect(myTransport);
 ```
 

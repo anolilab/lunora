@@ -19,7 +19,8 @@ import { callTool, toolDefinitions } from "./tools";
 const SERVER_NAME = "lunora";
 
 /**
- * Build an MCP `Server` whose tools talk to a Lunora deployment. The server is
+ * Build an MCP `Server` whose tools talk to a Lunora deployment. Async like every other
+ * server factory in this package, so a misconfiguration rejects instead of throwing. The server is
  * transport-agnostic — call `.connect(transport)` yourself, or use
  * `connectStdio` for the common stdio case.
  *
@@ -27,8 +28,8 @@ const SERVER_NAME = "lunora";
  * over HTTP RPC. No WebSocket is opened (the tools never subscribe), so this is
  * safe to run as a short-lived stdio process.
  */
-// eslint-disable-next-line sonarjs/deprecation -- the SDK deprecates the low-level `Server` but sanctions it for advanced use; it serves our plain-JSON-Schema tools without McpServer's per-tool zod dependency
-const createLunoraMcpServer = (options: LunoraMcpServerOptions): Server => {
+// eslint-disable-next-line sonarjs/deprecation, @typescript-eslint/require-await -- `Server` is SDK-deprecated but sanctioned for advanced use (plain-JSON-Schema tools, no per-tool zod); `async` on purpose so a bad option rejects instead of throwing, like every other server factory here
+const createLunoraMcpServer = async (options: LunoraMcpServerOptions): Promise<Server> => {
     const client = resolveClient(options);
     const allowWrites = options.allowWrites ?? false;
     const allowAgents = options.allowAgents ?? false;

@@ -17,7 +17,7 @@ import { createLunoraMcpServer } from "./server";
 // eslint-disable-next-line sonarjs/deprecation -- the SDK deprecates the low-level `Server` but sanctions it for advanced use; it serves our plain-JSON-Schema tools without McpServer's per-tool zod dependency
 const connectStdio = async (options: LunoraMcpServerOptions): Promise<Server> => {
     const version = installedVersion();
-    const server = createLunoraMcpServer(version === undefined ? options : { version, ...options });
+    const server = await createLunoraMcpServer(version === undefined ? options : { version, ...options });
 
     await server.connect(new StdioServerTransport());
 
