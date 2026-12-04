@@ -1335,18 +1335,43 @@ describe("lunora migrate d1-to-hyperdrive | hyperdrive-to-d1", () => {
         expect(infos.some((line) => line.includes("counts match"))).toBe(true);
     });
 
-    it("rolls back the other way, naming Hyperdrive as the source and D1 as the target", async () => {
+    it("refuses to export everything when no --tables is given and there is no schema to name the .global() tables", async () => {
         expect.assertions(3);
+
+        const errors: string[] = [];
+        const logger: Logger = { error: (message: string) => errors.push(message), info: () => {}, success: () => {}, warn: () => {} };
+        const calls: string[] = [];
+
+        const result = await runMigrateBackendCommand({
+            cwd: dir,
+            direction: "d1-to-hyperdrive",
+            fetchImpl: recordingFetch(calls),
+            fromUrl: "https://old.example.com",
+            logger,
+            toUrl: "https://new.example.com",
+            yes: true,
+        });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(calls).toHaveLength(0);
+        expect(errors.join("\n")).toContain("pass --tables");
+    });
+
+    it("rolls back the other way, naming Hyperdrive as the source and D1 as the target", async () => {
+        expect.assertions(4);
 
         const ndjson = '{"table":"settings","doc":{"_creationTime":1,"_id":"a","key":"x"}}\n{"end":true,"rows":1}\n';
         const infos: string[] = [];
         const logger: Logger = { error: () => {}, info: (message: string) => infos.push(message), success: () => {}, warn: () => {} };
-        const fetchImpl: StreamingFetchLike = async (input: string) => {
+        const exportBodies: string[] = [];
+        const fetchImpl: StreamingFetchLike = async (input: string, init?: { body?: unknown }) => {
             if (new URL(input).searchParams.get("dryRun") === "true") {
                 return checkResponse();
             }
 
             if (input.includes("/_lunora/admin/export")) {
+                exportBodies.push(String(init?.body));
+
                 return {
                     body: new ReadableStream<Uint8Array>({
                         start(controller) {
@@ -1374,7 +1399,23 @@ describe("lunora migrate d1-to-hyperdrive | hyperdrive-to-d1", () => {
             };
         };
 
+        // Mixed schema: only the .global() tables (either backend) may be exported, never the shard-local one.
+        mkdirSync(join(dir, "lunora"), { recursive: true });
+        writeFileSync(
+            join(dir, "lunora", "schema.ts"),
+            `import { defineSchema, defineTable, v } from "@lunora/server";
+
+export const schema = defineSchema({
+    messages: defineTable({ text: v.string() }),
+    settings: defineTable({ key: v.string() }).global(),
+    orders: defineTable({ sku: v.string() }).global({ backend: "hyperdrive" }),
+});
+`,
+            "utf8",
+        );
+
         const result = await runMigrateBackendCommand({
+            cwd: dir,
             direction: "hyperdrive-to-d1",
             fetchImpl,
             fromToken: "source-token",
@@ -1387,6 +1428,7 @@ describe("lunora migrate d1-to-hyperdrive | hyperdrive-to-d1", () => {
         });
 
         expect(result.code).toBe(0);
+        expect(JSON.parse(exportBodies[0] ?? "{}")).toStrictEqual({ tables: ["settings", "orders"] });
         expect(infos.some((line) => line.includes("from the Hyperdrive source (https://new.example.com)"))).toBe(true);
         expect(infos.some((line) => line.includes("Verify your app reads from D1, then decommission the Hyperdrive binding"))).toBe(true);
     });

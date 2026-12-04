@@ -1514,7 +1514,9 @@ The two URLs must be **distinct deployments**: given one, both legs would
 address the same database and the run would report "counts match" having done
 nothing, so the command refuses. `--from-token` / `--to-token` each fall back to
 `--token` (prefer `LUNORA_ADMIN_TOKEN`). `--tables a,b` limits the move to named
-`.global()` tables (default: all of them), and `--out <path>` keeps the
+`.global()` tables (default: every `.global()` table declared in
+`lunora/schema.ts`, read from the current directory; with no schema there, pass
+`--tables`; `--replace` always needs it), and `--out <path>` keeps the
 intermediate NDJSON dump — without it the dump is staged in a private `0700`
 temp directory and discarded. Sharded tables are untouched: they live in
 per-Durable-Object SQLite, not in D1.

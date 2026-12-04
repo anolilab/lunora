@@ -205,7 +205,8 @@ narrowing change with `--allow-schema-drift` rather than a no-op migration.
 lunora migrate d1-to-hyperdrive --from-url https://old-worker --to-url https://new-worker
 ```
 
-`--tables a,b` limits it to some tables, and `--out <path>` keeps the
+Without `--tables` it moves every `.global()` table declared in `lunora/schema.ts`
+(run it from the project root); `--tables a,b` limits it to some tables, and `--out <path>` keeps the
 intermediate NDJSON dump. `lunora migrate hyperdrive-to-d1` takes the same
 flags and moves the data back, for a rollback. Both are insert-only by default:
 a row whose `_id` already exists in the target is reported as a conflict and

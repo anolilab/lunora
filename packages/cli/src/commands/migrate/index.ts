@@ -83,7 +83,7 @@ const migrateCommand: Command = {
         { description: "backend migration: target admin token (defaults to --token / LUNORA_ADMIN_TOKEN)", name: "to-token", type: String },
         {
             description:
-                "backend migration: comma-separated .global() tables to move (default: every table, shard-local ones included; required with --replace)",
+                "backend migration: comma-separated .global() tables to move (default: every .global() table in lunora/schema.ts; required with --replace)",
             name: "tables",
             type: String,
         },
