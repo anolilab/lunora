@@ -285,6 +285,39 @@ describe("lunora add", () => {
                 ).toBe("1.7.28");
             });
 
+            it("treats an item's exact versions as defaults: an app on better-auth 1.7.28 adds it, and the plugins follow 1.7.28", async () => {
+                expect.assertions(4);
+
+                const root = mkdtempSync(join(tmpdir(), "lunora-cli-defaults-"));
+                const { lines, logger } = makeLogger();
+
+                try {
+                    mkdirSync(join(root, "clerkish"), { recursive: true });
+                    writeFileSync(join(root, "clerkish", "note.ts"), "export const note = 1;\n", "utf8");
+                    writeFileSync(
+                        join(root, "clerkish", "registry.json"),
+                        JSON.stringify({
+                            deps: { "@better-auth/passkey": "1.7.29", "@lunora/auth": "workspace:*", "better-auth": "1.7.29" },
+                            files: [{ from: "note.ts", merge: "create-or-skip", to: "lunora/clerkish/note.ts" }],
+                            name: "clerkish",
+                            title: "Clerkish",
+                        }),
+                        "utf8",
+                    );
+                    writeApp("1.7.28");
+
+                    const dry = await runAddCommand({ cwd: workdir, dryRun: true, from: root, logger, names: ["clerkish"], yes: true });
+                    const result = await runAddCommand({ cwd: workdir, from: root, logger, names: ["clerkish"], yes: true });
+
+                    expect(dry.code).toBe(0);
+                    expect(result.code).toBe(0);
+                    expect(lines.join("\n")).not.toContain("first and run the command again");
+                    expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
+                } finally {
+                    rmSync(root, { force: true, recursive: true });
+                }
+            });
+
             it("refuses, before any write, a dependency declared at an exact version below the item's range", async () => {
                 expect.assertions(3);
 

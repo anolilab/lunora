@@ -308,11 +308,18 @@ const resolveFamilySpecifiers = (names: ReadonlyArray<string>, projectRoot: stri
     return resolveCatalogSpecifiers(names, declared, catalogName, projectRoot);
 };
 
-/** The version range an item needs of a dependency, or `undefined` for a tag, a catalog reference or a bare `workspace:` alias. */
+/** A range that states a minimum: `>=1.2.0`, `>1.2.0`, `^1.2.0`, `~1.2.0`. */
+const MINIMUM_RANGE = /^\s*(?:>=?|\^|~)/u;
+
+/**
+ * The minimum an item states for a dependency (`>=1.0.0-alpha.287`, `^1.2.0`), or `undefined`. An exact
+ * version in a manifest is the default for a new install, not a requirement, and a tag, a catalog reference
+ * or a bare `workspace:` alias names no version at all.
+ */
 const requiredRange = (range: string): string | undefined => {
     const effective = range.startsWith("workspace:") ? range.slice("workspace:".length) : range;
 
-    return ["", "*", "^", "~"].includes(effective) ? undefined : (validRange(effective) ?? undefined);
+    return MINIMUM_RANGE.test(effective) ? (validRange(effective) ?? undefined) : undefined;
 };
 
 /**
@@ -324,7 +331,8 @@ const requiredRange = (range: string): string | undefined => {
 const assertDeclaredVersionsSatisfy = (manifests: ReadonlyArray<RegistryManifest>, parsed: PackageManifest): void => {
     for (const manifest of manifests) {
         for (const [name, range] of [...Object.entries(manifest.deps ?? {}), ...Object.entries(manifest.devDependencies ?? {})]) {
-            const required = requiredRange(range);
+            // The better-auth family's versions belong to `resolveFamilySpecifiers`.
+            const required = name === "better-auth" || isFamilyPackage(name) ? undefined : requiredRange(range);
             const declared = declaredSpecifier(parsed, name);
             const version = declared === undefined ? undefined : EXACT_VERSION.exec(declared)?.groups?.version;
 
