@@ -205,6 +205,30 @@ describe("scheduler origin check against the local dev env", () => {
         expect(warnings.filter((line) => line.includes(ORIGIN_VAR))).toEqual([]);
     });
 
+    it("takes the vars of the config at localConfigPath, which the worker boots with", () => {
+        expect.assertions(1);
+
+        mkdirSync(join(root, "other"));
+        writeFileSync(join(root, "other", "wrangler.jsonc"), JSON.stringify({ vars: { [ORIGIN_VAR]: "https://app.example.com" } }));
+
+        const { warnings } = validateWranglerProject({
+            includeLocalEnv: true,
+            localConfigPath: join(root, "other", "wrangler.jsonc"),
+            projectRoot: root,
+        }).report;
+
+        expect(warnings.filter((line) => line.includes(ORIGIN_VAR))).toStrictEqual([]);
+    });
+
+    it("does not crash on a null env map", () => {
+        expect.assertions(1);
+
+        vi.stubEnv("CLOUDFLARE_ENV", "staging");
+        writeWrangler({ env: null });
+
+        expect(() => validateWranglerProject({ includeLocalEnv: true, projectRoot: root })).not.toThrow();
+    });
+
     it("reads the local env of localEnvironment over CLOUDFLARE_ENV", () => {
         expect.assertions(2);
 

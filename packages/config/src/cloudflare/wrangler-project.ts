@@ -438,7 +438,14 @@ const readLocalEnv = (
     environment: string | undefined,
 ): { env: LocalWorkerEnv | undefined; warning?: string } => {
     try {
-        return { env: resolveLocalWorkerEnv({ config: wrangler, configPath, environment, projectRoot }) };
+        // A worker started from another config (`--config`, `cloudflare({ configPath })`) boots with that file's `vars`;
+        // a missing one is wrangler's to report.
+        const config =
+            configPath === findWranglerFile(projectRoot) || !existsSync(configPath)
+                ? wrangler
+                : (readWranglerJsonc<WranglerConfig>(configPath).parsed ?? wrangler);
+
+        return { env: resolveLocalWorkerEnv({ config, configPath, environment, projectRoot }) };
     } catch (error: unknown) {
         // A file-system error carries a `code`; the flag check throws a plain `Error`.
         if (error instanceof Error && typeof (error as NodeJS.ErrnoException).code === "string") {
@@ -454,9 +461,10 @@ const readLocalEnv = (
     }
 };
 
-/** An own `env.<name>` block that is an object: an inherited key (`constructor`) or a `null` entry is not one. */
+/** An own `env.<name>` block that is an object: an inherited key (`constructor`), a `null` entry or a `null` map is not one. */
 const declaresEnvironment = (wrangler: WranglerConfig, name: string): boolean => {
-    const block: unknown = wrangler.env !== undefined && Object.hasOwn(wrangler.env, name) ? wrangler.env[name] : undefined;
+    const { env } = wrangler as { env?: unknown };
+    const block: unknown = typeof env === "object" && env !== null && Object.hasOwn(env, name) ? (env as Record<string, unknown>)[name] : undefined;
 
     return typeof block === "object" && block !== null;
 };
