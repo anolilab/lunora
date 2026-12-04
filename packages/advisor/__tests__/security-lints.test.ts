@@ -75,6 +75,19 @@ describe("public_mutation_without_ratelimit", () => {
         });
     });
 
+    it("names the durable dbRateLimit path for an action, and the action detail only for an action", () => {
+        expect.assertions(3);
+
+        const [action, mutation] = publicMutationWithoutRatelimit.run({
+            procedureProtections: [procedure({ exportName: "share", kind: "action" }), procedure({ exportName: "save" })],
+            schema: schema(),
+        });
+
+        expect(action?.detail).toContain("dbRateLimit");
+        expect(mutation?.detail).not.toContain("dbRateLimit");
+        expect(publicMutationWithoutRatelimit.remediation).toContain("dbRateLimit");
+    });
+
     it("does not call a benign write auth-sensitive on a substring match", () => {
         expect.assertions(2);
 

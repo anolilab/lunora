@@ -51,7 +51,7 @@ const publicMutationWithoutRatelimit: Lint = {
     level: "WARN",
     name: "public_mutation_without_ratelimit",
     remediation:
-        'Attach a rate limit: `.use(rateLimit(limiter, "<bucket>"))` from `@lunora/ratelimit`, or wrap the recommended public-procedure guards with `.use(protectPublic({ rateLimit, captcha }))` from `@lunora/server`. Genuinely-open writes can be acknowledged by adding a permissive limiter.',
+        'Attach a rate limit: `.use(rateLimit(limiter, "<bucket>"))` from `@lunora/ratelimit`, or wrap the recommended public-procedure guards with `.use(protectPublic({ rateLimit, captcha }))` from `@lunora/server`. Give the limiter a durable store: `.use(dbRateLimit(config, "<bucket>", { key }))` keeps the bucket in a table through `ctx.db`, which an `action` has too; the default memory store is lost whenever the Durable Object is evicted. Genuinely-open writes can be acknowledged by adding a permissive limiter.',
     run: (context) => {
         if (context.procedureProtections === undefined) {
             return [];
@@ -64,7 +64,7 @@ const publicMutationWithoutRatelimit: Lint = {
 
                 return emit(publicMutationWithoutRatelimit, {
                     cacheKey: `public_mutation_without_ratelimit:${procedure.file}:${procedure.exportName}`,
-                    detail: `Public ${procedure.kind} \`${procedure.exportName}\` (${procedure.file}) has no rate limit${sensitive ? " — its name suggests an auth/abuse-sensitive endpoint, so this is high-risk" : ""}. Add \`.use(rateLimit(...))\` or \`.use(protectPublic({ rateLimit }))\`.`,
+                    detail: `Public ${procedure.kind} \`${procedure.exportName}\` (${procedure.file}) has no rate limit${sensitive ? " — its name suggests an auth/abuse-sensitive endpoint, so this is high-risk" : ""}. Add \`.use(rateLimit(...))\` or \`.use(protectPublic({ rateLimit }))\`.${procedure.kind === "action" ? " On an action, `.use(dbRateLimit(config, ...))` keeps the bucket durable through the action's own `ctx.db`, and a unit spent before the handler throws stays spent." : ""}`,
                     metadata: { exportName: procedure.exportName, ...declarationSiteFields(procedure), kind: procedure.kind, sensitive },
                 });
             });
