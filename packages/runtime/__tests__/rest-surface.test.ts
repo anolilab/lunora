@@ -140,7 +140,7 @@ describe("createWorker — opt-in public REST surface", () => {
 
         const { namespace } = echoShard();
         const restRateLimit = vi.fn<() => Promise<Response>>(async () =>
-            Response.json({ error: { code: "RATE_LIMITED" } }, { headers: { "retry-after": "30" }, status: 429 }),
+            Response.json({ error: { code: "TOO_MANY_REQUESTS" } }, { headers: { "retry-after": "30" }, status: 429 }),
         );
         const worker = createWorker({ functions, restRateLimit, shardDO: namespace });
 

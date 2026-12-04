@@ -47,7 +47,7 @@ export const summarize = action.input({ text: v.string().max(20_000) }).action(a
     const budget = await spendRootBudget("inference", userId);
 
     if (!budget.ok) {
-        throw new LunoraError("RATE_LIMITED", `inference is limited per caller; retry in ${String(budget.retryAfter ?? 0)} ms`);
+        throw new LunoraError("TOO_MANY_REQUESTS", `inference is limited per caller; retry in ${String(budget.retryAfter ?? 0)} ms`);
     }
 
     const result = await generateText({
@@ -88,7 +88,7 @@ export const analyzeSentiment = action.input({ text: v.string().max(20_000) }).a
     const budget = await spendRootBudget("inference", userId);
 
     if (!budget.ok) {
-        throw new LunoraError("RATE_LIMITED", `inference is limited per caller; retry in ${String(budget.retryAfter ?? 0)} ms`);
+        throw new LunoraError("TOO_MANY_REQUESTS", `inference is limited per caller; retry in ${String(budget.retryAfter ?? 0)} ms`);
     }
 
     const result = await generateText({

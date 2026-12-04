@@ -172,7 +172,7 @@ const { text } = await generateText({
     prompt,
 });
 
-// Raw binding: a rejection throws a `LunoraError` with code `RATE_LIMITED`.
+// Raw binding: a rejection throws a `LunoraError` with code `TOO_MANY_REQUESTS`.
 await ctx.ai.run("@cf/meta/m2m100-1.2b", inputs, { rejectIfBusy: true });
 ```
 
@@ -197,7 +197,7 @@ page is a separate `fetch` of its `url`.
 
 A rejected request throws a `LunoraError` with code `BAD_REQUEST`. Gateway or
 credential problems keep their own codes (`UNAUTHORIZED`, `FORBIDDEN`,
-`NOT_FOUND`), a throttled search is `RATE_LIMITED`, and a provider or gateway
+`NOT_FOUND`), a throttled search is `TOO_MANY_REQUESTS`, and a provider or gateway
 failure `SERVICE_UNAVAILABLE`. An unreadable response is `INTERNAL`.
 For agents, `webSearchTool()` from `@lunora/agent` wraps this as a tool.
 

@@ -327,7 +327,7 @@ describe("createAi", () => {
             expect(binding.runCalls).toStrictEqual([["@cf/meta/m2m100-1.2b", { text: "hi" }, { gateway: { id: "explicit" } }]]);
         });
 
-        it("rethrows a rejectIfBusy capacity rejection (3040) as RATE_LIMITED", async () => {
+        it("rethrows a rejectIfBusy capacity rejection (3040) as TOO_MANY_REQUESTS", async () => {
             expect.assertions(3);
 
             const busy = new Error("InferenceUpstreamError: 3040: Capacity temporarily exceeded, please try again.");
@@ -345,7 +345,7 @@ describe("createAi", () => {
             const error: unknown = await ai.run("@cf/meta/llama-3.1-8b-instruct", { prompt: "hi" }, { rejectIfBusy: true }).catch((error_: unknown) => error_);
 
             expect(runCalls).toStrictEqual([{ rejectIfBusy: true }]);
-            expect(isLunoraError(error) && error.code === "RATE_LIMITED").toBe(true);
+            expect(isLunoraError(error) && error.code === "TOO_MANY_REQUESTS").toBe(true);
             expect((error as Error).cause).toBe(busy);
         });
 
@@ -452,7 +452,7 @@ describe("createAi", () => {
             await expect(codeFor(403)).resolves.toBe("FORBIDDEN");
             await expect(codeFor(404)).resolves.toBe("NOT_FOUND");
             await expect(codeFor(408)).resolves.toBe("SERVICE_UNAVAILABLE");
-            await expect(codeFor(429)).resolves.toBe("RATE_LIMITED");
+            await expect(codeFor(429)).resolves.toBe("TOO_MANY_REQUESTS");
             await expect(codeFor(502)).resolves.toBe("SERVICE_UNAVAILABLE");
         });
 

@@ -811,7 +811,7 @@ describe("dispatchQueueBatch — poison message isolation (deterministic dispatc
             dispatchQueueBatch(
                 batch("q", [m1, m2]),
                 { q: { definition: scopedDispatchQueue, exportName: "q" } },
-                { capture, env: DISPATCH_ENV, fetchImpl: dispatchFetchFailingFor("m2", 429, "RATE_LIMITED") },
+                { capture, env: DISPATCH_ENV, fetchImpl: dispatchFetchFailingFor("m2", 429, "TOO_MANY_REQUESTS") },
             ),
         ).rejects.toThrow(/dispatch failed for m2/);
 

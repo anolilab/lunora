@@ -850,10 +850,6 @@ A stored vector and the query embedding have different widths, so they cannot be
 
 This is what changing a RAG index's `embeddingModel` (or a provider's `dimensions` option) without reindexing looks like. Either put the previous model back, or reindex the namespace under the new one — bump `embeddingModelVersion` so the index rebuilds instead of mixing widths.
 
-### `RATE_LIMITED`
-
-`429` — Rate limited
-
 ### `RELATION_PREDICATE_UNSUPPORTED`
 
 `422` — Relation predicate is unsupported in a write policy

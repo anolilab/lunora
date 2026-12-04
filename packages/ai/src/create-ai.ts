@@ -300,12 +300,12 @@ const DEFAULT_GATEWAY_ID = "default";
  * so they keep their own codes and reach the developer; any other 4xx is the
  * request itself. 408 (a timeout), 429 and 5xx are retryable.
  */
-const WEBSEARCH_STATUS_CODES: ReadonlyMap<number, "FORBIDDEN" | "NOT_FOUND" | "RATE_LIMITED" | "SERVICE_UNAVAILABLE" | "UNAUTHORIZED"> = new Map([
+const WEBSEARCH_STATUS_CODES: ReadonlyMap<number, "FORBIDDEN" | "NOT_FOUND" | "SERVICE_UNAVAILABLE" | "TOO_MANY_REQUESTS" | "UNAUTHORIZED"> = new Map([
     [401, "UNAUTHORIZED"],
     [403, "FORBIDDEN"],
     [404, "NOT_FOUND"],
     [408, "SERVICE_UNAVAILABLE"],
-    [429, "RATE_LIMITED"],
+    [429, "TOO_MANY_REQUESTS"],
 ]);
 
 const upstreamErrorCode = (status: number): string =>
@@ -910,7 +910,7 @@ const createAi = (options: LunoraAiOptions): LunoraAi => {
             return await binding.run(modelId, inputs, mergedOptions);
         } catch (error) {
             if (isCapacityExceeded(error)) {
-                throw new LunoraError("RATE_LIMITED", `@lunora/ai: Workers AI has no free capacity for ${modelId} (error 3040) — retry later`, {
+                throw new LunoraError("TOO_MANY_REQUESTS", `@lunora/ai: Workers AI has no free capacity for ${modelId} (error 3040) — retry later`, {
                     cause: error,
                 });
             }

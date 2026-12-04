@@ -15,7 +15,7 @@ export const preview = authAction.input({ url: v.string().url().max(2048) }).act
     const budget = await spendRootBudget("preview", ctx.auth.userId ?? ctx.ip ?? "anon");
 
     if (!budget.ok) {
-        throw new LunoraError("RATE_LIMITED", `link previews are limited per caller; retry in ${String(budget.retryAfter ?? 0)} ms`);
+        throw new LunoraError("TOO_MANY_REQUESTS", `link previews are limited per caller; retry in ${String(budget.retryAfter ?? 0)} ms`);
     }
 
     const html = await ctx.browser.content(args.url);

@@ -57,7 +57,7 @@ interface TokenBudget {
  * const allowed = await budget.check(userId);
  *
  * if (!allowed.ok) {
- *     throw new LunoraError("RATE_LIMITED", `token budget exhausted; retry in ${String(allowed.retryAfter)}ms`);
+ *     throw new LunoraError("TOO_MANY_REQUESTS", `token budget exhausted; retry in ${String(allowed.retryAfter)}ms`);
  * }
  *
  * try {
