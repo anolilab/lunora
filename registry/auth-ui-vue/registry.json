@@ -7,7 +7,7 @@
     "requires": ["auth"],
     "deps": {
         "@lunora/vue": "workspace:*",
-        "@lunora/auth": "workspace:>=1.0.0-alpha.289",
+        "@lunora/auth": "workspace:*",
         "@lunora/errors": "workspace:*",
         "@better-auth/oauth-provider": "1.7.29",
         "@better-auth/passkey": "1.7.29",
