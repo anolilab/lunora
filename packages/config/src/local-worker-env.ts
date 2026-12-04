@@ -144,6 +144,13 @@ const loadDotenv = (
     return { files, values: expanded };
 };
 
+/** The wrangler environment `CLOUDFLARE_ENV` selects, as `wrangler dev` reads it: an empty value is no environment. */
+const activeWranglerEnvironment = (processEnv: Record<string, string | undefined> = process.env): string | undefined => {
+    const environment = processEnv["CLOUDFLARE_ENV"];
+
+    return environment === "" ? undefined : environment;
+};
+
 /** Assemble the local dev worker's env; see the module comment. Throws where wrangler would refuse to start. */
 const resolveLocalWorkerEnv = (options: LocalWorkerEnvOptions): LocalWorkerEnv => {
     const processEnv = options.processEnv ?? process.env;
@@ -182,4 +189,4 @@ const resolveLocalWorkerEnv = (options: LocalWorkerEnvOptions): LocalWorkerEnv =
 };
 
 export type { LocalWorkerEnv, LocalWorkerEnvOptions, WorkerEnvScope };
-export { activeScope, resolveLocalWorkerEnv };
+export { activeScope, activeWranglerEnvironment, resolveLocalWorkerEnv };

@@ -32,7 +32,7 @@ import type { FSWatcher } from "node:fs";
 import { existsSync, readFileSync, realpathSync, statSync, watch } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
-import { resolveLocalWorkerEnv, resolveSchemaDirectory, wranglerDotenvFiles } from "@lunora/config";
+import { activeWranglerEnvironment, resolveLocalWorkerEnv, resolveSchemaDirectory, wranglerDotenvFiles } from "@lunora/config";
 import type { WranglerConfig } from "@lunora/config/cloudflare";
 import { findWranglerFile, mergeWranglerEnvironment, readWranglerJsonc } from "@lunora/config/cloudflare";
 
@@ -108,16 +108,6 @@ interface NodeDevProject {
     /** Declared bindings with no Node composition in dev, by wrangler key. */
     unbound: string[];
 }
-
-/**
- * The wrangler environment `lunora dev` runs, read as `wrangler dev` reads it: `CLOUDFLARE_ENV`, empty meaning none. Read on
- * every load, as the rest of the config is.
- */
-const activeWranglerEnvironment = (): string | undefined => {
-    const environment = process.env["CLOUDFLARE_ENV"];
-
-    return environment === "" ? undefined : environment;
-};
 
 /**
  * Read the worker entry and its bindings for `environment`, or throw naming what is missing. `main` is inherited from the top

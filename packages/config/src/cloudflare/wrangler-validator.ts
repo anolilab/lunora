@@ -122,22 +122,21 @@ const resolveEnvironmentView = (
     return { wrangler: merged };
 };
 
-/**
- * Pure validator: given a parsed `WranglerConfig` object and an optional
- * `SchemaInfo`, produce a structured report. Performs no I/O.
- *
- * `environment`, when set, validates the `env.<environment>` view
- * ({@link mergeWranglerEnvironment}) instead of the top-level config — e.g. a
- * `durable_objects` binding present only at the top level is a validation
- * FAILURE for `--env production` if `env.production` doesn't repeat it,
- * because `durable_objects` is non-inheritable and wrangler will not carry it
- * over. Omit `environment` to validate the top level only (unchanged default).
- */
-const validateWranglerConfig = (
+/** What the project validator layers over the pure one: the view's environment and the env the local dev worker boots with. */
+interface WranglerValidationContext {
+    environment?: string;
+
+    /**
+     * What the local dev worker boots with beyond `vars` (`.dev.vars` / `.env`). Only a
+     * dev front-end supplies it: a deploy never ships those files.
+     */
+    localVariables?: Readonly<Record<string, unknown>>;
+}
+
+const validateWranglerConfigWithLocalEnv = (
     wranglerInput: WranglerConfig | undefined,
-    schema?: SchemaInfo,
-    environment?: string,
-    localVariables?: Readonly<Record<string, unknown>>,
+    schema: SchemaInfo | undefined,
+    { environment, localVariables }: WranglerValidationContext,
 ): WranglerValidationReport => {
     const errors: string[] = [];
     const warnings: string[] = [];
@@ -242,10 +241,24 @@ const validateWranglerConfig = (
     validateCache(wrangler, errors);
     validateExports(wrangler, errors);
     validateCorsVariables(wrangler, errors);
-    validateSchedulerOrigin(wrangler, environment, warnings, undefined, localVariables);
+    validateSchedulerOrigin(wrangler, environment, warnings, { localVariables });
 
     return { errors, valid: errors.length === 0, warnings };
 };
+
+/**
+ * Pure validator: given a parsed `WranglerConfig` object and an optional
+ * `SchemaInfo`, produce a structured report. Performs no I/O.
+ *
+ * `environment`, when set, validates the `env.<environment>` view
+ * ({@link mergeWranglerEnvironment}) instead of the top-level config — e.g. a
+ * `durable_objects` binding present only at the top level is a validation
+ * FAILURE for `--env production` if `env.production` doesn't repeat it,
+ * because `durable_objects` is non-inheritable and wrangler will not carry it
+ * over. Omit `environment` to validate the top level only (unchanged default).
+ */
+const validateWranglerConfig = (wranglerInput: WranglerConfig | undefined, schema?: SchemaInfo, environment?: string): WranglerValidationReport =>
+    validateWranglerConfigWithLocalEnv(wranglerInput, schema, { environment });
 
 /**
  * Convenience alias matching the original task-spec signature
@@ -254,4 +267,5 @@ const validateWranglerConfig = (
  */
 const validateWrangler: typeof validateWranglerConfig = validateWranglerConfig;
 
-export { REQUIRED_COMPATIBILITY_DATE, REQUIRED_FLAG, validateWrangler, validateWranglerConfig };
+export type { WranglerValidationContext };
+export { REQUIRED_COMPATIBILITY_DATE, REQUIRED_FLAG, validateWrangler, validateWranglerConfig, validateWranglerConfigWithLocalEnv };

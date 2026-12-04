@@ -535,15 +535,17 @@ const validateSchedulerOrigin = (
     wrangler: WranglerConfig,
     environment: string | undefined,
     warnings: string[],
-    // What hosts the scheduler, as the warning's subject — `undefined` when
-    // nothing does. A merged app hosts it in `LunoraDO`, which the config alone
-    // cannot tell from a shard-only app, so the project validator passes that
-    // subject itself; the warning must not name a `SchedulerDO` binding the
-    // merged app never has.
-    host: string | undefined = declaresSchedulerDurableObject(wrangler) ? "durable_objects.bindings declares the SchedulerDO" : undefined,
-    // What the local dev worker boots with beyond `vars` (`.dev.vars` / `.env`).
-    // Only a dev front-end passes it: a deploy never ships those files.
-    localVariables?: Readonly<Record<string, unknown>>,
+    {
+        // What hosts the scheduler, as the warning's subject — `undefined` when
+        // nothing does. A merged app hosts it in `LunoraDO`, which the config alone
+        // cannot tell from a shard-only app, so the project validator passes that
+        // subject itself; the warning must not name a `SchedulerDO` binding the
+        // merged app never has.
+        host = declaresSchedulerDurableObject(wrangler) ? "durable_objects.bindings declares the SchedulerDO" : undefined,
+        // What the local dev worker boots with beyond `vars` (`.dev.vars` / `.env`).
+        // Only a dev front-end passes it: a deploy never ships those files.
+        localVariables,
+    }: { host?: string; localVariables?: Readonly<Record<string, unknown>> } = {},
 ): void => {
     if (host === undefined || isNonEmptyString(wrangler.vars?.[SCHEDULER_ORIGIN_VAR]) || isNonEmptyString(localVariables?.[SCHEDULER_ORIGIN_VAR])) {
         return;
@@ -558,8 +560,15 @@ const validateSchedulerOrigin = (
     // `secret put` writes the top-level worker and leaves this one untouched.
     const secretPut = environment === undefined ? "" : ` --env ${environment}`;
 
+    // Passed only by a dev front-end, whose worker also boots with these files; wrangler
+    // reads `.env` only when no `.dev.vars` exists, so a value left in `.env` is dropped.
+    const localRemedy =
+        localVariables === undefined
+            ? ""
+            : `. For local dev, set ${SCHEDULER_ORIGIN_VAR} in .dev.vars — it takes precedence over .env, so a value only in .env is ignored once a .dev.vars exists`;
+
     warnings.push(
-        `${host} but ${scope}.${SCHEDULER_ORIGIN_VAR} is unset — the DO reads its dispatch origin from its own env and refuses to schedule without it, so every ctx.scheduler.runAfter/runAt fails with ORIGIN_NOT_CONFIGURED. Set ${scope}.${SCHEDULER_ORIGIN_VAR} to the worker's public URL, or \`wrangler secret put ${SCHEDULER_ORIGIN_VAR}${secretPut}\` (ignore this if it is already set as a secret or in the dashboard).`,
+        `${host} but ${scope}.${SCHEDULER_ORIGIN_VAR} is unset — the DO reads its dispatch origin from its own env and refuses to schedule without it, so every ctx.scheduler.runAfter/runAt fails with ORIGIN_NOT_CONFIGURED. Set ${scope}.${SCHEDULER_ORIGIN_VAR} to the worker's public URL, or \`wrangler secret put ${SCHEDULER_ORIGIN_VAR}${secretPut}\`${localRemedy} (ignore this if it is already set as a secret or in the dashboard).`,
     );
 };
 

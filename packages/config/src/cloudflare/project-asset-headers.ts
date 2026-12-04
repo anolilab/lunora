@@ -14,6 +14,7 @@ import { isPlainObject } from "../../../../shared/is-plain-object";
 import type { SecurityHeadersOptions } from "../../../../shared/security-headers";
 import { effectiveSecurityHeaders } from "../../../../shared/security-headers";
 import canonicalPath from "../canonical-path";
+import { activeWranglerEnvironment } from "../local-worker-env";
 import join from "../path";
 import { resolveProjectTarget } from "../project-config";
 import type { AssetHeadersResult } from "./asset-headers";
@@ -62,13 +63,6 @@ interface AssetHeadersLogger {
 }
 
 type ProjectAssetHeadersOutcome = { reason: string; written: false } | { result: AssetHeadersResult; written: true };
-
-/** The `CLOUDFLARE_ENV` the build targets; an empty value is no environment, as wrangler reads it. */
-const cloudflareEnvironment = (): string | undefined => {
-    const value = process.env["CLOUDFLARE_ENV"];
-
-    return value === undefined || value === "" ? undefined : value;
-};
 
 /**
  * The wrangler block under `key` that an `env.<environment>` build uses. An
@@ -146,7 +140,7 @@ const writeProjectAssetHeaders = (input: ProjectAssetHeadersInput): ProjectAsset
 
     const wranglerPath = input.wranglerPath ?? findWranglerFile(input.projectRoot);
     const wrangler = wranglerPath === undefined ? undefined : readWranglerJsonc(wranglerPath).parsed;
-    const environment = cloudflareEnvironment();
+    const environment = activeWranglerEnvironment();
     const assets = scopedBlock(wrangler, environment, "assets", { inherit: true });
 
     if (input.requireAssetsDirectory) {

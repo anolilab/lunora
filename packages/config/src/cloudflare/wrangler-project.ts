@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 
 import type { DiscoveryCache } from "../discovery-cache";
-import { resolveLocalWorkerEnv } from "../local-worker-env";
+import { activeWranglerEnvironment, resolveLocalWorkerEnv } from "../local-worker-env";
 import join from "../path";
 import type { SchemaInfo } from "../schema-info";
 import { discoverSchemaInfo } from "../schema-info";
@@ -27,7 +27,7 @@ import { locateWorkerEntry, readWorkerEntry, scanAppChains } from "./worker-entr
 import type { WranglerConfig, WranglerContainerEntry, WranglerValidationReport } from "./wrangler-config";
 import { mergeWranglerEnvironment } from "./wrangler-environment";
 import { findWranglerFile, readWranglerJsonc } from "./wrangler-path";
-import { validateWranglerConfig } from "./wrangler-validator";
+import { validateWranglerConfigWithLocalEnv } from "./wrangler-validator";
 
 interface WranglerProjectValidationOptions {
     /** Memoises the schema discovery, shared with binding inference. */
@@ -43,7 +43,7 @@ interface WranglerProjectValidationOptions {
 
     /**
      * Count the vars the local dev worker boots with (`.dev.vars`, else `.env*`, as
-     * wrangler loads them) as set. For `vite dev` only: a deploy ships neither file,
+     * wrangler loads them) as set. For dev front-ends only (`vite dev`, rspack watch): a deploy ships neither file,
      * so `lunora deploy` / `doctor` must keep warning on a var that exists only there.
      */
     includeLocalEnv?: boolean;
@@ -415,9 +415,14 @@ const collectMissingEntryWarning = (location: WorkerEntryLocation): string[] => 
  * malformed `CLOUDFLARE_*` flag makes wrangler refuse to start with its own
  * message, so this check falls back to `wrangler.jsonc` alone instead of adding a second one.
  */
-const readLocalVariables = (wrangler: WranglerConfig, wranglerPath: string, projectRoot: string): Record<string, unknown> | undefined => {
+const readLocalVariables = (
+    wrangler: WranglerConfig,
+    wranglerPath: string,
+    projectRoot: string,
+    environment: string | undefined,
+): Record<string, unknown> | undefined => {
     try {
-        return resolveLocalWorkerEnv({ config: wrangler, configPath: wranglerPath, environment: process.env["CLOUDFLARE_ENV"], projectRoot }).env;
+        return resolveLocalWorkerEnv({ config: wrangler, configPath: wranglerPath, environment, projectRoot }).env;
     } catch {
         return undefined;
     }
@@ -474,8 +479,12 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
     // Surface a parse failure as a warning rather than swallowing it — codegen
     // reports the actionable error elsewhere, but a complete miss is hard to debug.
     const { error: schemaError, info: schemaInfo } = discoverSchemaInfo(options.projectRoot, schemaDirectory, options.cache);
-    const localVariables = options.includeLocalEnv === true ? readLocalVariables(wrangler, wranglerPath, options.projectRoot) : undefined;
-    const report = validateWranglerConfig(wrangler, schemaInfo, options.environment, localVariables);
+    // The environment the report validates is the one whose files the dev worker reads.
+    const localVariables =
+        options.includeLocalEnv === true
+            ? readLocalVariables(wrangler, wranglerPath, options.projectRoot, options.environment ?? activeWranglerEnvironment())
+            : undefined;
+    const report = validateWranglerConfigWithLocalEnv(wrangler, schemaInfo, { environment: options.environment, localVariables });
 
     if (schemaError !== undefined) {
         report.warnings.push(`schema parse failed in ${schemaDirectory}/schema.ts: ${schemaError}`);
@@ -510,7 +519,10 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
         // the config-only check above cannot see that — it looks for a
         // `SchedulerDO` binding a merged app never has.
         if (existsSync(join(options.projectRoot, schemaDirectory, GENERATED_DIRECTORY, "scheduler.ts"))) {
-            validateSchedulerOrigin(resolvedWrangler, options.environment, report.warnings, "the merged LunoraDO hosts the scheduler", localVariables);
+            validateSchedulerOrigin(resolvedWrangler, options.environment, report.warnings, {
+                host: "the merged LunoraDO hosts the scheduler",
+                localVariables,
+            });
         }
     }
 
