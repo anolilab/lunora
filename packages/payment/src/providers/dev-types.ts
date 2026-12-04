@@ -42,8 +42,14 @@ interface DevPaymentProviderOptions {
     readonly basePath?: string;
     /** Public origin used to build checkout and portal URLs (`APP_BASE_URL`); a path on it is dropped. */
     readonly baseUrl: string;
-    /** Must be the literal `"development"`; anything else throws `CONFIG_INVALID` at construction. */
-    readonly environment: string | undefined;
+
+    /**
+     * The Worker's `env`. The provider builds only when it names a development environment, by the rule mail
+     * capture uses: at least one of `CF_ENV`, `ENVIRONMENT`, `NODE_ENV` and `WORKER_ENV` is set, and every one
+     * that is set names development. `lunora dev` and the Vite and Rspack plugins set `WORKER_ENV=development`.
+     * Anything else throws `CONFIG_INVALID` at construction.
+     */
+    readonly env: object;
     /** Injectable clock (ms). Use the real clock or one that only moves forward past the facade's `Date.now()`: a frozen past clock makes events stale. */
     readonly now?: () => number;
     /** Prices for one-time checkouts (priceId to amount); a missing price is a `CONFIG_INVALID` at checkout. */

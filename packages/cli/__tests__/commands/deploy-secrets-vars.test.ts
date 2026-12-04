@@ -84,7 +84,7 @@ describe("development-only secrets at deploy", () => {
             'import { createDevPaymentProvider } from "@lunora/payment/dev";\nexport const dev = createDevPaymentProvider;\n',
             "utf8",
         );
-        writeFileSync(join(root, ".dev.vars"), `${["DEV_PAYMENT_WEBHOOK_SECRET", "local"].join("=")}\n`, "utf8");
+        writeFileSync(join(root, ".dev.vars"), `${["LUNORA_DEV_PAYMENT_SECRET", "local"].join("=")}\n`, "utf8");
     });
 
     afterEach(() => {

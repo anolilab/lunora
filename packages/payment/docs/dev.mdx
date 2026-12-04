@@ -10,9 +10,9 @@ your real webhook route, so `handleWebhook`, the state machine and `reconcile`
 run exactly as they do in production. Nothing is charged and no account or key
 is needed.
 
-It is for development and tests only: the factory throws unless `environment` is
-exactly `"development"`, and it lives in its own subpath, so it is in a bundle
-only when you import it.
+It is for development and tests only: the factory throws unless the Worker's
+`env` names a development environment (see below), and it lives in its own
+subpath, so it is in a bundle only when you import it.
 
 <TypeTable
     type={{
@@ -40,47 +40,50 @@ limit; a remote KV namespace is not supported.
 ```jsonc
 // wrangler.jsonc
 {
-    "kv_namespaces": [{ "binding": "DEV_PAYMENT_STATE", "id": "dev-payment-state" }],
+    "kv_namespaces": [{ "binding": "LUNORA_DEV_PAYMENT_STATE", "id": "dev-payment-state" }],
 }
 ```
 
 ```sh
-# .dev.vars
-ENVIRONMENT=development
-DEV_PAYMENT_WEBHOOK_SECRET=replace-with-openssl-rand-hex-32
+# .dev.vars (lunora dev generates the secret on first run)
+LUNORA_DEV_PAYMENT_SECRET=replace-with-openssl-rand-hex-32
 ```
 
 Build the provider in one place and use it from the shard and from the route.
-Choose it behind your own environment check, so a deployed Worker never reaches it.
+It builds only in development, by the rule mail capture uses: at least one of
+`CF_ENV`, `ENVIRONMENT`, `NODE_ENV` and `WORKER_ENV` is set, and every one that
+is set names development. `lunora dev` and the Vite and Rspack plugins set
+`WORKER_ENV=development`, so no extra variable is needed. Choose the adapter with
+the same rule, `isDevelopmentEnvironment`, so a deployed Worker never reaches it
+and a development one never builds the real provider by accident.
 
 ```ts
 import type { DevPaymentState } from "@lunora/payment/dev";
-import { createDevPaymentProvider } from "@lunora/payment/dev";
+import { createDevPaymentProvider, isDevelopmentEnvironment } from "@lunora/payment/dev";
 import { createStripeAdapter } from "@lunora/payment/stripe";
 
 /** The bindings the dev provider reads. The generated `CloudflareBindings` types every value `unknown`, so name them here. */
 interface DevPaymentEnv {
     APP_BASE_URL: string;
-    DEV_PAYMENT_STATE: DevPaymentState;
-    DEV_PAYMENT_WEBHOOK_SECRET: string;
-    ENVIRONMENT?: string;
+    LUNORA_DEV_PAYMENT_SECRET: string;
+    LUNORA_DEV_PAYMENT_STATE: DevPaymentState;
 }
 
 export const devPayment = (env: DevPaymentEnv) =>
     createDevPaymentProvider({
         baseUrl: env.APP_BASE_URL,
-        environment: env.ENVIRONMENT,
+        env,
         prices: { price_lifetime: { currency: "USD", minorUnits: 4900n } },
-        state: env.DEV_PAYMENT_STATE,
-        webhookSecret: env.DEV_PAYMENT_WEBHOOK_SECRET,
+        state: env.LUNORA_DEV_PAYMENT_STATE,
+        webhookSecret: env.LUNORA_DEV_PAYMENT_SECRET,
     });
 
-// In the worker entry: createShardDO({ payment: (env) => ({ adapter: env.ENVIRONMENT === "development" ? devPayment(env).adapter : createStripeAdapter({ ... }) }) })
+// In the worker entry: createShardDO({ payment: (env) => ({ adapter: isDevelopmentEnvironment(env) ? devPayment(env).adapter : createStripeAdapter({ ... }) }) })
 ```
 
 | Option          | Type                    | Notes                                                                                                      |
 | --------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `environment`   | `string \| undefined`   | Must be `"development"`, or construction throws `CONFIG_INVALID`.                                          |
+| `env`           | `object`                | The Worker's `env`. Must name a development environment, or construction throws `CONFIG_INVALID`.          |
 | `baseUrl`       | `string`                | Public origin (`APP_BASE_URL`) the checkout and portal URLs are built on.                                  |
 | `webhookSecret` | `string`                | Signing secret for simulated webhooks. An empty value throws.                                              |
 | `state`         | `DevPaymentState`       | `{ get(key), put(key, value) }`; a KV namespace satisfies it. Required.                                    |
@@ -136,7 +139,7 @@ import { createDevPaymentProvider, createMemoryDevPaymentState } from "@lunora/p
 
 const dev = createDevPaymentProvider({
     baseUrl: "https://app.test",
-    environment: "development",
+    env: { WORKER_ENV: "test" },
     state: createMemoryDevPaymentState(),
     webhookSecret: "test-secret",
 });

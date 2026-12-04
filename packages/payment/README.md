@@ -50,7 +50,7 @@ pnpm add @lunora/payment stripe
 
 ### Develop and test offline
 
-`@lunora/payment/dev` is a provider that needs no account or keys: `createDevPaymentProvider({ environment, baseUrl, webhookSecret, state, prices })` serves a hosted checkout and billing portal from your own app and delivers signed webhooks through your real webhook route, so `handleWebhook`, the state machine and `reconcile` run as in production. It refuses to build unless `environment` is `"development"`, and keeps provider-side state in an app-supplied key/value store (a KV namespace fits; `createMemoryDevPaymentState()` is for tests only). `emit(event)` builds one signed delivery for a simulated provider event. See the [dev provider guide](https://lunora.sh/docs/packages/payment/dev).
+`@lunora/payment/dev` is a provider that needs no account or keys: `createDevPaymentProvider({ env, baseUrl, webhookSecret, state, prices })` serves a hosted checkout and billing portal from your own app and delivers signed webhooks through your real webhook route, so `handleWebhook`, the state machine and `reconcile` run as in production. It refuses to build unless the Worker `env` names a development environment (`lunora dev` sets `WORKER_ENV=development`), and keeps provider-side state in an app-supplied key/value store (a KV namespace fits; `createMemoryDevPaymentState()` is for tests only). `emit(event)` builds one signed delivery for a simulated provider event. See the [dev provider guide](https://lunora.sh/docs/packages/payment/dev).
 
 ## Usage
 
