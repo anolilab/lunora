@@ -1,3 +1,7 @@
+## @lunora/react [1.0.0-alpha.309](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.308...@lunora/react@1.0.0-alpha.309) (2026-12-04)
+
+- feat(payment): add an offline dev payment provider (#1838)
+
 ## @lunora/react [1.0.0-alpha.308](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.307...@lunora/react@1.0.0-alpha.308) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

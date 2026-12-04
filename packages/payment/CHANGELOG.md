@@ -1,3 +1,7 @@
+## @lunora/payment [1.0.0-alpha.285](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.284...@lunora/payment@1.0.0-alpha.285) (2026-12-04)
+
+- feat(payment): add an offline dev payment provider (#1838)
+
 ## @lunora/payment [1.0.0-alpha.284](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.283...@lunora/payment@1.0.0-alpha.284) (2026-12-01)
 
 - deps(payment)!: move the Polar adapter to @polar-sh/sdk 1 (#1800)

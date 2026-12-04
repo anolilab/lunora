@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.526](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.525...@lunora/cli@1.0.0-alpha.526) (2026-12-04)
+
+- feat(payment): add an offline dev payment provider (#1838)
+
 ## @lunora/cli [1.0.0-alpha.525](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.524...@lunora/cli@1.0.0-alpha.525) (2026-12-04)
 
 - fix(config): read .dev.vars when checking the scheduler origin in dev (#1824)

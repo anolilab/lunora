@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.482](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.481...@lunora/config@1.0.0-alpha.482) (2026-12-04)
+
+- feat(payment): add an offline dev payment provider (#1838)
+
 ## @lunora/config [1.0.0-alpha.481](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.480...@lunora/config@1.0.0-alpha.481) (2026-12-04)
 
 - fix: follow up review findings on localization, origin check and rspack watch (#1835)
