@@ -953,7 +953,9 @@ const auth = createAuth(
 ```
 
 Hand-wrapping `authAuditHook` inside your own `hooks.after` hides its settings from
-the admin plane, and startup logs a warning saying so.
+the admin plane. Startup warns about it when `hooks.before` is the audit before hook
+(`authAuditBeforeHook()`, which `withAuthAudit` installs); without it the writer cannot
+tell an audit setup from an app's own hook, so it stays quiet.
 
 Each row captures the actor (id + email), event type, client IP/User-Agent,
 timestamp, and outcome. The built-in better-auth hook records only the request
