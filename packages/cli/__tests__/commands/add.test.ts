@@ -122,6 +122,17 @@ describe("lunora add", () => {
         });
 
         describe("better-auth family specifiers", () => {
+            // `workspace:*` deps make runAddCommand look up the release tag; keep these tests off the network.
+            let fetchSpy: ReturnType<typeof vi.spyOn>;
+
+            beforeEach(() => {
+                fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+            });
+
+            afterEach(() => {
+                fetchSpy.mockRestore();
+            });
+
             const writeApp = (betterAuth: string | undefined, extra: Record<string, string> = {}): void => {
                 writeFileSync(
                     join(workdir, "package.json"),
