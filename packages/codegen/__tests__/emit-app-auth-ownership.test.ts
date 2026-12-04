@@ -281,6 +281,71 @@ describe("emitApp — which party owns the auth tables", () => {
             expect(trace.calls).toHaveLength(1);
         });
 
+        it("takes the schema path when `.auth()` declares no d1 and uses the `.global()` binding", async () => {
+            expect.assertions(3);
+
+            const { defineApp, trace } = await load(source, true);
+            const app = defineApp()
+                .shard(() => namespace)
+                .global({ d1: () => binding })
+                .auth(declare({ d1: undefined }))
+                .build();
+
+            await expect(app.getAuth({})).resolves.toMatchObject({ instance: "schema" });
+            expect(trace.calls).not.toContain("binding-mismatch");
+            expect(trace.scopes[0]).toBe(binding);
+        });
+
+        it("takes the schema path, and provisions once, when the `.global()` selector builds a new wrapper on every call", async () => {
+            expect.assertions(4);
+
+            const { defineApp, trace } = await load(source, true);
+            const env = {};
+            let built = 0;
+            const app = defineApp()
+                .shard(() => namespace)
+                .global({
+                    d1: () => {
+                        built += 1;
+
+                        return { wrapped: binding };
+                    },
+                })
+                .auth(declare({ d1: undefined }))
+                .build();
+
+            await Promise.all([app.getAuth(env), app.scheduled({ cron: "* * * * *", scheduledTime: 0 }, env, context), app.getAuth(env)]);
+
+            expect(trace.calls).not.toContain("binding-mismatch");
+            expect(trace.scopes).toHaveLength(1);
+            expect(trace.scopes[0]).toHaveProperty("wrapped", binding);
+            // Resolved once for this env, however many readers there were.
+            expect(built).toBe(1);
+        });
+
+        it("rejects `.auth()` with no d1, no namespace and no `.global()`, naming the way out", async () => {
+            expect.assertions(2);
+
+            const { defineApp } = await load(source, true);
+            const withoutGlobal = defineApp()
+                .shard(() => namespace)
+                .auth(declare({ d1: undefined }));
+
+            // `.global({ d1 })` may still come after `.auth()`, so the check waits for the build.
+            expect(() => withoutGlobal.build()).toThrow(/needs `d1`.*`\.global\(\{ d1 \}\)`/u);
+
+            // An app with no D1 `.global()` tables has nothing to fall back to, so `.auth()` itself says so.
+            const plain = await load(emitApp({ ...baseOptions, hasAuth: true }), true);
+
+            expect(() =>
+                plain.defineApp().auth({
+                    options: () => {
+                        return {};
+                    },
+                }),
+            ).toThrow(/needs `d1`/u);
+        });
+
         it("runs the migrator when `.auth()` and `.global()` use different D1 bindings", async () => {
             expect.assertions(3);
 
@@ -304,7 +369,7 @@ describe("emitApp — which party owns the auth tables", () => {
         it("emits the global declaration's binding as the schema binding", () => {
             expect.assertions(1);
 
-            expect(source).toContain("schemaBinding: this.globalDeclaration?.d1(env) ?? null,");
+            expect(source).toContain("schemaBinding: this.resolveGlobalD1(env) ?? null,");
         });
 
         it("builds a first cron event's auth through the same single-flighted init", async () => {

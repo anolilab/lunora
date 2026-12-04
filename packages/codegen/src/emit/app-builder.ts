@@ -2,6 +2,12 @@ import type { ResolvedAppOptions } from "./app-helpers";
 import { hasShardedTables, hasShardExtras, shardExtrasMethods } from "./app-helpers";
 
 /** Per-capability declaration interfaces (the shapes the fluent methods accept). */
+/** The sentence of the `AuthDeclaration.d1` doc about taking the `.global()` binding; empty without a D1 `.global()`. */
+const authD1Note = (hasGlobal: boolean): string =>
+    hasGlobal
+        ? ", or when `.global({ d1 })` is declared: auth then uses that binding, which is what lets the schema own the auth tables. An explicit `d1` must resolve to the same database object as `.global()`"
+        : "";
+
 const buildDeclarationBlocks = (options: ResolvedAppOptions): string[] => [
     ...(options.hasStorage
         ? [
@@ -57,7 +63,7 @@ interface HyperdriveGlobalDeclaration<Env> {
         ? [
               `/** \`.auth(...)\` declaration — better-auth options plus the storage the adapter reads. Give it \`d1\` (the default) or \`namespace\` (a Durable Object that hosts the auth tables), never both. The builder owns the lazy build and wires \`authHandler\` / \`resolveIdentity\` / \`authAdmin\`. With \`d1\`, when the schema declares every auth table the instance needs as a D1 \`.global()\` table (\`authTables(resolveAuthOptions(options))\`), the builder provisions them, runs Lunora's data steps (no better-auth migrator) and serves through \`lunoraD1Adapter\`; when it declares none, it runs better-auth's migrator; when it declares some, it runs the migrator and logs the missing tables once. */
 interface AuthDeclaration<Env> {
-    /** The D1 binding the auth SQL adapter is wired over (via \`lunoraD1Adapter\`). Omit only when using \`namespace\`. */
+    /** The D1 binding the auth SQL adapter is wired over (via \`lunoraD1Adapter\`). Omit it when using \`namespace\`${authD1Note(options.hasGlobal)}. */
     d1?: Selector<Env, unknown>;
     /** Shared secret the worker presents on the object's internal session route. REQUIRED with \`namespace\`: the binding is reachable from any worker bound to it, so the secret — not the binding — is the authorization boundary. Without it identity resolution fails closed. */
     internalSecret?: Selector<Env, string>;
@@ -87,7 +93,10 @@ const buildFieldLines = (options: ResolvedAppOptions): string[] => [
     `    private observabilitySink?: ShardConfig["observability"];`,
     `    private relationExistsPushDownMode?: ShardConfig["relationExistsPushDown"];`,
     `    private readonly extendFns: ((env: Env, derived: Readonly<WorkerOptions>) => Partial<WorkerOptions>)[] = [];`,
-    ...(options.hasGlobal ? [`    private globalDeclaration?: GlobalDeclaration<Env>;`] : []),
+    ...(options.hasGlobal
+        ? [`    private globalDeclaration?: GlobalDeclaration<Env>;`, `    private readonly globalD1Memo = new WeakMap<object, D1DatabaseLike | undefined>();`]
+        : []),
+    ...(options.hasAuth ? [`    private readonly authD1Memo = new WeakMap<object, unknown>();`] : []),
     ...(options.hasHyperdriveGlobal ? [`    private hyperdriveGlobalDeclaration?: HyperdriveGlobalDeclaration<Env>;`] : []),
     `    private httpRouterApp?: HttpRouterLike;`,
     `    private readonly routeMap: Record<string, Route> = {};`,
@@ -203,9 +212,13 @@ const buildMethodBlocks = (options: ResolvedAppOptions): string[] => [
             throw new Error(".auth(): pass either \`d1\` or \`namespace\`, not both — they are two different homes for the same tables.");
         }
 
-        if (!declaration.d1 && !declaration.namespace) {
+${
+    options.hasGlobal
+        ? `        // \`.global({ d1 })\` may come after \`.auth()\`, so a missing \`d1\` is checked when the app is built.`
+        : `        if (!declaration.d1 && !declaration.namespace) {
             throw new Error(".auth(): needs \`d1\` (D1-backed) or \`namespace\` (Durable-Object-backed) to know where the auth tables live.");
-        }
+        }`
+}
 
         if (declaration.namespace && !declaration.internalSecret) {
             throw new Error(
@@ -371,7 +384,7 @@ const buildShardFactoryBody = (options: ResolvedAppOptions): string => {
                 ? {
                       d1: (rawEnv: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; userId?: string | null | undefined }) => {
                           const env = rawEnv as Env;
-                          const database = this.globalDeclaration?.d1(env);
+                          const database = this.resolveGlobalD1(env);
 
                           if (!database) {
                               return undefined;

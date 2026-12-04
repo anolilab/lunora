@@ -63,7 +63,7 @@ interface GlobalDeclaration<Env> {
 
 /** `.auth(...)` declaration — better-auth options plus the storage the adapter reads. Give it `d1` (the default) or `namespace` (a Durable Object that hosts the auth tables), never both. The builder owns the lazy build and wires `authHandler` / `resolveIdentity` / `authAdmin`. With `d1`, when the schema declares every auth table the instance needs as a D1 `.global()` table (`authTables(resolveAuthOptions(options))`), the builder provisions them, runs Lunora's data steps (no better-auth migrator) and serves through `lunoraD1Adapter`; when it declares none, it runs better-auth's migrator; when it declares some, it runs the migrator and logs the missing tables once. */
 interface AuthDeclaration<Env> {
-    /** The D1 binding the auth SQL adapter is wired over (via `lunoraD1Adapter`). Omit only when using `namespace`. */
+    /** The D1 binding the auth SQL adapter is wired over (via `lunoraD1Adapter`). Omit it when using `namespace`, or when `.global({ d1 })` is declared: auth then uses that binding, which is what lets the schema own the auth tables. An explicit `d1` must resolve to the same database object as `.global()`. */
     d1?: Selector<Env, unknown>;
     /** Shared secret the worker presents on the object's internal session route. REQUIRED with `namespace`: the binding is reachable from any worker bound to it, so the secret — not the binding — is the authorization boundary. Without it identity resolution fails closed. */
     internalSecret?: Selector<Env, string>;
@@ -105,6 +105,8 @@ class AppBuilder<Env extends object> {
     private relationExistsPushDownMode?: ShardConfig["relationExistsPushDown"];
     private readonly extendFns: ((env: Env, derived: Readonly<WorkerOptions>) => Partial<WorkerOptions>)[] = [];
     private globalDeclaration?: GlobalDeclaration<Env>;
+    private readonly globalD1Memo = new WeakMap<object, D1DatabaseLike | undefined>();
+    private readonly authD1Memo = new WeakMap<object, unknown>();
     private httpRouterApp?: HttpRouterLike;
     private readonly routeMap: Record<string, Route> = {};
     private shardRegistrySelector?: Selector<Env, ShardNamespaceLike | ShardRegistryRpc>;
@@ -185,9 +187,7 @@ class AppBuilder<Env extends object> {
             throw new Error(".auth(): pass either `d1` or `namespace`, not both — they are two different homes for the same tables.");
         }
 
-        if (!declaration.d1 && !declaration.namespace) {
-            throw new Error(".auth(): needs `d1` (D1-backed) or `namespace` (Durable-Object-backed) to know where the auth tables live.");
-        }
+        // `.global({ d1 })` may come after `.auth()`, so a missing `d1` is checked when the app is built.
 
         if (declaration.namespace && !declaration.internalSecret) {
             throw new Error(
@@ -270,6 +270,10 @@ class AppBuilder<Env extends object> {
 
     /** Build the shard DO + compose the worker (standalone or framework-hosted), wrapping the lazy per-isolate singletons + auth init. */
     private assemble(): ComposedApp {
+        if (this.authDeclaration && !this.authDeclaration.d1 && !this.authDeclaration.namespace && !this.globalDeclaration) {
+            throw new Error(".auth(): needs `d1` (D1-backed), `namespace` (Durable-Object-backed), or a `.global({ d1 })` binding to know where the auth tables live.");
+        }
+
         const ShardDO = createShardDO({
             cdc: this.cdcEnabled,
             reactiveCache: this.reactiveCacheConfig,
@@ -281,7 +285,7 @@ class AppBuilder<Env extends object> {
                 ? {
                       d1: (rawEnv: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; userId?: string | null | undefined }) => {
                           const env = rawEnv as Env;
-                          const database = this.globalDeclaration?.d1(env);
+                          const database = this.resolveGlobalD1(env);
 
                           if (!database) {
                               return undefined;
@@ -357,23 +361,26 @@ class AppBuilder<Env extends object> {
             // `authOptions` is set only once the init has produced what the worker reads, so an event that
             // builds the worker before then sees none.
             const resolvedOptions = await this.authDeclaration.options(env);
-            const d1 = this.authDeclaration.d1;
 
             // DO-backed mode builds no instance here: better-auth runs inside the
             // object, which materialises its own schema (the Kysely migrator below is
             // dialect-bound and cannot target DO storage).
-            if (!d1) {
+            if (this.authDeclaration.namespace) {
                 authOptions = resolvedOptions;
 
                 return;
             }
 
+            // One object per env (its own `d1`, else the `.global()` binding): the ownership check, the
+            // provisioning scope and the adapter all see the same database.
+            const authBinding = this.resolveAuthD1(env);
+
             const { createSchemaOwnedAuth } = (await loadDeferredModules()).auth;
-            const binding = d1(env) as D1DatabaseLike;
+            const binding = authBinding as D1DatabaseLike;
             const owned = await createSchemaOwnedAuth(binding, resolvedOptions, {
                 backfills: this.authDeclaration.backfills,
                 // The schema's tables are served from the `.global()` binding; provisioning them over any other binding would split them.
-                schemaBinding: this.globalDeclaration?.d1(env) ?? null,
+                schemaBinding: this.resolveGlobalD1(env) ?? null,
                 // The executor the ctx-db provisions through (retrying, metered), not the bare auth one; the scope stays the binding.
                 provision: async () => runD1GlobalTableMigrationsOnce(binding, buildExec(binding), schema as unknown as D1CtxDbOptions["schema"]),
                 schema,
@@ -402,12 +409,12 @@ class AppBuilder<Env extends object> {
             // eager schema check runs BEFORE the migration, so one
             // "the auth tables do not match…" line on a cold start is expected.
             const { createAuth, lunoraD1Adapter } = (await loadDeferredModules()).auth;
-            const requestAuth = createAuth({ ...resolvedOptions, database: lunoraD1Adapter(d1(env) as never) });
+            const requestAuth = createAuth({ ...resolvedOptions, database: lunoraD1Adapter(authBinding as never) });
 
             // Loaded on first request, not at module evaluation: the migrator pulls in kysely and
             // the better-auth migrator, which would otherwise sit in the worker startup closure.
             const { createMigrationAuth, ensureMigrated } = await import("@lunora/auth/migrate");
-            await ensureMigrated(createMigrationAuth({ ...resolvedOptions, database: d1(env) as never }), this.authDeclaration.backfills);
+            await ensureMigrated(createMigrationAuth({ ...resolvedOptions, database: authBinding as never }), this.authDeclaration.backfills);
 
             auth = requestAuth;
             authOptions = resolvedOptions;
@@ -478,6 +485,26 @@ class AppBuilder<Env extends object> {
         }
 
         return composed;
+    }
+
+    /** The `.global()` D1 binding for this env, resolved once. */
+    private resolveGlobalD1(env: Env): D1DatabaseLike | undefined {
+        if (!this.globalD1Memo.has(env)) {
+            this.globalD1Memo.set(env, this.globalDeclaration?.d1(env));
+        }
+
+        return this.globalD1Memo.get(env);
+    }
+
+    /** The D1 binding `.auth()` uses for this env, resolved once: its own `d1`, else the `.global()` binding. */
+    private resolveAuthD1(env: Env): unknown {
+        if (!this.authD1Memo.has(env)) {
+            const declared = this.authDeclaration?.d1;
+
+            this.authD1Memo.set(env, declared === undefined ? this.resolveGlobalD1(env) : declared(env));
+        }
+
+        return this.authD1Memo.get(env);
     }
 
     /**
@@ -634,7 +661,7 @@ class AppBuilder<Env extends object> {
         }
 
         if (this.globalDeclaration) {
-            const database = this.globalDeclaration.d1(env);
+            const database = this.resolveGlobalD1(env);
 
             if (database) {
                 options.globalIntrospector = buildGlobalIntrospector(database);
@@ -684,7 +711,6 @@ class AppBuilder<Env extends object> {
         const authDeclaration = this.authDeclaration;
         const { authCanonicalEmailColumn, authCredentialColumns, authCredentialTableNames, authDiscoveryPathsFor, authTableNames, createAuthAdmin, createAuthAuditReader, createAuthAuditWriter, createDoAuthWiring, createSqlAuthDataPort, d1Executor, effectiveCookieCache, handleAuthDiscoveryRequest, handleAuthRequest, resolveSessionIdentity } = deferred.auth;
         const authNamespace = authDeclaration?.namespace;
-        const authD1 = authDeclaration?.d1;
 
         // The options the init awaited, `null` until it has finished (or when it failed); that leaves the auth wiring out for the event.
         const authOptions = getAuthOptions();
@@ -727,7 +753,10 @@ class AppBuilder<Env extends object> {
             // from the worker, which DO storage does not allow. The studio's auth pages
             // therefore report "not configured" in this mode rather than silently
             // returning empty data.
-        } else if (authDeclaration && authD1) {
+        } else if (authDeclaration && !authNamespace) {
+            // One object per env, whether `d1` was declared or taken from `.global()`.
+            const authD1Binding = this.resolveAuthD1(env);
+
             options.authHandler = (request) => {
                 const auth = currentAuth();
 
@@ -759,7 +788,7 @@ class AppBuilder<Env extends object> {
                 options.authAdmin = createAuthAdmin(authInstance);
             }
             // One executor for both: the audit table's provisioning is memoised per executor object.
-            const authAuditExecutor = d1Executor(authD1(env) as never);
+            const authAuditExecutor = d1Executor(authD1Binding as never);
 
             options.authAuditReader = createAuthAuditReader(authAuditExecutor);
             // `authAdmin` writes the auth tables directly, past the audit hook; its routes record through this,
@@ -769,7 +798,7 @@ class AppBuilder<Env extends object> {
             // schema declares (`authTables(...)`) already travels as a `.global()` row.
             options.authData = authInstance
                 ? createSqlAuthDataPort(
-                      d1Executor(authD1(env) as never),
+                      d1Executor(authD1Binding as never),
                       authTableNames(authInstance.options).filter((table) => options.resolveTableSharding?.(table) === undefined),
                       authCredentialTableNames(authInstance.options).filter((table) => options.resolveTableSharding?.(table) === undefined),
                       authCredentialColumns(authInstance.options),

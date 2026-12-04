@@ -183,7 +183,7 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
     ...(options.hasGlobal
         ? [
               `        if (this.globalDeclaration) {
-            const database = this.globalDeclaration.d1(env);
+            const database = this.resolveGlobalD1(env);
 
             if (database) {
                 options.globalIntrospector = buildGlobalIntrospector(database);
@@ -350,7 +350,6 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
         const authDeclaration = this.authDeclaration;
         const { authCanonicalEmailColumn, authCredentialColumns, authCredentialTableNames, authDiscoveryPathsFor, authTableNames, createAuthAdmin, createAuthAuditReader, createAuthAuditWriter, createDoAuthWiring, createSqlAuthDataPort, d1Executor, effectiveCookieCache, handleAuthDiscoveryRequest, handleAuthRequest, resolveSessionIdentity } = deferred.auth;
         const authNamespace = authDeclaration?.namespace;
-        const authD1 = authDeclaration?.d1;
 
         // The options the init awaited, \`null\` until it has finished (or when it failed); that leaves the auth wiring out for the event.
         const authOptions = getAuthOptions();
@@ -393,7 +392,10 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
             // from the worker, which DO storage does not allow. The studio's auth pages
             // therefore report "not configured" in this mode rather than silently
             // returning empty data.
-        } else if (authDeclaration && authD1) {
+        } else if (authDeclaration && !authNamespace) {
+            // One object per env, whether \`d1\` was declared or taken from \`.global()\`.
+            const authD1Binding = this.resolveAuthD1(env);
+
             options.authHandler = (request) => {
                 const auth = currentAuth();
 
@@ -425,7 +427,7 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
                 options.authAdmin = createAuthAdmin(authInstance);
             }
             // One executor for both: the audit table's provisioning is memoised per executor object.
-            const authAuditExecutor = d1Executor(authD1(env) as never);
+            const authAuditExecutor = d1Executor(authD1Binding as never);
 
             options.authAuditReader = createAuthAuditReader(authAuditExecutor);
             // \`authAdmin\` writes the auth tables directly, past the audit hook; its routes record through this,
@@ -435,7 +437,7 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
             // schema declares (\`authTables(...)\`) already travels as a \`.global()\` row.
             options.authData = authInstance
                 ? createSqlAuthDataPort(
-                      d1Executor(authD1(env) as never),
+                      d1Executor(authD1Binding as never),
                       authTableNames(authInstance.options).filter((table) => options.resolveTableSharding?.(table) === undefined),
                       authCredentialTableNames(authInstance.options).filter((table) => options.resolveTableSharding?.(table) === undefined),
                       authCredentialColumns(authInstance.options),

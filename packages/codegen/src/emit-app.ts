@@ -1,7 +1,7 @@
 import { GENERATED_HEADER } from "./emit";
 import { buildDeclarationBlocks, buildFieldLines, buildMethodBlocks, buildShardFactoryBody } from "./emit/app-builder";
 import type { EmitAppOptions, ResolvedAppOptions } from "./emit/app-helpers";
-import { buildGlobalHelpers, buildSchedulerHelper, buildStorageHelpers } from "./emit/app-helpers";
+import { buildD1Helpers, buildGlobalHelpers, buildSchedulerHelper, buildStorageHelpers } from "./emit/app-helpers";
 import buildImportLines from "./emit/app-imports";
 import { buildBaseWorkerOptions, buildFrameworkHostLine, buildWorkerOptionLines } from "./emit/app-worker-options";
 
@@ -231,6 +231,19 @@ const composedAuthMember = (hasAuth: boolean): string =>
         : "";
 
 /**
+ * With a D1 \`.global()\` available, \`.auth()\` may omit \`d1\`, and \`.global({ d1 })\` may be declared after \`.auth()\`, so a
+ * \`.auth()\` with no storage at all is rejected when the app is built.
+ */
+const buildAuthStorageCheck = (options: ResolvedAppOptions): string =>
+    options.hasAuth && options.hasGlobal
+        ? `        if (this.authDeclaration && !this.authDeclaration.d1 && !this.authDeclaration.namespace && !this.globalDeclaration) {
+            throw new Error(".auth(): needs \`d1\` (D1-backed), \`namespace\` (Durable-Object-backed), or a \`.global({ d1 })\` binding to know where the auth tables live.");
+        }
+
+`
+        : "";
+
+/**
  * The schema-owned branch of `initAuth`. Only an app with D1 \`.global()\` tables has a schema to own the auth tables;
  * every other app keeps the migrator alone.
  *
@@ -243,11 +256,11 @@ const buildSchemaAuthBlock = (options: ResolvedAppOptions): string =>
     options.hasGlobal
         ? `
             const { createSchemaOwnedAuth } = (await loadDeferredModules()).auth;
-            const binding = d1(env) as D1DatabaseLike;
+            const binding = authBinding as D1DatabaseLike;
             const owned = await createSchemaOwnedAuth(binding, resolvedOptions, {
                 backfills: this.authDeclaration.backfills,
                 // The schema's tables are served from the \`.global()\` binding; provisioning them over any other binding would split them.
-                schemaBinding: this.globalDeclaration?.d1(env) ?? null,
+                schemaBinding: this.resolveGlobalD1(env) ?? null,
                 // The executor the ctx-db provisions through (retrying, metered), not the bare auth one; the scope stays the binding.
                 provision: async () => runD1GlobalTableMigrationsOnce(binding, buildExec(binding), schema as unknown as D1CtxDbOptions["schema"]),
                 schema,
@@ -322,6 +335,7 @@ const emitApp = (rawOptions: EmitAppOptions): string => {
         ? `        let auth: LunoraAuth | null = null;\n        // The options awaited by the init: every instance of the init and the worker options below read this one.\n        let authOptions: LunoraAuthOptions | null = null;\n        let authInit: Promise<void> | null = null;\n        // One memo per env for THIS assembled worker: every worker it builds reuses it, but a second\n        // \`assemble()\` has its own auth closure and must not share.\n        const identityMemos: IdentityMemoStore = new WeakMap();\n`
         : "";
     const schemaAuthBlock = buildSchemaAuthBlock(options);
+    const authStorageCheck = buildAuthStorageCheck(options);
     const ensureAuthBlock = hasAuth
         ? `
         const initAuth = async (env: Env): Promise<void> => {
@@ -333,16 +347,19 @@ const emitApp = (rawOptions: EmitAppOptions): string => {
             // \`authOptions\` is set only once the init has produced what the worker reads, so an event that
             // builds the worker before then sees none.
             const resolvedOptions = await this.authDeclaration.options(env);
-            const d1 = this.authDeclaration.d1;
 
             // DO-backed mode builds no instance here: better-auth runs inside the
             // object, which materialises its own schema (the Kysely migrator below is
             // dialect-bound and cannot target DO storage).
-            if (!d1) {
+            if (this.authDeclaration.namespace) {
                 authOptions = resolvedOptions;
 
                 return;
             }
+
+            // One object per env (its own \`d1\`, else the \`.global()\` binding): the ownership check, the
+            // provisioning scope and the adapter all see the same database.
+            const authBinding = this.resolveAuthD1(env);
 ${schemaAuthBlock}
             // Apply the better-auth schema lazily on first request (raw-D1 Kysely
             // migrator). For production run the migrate command ahead of deploy.
@@ -360,12 +377,12 @@ ${schemaAuthBlock}
             // eager schema check runs BEFORE the migration, so one
             // "the auth tables do not match…" line on a cold start is expected.
             const { createAuth, lunoraD1Adapter } = (await loadDeferredModules()).auth;
-            const requestAuth = createAuth({ ...resolvedOptions, database: lunoraD1Adapter(d1(env) as never) });
+            const requestAuth = createAuth({ ...resolvedOptions, database: lunoraD1Adapter(authBinding as never) });
 
             // Loaded on first request, not at module evaluation: the migrator pulls in kysely and
             // the better-auth migrator, which would otherwise sit in the worker startup closure.
             const { createMigrationAuth, ensureMigrated } = await import("@lunora/auth/migrate");
-            await ensureMigrated(createMigrationAuth({ ...resolvedOptions, database: d1(env) as never }), this.authDeclaration.backfills);
+            await ensureMigrated(createMigrationAuth({ ...resolvedOptions, database: authBinding as never }), this.authDeclaration.backfills);
 
             auth = requestAuth;
             authOptions = resolvedOptions;
@@ -477,7 +494,7 @@ ${buildTerminals}
 
     /** Build the shard DO + compose the worker (standalone or framework-hosted), wrapping the lazy per-isolate singletons + auth init. */
     private assemble(${assembleParameter}): ComposedApp {
-        const ShardDO = createShardDO({${buildShardFactoryBody(options)}});
+${authStorageCheck}        const ShardDO = createShardDO({${buildShardFactoryBody(options)}});
 
         // Per-isolate singletons: the worker (and auth instance) are expensive to
         // build, so the first request constructs them and every later request on
@@ -542,7 +559,7 @@ ${
 }
         return composed;
     }
-${buildSchedulerHelper(options)}${buildStorageHelpers(options.hasStorage)}
+${buildSchedulerHelper(options)}${buildD1Helpers(options)}${buildStorageHelpers(options.hasStorage)}
     /** Fan the recorded declarations into the worker-side \`createWorker\` options. */
     private buildWorkerOptions(env: Env, ${getAuthParameter}): WorkerOptions {
         const options: WorkerOptions = {

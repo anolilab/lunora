@@ -261,6 +261,44 @@ const buildSchedulerHelper = (options: ResolvedAppOptions): string => {
 `;
 };
 
+/**
+ * The D1 bindings, each resolved once per \`env\`. A selector may build a new wrapper on every call (a timing or
+ * tracing proxy around \`env.DB\`), and everything that has to agree on "the same database" compares or scopes by object
+ * identity: the auth path against the \`.global()\` ctx-db, and the once-per-binding provisioning sweep. Routing every
+ * read through one memo makes them one object. Empty when the app has neither a D1 \`.global()\` nor \`.auth()\`.
+ */
+const buildD1Helpers = (options: ResolvedAppOptions): string => {
+    const global = options.hasGlobal
+        ? `
+    /** The \`.global()\` D1 binding for this env, resolved once. */
+    private resolveGlobalD1(env: Env): D1DatabaseLike | undefined {
+        if (!this.globalD1Memo.has(env)) {
+            this.globalD1Memo.set(env, this.globalDeclaration?.d1(env));
+        }
+
+        return this.globalD1Memo.get(env);
+    }
+`
+        : "";
+    const fallback = options.hasGlobal ? "this.resolveGlobalD1(env)" : "undefined";
+    const auth = options.hasAuth
+        ? `
+    /** The D1 binding \`.auth()\` uses for this env, resolved once: its own \`d1\`, else the \`.global()\` binding. */
+    private resolveAuthD1(env: Env): unknown {
+        if (!this.authD1Memo.has(env)) {
+            const declared = this.authDeclaration?.d1;
+
+            this.authD1Memo.set(env, declared === undefined ? ${fallback} : declared(env));
+        }
+
+        return this.authD1Memo.get(env);
+    }
+`
+        : "";
+
+    return `${global}${auth}`;
+};
+
 /** The storage resolver + studio-admin deriver (private builder methods, DO + worker sides). */
 const buildStorageHelpers = (hasStorage: boolean): string =>
     hasStorage
@@ -678,6 +716,7 @@ const buildGlobalCdcApplier =
         : "";
 
 export {
+    buildD1Helpers,
     buildGlobalHelpers,
     buildSchedulerHelper,
     buildStorageHelpers,

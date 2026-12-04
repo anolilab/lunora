@@ -204,7 +204,7 @@ The other owner is Lunora: declare `authTables(resolveAuthOptions(options))` as
 through `ctx.db`. Resolve the options first: that is what adds the `rateLimit`
 table the default durable rate limiter writes to.
 
-**`defineApp().auth({ d1, options })` handles this for you.** At the first event
+**`defineApp().auth({ options })` handles this for you.** At the first event
 of each isolate it checks which of the tables the options need are D1 `.global()`
 tables in your schema:
 
@@ -220,6 +220,12 @@ layout. It runs once per isolate and is shared with the `.global()` ctx-db's own
 provisioning of the same binding. Two `AuthDeclaration` fields help an app on
 this path:
 
+- `d1` can be left out when `.global({ d1 })` is declared: `.auth()` then uses the
+  `.global()` binding, and `.auth({ options })` is enough. An explicit `d1` must
+  resolve to the same database object as `.global()` for the schema to own the auth
+  tables; with another binding the schema does not own them, a line in the log says
+  so, and the migrator runs. Each selector is called once per `env`, so a selector
+  that wraps the binding (timing, tracing) still gives one object.
 - `options` may return a promise, awaited once per init, so the auth module can be
   `import()`ed inside it and stay out of the Worker's startup closure.
 - `backfills: { canonicalEmail: false, invitationEmail: false }` skips Lunora's
