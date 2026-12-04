@@ -496,6 +496,25 @@ describe("createRunStep — replay-dedup ids", () => {
         expect(dedupIds(run)).toStrictEqual(["orderPipeline/inst-1#step0.1", "orderPipeline/inst-1#step0.1"]);
     });
 
+    it("forwards a per-call timeoutMs to the runner alongside the pinned dedup id", async () => {
+        expect.assertions(1);
+
+        const run = vi.fn<WorkflowRunFunction>(async () => undefined);
+        const runStep = createRunStep({ dedupNamespace: "orderPipeline/inst-1", env: {}, log: noopLog, run, step: makeRetryingStep(1) });
+        const charge = defineStep("charge", {
+            args: {},
+            handler: async (context) => {
+                await context.run({ __lunoraRef: "payments:charge" }, undefined, { timeoutMs: 5000 });
+
+                return "ok";
+            },
+        });
+
+        await runStep(charge, {});
+
+        expect(run.mock.calls[0]?.[2]).toStrictEqual({ dedupId: "orderPipeline/inst-1#step0.1", timeoutMs: 5000 });
+    });
+
     it("gives each step call, and each call inside it, a distinct id — including two calls of one step name", async () => {
         expect.assertions(1);
 
