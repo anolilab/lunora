@@ -89,7 +89,7 @@ describe("public_mutation_without_ratelimit", () => {
     });
 
     it("warns a sensitive mutation that a thrown handler refunds the unit", () => {
-        expect.assertions(3);
+        expect.assertions(5);
 
         const [login, save] = publicMutationWithoutRatelimit.run({
             procedureProtections: [procedure({ exportName: "login" }), procedure({ exportName: "save" })],
@@ -97,6 +97,8 @@ describe("public_mutation_without_ratelimit", () => {
         });
 
         expect(login?.detail).toContain("refunds the unit");
+        expect(login?.detail).toContain("make this mutation internal");
+        expect(publicMutationWithoutRatelimit.remediation).toContain('table: "ratelimit_buckets"');
         expect(save?.detail).not.toContain("refunds the unit");
         expect(publicMutationWithoutRatelimit.remediation).toContain("rolls the consumed unit back");
     });
