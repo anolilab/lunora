@@ -183,7 +183,7 @@ wrangler secret put RESEND_API_KEY --env production   # set a prod-only value by
 ```
 
 `lunora env push` uploads the values from `.dev.vars`, except development-only keys
-(`DEV_PAYMENT_WEBHOOK_SECRET`, the dev payment provider's signing secret), which
+(such as the dev payment provider's signing secret), which
 `deploy` never requires either. If production needs
 different values than dev (it usually does for provider keys), set those with
 `wrangler secret put` instead.

@@ -123,7 +123,7 @@ Or push everything from your local `.dev.vars` at once:
 lunora env push --yes
 ```
 
-It skips development-only keys such as `DEV_PAYMENT_WEBHOOK_SECRET`, the
+It skips development-only keys, such as the
 [dev payment provider](/docs/packages/payment/dev)'s signing secret: no deployed
 Worker reads them, so `lunora deploy` never requires them either.
 
