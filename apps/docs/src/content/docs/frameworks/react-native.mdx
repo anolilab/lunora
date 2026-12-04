@@ -135,7 +135,9 @@ export function Chat() {
 ```
 
 `useQuery` opens a live WebSocket subscription; `send` is optimistic and, thanks
-to the AsyncStorage persistence, queued and retried when offline.
+to the AsyncStorage persistence, queued and retried when offline. `storage` also
+backs the read cache, so cached results paint after a restart while the socket
+reconnects.
 
 ## HTTP streams
 
@@ -158,7 +160,7 @@ const client = createLunoraClient({ fetch: withoutAmbientCookies(expoFetch), url
 ```
 
 A custom `fetch` skips the `credentials: "omit"` wrapper
-`createLunoraClient` applies to the global one (see the warning above), so wrap
+`createLunoraClient` applies to the global one (see the warning below), so wrap
 it in `withoutAmbientCookies` yourself — otherwise the native cookie jar
 reintroduces the `FORBIDDEN_ORIGIN` loop. The client's `fetch` option feeds
 `client.httpStream` and `useHttpStream`; a standalone
@@ -324,8 +326,8 @@ cookie that launch), and `security.csrf.trustedOrigins` cannot fix it: the trust
 list is only consulted for an `Origin` that was actually received, and a missing
 one is rejected outright.
 
-`createLunoraClient` closes this by sending `credentials: "omit"` on every
-request. If you pass your own `fetch`, wrap it in `withoutAmbientCookies` (or set
+On native, `createLunoraClient` closes this by sending `credentials: "omit"` on every
+request made with the global `fetch`. If you pass your own `fetch`, wrap it in `withoutAmbientCookies` (or set
 `credentials: "omit"` yourself) — otherwise you inherit the bug.
 
 </Callout>
@@ -333,10 +335,11 @@ request. If you pass your own `fetch`, wrap it in `withoutAmbientCookies` (or se
 ## API
 
 `createLunoraClient(options)` accepts everything on `LunoraClientOptions` plus
-`storage` (an `AsyncStorage`-shaped store, wired to the offline queue) and
-`getAuthHeaders` (`() => Record<string, string> | undefined`, a generic
-custom-header escape hatch; prefer a bearer token for better-auth sessions). An
-explicit `persistence`, `fetch`, or `WebSocket` takes precedence.
+`storage` (an `AsyncStorage`-shaped store, wired to the offline queue and the
+read cache) and `getAuthHeaders` (`() => Record<string, string> | undefined`, a
+generic custom-header escape hatch; prefer a bearer token for better-auth
+sessions). An explicit `persistence`, `queryCache`, `fetch`, or `WebSocket` takes
+precedence.
 
 `@lunora/react-native/auth` exports `expoBearerToken(authClient)` (async) and re-exports
 `expoClient`, `setupExpoFocusManager`, and `setupExpoOnlineManager` from

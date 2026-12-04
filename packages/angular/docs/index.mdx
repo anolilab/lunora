@@ -487,7 +487,12 @@ Subscribes to one agent thread's state through the generated
 
 Renders one agent thread's messages and sends turns to it. Options are `api`,
 `threadKey`, `stream`, `send`, `sendArgs`, `cancel`, `limit`, `onError` and
-`client`.
+`client`. The result carries the `messages`, `streamingText`, `status`, `error`
+and `approvalGrants` signals, plus `send`, `cancel`, `supplySecret`,
+`declineSecret` and `revokeGrant`. The approval actions `approve`,
+`approveForThread` and `reject` take an approval target,
+`{ toolCallId, approvalSlot }`, which a message awaiting approval carries,
+rather than a bare tool-call id.
 
 ### `agent(options)`
 
