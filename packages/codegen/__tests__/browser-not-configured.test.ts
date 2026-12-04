@@ -133,6 +133,14 @@ describe("ctx.browser without a browser thunk, through runCodegen", () => {
         expect(flagged({ "shot.ts": USES_BROWSER }, entry)).toStrictEqual([]);
     });
 
+    it("stays quiet when the app builds its own browser with createBrowser and never reads ctx.browser", () => {
+        expect.assertions(1);
+
+        const direct = `import { createBrowser } from "@lunora/browser";\nimport { action } from "@lunora/server";\n\nexport const shot = action({ args: {}, handler: async (ctx) => {\n    const browser = createBrowser({ binding: ctx.env.BROWSER, playwright: () => import("@cloudflare/playwright") });\n\n    return browser.sessions();\n} });\n`;
+
+        expect(flagged({ "shot.ts": direct })).toStrictEqual([]);
+    });
+
     it("stays quiet when the app never touches the browser", () => {
         expect.assertions(1);
 

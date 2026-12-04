@@ -47,7 +47,7 @@ import { discoverContainers } from "./discover/containers";
 import discoverCrons from "./discover/crons";
 import { discoverEnv } from "./discover/env";
 import type { FeatureUsage } from "./discover/feature-usage";
-import { discoverFeatureUsage } from "./discover/feature-usage";
+import { discoverCapabilitySignals, featureUsageOf } from "./discover/feature-usage";
 import { discoverIdentity } from "./discover/identity";
 import readPackageDependencies from "./discover/package-dependencies";
 import { discoverPlatformSignals } from "./discover/platform-signals";
@@ -297,7 +297,11 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
     const codeSignals = discoverPlatformSignals(project, lunoraDirectory, findProjectConfigFile(projectRoot), options.workerEntry);
     const sandboxUsage = discoverSandboxUsage(project, lunoraDirectory);
     const secretValueToolUsed = discoverSecretValueToolUsage(project, lunoraDirectory);
-    const usage = discoverFeatureUsage(project, lunoraDirectory);
+    const capabilitySignals = discoverCapabilitySignals(project, lunoraDirectory);
+    const usage = featureUsageOf(capabilitySignals);
+    // What `.browser(...)` configures is the `ctx.browser` helper, read directly or through the agent's browser
+    // tool. An app that builds its own browser with `createBrowser` imports `@lunora/browser` without needing it.
+    const browserHelperUsed = capabilitySignals.contextReads.has("browser") || sandboxUsage.usesSandboxBrowser;
 
     // `@lunora/agent`'s `browserTool` drives `ctx.browser` too, so it is browser
     // USAGE and has to enter the gate as such. Folded in here rather than OR'd
@@ -420,7 +424,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
                 ...readTargetDiagnostics(projectRoot, options.target),
                 ...platformGate.diagnostics,
                 ...vectorizeDimensionDiagnostics(target, schema.vectorIndexes),
-                ...(featureUsage.browser && !codeSignals.browserConfigured ? [browserNotConfiguredDiagnostic(target)] : []),
+                ...(featureUsage.browser && browserHelperUsed && !codeSignals.browserConfigured ? [browserNotConfiguredDiagnostic(target)] : []),
                 ...(codeSignals.liveStreams && codeSignals.deliveryAuthorization ? [liveStreamsDeliveryAuthorizationDiagnostic(target)] : []),
                 ...(codeSignals.socketRoutes && codeSignals.deliveryAuthorization ? [socketRoutesDeliveryAuthorizationDiagnostic(target)] : []),
             ],
