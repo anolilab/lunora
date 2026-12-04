@@ -78,7 +78,8 @@ export const devPayment = (env: CloudflareBindings) =>
 `handle(request, deliver)` answers the pages under `basePath` and returns
 `undefined` for any other path, so the route falls through to the rest of your
 app. `deliver` is the app's real webhook path: it forwards the signed body and
-headers to `ctx.runAction(processWebhook, …)` and reports `{ applied, status }`.
+headers to `ctx.runAction(processWebhook, …)` and reports `{ applied, status }` (and `reason`, when your route passes it on). An event the app
+did not take (status 400 or above, or `applied: false`) is shown on the page and leaves provider-side state as it was.
 The headers it needs (`webhook-id`, `webhook-timestamp`, `webhook-signature`) are
 already in the webhook route's `SIGNATURE_HEADERS` allowlist.
 
