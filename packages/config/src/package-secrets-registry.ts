@@ -314,13 +314,13 @@ const PACKAGE_SECRETS_REGISTRY: Readonly<Record<string, ReadonlyArray<SecretEntr
     "@lunora/payment/polar": [
         {
             description: "Polar access token for the Polar payment adapter. Obtain at https://polar.sh/settings/tokens",
-            docsUrl: "https://lunora.sh/docs/packages/payment#polar",
+            docsUrl: "https://lunora.sh/docs/packages/payment/polar",
             key: "POLAR_ACCESS_TOKEN",
             placeholderValue: "<your-polar-access-token>",
         },
         {
             description: "Polar webhook secret for verifying event payloads from Polar. Obtain at https://polar.sh/settings/webhooks",
-            docsUrl: "https://lunora.sh/docs/packages/payment#polar",
+            docsUrl: "https://lunora.sh/docs/packages/payment/polar",
             key: "POLAR_WEBHOOK_SECRET",
             placeholderValue: "<your-polar-webhook-secret>",
         },
@@ -328,13 +328,13 @@ const PACKAGE_SECRETS_REGISTRY: Readonly<Record<string, ReadonlyArray<SecretEntr
     "@lunora/payment/stripe": [
         {
             description: "Stripe secret key (sk_test_…). Required when using the Stripe adapter. Obtain at https://dashboard.stripe.com/apikeys",
-            docsUrl: "https://lunora.sh/docs/packages/payment#stripe",
+            docsUrl: "https://lunora.sh/docs/packages/payment/stripe",
             key: "STRIPE_SECRET_KEY",
             placeholderValue: "<your-stripe-secret-key>",
         },
         {
             description: "Stripe webhook signing secret (whsec_…) for verifying event payloads. Obtain at https://dashboard.stripe.com/webhooks",
-            docsUrl: "https://lunora.sh/docs/packages/payment#stripe",
+            docsUrl: "https://lunora.sh/docs/packages/payment/stripe",
             key: "STRIPE_WEBHOOK_SECRET",
             placeholderValue: "<your-stripe-webhook-secret>",
         },

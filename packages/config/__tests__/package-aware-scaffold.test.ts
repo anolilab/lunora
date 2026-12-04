@@ -106,6 +106,16 @@ describe("packageSecretsRegistry", () => {
         expect(entries.every((entry) => entry.description.length > 0 && entry.docsUrl.startsWith("https://"))).toBe(true);
     });
 
+    it("stripe and polar link to their own docs pages, not anchors on the payment index", () => {
+        expect.assertions(2);
+
+        for (const provider of ["stripe", "polar"]) {
+            const urls = new Set(PACKAGE_SECRETS_REGISTRY[`@lunora/payment/${provider}`]?.map((entry) => entry.docsUrl));
+
+            expect([...urls]).toStrictEqual([`https://lunora.sh/docs/packages/payment/${provider}`]);
+        }
+    });
+
     it("every payment provider names its webhook secret *_WEBHOOK_SECRET", () => {
         expect.assertions(4);
 
