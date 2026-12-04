@@ -109,6 +109,20 @@ describe("ctx.browser without a browser thunk, through runCodegen", () => {
         expect(flagged({ "shot.ts": USES_BROWSER }, entry)).toStrictEqual(["warn"]);
     });
 
+    it("still warns when a renamed defineApp comes from another package", () => {
+        expect.assertions(1);
+
+        const entry = join(workdir, "worker.ts");
+        const source = CONFIGURES_BROWSER.replace(
+            'import { defineApp } from "./_generated/app";',
+            'import { defineApp as createApp } from "some-other-framework";',
+        ).replace("= defineApp()", "= createApp()");
+
+        writeFileSync(entry, source, "utf8");
+
+        expect(flagged({ "shot.ts": USES_BROWSER }, entry)).toStrictEqual(["warn"]);
+    });
+
     it("stays quiet when a worker entry outside lunora/ configures .browser()", () => {
         expect.assertions(1);
 

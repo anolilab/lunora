@@ -133,6 +133,9 @@ const calleeName = (call: CallExpression): string => {
 /** The app builder's factory: `defineApp().ai(…).deliveryAuthorization(…)` is a builder chain rooted here. */
 const APP_FACTORY = "defineApp";
 
+/** A specifier naming the generated `_generated/app` module, by any relative path or alias, with or without an extension. */
+const GENERATED_APP_MODULE = /(?:^|\/)_generated\/app(?:\.[cm]?[jt]s)?$/u;
+
 /** The `lunora.config` hook whose function receives the generated `defineApp()` builder. */
 const APP_HOOK_KEY = "app";
 
@@ -212,7 +215,16 @@ const isAppBuilderType = (node: Node): boolean => {
 const isAppFactory = (root: Node): boolean => {
     const declarations = root.getSymbol()?.getDeclarations() ?? [];
 
-    if (declarations.some((declaration) => Node.isImportSpecifier(declaration) && declaration.getName() === APP_FACTORY)) {
+    // Under another name only when imported from the generated app module: a renamed `defineApp` from any other
+    // package is not this one.
+    if (
+        declarations.some(
+            (declaration) =>
+                Node.isImportSpecifier(declaration) &&
+                declaration.getName() === APP_FACTORY &&
+                GENERATED_APP_MODULE.test(declaration.getImportDeclaration().getModuleSpecifierValue()),
+        )
+    ) {
         return true;
     }
 
