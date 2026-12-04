@@ -947,6 +947,25 @@ describe("lunora env", () => {
             expect(existsSync(join(workdir, ".dev.vars"))).toBe(false);
         });
 
+        it("diff does not list a development-only key as local drift to push", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, ".dev.vars"), 'DEV_PAYMENT_WEBHOOK_SECRET="local-only"\n', "utf8");
+
+            const { logger, recorded } = recordingLogger();
+
+            await runEnvCommand({
+                cwd: workdir,
+                logger,
+                secretLister: async () => {
+                    return { names: [], ok: true };
+                },
+                subcommand: "diff",
+            });
+
+            expect(recorded.infos.join("\n")).not.toContain("DEV_PAYMENT_WEBHOOK_SECRET");
+        });
+
         it("diff --from-dev-vars suggests a push of the same bare file", async () => {
             expect.assertions(1);
 

@@ -532,8 +532,9 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
 
     /** The event signed as a Standard Webhooks delivery, with the write that makes it true provider-side held back. */
     const prepare = async (event: DevPaymentEvent): Promise<PreparedDevEvent> => {
-        if (event.id === "") {
-            throw invalid("a dev event id must not be empty");
+        // The app's sync trims the id and refuses a blank one, so the provider must refuse it before committing anything.
+        if (event.id?.trim() === "") {
+            throw invalid("a dev event id must not be blank");
         }
 
         const planned = await plan(event);

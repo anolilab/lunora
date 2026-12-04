@@ -1247,13 +1247,13 @@ describe("dev payment provider", () => {
             await expect(bookedRefunds(h)).resolves.toHaveLength(0);
         });
 
-        it("refuses an empty event id before committing or signing", async () => {
+        it.each(["", "   "])("refuses a blank event id (%j) before committing or signing", async (id) => {
             expect.assertions(2);
 
             const h = harness();
 
             await expect(
-                h.provider.emit({ data: { referenceId: "user_1", subscriptionId: "dev_sub_x" }, id: "", type: "subscription.active" }),
+                h.provider.emit({ data: { referenceId: "user_1", subscriptionId: "dev_sub_x" }, id, type: "subscription.active" }),
             ).rejects.toMatchObject({
                 code: "VALIDATION_ERROR",
             });

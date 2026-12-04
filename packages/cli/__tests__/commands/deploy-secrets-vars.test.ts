@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { requiredSecrets, resolveDeployDriver } from "@lunora/config";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { offerMissingSecrets } from "../../src/commands/deploy/secrets";
+import { offerMissingSecrets, warnDevVariablesNotPushed } from "../../src/commands/deploy/secrets";
 import type { Logger } from "../../src/util/logger";
 
 const logger: Logger = { error: () => {}, info: () => {}, success: () => {}, warn: () => {} };
@@ -89,6 +89,16 @@ describe("development-only secrets at deploy", () => {
 
     afterEach(() => {
         rmSync(root, { force: true, recursive: true });
+    });
+
+    it("does not remind to push a .dev.vars that holds only development-only keys", () => {
+        expect.assertions(1);
+
+        const warnings: string[] = [];
+
+        warnDevVariablesNotPushed(root, { ...logger, warn: (message) => warnings.push(message) }, resolveDeployDriver("cloudflare"));
+
+        expect(warnings).toStrictEqual([]);
     });
 
     it("requires nothing for it on a wrangler target, so a non-interactive deploy passes", async () => {

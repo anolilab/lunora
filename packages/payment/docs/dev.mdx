@@ -54,10 +54,19 @@ Build the provider in one place and use it from the shard and from the route.
 Choose it behind your own environment check, so a deployed Worker never reaches it.
 
 ```ts
+import type { DevPaymentState } from "@lunora/payment/dev";
 import { createDevPaymentProvider } from "@lunora/payment/dev";
 import { createStripeAdapter } from "@lunora/payment/stripe";
 
-export const devPayment = (env: CloudflareBindings) =>
+/** The bindings the dev provider reads. The generated `CloudflareBindings` types every value `unknown`, so name them here. */
+interface DevPaymentEnv {
+    APP_BASE_URL: string;
+    DEV_PAYMENT_STATE: DevPaymentState;
+    DEV_PAYMENT_WEBHOOK_SECRET: string;
+    ENVIRONMENT?: string;
+}
+
+export const devPayment = (env: DevPaymentEnv) =>
     createDevPaymentProvider({
         baseUrl: env.APP_BASE_URL,
         environment: env.ENVIRONMENT,
@@ -93,8 +102,8 @@ already in the webhook route's `SIGNATURE_HEADERS` allowlist.
 ```ts
 import { env as workerEnv } from "cloudflare:workers";
 
-// The Worker's bindings, narrowed to the generated type (see the payment registry item).
-const env = workerEnv as CloudflareBindings;
+// The Worker's bindings, narrowed to what the dev provider reads (`DevPaymentEnv` above).
+const env = workerEnv as unknown as DevPaymentEnv;
 
 const servePages = httpAction(async (ctx, request) => {
     const response = await devPayment(env).handle(request, async (body, headers) => ctx.runAction(processWebhook, { body, headers }));

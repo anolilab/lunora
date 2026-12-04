@@ -61,7 +61,8 @@ const warnDevVariablesNotPushed = (cwd: string, logger: Logger, driver: DeployDr
     let keyCount: number;
 
     try {
-        keyCount = parseDevVariableEntries(readFileSync(devVariablesPath, "utf8")).length;
+        // A development-only key is never pushed, so it is nothing to remind about.
+        keyCount = parseDevVariableEntries(readFileSync(devVariablesPath, "utf8")).filter(({ key }) => !DEVELOPMENT_ONLY_SECRET_KEYS.has(key)).length;
     } catch {
         // A read/parse failure here must never block a deploy — skip the reminder.
         return;

@@ -537,7 +537,8 @@ const runEnvDiff = async (context: EnvContext): Promise<EnvCommandResult> => {
         return { code: 1, descriptors: [] };
     }
 
-    const localKeys = new Set(loadDevVariables(devVariablesPath).keys());
+    // A development-only key never goes to the worker (env push skips it), so it is not drift.
+    const localKeys = new Set([...loadDevVariables(devVariablesPath).keys()].filter((key) => !DEVELOPMENT_ONLY_SECRET_KEYS.has(key)));
     const remoteKeys = new Set(remote.names);
     const localOnly = [...localKeys].filter((key) => !remoteKeys.has(key)).toSorted((a, b) => a.localeCompare(b));
     const remoteOnly = remote.names.filter((name) => !localKeys.has(name));
