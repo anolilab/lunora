@@ -18,6 +18,7 @@ import type { PaymentAdapter, WebhookInput } from "../adapter";
 import { LunoraPaymentError } from "../errors";
 import { asRecord, readBoolean, readEpochMs, readNumber, readString, referenceFromMetadata } from "../json";
 import { money, moneyFromMinor, zeroMoney } from "../money";
+import requireCustomerEmail from "../require-customer-email";
 import type {
     CaptureInput,
     CheckoutInput,
@@ -192,6 +193,9 @@ const isConflictError = (error: unknown): boolean => {
 
     return statusCode === 409 || statusCode === 422;
 };
+
+/** Whether a rejection is Polar's "no such resource" answer (`PolarClientError.statusCode`). */
+const isNotFoundError = (error: unknown): boolean => error instanceof Error && (error as { statusCode?: unknown }).statusCode === 404;
 
 const subscriptionFromPolar = (input: unknown): Subscription => {
     const subscription = asRecord(input);
@@ -421,10 +425,24 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
             // (a store upsert that failed after it, a raced first checkout) makes `create` fail on every
             // retry. Adopt that customer by OUR external id only — never by email, which another
             // reference could share.
+            // Without an email nothing can be minted, but a customer minted earlier under this
+            // external id still serves the reference: adopt it, and only refuse when there is none.
+            if (typeof ref.email !== "string" || ref.email.trim() === "") {
+                const existing = await client.customers.getExternal(ref.referenceId).catch((error: unknown) => {
+                    if (!isNotFoundError(error)) {
+                        throw error;
+                    }
+                });
+
+                if (existing !== undefined) {
+                    return { createdAt: Date.now(), email: existing.email ?? undefined, id: existing.id, provider: "polar", referenceId: ref.referenceId };
+                }
+            }
+
             const customer = await client.customers
                 .create(
                     {
-                        email: ref.email ?? "",
+                        email: requireCustomerEmail("polar", ref),
                         external_id: ref.referenceId,
                         metadata: { ...ref.metadata, referenceId: ref.referenceId },
                         type: "individual",

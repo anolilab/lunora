@@ -26,7 +26,7 @@ const mockClient = (): {
  * request method. We don't drive a transport here; we reach the handlers the
  * same way the SDK does — by looking them up via the request schema's method.
  */
-const handlerFor = (server: ReturnType<typeof createLunoraMcpServer>, method: string): ((request: Record<string, unknown>) => unknown) => {
+const handlerFor = (server: Awaited<ReturnType<typeof createLunoraMcpServer>>, method: string): ((request: Record<string, unknown>) => unknown) => {
     // eslint-disable-next-line no-underscore-dangle -- reach into the SDK's private handler map; there is no public accessor for registered handlers.
     const handlers = (server as unknown as { _requestHandlers: Map<string, (request: unknown, extra: unknown) => unknown> })._requestHandlers;
     const handler = handlers.get(method);
@@ -45,26 +45,26 @@ describe("resolveClient", () => {
         vi.restoreAllMocks();
     });
 
-    it("throws when neither a client nor a url is provided", () => {
+    it("throws when neither a client nor a url is provided", async () => {
         expect.assertions(1);
 
-        expect(() => createLunoraMcpServer({})).toThrow(/requires either a `client` or a `url`/);
+        await expect(createLunoraMcpServer({})).rejects.toThrow(/requires either a `client` or a `url`/);
     });
 
-    it("rejects an injected client that lacks the admin surface", () => {
+    it("rejects an injected client that lacks the admin surface", async () => {
         expect.assertions(1);
 
         const plain = { query: vi.fn<() => Promise<unknown>>() } as unknown as LunoraAdminClient;
 
-        expect(() => createLunoraMcpServer({ client: plain })).toThrow(/needs a LunoraAdminClient/);
+        await expect(createLunoraMcpServer({ client: plain })).rejects.toThrow(/needs a LunoraAdminClient/);
     });
 
-    it("wires the token through setAuthToken when constructed from a url", () => {
+    it("wires the token through setAuthToken when constructed from a url", async () => {
         expect.assertions(2);
 
         const setAuthToken = vi.spyOn(LunoraAdminClient.prototype, "setAuthToken").mockImplementation(() => undefined);
 
-        createLunoraMcpServer({ token: "admin-token", url: "https://example.workers.dev" });
+        await createLunoraMcpServer({ token: "admin-token", url: "https://example.workers.dev" });
 
         expect(setAuthToken).toHaveBeenCalledTimes(1);
         expect(setAuthToken).toHaveBeenCalledWith("admin-token");
@@ -75,19 +75,19 @@ describe("resolveClient", () => {
     // tokenless server has no working surface at all. It used to construct fine
     // and advertise a read-only tool list that 403s on first use, while the five
     // privileged tools were hidden by a `token.length > 0` proxy for adminness.
-    it("refuses a url with no token instead of advertising tools that can only 403", () => {
+    it("refuses a url with no token instead of advertising tools that can only 403", async () => {
         expect.assertions(2);
 
         const setAuthToken = vi.spyOn(LunoraAdminClient.prototype, "setAuthToken").mockImplementation(() => undefined);
 
-        expect(() => createLunoraMcpServer({ url: "https://example.workers.dev" })).toThrow(/requires a `token`/);
+        await expect(createLunoraMcpServer({ url: "https://example.workers.dev" })).rejects.toThrow(/requires a `token`/);
         expect(setAuthToken).not.toHaveBeenCalled();
     });
 
-    it("refuses an empty-string token the same way", () => {
+    it("refuses an empty-string token the same way", async () => {
         expect.assertions(1);
 
-        expect(() => createLunoraMcpServer({ token: "", url: "https://example.workers.dev" })).toThrow(/requires a `token`/);
+        await expect(createLunoraMcpServer({ token: "", url: "https://example.workers.dev" })).rejects.toThrow(/requires a `token`/);
     });
 });
 
@@ -95,7 +95,7 @@ describe("createLunoraMcpServer request handlers", () => {
     it("listTools returns only the read-only tools by default", async () => {
         expect.assertions(1);
 
-        const server = createLunoraMcpServer({ client: mockClient().asClient });
+        const server = await createLunoraMcpServer({ client: mockClient().asClient });
         const result = (await handlerFor(server, ListToolsRequestSchema.shape.method.value)({})) as ListToolsResult;
 
         expect(result.tools.map((tool) => tool.name)).toStrictEqual([
@@ -110,7 +110,7 @@ describe("createLunoraMcpServer request handlers", () => {
     it("listTools includes the write tools when allowWrites is set", async () => {
         expect.assertions(1);
 
-        const server = createLunoraMcpServer({ allowWrites: true, client: mockClient().asClient });
+        const server = await createLunoraMcpServer({ allowWrites: true, client: mockClient().asClient });
         const result = (await handlerFor(server, ListToolsRequestSchema.shape.method.value)({})) as ListToolsResult;
 
         expect(result.tools.map((tool) => tool.name)).toStrictEqual([
@@ -127,7 +127,7 @@ describe("createLunoraMcpServer request handlers", () => {
     it("listTools omits the observability tools when no admin token was configured", async () => {
         expect.assertions(1);
 
-        const server = createLunoraMcpServer({ allowWrites: true, client: mockClient().asClient });
+        const server = await createLunoraMcpServer({ allowWrites: true, client: mockClient().asClient });
         const result = (await handlerFor(server, ListToolsRequestSchema.shape.method.value)({})) as ListToolsResult;
 
         // Privileged reads must not even be advertised on an unauthenticated
@@ -141,7 +141,7 @@ describe("createLunoraMcpServer request handlers", () => {
     it("listTools omits the observability tools when only a token is configured", async () => {
         expect.assertions(1);
 
-        const server = createLunoraMcpServer({ client: mockClient().asClient, token: "admin-token" });
+        const server = await createLunoraMcpServer({ client: mockClient().asClient, token: "admin-token" });
         const result = (await handlerFor(server, ListToolsRequestSchema.shape.method.value)({})) as ListToolsResult;
 
         expect(result.tools.map((tool) => tool.name)).not.toContain("lunora_get_logs");
@@ -150,7 +150,7 @@ describe("createLunoraMcpServer request handlers", () => {
     it("listTools includes the observability tools once allowObservability is set", async () => {
         expect.assertions(2);
 
-        const server = createLunoraMcpServer({ allowObservability: true, client: mockClient().asClient, token: "admin-token" });
+        const server = await createLunoraMcpServer({ allowObservability: true, client: mockClient().asClient, token: "admin-token" });
         const result = (await handlerFor(server, ListToolsRequestSchema.shape.method.value)({})) as ListToolsResult;
 
         expect(result.tools.map((tool) => tool.name)).toContain("lunora_get_logs");
@@ -164,7 +164,7 @@ describe("createLunoraMcpServer request handlers", () => {
 
         const mock = mockClient();
         // The tool isn't advertised, but a client could still name it — dispatch must refuse.
-        const server = createLunoraMcpServer({ client: mock.asClient, token: "admin-token" });
+        const server = await createLunoraMcpServer({ client: mock.asClient, token: "admin-token" });
 
         const result = (await handlerFor(
             server,
@@ -184,7 +184,7 @@ describe("createLunoraMcpServer request handlers", () => {
 
         mock.query.mockResolvedValueOnce({ entries: [{ level: "info", message: "hello", timestamp: 1 }] });
 
-        const server = createLunoraMcpServer({ allowObservability: true, client: mock.asClient, token: "admin-token" });
+        const server = await createLunoraMcpServer({ allowObservability: true, client: mock.asClient, token: "admin-token" });
         const result = (await handlerFor(
             server,
             CallToolRequestSchema.shape.method.value,
@@ -201,7 +201,7 @@ describe("createLunoraMcpServer request handlers", () => {
         expect.assertions(2);
 
         const mock = mockClient();
-        const server = createLunoraMcpServer({ client: mock.asClient });
+        const server = await createLunoraMcpServer({ client: mock.asClient });
         const result = (await handlerFor(
             server,
             CallToolRequestSchema.shape.method.value,
@@ -217,7 +217,7 @@ describe("createLunoraMcpServer request handlers", () => {
         expect.assertions(1);
 
         const mock = mockClient();
-        const server = createLunoraMcpServer({ client: mock.asClient });
+        const server = await createLunoraMcpServer({ client: mock.asClient });
 
         // No `arguments` key at all — the handler coalesces it to `{}`. With no
         // functionPath this is a validation error surfaced as an error result,
@@ -251,7 +251,7 @@ describe("createLunoraMcpServer agent tools", () => {
     it("advertises agent tools only when allowAgents is set with a non-empty agents list", async () => {
         expect.assertions(2);
 
-        const withAgents = createLunoraMcpServer({ agents: supportExposure, allowAgents: true, client: mockClient().asClient });
+        const withAgents = await createLunoraMcpServer({ agents: supportExposure, allowAgents: true, client: mockClient().asClient });
         const withAgentsResult = (await handlerFor(withAgents, ListToolsRequestSchema.shape.method.value)({})) as ListToolsResult;
 
         expect(withAgentsResult.tools.map((tool) => tool.name)).toStrictEqual([
@@ -265,7 +265,7 @@ describe("createLunoraMcpServer agent tools", () => {
         ]);
 
         // Agents listed but not opted in → no agent tools.
-        const offServer = createLunoraMcpServer({ agents: supportExposure, client: mockClient().asClient });
+        const offServer = await createLunoraMcpServer({ agents: supportExposure, client: mockClient().asClient });
         const offResult = (await handlerFor(offServer, ListToolsRequestSchema.shape.method.value)({})) as ListToolsResult;
 
         expect(offResult.tools.some((tool) => tool.name.startsWith("agent_"))).toBe(false);
@@ -275,7 +275,13 @@ describe("createLunoraMcpServer agent tools", () => {
         expect.assertions(2);
 
         const mock = agentClient();
-        const server = createLunoraMcpServer({ agents: supportExposure, agentMaxWaitMs: 10, agentPollIntervalMs: 5, allowAgents: true, client: mock.asClient });
+        const server = await createLunoraMcpServer({
+            agents: supportExposure,
+            agentMaxWaitMs: 10,
+            agentPollIntervalMs: 5,
+            allowAgents: true,
+            client: mock.asClient,
+        });
 
         const result = (await handlerFor(
             server,
@@ -293,7 +299,7 @@ describe("createLunoraMcpServer agent tools", () => {
 
         const mock = agentClient();
         // The tool isn't advertised, but a client could still name it — dispatch must refuse.
-        const server = createLunoraMcpServer({ agents: supportExposure, client: mock.asClient });
+        const server = await createLunoraMcpServer({ agents: supportExposure, client: mock.asClient });
 
         const result = (await handlerFor(
             server,

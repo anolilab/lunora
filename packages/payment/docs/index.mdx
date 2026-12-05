@@ -248,7 +248,7 @@ const dodo = createDodoPaymentsAdapter({
 
         return new DodoPayments({ bearerToken: env.DODO_PAYMENTS_API_KEY }) as unknown as DodoPaymentsClientLike;
     },
-    webhookSecret: env.DODO_PAYMENTS_WEBHOOK_KEY,
+    webhookSecret: env.DODO_PAYMENTS_WEBHOOK_SECRET,
 });
 ```
 

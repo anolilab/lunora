@@ -98,6 +98,12 @@ interface RunFunctionOptions {
 }
 ```
 
+### `assertTimeoutMs` (const)
+
+```ts
+const assertTimeoutMs: (label: string, timeoutMs: number) => void;
+```
+
 ### `createDispatchLogger` (const)
 
 ```ts

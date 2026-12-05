@@ -69,7 +69,7 @@ See [Introduction](https://docs.dodopayments.com/api-reference/introduction).
 
 **A webhook signing secret.** You get this when you create a webhook endpoint
 under **Developer → Webhooks** ([app.dodopayments.com/developer/webhooks](https://app.dodopayments.com/developer/webhooks));
-see [Webhooks](#webhooks) below. It becomes `DODO_PAYMENTS_WEBHOOK_KEY`.
+see [Webhooks](#webhooks) below. It becomes `DODO_PAYMENTS_WEBHOOK_SECRET`.
 
 </Step>
 </Steps>
@@ -79,7 +79,7 @@ is detected:
 
 ```bash title=".dev.vars"
 DODO_PAYMENTS_API_KEY=<your-dodo-payments-api-key>
-DODO_PAYMENTS_WEBHOOK_KEY=<your-dodo-payments-webhook-secret>
+DODO_PAYMENTS_WEBHOOK_SECRET=<your-dodo-payments-webhook-secret>
 ```
 
 ## Install
@@ -141,7 +141,7 @@ export const ShardDO = createShardDO({
                     environment: "test_mode",
                 }) as unknown as DodoPaymentsClientLike;
             },
-            webhookSecret: env.DODO_PAYMENTS_WEBHOOK_KEY,
+            webhookSecret: env.DODO_PAYMENTS_WEBHOOK_SECRET,
             // Optional clock-skew tolerance for the signed webhook timestamp (seconds; default 300).
             webhookToleranceSeconds: 300,
         }),
@@ -179,7 +179,7 @@ translator.
         },
         webhookSecret: {
             type: "string",
-            description: "The Standard-Webhooks signing secret from your Dodo webhook settings; verifies inbound events (DODO_PAYMENTS_WEBHOOK_KEY).",
+            description: "The Standard-Webhooks signing secret from your Dodo webhook settings; verifies inbound events (DODO_PAYMENTS_WEBHOOK_SECRET).",
         },
         webhookToleranceSeconds: {
             type: "number",
@@ -327,7 +327,7 @@ Set the URL to your Worker's webhook route (e.g.
 <Step>
 
 Copy the endpoint's **signing secret** and store it as
-`DODO_PAYMENTS_WEBHOOK_KEY`.
+`DODO_PAYMENTS_WEBHOOK_SECRET`.
 
 </Step>
 <Step>
@@ -511,7 +511,7 @@ in integer minor units.
 <Callout type="warn">
     **`WEBHOOK_SIGNATURE_INVALID` / `no matching signature`.** The signature is computed over the **raw** body. Make sure you forward `await request.text()`
     unchanged (never a re-`JSON.stringify`'d object) and pass all three headers: `webhook-id`, `webhook-timestamp`, `webhook-signature`. Confirm
-    `DODO_PAYMENTS_WEBHOOK_KEY` matches the secret shown for **that** endpoint in Dodo.
+    `DODO_PAYMENTS_WEBHOOK_SECRET` matches the secret shown for **that** endpoint in Dodo.
 </Callout>
 
 <Callout type="warn">
@@ -520,7 +520,7 @@ in integer minor units.
 </Callout>
 
 <Callout type="info">
-    **`CONFIG_INVALID` / webhook secret not configured.** `DODO_PAYMENTS_WEBHOOK_KEY` is empty or unset. The adapter fails closed rather than MAC with an
+    **`CONFIG_INVALID` / webhook secret not configured.** `DODO_PAYMENTS_WEBHOOK_SECRET` is empty or unset. The adapter fails closed rather than MAC with an
     attacker-known zero-length key. Set it in `.dev.vars` (dev) or `wrangler secret put` (prod).
 </Callout>
 

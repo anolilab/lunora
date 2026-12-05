@@ -583,6 +583,19 @@ describe("creem adapter", () => {
         expect(action.amount?.minorUnits).toBe(2501n);
     });
 
+    it.each([undefined, null as unknown as undefined, "", "  "])("refuses to create a customer without an email (%j) before calling creem", async (email) => {
+        expect.assertions(2);
+
+        const calls: RecordedCall[] = [];
+        const adapter = createCreemAdapter({ client: () => makeClient(calls), webhookSecret: SECRET });
+
+        await expect(adapter.getOrCreateCustomer({ email, referenceId: "user_1" })).rejects.toMatchObject({
+            code: "VALIDATION_ERROR",
+            message: expect.stringContaining("creem needs an email on a reference's first checkout"),
+        });
+        expect(calls.find((call) => call.name === "customer")).toBeUndefined();
+    });
+
     it("pins the reference into the new customer's metadata and externalId", async () => {
         expect.assertions(2);
 

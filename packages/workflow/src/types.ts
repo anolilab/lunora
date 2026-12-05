@@ -262,6 +262,13 @@ export interface RunFunctionOptions {
 
     /** Routing hint forwarded to the Worker so the call lands on the right shard. */
     shardKey?: string;
+
+    /**
+     * Give up on the dispatch after this many milliseconds; the abort is retryable. Overrides the
+     * runner's 30 second default. The shard may still finish the call, so pair a long-running
+     * mutation with a `dedupId` to keep its retry from applying twice.
+     */
+    timeoutMs?: number;
 }
 
 /**

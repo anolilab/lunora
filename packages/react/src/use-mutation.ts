@@ -13,8 +13,8 @@ type MutateVariables<F extends FunctionReference> = { args: ArgsOf<F>; options?:
 interface MutationHook<F extends FunctionReference> {
     /** The latest invocation's resolved value, or `undefined` before the first success. */
     data: ReturnOf<F> | undefined;
-    /** The latest invocation's error, or `null`. */
-    error: Error | null;
+    /** The latest invocation's error, or `undefined`. */
+    error: Error | undefined;
     /** `true` when the latest invocation rejected. */
     isError: boolean;
     mutate: (args: ArgsOf<F>, options?: CallOptions<F>) => Promise<ReturnOf<F>>;
@@ -151,7 +151,9 @@ const useMutation = <F extends FunctionReference>(function_: F): MutationHook<F>
     );
 
     // `mutateAsync`/`reset` are referentially stable across renders.
-    const { data, error, isError, mutateAsync, reset } = mutation;
+    const { data, isError, mutateAsync, reset } = mutation;
+    // TanStack reports "no error" as `null`; every other Lunora hook uses `undefined`.
+    const error = mutation.error ?? undefined;
 
     // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- load-bearing: React Compiler bails this hook (verified: the built chunk has no compiler-runtime memoization), so this `useCallback` is what keeps `mutate` referentially stable for consumers that place it in effect deps. Keep it.
     const mutate = useCallback((args: ArgsOf<F>, options?: CallOptions<F>): Promise<ReturnOf<F>> => mutateAsync({ args, options }), [mutateAsync]);

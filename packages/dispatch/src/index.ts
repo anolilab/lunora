@@ -1,6 +1,7 @@
 export { createDispatchLogger } from "./create-dispatch-logger";
 export type { DeclinedMessageContext, DeclinedMessageLike } from "./create-dispatch-runner";
 export {
+    assertTimeoutMs,
     createDispatchRunner,
     DEFAULT_DISPATCH_TIMEOUT_MS,
     DEFAULT_QUEUE_MAX_RETRIES,
