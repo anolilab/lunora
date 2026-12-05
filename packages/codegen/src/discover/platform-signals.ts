@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { CallExpression, SourceFile } from "ts-morph";
 import { Node, Project, SyntaxKind } from "ts-morph";
 
+import { defaultExportObject } from "../project-config-file";
 import { PROJECT_CONFIG_FILENAMES } from "../project-config-path";
 import {
     chainRootOf,
@@ -397,19 +398,23 @@ const importedNames = (file: SourceFile): Set<string> =>
     );
 
 /**
- * True when the config's `app` hook is imported (`app: configureApp`, `{ app }`), so the builder calls it makes sit
- * in a module this scan does not read. Nothing can be said about them, so they must not read as absent.
+ * True when the config's top-level `app` hook is imported (`app: configureApp`, `{ app }`), so the builder calls it
+ * makes sit in a module this scan does not read. Nothing can be said about them, so they must not read as absent.
+ * Only the default-exported config object counts: an `app` key nested in another setting is not the hook.
  */
 const isAppHookImported = (configFile: SourceFile): boolean => {
+    if (!PROJECT_CONFIG_FILENAMES.includes(configFile.getBaseName())) {
+        return false;
+    }
+
+    const hook = defaultExportObject(configFile)?.getProperty(APP_HOOK_KEY);
     const imported = importedNames(configFile);
 
-    return (
-        configFile
-            .getDescendantsOfKind(SyntaxKind.PropertyAssignment)
-            .some((property) => propertyKeyName(property) === APP_HOOK_KEY && imported.has(chainRootOf(property.getInitializer())?.getText() ?? "")) ||
-        (imported.has(APP_HOOK_KEY) &&
-            configFile.getDescendantsOfKind(SyntaxKind.ShorthandPropertyAssignment).some((property) => propertyKeyName(property) === APP_HOOK_KEY))
-    );
+    if (Node.isShorthandPropertyAssignment(hook)) {
+        return imported.has(APP_HOOK_KEY);
+    }
+
+    return Node.isPropertyAssignment(hook) && imported.has(chainRootOf(hook.getInitializer())?.getText() ?? "");
 };
 
 /**

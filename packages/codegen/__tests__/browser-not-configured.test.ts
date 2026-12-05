@@ -167,6 +167,17 @@ describe("ctx.browser without a browser thunk, through runCodegen", () => {
         expect(flagged({ "shot.ts": USES_BROWSER })).toStrictEqual([]);
     });
 
+    it("still warns when a worker entry holds an imported value under an app key", () => {
+        expect.assertions(1);
+
+        const entry = join(workdir, "worker.ts");
+
+        // Only the lunora.config default export carries the hook; any other `app` key configures nothing.
+        writeFileSync(entry, `import { configureApp } from "./src/configure-app";\n\nexport const routes = { app: configureApp };\n`, "utf8");
+
+        expect(flagged({ "shot.ts": USES_BROWSER }, entry)).toStrictEqual(["warn"]);
+    });
+
     it("stays quiet when a helper inside the app hook binds the same name as its caller", () => {
         expect.assertions(1);
 

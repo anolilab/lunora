@@ -1060,6 +1060,7 @@ const readProjectSecurityHeaders = (lunoraDirectory: string): boolean | Security
 export type { LoadedProjectConfig, LunoraProjectConfig, ProjectConfigLiterals, ServiceLiteral };
 export { findProjectConfigFile, PROJECT_CONFIG_FILENAMES } from "./project-config-path";
 export {
+    defaultExportObject,
     loadProjectConfig,
     projectConfigProblems,
     readMergeDurableObjects,
