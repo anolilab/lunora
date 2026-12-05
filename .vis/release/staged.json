@@ -3,6 +3,42 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-05T06:28:40.698Z",
+      "key": "@lunora/errors@1.0.0-alpha.98"
+    },
+    {
+      "at": "2026-12-05T06:28:40.698Z",
+      "key": "@lunora/ai@1.0.0-alpha.167"
+    },
+    {
+      "at": "2026-12-05T06:28:40.698Z",
+      "key": "@lunora/workflow@1.0.0-alpha.113"
+    },
+    {
+      "at": "2026-12-05T06:28:40.698Z",
+      "key": "@lunora/agent@1.0.0-alpha.291"
+    },
+    {
+      "at": "2026-12-05T06:28:40.698Z",
+      "key": "@lunora/runtime@1.0.0-alpha.310"
+    },
+    {
+      "at": "2026-12-05T06:28:40.698Z",
+      "key": "@lunora/client@1.0.0-alpha.309"
+    },
+    {
+      "at": "2026-12-05T06:28:40.698Z",
+      "key": "@lunora/fingerprint@1.0.0-alpha.12"
+    },
+    {
+      "at": "2026-12-05T06:28:40.698Z",
+      "key": "@lunora/queue@1.0.0-alpha.148"
+    },
+    {
+      "at": "2026-12-05T06:28:40.698Z",
+      "key": "@lunora/ratelimit@1.0.0-alpha.200"
+    },
+    {
       "at": "2026-12-04T21:51:31.729Z",
       "key": "@lunora/cli@1.0.0-alpha.528"
     },
@@ -365,44 +401,8 @@
     {
       "at": "2026-12-01T17:38:39.160Z",
       "key": "@lunora/sql-store@1.0.0-alpha.250"
-    },
-    {
-      "at": "2026-12-01T17:32:09.608Z",
-      "key": "@lunora/shard-engine@1.0.0-alpha.216"
-    },
-    {
-      "at": "2026-12-01T17:32:09.608Z",
-      "key": "@lunora/do@1.0.0-alpha.306"
-    },
-    {
-      "at": "2026-12-01T15:10:37.218Z",
-      "key": "@lunora/shard-engine@1.0.0-alpha.215"
-    },
-    {
-      "at": "2026-12-01T15:10:37.218Z",
-      "key": "@lunora/sql-store@1.0.0-alpha.249"
-    },
-    {
-      "at": "2026-12-01T15:10:37.218Z",
-      "key": "@lunora/d1@1.0.0-alpha.244"
-    },
-    {
-      "at": "2026-12-01T15:10:37.218Z",
-      "key": "@lunora/server@1.0.0-alpha.290"
-    },
-    {
-      "at": "2026-12-01T15:10:37.218Z",
-      "key": "@lunora/codegen@1.0.0-alpha.456"
-    },
-    {
-      "at": "2026-12-01T15:10:37.218Z",
-      "key": "@lunora/studio@1.0.0-alpha.393"
-    },
-    {
-      "at": "2026-12-01T15:10:37.218Z",
-      "key": "@lunora/config@1.0.0-alpha.478"
     }
   ],
-  "updatedAt": "2026-12-04T21:51:31.730Z",
+  "updatedAt": "2026-12-05T06:28:40.699Z",
   "version": 1
 }
