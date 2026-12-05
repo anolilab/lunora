@@ -300,7 +300,7 @@ pending writes, so it may land before an older queued write to the same document
 
 A replay failure is classified by ONE rule on the single-call and batch paths:
 a coded envelope by its code alone (`SHARD_UNAVAILABLE`, `SHARD_ERROR`, `DELIVERY_FENCED`,
-`RATE_LIMITED`, `TOO_MANY_REQUESTS` re-queue, and so do the refused-credential
+`TOO_MANY_REQUESTS` re-queue, and so do the refused-credential
 codes `UNAUTHORIZED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` — the write is held
 until the app sets a fresh token and calls `FlushOfflineQueue` again, since Go
 never flushes on its own; every other code — a coded 5xx included — is

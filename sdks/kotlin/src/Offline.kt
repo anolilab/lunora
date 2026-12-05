@@ -57,7 +57,7 @@ val TRANSIENT_ERROR_CODES: Set<String> = setOf("DELIVERY_FENCED", "SHARD_ERROR",
  * loses data for being punctual. The delay comes from the envelope's
  * `data.retryAfterMs` (see `protocol/fixtures/rpc.json`'s `responseError.with-data`).
  */
-val RATE_LIMIT_ERROR_CODES: Set<String> = setOf("RATE_LIMITED", "TOO_MANY_REQUESTS")
+val RATE_LIMIT_ERROR_CODES: Set<String> = setOf("TOO_MANY_REQUESTS")
 
 /**
  * The codes that refused the CREDENTIAL, not the write, so a replay HOLDS the write.

@@ -1534,7 +1534,7 @@ final class OptimisticOfflineTest {
                         (url, headers, body) ->
                                 new Response(
                                         429,
-                                        "{\"error\":{\"code\":\"RATE_LIMITED\",\"data\":{\"retryAfterMs\":3600000},\"message\":\"slow"
+                                        "{\"error\":{\"code\":\"TOO_MANY_REQUESTS\",\"data\":{\"retryAfterMs\":3600000},\"message\":\"slow"
                                             + " down\"}}"));
 
         clamped.offlineQueue(new OfflineQueue().persistence(new MemoryStore()));

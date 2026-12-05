@@ -38,7 +38,7 @@ public enum LunoraOfflineCode {
     /// later, so dropping it loses data for being punctual. The delay comes from
     /// the envelope's `data.retryAfterMs` (see `protocol/fixtures/rpc.json`'s
     /// `responseError.with-data`).
-    public static let rateLimited: Set<String> = ["RATE_LIMITED", "TOO_MANY_REQUESTS"]
+    public static let rateLimited: Set<String> = ["TOO_MANY_REQUESTS"]
 
     /// Codes that refuse the CREDENTIAL, not the write. A write queued offline
     /// replays with the bearer the client held when it went offline, which has

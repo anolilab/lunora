@@ -10761,7 +10761,6 @@ class LunoraClient {
         if (
             item.ambiguousSend !== true ||
             isAuthReplayFailure(error) ||
-            code === "RATE_LIMITED" ||
             code === "TOO_MANY_REQUESTS" ||
             ((error instanceof TypeError || error instanceof TransportError) && deviceOffline()) ||
             !isTransientReplayFailure(error)

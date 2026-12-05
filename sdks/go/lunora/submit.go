@@ -32,7 +32,7 @@ var TransientErrorCodes = map[string]bool{"DELIVERY_FENCED": true, "SHARD_ERROR"
 // the write is perfectly valid and the server is asking for it later, so
 // dropping it loses data for being punctual. The delay comes from the envelope's
 // data.retryAfterMs (see protocol/fixtures/rpc.json's responseError.with-data).
-var RateLimitErrorCodes = map[string]bool{"RATE_LIMITED": true, "TOO_MANY_REQUESTS": true}
+var RateLimitErrorCodes = map[string]bool{"TOO_MANY_REQUESTS": true}
 
 // AuthHoldErrorCodes are the codes that refuse the CREDENTIAL, not the write.
 //

@@ -1293,11 +1293,11 @@ describe("offline lifecycle (e2e)", () => {
         const fetchMock = vi.fn<typeof fetch>(async () => {
             attempt += 1;
 
-            // Round 1 — the runtime's REST limiter: a `RATE_LIMITED` envelope
+            // Round 1 — the runtime's REST limiter: a `TOO_MANY_REQUESTS` envelope
             // whose hint rides in the `Retry-After` header (whole seconds).
             if (attempt === 1) {
                 return jsonResponse(
-                    { error: { code: "RATE_LIMITED", message: "Rate limit exceeded" } },
+                    { error: { code: "TOO_MANY_REQUESTS", message: "Rate limit exceeded" } },
                     { headers: { "content-type": "application/json", "retry-after": "3" }, status: 429 },
                 );
             }

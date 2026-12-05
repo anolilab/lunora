@@ -22,6 +22,13 @@ describe("error catalog integrity", () => {
         expect(codes).toContain("INTERNAL");
     });
 
+    it("has one HTTP 429 rate-limit code, TOO_MANY_REQUESTS, and no RATE_LIMITED", () => {
+        expect.assertions(2);
+
+        expect(codes).not.toContain("RATE_LIMITED");
+        expect(ERROR_CATALOG.TOO_MANY_REQUESTS.status).toBe(429);
+    });
+
     it.each(codes)("%s maps to a real HTTP status and a non-empty title", (code) => {
         expect.assertions(4);
 

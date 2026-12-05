@@ -69,7 +69,7 @@ TRANSIENT_ERROR_CODES = frozenset({"DELIVERY_FENCED", "SHARD_ERROR", "SHARD_UNAV
 #: the server is asking for it later, so dropping it loses data for being
 #: punctual. The delay comes from the envelope's ``data.retryAfterMs`` (see
 #: ``protocol/fixtures/rpc.json``'s ``responseError.with-data``).
-RATE_LIMIT_ERROR_CODES = frozenset({"RATE_LIMITED", "TOO_MANY_REQUESTS"})
+RATE_LIMIT_ERROR_CODES = frozenset({"TOO_MANY_REQUESTS"})
 
 #: A refused CREDENTIAL, not a refused write, so the write is HELD. A write
 #: queued offline replays with the bearer the client held when it went offline,

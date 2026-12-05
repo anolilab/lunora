@@ -584,7 +584,6 @@ const ERROR_CATALOG = {
     UNSUPPORTED_FORMAT: { status: 422, title: "Unsupported catalog format" },
     /** A caller-supplied `RunOptions.id` that is not a safe key segment. NOT internal: the message is fixed guidance about the caller's own argument, and withholding it would leave them guessing at a 400. */
     INVALID_SCHEDULE_ID: { status: 400, title: "Invalid schedule id" },
-    RATE_LIMITED: { status: 429, title: "Rate limited" },
 
     /**
      * A read replica could not answer at the freshness the caller required. `421`
