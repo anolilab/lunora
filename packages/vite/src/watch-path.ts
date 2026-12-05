@@ -1,4 +1,4 @@
-import { isAbsolute, relative } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 
 import type { ViteDevServer } from "vite";
 
@@ -6,7 +6,8 @@ import type { ViteDevServer } from "vite";
 const isWithin = (path: string, directory: string): boolean => {
     const rest = relative(directory, path);
 
-    return rest === "" || (!rest.startsWith("..") && !isAbsolute(rest));
+    // `..` as a whole segment only: a child directory may be named `..lunora`.
+    return rest === "" || (rest !== ".." && !rest.startsWith(`..${sep}`) && !isAbsolute(rest));
 };
 
 /**
