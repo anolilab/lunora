@@ -82,18 +82,21 @@ export const list = query.input({ author: v.id("users") }).query(async ({ ctx, a
 
 ```ts
 // src/worker.ts — the worker entry
-import { createWorker, type ExecutionContextLike, type LunoraWorker } from "lunorash/runtime";
+import { createWorker, type ExecutionContextLike, type LunoraWorker, type ScheduledControllerLike } from "lunorash/runtime";
 
 export { ShardDO } from "lunorash/do";
 
 let worker: LunoraWorker | undefined;
 
-// `shardDO` is the namespace binding itself, which only exists once `env` does, so the worker is built on the first request.
+// `shardDO` is the namespace binding itself, which only exists once `env` does, so the worker is built on first use.
+const get = (env: Env): LunoraWorker => (worker ??= createWorker({ shardDO: env.SHARD }));
+
+// Forward every entrypoint: one left out is dropped silently, so a cron or queue consumer would never run.
 export default {
-    async fetch(request: Request, env: Env, ctx: ExecutionContextLike): Promise<Response> {
-        worker ??= createWorker({ shardDO: env.SHARD });
-        return worker.fetch(request, env, ctx);
-    },
+    fetch: (request: Request, env: Env, ctx: ExecutionContextLike): Promise<Response> => get(env).fetch(request, env, ctx),
+    scheduled: (controller: ScheduledControllerLike, env: Env, ctx: ExecutionContextLike): Promise<void> => get(env).scheduled(controller, env, ctx),
+    queue: async (batch: unknown, env: Env, ctx: ExecutionContextLike): Promise<void> => get(env).queue?.(batch, env, ctx),
+    email: async (message: unknown, env: Env, ctx: ExecutionContextLike): Promise<void> => get(env).email?.(message, env, ctx),
 };
 ```
 

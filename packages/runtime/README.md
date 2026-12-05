@@ -70,12 +70,14 @@ interface Env {
 // reuse it for the isolate's lifetime.
 let worker: LunoraWorker | null = null;
 
-export default {
-    fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-        worker ??= createWorker({ shardDO: env.SHARD }); // shardDO is the one required option
+const get = (env: Env): LunoraWorker => (worker ??= createWorker({ shardDO: env.SHARD })); // shardDO is the one required option
 
-        return worker.fetch(request, env, ctx);
-    },
+// Forward every entrypoint: one left out is dropped silently, so a cron or queue consumer would never run.
+export default {
+    fetch: (request: Request, env: Env, ctx: ExecutionContext): Promise<Response> => get(env).fetch(request, env, ctx),
+    scheduled: (controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> => get(env).scheduled(controller, env, ctx),
+    queue: async (batch: MessageBatch, env: Env, ctx: ExecutionContext): Promise<void> => get(env).queue?.(batch, env, ctx),
+    email: async (message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext): Promise<void> => get(env).email?.(message, env, ctx),
 };
 
 // Re-export the Durable Object so wrangler can bind it.
