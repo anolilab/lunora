@@ -18,6 +18,7 @@ import {
 import type { Plugin, ViteDevServer } from "vite";
 
 import type { ResolvedLunoraPluginOptions } from "./types";
+import watchPath from "./watch-path";
 
 /**
  * The project's secret sources, read with the schema directory the plugin was given. When its bindings cannot be read, every dev
@@ -189,7 +190,8 @@ const devVariablesPlugin = (
                 }
             };
 
-            server.watcher.add(envPath);
+            // The codegen plugin watches the schema directory, so it covers `env.ts`.
+            watchPath(server, envPath, [resolve(options.projectRoot, options.schemaDir)]);
             server.watcher.on("add", onChange);
             server.watcher.on("change", onChange);
             // A deleted contract checks as absent, which retracts a warning it left.

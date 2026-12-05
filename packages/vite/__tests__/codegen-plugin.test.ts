@@ -245,6 +245,7 @@ describe("codegen-plugin", () => {
                         },
                         warn: () => {},
                     },
+                    root: "/vite-root",
                 },
                 environments: {},
                 hot: { send: () => {} },
@@ -532,7 +533,9 @@ describe("codegen-plugin", () => {
             restart,
             send,
             server: {
-                config: { logger: { error: vi.fn<() => void>(), info: vi.fn<() => void>(), warn: vi.fn<() => void>() } },
+                // A Vite root elsewhere, so every path the plugin watches is added
+                // rather than already covered by the root's watch.
+                config: { logger: { error: vi.fn<() => void>(), info: vi.fn<() => void>(), warn: vi.fn<() => void>() }, root: "/vite-root" },
                 // Vite 8 always exposes per-environment module graphs; codegen
                 // invalidates the generated dir across all of them.
                 environments: {
