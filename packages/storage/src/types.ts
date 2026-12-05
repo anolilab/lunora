@@ -50,7 +50,9 @@ export interface LunoraStorageOptions {
     /**
      * R2 S3-API credentials enabling {@link Storage.getPresignedUrl} (native S3
      * presigned URLs that hit R2 directly, bypassing the Worker). Omit to use
-     * only the worker-signed URL path.
+     * only the worker-signed URL path. The credentials name ONE R2 bucket (`s3.bucket`): the app builder's
+     * `.storage({ s3 })` hands them to the default bucket only, since a presigned URL for another bucket
+     * would be signed for the wrong one.
      */
     s3?: R2S3Credentials;
     /** HMAC secret used by the worker-signed URL helper. Required for signed URLs. */

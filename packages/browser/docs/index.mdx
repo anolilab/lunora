@@ -61,7 +61,11 @@ at startup and defeats this. A failed load rejects that call; the next one
 retries.
 
 Without that line every `ctx.browser` call throws — including the one the
-`browserTool` agent sandbox makes.
+`browserTool` agent sandbox makes. Codegen warns (`browser_not_configured`) when
+the app reads `ctx.browser` but configures no browser: no `.browser(...)` call on
+the `defineApp()` chain or in the `lunora.config` `app` hook, and no `browser`
+option passed to `createShardDO` in a custom worker entry. An `app` hook imported
+from another module is not scanned, so it never triggers the warning.
 
 Outside a Lunora action (worker entry, DO, queue handler), build the helper directly:
 

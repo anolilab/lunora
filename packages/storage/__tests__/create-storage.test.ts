@@ -1008,6 +1008,14 @@ describe("createStorage", () => {
             await expect(storage.getPresignedUrl("a/b.png")).rejects.toThrow(/s3.*credentials/u);
         });
 
+        it("says a non-default bucket has no s3 credentials, instead of signing for another bucket", async () => {
+            expect.assertions(1);
+
+            const storage = createStorage({ bucket: fakeBucket(), bucketName: "avatars" });
+
+            await expect(storage.getPresignedUrl("a/b.png")).rejects.toThrow(/bucket "avatars" has no `s3` credentials.*default bucket only/u);
+        });
+
         it("mints a native S3 presigned URL when s3 credentials are configured", async () => {
             expect.assertions(3);
 

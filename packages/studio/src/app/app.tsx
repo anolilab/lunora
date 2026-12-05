@@ -11,6 +11,7 @@ import { createStudioI18n, useT } from "../i18n/i18n-context";
 import { StudioI18nProvider } from "../i18n/i18n-provider";
 import { resolveOrigin } from "../lib/internal";
 import { withOperationRecording } from "../lib/recording-client";
+import { warnIfStylesheetMissing } from "../lib/stylesheet-check";
 import STUDIO_ROOT_CLASS from "../lib/theme-constants";
 import { loadToken, saveToken } from "../lib/token-storage";
 import { cn } from "../lib/utils";
@@ -142,6 +143,14 @@ const StudioShell = ({ basePath, clearToken, client, i18n, onTokenChange, rulesI
  * or `<Studio>` under your own provider instead.
  */
 const StudioApp = ({ adminToken, basePath, baseUrl, client: injectedClient, rulesInstalled, studio, locale }: StudioAppProps = {}): ReactElement => {
+    useEffect(
+        () =>
+            // Not gated on development: a production build inlines NODE_ENV and drops the branch, so a dev-only check would
+            // never reach an installed host. A test run has no stylesheet, so it is the one environment skipped.
+            process.env.NODE_ENV === "test" ? undefined : warnIfStylesheetMissing(),
+        [],
+    );
+
     // Seed from the prop, else a token persisted in a prior session (so a reload
     // doesn't force a re-paste). The prop wins when explicitly provided.
     const [token, setToken] = useState<string>(() => adminToken ?? loadToken());

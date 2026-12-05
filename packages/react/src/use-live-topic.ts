@@ -19,6 +19,8 @@ interface UseLiveTopicResult<Payload = unknown> {
 
 interface LiveTopicState {
     error: LiveStreamSubscribeError | undefined;
+    /** The client's `fetch` the value arrived through: a new one opens a new stream, as a new `key` does. */
+    fetch: typeof fetch | undefined;
     key: string;
     lastEvent: unknown;
 }
@@ -47,11 +49,11 @@ function useLiveTopic<Payload>(topic: LiveTopicRef<Payload>, options: UseLiveTop
     // Anything that changes which stream is opened lands in `connectionKey`; the callbacks are left
     // out so their identity never matters, and `stableWireKey` ignores property order, so the same
     // headers in a new order do not resubscribe.
-    const { headers, maxDelayMs, retryDelay, sessionKey, topic: wireTopic, url, withCredentials } = subscription;
+    const { fetch: configuredFetch, headers, maxDelayMs, retryDelay, sessionKey, topic: wireTopic, url, withCredentials } = subscription;
     const connectionKey = stableWireKey({ headers, maxDelayMs, retryDelay, sessionKey, topic: wireTopic, url, withCredentials });
 
     const [state, setState] = useState<LiveTopicState>();
-    const current = state?.key === connectionKey ? state : undefined;
+    const current = state?.key === connectionKey && state.fetch === configuredFetch ? state : undefined;
 
     // Latest options, so callback identity never re-runs the subscribe effect. Declared
     // before the subscribe effect, so it has already run when the subscription reads it.
@@ -68,14 +70,15 @@ function useLiveTopic<Payload>(topic: LiveTopicRef<Payload>, options: UseLiveTop
                 setState((previous) => {
                     return {
                         error,
+                        fetch: configuredFetch,
                         key: connectionKey,
-                        lastEvent: previous?.key === connectionKey ? previous.lastEvent : undefined,
+                        lastEvent: previous?.key === connectionKey && previous.fetch === configuredFetch ? previous.lastEvent : undefined,
                     };
                 });
                 latestRef.current.onError?.(error);
             },
             onEvent: (payload) => {
-                setState({ error: undefined, key: connectionKey, lastEvent: payload });
+                setState({ error: undefined, fetch: configuredFetch, key: connectionKey, lastEvent: payload });
                 latestRef.current.onEvent?.(payload);
             },
         });
@@ -86,8 +89,8 @@ function useLiveTopic<Payload>(topic: LiveTopicRef<Payload>, options: UseLiveTop
             // returns to this topic before the next event arrives.
             setState(undefined);
         };
-        // react-doctor-disable-next-line react-doctor/exhaustive-deps -- intentional: the subscription re-opens on `connectionKey`, a key over every connection field (url, topic, credentials, retry tuning, headers, sessionKey). The field values are read from `latestRef`, so a caller passing a fresh `headers` literal with the same content does not resubscribe. The callbacks are read through `latestRef` too, so their identity never resubscribes.
-    }, [connectionKey]);
+        // react-doctor-disable-next-line react-doctor/exhaustive-deps -- intentional: the subscription re-opens on `connectionKey`, a key over every connection field (url, topic, credentials, retry tuning, headers, sessionKey), and on the client's configured `fetch`, which is a function and so cannot be part of the key. The field values are read from `latestRef`, so a caller passing a fresh `headers` literal with the same content does not resubscribe. The callbacks are read through `latestRef` too, so their identity never resubscribes.
+    }, [connectionKey, configuredFetch]);
 
     return { error: current?.error, lastEvent: current?.lastEvent as Payload | undefined };
 }

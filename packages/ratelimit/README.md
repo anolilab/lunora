@@ -110,6 +110,8 @@ export const login = action.action(async ({ ctx, args }) => {
 });
 ```
 
+`RateLimitError` carries the same `data.retryAfterMs` hint as the middleware (rounded up, and absent for a deny-list hit even when `retryAfter` is finite, since it never clears), so a client of a handler that throws it knows when to retry.
+
 For durable per-DO state inside a procedure, back the limiter with a Lunora
 table via `dbRateLimit(config, name, options)`, or supply a `store`
 (`createSqlStore` / `createDbStore`). `createMemoryStore` stays the default —

@@ -534,16 +534,33 @@ const pumpBufferedSseBody = async (
 };
 
 /**
- * The status error for a non-2xx stream response whose body is the flat `{ code, error, why }`
+ * The error's wire-encoded `data` (a rate limit's `retryAfterMs` among it). A payload that does not decode is kept
+ * as sent rather than thrown: the attempt's catch would read the throw as a dropped connection and lose the server's
+ * code and status, and dropping it would hide the hint the server sent.
+ */
+const decodeErrorData = (data: unknown): unknown => {
+    if (data === undefined) {
+        return undefined;
+    }
+
+    try {
+        return decodeWire(data);
+    } catch {
+        return data;
+    }
+};
+
+/**
+ * The status error for a non-2xx stream response whose body is the flat `{ code, error, why, data? }`
  * envelope the HTTP routes send before a stream opens. It keeps the status code and carries the
- * server's message and `why`. `undefined` for any other body, so the caller keeps its generic status error.
+ * server's message, `why` and `data`. `undefined` for any other body, so the caller keeps its generic status error.
  */
 const statusErrorOf = (body: unknown, status: number): LunoraError | undefined => {
     if (typeof body !== "object" || body === null) {
         return undefined;
     }
 
-    const { code, error, why } = body as { code?: unknown; error?: unknown; why?: unknown };
+    const { code, data, error, why } = body as { code?: unknown; data?: unknown; error?: unknown; why?: unknown };
 
     if (typeof code !== "string" || typeof error !== "string") {
         return undefined;
@@ -551,6 +568,7 @@ const statusErrorOf = (body: unknown, status: number): LunoraError | undefined =
 
     // The code stays `HTTP_STREAM_STATUS`, which callers branch on; the server's code rides in the message.
     return new LunoraError("HTTP_STREAM_STATUS", `httpStream: request failed (status ${status.toString()}, ${code}): ${error}`, {
+        data: decodeErrorData(data),
         status,
         why: typeof why === "string" ? why : undefined,
     });

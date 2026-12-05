@@ -195,14 +195,34 @@ const errorResponse = (error: unknown): Response => {
     // through to the rethrow below, which escapes hono as a bare
     // `500 text/plain` — losing the code, status, hint and `data`.
     if (isLunoraError(error)) {
-        const { body, redacted, status } = toErrorBody(error, { fallbackCode: "INTERNAL_SERVER_ERROR", redactedMessage: "Internal error" });
+        // `data` goes out wire-encoded, as an RPC error's does: it is how a 429 tells the caller how long to wait.
+        // Data the codec refuses (a cycle, a class instance) is left out rather than losing the code and status.
+        const { body, redacted, status } = toErrorBody(error, {
+            encodeData: (data) => {
+                try {
+                    return encodeWire(data);
+                } catch {
+                    return undefined;
+                }
+            },
+            fallbackCode: "INTERNAL_SERVER_ERROR",
+            redactedMessage: "Internal error",
+        });
 
         if (redacted) {
             // eslint-disable-next-line no-console -- log internal errors server-side; never echo raw details to the client
             console.error("[lunora] http action error (redacted on the wire):", error);
         }
 
-        return Response.json({ code: body.code, error: body.message, ...(body.why === undefined ? {} : { why: body.why }) }, { status });
+        return Response.json(
+            {
+                code: body.code,
+                ...(body.data === undefined ? {} : { data: body.data }),
+                error: body.message,
+                ...(body.why === undefined ? {} : { why: body.why }),
+            },
+            { status },
+        );
     }
 
     throw error;

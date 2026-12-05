@@ -38,6 +38,7 @@ describe("discoverPlatformSignals", () => {
         );
 
         expect(signals()).toStrictEqual({
+            browserConfigured: false,
             containerEgressPolicy: false,
             deliveryAuthorization: false,
             durableStreams: false,

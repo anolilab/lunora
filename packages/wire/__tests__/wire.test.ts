@@ -146,6 +146,26 @@ describe("needsWireEncoding and toJSON", () => {
     });
 });
 
+describe("encodeWire and function-valued fields", () => {
+    it("drops a function field, so a later JSON.stringify never calls its toJSON", () => {
+        expect.assertions(3);
+
+        const value = { kept: 1, toJSON: () => "replaced" };
+
+        expect(encodeWire(value)).toStrictEqual({ kept: 1 });
+        expect(JSON.stringify(encodeWire(value))).toBe('{"kept":1}');
+        expect(encodeWire({ nested: { callback: () => 1, kept: true } })).toStrictEqual({ nested: { kept: true } });
+    });
+
+    it("drops a function-valued own property of an Error too", () => {
+        expect.assertions(1);
+
+        const error = Object.assign(new Error("boom"), { code: "E1", toJSON: () => "replaced" });
+
+        expect(JSON.stringify(encodeWire(error))).toBe(JSON.stringify([WIRE_TAG, "error", "Error", "boom", { code: "E1" }]));
+    });
+});
+
 describe("needsWireEncoding and array accessors", () => {
     it("sends an array with a getter element to the encoder without running the getter", () => {
         expect.assertions(2);

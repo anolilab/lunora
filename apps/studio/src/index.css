@@ -21,6 +21,13 @@
    while developing the studio here. */
 @source "../../../packages/studio/src";
 
+/* The marker the library's styles.css sets, so the studio's missing-stylesheet check sees this full build too. */
+@layer base {
+    :root {
+        --lunora-studio-styles: loaded;
+    }
+}
+
 /* This dev app upgrades the system stack to Geist (the library CSS stays
    asset-free). Overrides the --font-sans imported from theme.css. */
 @theme inline {

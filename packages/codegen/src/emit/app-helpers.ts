@@ -312,6 +312,9 @@ const buildStorageHelpers = (hasStorage: boolean): string =>
      * outright. Hence \`"default"\` for the bare \`ctx.storage\` bucket and the
      * \`buckets\` key for every other.
      *
+     * \`s3\` goes to the default bucket only: \`.storage({ s3 })\` names ONE R2 bucket, so signing a presigned
+     * URL with it for any other bucket would mint a URL for the wrong one.
+     *
      * \`origin\` is the request's own origin, the base when no \`publicBaseUrl\` is
      * declared.
      */
@@ -324,7 +327,7 @@ const buildStorageHelpers = (hasStorage: boolean): string =>
             bucket,
             bucketName,
             ...(publicBaseUrl === undefined ? {} : { publicBaseUrl }),
-            ...(s3 === undefined ? {} : { s3 }),
+            ...(s3 === undefined || bucketName !== "default" ? {} : { s3 }),
             ...(signingSecret === undefined ? {} : { signingSecret }),
         });
     }

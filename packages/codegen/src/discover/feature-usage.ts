@@ -720,30 +720,40 @@ const CONTEXT_HELPER_PATTERN = new RegExp(
  */
 const mayReadCapabilityContext = (code: string): boolean => CONTEXT_PATTERN.test(code) && CONTEXT_HELPER_PATTERN.test(code);
 
-/**
- * Detect code-usage of every package-backed feature across the function files
- * under `lunora/`: the files' signals folded once, judged by
- * {@link capabilitiesUsedBy}. The result feeds both worker gating (`ai` /
- * `payments`) and — via `buildStudioFeatures` — the studio nav.
- */
-const discoverFeatureUsage = (project: Project, lunoraDirectory: string): FeatureUsage => {
+/** The capability signals of every function file under `lunora/`, folded into one. */
+const discoverCapabilitySignals = (project: Project, lunoraDirectory: string): SourceCapabilitySignals => {
     const scope = createTargetScope();
-    const signals = foldCapabilitySignals(
+
+    return foldCapabilitySignals(
         listLunoraSourceFiles(lunoraDirectory).map((filePath) =>
             sourceCapabilitySignals(project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath), scope),
         ),
     );
+};
+
+/** Each capability's verdict under {@link capabilitiesUsedBy}, for folded signals. */
+const featureUsageOf = (signals: SourceCapabilitySignals): FeatureUsage => {
     const used = capabilitiesUsedBy(signals);
 
     // The one widening `Object.fromEntries` forces: its keys provably come from `CAPABILITIES`.
     return Object.fromEntries(CAPABILITIES.map(({ key }) => [key, used.has(key)] as const)) as FeatureUsage;
 };
 
+/**
+ * Detect code-usage of every package-backed feature across the function files
+ * under `lunora/`: the files' signals folded once, judged by
+ * {@link capabilitiesUsedBy}. The result feeds both worker gating (`ai` /
+ * `payments`) and — via `buildStudioFeatures` — the studio nav.
+ */
+const discoverFeatureUsage = (project: Project, lunoraDirectory: string): FeatureUsage => featureUsageOf(discoverCapabilitySignals(project, lunoraDirectory));
+
 export {
     capabilitiesUsedBy,
     contextPropertiesRead,
     createTargetScope,
+    discoverCapabilitySignals,
     discoverFeatureUsage,
+    featureUsageOf,
     fileWiresRequestSecretTool,
     foldCapabilitySignals,
     mayReadCapabilityContext,

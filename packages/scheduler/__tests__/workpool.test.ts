@@ -146,7 +146,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await enqueuePool(scheduler, "p", 2, 5);
         await scheduler.alarm();
@@ -165,7 +165,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await enqueuePool(scheduler, "p", 1, 3);
         await scheduler.alarm();
@@ -197,7 +197,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(1);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const dueAt = Date.now() - 1000;
 
         await scheduler.fetch(post("/schedule", { args: {}, functionPath: "job", maxConcurrency: 1, pool: "p", scheduledFor: dueAt }));
@@ -223,7 +223,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(2);
 
         const state = createFakeState();
-        const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new FailingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await enqueuePool(scheduler, "p", 1, 1);
         await scheduler.alarm();
@@ -239,7 +239,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         // Two slots; dispatch two jobs so both hold a slot, queue one more.
         await enqueuePool(scheduler, "p", 2, 3);
@@ -276,7 +276,7 @@ describe("schedulerDO — workpool concurrency", () => {
         });
 
         const now = Date.now();
-        const scheduler = new CompletingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" }, "job-A-key", "p");
+        const scheduler = new CompletingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" }, "job-A-key", "p");
 
         // Two due pooled jobs, B then C (B sorts earlier so it dispatches first).
         const bId = await scheduledId(
@@ -302,7 +302,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(2);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         // 1 slot, 2 jobs: one dispatched (holds the slot), one stays queued.
         const ids = await enqueuePool(scheduler, "p", 1, 2);
@@ -324,7 +324,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await enqueuePool(scheduler, "p", 2, 4);
         await scheduler.alarm();
@@ -342,7 +342,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(1);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const lone = "\uD800";
 
         await enqueuePool(scheduler, lone, 1, 2);
@@ -357,7 +357,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(5);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         // Pool "a": cap 2, 4 jobs -> 2 kicked (inFlight 2), 2 queued.
         await enqueuePool(scheduler, "a", 2, 4);
@@ -399,7 +399,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const queuedIn = async (pool: string): Promise<number> => queuedInPool(scheduler, pool);
 
         // `a:b` shares a textual prefix with `a`; a non-pooled job sits alongside both.
@@ -426,7 +426,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new FailingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const response = await scheduler.fetch(
             post("/schedule", { args: {}, functionPath: "job", pool: "p", retry: { baseMs: 0, maxAttempts: 1 }, scheduledFor: Date.now() - 1000 }),
         );
@@ -456,7 +456,7 @@ describe("schedulerDO — workpool concurrency", () => {
         state.storageMap.set(`t:${String(legacy.scheduledFor).padStart(15, "0")}:legacy1`, "legacy1");
         state.storageMap.set("pool:p", { inFlight: 0, maxConcurrency: 1, slots: [] });
 
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await expect(queuedInPool(scheduler, "p")).resolves.toBe(1);
     });
@@ -465,7 +465,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         const statusResponse = await scheduler.fetch(get("/status"));
         const status = await statusResponse.json<{ backlog: number; inFlight: number; pools: unknown[] }>();
@@ -515,7 +515,7 @@ describe("schedulerDO — configurable retry policy", () => {
         expect.assertions(2);
 
         const state = createFakeState();
-        const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new FailingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const id = await scheduledId(
             await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", retry: { maxAttempts: 2 }, scheduledFor: Date.now() - 1000 })),
         );
@@ -535,7 +535,7 @@ describe("schedulerDO — configurable retry policy", () => {
         expect.assertions(2);
 
         const state = createFakeState();
-        const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new FailingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await scheduler.fetch(
             post("/schedule", { args: {}, functionPath: "f", retry: { backoff: "linear", baseMs: 1000, maxAttempts: 10 }, scheduledFor: Date.now() - 1000 }),
@@ -556,7 +556,7 @@ describe("schedulerDO — configurable retry policy", () => {
         expect.assertions(1);
 
         const state = createFakeState();
-        const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new FailingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await scheduler.fetch(
             post("/schedule", {
@@ -581,7 +581,7 @@ describe("schedulerDO — configurable retry policy", () => {
         expect.assertions(1);
 
         const state = createFakeState();
-        const scheduler = new CountingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
+        const scheduler = new CountingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
         const id = await scheduledId(await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: Date.now() - 1000 })));
 
         // Exhaust the default budget.
@@ -719,7 +719,7 @@ describe("schedulerDO — a slot held by a still-running attempt", () => {
         expect.assertions(2);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const [id] = await enqueuePool(scheduler, "p", 1, 1);
 
         // Its earlier attempt still holds the only slot (declined, first attempt's receiver gone).
@@ -736,7 +736,7 @@ describe("schedulerDO — a slot held by a still-running attempt", () => {
         expect.assertions(4);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const schedule = async (): Promise<Response> =>
             scheduler.fetch(post("/schedule", { args: {}, functionPath: "job", id: "reused", maxConcurrency: 1, pool: "p", scheduledFor: Date.now() - 1000 }));
 
@@ -762,7 +762,7 @@ describe("schedulerDO — a slot held by a still-running attempt", () => {
         expect.assertions(2);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const held = await scheduledId(
             await scheduler.fetch(post("/schedule", { args: {}, functionPath: "job", maxConcurrency: 2, pool: "p", scheduledFor: Date.now() + 60_000 })),
         );
@@ -787,7 +787,7 @@ describe("schedulerDO — a slot held by a still-running attempt", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new DecliningScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new DecliningScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const [id] = await enqueuePool(scheduler, "p", 2, 1);
 
         await scheduler.alarm();
@@ -805,7 +805,7 @@ describe("schedulerDO — a slot held by a still-running attempt", () => {
         expect.assertions(2);
 
         const state = createFakeState();
-        const scheduler = new DecliningScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new DecliningScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const [id] = await enqueuePool(scheduler, "p", 2, 1);
 
         scheduler.cancelMidAttempt = true;
@@ -842,7 +842,7 @@ describe("schedulerDO — a failed re-fire through a slot it already holds", () 
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new FailingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const id = await scheduleHeld(scheduler, state);
 
         await scheduler.alarm();
@@ -857,7 +857,7 @@ describe("schedulerDO — a failed re-fire through a slot it already holds", () 
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new FailingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const id = await scheduleHeld(scheduler, state);
 
         await scheduler.alarm();
@@ -906,7 +906,7 @@ class ScriptedScheduler extends SchedulerDO {
 }
 
 describe("schedulerDO — a pool slot belongs to one scheduling, not to its id", () => {
-    const origin = { LUNORA_ORIGIN_URL: "https://app.test" };
+    const origin = { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" };
 
     const schedule = async (scheduler: SchedulerDO, maxConcurrency: number, id?: string): Promise<string> =>
         scheduledId(
@@ -1227,7 +1227,7 @@ describe("schedulerDO — a pool slot belongs to one scheduling, not to its id",
 });
 
 describe("schedulerDO — a slot whose attempt may still be running", () => {
-    const origin = { LUNORA_ORIGIN_URL: "https://app.test" };
+    const origin = { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" };
 
     const schedule = async (scheduler: SchedulerDO, body: Record<string, unknown> = {}): Promise<string> =>
         scheduledId(

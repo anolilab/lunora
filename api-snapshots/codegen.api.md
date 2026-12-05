@@ -749,7 +749,7 @@ interface PlatformDiagnostic {
     feature?: CapabilityKey;
     level: "error" | "warn";
     message: string;
-    name: "platform_live_stream_delivery_authorization" | "platform_socket_delivery_authorization" | "platform_undeclared_feature" | "platform_unknown_target" | "platform_unreadable_target" | "platform_unsupported_feature" | "platform_vector_dimensions_out_of_range";
+    name: "browser_not_configured" | "platform_live_stream_delivery_authorization" | "platform_socket_delivery_authorization" | "platform_undeclared_feature" | "platform_unknown_target" | "platform_unreadable_target" | "platform_unsupported_feature" | "platform_vector_dimensions_out_of_range";
     remediation: string;
     target: string;
 }
@@ -2374,7 +2374,7 @@ const CAPABILITY_ROWS: readonly [
         readonly serverCtxField: "\n    /** Browser Rendering (screenshots/PDF/scrape). Non-deterministic — available only in actions. */\n    readonly browser: import(\"@lunora/browser\").Browser;";
         readonly shardBinding: {
             readonly clientType: "Browser";
-            readonly missingMessage: "ctx.browser: provide a `browser` config thunk, e.g. `browser: (env) => createBrowser({ binding: env.BROWSER, playwright: () => import('@cloudflare/playwright') })`.";
+            readonly missingMessage: "ctx.browser: no browser helper is configured. Add `.browser((env) => createBrowser({ binding: env.BROWSER, playwright: () => import('@cloudflare/playwright') }))` to your defineApp() chain (or pass `browser` to createShardDO), and a `browser` binding named BROWSER to wrangler.jsonc.";
             readonly stubMethods: readonly [
                 "cancelCrawl",
                 "connect",

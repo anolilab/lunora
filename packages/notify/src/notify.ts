@@ -1,6 +1,7 @@
 import { LunoraError } from "@lunora/errors";
 import type { Notification, Provider, Receipt, SuccessReceipt } from "@visulima/notification";
 
+import { isDevelopmentEnvironment } from "../../../shared/dev-environment";
 import type { FcmTransport } from "./fcm-transport";
 import { assertFcmTarget, createFcmTransport } from "./fcm-transport";
 import { assertPushPayloadFits } from "./payload-size";
@@ -148,6 +149,22 @@ const runtimeFor = (definition: NotifyDefinition, env: NotifyEnv): NotifyRuntime
     return runtime;
 };
 
+/**
+ * A store whose every method rejects with the missing-`store` error. Stands in outside development, where the
+ * in-memory fallback would lose registrations; the error surfaces on the first call that needs a store.
+ */
+const refusingStore = (): SubscriptionStore => {
+    const refuse = (): Promise<never> =>
+        Promise.reject(
+            new LunoraError(
+                "INTERNAL",
+                "@lunora/notify: no `store` configured. Outside development the in-memory subscription store would lose every registration when the isolate recycles. Pass `store: (env) => d1SubscriptionStore(env.DB)` to defineNotify(...). Development is a WORKER_ENV (or CF_ENV, ENVIRONMENT, NODE_ENV) of `development`, `local` or `test`.",
+            ),
+        );
+
+    return { delete: refuse, deleteOwned: refuse, get: refuse, list: refuse, markStatus: refuse, put: refuse };
+};
+
 /** Options for {@link createNotify}. */
 export interface CreateNotifyOptions {
     /**
@@ -253,19 +270,27 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
     let { store } = runtime;
 
     if (store === undefined) {
-        // Reuse ONE in-memory store per isolate so registrations survive across
-        // requests; warn at most once (guarded on the per-isolate runtime).
-        runtime.fallbackStore ??= memorySubscriptionStore();
+        // The in-memory store is per isolate: another isolate, or this one after it recycles, has none of the
+        // registrations, so production sends would silently reach nobody. Refused on first store use rather than
+        // here: codegen builds the facades on every handler ctx, so throwing now would fail handlers that never
+        // push, and topic and condition sends need no store.
+        if (isDevelopmentEnvironment(env)) {
+            // Reuse ONE in-memory store per isolate so registrations survive across
+            // requests; warn at most once (guarded on the per-isolate runtime).
+            runtime.fallbackStore ??= memorySubscriptionStore();
 
-        if (!options.silent && !runtime.warnedNoStore) {
-            runtime.warnedNoStore = true;
-            // eslint-disable-next-line no-console -- one-time durability warning, mirrors other dev-store fallbacks
-            console.warn(
-                "@lunora/notify: no `store` configured — using a non-durable in-memory subscription store. Configure `store: (env) => d1SubscriptionStore(env.DB)` for production.",
-            );
+            if (!options.silent && !runtime.warnedNoStore) {
+                runtime.warnedNoStore = true;
+                // eslint-disable-next-line no-console -- one-time durability warning, mirrors other dev-store fallbacks
+                console.warn(
+                    "@lunora/notify: no `store` configured — using a non-durable in-memory subscription store. Configure `store: (env) => d1SubscriptionStore(env.DB)` for production.",
+                );
+            }
+
+            store = runtime.fallbackStore;
+        } else {
+            store = refusingStore();
         }
-
-        store = runtime.fallbackStore;
     }
 
     const subscriptionStore = store;

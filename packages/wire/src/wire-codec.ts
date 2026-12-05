@@ -390,9 +390,11 @@ const encodePlainObject = (source: Record<string, unknown>, depth: number): Reco
     for (const key of Object.keys(source)) {
         const field = source[key];
 
-        // Drop `undefined` fields (matches `JSON.stringify`, keeps pure-JSON
-        // objects byte-identical).
-        if (field !== undefined) {
+        // Drop `undefined` and function fields (matches `JSON.stringify`, keeps pure-JSON
+        // objects byte-identical). Copying a function would hand it to the later
+        // `JSON.stringify`, which calls a function-valued `toJSON` and so lets a
+        // field replace the whole object.
+        if (field !== undefined && typeof field !== "function") {
             // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion with encodeWire
             setField(result, key, encodeWire(field, depth));
         }
@@ -432,7 +434,8 @@ const encodeWire = (value: unknown, depth = 0): unknown => {
 
     if (typeof value !== "object") {
         // string, boolean — JSON-safe as-is. (function/symbol fall here too; they
-        // are not valid values and JSON.stringify would drop them — leave that.)
+        // are not valid values and JSON.stringify would drop them — leave that.
+        // An object FIELD that holds a function is dropped by `encodePlainObject`.)
         return value;
     }
 

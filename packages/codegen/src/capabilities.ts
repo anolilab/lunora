@@ -349,7 +349,7 @@ const CAPABILITY_ROWS = [
         shardBinding: {
             clientType: "Browser",
             missingMessage:
-                "ctx.browser: provide a `browser` config thunk, e.g. `browser: (env) => createBrowser({ binding: env.BROWSER, playwright: () => import('@cloudflare/playwright') })`.",
+                "ctx.browser: no browser helper is configured. Add `.browser((env) => createBrowser({ binding: env.BROWSER, playwright: () => import('@cloudflare/playwright') }))` to your defineApp() chain (or pass `browser` to createShardDO), and a `browser` binding named BROWSER to wrangler.jsonc.",
             stubMethods: ["cancelCrawl", "connect", "content", "crawl", "crawlResult", "launch", "pdf", "quickAction", "scrape", "screenshot", "sessions"],
         },
         tier: "action",

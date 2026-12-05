@@ -5,7 +5,7 @@ import type { ScheduledJobView, ScheduleRecord } from "../src/types";
 import { BlockingScheduler, post, scheduleDue } from "./blocking-scheduler";
 import { createFakeState } from "./fake-state";
 
-const env = { LUNORA_ORIGIN_URL: "https://app.test" };
+const env = { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" };
 
 /** Pin `Date.now()` only; timers and promises run for real. */
 const pinClock = (at: number): ((to: number) => void) => {

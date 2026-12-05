@@ -73,7 +73,7 @@ describe("createSchedulerHost", () => {
     it("reports a job's lifecycle state through get, against a real SchedulerDO", async () => {
         expect.assertions(3);
 
-        const durableObject = new SchedulerDO(createFakeState(), { LUNORA_ORIGIN_URL: "https://app.test" });
+        const durableObject = new SchedulerDO(createFakeState(), { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const stub = { fetch: async (url: string, init?: RequestInit) => durableObject.fetch(new Request(url, init)) };
         const host = createSchedulerHost({ namespace: { get: () => stub, idFromName: (name: string) => name } as never });
         const job = await host.schedule("jobs:cleanup", {}, { delayMs: 60_000 });

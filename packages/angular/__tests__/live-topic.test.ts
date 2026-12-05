@@ -15,8 +15,10 @@ const subscribeMock = vi.mocked(subscribeLiveTopic);
 
 const URL = "https://api.test/live/posts/connect";
 
-/** The client the stream's route is resolved against; only its URL is read. */
-const client = { url: "https://api.test" } as never;
+const clientFetch = (() => Promise.resolve(new Response())) as typeof fetch;
+
+/** The client the stream's route is resolved against; its URL and the fetch it was given are read. */
+const client = { configuredFetch: clientFetch, url: "https://api.test" } as never;
 
 /** A reference as `_generated/live.ts` hands one out, for the `posts` stream. */
 const ref = <Payload = unknown>(topic: string): LiveTopicRef<Payload> => {
@@ -53,7 +55,9 @@ describe(liveTopic, () => {
         });
 
         expect(subscribeMock).toHaveBeenCalledTimes(1);
-        expect(subscribeMock).toHaveBeenCalledWith(expect.objectContaining({ headers: { "x-tenant": "a" }, topic: "post:1", url: URL, withCredentials: true }));
+        expect(subscribeMock).toHaveBeenCalledWith(
+            expect.objectContaining({ fetch: clientFetch, headers: { "x-tenant": "a" }, topic: "post:1", url: URL, withCredentials: true }),
+        );
         expect(lastEvent()).toBeUndefined();
     });
 

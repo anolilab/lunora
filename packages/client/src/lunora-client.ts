@@ -726,6 +726,9 @@ class LunoraClient {
         return { defaultValue, key };
     }
 
+    /** The `fetch` the app passed in `options.fetch`, never the global default. Live topic streams read it so a streaming-capable fetch reaches them. */
+    public readonly configuredFetch: typeof fetch | undefined;
+
     public readonly url: string;
 
     public readonly wsUrl: string;
@@ -1374,6 +1377,7 @@ class LunoraClient {
         const authBase = options.authBasePath ?? DEFAULT_AUTH_BASE_PATH;
 
         this.authBasePath = authBase.endsWith("/") ? authBase.slice(0, -1) : authBase;
+        this.configuredFetch = options.fetch;
         this.fetchImpl = options.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : undefined);
         this.WebSocketImpl = options.WebSocket ?? (typeof WebSocket === "function" ? WebSocket : undefined);
         this.bookmark = options.bookmarkStorage ?? createInMemoryBookmarkStorage();
