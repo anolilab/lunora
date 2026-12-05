@@ -152,7 +152,7 @@ describe(watchPath, () => {
         expect.assertions(1);
 
         const add = vi.fn<(path: string) => void>();
-        const stub = { config: { root: "/app/web" }, watcher: { add } } as unknown as ViteDevServer;
+        const stub = { config: { root: "/app/web", server: {} }, watcher: { add } } as unknown as ViteDevServer;
 
         watchPath(stub, "/app/web/wrangler.jsonc");
         watchPath(stub, "/app/lunora/env.ts", ["/app/lunora"]);
@@ -162,5 +162,17 @@ describe(watchPath, () => {
         watchPath(stub, "/app/web/..lunora/env.ts");
 
         expect(add.mock.calls.map(([path]) => path)).toStrictEqual(["/app/wrangler.jsonc", "/app/web-old/wrangler.jsonc"]);
+    });
+
+    it("still adds a path inside the root when a bounded watch depth stops the root's watch short of it", () => {
+        expect.assertions(1);
+
+        const add = vi.fn<(path: string) => void>();
+        const stub = { config: { root: "/app", server: { watch: { depth: 0 } } }, watcher: { add } } as unknown as ViteDevServer;
+
+        watchPath(stub, "/app/src");
+        watchPath(stub, "/app/lunora/env.ts", ["/app/lunora"]);
+
+        expect(add.mock.calls.map(([path]) => path)).toStrictEqual(["/app/src"]);
     });
 });
