@@ -2180,19 +2180,20 @@ describe("subscriptionListDeltas", () => {
     it("serializes each next row exactly once per refresh (no double JSON.stringify per row)", () => {
         expect.assertions(2);
 
-        // Spy on each next row's serialization via a counting `toJSON`. Both the
+        // Spy on each next row's serialization via a counting getter: every
+        // serialization reads `text` once. (Not a `toJSON`: the wire codec drops
+        // function-valued fields, so one would never be called.) Both the
         // change-detection compare and the frame body must reuse a single
-        // fingerprint, so each row's `toJSON` fires exactly once.
+        // fingerprint, so each row's getter fires exactly once.
         const counts: Record<string, number> = { a: 0, c: 0 };
-        const countingRow = (id: string, rest: Record<string, unknown>): Record<string, unknown> => {
+        const countingRow = (id: string, text: string): Record<string, unknown> => {
             return {
                 _creationTime: 1,
                 _id: id,
-                ...rest,
-                toJSON() {
+                get text() {
                     counts[id] = (counts[id] ?? 0) + 1;
 
-                    return { _creationTime: 1, _id: id, ...rest };
+                    return text;
                 },
             };
         };
@@ -2200,7 +2201,7 @@ describe("subscriptionListDeltas", () => {
         // `a` survives with a body change (update path, runs the compare);
         // `c` is brand new (insert path, no compare). Both must be stringified once.
         const prev = JSON.stringify([row("a", { text: "old" })]);
-        const next = [countingRow("a", { text: "new" }), countingRow("c", { text: "fresh" })];
+        const next = [countingRow("a", "new"), countingRow("c", "fresh")];
 
         const frames: string[] = [];
 
