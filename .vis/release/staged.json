@@ -3,6 +3,10 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-05T20:19:36.120Z",
+      "key": "@lunora/codegen@1.0.0-alpha.461"
+    },
+    {
       "at": "2026-12-05T15:53:36.073Z",
       "key": "@lunora/vite@1.0.0-alpha.436"
     },
@@ -397,12 +401,8 @@
     {
       "at": "2026-12-01T19:12:14.715Z",
       "key": "@lunora/auth@1.0.0-alpha.283"
-    },
-    {
-      "at": "2026-12-01T19:12:14.715Z",
-      "key": "@lunora/container@1.0.0-alpha.110"
     }
   ],
-  "updatedAt": "2026-12-05T15:53:36.074Z",
+  "updatedAt": "2026-12-05T20:19:36.120Z",
   "version": 1
 }
