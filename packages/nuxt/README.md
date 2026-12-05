@@ -79,13 +79,16 @@ export { ShardDO } from "./lunora/server";
 `lunora/server.ts` is your built Lunora app (`defineApp().build()`) — its default
 export is the worker (a `fetch` entrypoint), and it re-exports `ShardDO`. The
 module aliases the `#lunora/app` virtual to it (configurable via the `lunora.appEntry`
-option, default `~/lunora/server`) and serves it at the `/_lunora/**` route.
+option, default `~~/lunora/server`) and serves it at the `/_lunora/**` route.
 
 ## Options
 
-| Option     | Default           | Description                                               |
-| ---------- | ----------------- | --------------------------------------------------------- |
-| `appEntry` | `~/lunora/server` | Module specifier of the Lunora app entry (`#lunora/app`). |
+| Option     | Default            | Description                                               |
+| ---------- | ------------------ | --------------------------------------------------------- |
+| `appEntry` | `~~/lunora/server` | Module specifier of the Lunora app entry (`#lunora/app`). |
+
+`~~` is the project root. An entry that lives under `srcDir` (`app/lunora/server`
+on Nuxt 4) sets `lunora: { appEntry: "~/lunora/server" }`.
 
 The `/_lunora/**` mount is fixed: the worker routes on those exact paths and the
 generated client calls them.

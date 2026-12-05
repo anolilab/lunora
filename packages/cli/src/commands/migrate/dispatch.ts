@@ -55,9 +55,10 @@ const dispatchGenerate = (context: MigrateDispatchContext): CommandResult<Migrat
 
 /** `migrate d1-to-hyperdrive | hyperdrive-to-d1`: copy `.global()` data between two deployments. */
 const dispatchBackend = async (context: MigrateDispatchContext, direction: MigrateBackendDirection): Promise<CommandResult<MigrateCommandData>> => {
-    const { logger, options } = context;
+    const { cwd, logger, options } = context;
     const result = await runMigrateBackendCommand({
         batchSize: options.batchSize,
+        cwd,
         direction,
         fromToken: options.fromToken ?? options.token,
         fromUrl: options.fromUrl ?? options.url,

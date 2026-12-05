@@ -168,7 +168,8 @@ type LunoraNuxtModule = typeof defineNuxtModule<ModuleOptions> extends {
 
 const lunoraNuxtModule: LunoraNuxtModule = defineNuxtModule<ModuleOptions>({
     defaults: {
-        appEntry: "~/lunora/server",
+        // `~~` is the rootDir: Nuxt 4 moves srcDir to `app/`, where `~/lunora/server` would not exist.
+        appEntry: "~~/lunora/server",
     },
     meta: {
         configKey: "lunora",

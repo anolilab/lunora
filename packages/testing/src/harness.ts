@@ -147,9 +147,12 @@ interface LunoraTestOptions {
      * `ctx.scheduler.runAfter` / `ctx.scheduler.runAt`) to the corresponding
      * registered function object.
      *
-     * Only required if your handlers schedule work. Scheduled jobs for paths
-     * NOT listed here produce a `console.warn` at dispatch time (matching prod
-     * behaviour for unknown paths).
+     * Only required if your handlers schedule work. A scheduled job whose path
+     * is NOT listed here fails with `FUNCTION_NOT_FOUND` when it comes due, as
+     * in production. It is retried with backoff on the virtual clock, and once
+     * the retry budget is spent the error is recorded on `t.scheduler.failures()`
+     * and re-thrown from `advance` / `runPending`, unless they were called with
+     * `{ throwOnError: false }`.
      * @example
      * ```ts
      * const t = lunoraTest(schema, {
@@ -883,7 +886,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             db: database,
             env: options?.env,
             // Use the injected fetch when provided; fall back to the v1 stub otherwise.
-            fetch: options?.fetch ?? (stubProxy("fetch") as ActionCtx["fetch"]),
+            fetch: options?.fetch ?? (stubProxy("fetch", "fetch") as ActionCtx["fetch"]),
             log: noopLog,
             metrics: noopMetrics,
             get now(): number {

@@ -194,6 +194,14 @@ describe("lunoraTest", () => {
         await expect(t.mutation(touchStorage, {})).rejects.toThrow("ctx.storage is not available in the in-memory @lunora/testing harness (v1)");
     });
 
+    it("tells the caller what to do instead when a surface has no fake and no option", async () => {
+        expect.assertions(1);
+
+        const t = start();
+
+        await expect(t.mutation(touchStorage, {})).rejects.toThrow(/running worker/u);
+    });
+
     it("rejects an internal function called on the external surface", async () => {
         expect.assertions(2);
 

@@ -409,6 +409,28 @@ const discoverKnownTables = (cwd: string): string[] => {
 };
 
 /**
+ * The `.global()` tables declared in `lunora/schema.ts` (either backend), or `undefined` when the schema
+ * is missing or unparsable. Distinct from an empty list: "no schema" must not read as "nothing to move".
+ */
+const discoverGlobalTables = (cwd: string): string[] | undefined => {
+    const schemaPath = join(cwd, "lunora", "schema.ts");
+
+    if (!existsSync(schemaPath)) {
+        return undefined;
+    }
+
+    try {
+        const project = new Project({ skipAddingFilesFromTsConfig: true });
+
+        return discoverSchema(project, schemaPath, cwd)
+            .tables.filter((table) => table.shardMode === "global")
+            .map((table) => table.name);
+    } catch {
+        return undefined;
+    }
+};
+
+/**
  * Default interactive table prompt: a numbered pick over the schema's known
  * tables when any were discovered, else a free-text question.
  */
@@ -794,6 +816,8 @@ type MigrateBackendDirection = "d1-to-hyperdrive" | "hyperdrive-to-d1";
 
 interface MigrateBackendOptions {
     batchSize?: number;
+    /** Project root whose `lunora/schema.ts` names the `.global()` tables moved when `tables` is omitted. Defaults to the cwd. */
+    cwd?: string;
     /** Which way the `.global()` data moves; also picks the backend names the log lines use. */
     direction: MigrateBackendDirection;
     /** Injected fetch (tests); defaults to the global `fetch` inside the export/import helpers. */
@@ -807,7 +831,7 @@ interface MigrateBackendOptions {
     prod?: boolean;
     /** Overwrite rows the target already holds instead of reporting them as conflicts. */
     replace?: boolean;
-    /** Comma-separated `.global()` tables to move; omit to move every table, shard-local ones included (required with `replace`). */
+    /** Comma-separated `.global()` tables to move. Required: without it the command refuses and suggests the tables `lunora/schema.ts` declares. */
     tables?: string;
     toToken?: string;
     /** Target deployment. Defaults to `--url`/localhost. */
@@ -851,6 +875,42 @@ const shortfallWarning = (replace: boolean, counts: { exported: number; inserted
 const copyMode = (replace: boolean | undefined): ImportMode => (replace === true ? "upsert" : "append");
 
 /**
+ * The table list for the export, which the caller must name. An export with no list also carries
+ * shard-local rows, and static discovery cannot see every `.global()` table (one built by a function
+ * spread such as `...authTables(options)`, or added by a package extension), so a list the command
+ * picked itself could silently leave tables behind while the run reports success. The discovered
+ * tables are offered as a starting point instead.
+ */
+const resolveBackendTables = (options: MigrateBackendOptions): { tables: string } | { error: string } => {
+    // Parsed as the export parses it: a list such as "," that names no table would otherwise pass here
+    // and reach the export as "every table".
+    const named = (options.tables ?? "")
+        .split(",")
+        .map((table) => table.trim())
+        .filter((table) => table !== "");
+
+    if (named.length > 0) {
+        return { tables: named.join(",") };
+    }
+
+    if (options.replace === true) {
+        return {
+            error: "--replace needs --tables naming the .global() tables to move: an export without a table list also carries shard-local rows, and --replace would overwrite them in the target",
+        };
+    }
+
+    const discovered = discoverGlobalTables(options.cwd ?? process.cwd());
+    const suggestion =
+        discovered === undefined || discovered.length === 0
+            ? ""
+            : ` lunora/schema.ts declares ${discovered.join(", ")}; add any .global() table it builds through a function or a package extension.`;
+
+    return {
+        error: `pass --tables naming every .global() table to move: without it the export also carries shard-local rows.${suggestion}`,
+    };
+};
+
+/**
  * `lunora migrate d1-to-hyperdrive` — copy `.global()` table data from a
  * D1-backed deployment into a Hyperdrive-backed one; `hyperdrive-to-d1` is the
  * rollback. Export/import is direction-agnostic: the target's
@@ -891,16 +951,15 @@ const runMigrateBackendCommand = async (options: MigrateBackendOptions): Promise
         return { bytes: 0, code: EXIT_CODE.USAGE, error, exported: 0, imported: 0, replaced: 0 };
     }
 
-    // An export with no table list also carries every shard-local table, so `--replace` would overwrite
-    // the target's shard rows with the source's copies. This command promises to move `.global()` data only.
-    if (options.replace === true && (options.tables === undefined || options.tables.trim() === "")) {
-        const error =
-            "--replace needs --tables naming the .global() tables to move: an export without a table list also carries shard-local rows, and --replace would overwrite them in the target";
+    const resolved = resolveBackendTables(options);
 
-        logger.error(error);
+    if ("error" in resolved) {
+        logger.error(resolved.error);
 
-        return { bytes: 0, code: EXIT_CODE.USAGE, error, exported: 0, imported: 0, replaced: 0 };
+        return { bytes: 0, code: EXIT_CODE.USAGE, error: resolved.error, exported: 0, imported: 0, replaced: 0 };
     }
+
+    const { tables } = resolved;
 
     // When no --out is given, stage the (plaintext, cross-tenant) dump inside a
     // private 0700 temp dir so other local users can't read it through /tmp.
@@ -915,7 +974,7 @@ const runMigrateBackendCommand = async (options: MigrateBackendOptions): Promise
             logger,
             out: dumpPath,
             prod: options.prod,
-            tables: options.tables,
+            tables,
             token: options.fromToken,
             url: fromUrl,
         });

@@ -86,9 +86,9 @@ the `/_lunora/**` route.
 
 ### Options
 
-| Option     | Default           | Description                                               |
-| ---------- | ----------------- | --------------------------------------------------------- |
-| `appEntry` | `~/lunora/server` | Module specifier of the Lunora app entry (`#lunora/app`). |
+| Option     | Default            | Description                                               |
+| ---------- | ------------------ | --------------------------------------------------------- |
+| `appEntry` | `~~/lunora/server` | Module specifier of the Lunora app entry (`#lunora/app`). |
 
 The `/_lunora/**` mount is fixed: the worker routes on those exact paths and the
 generated client calls them.
@@ -96,7 +96,7 @@ generated client calls them.
 ```ts title="nuxt.config.ts"
 export default defineNuxtConfig({
     modules: ["@lunora/nuxt"],
-    lunora: { appEntry: "~/server/lunora-app" },
+    lunora: { appEntry: "~~/server/lunora-app" },
 });
 ```
 

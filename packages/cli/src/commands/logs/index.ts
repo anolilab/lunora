@@ -54,7 +54,7 @@ const logsCommand: Command = {
         { description: "durable: trace-id filter", name: "trace-id", type: String },
         { description: "durable: shard-key filter", name: "shard-key", type: String },
         { description: "durable: user-id filter", name: "user-id", type: String },
-        { description: "durable: max rows (clamped to 1–10000; default 500)", name: "limit", type: String },
+        { description: "durable: max rows (clamped to 1–10000; default 500)", name: "limit", type: Number },
         {
             description:
                 "durable: resume after a prior page — the opaque cursor token printed by the previous page (bare epoch-millis also accepted for back-compat)",
@@ -74,7 +74,7 @@ export type LogsOptions = CreateOptions<{
     format: string | undefined;
     "function-prefix": string | undefined;
     level: string | undefined;
-    limit: string | undefined;
+    limit: number | undefined;
     local: boolean | undefined;
     "min-level": string | undefined;
     namespace: string | undefined;

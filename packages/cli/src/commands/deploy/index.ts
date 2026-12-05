@@ -76,7 +76,7 @@ const deployCommand: Command = {
         },
         { description: "Admin bearer token for --migrate (falls back to LUNORA_ADMIN_TOKEN)", name: "migrate-token", type: String },
         {
-            description: "Worker URL for --migrate (REQUIRED with --migrate; the deploy target URL is not captured automatically)",
+            description: "Worker URL for --migrate (falls back to the project link recorded for --env; the deploy target URL is not captured automatically)",
             name: "migrate-url",
             type: String,
         },

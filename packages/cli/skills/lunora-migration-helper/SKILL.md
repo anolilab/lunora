@@ -202,10 +202,12 @@ narrowing change with `--allow-schema-drift` rather than a no-op migration.
 ### Moving a dataset from D1 to Hyperdrive
 
 ```bash
-lunora migrate d1-to-hyperdrive --from-url https://old-worker --to-url https://new-worker
+lunora migrate d1-to-hyperdrive --from-url https://old-worker --to-url https://new-worker --tables settings,orders
 ```
 
-`--tables a,b` limits it to some tables, and `--out <path>` keeps the
+`--tables a,b` names the `.global()` tables to move and is required: the command
+suggests the ones `lunora/schema.ts` declares, but a table built by a function or a
+package extension has to be added by hand. `--out <path>` keeps the
 intermediate NDJSON dump. `lunora migrate hyperdrive-to-d1` takes the same
 flags and moves the data back, for a rollback. Both are insert-only by default:
 a row whose `_id` already exists in the target is reported as a conflict and
