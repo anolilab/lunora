@@ -133,6 +133,52 @@ describe("ctx.browser without a browser thunk, through runCodegen", () => {
         expect(flagged({ "shot.ts": USES_BROWSER }, entry)).toStrictEqual([]);
     });
 
+    it("stays quiet when a hand-written worker passes createShardDO a browser thunk, and warns without one", () => {
+        expect.assertions(2);
+
+        const entry = join(workdir, "worker.ts");
+        const worker = (options: string): string =>
+            `import { createBrowser } from "@lunora/browser";\nimport { createShardDO } from "./lunora/_generated/shard";\n\nexport const ShardDO = createShardDO(${options});\n`;
+
+        writeFileSync(
+            entry,
+            worker('{ browser: (env) => createBrowser({ binding: env.BROWSER, playwright: () => import("@cloudflare/playwright") }) }'),
+            "utf8",
+        );
+
+        expect(flagged({ "shot.ts": USES_BROWSER }, entry)).toStrictEqual([]);
+
+        writeFileSync(entry, worker("{}"), "utf8");
+
+        expect(flagged({ "shot.ts": USES_BROWSER }, entry)).toStrictEqual(["warn"]);
+    });
+
+    it("stays quiet when the lunora.config app hook is imported from another module", () => {
+        expect.assertions(2);
+
+        const config = join(workdir, "lunora.config.ts");
+
+        writeFileSync(config, `import { configureApp } from "./src/configure-app";\n\nexport default {\n    app: configureApp,\n};\n`, "utf8");
+
+        expect(flagged({ "shot.ts": USES_BROWSER })).toStrictEqual([]);
+
+        writeFileSync(config, `import { app } from "./src/configure-app";\n\nexport default {\n    app,\n};\n`, "utf8");
+
+        expect(flagged({ "shot.ts": USES_BROWSER })).toStrictEqual([]);
+    });
+
+    it("stays quiet when a helper inside the app hook binds the same name as its caller", () => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(workdir, "lunora.config.js"),
+            `export default {\n    app(app) {\n        function pick() {\n            const builder = app;\n\n            return builder;\n        }\n\n        const builder = pick();\n\n        return builder.browser(() => undefined);\n    },\n};\n`,
+            "utf8",
+        );
+
+        expect(flagged({ "shot.ts": USES_BROWSER })).toStrictEqual([]);
+    });
+
     it("stays quiet when the app builds its own browser with createBrowser and never reads ctx.browser", () => {
         expect.assertions(1);
 

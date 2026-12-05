@@ -662,7 +662,7 @@ export const createStorage = (options: LunoraStorageOptions): Storage => {
                 "INTERNAL",
                 options.bucketName === "default"
                     ? "@lunora/storage: `s3` credentials are required for getPresignedUrl() — pass { accountId, accessKeyId, secretAccessKey, bucket }"
-                    : `@lunora/storage: bucket "${options.bucketName}" has no \`s3\` credentials for getPresignedUrl(). Build it with createStorage({ s3: { accountId, accessKeyId, secretAccessKey, bucket } }) for its own R2 bucket name; an app builder's \`.storage({ s3 })\` covers the default bucket only.`,
+                    : `@lunora/storage: bucket "${options.bucketName}" has no \`s3\` credentials for getPresignedUrl(). Build it with createStorage({ bucket, bucketName: "${options.bucketName}", s3: { accountId, accessKeyId, secretAccessKey, bucket: "<r2-bucket-name>" } }); an app builder's \`.storage({ s3 })\` covers the default bucket only.`,
             );
         }
 

@@ -122,6 +122,7 @@ const declaresKey = (node: Node | undefined, keys: ReadonlySet<string>): boolean
 
 const DURABLE_KEY = new Set(["durable"]);
 const ROLLBACK_KEY = new Set(["rollback"]);
+const BROWSER_KEY = new Set(["browser"]);
 
 /** The called function's name: `stream`, `defineStep`, also through a namespace (`workflow.defineStep`). */
 const calleeName = (call: CallExpression): string => {
@@ -309,12 +310,6 @@ const isAppBuilderReceiver = (sourceFile: SourceFile, receiver: Node | undefined
 
     const name = root.getText();
 
-    if (seen.has(name)) {
-        return false;
-    }
-
-    seen.add(name);
-
     for (const scope of root.getAncestors()) {
         if (Node.isParametered(scope) && scope.getParameters().some((parameter) => parameter.getName() === name)) {
             return isAppHookFunction(scope);
@@ -323,6 +318,15 @@ const isAppBuilderReceiver = (sourceFile: SourceFile, receiver: Node | undefined
         const values = boundValues(scope, name, root);
 
         if (values !== undefined) {
+            // By binding, not spelling: a helper's own `builder` is not the outer `builder` that calls it.
+            const binding = `${String(scope.getStart())}:${name}`;
+
+            if (seen.has(binding)) {
+                return false;
+            }
+
+            seen.add(binding);
+
             // A copy per value: two returns of the same builder variable are not a cycle.
             return values.length > 0 && values.every((value) => isAppBuilderReceiver(sourceFile, value, new Set(seen)));
         }
@@ -345,6 +349,8 @@ const SIGNAL_CALLS: ReadonlyMap<string, { keys: ReadonlySet<string>; signal: Exc
     ["defineContainer", { keys: EGRESS_POLICY_KEYS, signal: "containerEgressPolicy" }],
     // `defineStep(name, { handler, rollback })` — the compensation
     // `@lunora/workflow` forwards to the host's `step.do`.
+    // A hand-written worker hands `createShardDO` the thunk the builder's `.browser(...)` would otherwise emit.
+    ["createShardDO", { keys: BROWSER_KEY, signal: "browserConfigured" }],
     ["defineStep", { keys: ROLLBACK_KEY, signal: "workflowRollback" }],
     ["stream", { keys: DURABLE_KEY, signal: "durableStreams" }],
 ] as const);
@@ -377,6 +383,35 @@ const declarationSignal = (sourceFile: SourceFile, call: CallExpression): keyof 
     return DECLARATION_SIGNALS[name] ?? (isDeliveryAuthorizationCall(sourceFile, call) ? "deliveryAuthorization" : undefined);
 };
 
+/** The local names a file's imports bind: `import a, { b as c } from …` and `import * as d from …`. */
+const importedNames = (file: SourceFile): Set<string> =>
+    new Set(
+        file
+            .getImportDeclarations()
+            .flatMap((declaration) => [
+                declaration.getDefaultImport(),
+                declaration.getNamespaceImport(),
+                ...declaration.getNamedImports().map((specifier) => specifier.getAliasNode() ?? specifier.getNameNode()),
+            ])
+            .flatMap((node) => (node === undefined ? [] : [node.getText()])),
+    );
+
+/**
+ * True when the config's `app` hook is imported (`app: configureApp`, `{ app }`), so the builder calls it makes sit
+ * in a module this scan does not read. Nothing can be said about them, so they must not read as absent.
+ */
+const isAppHookImported = (configFile: SourceFile): boolean => {
+    const imported = importedNames(configFile);
+
+    return (
+        configFile
+            .getDescendantsOfKind(SyntaxKind.PropertyAssignment)
+            .some((property) => propertyKeyName(property) === APP_HOOK_KEY && imported.has(chainRootOf(property.getInitializer())?.getText() ?? "")) ||
+        (imported.has(APP_HOOK_KEY) &&
+            configFile.getDescendantsOfKind(SyntaxKind.ShorthandPropertyAssignment).some((property) => propertyKeyName(property) === APP_HOOK_KEY))
+    );
+};
+
 /**
  * The `app` hook lives in `lunora.config.*` at the project root, and a worker entry may sit outside `lunora/`
  * too, so the source walk never reaches either. Only the builder calls are read here: the name-only declarations
@@ -396,7 +431,9 @@ const readOutsideFileSignals = (project: Project, outsideFile: string): Pick<Pla
     const configCalls = configFile.getDescendantsOfKind(SyntaxKind.CallExpression);
 
     return {
-        browserConfigured: configCalls.some((call) => isAppBuilderCall(configFile, call, "browser")),
+        browserConfigured:
+            isAppHookImported(configFile) ||
+            configCalls.some((call) => isAppBuilderCall(configFile, call, "browser") || callSignal(configFile, call) === "browserConfigured"),
         deliveryAuthorization: configCalls.some((call) => isDeliveryAuthorizationCall(configFile, call)),
     };
 };
