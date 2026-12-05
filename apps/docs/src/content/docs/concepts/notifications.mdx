@@ -61,8 +61,9 @@ the raw JSON works too: `wrangler secret put FCM_SERVICE_ACCOUNT < key.json`.
 `fcmFromEnv` mints FCM access tokens from it on demand (edge-safe, via Web Crypto)
 and caches each token until shortly before it expires, so the same
 `fcmFromEnv(env)` line is correct in production. `FCM_PROJECT_ID` is optional; it
-overrides the `project_id` in the key. A static `FCM_ACCESS_TOKEN` is still accepted
-when no service account is set, for local work only: it expires within the hour.
+overrides the `project_id` in the key. A static `FCM_ACCESS_TOKEN` is accepted in
+development when no service account is set: it expires within the hour, so outside
+development it is ignored, with a one-time warning naming `FCM_SERVICE_ACCOUNT`.
 
 To mint tokens yourself, for example with `google-auth-library`, pass your own
 `getAccessToken`: `fcm: (env) => ({ ...fcmFromEnv(env), getAccessToken })` or

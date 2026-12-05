@@ -168,4 +168,12 @@ describe("isDevEnvironment", () => {
         expect(isDevEnvironment({})).toBe(false);
         expect(isDevEnvironment(undefined)).toBe(false);
     });
+
+    it("is false when any set environment var names production, even next to a dev one", () => {
+        expect.assertions(2);
+
+        // A leftover dev NODE_ENV on a production deploy must not unredact its request log.
+        expect(isDevEnvironment({ NODE_ENV: "development", WORKER_ENV: "production" })).toBe(false);
+        expect(isDevEnvironment({ CF_ENV: "staging", WORKER_ENV: "development" })).toBe(false);
+    });
 });
