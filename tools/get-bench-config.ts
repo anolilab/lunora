@@ -53,9 +53,14 @@ export const getBenchConfig = (options: ViteUserConfig = {}, codspeed: () => unk
             // second locally blows past Vitest's default 10s hook timeout in CI —
             // surfacing as "Hook timed out in 10000ms" and, when the seed never
             // lands, downstream "document not found" errors in patch/replace
-            // benches. Give the hooks (and the bench bodies) a generous ceiling.
+            // benches. Give the hooks a generous ceiling.
             hookTimeout: 300_000,
-            testTimeout: 300_000,
+            // No ceiling on a bench body (`0` disables it). Under Vitest 5 a bench is a
+            // `test`, so this timeout covers its whole CodSpeed run: 7 warm-up calls and
+            // one measured call under cachegrind, which a codegen, Vite config or Rspack
+            // build bench cannot finish in five minutes. The workflow's job timeout
+            // still bounds a hung run.
+            testTimeout: 0,
             ...options.test,
             benchmark: {
                 include: ["__bench__/**/*.bench.{ts,tsx}"],
