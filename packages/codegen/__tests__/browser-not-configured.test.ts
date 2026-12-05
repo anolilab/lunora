@@ -196,6 +196,18 @@ describe("ctx.browser without a browser thunk, through runCodegen", () => {
         expect(flagged({ "shot.ts": USES_BROWSER }, entry)).toStrictEqual(["warn"]);
     });
 
+    it("reads the last app key when the config repeats it", () => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(workdir, "lunora.config.js"),
+            `import { configureApp } from "./src/configure-app";\n\nexport default {\n    app: configureApp,\n    "app": () => undefined,\n};\n`,
+            "utf8",
+        );
+
+        expect(flagged({ "shot.ts": USES_BROWSER })).toStrictEqual(["warn"]);
+    });
+
     it("stays quiet when a helper inside the app hook binds the same name as its caller", () => {
         expect.assertions(1);
 

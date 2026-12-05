@@ -408,10 +408,11 @@ const isAppHookImported = (configFile: SourceFile): boolean => {
         return false;
     }
 
-    // By runtime key, so a quoted `"app"` or `["app"]` is the hook too: `getProperty` compares source text.
+    // By runtime key, so a quoted `"app"` or `["app"]` is the hook too: `getProperty` compares source text. The last
+    // one wins, as it does at runtime when a key repeats.
     const hook = defaultExportObject(configFile)
         ?.getProperties()
-        .find(
+        .findLast(
             (property) => (Node.isPropertyAssignment(property) || Node.isShorthandPropertyAssignment(property)) && propertyKeyName(property) === APP_HOOK_KEY,
         );
     const imported = importedNames(configFile);
