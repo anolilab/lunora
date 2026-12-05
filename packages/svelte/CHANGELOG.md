@@ -1,3 +1,7 @@
+## @lunora/svelte [1.0.0-alpha.326](https://github.com/anolilab/lunora/compare/@lunora/svelte@1.0.0-alpha.325...@lunora/svelte@1.0.0-alpha.326) (2026-12-05)
+
+- fix: make silent failures loud across packages (#1846)
+
 ## @lunora/svelte [1.0.0-alpha.325](https://github.com/anolilab/lunora/compare/@lunora/svelte@1.0.0-alpha.324...@lunora/svelte@1.0.0-alpha.325) (2026-12-01)
 
 - Updated dependency @lunora/wire@1.0.0-alpha.7

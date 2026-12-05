@@ -1,6 +1,6 @@
 {
     "name": "@lunora/svelte",
-    "version": "1.0.0-alpha.325",
+    "version": "1.0.0-alpha.326",
     "description": "Svelte adapter for Lunora — live stores, optimistic mutations, and reactive loaders",
     "keywords": [
         "cloudflare",
@@ -66,10 +66,10 @@
         "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/client": "^1.0.0-alpha.307",
+        "@lunora/client": "^1.0.0-alpha.310",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
-        "@lunora/ratelimit": "^1.0.0-alpha.199",
-        "@lunora/wire": "^1.0.0-alpha.7",
+        "@lunora/ratelimit": "^1.0.0-alpha.201",
+        "@lunora/wire": "^1.0.0-alpha.8",
         "@visulima/storage-client": "catalog:storage"
     },
     "devDependencies": {

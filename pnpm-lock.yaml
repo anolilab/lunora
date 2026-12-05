@@ -3247,7 +3247,7 @@ importers:
         specifier: workspace:*
         version: link:../ratelimit
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.7
+        specifier: ^1.0.0-alpha.8
         version: link:../wire
       '@visulima/storage-client':
         specifier: catalog:storage
@@ -3788,7 +3788,7 @@ importers:
         specifier: workspace:*
         version: link:../errors
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.7
+        specifier: ^1.0.0-alpha.8
         version: link:../wire
       '@visulima/storage-client':
         specifier: catalog:storage
@@ -4068,7 +4068,7 @@ importers:
         specifier: workspace:*
         version: link:../errors
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.7
+        specifier: ^1.0.0-alpha.8
         version: link:../wire
     devDependencies:
       '@cloudflare/containers':
@@ -4258,7 +4258,7 @@ importers:
         specifier: workspace:*
         version: link:../values
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.7
+        specifier: ^1.0.0-alpha.8
         version: link:../wire
       drizzle-orm:
         specifier: catalog:drizzle
@@ -4630,7 +4630,7 @@ importers:
         specifier: workspace:*
         version: link:../shard-engine
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.7
+        specifier: ^1.0.0-alpha.8
         version: link:../wire
       '@modelcontextprotocol/sdk':
         specifier: catalog:mcp
@@ -5146,7 +5146,7 @@ importers:
         specifier: workspace:*
         version: link:../platform
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.7
+        specifier: ^1.0.0-alpha.8
         version: link:../wire
     devDependencies:
       '@cloudflare/vitest-plugin':
@@ -5253,7 +5253,7 @@ importers:
         specifier: workspace:*
         version: link:../ratelimit
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.7
+        specifier: ^1.0.0-alpha.8
         version: link:../wire
       '@visulima/storage-client':
         specifier: catalog:storage
@@ -5506,7 +5506,7 @@ importers:
         specifier: workspace:*
         version: link:../platform
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.7
+        specifier: ^1.0.0-alpha.8
         version: link:../wire
       '@noble/hashes':
         specifier: catalog:storage
@@ -5630,7 +5630,7 @@ importers:
         specifier: workspace:*
         version: link:../runtime
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.7
+        specifier: ^1.0.0-alpha.8
         version: link:../wire
       '@visulima/cron-parser':
         specifier: catalog:tooling
@@ -5759,7 +5759,7 @@ importers:
         specifier: workspace:*
         version: link:../values
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.7
+        specifier: ^1.0.0-alpha.8
         version: link:../wire
       drizzle-orm:
         specifier: catalog:drizzle
@@ -5823,7 +5823,7 @@ importers:
         specifier: workspace:*
         version: link:../platform
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.7
+        specifier: ^1.0.0-alpha.8
         version: link:../wire
       drizzle-orm:
         specifier: catalog:drizzle
@@ -5884,7 +5884,7 @@ importers:
         specifier: workspace:*
         version: link:../ratelimit
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.7
+        specifier: ^1.0.0-alpha.8
         version: link:../wire
       '@visulima/storage-client':
         specifier: catalog:storage
@@ -6073,7 +6073,7 @@ importers:
         specifier: workspace:*
         version: link:../react
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.7
+        specifier: ^1.0.0-alpha.8
         version: link:../wire
       '@tanstack/react-query':
         specifier: catalog:frontend
@@ -6206,7 +6206,7 @@ importers:
         specifier: workspace:*
         version: link:../ratelimit
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.7
+        specifier: ^1.0.0-alpha.8
         version: link:../wire
       '@visulima/storage-client':
         specifier: catalog:storage
@@ -6478,7 +6478,7 @@ importers:
         specifier: workspace:*
         version: link:../values
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.7
+        specifier: ^1.0.0-alpha.8
         version: link:../wire
     devDependencies:
       '@cloudflare/vitest-plugin':

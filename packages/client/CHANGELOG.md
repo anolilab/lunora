@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.310](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.309...@lunora/client@1.0.0-alpha.310) (2026-12-05)
+
+- fix: make silent failures loud across packages (#1846)
+
 ## @lunora/client [1.0.0-alpha.309](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.308...@lunora/client@1.0.0-alpha.309) (2026-12-05)
 
 - fix(errors)!: use TOO_MANY_REQUESTS as the only 429 code (#1847)

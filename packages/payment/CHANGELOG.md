@@ -1,3 +1,7 @@
+## @lunora/payment [1.0.0-alpha.287](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.286...@lunora/payment@1.0.0-alpha.287) (2026-12-05)
+
+- fix: make names, errors and signatures consistent across packages (#1844)
+
 ## @lunora/payment [1.0.0-alpha.286](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.285...@lunora/payment@1.0.0-alpha.286) (2026-12-04)
 
 - feat(payment)!: gate the dev provider on the shared dev rule (#1841)

@@ -1,6 +1,6 @@
 {
     "name": "@lunora/mcp",
-    "version": "1.0.0-alpha.295",
+    "version": "1.0.0-alpha.296",
     "description": "Model Context Protocol server exposing a Lunora deployment to AI agents",
     "keywords": [
         "ai-agents",
@@ -74,10 +74,10 @@
     },
     "dependencies": {
         "@cfworker/json-schema": "catalog:mcp",
-        "@lunora/client": "^1.0.0-alpha.307",
+        "@lunora/client": "^1.0.0-alpha.310",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
-        "@lunora/shard-engine": "^1.0.0-alpha.218",
-        "@lunora/wire": "^1.0.0-alpha.7",
+        "@lunora/shard-engine": "^1.0.0-alpha.220",
+        "@lunora/wire": "^1.0.0-alpha.8",
         "@modelcontextprotocol/sdk": "catalog:mcp"
     },
     "devDependencies": {

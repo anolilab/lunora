@@ -1,3 +1,8 @@
+## @lunora/react [1.0.0-alpha.310](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.309...@lunora/react@1.0.0-alpha.310) (2026-12-05)
+
+- fix: make names, errors and signatures consistent across packages (#1844)
+- fix: make silent failures loud across packages (#1846)
+
 ## @lunora/react [1.0.0-alpha.309](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.308...@lunora/react@1.0.0-alpha.309) (2026-12-04)
 
 - feat(payment): add an offline dev payment provider (#1838)

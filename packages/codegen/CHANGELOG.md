@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.460](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.459...@lunora/codegen@1.0.0-alpha.460) (2026-12-05)
+
+- fix: make silent failures loud across packages (#1846)
+
 ## @lunora/codegen [1.0.0-alpha.459](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.458...@lunora/codegen@1.0.0-alpha.459) (2026-12-04)
 
 - fix(auth): let .auth() serve an app whose schema declares the auth tables (#1820)

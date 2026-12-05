@@ -1,3 +1,7 @@
+## @lunora/solid [1.0.0-alpha.297](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.296...@lunora/solid@1.0.0-alpha.297) (2026-12-05)
+
+- fix: make silent failures loud across packages (#1846)
+
 ## @lunora/solid [1.0.0-alpha.296](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.295...@lunora/solid@1.0.0-alpha.296) (2026-12-01)
 
 - Updated dependency @lunora/wire@1.0.0-alpha.7

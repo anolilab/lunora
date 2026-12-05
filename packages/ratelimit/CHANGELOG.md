@@ -1,3 +1,7 @@
+## @lunora/ratelimit [1.0.0-alpha.201](https://github.com/anolilab/lunora/compare/@lunora/ratelimit@1.0.0-alpha.200...@lunora/ratelimit@1.0.0-alpha.201) (2026-12-05)
+
+- fix: make silent failures loud across packages (#1846)
+
 ## @lunora/ratelimit [1.0.0-alpha.200](https://github.com/anolilab/lunora/compare/@lunora/ratelimit@1.0.0-alpha.199...@lunora/ratelimit@1.0.0-alpha.200) (2026-12-05)
 
 - fix(errors)!: use TOO_MANY_REQUESTS as the only 429 code (#1847)

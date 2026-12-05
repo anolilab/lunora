@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.220](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.219...@lunora/shard-engine@1.0.0-alpha.220) (2026-12-05)
+
+- fix: treat a deploy as development only when every env var says so (#1843)
+
 ## @lunora/shard-engine [1.0.0-alpha.219](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.218...@lunora/shard-engine@1.0.0-alpha.219) (2026-12-01)
 
 - perf(server): batch checked bulk deletes and patches under RLS (#1809)

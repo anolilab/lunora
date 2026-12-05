@@ -1,3 +1,7 @@
+## @lunora/wire [1.0.0-alpha.8](https://github.com/anolilab/lunora/compare/@lunora/wire@1.0.0-alpha.7...@lunora/wire@1.0.0-alpha.8) (2026-12-05)
+
+- fix: make silent failures loud across packages (#1846)
+
 ## @lunora/wire [1.0.0-alpha.7](https://github.com/anolilab/lunora/compare/@lunora/wire@1.0.0-alpha.6...@lunora/wire@1.0.0-alpha.7) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

@@ -1,3 +1,8 @@
+## @lunora/do [1.0.0-alpha.308](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.307...@lunora/do@1.0.0-alpha.308) (2026-12-05)
+
+- fix: make silent failures loud across packages (#1846)
+- fix: treat a deploy as development only when every env var says so (#1843)
+
 ## @lunora/do [1.0.0-alpha.307](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.306...@lunora/do@1.0.0-alpha.307) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

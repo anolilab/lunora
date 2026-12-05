@@ -1,3 +1,8 @@
+## @lunora/notify [1.0.0-alpha.115](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.114...@lunora/notify@1.0.0-alpha.115) (2026-12-05)
+
+- fix: make silent failures loud across packages (#1846)
+- fix: treat a deploy as development only when every env var says so (#1843)
+
 ## @lunora/notify [1.0.0-alpha.114](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.113...@lunora/notify@1.0.0-alpha.114) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

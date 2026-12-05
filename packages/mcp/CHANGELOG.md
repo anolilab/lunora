@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.296](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.295...@lunora/mcp@1.0.0-alpha.296) (2026-12-05)
+
+- fix: make names, errors and signatures consistent across packages (#1844)
+
 ## @lunora/mcp [1.0.0-alpha.295](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.294...@lunora/mcp@1.0.0-alpha.295) (2026-12-04)
 
 - fix(auth): install only the better-auth plugins an app imports (#1827)

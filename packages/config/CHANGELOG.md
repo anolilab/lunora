@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.484](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.483...@lunora/config@1.0.0-alpha.484) (2026-12-05)
+
+- fix: make names, errors and signatures consistent across packages (#1844)
+
 ## @lunora/config [1.0.0-alpha.483](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.482...@lunora/config@1.0.0-alpha.483) (2026-12-04)
 
 - feat(payment)!: gate the dev provider on the shared dev rule (#1841)

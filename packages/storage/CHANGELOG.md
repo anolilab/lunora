@@ -1,3 +1,7 @@
+## @lunora/storage [1.0.0-alpha.177](https://github.com/anolilab/lunora/compare/@lunora/storage@1.0.0-alpha.176...@lunora/storage@1.0.0-alpha.177) (2026-12-05)
+
+- fix: make silent failures loud across packages (#1846)
+
 ## @lunora/storage [1.0.0-alpha.176](https://github.com/anolilab/lunora/compare/@lunora/storage@1.0.0-alpha.175...@lunora/storage@1.0.0-alpha.176) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

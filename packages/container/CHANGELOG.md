@@ -1,3 +1,7 @@
+## @lunora/container [1.0.0-alpha.111](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.110...@lunora/container@1.0.0-alpha.111) (2026-12-05)
+
+- fix: make silent failures loud across packages (#1846)
+
 ## @lunora/container [1.0.0-alpha.110](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.109...@lunora/container@1.0.0-alpha.110) (2026-12-01)
 
 - Updated dependency @lunora/wire@1.0.0-alpha.7
