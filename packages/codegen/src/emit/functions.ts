@@ -143,6 +143,44 @@ const renderFrozenLiteral = (value: unknown): string => {
 // mistaking a framework access for a credential-shaped literal.
 const renderFunctionTableLookup = (table: "LUNORA_FUNCTIONS" | "LUNORA_FUNCTION_MANIFEST"): string => `${table}[functionPath]`;
 
+/*
+ * The generated code below tolerates a function export that has gone missing. A
+ * dev server evaluates it against source saved after codegen last ran, and a
+ * removed or renamed export would otherwise fail every request, not only calls
+ * to that one function, until codegen catches up or the server restarts.
+ */
+
+/** Install one function's compiled parser, skipping an export that no longer exists. */
+const installCompiledLine = (exportReference: string, compiled: string): string =>
+    `if (${exportReference} !== undefined) installCompiledValidatorMap(${exportReference}.args, ${compiled});`;
+
+const DISPATCH_TABLE_DOC = `/**
+ * Static dispatch table. The key matches the \`__lunoraRef\` the client
+ * emits (\`api[namespace][fn].__lunoraRef === "namespace:fn"\`).
+ */`;
+
+/**
+ * The \`LUNORA_FUNCTIONS\` declaration. A missing export's entry is dropped, so it
+ * answers as an unregistered function. The helper's parameter type keeps the
+ * literal contextually typed, which the lazy stubs rely on.
+ */
+const renderDispatchTable = (body: string): string =>
+    body.length === 0
+        ? `
+${DISPATCH_TABLE_DOC}
+export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = {};`
+        : `
+/**
+ * Drops the entry of a function whose export is missing. A dev server can
+ * evaluate this file against a module saved after codegen last ran, and one
+ * removed export must not fail every request until codegen catches up.
+ */
+const presentFunctions = (table: Record<string, RegisteredLunoraFunction>): Record<string, RegisteredLunoraFunction> =>
+    Object.fromEntries(Object.entries(table).filter(([, registered]) => registered !== undefined));
+
+${DISPATCH_TABLE_DOC}
+export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = presentFunctions({${body}});`;
+
 /**
  * The `callRegistered` helper emitted into `functions.ts` — the shared dispatch
  * shim every `createCaller` leaf routes through. Hoisted to module scope so the
@@ -327,9 +365,7 @@ const renderFunctionRegistry = (
                 return undefined;
             }
 
-            const alias = aliasByPath.get(definition.filePath) ?? "";
-
-            return `installCompiledValidatorMap(${alias}.${definition.exportName}.args, ${compiled});`;
+            return installCompiledLine(`${aliasByPath.get(definition.filePath) ?? ""}.${definition.exportName}`, compiled);
         })
         .filter((line): line is string => line !== undefined)
         .join("\n");
@@ -815,6 +851,14 @@ export const getLoadedFunction = (functionPath: string): RegisteredLunoraFunctio
 
     const loaded = module[manifest.exportName];
 
+    // The export is gone: the module was saved after codegen last ran. Drop the stub so every
+    // lookup answers the function as unregistered rather than invoking a stub that cannot load.
+    if (loaded === undefined) {
+        delete LUNORA_FUNCTIONS[functionPath];
+
+        return undefined;
+    }
+
     if (typeof loaded !== "object" || loaded === null) {
         throw new Error(\`lazy module export for "\${functionPath}" is not a registered function\`);
     }
@@ -949,12 +993,7 @@ ${rooms.channelField}    /**
      */
     x402?: { readonly price: number | string };
 ${lazyStubFields}${sensitiveArgsField}}
-${agentRegistry.prelude}${sandboxRegistry.prelude}${lazyRegistryPrelude}${smokeLoaderPrelude}
-/**
- * Static dispatch table. The key matches the \`__lunoraRef\` the client
- * emits (\`api[namespace][fn].__lunoraRef === "namespace:fn"\`).
- */
-export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = {${dispatchBodyWithAgents}};
+${agentRegistry.prelude}${sandboxRegistry.prelude}${lazyRegistryPrelude}${smokeLoaderPrelude}${renderDispatchTable(dispatchBodyWithAgents)}
 ${compiledArgsInstall}${shapeRegistry}${mutatorPathsRegistry}${ipReadersRegistry}${roomsRegistry}${rooms.messagesBlock}${socketsRegistry}
 /**
  * Lifecycle manifest: the function paths the generated ShardDO dispatches when a
@@ -1067,7 +1106,7 @@ const emitLazyFunctionModules = (options: EmitFunctionsOptions): Record<string, 
             .flatMap((definition) => {
                 const compiled = compileArgsValidator(definition.args);
 
-                return compiled === undefined ? [] : [`installCompiledValidatorMap(${moduleId}.${definition.exportName}.args, ${compiled});`];
+                return compiled === undefined ? [] : [installCompiledLine(`${moduleId}.${definition.exportName}`, compiled)];
             });
         const compiledImport = compiledInstalls.length > 0 ? `import { DEFER_VALIDATION as DEFER, installCompiledValidatorMap } from "${base.values}";\n` : "";
         const namespaceImport = compiledInstalls.length > 0 ? `import * as ${moduleId} from "${sourcePath}";\n` : "";

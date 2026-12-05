@@ -57,10 +57,18 @@ export interface RegisteredLunoraFunction {
 }
 
 /**
+ * Drops the entry of a function whose export is missing. A dev server can
+ * evaluate this file against a module saved after codegen last ran, and one
+ * removed export must not fail every request until codegen catches up.
+ */
+const presentFunctions = (table: Record<string, RegisteredLunoraFunction>): Record<string, RegisteredLunoraFunction> =>
+    Object.fromEntries(Object.entries(table).filter(([, registered]) => registered !== undefined));
+
+/**
  * Static dispatch table. The key matches the `__lunoraRef` the client
  * emits (`api[namespace][fn].__lunoraRef === "namespace:fn"`).
  */
-export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = {
+export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = presentFunctions({
     "cleanup:purgeStaleDrafts": lunora_cleanup_0.purgeStaleDrafts as unknown as RegisteredLunoraFunction,
     "drafts:listMine": lunora_drafts_1.listMine as unknown as RegisteredLunoraFunction,
     "drafts:save": lunora_drafts_1.save as unknown as RegisteredLunoraFunction,
@@ -69,14 +77,14 @@ export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = {
     "posts:publish": lunora_posts_2.publish as unknown as RegisteredLunoraFunction,
     "posts:requestImageUpload": lunora_posts_2.requestImageUpload as unknown as RegisteredLunoraFunction,
     "posts:search": lunora_posts_2.search as unknown as RegisteredLunoraFunction,
-};
+});
 
 /**
  * AOT-compiled argument validators (Worker-safe, no `eval`). Each is installed
  * onto its function's live `.args` object and consulted by the interpreted
  * parser as a zero-allocation fast path; anything it can't model is deferred.
  */
-installCompiledValidatorMap(lunora_drafts_1.save.args, (source) => {
+if (lunora_drafts_1.save !== undefined) installCompiledValidatorMap(lunora_drafts_1.save.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 let __has1 = false;
@@ -92,13 +100,13 @@ if (typeof source["body"] !== "string") return DEFER;
 if (source["body"].length > 100000) return DEFER;
 return { ...(__has1 ? { "id": __val1 } : {}), "title": source["title"], "body": source["body"] };
 });
-installCompiledValidatorMap(lunora_posts_2.get.args, (source) => {
+if (lunora_posts_2.get !== undefined) installCompiledValidatorMap(lunora_posts_2.get.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["id"] !== "string") return DEFER;
 return { "id": source["id"] };
 });
-installCompiledValidatorMap(lunora_posts_2.publish.args, (source) => {
+if (lunora_posts_2.publish !== undefined) installCompiledValidatorMap(lunora_posts_2.publish.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["title"] !== "string") return DEFER;
@@ -115,14 +123,14 @@ __has1 = true;
 }
 return { "title": source["title"], "body": source["body"], ...(__has1 ? { "imageKey": __val1 } : {}) };
 });
-installCompiledValidatorMap(lunora_posts_2.requestImageUpload.args, (source) => {
+if (lunora_posts_2.requestImageUpload !== undefined) installCompiledValidatorMap(lunora_posts_2.requestImageUpload.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["contentType"] !== "string") return DEFER;
 if (source["contentType"].length > 128) return DEFER;
 return { "contentType": source["contentType"] };
 });
-installCompiledValidatorMap(lunora_posts_2.search.args, (source) => {
+if (lunora_posts_2.search !== undefined) installCompiledValidatorMap(lunora_posts_2.search.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["text"] !== "string") return DEFER;

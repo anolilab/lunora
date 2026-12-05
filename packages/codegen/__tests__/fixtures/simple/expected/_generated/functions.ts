@@ -56,22 +56,30 @@ export interface RegisteredLunoraFunction {
 }
 
 /**
+ * Drops the entry of a function whose export is missing. A dev server can
+ * evaluate this file against a module saved after codegen last ran, and one
+ * removed export must not fail every request until codegen catches up.
+ */
+const presentFunctions = (table: Record<string, RegisteredLunoraFunction>): Record<string, RegisteredLunoraFunction> =>
+    Object.fromEntries(Object.entries(table).filter(([, registered]) => registered !== undefined));
+
+/**
  * Static dispatch table. The key matches the `__lunoraRef` the client
  * emits (`api[namespace][fn].__lunoraRef === "namespace:fn"`).
  */
-export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = {
+export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = presentFunctions({
     "messages:list": lunora_messages_0.list as unknown as RegisteredLunoraFunction,
     "messages:probeSink": lunora_messages_0.probeSink as unknown as RegisteredLunoraFunction,
     "messages:purge": lunora_messages_0.purge as unknown as RegisteredLunoraFunction,
     "messages:send": lunora_messages_0.send as unknown as RegisteredLunoraFunction,
-};
+});
 
 /**
  * AOT-compiled argument validators (Worker-safe, no `eval`). Each is installed
  * onto its function's live `.args` object and consulted by the interpreted
  * parser as a zero-allocation fast path; anything it can't model is deferred.
  */
-installCompiledValidatorMap(lunora_messages_0.list.args, (source) => {
+if (lunora_messages_0.list !== undefined) installCompiledValidatorMap(lunora_messages_0.list.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["channelId"] !== "string") return DEFER;
@@ -84,7 +92,7 @@ __has1 = true;
 }
 return { "channelId": source["channelId"], ...(__has1 ? { "limit": __val1 } : {}) };
 });
-installCompiledValidatorMap(lunora_messages_0.probeSink.args, (source) => {
+if (lunora_messages_0.probeSink !== undefined) installCompiledValidatorMap(lunora_messages_0.probeSink.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 let __has2 = false;
@@ -99,7 +107,7 @@ __has2 = true;
 }
 return { ...(__has2 ? { "shape": __val2 } : {}) };
 });
-installCompiledValidatorMap(lunora_messages_0.purge.args, (source) => {
+if (lunora_messages_0.purge !== undefined) installCompiledValidatorMap(lunora_messages_0.purge.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["channelId"] !== "string") return DEFER;
