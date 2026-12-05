@@ -21,9 +21,14 @@ class FakeLunoraError extends Error {
  * Evaluate emitted TypeScript as CommonJS against stand-in modules, the way a dev
  * server evaluates `_generated/` against a user module saved after codegen ran.
  */
-const evaluate = async (source: string, userModule: Record<string, unknown>): Promise<{ exports: Record<string, unknown>; installed: unknown[] }> => {
+const evaluate = async (
+    source: string,
+    userModule: Record<string, unknown>,
+    lazyModules: Record<string, unknown> = {},
+): Promise<{ exports: Record<string, unknown>; installed: unknown[] }> => {
     const installed: unknown[] = [];
     const modules: Record<string, unknown> = {
+        ...lazyModules,
         "@lunora/server": { LunoraError: FakeLunoraError },
         "@lunora/values": {
             DEFER_VALIDATION: Symbol("defer"),
@@ -32,7 +37,7 @@ const evaluate = async (source: string, userModule: Record<string, unknown>): Pr
             },
         },
     };
-    const { code } = await transform(source, { format: "cjs", loader: "ts", target: "es2022" });
+    const { code } = await transform(source, { format: "cjs", loader: "ts", supported: { "dynamic-import": false }, target: "es2022" });
     const commonJs = { exports: {} as Record<string, unknown> };
     const load = (specifier: string): unknown => (specifier.endsWith("posts.js") ? userModule : modules[specifier]);
 
@@ -58,12 +63,17 @@ describe("generated functions when a user module lost an export", () => {
         await expect(dispatch("posts:removed", {}, {})).rejects.toMatchObject({ code: "FUNCTION_NOT_FOUND" });
     });
 
-    it("still loads a lazy function module", async () => {
-        expect.assertions(1);
+    it("still loads a lazy function module, and answers the missing function as unregistered", async () => {
+        expect.assertions(4);
 
         const options = { functions: [makeFunction("kept"), makeFunction("removed")], lazyFunctions: true };
-        const { installed } = await evaluate(emitLazyFunctionModules(options)["lunora_posts_0.ts"] ?? "", { kept });
+        const lazyModule = await evaluate(emitLazyFunctionModules(options)["lunora_posts_0.ts"] ?? "", { kept });
+        const { exports } = await evaluate(emitFunctions(options), { kept }, { "./fn/lunora_posts_0.js": lazyModule.exports });
+        const dispatch = exports["dispatchLunoraFunction"] as (path: string, context: unknown, args: unknown) => Promise<unknown>;
 
-        expect(installed).toStrictEqual([kept.args]);
+        expect(lazyModule.installed).toStrictEqual([kept.args]);
+        await expect(dispatch("posts:kept", {}, {})).resolves.toBe("kept");
+        await expect(dispatch("posts:removed", {}, {})).rejects.toMatchObject({ code: "FUNCTION_NOT_FOUND" });
+        expect(Object.keys(exports["LUNORA_FUNCTIONS"] as object)).toStrictEqual(["posts:kept"]);
     });
 });

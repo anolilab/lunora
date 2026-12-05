@@ -851,6 +851,14 @@ export const getLoadedFunction = (functionPath: string): RegisteredLunoraFunctio
 
     const loaded = module[manifest.exportName];
 
+    // The export is gone: the module was saved after codegen last ran. Drop the stub so every
+    // lookup answers the function as unregistered rather than invoking a stub that cannot load.
+    if (loaded === undefined) {
+        delete LUNORA_FUNCTIONS[functionPath];
+
+        return undefined;
+    }
+
     if (typeof loaded !== "object" || loaded === null) {
         throw new Error(\`lazy module export for "\${functionPath}" is not a registered function\`);
     }
