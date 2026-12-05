@@ -37,8 +37,9 @@ The provider also supplies the TanStack `QueryClient` that the hooks read throug
 Pass one with `queryClient` to bring your own. Otherwise the provider inherits the
 one from a parent `<QueryClientProvider>` when there is one, and creates its own
 when there is not. The created client uses `staleTime: Infinity` (the WebSocket
-subscription is the only invalidation signal), `retry: 0` (failures route through
-the client's offline queue) and `gcTime` of five minutes. On a sign-out or user
+subscription is the only invalidation signal), `retry: 0` for queries and mutations
+(a retried mutation would mint a fresh `mutationId` the server cannot dedupe) and
+`gcTime` of five minutes. On a sign-out or user
 switch the provider clears the previous user's rows from that cache.
 
 ## `useQuery(fn, args, options?)`

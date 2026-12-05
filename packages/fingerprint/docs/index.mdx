@@ -96,11 +96,11 @@ your own tooling with the same identity Lunora uses.
 
 ## Other exports
 
-| Export                                                                     | Purpose                                                                                                                                                |
-| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `fingerprint({ type, stacktrace, message? })`                              | Stack-aware hash over the exception type, the message bucket and the top-5 user frames. Returns `{ hash, exceptionType, topFrame, normalizedFrames }`. |
-| `fingerprintLog({ service, severity, body, exceptionType?, stacktrace? })` | The same for an OTLP log record: stack-aware when it carries a stacktrace, otherwise hashed from `service`, type and the normalized body.              |
-| `sha256Hex(message)`                                                       | Synchronous SHA-256 of a string as lowercase hex. The grouping hash is its first 16 characters.                                                        |
-| `stripNullBytes(value)`                                                    | Removes NUL bytes from a string so the value can be stored in SQLite or Postgres. `null` and `undefined` pass through.                                 |
-| `ErrorFingerprint`                                                         | The result of `fingerprintError`: `hash`, `title`, `culprit`, `bucket`, and the optional `code`.                                                       |
-| `FingerprintErrorInput`                                                    | The input to `fingerprintError`: `functionPath`, `message`, and the optional `code`.                                                                   |
+| Export                                                                     | Purpose                                                                                                                                                                      |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fingerprint({ type, stacktrace, message? })`                              | Stack-aware hash over the exception type, the message bucket and the top-5 user frames. Returns `{ hash, exceptionType, topFrame, normalizedFrames }`.                       |
+| `fingerprintLog({ service, severity, body, exceptionType?, stacktrace? })` | The same for an OTLP log record. With a stacktrace it hashes the type and frames only, so the body does not split groups; otherwise `service`, type and the normalized body. |
+| `sha256Hex(message)`                                                       | Synchronous SHA-256 of a string as lowercase hex. The grouping hash is its first 16 characters.                                                                              |
+| `stripNullBytes(value)`                                                    | Removes NUL bytes from a string so the value can be stored in SQLite or Postgres. `null` and `undefined` pass through.                                                       |
+| `ErrorFingerprint`                                                         | The result of `fingerprintError`: `hash`, `title`, `culprit`, `bucket`, and the optional `code`.                                                                             |
+| `FingerprintErrorInput`                                                    | The input to `fingerprintError`: `functionPath`, `message`, and the optional `code`.                                                                                         |

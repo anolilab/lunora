@@ -192,6 +192,8 @@ The `@lunora/hyperdrive/global` subpath is the opposite trade-off: Lunora **owns
 import { fromPostgresJs } from "@lunora/hyperdrive";
 import { buildPgExec } from "@lunora/hyperdrive/global";
 
+import { defineApp } from "../../lunora/_generated/app";
+
 const app = defineApp<Env>()
     .shard((env) => env.SHARD)
     .hyperdriveGlobal({

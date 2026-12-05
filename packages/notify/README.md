@@ -195,7 +195,7 @@ Move a large broadcast off the request path with `@lunora/queue`:
 // producer (mutation/action)
 await enqueuePushBroadcast(ctx.queues.push, { payload: { title: "New drop", body: "…" } });
 
-// lunora/notify-fanout.ts — an INTERNAL ACTION, because that is where
+// lunora/notifyFanout.ts — an INTERNAL ACTION, because that is where
 // `ctx.push` and `ctx.queues` exist.
 export const deliverPage = internalAction.input({ job: v.any() }).action(async ({ args: { job }, ctx }) => {
     const { failedIds, nextFilter } = await runPushBroadcastPage(ctx.push, job);

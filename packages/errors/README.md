@@ -42,7 +42,7 @@ narrows the value that flows through it:
 ```ts
 import { raise } from "@lunora/errors";
 
-const thread = (await ctx.db.threads.get(id)) ?? raise("NOT_FOUND", `thread ${id}`);
+const thread = (await ctx.db.get("threads", id)) ?? raise("NOT_FOUND", `thread ${id}`);
 ```
 
 ### Rendering

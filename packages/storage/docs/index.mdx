@@ -79,7 +79,7 @@ row pointing at an object queues the object instead:
 
 ```ts
 export const remove = mutation.input({ id: v.id("attachments") }).mutation(async ({ args, ctx }) => {
-    const attachment = await ctx.db.attachments.get(args.id);
+    const attachment = await ctx.db.get("attachments", args.id);
 
     if (!attachment) {
         return;

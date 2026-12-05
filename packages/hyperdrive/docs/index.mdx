@@ -456,6 +456,8 @@ fails when a schema mixes D1 and Hyperdrive `.global()` tables.
 import { fromPostgresJs } from "@lunora/hyperdrive";
 import { buildPgExec } from "@lunora/hyperdrive/global";
 
+import { defineApp } from "../../lunora/_generated/app";
+
 const app = defineApp<Env>()
     .shard((env) => env.SHARD)
     .hyperdriveGlobal({
@@ -475,6 +477,8 @@ const app = defineApp<Env>()
 ```ts tab="MySQL"
 import { buildMysqlExec } from "@lunora/hyperdrive/global";
 
+import { defineApp } from "../../lunora/_generated/app";
+
 // FOUND_ROWS is REQUIRED — the affected-rows OCC guard must see matched
 // (not changed) rows, or an idempotent patch reports 0 and raises a false conflict.
 // `disableEval` is required for mysql2 on Workers.
@@ -488,7 +492,9 @@ const app = defineApp<Env>()
             buildMysqlExec(async () => {
                 const { createPool } = await import("mysql2/promise");
 
-                return createPool({ uri: env.HYPERDRIVE.connectionString, disableEval: true, flags: ["FOUND_ROWS"] });
+                const { database, host, password, port, user } = env.HYPERDRIVE;
+
+                return createPool({ database, host, password, port, user, disableEval: true, flags: ["FOUND_ROWS"] });
             }),
     })
     .build();
@@ -528,7 +534,9 @@ const globalDb = createMysqlGlobalCtxDb(
     async () => {
         const { createPool } = await import("mysql2/promise");
 
-        return createPool({ uri: env.HYPERDRIVE.connectionString, disableEval: true, flags: ["FOUND_ROWS"] });
+        const { database, host, password, port, user } = env.HYPERDRIVE;
+
+        return createPool({ database, host, password, port, user, disableEval: true, flags: ["FOUND_ROWS"] });
     },
     { schema },
 );

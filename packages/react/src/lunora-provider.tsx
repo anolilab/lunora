@@ -33,9 +33,9 @@ interface LunoraProviderProps {
     /**
      * Bring-your-own QueryClient. When omitted, the provider creates one with
      * defaults tuned for Lunora's push-driven model: `staleTime: Infinity` (the
-     * WS subscription is the only invalidation signal), `retry: 0` (failures
-     * route through the offline queue on the client), and `gcTime: 5min` (keep
-     * results around for a short return-to-view window).
+     * WS subscription is the only invalidation signal), `retry: 0` (a retried
+     * mutation would mint a fresh `mutationId` the server cannot dedupe), and
+     * `gcTime: 5min` (keep results around for a short return-to-view window).
      *
      * If a parent `<QueryClientProvider>` is already mounted, the provider
      * uses *that* client and does NOT install an inner one (so apps with their

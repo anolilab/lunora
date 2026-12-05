@@ -83,6 +83,8 @@ import type { ExecutionContextLike, ScheduledControllerLike } from "lunorash/run
 // Re-export the classes your `lunora/server.ts` exports. `ShardRegistryDO` exists only
 // when the schema has `.shardBy()` tables; drop it otherwise. An app that schedules work
 // also forwards `SchedulerDO`: `export * from "./lunora/_generated/scheduler.js";`.
+// Codegen writes `AdminRevocationDO` for every app; if your `lunora/server.ts` does not
+// export it yet, add `export { AdminRevocationDO } from "./_generated/adminRevocations.js";`.
 import app, { ShardDO, ShardRegistryDO, AdminRevocationDO } from "./lunora/server";
 
 export { ShardDO, ShardRegistryDO, AdminRevocationDO };
@@ -138,10 +140,9 @@ export default defineNuxtConfig({
 | ---------- | ------------------ | --------------------------------------------------------- |
 | `appEntry` | `~~/lunora/server` | Module specifier of the Lunora app entry (`#lunora/app`). |
 
-`~/` expands to Nuxt's `srcDir`, and Nuxt 4 defaults `srcDir` to `app/`, so the
-default points at `app/lunora/server`. With `lunora/` at the project root, either
-set `srcDir: "."` (the `nuxt` template does) or set `appEntry: "~~/lunora/server"`
-(`~~/` is the root directory).
+`~~` is the project root, so the default works whatever `srcDir` is. An entry
+that lives under `srcDir` (`app/lunora/server` on Nuxt 4) sets
+`lunora: { appEntry: "~/lunora/server" }`.
 
 The `/_lunora/**` mount is fixed: the worker routes on those exact paths and the
 generated client calls them.
