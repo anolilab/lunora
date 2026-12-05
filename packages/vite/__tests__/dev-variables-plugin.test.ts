@@ -180,7 +180,7 @@ export const env = Object.defineProperty((value: unknown) => value, Symbol.for("
         let listener: ((file: string) => void) | undefined;
         const fixed = new Promise<string>((resolve) => {
             const server = {
-                config: { logger: { info: resolve, warn: resolve } },
+                config: { logger: { info: resolve, warn: resolve }, root: "/vite-root", server: {} },
                 watcher: {
                     add: (): void => {},
                     on: (event: string, handler: (file: string) => void): void => {
@@ -208,7 +208,7 @@ export const env = Object.defineProperty((value: unknown) => value, Symbol.for("
             lines.push(line);
         };
         const server = {
-            config: { logger: { info: push, warn: push } },
+            config: { logger: { info: push, warn: push }, root: "/vite-root", server: {} },
             watcher: {
                 add: (): void => {},
                 on: (event: string, handler: (file: string) => void): void => {

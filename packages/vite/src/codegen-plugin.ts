@@ -43,6 +43,7 @@ import { createRegenerateScheduler, HOOK_SETTLE_MS } from "./regenerate-schedule
 import type { PendingCloseMap } from "./server-close";
 import { registerDevServerClose, runPendingClose } from "./server-close";
 import type { ResolvedLunoraPluginOptions } from "./types";
+import watchPath from "./watch-path";
 
 /** Matches a project-variant tsconfig filename (`tsconfig.build.json`, …). */
 const TSCONFIG_VARIANT_RE = /[/\\]tsconfig\..+\.json$/u;
@@ -1150,7 +1151,7 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
             }
 
             // Like the schema directory, `src/` may sit outside the Vite root.
-            server.watcher.add(sourceDirectory);
+            watchPath(server, sourceDirectory);
             server.watcher.on("add", onDriftSource);
             server.watcher.on("change", onDriftSource);
             server.watcher.on("unlink", onDriftSource);
@@ -1176,7 +1177,7 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
             ]);
 
             for (const configPath of configWatchPaths) {
-                server.watcher.add(configPath);
+                watchPath(server, configPath, [absoluteSchemaDirectory]);
             }
 
             const onConfigChange = (file: string): void => {
