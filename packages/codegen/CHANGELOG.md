@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.461](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.460...@lunora/codegen@1.0.0-alpha.461) (2026-12-05)
+
+- fix(codegen): keep the registry loading when an export goes missing (#1852)
+
 ## @lunora/codegen [1.0.0-alpha.460](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.459...@lunora/codegen@1.0.0-alpha.460) (2026-12-05)
 
 - fix: make silent failures loud across packages (#1846)
