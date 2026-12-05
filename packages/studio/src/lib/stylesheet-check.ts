@@ -1,4 +1,4 @@
-/** Custom property `theme.css` defines on `:root`, so its presence means the studio stylesheet is applied. */
+/** Custom property `styles.css` defines on `:root` (not `theme.css`, which ships alone), so its presence means the full studio stylesheet is applied. */
 const STYLESHEET_MARKER = "--lunora-studio-styles";
 
 let warned = false;

@@ -543,7 +543,7 @@ const statusErrorOf = (body: unknown, status: number): LunoraError | undefined =
         return undefined;
     }
 
-    const { code, error, why } = body as { code?: unknown; error?: unknown; why?: unknown };
+    const { code, data, error, why } = body as { code?: unknown; data?: unknown; error?: unknown; why?: unknown };
 
     if (typeof code !== "string" || typeof error !== "string") {
         return undefined;
@@ -551,6 +551,8 @@ const statusErrorOf = (body: unknown, status: number): LunoraError | undefined =
 
     // The code stays `HTTP_STREAM_STATUS`, which callers branch on; the server's code rides in the message.
     return new LunoraError("HTTP_STREAM_STATUS", `httpStream: request failed (status ${status.toString()}, ${code}): ${error}`, {
+        // The server wire-encodes `data` (a rate limit's `retryAfterMs` among it).
+        data: data === undefined ? undefined : decodeWire(data),
         status,
         why: typeof why === "string" ? why : undefined,
     });

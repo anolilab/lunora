@@ -238,6 +238,18 @@ describe("httpStream", () => {
         expect((error as Error & { why?: string }).why).toBe("limit must be positive");
     });
 
+    it("keeps the server's error data, such as a rate limit's retry hint", async () => {
+        expect.assertions(1);
+
+        const { fetchImpl } = fetchReturning([JSON.stringify({ code: "TOO_MANY_REQUESTS", data: { retryAfterMs: 1500 }, error: "slow down" })], {
+            status: 429,
+        });
+
+        const error = await collect(httpStream(tokensRef, {}, { fetch: fetchImpl })).catch((error_: unknown) => error_ as Error & { data?: unknown });
+
+        expect((error as Error & { data?: unknown }).data).toStrictEqual({ retryAfterMs: 1500 });
+    });
+
     it("does not wait on a non-2xx error body that never ends", async () => {
         expect.assertions(1);
 
