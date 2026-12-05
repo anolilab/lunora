@@ -180,15 +180,18 @@ Its value is the statements the runtime never issues (`DROP TABLE`,
 `DROP INDEX`) plus a comment block of changes it couldn't generate (renames,
 backfilling `UPDATE`s), which you write yourself. Start with the read-only
 `lunora migrate status --sql --url <url>`, which lists which files have run.
-Applying is the user's decision, not yours: show them the SQL file and the target
-URL and get their explicit approval before running
+Applying is the user's decision, not yours: `migrate apply` runs every pending file,
+not only the new one, so show them all the pending files `migrate status` lists and the
+target URL and get their explicit approval for the whole set before running
 `lunora migrate apply --url <url> --yes` or `lunora deploy --migrate` against a
 worker that is not local. `--yes`, `--allow-destructive` and
 `--migrate-allow-destructive` are the CLI's only confirmation for remote and
 destructive SQL, so never add them on your own initiative. A file that drops,
 renames, truncates or replaces data needs `--allow-destructive`, and any statement
 beyond `CREATE TABLE`, a non-unique `CREATE INDEX` or `ADD COLUMN` needs the root
-admin token. To run a file by hand instead:
+admin token. On a database where no file has been recorded yet, the worker refuses any pending file that drops, replaces or writes rows, whatever the token or flag: it may already have run by hand. Record the files that already ran with `--baseline-through` first, then apply the new ones. To run a file by hand instead:
+
+Before running a file by hand, confirm with the user that `wrangler d1 execute DB` (the `DB` binding in `wrangler.jsonc`, plus `--env` if one is used) targets the same database as the worker at `--url`: otherwise the file runs on one database and the baseline marks it applied on the other.
 
 ```bash
 wrangler d1 execute DB --remote --file=lunora/migrations/<file>.sql

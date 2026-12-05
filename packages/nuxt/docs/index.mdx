@@ -63,11 +63,13 @@ entrypoints silently, so a cron or queue consumer never runs:
 // `@ts-ignore` is correct in both states.
 // @ts-ignore -- emitted by Nitro's `cloudflare_module` preset at build time
 import nitro from "./.output/server/index.mjs";
+// `@lunora/runtime` instead when the app uses the `@lunora/*` packages without `lunorash`.
 import type { ExecutionContextLike, ScheduledControllerLike } from "lunorash/runtime";
 
 // Re-export the classes your `lunora/server.ts` exports. `ShardRegistryDO` exists only
 // when the schema has `.shardBy()` tables; drop it otherwise. An app that schedules work
-// also forwards `SchedulerDO`: `export * from "./lunora/_generated/scheduler.js";`.
+// also forwards `SchedulerDO` by name, so binding inference provisions `SCHEDULER`:
+// `export { SchedulerDO } from "./lunora/_generated/scheduler.js";`.
 // Codegen writes `AdminRevocationDO` for every app; if your `lunora/server.ts` does not
 // export it yet, add `export { AdminRevocationDO } from "./_generated/adminRevocations.js";`.
 import app, { ShardDO, ShardRegistryDO, AdminRevocationDO } from "./lunora/server";
@@ -154,7 +156,7 @@ generated client calls them.
   the Worker carry the security headers.
 - **Build warnings**: the module warns, without failing the build, when
   `worker.ts` is missing, does not appear to export `ShardDO`, or re-exports
-  Nitro's handler without composing `scheduled` / `queue` / `email`; and when the
+  Nitro's handler without mentioning `scheduled` (it does not check that `queue` and `email` are forwarded); and when the
   only plugin providing a `LunoraClient` is client-only (`*.client.ts`), because
   `@lunora/vue`'s composables also run during SSR and throw without one.
 - **`ShardDO`** rides to the deployed worker through your root `worker.ts`

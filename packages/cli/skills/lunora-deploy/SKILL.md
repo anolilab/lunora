@@ -219,9 +219,11 @@ drops, renames, truncates or replaces data also needs `--migrate-allow-destructi
 (deploy) or `--allow-destructive` (apply). A migrations-scoped token may run only
 `CREATE TABLE`, a `CREATE INDEX` that is not `UNIQUE`, and `ADD COLUMN`; any other
 statement, including a `UNIQUE` index, a `DROP` or a row write, needs the root
-admin token, even with the destructive flag. Those flags are the only confirmation for remote and
+admin token, even with the destructive flag. On a database where no file has been recorded yet, the worker refuses any pending file that drops, replaces or writes rows, whatever the token or flag: it may already have run by hand. Record the files that already ran with `--baseline-through` first, then apply the new ones. Those flags are the only confirmation for remote and
 destructive SQL: show the user the files and the target and get their explicit
 approval first, and never add them on your own initiative. To run a file yourself instead:
+
+Before running a file by hand, confirm with the user that `wrangler d1 execute DB` (the `DB` binding in `wrangler.jsonc`, plus `--env` if one is used) targets the same database as the worker at `--url`: otherwise the file runs on one database and the baseline marks it applied on the other.
 
 ```bash
 wrangler d1 execute DB --remote --file=lunora/migrations/<file>.sql
