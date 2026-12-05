@@ -32,6 +32,7 @@ import logStreamPlugin from "./log-stream-plugin";
 import { proxyCheckPlugin } from "./proxy-check-plugin";
 import { remoteBindingsPlugin } from "./remote-bindings-plugin";
 import serviceWorkersPlugin from "./service-workers";
+import { signalDiagnosticsPlugin } from "./signal-diagnostics";
 import { lunoraSolutionFinders } from "./solution-finders";
 import { studioPlugin } from "./studio-plugin";
 import type { CloudflarePluginOptions, LunoraPluginOptions, LunoraPlugins, OverlayPluginOptions, ResolvedLunoraPluginOptions } from "./types";
@@ -204,6 +205,9 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
         // Cloudflare serves without running the Worker, via the client build's `_headers`.
         assetHeadersPlugin(resolved, resolved.cloudflare === false ? undefined : cloudflareConfigPath(resolved.cloudflare, resolved.projectRoot)),
         logStreamPlugin(),
+        // Logs a SIGTERM shutdown, which Vite otherwise ends with exit 143 and
+        // no output.
+        signalDiagnosticsPlugin(),
         // Registers the running dev server in `.lunora/dev.json` so
         // `lunora dev --background|stop|status|logs` manage Vite projects too.
         devStatePlugin(resolved),
