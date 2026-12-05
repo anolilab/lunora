@@ -367,7 +367,7 @@ const createRestRateLimit =
         const retryAfterSeconds = Math.max(1, Math.ceil(status.retryAfter / 1000));
 
         return Response.json(
-            { error: { code: "RATE_LIMITED", message: "Rate limit exceeded" } },
+            { error: { code: "TOO_MANY_REQUESTS", message: "Rate limit exceeded" } },
             {
                 headers: { "content-type": "application/json", "retry-after": String(retryAfterSeconds) },
                 status: 429,

@@ -76,7 +76,7 @@ pub const TRANSIENT_ERROR_CODES: [&str; 3] = ["DELIVERY_FENCED", "SHARD_ERROR", 
 /// dropping it loses data for being punctual. The delay comes from the
 /// envelope's `data.retryAfterMs` (see `protocol/fixtures/rpc.json`'s
 /// `responseError.with-data`).
-pub const RATE_LIMIT_ERROR_CODES: [&str; 2] = ["RATE_LIMITED", "TOO_MANY_REQUESTS"];
+pub const RATE_LIMIT_ERROR_CODES: [&str; 1] = ["TOO_MANY_REQUESTS"];
 
 /// The coded errors that refused the CREDENTIAL, not the write, so a replay HOLDS
 /// the write rather than settling it. A write queued offline replays with the

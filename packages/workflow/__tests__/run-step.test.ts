@@ -257,7 +257,7 @@ describe("createRunStep", () => {
     it("keeps a 429 (rate limit) and a 500 dispatch failure retryable — rethrown unchanged", async () => {
         expect.assertions(2);
 
-        const rateLimited = new LunoraError("RATE_LIMITED", "slow down", { status: 429 });
+        const rateLimited = new LunoraError("TOO_MANY_REQUESTS", "slow down", { status: 429 });
         const flakyRateLimited = defineStep("flakyRateLimited", {
             args: {},
             handler: async () => {

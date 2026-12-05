@@ -250,7 +250,7 @@ serialises (a file, a SQLite text column) round-trips a `WireBigInt`,
 args no longer decode is purged and settled `OFFLINE_WRITE_UNDECODABLE` rather
 than replayed with substitute args.
 
-A replay the server rate-limits (`RATE_LIMITED` / `TOO_MANY_REQUESTS`) is
+A replay the server rate-limits (`TOO_MANY_REQUESTS`) is
 re-queued, never dropped; `FlushReport#retry_after_ms` carries the envelope's
 `data.retryAfterMs`, and a flush inside that window is a no-op that reports the
 time remaining.
