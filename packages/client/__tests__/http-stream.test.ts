@@ -250,7 +250,7 @@ describe("httpStream", () => {
         expect((error as Error & { data?: unknown }).data).toStrictEqual({ retryAfterMs: 1500 });
     });
 
-    it("keeps the server's code and status when the error data does not decode", async () => {
+    it("keeps the server's code, status and raw data when the error data does not decode", async () => {
         expect.assertions(3);
 
         const data = ["$lunora.wire$", "bigint", "1".repeat(2000)];
@@ -262,7 +262,7 @@ describe("httpStream", () => {
 
         expect((error as Error & { code?: string }).code).toBe("HTTP_STREAM_STATUS");
         expect((error as Error & { message?: string }).message).toContain("TOO_MANY_REQUESTS");
-        expect((error as Error & { data?: unknown }).data).toBeUndefined();
+        expect((error as Error & { data?: unknown }).data).toStrictEqual(data);
     });
 
     it("does not wait on a non-2xx error body that never ends", async () => {

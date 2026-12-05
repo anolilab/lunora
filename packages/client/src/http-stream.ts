@@ -534,8 +534,9 @@ const pumpBufferedSseBody = async (
 };
 
 /**
- * The error's wire-encoded `data` (a rate limit's `retryAfterMs` among it). A malformed payload is dropped rather
- * than thrown: the attempt's catch would read the throw as a dropped connection and lose the server's code and status.
+ * The error's wire-encoded `data` (a rate limit's `retryAfterMs` among it). A payload that does not decode is kept
+ * as sent rather than thrown: the attempt's catch would read the throw as a dropped connection and lose the server's
+ * code and status, and dropping it would hide the hint the server sent.
  */
 const decodeErrorData = (data: unknown): unknown => {
     if (data === undefined) {
@@ -545,7 +546,7 @@ const decodeErrorData = (data: unknown): unknown => {
     try {
         return decodeWire(data);
     } catch {
-        return undefined;
+        return data;
     }
 };
 
