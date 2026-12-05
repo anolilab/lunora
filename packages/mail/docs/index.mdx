@@ -34,6 +34,14 @@ otherwise delivers via `cloudflareSend` (pass it to send through a `SEND_EMAIL`
 binding) or `RESEND_API_KEY`. The mailer uses `cloudflareSend` whenever you pass
 it, so pass it only when the Worker has the binding.
 
+Capture is on when at least one of `CF_ENV`, `ENVIRONMENT`, `NODE_ENV` and
+`WORKER_ENV` is set and every one that is set names a development environment
+(`dev`, `development`, `local`, `localhost` or `test`; `lunora dev` sets
+`WORKER_ENV=development`). `LUNORA_MAIL_CAPTURE` overrides that: `1` / `true`
+forces capture and `0` / `false` forces real delivery. Capture records through the
+`SHARD` binding and `LUNORA_ADMIN_TOKEN`; without both, the message is discarded
+and a one-time warning is logged.
+
 ```ts
 import { createMailerFromEnv } from "@lunora/mail";
 
@@ -204,13 +212,14 @@ since each earlier failure was a send. Without
 `enqueuedAt` nothing tracks the message's age, and a send retried for more than a
 day can be delivered twice.
 
-**Upgrading.** `send()` and `queue()` now validate the key and forward it to
+**Key rules.** `send()` and `queue()` validate the key and forward it to
 Resend. A key must be a string of 1-256 visible ASCII characters (no spaces), and
 not `.` or `..`, which Workers KV refuses as key names; anything else is
 refused as a non-retryable `MailSendError`, at enqueue and again in
-`consumeQueuedSend` before the `sent` store is read, so a message an older version
-enqueued with such a key is acked and logged by the consumer above rather than
-sent. Drain the queue before deploying if that matters. A key also names one
+`consumeQueuedSend` before the `sent` store is read, so a message enqueued with
+such a key (by a version that did not check it) is acked and logged by the
+consumer above rather than sent. Drain the queue before upgrading if that
+matters. A key also names one
 message, not one recipient: Resend never delivers a repeat of a key inside 24
 hours (the same message gets the first send's result, a different one a 409 that
 retries into the dead-letter queue), so a per-user key like `verify:${userId}`
@@ -236,23 +245,29 @@ the package stays unit-testable in plain Node (exactly like the outbound
 Cloudflare transport).
 
 A Cloudflare Email Worker delivers inbound mail to a top-level `email(message,
-env, ctx)` export, a sibling of `fetch`/`scheduled`. Export one built by
-`createInboundEmailHandler`:
+env, ctx)` export, a sibling of `fetch`/`scheduled`. Build the handler from
+`createInboundEmailHandler` inside it, because `dispatchToLunoraFunction` needs
+the `SHARD` binding from the `env` of that delivery:
 
 ```ts
+import type { ForwardableEmailMessageLike, ShardNamespaceLike } from "@lunora/mail/inbound";
 import { authenticatesFrom, createInboundEmailHandler, dispatchToLunoraFunction, parseInboundEmail } from "@lunora/mail/inbound";
 
-export const email = createInboundEmailHandler({
-    parse: parseInboundEmail,
-    // The sender gate. `authenticatesFrom` accepts only a DMARC/SPF/DKIM pass
-    // that is ALIGNED with the `From` domain — see the warning below.
-    verify: authenticatesFrom,
-    dispatch: dispatchToLunoraFunction({
-        shard: env.SHARD,
-        functionPath: "inbound:onEmail",
-        shardKey: "__root__",
-    }),
-});
+export const email = async (message: ForwardableEmailMessageLike, env: { SHARD: ShardNamespaceLike }, context: unknown) => {
+    const handler = createInboundEmailHandler({
+        parse: parseInboundEmail,
+        // The sender gate. `authenticatesFrom` accepts only a DMARC/SPF/DKIM pass
+        // that is ALIGNED with the `From` domain — see the warning below.
+        verify: authenticatesFrom,
+        dispatch: dispatchToLunoraFunction({
+            shard: env.SHARD,
+            functionPath: "inbound:onEmail",
+            shardKey: "__root__",
+        }),
+    });
+
+    await handler(message, env, context);
+};
 ```
 
 The handler reads `message.raw`, parses it into a normalised `InboundEmail`
@@ -272,10 +287,12 @@ A message over `maxRawBytes` (default 10 MiB, checked against `message.rawSize`)
 refused before it is read: parsing holds the raw bytes, the decoded parts and every
 attachment at once, and a message near Email Routing's 25 MiB ceiling can outgrow
 the isolate. It goes down the same path as a parse failure, and so does a message
-without a numeric `rawSize`. **Upgrading:** this limit is new, so mail between 10
-and 25 MiB that used to reach `dispatch` now bounces; raise `maxRawBytes` (a
-positive number of bytes) if you accept large attachments and have measured the
-memory headroom.
+without a numeric `rawSize`. So mail between 10 and 25 MiB bounces by default;
+raise `maxRawBytes` (a positive number of bytes) if you accept large attachments
+and have measured the memory headroom. The default envelope forwards at most 4 MiB
+of attachment content in total: past that, an attachment arrives with empty
+`content` and `truncated: true`. Supply `resolveArgs` to store larger ones (in R2,
+say) yourself.
 
 Failures split by whether a redelivery could ever succeed. A **size, parse or verify**
 failure is permanent — the same bytes fail the same way — so the handler calls
@@ -293,7 +310,8 @@ worker: pass `retain` and the handler hands the parsed message to it and
 The sink is yours — a queue, a Durable Object, an alarm:
 
 ```ts
-export const email = createInboundEmailHandler({
+// Inside the `email` function above, where `env` is in scope.
+const handler = createInboundEmailHandler({
     parse: parseInboundEmail,
     dispatch: dispatchToLunoraFunction({ shard: env.SHARD, functionPath: "inbound:onEmail" }),
     retain: async (parsed, { env }) => env.INBOUND_RETRY.send(parsed),
@@ -377,29 +395,31 @@ rules; that lifecycle stays in Cloudflare.
 
 `@lunora/mail`:
 
-| Export                                      | Purpose                                                                                                                                                                                                                                                                     |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `createMailer(options)`                     | Build a `Mailer`. Needs `from` plus one of `cloudflareSend` / `apiKey` / `transport` (or only a `queue`, for a producer-only mailer)                                                                                                                                        |
-| `createMailerFromEnv(env, options?)`        | Build a `Mailer` from a Worker `env`: captures in dev, else delivers via Cloudflare/Resend                                                                                                                                                                                  |
-| `createCloudflareTransport(options)`        | Cloudflare Email Workers transport (single-recipient; rejects `cc`/`bcc`)                                                                                                                                                                                                   |
-| `createResendTransport(apiKey, from)`       | Resend transport                                                                                                                                                                                                                                                            |
-| `createCaptureTransport(sink)`              | Dev capture transport: persists to a `MailboxSink` instead of delivering                                                                                                                                                                                                    |
-| `createCaptureSink(env, rootShard?)`        | `MailboxSink` that records into the studio's root-shard inbox                                                                                                                                                                                                               |
-| `shouldCaptureMail(env)`                    | Whether the current env should capture (`LUNORA_MAIL_CAPTURE`, else dev detection)                                                                                                                                                                                          |
-| `renderEmail(element)`                      | Render a React Email element to `{ html, text }`                                                                                                                                                                                                                            |
-| `toQueuedPayload(options)`                  | Narrow `SendOptions` to its serializable `QueuedSend` (drops `react`)                                                                                                                                                                                                       |
-| `consumeQueuedSend(mailer, body, options?)` | Validate a queued payload and `mailer.send(...)` it, skipping a key already in `options.sent` (`options.enqueuedAt` takes `message.timestamp`, `options.attempts` takes `message.attempts`); returns `{ id, deduplicated }`                                                 |
-| `isRetryableMailError(error)`               | Whether a failed send is worth a redelivery: `false` for a refusal carrying an explicit permanent HTTP status, for a timed-out send the provider cannot dedupe, and for one `consumeQueuedSend` was told (`enqueuedAt`) is 23 or more hours old; `true` for everything else |
-| `isOutcomeUnknownMailError(error)`          | Whether a failed send timed out (or hit Resend's 409 for a key in flight) and may have been delivered; retry it with a delay when it is also retryable, else ack and report it                                                                                              |
-| `MailSendError`                             | The error a failed send throws; `retryable` / `outcomeUnknown` (also on `data`) carry the decision                                                                                                                                                                          |
-| Type-only                                   | `Mailer`, `MailTransport`, `SendOptions`, `SendPayload`, `QueueLike`, `LunoraMailOptions`, `QueuedSend`, `SentMailStore`, `ConsumeQueuedSendOptions`, `CapturedMail`, `MailboxSink`, `CloudflareSend`, `CloudflareTransportOptions`, `FromEnvOptions`, `MailEnv`            |
+| Export                                              | Purpose                                                                                                                                                                                                                                                                     |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createMailer(options)`                             | Build a `Mailer`. Needs `from` plus one of `cloudflareSend` / `apiKey` / `transport` (or only a `queue`, for a producer-only mailer)                                                                                                                                        |
+| `createMailerFromEnv(env, options?)`                | Build a `Mailer` from a Worker `env`: captures in dev, else delivers via Cloudflare/Resend                                                                                                                                                                                  |
+| `createCloudflareTransport(options)`                | Cloudflare Email Workers transport (single-recipient; rejects `cc`/`bcc`)                                                                                                                                                                                                   |
+| `createResendTransport(apiKey, from)`               | Resend transport                                                                                                                                                                                                                                                            |
+| `createCaptureTransport(sink)`                      | Dev capture transport: persists to a `MailboxSink` instead of delivering                                                                                                                                                                                                    |
+| `createCaptureSink(env, rootShard?, jurisdiction?)` | `MailboxSink` that records into the studio's root-shard inbox                                                                                                                                                                                                               |
+| `assertValidIdempotencyKey(key)`                    | Refuse a key the mail path would (for a host that queues mail itself, so it fails at enqueue like the consumer would)                                                                                                                                                       |
+| `shouldCaptureMail(env)`                            | Whether the current env should capture (`LUNORA_MAIL_CAPTURE`, else dev detection)                                                                                                                                                                                          |
+| `renderEmail(element)`                              | Render a React Email element to `{ html, text }`                                                                                                                                                                                                                            |
+| `toQueuedPayload(options)`                          | Narrow `SendOptions` to its serializable `QueuedSend` (drops `react`)                                                                                                                                                                                                       |
+| `consumeQueuedSend(mailer, body, options?)`         | Validate a queued payload and `mailer.send(...)` it, skipping a key already in `options.sent` (`options.enqueuedAt` takes `message.timestamp`, `options.attempts` takes `message.attempts`); returns `{ id, deduplicated }`                                                 |
+| `isRetryableMailError(error)`                       | Whether a failed send is worth a redelivery: `false` for a refusal carrying an explicit permanent HTTP status, for a timed-out send the provider cannot dedupe, and for one `consumeQueuedSend` was told (`enqueuedAt`) is 23 or more hours old; `true` for everything else |
+| `isOutcomeUnknownMailError(error)`                  | Whether a failed send timed out (or hit Resend's 409 for a key in flight) and may have been delivered; retry it with a delay when it is also retryable, else ack and report it                                                                                              |
+| `MailSendError`                                     | The error a failed send throws; `retryable` / `outcomeUnknown` (also on `data`) carry the decision                                                                                                                                                                          |
+| Type-only                                           | `Mailer`, `MailTransport`, `SendOptions`, `SendPayload`, `QueueLike`, `LunoraMailOptions`, `QueuedSend`, `SentMailStore`, `ConsumeQueuedSendOptions`, `CapturedMail`, `MailboxSink`, `CloudflareSend`, `CloudflareTransportOptions`, `FromEnvOptions`, `MailEnv`            |
 
 `@lunora/mail/inbound`: `createInboundEmailHandler(options)`,
 `dispatchToLunoraFunction(options)`, `parseInboundEmail(raw)`,
 `authenticatesFrom(email)` (the canonical `verify` gate — true only for a
 DMARC/SPF/DKIM pass aligned with the `From` domain), and the inbound types
 (`InboundEmail`, `InboundAttachment`, `InboundAuthentication`,
-`InboundEmailHandlerOptions`, `InboundDispatch`, `InboundVerify`, …).
+`InboundEmailHandlerOptions`, `InboundDispatch`, `InboundVerify`,
+`ForwardableEmailMessageLike`, `ShardNamespaceLike`, …).
 
 `@lunora/mail/testing` (dev/test-only): `waitForMail(options)`,
 `listCapturedMail(options)`, `extractLink(mail, { match? })`, plus

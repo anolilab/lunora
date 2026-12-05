@@ -202,8 +202,9 @@ guard then 403s every state-changing RPC with `FORBIDDEN_ORIGIN`. It is
 intermittent (it depends on whether the jar holds the cookie that launch), and
 `security.csrf.trustedOrigins` cannot fix it: the trust list is only consulted
 for an `Origin` that was actually received, and a missing one is rejected
-outright. `createLunoraClient` closes this by sending `credentials: "omit"` on
-every request; if you pass your own `fetch`, wrap it in `withoutAmbientCookies`.
+outright. On native, `createLunoraClient` closes this by sending `credentials: "omit"`
+on every request made with the global `fetch`; if you pass your own `fetch`, wrap it in
+`withoutAmbientCookies`.
 
 ### TanStack Query focus / online managers
 
@@ -226,10 +227,10 @@ Everything on `LunoraClientOptions` (`url`, `wsUrl`, `authBasePath`,
 
 | Option           | Description                                                                                                                                                                                                                                                                                                                                                               |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage`        | React Native `AsyncStorage` (or any `getItem`/`setItem`/`removeItem` store). Wires `createAsyncStoragePersistence` for the offline queue.                                                                                                                                                                                                                                 |
+| `storage`        | React Native `AsyncStorage` (or any `getItem`/`setItem`/`removeItem` store). Wires `createAsyncStoragePersistence` for the offline queue and `createAsyncStorageQueryCache` for the read cache.                                                                                                                                                                           |
 | `getAuthHeaders` | `() => Record<string, string> \| undefined`. Generic escape hatch for a **custom** credential header (API-gateway key, proxy token) on every HTTP RPC and, on native, the WebSocket upgrade. For better-auth sessions prefer a bearer token (`expoBearerToken` + `setAuthToken`, which also rides the native upgrade) — a `Cookie` header here would trip the CSRF guard. |
 
-An explicit `persistence`, `fetch`, or `WebSocket` always takes precedence over
+An explicit `persistence`, `queryCache`, `fetch`, or `WebSocket` always takes precedence over
 the convenience derived from `storage` / `getAuthHeaders`.
 
 ### Re-exported `@lunora/react` surface

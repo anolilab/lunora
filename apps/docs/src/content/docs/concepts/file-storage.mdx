@@ -104,8 +104,8 @@ When you want the bytes off the Worker's CPU and bandwidth budget entirely —
 large objects, no per-request app logic — use a **native S3 presigned URL**
 instead: `@lunora/storage`'s `getPresignedUrl(key, { method: "PUT" })` signs a
 AWS Signature Version 4 (SigV4) URL that the client sends directly to R2's S3 endpoint. It needs R2 S3 API
-credentials (`s3: { accountId, accessKeyId, secretAccessKey, bucket }`) on the
-storage instance; without them the call throws. Because such a URL is a
+credentials (`s3: { accountId, accessKeyId, secretAccessKey, bucket }`) in the
+app's `.storage()` declaration; without them the call throws. Because such a URL is a
 self-contained bearer credential that never touches your Worker, it cannot be
 gated by your app's storage rules and is deliberately absent from the
 rule-enforced `ctx.storage` surface.

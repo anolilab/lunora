@@ -7,14 +7,15 @@ description: The host contracts every Lunora target implements — ShardHost, So
 runtime dependencies and near-zero runtime code: it exists so a second target
 implements a **contract** rather than forking the engine.
 
-Two hosts ship today, each in its own package: **`@lunora/platform-cloudflare`**
+Three hosts ship today, each in its own package: **`@lunora/platform-cloudflare`**
 (Durable Objects, hibernatable WebSockets, `DurableObjectNamespace` — the
 adapters plus the `createShardPlatform` / `createWorkerPlatform` composition
-root) and **`@lunora/platform-node`** (`better-sqlite3` and an in-process
-registry, experimental, and a registered codegen target). A third gets its own
-`@lunora/platform-<target>` package the same way; hosts are never subpaths here,
-because each carries its own provider dependencies and this package must stay
-installable anywhere.
+root), **`@lunora/platform-node`** (`better-sqlite3` and an in-process
+registry, experimental, and a registered codegen target) and
+**`@lunora/platform-celld`** (the Cloudflare adapters under celld's capability
+matrix, experimental). A further host gets its own `@lunora/platform-<target>`
+package the same way; hosts are never subpaths here, because each carries its
+own provider dependencies and this package must stay installable anywhere.
 
 ```ts
 import type { ShardHost, SocketHost, PlatformCapabilities } from "@lunora/platform";

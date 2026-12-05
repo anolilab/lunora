@@ -88,15 +88,36 @@ export default defineConfig({
 });
 ```
 
-The integration is intentionally minimal. The load-bearing composition is the
-`withLunora` wrapper at the server-entry boundary (below). `lunora()` exists so
-the wiring is declared in `astro.config` the idiomatic Astro way, and so future
-build-time hooks (binding reconcile, dev middleware) have a home without changing
-the public surface. It accepts one option:
+The integration is intentionally small. The load-bearing composition is the
+`withLunora` wrapper at the server-entry boundary (below), which the integration
+does not write for you. `lunora()` declares the wiring in `astro.config` the
+idiomatic Astro way and checks it: its `astro:config:done` hook warns, without
+failing the build, when the server entry is missing or contains no `withLunora(...)`
+or `.buildFrameworkWorker(...)` call (without it `/_lunora/*` is unrouted and
+subscriptions 404), and its `astro:build:done` hook writes the Lunora-managed
+`_headers` block into the client output when that output is wrangler's
+`assets.directory`. It accepts one option:
 
 | Option        | Type     | Default           | Description                                                                                                                            |
 | ------------- | -------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `serverEntry` | `string` | `"src/server.ts"` | Path (or specifier) of the module that composes the Lunora plane with the Astro handler and is the composed worker's `export default`. |
+
+To run codegen and Studio inside `astro dev`, also add the Lunora Vite plugin to
+Astro's Vite config. The adapter's own `@cloudflare/vite-plugin` already runs the
+Worker, so turn off the plugin's Cloudflare half (a second one would collide) and
+its wrangler validation (the adapter owns dev):
+
+```ts
+// astro.config.mjs
+import { lunora as lunoraVite } from "@lunora/vite";
+
+export default defineConfig({
+    // …
+    vite: { plugins: [lunoraVite({ cloudflare: false, validateWrangler: false })] },
+});
+```
+
+`lunora init -t astro` scaffolds this wiring.
 
 ## Single-worker composition with `withLunora`
 

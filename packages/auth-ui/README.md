@@ -49,6 +49,8 @@ src/
   angular/    standalone signal components + provideAuthUI/injectAuthUI
   styles/     one stylesheet, shared by all six (reads the Lunora design
               tokens; no Tailwind)
+  emails/     the transactional email templates the Worker renders; shipped by
+              the `auth-emails` registry item, not by the framework items
 ```
 
 Three cross-cutting pieces sit beside them.
@@ -127,8 +129,8 @@ the backend-oriented registry typecheck.
 
 ## Consuming it in-repo
 
-`exports` point at TypeScript source (`./core`, `./react`, `./styles.css`) — no
-build step, because nothing here ships to npm. `examples/auth-playground`
+`exports` point at TypeScript source (`./core`, `./react`, `./vue`, `./svelte`,
+`./solid`, `./solid-v2`, `./angular`, `./styles.css`) — no build step, because nothing here ships to npm. `examples/auth-playground`
 imports it that way and renders the real `<SignInCard>`/`<SignUpCard>`, so the
 playground's `lint:types` compiles the React port end to end.
 
@@ -159,9 +161,8 @@ a Miniflare-backed worker.
 
 **API keys.** `@better-auth/api-key` exists as of the 1.7 line and is re-exported
 as `apiKey` from `@lunora/auth/plugins/api-key` (client half `apiKeyClient` from `@lunora/auth/plugins/api-key/client`), so the
-endpoints a card would call now exist — but no card is built against them yet.
-`PluginFlags.apiKey` stays an explicit-only escape hatch until one is; nothing
-sets it automatically.
+endpoints a card would call exist — but no card is built against them yet, so
+`PluginFlags` has no `apiKey` flag.
 
 Account-select on the OAuth consent flow (choosing _which_ signed-in account to
 authorize with) — it needs the `multiSession` plugin and the oauth-provider

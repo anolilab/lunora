@@ -9,8 +9,8 @@ related:
       note: "`subscribeShape` + shapes"
 ---
 
-`@lunora/client` is the framework-agnostic SDK. React, Vue, Solid and Svelte
-adapters wrap it. You only depend on it directly when writing a custom
+`@lunora/client` is the framework-agnostic SDK. The React, Vue, Svelte, Solid
+and Angular adapters wrap it. You only depend on it directly when writing a custom
 adapter or driving Lunora from a Node/Bun script.
 
 ```ts
@@ -83,6 +83,20 @@ refreshed from the response, so D1 reads are read-your-writes consistent across
 replicas. When a durable `queryCache` is configured, a re-`subscribe` also
 carries the last `sinceSeq` / `sinceEpoch` cursor so the server can resume from
 where the cache left off instead of re-sending a full snapshot.
+
+## Connection status
+
+`client.connectionStatus()` and `client.onConnectionStatus(listener)` report one
+aggregate value across every shard socket: `idle` (no socket opened yet),
+`connecting`, `connected` (at least one socket is open), `polling` (no socket
+would open, so live queries refresh over HTTP) or `offline`. The listener runs
+once immediately, then on each change.
+
+A client with sharded functions holds one socket per shard, and the aggregate
+stays `connected` while any of them is open. To see a single shard drop, use
+`client.shardConnectionStatus(shardKey?)` or
+`client.onShardConnectionStatus(shardKey, listener)`. They use the same values,
+and report `idle` for a shard the client holds no connection to.
 
 ## Offline queue
 

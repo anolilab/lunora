@@ -136,7 +136,7 @@ straight through to `client.mutation`.
 ```ts
 import { connectionStatus } from "@lunora/angular";
 
-readonly status = connectionStatus(); // Signal<"idle" | "connecting" | "connected" | "offline">
+readonly status = connectionStatus(); // Signal<"idle" | "connecting" | "connected" | "offline" | "polling">
 ```
 
 ## Agents

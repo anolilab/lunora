@@ -74,7 +74,7 @@ import { runCli } from "@lunora/cli";
 const exitCode = await runCli({ argv: ["dev", "--no-studio"], cwd: process.cwd() });
 ```
 
-> This README covers the basics. For the full API, options, and guides, see the **[documentation](https://lunora.sh/docs/api/cli)**.
+> This README covers the basics. For the full API, options, and guides, see the **[documentation](https://lunora.sh/docs/packages/cli)**.
 
 ## Related
 

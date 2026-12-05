@@ -57,8 +57,9 @@ const app = defineApp<Env>()
 export const ShardDO = app.ShardDO;
 ```
 
-Hand-composing the worker instead, the same options are the `createShardDO`
-config:
+Hand-composing the worker instead, the same options are the config of
+`createShardDO`, which codegen emits into `lunora/_generated/shard` (it is not an
+export of this package):
 
 ```ts
 export const ShardDO = createShardDO({
@@ -318,4 +319,6 @@ import them from
 | `AdminRevocationDO`, `ADMIN_REVOCATION_DO_NAME`                    | Durable Object that records revoked admin tokens outside shard storage, so a point-in-time restore cannot bring a revoked token back.        |
 | `ShardRegistryDO`, `hostedShardRegistry`, `SHARD_REGISTRY_DO_NAME` | Durable Object that holds the live set of shard keys per sharded table. The query coordinator reads it to fan out cross-shard reads.         |
 | `createStableIdFactory(mutationId, scope)`                         | Returns the `ctx.newId()` generator. A replay of the same mutation issues the same ids, so a retried insert does not create a duplicate row. |
+| `createStableRandomFactory(mutationId, scope)`                     | Returns the `ctx.random` generator, replay-stable under the same rules as `createStableIdFactory`.                                           |
+| `shardDrizzle` (`@lunora/do/drizzle`, default export)              | A memoised drizzle handle over a shard's SQLite storage. A subpath so the root's declarations never pull in drizzle-orm's types.             |
 | `createShardPlatform`, `createWorkerPlatform`                      | The Cloudflare composition roots. Each assembles the `@lunora/platform` contracts from the Durable Object state or the Worker env.           |

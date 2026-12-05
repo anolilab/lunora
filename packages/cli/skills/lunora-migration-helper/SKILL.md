@@ -15,11 +15,11 @@ table, or a new non-unique index. Those are additive and deploy as-is.
 
 Check the table's modifier in `lunora/schema.ts` first; the tools differ.
 
-| Table                                | Where rows live                      | Structural DDL                                                 | Data backfill                          |
-| ------------------------------------ | ------------------------------------ | -------------------------------------------------------------- | -------------------------------------- |
-| default (root) or `.shardBy(key)`    | SQLite in the root / per-key ShardDO | Applied by the runtime from the schema                         | `defineMigration` + `lunora migrate`   |
-| `.global()`                          | D1 (`DB` binding)                    | Additive DDL auto-provisioned; destructive SQL applied by hand | SQL `UPDATE` via `wrangler d1 execute` |
-| `.global({ backend: "hyperdrive" })` | Postgres/MySQL via Hyperdrive        | Additive DDL auto-provisioned; no `migrate generate` support   | SQL `UPDATE` against the database      |
+| Table                                | Where rows live                      | Structural DDL                                                     | Data backfill                          |
+| ------------------------------------ | ------------------------------------ | ------------------------------------------------------------------ | -------------------------------------- |
+| default (root) or `.shardBy(key)`    | SQLite in the root / per-key ShardDO | Applied by the runtime from the schema                             | `defineMigration` + `lunora migrate`   |
+| `.global()`                          | D1 (`DB` binding)                    | Additive DDL auto-provisioned; destructive SQL via `migrate apply` | SQL `UPDATE` via `wrangler d1 execute` |
+| `.global({ backend: "hyperdrive" })` | Postgres/MySQL via Hyperdrive        | Additive DDL auto-provisioned; no `migrate generate` support       | SQL `UPDATE` against the database      |
 
 ## The pattern: widen, migrate, narrow
 
@@ -176,14 +176,36 @@ against `lunora/migrations/.snapshot.json` and writes a reviewable
 lunora migrate generate --name add_user_status
 ```
 
-No command applies that file, `lunora deploy` included. Its value is the
-statements the runtime never issues (`DROP TABLE`, `DROP INDEX`) plus a comment
-block of changes it couldn't generate (renames, backfilling `UPDATE`s), which you
-write yourself. Apply it deliberately, after review:
+Its value is the statements the runtime never issues (`DROP TABLE`,
+`DROP INDEX`) plus a comment block of changes it couldn't generate (renames,
+backfilling `UPDATE`s), which you write yourself. Start with the read-only
+`lunora migrate status --sql --url <url>`, which lists which files have run.
+Applying is the user's decision, not yours: `migrate apply` runs every pending file,
+not only the new one, so show them all the pending files `migrate status` lists and the
+target URL and get their explicit approval for the whole set before running
+`lunora migrate apply --url <url> --yes` or `lunora deploy --migrate` against a
+worker that is not local. `--yes`, `--allow-destructive` and
+`--migrate-allow-destructive` are the CLI's only confirmation for remote and
+destructive SQL, so never add them on your own initiative. A file that drops,
+renames, truncates or replaces data needs `--allow-destructive`, and any statement
+beyond `CREATE TABLE`, a non-unique `CREATE INDEX` or `ADD COLUMN` needs the root
+admin token. On a database where no file has been recorded yet, the worker refuses any pending file that drops, replaces or writes rows, whatever the token or flag: it may already have run by hand. Record the files that already ran with `--baseline-through` first, then apply the new ones. To run a file by hand instead:
+
+Before running a file by hand, confirm with the user that `wrangler d1 execute DB` (the `DB` binding in `wrangler.jsonc`, plus `--env` if one is used) targets the same database as the worker at `--url`: otherwise the file runs on one database and the baseline marks it applied on the other.
 
 ```bash
 wrangler d1 execute DB --remote --file=lunora/migrations/<file>.sql
 ```
+
+Running SQL by hand on a remote database needs the same explicit approval from
+the user, and so does the follow-up below: never run `wrangler d1 execute --remote`
+or pass `--yes` on your own initiative. A file run this way is not recorded on the
+worker, so a later `migrate apply` or `deploy --migrate` would send it again. Record
+it with `lunora migrate apply --baseline-through <file> --url <url> --yes` (baselining
+always needs the root admin token, even for an additive file), but only
+once `lunora migrate status --sql --url <url>` shows every earlier file as run:
+baselining marks every pending file up to and including that one as applied, so an
+earlier pending file would never run.
 
 The file is multi-statement, so it is not a `@lunora/d1` `Migration`. Commit
 `.snapshot.json` with it, or the next diff won't see a dropped table.

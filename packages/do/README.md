@@ -97,7 +97,7 @@ The broadcast row is the written row: it is not filtered by row-level security, 
 or the subscriber's query, so filter in `matchesSubscription` or do not broadcast data an
 anonymous socket may not see.
 
-> This README covers the basics. For the full API, options, and guides, see the **[documentation](https://lunora.sh/docs/api/do)**.
+> This README covers the basics. For the full API, options, and guides, see the **[documentation](https://lunora.sh/docs/packages/do)**.
 
 ## Related
 

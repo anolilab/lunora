@@ -81,7 +81,7 @@ interface QueueProducerLike {
  * across MULTIPLE messages (one bounded page per message), not one.
  *
  * ```ts
- * // lunora/notify-fanout.ts — an INTERNAL ACTION, because that is where
+ * // lunora/notifyFanout.ts — an INTERNAL ACTION, because that is where
  * // `ctx.push` and `ctx.queues` exist.
  * import { internalAction, v } from "./_generated/server";
  * import { enqueuePushBroadcast, runPushBroadcastPage } from "@lunora/notify";

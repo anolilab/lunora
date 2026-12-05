@@ -89,6 +89,23 @@ The package also exports these types: `LunoraOptions` (the `optionsInput` type o
 
 The `astro.config` integration object (`{ name, hooks }`). The only option is `serverEntry` (default `"src/server.ts"`), the module that calls `withLunora` and is the composed worker's `export default`. It is deliberately **not** `src/worker.ts`: `lunora deploy` treats that exact path as a SvelteKit-shaped composed entry and passes it to wrangler positionally, which together with the `@astrojs/cloudflare` redirect's `no_bundle: true` would upload the raw TypeScript source as the worker.
 
+The integration does not write the entry for you. Its `astro:config:done` hook warns, without failing the build, when `serverEntry` is missing or contains no `withLunora(...)` or `.buildFrameworkWorker(...)` call, because `/_lunora/*` would then be unrouted and subscriptions would 404. Its `astro:build:done` hook writes the Lunora-managed `_headers` block into the client output when that output is wrangler's `assets.directory`, so static assets served without running the Worker carry the security headers.
+
+### Dev server
+
+`astro dev` runs the Worker in workerd through the adapter's own `@cloudflare/vite-plugin`. To get codegen and Studio in that same dev server, add the Lunora Vite plugin with the Cloudflare plugin turned off, so a second one does not collide with the adapter's, and with wrangler validation off, since the adapter owns dev:
+
+```ts title="astro.config.mjs"
+import { lunora as lunoraVite } from "@lunora/vite";
+
+export default defineConfig({
+    // …
+    vite: { plugins: [lunoraVite({ cloudflare: false, validateWrangler: false })] },
+});
+```
+
+The `astro` template (`lunora init -t astro`) ships this wiring.
+
 ## Server helpers
 
 `@lunora/astro/server` opens no WebSocket and touches no browser globals, so it is safe to import from `.astro` frontmatter or a server endpoint. Build a request-scoped client, preload a query, then serialize the token for an island.

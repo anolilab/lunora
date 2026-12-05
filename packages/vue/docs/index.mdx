@@ -311,6 +311,7 @@ Each event discriminates on `type`:
 | `call`              | `toolCallId`, `toolName`, `input`, `seq`               | durable     |
 | `result`            | `toolCallId?`, `toolName?`, `output`, `status?`, `seq` | durable     |
 | `awaiting-approval` | `approvalSlot?`, `toolCallId?`, `toolName?`, `seq`     | durable     |
+| `awaiting-secret`   | `toolCallId?`, `toolName?`, `seq`                      | durable     |
 | `progress`          | `toolCallId`, `data`                                   | live stream |
 
 Durable events come first, oldest first by `seq`, followed by the ephemeral
@@ -437,8 +438,11 @@ A readonly ref with the aggregate live-socket status across every shard connecti
 
 ### `useAuth()`
 
-Returns a `token` ref and a `user` ref. `user` resolves from `getCurrentUser()` whenever
-the token changes. Call `setToken(jwt)` after sign-in so later RPC calls carry the
+Returns `token`, `user` and `status` as readonly refs, plus `setToken`. `user` resolves from
+`getCurrentUser()` whenever the token changes. Branch on `status` (`"loading"`,
+`"authenticated"`, `"unauthenticated"` or `"unreachable"`), never on whether `user` is null: `user`
+is null both when signed out and while a held credential's identity has not resolved. See
+[Auth status](/docs/packages/client#auth-status). Call `setToken(jwt)` after sign-in so later RPC calls carry the
 `Authorization` header. Instances in the same effect scope share one identity store.
 
 ### `useLiveTopic(topic, options?)`
@@ -468,7 +472,9 @@ belong to the bound handle.
 Agent-thread composables. `useAgent` returns the `thread` and `status` computed refs for one
 agent thread, plus `run(input)`, `cancel()`, `pending` and `error`. `useAgentChat` returns the
 thread's `messages`, `approvalGrants` and `status`, with `send`, `approve`, `reject`,
-`approveForThread`, `revokeGrant`, `declineSecret` and `cancel`. `useAgentState` returns the
+`approveForThread`, `revokeGrant`, `declineSecret` and `cancel`. The approval actions take an
+approval target, `{ toolCallId, approvalSlot }`, which a message awaiting approval carries,
+rather than a bare tool-call id. `useAgentState` returns the
 thread's synced `state` as a computed ref. [`useAgentToolEvents`](#agent-tool-events--useagenttooleventsoptions)
 and [`useVoiceAgent`](#voice-agents--usevoiceagentoptions) have their own sections above.
 

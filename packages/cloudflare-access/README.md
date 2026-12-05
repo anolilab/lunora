@@ -19,6 +19,11 @@ options.resolveIdentity = createAccessResolver({
 });
 ```
 
+With an Access policy attached to the Worker itself, call `createAccessResolver()`
+with no options: Cloudflare hands the Worker the verified identity, so there is no
+team domain or AUD tag to configure. The `.access()` method on the generated app
+builder wires either form.
+
 See the [package docs](./docs/index.mdx) for composing with `@lunora/auth`,
 reading claims in RLS policies, and the full API.
 

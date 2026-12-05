@@ -64,7 +64,7 @@ narrows:
 ```ts
 import { raise } from "@lunora/errors";
 
-const thread = (await ctx.db.threads.get(id)) ?? raise("NOT_FOUND", `thread ${id}`);
+const thread = (await ctx.db.get("threads", id)) ?? raise("NOT_FOUND", `thread ${id}`);
 //    ^ non-nullable, no assertion needed
 ```
 
@@ -87,11 +87,13 @@ renderer-compatible.
 
 ## Other exports
 
-| Export                           | Purpose                                                                                                                                             |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LunoraErrorOptions`             | Options for the `LunoraError` constructor: `hint`, `title`, `status`, `data`, `docsUrl`, `why`, `location`, `internal`, `headers`, `cause`, `name`. |
-| `getCatalogEntry(code)`          | Returns the `ERROR_CATALOG` entry for `code`, or `undefined` when the code is not in the catalog.                                                   |
-| `isInternalCode(code)`           | Returns `true` when the catalog marks `code` `internal`, so `toErrorBody` redacts its message on the wire.                                          |
-| `ERROR_HINTS`                    | The Markdown fix for each catalog code. `resolveHint` reads it when an error carries no explicit `hint`.                                            |
-| `CLOUDFLARE_PLATFORM_ERRORS`     | Cloudflare platform error codes (the `1xxx` and `5xx` families) with a summary and a fix for each.                                                  |
-| `findSolutionByMessage(message)` | Returns the first message-matched `Solution` for an error message, or `undefined` when none matches.                                                |
+| Export                           | Purpose                                                                                                                                                                                                                                          |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `toErrorBody(error, options?)`   | Builds the client-facing envelope `{ body, redacted, status }` from a thrown value. An `internal` code, or a throw that is not a `LunoraError`, keeps no message (`redactedMessage`, default `"Internal error"`). Every transport edge calls it. |
+| `findIssueSolution(message)`     | Like `findSolutionByMessage`, and also matches `CLOUDFLARE_PLATFORM_ERRORS`. For operator-facing surfaces (the Studio Issues panel), never the wire path.                                                                                        |
+| `LunoraErrorOptions`             | Options for the `LunoraError` constructor: `hint`, `title`, `status`, `data`, `docsUrl`, `why`, `location`, `internal`, `headers`, `cause`, `name`.                                                                                              |
+| `getCatalogEntry(code)`          | Returns the `ERROR_CATALOG` entry for `code`, or `undefined` when the code is not in the catalog.                                                                                                                                                |
+| `isInternalCode(code)`           | Returns `true` when the catalog marks `code` `internal`, so `toErrorBody` redacts its message on the wire.                                                                                                                                       |
+| `ERROR_HINTS`                    | The Markdown fix for each catalog code. `resolveHint` reads it when an error carries no explicit `hint`.                                                                                                                                         |
+| `CLOUDFLARE_PLATFORM_ERRORS`     | Cloudflare platform error codes (the `1xxx` and `5xx` families) with a summary and a fix for each.                                                                                                                                               |
+| `findSolutionByMessage(message)` | Returns the first message-matched `Solution` for an error message, or `undefined` when none matches.                                                                                                                                             |

@@ -78,6 +78,9 @@ whole deploy:
   same `--env` (a previous successful deploy links it automatically).
 - An admin token — `--migrate-token` or `LUNORA_ADMIN_TOKEN`.
 
+`--migrate-yes` is the user's confirmation, not yours: get their explicit approval
+before passing it against a live worker.
+
 ```bash
 lunora deploy --migrate --migrate-yes --migrate-url https://app.example.com
 ```
@@ -210,13 +213,31 @@ stage the change with `lunora-migration-helper`.
 The runtime provisions `.global()` tables itself on first use
 (`CREATE TABLE IF NOT EXISTS` plus additive `ADD COLUMN` / indexes), so additive
 changes need no step. `lunora migrate generate` writes a reviewable SQL file for
-D1-backed global tables, but no command applies it, `lunora deploy` included.
-Destructive or hand-written statements in it (drops, a backfilling `UPDATE`, a
-rename) must be applied by hand:
+D1-backed global tables. `lunora deploy --migrate` and `lunora migrate apply`
+send those files to the worker, which records each one it has run. A file that
+drops, renames, truncates or replaces data also needs `--migrate-allow-destructive`
+(deploy) or `--allow-destructive` (apply). A migrations-scoped token may run only
+`CREATE TABLE`, a `CREATE INDEX` that is not `UNIQUE`, and `ADD COLUMN`; any other
+statement, including a `UNIQUE` index, a `DROP` or a row write, needs the root
+admin token, even with the destructive flag. On a database where no file has been recorded yet, the worker refuses any pending file that drops, replaces or writes rows, whatever the token or flag: it may already have run by hand. Record the files that already ran with `--baseline-through` first, then apply the new ones. Those flags are the only confirmation for remote and
+destructive SQL: show the user the files and the target and get their explicit
+approval first, and never add them on your own initiative. To run a file yourself instead:
+
+Before running a file by hand, confirm with the user that `wrangler d1 execute DB` (the `DB` binding in `wrangler.jsonc`, plus `--env` if one is used) targets the same database as the worker at `--url`: otherwise the file runs on one database and the baseline marks it applied on the other.
 
 ```bash
 wrangler d1 execute DB --remote --file=lunora/migrations/<file>.sql
 ```
+
+Running SQL by hand on a remote database needs the same explicit approval from
+the user, and so does the follow-up below: never run `wrangler d1 execute --remote`
+or pass `--yes` on your own initiative. A file run this way is not recorded on the
+worker, so a later `migrate apply` or `deploy --migrate` would send it again. Record
+it with `lunora migrate apply --baseline-through <file> --url <url> --yes` (baselining
+always needs the root admin token, even for an additive file), but only
+once `lunora migrate status --sql --url <url>` shows every earlier file as run:
+baselining marks every pending file up to and including that one as applied, so an
+earlier pending file would never run.
 
 See `lunora-migration-helper` for the full flow.
 

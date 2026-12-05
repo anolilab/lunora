@@ -27,6 +27,12 @@ checkout URL.
 Web Audio, `WebSocket`) — on native, supply your own `createMicrophone` /
 `createSpeaker` implementations.
 
+`useLiveTopic` is re-exported too, but it reads the global `fetch` as a stream and
+has no per-call override. Stock React Native `fetch` exposes no readable response
+body, so the subscription receives no events and reports no error. Install a
+streaming `fetch` before the first live topic mounts, for example
+`globalThis.fetch = fetch` from `expo/fetch` on Expo.
+
 See the [React Native / Expo guide](/docs/frameworks/react-native) for the
 task-oriented walkthrough.
 
@@ -93,9 +99,11 @@ from a better-auth sign-in is kept and re-attached to later requests. That is a
 problem, not a second credential: the runtime's CSRF guard rejects an unsafe,
 cookie-bearing request whose `Origin` is missing or untrusted, and a native
 request sends no `Origin`, so every state-changing RPC would 403 for as long as
-the jar held that cookie. `createLunoraClient` sends `credentials: "omit"` on
-every request so the jar never rides along; a caller supplying its own `fetch`
-should wrap it in `withoutAmbientCookies`.
+the jar held that cookie. On native, `createLunoraClient` sends `credentials: "omit"`
+on every request made with the global `fetch`, so the jar never rides along. It
+leaves a `fetch` you pass in alone, so wrap your own in `withoutAmbientCookies`.
+Under `react-native-web` it omits nothing: the jar is the browser's, `Origin` is
+sent, and a cookie session is legitimate there.
 
 - **`expoBearerToken(authClient)`**: reads the better-auth Expo session token
   (from `getCookie()`) for use with `client.setAuthToken`, which covers HTTP and,

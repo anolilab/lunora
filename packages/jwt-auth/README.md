@@ -14,13 +14,19 @@ pnpm add @lunora/jwt-auth
 
 ```ts
 import { clerk } from "@lunora/jwt-auth";
-import { createWorker } from "@lunora/runtime";
 
-createWorker({
-    resolveIdentity: clerk({ publishableKey: env.CLERK_PUBLISHABLE_KEY, authorizedParties: env.CLERK_AUTHORIZED_PARTIES }),
-    shardDO: env.SHARD,
-});
+import { defineApp } from "./_generated/app";
+
+export default defineApp<Env>()
+    .shard((env) => env.SHARD)
+    .extend((env) => ({
+        resolveIdentity: clerk({ publishableKey: env.CLERK_PUBLISHABLE_KEY, authorizedParties: env.CLERK_AUTHORIZED_PARTIES }),
+    }))
+    .build();
 ```
+
+`.extend()` is the escape hatch for any `WorkerOptions` field; with `createWorker`
+directly, pass the same value as `resolveIdentity`.
 
 ```ts
 import { jwtIdentityResolver } from "@lunora/jwt-auth";

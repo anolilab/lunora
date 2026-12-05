@@ -310,6 +310,48 @@ optional `fetch`) or a pre-built `client`; the latter is the injection point for
 tests. You must supply one or the other; passing neither — or a `url` with no
 `token` — throws.
 
+## One tool per app function
+
+`createLunoraMcpServer` fronts a deployment with generic tools. To give a model one
+typed tool per function in **your** app, build the server from the OpenRPC document
+your app generates. Each tool runs as the caller's own bearer through the public RPC
+path, so auth and row-level security apply as they do in the app, and no admin token
+is involved.
+
+```ts
+import { createFunctionMcpServer, serveStateless } from "@lunora/mcp/worker";
+import { openRpcSpec } from "./lunora/_generated/openrpc";
+
+export default {
+    async fetch(request: Request, env: Env): Promise<Response> {
+        const user = await resolveUser(request); // your own session check
+        const server = await createFunctionMcpServer({ url: env.LUNORA_URL, token: user.token, openRpcSpec });
+
+        return serveStateless(server, request);
+    },
+};
+```
+
+- **Generate the document.** Pass `apiSpec: "openrpc"` (or `"both"`) to the Vite
+  plugin, or run `lunora codegen --api-spec openrpc`. Without it
+  `_generated/openrpc.ts` is not emitted and the import fails.
+- **Naming.** The tool name is the function path with non-identifier characters
+  replaced by `_` (`billing/invoices:create` becomes `billing_invoices_create`).
+  Construction rejects two functions that map to one name, or a name over 64
+  characters. Internal functions are not listed.
+- **Writes are off by default.** With `allowWrites: false` the mutation and action
+  tools are not listed and a direct call is refused. With it on, each write uses the
+  same [confirmation handshake](#write-confirmation), and the digest is keyed by
+  `token`, so writes need one.
+- **Streams** are read-only tools that run to completion and return every chunk, capped
+  at 10,000 chunks or 16 MiB of collected JSON.
+- **Stdio.** `connectFunctionStdio(options)` (from `@lunora/mcp` or `@lunora/mcp/node`)
+  connects the same server to stdio. `lunora mcp serve --functions --token <your bearer>`
+  does the same from the CLI and never sends the admin token to these tools.
+
+The `@lunora/mcp/worker` subpath has no stdio transport and no `node:*` imports, so a
+Worker should import from it; `@lunora/mcp/node` carries the stdio transport.
+
 ## Auth and admin gating
 
 The `token` (sourced from `LUNORA_ADMIN_TOKEN` for the binary) is set as the

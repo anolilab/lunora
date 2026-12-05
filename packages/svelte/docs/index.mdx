@@ -309,9 +309,9 @@ composition and a working example.
 
 Beyond `query` / `mutation`, the package exports the same store-shaped surface
 the React adapter exposes as hooks. Each resolves the ambient client by default
-or takes an explicit `client` as its first argument. Stores that own a timer or
-listener (`presence`, `rateLimit`) return a `teardown()`; call it from
-`onDestroy`.
+or takes an explicit `client` as its first argument. Handles that own a timer or
+listener (`presence`, `rateLimit`, `stream`, `agent`, `agentChat`) return a
+`teardown()`; call it from `onDestroy`.
 
 ### `subscription(fn, args, options?)`
 
@@ -484,8 +484,8 @@ tickMs? }`.
 `auth` returns `{ status, user, token, setToken }`: `status`, `user` and `token`
 are readable stores, and `setToken(jwt)` sets the token on the client after
 sign-in. `connectionStatus` returns a readable store of the aggregate
-live-socket state (`idle` → `connecting` → `connected` → `offline`), for driving
-a connection indicator.
+live-socket state (`idle`, `connecting`, `connected`, `polling` or `offline`), for
+driving a connection indicator.
 
 `$status` is the auth gate — `"loading"`, `"authenticated"`, `"unauthenticated"`
 or `"unreachable"` (a credential is held but the identity endpoint could not be
@@ -513,13 +513,14 @@ same `status`, when a boolean is all a template needs.
 Each helper takes an optional leading `client`, like the stores above.
 
 - `agent(options)` returns an `AgentHandle` for one agent thread. It exposes
-  `run(input)` to start a turn, `cancel()` to stop it, and the readable stores
-  `pending` and `status`.
+  `run(input)` to start a turn, `cancel()` to stop it, the readable stores
+  `pending`, `status` and `thread`, and a `teardown()` to call from `onDestroy`.
 - `agentChat(options)` returns an `AgentChatHandle` for the thread's chat. It
   exposes the approval controls, such as `approve(approval, note?)`, which takes the
   pending `awaiting_approval` message and sends its `toolCallId` and `approvalSlot`, and the
   live `approvalGrants` store. Pass the same app stream reference as `stream` to
-  receive live token deltas.
+  receive live token deltas. Call its `teardown()` from `onDestroy` to stop the
+  history, thread, grants and token subscriptions.
 - `agentState<T>(options)` returns `{ state, error }` stores for the thread's live
   synced state. The caller declares the type `T`.
 
@@ -542,6 +543,7 @@ Each event discriminates on `type`:
 | `call`              | `toolCallId`, `toolName`, `input`, `seq`               | durable     |
 | `result`            | `toolCallId?`, `toolName?`, `output`, `status?`, `seq` | durable     |
 | `awaiting-approval` | `approvalSlot?`, `toolCallId?`, `toolName?`, `seq`     | durable     |
+| `awaiting-secret`   | `toolCallId?`, `toolName?`, `seq`                      | durable     |
 | `progress`          | `toolCallId`, `data`                                   | live stream |
 
 Durable events come first, oldest first by `seq`, followed by the ephemeral

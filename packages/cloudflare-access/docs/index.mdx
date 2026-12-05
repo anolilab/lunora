@@ -22,8 +22,6 @@ Which one you get depends on where the Access policy is attached. `createAccessR
 An Access policy attached to the **Worker** protects every hostname that Worker answers on at once: custom domains, routes, `workers.dev`, and preview URLs. Cloudflare then hands the Worker the caller's identity directly on the execution context, and the runtime forwards that context to `resolveIdentity`.
 
 ```ts
-import { createAccessResolver } from "@lunora/cloudflare-access";
-
 import { defineApp } from "./_generated/app";
 
 export default defineApp<Env>()
@@ -78,6 +76,10 @@ It affects local runs only — production behaviour comes from the policy you at
 `.access()` is the generated builder's method. To wire the resolver onto a worker you compose yourself, use the `extend` escape hatch (in your worker entry, which imports the generated builder from `_generated/app`):
 
 ```ts
+import { createAccessResolver } from "@lunora/cloudflare-access";
+
+import { defineApp } from "./_generated/app";
+
 export default defineApp<Env>()
     .shard((env) => env.SHARD)
     .extend(() => ({ resolveIdentity: createAccessResolver() }))
@@ -104,7 +106,7 @@ export default defineApp<Env>()
 
 > Composition is for the **hostname-scoped** shape, which is why the example configures the JWT fallback. An Access policy attached to the Worker authenticates _every_ request that reaches your code — there is no "everyone else" left to fall through to the app session, so the second resolver would be unreachable. Use one or the other, not a Worker-scoped policy in front of an app that also signs users in itself.
 
-> The codegen integration (below) wires this composition for you when it detects an Access configuration, so you rarely write it by hand.
+> `.access()` composes Access ahead of `.auth(...)` for you when both are configured, so you rarely write this by hand.
 
 ## Claims on `ctx.auth`
 
@@ -221,7 +223,7 @@ export default defineApp()
 - `cookieName` _(option)_: the cookie read when the header is absent. Defaults to `CF_Authorization`.
 - `clockToleranceSec` _(option)_: seconds of clock skew allowed when the token's times are checked. Unset means no tolerance.
 - `keySet` _(option)_: a fixed key set that replaces the remote JWKS fetch from the team domain.
-- `AccessFacade` _(type)_: the shape of `ctx.access`: `authenticated`, `email`, `commonName`, `groups`, `claims`, `userId` and `hasGroup(group)`.
+- `AccessFacade` _(type, `@lunora/cloudflare-access/context`)_: the shape of `ctx.access`: `authenticated`, `email`, `commonName`, `groups`, `claims`, `userId` and `hasGroup(group)`.
 - `AccessRoleMap` _(type)_: the `roles` option, either a record from group to role or a function returning the role or roles for a group.
-- `AccessAdminGateOptions` _(type)_: the options for `accessAdminGate`, which adds the required `isAdmin` predicate to the JWT options.
+- `AccessAdminGateOptions` _(type, `@lunora/cloudflare-access/admin`)_: the options for `accessAdminGate`, which adds the required `isAdmin` predicate to the JWT options.
 - `accessAdminGate(options)` _(`@lunora/cloudflare-access/admin`)_: a `WorkerOptions.adminGate` that authorizes the admin HTTP plane (`/_lunora/admin/*`, `/_lunora/migrate`) from a verified Access identity — not `/_lunora/ws`. `isAdmin` is required and enforced at wiring time (a missing one throws, rather than denying every request silently); supplying the JWT config makes the JWT the only accepted proof, omitting it accepts the Worker's Access identity.

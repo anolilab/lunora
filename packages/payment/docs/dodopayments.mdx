@@ -74,8 +74,10 @@ see [Webhooks](#webhooks) below. It becomes `DODO_PAYMENTS_WEBHOOK_SECRET`.
 </Step>
 </Steps>
 
-Both secrets are scaffolded into your `.dev.vars` when `@lunora/payment`
-is detected:
+When a `lunora/` source imports `@lunora/payment/dodopayments`, both secrets are
+scaffolded into `.dev.vars.example`, and your `.dev.vars` is topped up from it. The
+webhook secret is `DODO_PAYMENTS_WEBHOOK_KEY`, not `..._SECRET` as for the other
+providers:
 
 ```bash title=".dev.vars"
 DODO_PAYMENTS_API_KEY=<your-dodo-payments-api-key>
@@ -349,7 +351,7 @@ three Standard-Webhooks headers into the shard via `ctx.runAction`, where
 `ctx.payments` and its store exist:
 
 ```ts title="lunora/http.ts"
-import { webhookResponse } from "@lunora/payment";
+import { readWebhookBody, webhookResponse } from "@lunora/payment";
 import { httpAction, httpRouter } from "lunorash/server";
 import { processDodoWebhook } from "./billing";
 
@@ -358,7 +360,8 @@ export const app = httpRouter();
 app.post(
     "/payment/webhook",
     httpAction(async (ctx, request) => {
-        const body = await request.text();
+        // Capped at 1 MiB (413 past it): the route is public, so a bare `request.text()` would buffer any size.
+        const body = await readWebhookBody(request);
 
         // `webhookResponse`, not `Response.json(...)`: only the JSON payload crosses the
         // `runAction` hop, so building the response by hand collapses the deliberate 500 on an

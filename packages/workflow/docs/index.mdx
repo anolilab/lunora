@@ -540,7 +540,7 @@ const detail = await client.getInstance({ workflowName: "order-pipeline", instan
 
 `getInstance` returns the instance plus a normalized `steps[]` timeline (each
 step's `type`, `attempts`, timing, `output`, and `error`).
-`setInstanceStatus({ action })` pauses, resumes, or terminates an instance and
+`setInstanceStatus({ action })` pauses, resumes, restarts, or terminates an instance and
 requires an `Edit`-scoped token.
 
 ## Wiring (handled by codegen)

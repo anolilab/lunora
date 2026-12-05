@@ -100,7 +100,11 @@ paid depends on the provider, and is set up once in the Cloudflare dashboard:
 
 Calls go to the gateway named by `LUNORA_AI_GATEWAY_ID`, or to the account's
 auto-created `default` gateway when it is unset. `lunora cloudflare ai-gateway`
-creates a gateway for the app and writes that var for you. Each call carries its function
+creates a gateway for the app and writes that var for you. An authenticated
+gateway needs `LUNORA_AI_GATEWAY_TOKEN`, but the token is sent only with a
+bring-your-own AI SDK provider: the Workers AI binding path has no authorization
+field, so leave a gateway used for `@cf/…` and slug calls unauthenticated
+(`LUNORA_AI_GATEWAY_ACCOUNT_ID` names the account that owns it). Each call carries its function
 path and trace id as gateway metadata, so the gateway's logs attribute spend to
 the function that made it.
 
@@ -175,6 +179,27 @@ const { text } = await generateText({
 // Raw binding: a rejection throws a `LunoraError` with code `TOO_MANY_REQUESTS`.
 await ctx.ai.run("@cf/meta/m2m100-1.2b", inputs, { rejectIfBusy: true });
 ```
+
+## Image generation
+
+`ctx.ai.images.generate({ model, prompt, count?, seed?, size? })` returns
+`{ images, model }`, where each image carries `base64` and, when the provider
+reports it, `mimeType`. The model is a Workers AI image id (`@cf/…`), or an
+`"openai/<model>"` / `"google/<model>"` slug routed through AI Gateway. Any other
+slug throws `AI_UNKNOWN_IMAGE_MODEL`.
+
+```ts
+const { images } = await ctx.ai.images.generate({ model: "@cf/black-forest-labs/flux-1-schnell", prompt: "a lighthouse at dusk", size: "1024x1024" });
+```
+
+## Document to Markdown
+
+`ctx.ai.toMarkdown(input, options?)` converts a PDF, Office file, HTML page or
+image to Markdown through the binding's Markdown Conversion API (beta). `input`
+is a `Blob`, raw bytes or a `URL` that is fetched first; for raw bytes pass
+`options.mimeType`. Inputs are capped at 20 MiB unless `options.maxBytes` says
+otherwise. It resolves to `{ markdown, mimeType?, pages?, tokens? }` and throws
+when there is no `AI` binding.
 
 ## Web search
 
@@ -276,6 +301,57 @@ The `topK` 50 is Vectorize V2's own ceiling for full-metadata queries. **Legacy
 V1 indexes cap at 20** and will reject a larger `topK` remotely; a binding
 handle does not expose its index version, so the check cannot branch on it.
 
+### Keeping the index in step with a table
+
+`ragSyncTriggers({ action, text, id?, metadata?, namespace?, delayMs? })` builds
+the `afterInsert`, `afterUpdate` and `afterDelete` handlers that keep an index in
+step with a table, so a forgotten `rag.index` call cannot leave retrieval
+answering from stale text. Embedding is network I/O and cannot run in the
+mutation that wrote the row, so each handler only schedules the `internalAction`
+you pass as `action`, and that action calls `index` or `remove`:
+
+```ts
+import { ragSyncTriggers } from "@lunora/ai/rag";
+
+const sync = ragSyncTriggers({ action: internal.docs.reindex, text: (doc) => doc.body });
+
+export const schema = defineSchema({
+    docs: defineTable({ body: v.string(), title: v.string() }).triggers((t) => ({
+        ragDelete: t.afterDelete(sync.afterDelete),
+        ragInsert: t.afterInsert(sync.afterInsert),
+        ragUpdate: t.afterUpdate(sync.afterUpdate),
+    })),
+});
+```
+
+The action receives `{ id, text?, metadata?, namespace?, deleted? }` and must
+declare all of them: input parsing drops an undeclared field rather than
+refusing it, so an action whose `input` omits `metadata` or `namespace` runs
+without that scope and indexes or removes the row in the wrong one, silently.
+Declare them as optional and pass them on:
+
+```ts
+export const reindex = internalAction
+    .input({
+        deleted: v.optional(v.boolean()),
+        id: v.string(),
+        metadata: v.optional(v.record(v.string(), v.any())),
+        namespace: v.optional(v.string()),
+        text: v.optional(v.string()),
+    })
+    .action(async ({ args, ctx }) => {
+        const rag = docs(ctx); // the defineRag instance from above
+        const { id, metadata, namespace, text } = args;
+
+        await (args.deleted === true || text === undefined ? rag.remove({ id, namespace }) : rag.index({ id, metadata, namespace, text }));
+    });
+```
+
+Because the work is scheduled,
+re-scoping a row (a new namespace or metadata) is not atomic: its chunks stay
+retrievable in the old scope until the scheduled job runs. Lower `delayMs` to
+shorten that window.
+
 ### Chunking strategies
 
 `chunkSize`/`chunkOverlap` drive the built-in fixed character window. For real
@@ -357,10 +433,10 @@ The check runs once per bound context, not once per chunk.
 
 ### Bring your own vector store
 
-`defineRag` used to hard-code Vectorize's limits — its `topK` ceilings, its
-10 KiB metadata budget, its 1536-dimension cap — which made every RAG index a
-Cloudflare index. A store now declares its own capabilities and `defineRag`
-reads them, so a backend without those constraints is not held to them:
+By default `defineRag` holds an index to Vectorize's limits: its `topK` ceilings,
+its 10 KiB metadata budget and its 1536-dimension cap. A store declares its own
+capabilities and `defineRag` reads them, so a backend without those constraints
+is not held to them:
 
 ```ts
 import { defineRag } from "@lunora/ai/rag";
@@ -388,7 +464,7 @@ SQLite — builds itself from it.
 
 Omit `store` and the bound `ctx.vectors` is wrapped by `vectorizeStore`, which
 declares exactly the limits listed above. That is the default and its behaviour
-is unchanged.
+is the default.
 
 An explicit `maxEmbeddingDimensions` still wins over the store's own
 `maxDimensions`, so you can tighten a permissive backend; leave it unset and the
@@ -515,8 +591,7 @@ export const docs = defineRag({
 });
 ```
 
-Leaving `embeddingModelVersion` unset is byte-identical to before; existing
-indexes are untouched. The discriminator must live in the namespace (not just the
+Leaving `embeddingModelVersion` unset keeps the namespace as you passed it. The discriminator must live in the namespace (not just the
 id prefix): a Vectorize id prefix does not partition nearest-neighbour results.
 
 ### Hybrid search (vector + lexical)
@@ -908,9 +983,9 @@ number silently becoming `"1"` is worse than a visibly absent tag.
 
 ## Cost telemetry without an AI Gateway
 
-Per-request dollar cost used to reach a span only when a Cloudflare AI Gateway
-put it in `providerMetadata`. Call the same model through `@ai-sdk/openai`
-directly, or run on a non-Cloudflare host, and spend visibility disappeared.
+A Cloudflare AI Gateway reports per-request dollar cost in `providerMetadata`.
+A model called through `@ai-sdk/openai` directly, or on a non-Cloudflare host,
+carries no such figure.
 
 `estimateModelCost` derives it from token usage and a price table instead.
 `defineRag`'s embed span and `@lunora/agent`'s generation spans both fall back

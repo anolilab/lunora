@@ -20,8 +20,8 @@ first-class default, but any OpenFeature provider plugs in unchanged.
 ## Install
 
 ```bash
-pnpm add @lunora/flags @openfeature/server-sdk
-# Flagship provider (default):
+pnpm add @lunora/flags
+# Flagship provider (default); @openfeature/server-sdk comes with @lunora/flags:
 pnpm add @cloudflare/flagship
 ```
 
@@ -90,7 +90,7 @@ any per-call context, and identical evaluations within one request are memoized.
 
 | Export                             | Contents                                        | Peer dependency                                |
 | ---------------------------------- | ----------------------------------------------- | ---------------------------------------------- |
-| `@lunora/flags`                    | `defineFlags`, `createFlags`, types             | `@openfeature/server-sdk`                      |
+| `@lunora/flags`                    | `defineFlags`, `createFlags`, types             | — (`@openfeature/server-sdk` is a dependency)  |
 | `@lunora/flags/providers/flagship` | `flagshipProvider` (Cloudflare Flagship)        | `@cloudflare/flagship`                         |
 | `@lunora/flags/providers/memory`   | `memoryProvider` (static `key → value` map)     | — (zero extra deps)                            |
 | `@lunora/flags/providers/env`      | `envProvider` (reads flags from the Worker env) | — (zero extra deps)                            |
