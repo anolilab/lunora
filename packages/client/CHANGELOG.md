@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.309](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.308...@lunora/client@1.0.0-alpha.309) (2026-12-05)
+
+- fix(errors)!: use TOO_MANY_REQUESTS as the only 429 code (#1847)
+
 ## @lunora/client [1.0.0-alpha.308](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.307...@lunora/client@1.0.0-alpha.308) (2026-12-02)
 
 - feat(auth): idempotent ensureUser on the admin plane and lunora auth seed (#1786)

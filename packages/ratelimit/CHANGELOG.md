@@ -1,3 +1,7 @@
+## @lunora/ratelimit [1.0.0-alpha.200](https://github.com/anolilab/lunora/compare/@lunora/ratelimit@1.0.0-alpha.199...@lunora/ratelimit@1.0.0-alpha.200) (2026-12-05)
+
+- fix(errors)!: use TOO_MANY_REQUESTS as the only 429 code (#1847)
+
 ## @lunora/ratelimit [1.0.0-alpha.199](https://github.com/anolilab/lunora/compare/@lunora/ratelimit@1.0.0-alpha.198...@lunora/ratelimit@1.0.0-alpha.199) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

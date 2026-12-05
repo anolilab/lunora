@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.98](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.97...@lunora/errors@1.0.0-alpha.98) (2026-12-05)
+
+- fix(errors)!: use TOO_MANY_REQUESTS as the only 429 code (#1847)
+
 ## @lunora/errors [1.0.0-alpha.97](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.96...@lunora/errors@1.0.0-alpha.97) (2026-12-04)
 
 - fix(auth): install only the better-auth plugins an app imports (#1827)

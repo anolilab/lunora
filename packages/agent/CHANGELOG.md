@@ -1,3 +1,7 @@
+## @lunora/agent [1.0.0-alpha.291](https://github.com/anolilab/lunora/compare/@lunora/agent@1.0.0-alpha.290...@lunora/agent@1.0.0-alpha.291) (2026-12-05)
+
+- fix(errors)!: use TOO_MANY_REQUESTS as the only 429 code (#1847)
+
 ## @lunora/agent [1.0.0-alpha.290](https://github.com/anolilab/lunora/compare/@lunora/agent@1.0.0-alpha.289...@lunora/agent@1.0.0-alpha.290) (2026-12-01)
 
 - refactor(ai)!: move off the deprecated workers-ai-provider (#1805)

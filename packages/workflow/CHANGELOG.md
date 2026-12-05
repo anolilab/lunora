@@ -1,3 +1,7 @@
+## @lunora/workflow [1.0.0-alpha.113](https://github.com/anolilab/lunora/compare/@lunora/workflow@1.0.0-alpha.112...@lunora/workflow@1.0.0-alpha.113) (2026-12-05)
+
+- fix(errors)!: use TOO_MANY_REQUESTS as the only 429 code (#1847)
+
 ## @lunora/workflow [1.0.0-alpha.112](https://github.com/anolilab/lunora/compare/@lunora/workflow@1.0.0-alpha.111...@lunora/workflow@1.0.0-alpha.112) (2026-12-01)
 
 - Updated dependency @lunora/wire@1.0.0-alpha.7

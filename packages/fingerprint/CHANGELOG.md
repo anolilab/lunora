@@ -1,3 +1,7 @@
+## @lunora/fingerprint [1.0.0-alpha.12](https://github.com/anolilab/lunora/compare/@lunora/fingerprint@1.0.0-alpha.11...@lunora/fingerprint@1.0.0-alpha.12) (2026-12-05)
+
+- fix(errors)!: use TOO_MANY_REQUESTS as the only 429 code (#1847)
+
 ## @lunora/fingerprint [1.0.0-alpha.11](https://github.com/anolilab/lunora/compare/@lunora/fingerprint@1.0.0-alpha.10...@lunora/fingerprint@1.0.0-alpha.11) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
