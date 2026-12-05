@@ -153,8 +153,22 @@ describe("ctx.browser without a browser thunk, through runCodegen", () => {
         expect(flagged({ "shot.ts": USES_BROWSER }, entry)).toStrictEqual(["warn"]);
     });
 
+    it("stays quiet when a hand-written worker passes createShardDO a method-form browser option", () => {
+        expect.assertions(1);
+
+        const entry = join(workdir, "worker.ts");
+
+        writeFileSync(
+            entry,
+            `import { createShardDO } from "./lunora/_generated/shard";\n\nexport const ShardDO = createShardDO({\n    browser(env) {\n        return env.BROWSER;\n    },\n});\n`,
+            "utf8",
+        );
+
+        expect(flagged({ "shot.ts": USES_BROWSER }, entry)).toStrictEqual([]);
+    });
+
     it("stays quiet when the lunora.config app hook is imported from another module", () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const config = join(workdir, "lunora.config.ts");
 
@@ -163,6 +177,10 @@ describe("ctx.browser without a browser thunk, through runCodegen", () => {
         expect(flagged({ "shot.ts": USES_BROWSER })).toStrictEqual([]);
 
         writeFileSync(config, `import { app } from "./src/configure-app";\n\nexport default {\n    app,\n};\n`, "utf8");
+
+        expect(flagged({ "shot.ts": USES_BROWSER })).toStrictEqual([]);
+
+        writeFileSync(config, `import { configureApp } from "./src/configure-app";\n\nexport default {\n    "app": configureApp,\n};\n`, "utf8");
 
         expect(flagged({ "shot.ts": USES_BROWSER })).toStrictEqual([]);
     });

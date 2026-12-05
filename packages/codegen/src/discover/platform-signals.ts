@@ -108,7 +108,8 @@ const declaresKey = (node: Node | undefined, keys: ReadonlySet<string>): boolean
     node !== undefined &&
     Node.isObjectLiteralExpression(node) &&
     node.getProperties().some((property) => {
-        if (Node.isShorthandPropertyAssignment(property)) {
+        // A method (`browser(env) { … }`, `rollback(step) { … }`) is a declared function like a shorthand.
+        if (Node.isShorthandPropertyAssignment(property) || Node.isMethodDeclaration(property)) {
             return keys.has(propertyKeyName(property));
         }
 
@@ -407,7 +408,12 @@ const isAppHookImported = (configFile: SourceFile): boolean => {
         return false;
     }
 
-    const hook = defaultExportObject(configFile)?.getProperty(APP_HOOK_KEY);
+    // By runtime key, so a quoted `"app"` or `["app"]` is the hook too: `getProperty` compares source text.
+    const hook = defaultExportObject(configFile)
+        ?.getProperties()
+        .find(
+            (property) => (Node.isPropertyAssignment(property) || Node.isShorthandPropertyAssignment(property)) && propertyKeyName(property) === APP_HOOK_KEY,
+        );
     const imported = importedNames(configFile);
 
     if (Node.isShorthandPropertyAssignment(hook)) {
