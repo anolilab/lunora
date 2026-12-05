@@ -1,3 +1,7 @@
+## @lunora/vite [1.0.0-alpha.436](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.435...@lunora/vite@1.0.0-alpha.436) (2026-12-05)
+
+- fix(vite): report new lunora/ files in dev, and log a SIGTERM shutdown (#1851)
+
 ## @lunora/vite [1.0.0-alpha.435](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.434...@lunora/vite@1.0.0-alpha.435) (2026-12-04)
 
 - fix(config): read .dev.vars when checking the scheduler origin in dev (#1824)
