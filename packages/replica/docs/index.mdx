@@ -107,8 +107,9 @@ source.replayFromLog(afterSnapshotLog);
 
 A reducer returns the next state. For a `type` it does not recognise it returns
 `UNHANDLED`, which is what `unknownEventHandling` (`"warn"` by default, or
-`"ignore"`, `"fail"`, or a function) reacts to; returning `state` unchanged counts
-as a handled no-op.
+`"ignore"`, `"fail"`, or a function) reacts to on a live `applyEvent`; returning
+`state` unchanged counts as a handled no-op. Replay during bootstrap or recovery
+skips an `UNHANDLED` event without running that strategy, even under `"fail"`.
 
 ## Local mirror
 
