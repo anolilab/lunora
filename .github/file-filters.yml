@@ -255,6 +255,8 @@ benchmarks:
     - "package.json"
     - "vis.config.ts"
     - ".github/workflows/codspeed.yml"
+    # The config every bench runs under.
+    - "tools/get-bench-config.ts"
 
 # The registry-item suite (`packages/cli/__tests__/commands/registry-items.test.ts`),
 # which scaffolds every shipped item into a throwaway project and runs the real

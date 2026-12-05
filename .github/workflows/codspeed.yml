@@ -51,9 +51,10 @@
         "runs-on": "ubuntu-latest"
         # A low-level package change (scheduler, do, codegen) makes nearly every
         # package `affected`, and the full suite under CodSpeed instrumentation
-        # already took 25-29 minutes on alpha; 30 cancelled runs that touched
-        # nothing slow. 60 is budget for the suite to grow, not a target.
-        "timeout-minutes": 60
+        # now takes 45-60 minutes on alpha, so 60 left no headroom. Bench bodies
+        # have no test timeout (`tools/get-bench-config.ts`), so this is the only
+        # ceiling on a hung run. 90 is budget for the suite to grow, not a target.
+        "timeout-minutes": 90
         # Scope the CodSpeed OIDC token to an environment so secrets and
         # reviewer rules (configured in repo settings) can apply to uploads.
         "environment": "benchmarks"
