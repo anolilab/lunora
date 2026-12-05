@@ -171,8 +171,9 @@ reads are **per-shard**, not deployment-wide.
 `lunora_find_related` is off by default and gated separately by
 `LUNORA_MCP_ALLOW_DATA_READS=1` (or `allowDataReads: true`). It reads through the
 deployment's admin writer, so RLS policies and column masks do **not** apply to the
-rows it returns, and it returns everything reachable within `depth` hops (maximum 4) of
-the start row. Log lines and table rows are different data classes, so enabling
+rows it returns. It walks everything reachable within `depth` hops (maximum 4) of the
+start row and returns it a page at a time (`limit`, default 50, maximum 200); pass the
+returned `continueCursor` back as `cursor` until `isDone` is `true` to get the rest. Log lines and table rows are different data classes, so enabling
 observability does not enable it. It takes `table` and `id`, and optionally `depth`,
 `direction`, `edges`, `limit`, `cursor` and `shardKey`.
 

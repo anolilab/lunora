@@ -35,11 +35,11 @@ export default defineApp<Env>()
     .build();
 ```
 
-`publicBaseUrl` is optional. Omitted, a mutation, action or HTTP handler that a
-request reached signs against that request's origin. Anything with no request
-behind it, a query, or an action run later by the scheduler, a queue or a
-workflow, has no origin to fall back on, so it needs `publicBaseUrl` set to mint
-signed URLs. `s3` takes the
+`publicBaseUrl` is optional. Omitted, a query, mutation, action or HTTP handler
+that an HTTP request reached signs against that request's origin. Anything with no
+request behind it, a live query over the WebSocket, or an action run later by the
+scheduler, a queue or a workflow, has no origin to fall back on, so it needs
+`publicBaseUrl` set to mint signed URLs. `s3` takes the
 R2 S3 credentials that `getPresignedUrl` needs (see
 [Presigned URLs](#presigned-urls-direct-to-r2)).
 
