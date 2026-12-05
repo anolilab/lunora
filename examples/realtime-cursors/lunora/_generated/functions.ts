@@ -55,21 +55,29 @@ export interface RegisteredLunoraFunction {
 }
 
 /**
+ * Drops the entry of a function whose export is missing. A dev server can
+ * evaluate this file against a module saved after codegen last ran, and one
+ * removed export must not fail every request until codegen catches up.
+ */
+const presentFunctions = (table: Record<string, RegisteredLunoraFunction>): Record<string, RegisteredLunoraFunction> =>
+    Object.fromEntries(Object.entries(table).filter(([, registered]) => registered !== undefined));
+
+/**
  * Static dispatch table. The key matches the `__lunoraRef` the client
  * emits (`api[namespace][fn].__lunoraRef === "namespace:fn"`).
  */
-export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = {
+export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = presentFunctions({
     "cursors:joinRoom": lunora_cursors_0.joinRoom as unknown as RegisteredLunoraFunction,
     "cursors:listCursors": lunora_cursors_0.listCursors as unknown as RegisteredLunoraFunction,
     "cursors:updateCursor": lunora_cursors_0.updateCursor as unknown as RegisteredLunoraFunction,
-};
+});
 
 /**
  * AOT-compiled argument validators (Worker-safe, no `eval`). Each is installed
  * onto its function's live `.args` object and consulted by the interpreted
  * parser as a zero-allocation fast path; anything it can't model is deferred.
  */
-installCompiledValidatorMap(lunora_cursors_0.joinRoom.args, (source) => {
+if (lunora_cursors_0.joinRoom !== undefined) installCompiledValidatorMap(lunora_cursors_0.joinRoom.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["roomId"] !== "string") return DEFER;
@@ -82,14 +90,14 @@ if (typeof source["color"] !== "string") return DEFER;
 if (source["color"].length > 32) return DEFER;
 return { "roomId": source["roomId"], "sessionId": source["sessionId"], "name": source["name"], "color": source["color"] };
 });
-installCompiledValidatorMap(lunora_cursors_0.listCursors.args, (source) => {
+if (lunora_cursors_0.listCursors !== undefined) installCompiledValidatorMap(lunora_cursors_0.listCursors.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["roomId"] !== "string") return DEFER;
 if (source["roomId"].length > 64) return DEFER;
 return { "roomId": source["roomId"] };
 });
-installCompiledValidatorMap(lunora_cursors_0.updateCursor.args, (source) => {
+if (lunora_cursors_0.updateCursor !== undefined) installCompiledValidatorMap(lunora_cursors_0.updateCursor.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["roomId"] !== "string") return DEFER;

@@ -57,10 +57,18 @@ export interface RegisteredLunoraFunction {
 }
 
 /**
+ * Drops the entry of a function whose export is missing. A dev server can
+ * evaluate this file against a module saved after codegen last ran, and one
+ * removed export must not fail every request until codegen catches up.
+ */
+const presentFunctions = (table: Record<string, RegisteredLunoraFunction>): Record<string, RegisteredLunoraFunction> =>
+    Object.fromEntries(Object.entries(table).filter(([, registered]) => registered !== undefined));
+
+/**
  * Static dispatch table. The key matches the `__lunoraRef` the client
  * emits (`api[namespace][fn].__lunoraRef === "namespace:fn"`).
  */
-export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = {
+export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = presentFunctions({
     "games:get": lunora_games_0.get as unknown as RegisteredLunoraFunction,
     "games:listActive": lunora_games_0.listActive as unknown as RegisteredLunoraFunction,
     "games:makeMove": lunora_games_0.makeMove as unknown as RegisteredLunoraFunction,
@@ -81,20 +89,20 @@ export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = {
     "players:leaderboard": lunora_players_2.leaderboard as unknown as RegisteredLunoraFunction,
     "players:list": lunora_players_2.list as unknown as RegisteredLunoraFunction,
     "players:me": lunora_players_2.me as unknown as RegisteredLunoraFunction,
-};
+});
 
 /**
  * AOT-compiled argument validators (Worker-safe, no `eval`). Each is installed
  * onto its function's live `.args` object and consulted by the interpreted
  * parser as a zero-allocation fast path; anything it can't model is deferred.
  */
-installCompiledValidatorMap(lunora_games_0.get.args, (source) => {
+if (lunora_games_0.get !== undefined) installCompiledValidatorMap(lunora_games_0.get.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["gameId"] !== "string") return DEFER;
 return { "gameId": source["gameId"] };
 });
-installCompiledValidatorMap(lunora_games_0.makeMove.args, (source) => {
+if (lunora_games_0.makeMove !== undefined) installCompiledValidatorMap(lunora_games_0.makeMove.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["gameId"] !== "string") return DEFER;
@@ -112,44 +120,44 @@ __has1 = true;
 }
 return { "gameId": source["gameId"], "from": source["from"], "to": source["to"], ...(__has1 ? { "promotion": __val1 } : {}) };
 });
-installCompiledValidatorMap(lunora_games_0.moves.args, (source) => {
+if (lunora_games_0.moves !== undefined) installCompiledValidatorMap(lunora_games_0.moves.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["gameId"] !== "string") return DEFER;
 return { "gameId": source["gameId"] };
 });
-installCompiledValidatorMap(lunora_games_0.offerDraw.args, (source) => {
+if (lunora_games_0.offerDraw !== undefined) installCompiledValidatorMap(lunora_games_0.offerDraw.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["gameId"] !== "string") return DEFER;
 return { "gameId": source["gameId"] };
 });
-installCompiledValidatorMap(lunora_games_0.resign.args, (source) => {
+if (lunora_games_0.resign !== undefined) installCompiledValidatorMap(lunora_games_0.resign.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["gameId"] !== "string") return DEFER;
 return { "gameId": source["gameId"] };
 });
-installCompiledValidatorMap(lunora_games_0.respondToDraw.args, (source) => {
+if (lunora_games_0.respondToDraw !== undefined) installCompiledValidatorMap(lunora_games_0.respondToDraw.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["gameId"] !== "string") return DEFER;
 if (typeof source["accept"] !== "boolean") return DEFER;
 return { "gameId": source["gameId"], "accept": source["accept"] };
 });
-installCompiledValidatorMap(lunora_games_0.start.args, (source) => {
+if (lunora_games_0.start !== undefined) installCompiledValidatorMap(lunora_games_0.start.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["lobbyId"] !== "string") return DEFER;
 return { "lobbyId": source["lobbyId"] };
 });
-installCompiledValidatorMap(lunora_lobby_1.create.args, (source) => {
+if (lunora_lobby_1.create !== undefined) installCompiledValidatorMap(lunora_lobby_1.create.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["isPrivate"] !== "boolean") return DEFER;
 return { "isPrivate": source["isPrivate"] };
 });
-installCompiledValidatorMap(lunora_lobby_1.join.args, (source) => {
+if (lunora_lobby_1.join !== undefined) installCompiledValidatorMap(lunora_lobby_1.join.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["lobbyId"] !== "string") return DEFER;
@@ -163,20 +171,20 @@ __has1 = true;
 }
 return { "lobbyId": source["lobbyId"], ...(__has1 ? { "inviteCode": __val1 } : {}) };
 });
-installCompiledValidatorMap(lunora_lobby_1.joinByCode.args, (source) => {
+if (lunora_lobby_1.joinByCode !== undefined) installCompiledValidatorMap(lunora_lobby_1.joinByCode.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["inviteCode"] !== "string") return DEFER;
 if (source["inviteCode"].length > 16) return DEFER;
 return { "inviteCode": source["inviteCode"] };
 });
-installCompiledValidatorMap(lunora_lobby_1.leave.args, (source) => {
+if (lunora_lobby_1.leave !== undefined) installCompiledValidatorMap(lunora_lobby_1.leave.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["lobbyId"] !== "string") return DEFER;
 return { "lobbyId": source["lobbyId"] };
 });
-installCompiledValidatorMap(lunora_players_2.claim.args, (source) => {
+if (lunora_players_2.claim !== undefined) installCompiledValidatorMap(lunora_players_2.claim.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 let __has1 = false;
