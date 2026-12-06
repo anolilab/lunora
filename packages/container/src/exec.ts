@@ -210,8 +210,8 @@ interface ExecRequestBody {
 }
 
 /**
- * Parse an exec request — the body the native runner received, or the
- * `{ ...options, command }` a caller passed — into a typed body, or the first
+ * Parse an exec request — the body the native runner received, or a caller's
+ * options with its `command` — into a typed body, or the first
  * rule it breaks as a message naming the field. One parser shared by
  * `execViaFetch` (which throws) and the native runner (which answers 400), so
  * the two sides cannot disagree about what a valid call is. The result carries
@@ -300,11 +300,12 @@ const execViaFetch =
     (fetchFunction: ExecFetch, label: string): ContainerExec =>
     async (command, options = {}) => {
         // Checked before the command runs, not after it has already had effects.
-        // `command` last: a stray `command` key on an untyped options object must
-        // not replace the one the caller passed. Every later read goes through
-        // `signal` or `request`, so a getter on `options` is read once.
-        const { signal, ...fields } = options;
-        const request = parseExecRequest({ ...fields, command });
+        // Named reads, not a rest spread: a spread copies own enumerable keys
+        // only, so an option the caller inherited from a prototype (or defined
+        // non-enumerable) would vanish, and a `timeoutMs` with it. Each is read
+        // once; every later read goes through `signal` or `request`.
+        const { args, cwd, env, maxOutputBytes, signal, timeoutMs } = options;
+        const request = parseExecRequest({ args, command, cwd, env, maxOutputBytes, timeoutMs });
 
         if (typeof request === "string") {
             throw new LunoraError("BAD_REQUEST", `${label}: exec ${request}`);

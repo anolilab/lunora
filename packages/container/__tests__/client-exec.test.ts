@@ -177,6 +177,18 @@ describe("containerHandle.exec", () => {
         await expect(requests[1]!.json()).resolves.toStrictEqual({ args: [], command: "node", maxOutputBytes: 1_000_000 });
     });
 
+    it("keeps options the caller's object inherits or hides from enumeration", async () => {
+        expect.assertions(1);
+
+        const { namespace, requests } = execNamespace(() => jsonResponse({ code: 0, stderr: "", stdout: "" }));
+        const containers = createContainerContext({ CONTAINER_RUNNER: namespace }, SPEC);
+        const options = Object.defineProperty(Object.create({ timeoutMs: 5000 }) as { cwd?: string; timeoutMs?: number }, "cwd", { value: "/app" });
+
+        await containers.runner!.get("s").exec("pnpm", options);
+
+        await expect(requests[0]!.json()).resolves.toStrictEqual({ args: [], command: "pnpm", cwd: "/app", maxOutputBytes: 1_000_000, timeoutMs: 5000 });
+    });
+
     it("returns a non-zero exit code as a result rather than throwing", async () => {
         expect.assertions(1);
 
