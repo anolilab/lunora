@@ -4,6 +4,7 @@ import type { StandardSchemaSide } from "../../parse-validator";
 import { recordErasedOutput } from "../erased-returns";
 import isAnyDegraded from "./internal/any-token";
 import { canonicalTypeText } from "./internal/canonical-type-text";
+import standardTypesSide from "./internal/standard-types-side";
 import { expandUnreachableType, referencesUnreachableLocalType } from "./internal/type-expansion";
 
 /** Whether `undefined extends type`. An `any` says nothing: it is a checker without tsconfig wiring. */
@@ -56,26 +57,12 @@ const resolveText = (type: Type, node: Node, side: "input" | "output"): string |
  * `undefined` is reported either way, since it decides the key's optionality;
  * the whole result is `undefined` when the schema declares no `~standard.types`.
  */
-const resolveStandardSchemaType = (node: Node, side: "input" | "output" = "output"): StandardSchemaSide | undefined => {
-    const standard = node.getType().getProperty("~standard");
+const resolveStandardSchemaType = (node: Node, side: "input" | "output"): StandardSchemaSide | undefined => {
+    const type = standardTypesSide(node.getType(), node, side);
 
-    if (!standard) {
+    if (type === undefined) {
         return undefined;
     }
-
-    const types = standard.getTypeAtLocation(node).getProperty("types");
-
-    if (!types) {
-        return undefined;
-    }
-
-    const property = types.getTypeAtLocation(node).getNonNullableType().getProperty(side);
-
-    if (!property) {
-        return undefined;
-    }
-
-    const type = property.getTypeAtLocation(node);
 
     return { acceptsUndefined: admitsUndefined(type), text: resolveText(type, node, side) };
 };

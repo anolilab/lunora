@@ -6,6 +6,7 @@ import type { LifecycleMoment } from "../classify-procedure-call";
 import { renderReturnType } from "../unwrap-handler-return";
 import { canonicalTypeText, compareCodeUnits } from "./canonical-type-text";
 import { literalProperty, registeredKindOf } from "./registered-type";
+import standardTypesSide from "./standard-types-side";
 
 const LIFECYCLE_MOMENTS = new Set<LifecycleMoment>(["connect", "disconnect", "init", "reactor", "whisper"]);
 
@@ -166,11 +167,7 @@ const fieldIr = (type: Type, optional: boolean, at: Node, depth: number): Valida
  * marked `typeDerivedArgs` and the runtime parses through its own `args`.
  */
 const argumentIr = (validatorType: Type, at: Node): ValidatorIR => {
-    // `types` is optional in Standard Schema, hence the non-nullable step.
-    const valueType = (
-        validatorType.getProperty("~standard")?.getTypeAtLocation(at).getProperty("types")?.getTypeAtLocation(at).getNonNullableType().getProperty("input") ??
-        validatorType.getProperty("__type")
-    )?.getTypeAtLocation(at);
+    const valueType = standardTypesSide(validatorType, at, "input") ?? validatorType.getProperty("__type")?.getTypeAtLocation(at);
 
     if (valueType === undefined) {
         return { kind: "from" };

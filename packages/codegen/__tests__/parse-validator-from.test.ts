@@ -139,8 +139,8 @@ describe("v.from() in codegen", () => {
 
         expect(renderArgsType(args)).toBe("{ nested: { list: Array<{ draft?: boolean }>; maybe?: { draft?: boolean } }; post: { draft?: boolean } }");
         // A handler, a document and a declared output all see the parsed value.
-        expect(validatorToType(args.nested)).toBe("{ list: Array<{ draft: boolean }>; maybe?: { draft: boolean } }");
-        expect(validatorToType(post)).toBe("{ draft: boolean }");
+        expect(validatorToType(args.nested, "output")).toBe("{ list: Array<{ draft: boolean }>; maybe?: { draft: boolean } }");
+        expect(validatorToType(post, "output")).toBe("{ draft: boolean }");
     });
 
     it("makes a key optional on the side where the wrapped schema admits undefined", () => {
@@ -174,7 +174,7 @@ describe("v.from() in codegen", () => {
         expect(args["maybe"]).toStrictEqual({ acceptsUndefined: true, inputAcceptsUndefined: true, kind: "from", tsType: "number | undefined" });
         // A caller may omit both; the handler sees `title` filled in by the default.
         expect(renderArgsType(args)).toBe("{ maybe?: number | undefined; title?: string | undefined }");
-        expect(validatorToType({ kind: "object", shape: args })).toBe("{ maybe?: number | undefined; title: string }");
+        expect(validatorToType({ kind: "object", shape: args }, "output")).toBe("{ maybe?: number | undefined; title: string }");
     });
 
     it("types an insert by what the schema accepts, and lets it omit a column the store fills", () => {

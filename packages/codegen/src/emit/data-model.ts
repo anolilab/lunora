@@ -32,7 +32,7 @@ const emitDataModel = (schema: SchemaIR): string => {
                     const propertyKey = renderPropertyKey(fieldName);
 
                     if (validator.kind === "optional") {
-                        const inner = validator.inner ? validatorToType(validator.inner) : "unknown";
+                        const inner = validator.inner ? validatorToType(validator.inner, "output") : "unknown";
 
                         // Shard and `.global()` tables alike: the global row decode (`decodeGlobalRow`
                         // in @lunora/sql-store) drops a NULL column unless the validator admits null.
@@ -43,7 +43,7 @@ const emitDataModel = (schema: SchemaIR): string => {
                         return `    ${propertyKey}?: ${type};`;
                     }
 
-                    return `    ${propertyKey}: ${validatorToType(validator)};`;
+                    return `    ${propertyKey}: ${validatorToType(validator, "output")};`;
                 })
                 .join("\n");
             const body = fields ? `\n${fields}\n` : "";

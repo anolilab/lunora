@@ -280,7 +280,7 @@ const fromType = (validator: ValidatorIR, side: TypeSide): string => (side === "
  * type rendered from the IR — `Doc_*`, `Insert_*`, procedure args, drizzle
  * `$type<…>` — widens here, or `doc.note.length` typechecks against a `null`.
  */
-const validatorToType = (validator: ValidatorIR, side: TypeSide = "output"): string =>
+const validatorToType = (validator: ValidatorIR, side: TypeSide): string =>
     // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: kindToType re-enters validatorToType for nested validators
     validator.column?.notNull === false ? `${kindToType(validator, side)} | null` : kindToType(validator, side);
 
