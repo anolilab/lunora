@@ -211,7 +211,7 @@ interface ExecRequestBody {
 
 /**
  * Parse an exec request — the body the native runner received, or the
- * `{ command, ...options }` a caller passed — into a typed body, or the first
+ * `{ ...options, command }` a caller passed — into a typed body, or the first
  * rule it breaks as a message naming the field. One parser shared by
  * `execViaFetch` (which throws) and the native runner (which answers 400), so
  * the two sides cannot disagree about what a valid call is. The result carries
