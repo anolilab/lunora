@@ -260,6 +260,12 @@ describe(createR2BindingUploadStorage, () => {
                 return { ...state, file: { ...state.file, bytesWritten: -1 } };
             },
         ],
+        [
+            "is stored under another upload's id",
+            (state: { file: Record<string, unknown> }) => {
+                return { ...state, file: { ...state.file, id: "another-upload" } };
+            },
+        ],
         ["is not an upload state at all", () => ["old", "shape"]],
     ])("treats a stored state that %s as no upload, so a resume answers 404 and the client restarts", async (_name, rewrite) => {
         expect.hasAssertions();
@@ -808,6 +814,26 @@ describe(createR2BindingUploadStorage, () => {
             expect.objectContaining({ reason: expect.objectContaining({ UploadErrorCode: "FileConflict" }) }),
         ]);
         expect(stateKeys(bucket)).toStrictEqual([`${STATE_PREFIX}same-upload-id.json`]);
+    });
+
+    it("restarts a client-named upload whose stored state is unreadable, and still refuses a readable one", async () => {
+        expect.hasAssertions();
+
+        const bucket = createFakeR2UploadBucket();
+        const storage = createR2BindingUploadStorage(bucket);
+        const init = { id: "named-upload", metadata: { name: "a.bin" }, size: 10 };
+        const key = `${STATE_PREFIX}named-upload.json`;
+
+        await storage.create(init);
+
+        // A readable state is never replaced.
+        await expect(storage.create(init)).rejects.toMatchObject({ UploadErrorCode: "FileConflict" });
+
+        await bucket.put(key, "{not json");
+
+        await expect(storage.create(init)).resolves.toMatchObject({ id: "named-upload" });
+        await expect(storage.getMeta("named-upload")).resolves.toMatchObject({ id: "named-upload", bytesWritten: 0 });
+        await expect(storage.create(init)).rejects.toMatchObject({ UploadErrorCode: "FileConflict" });
     });
 
     it("keeps a failed part upload from being stored as an oversized segment; the next PATCH resumes at the last part", async () => {
