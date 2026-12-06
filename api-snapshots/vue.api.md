@@ -156,6 +156,14 @@ const AuthLoading: Component;
 const Authenticated: Component;
 ```
 
+### `FlagReadOptions` (interface)
+
+```ts
+interface FlagReadOptions<T extends FlagValue> {
+    schema?: FlagSchema<T> | undefined;
+}
+```
+
 ### `FlagSchema` (interface)
 
 ```ts
@@ -761,9 +769,7 @@ const useConnectionStatus: () => Readonly<Ref<ConnectionStatus>>;
 ### `useFlag` (const)
 
 ```ts
-const useFlag: <T extends FlagValue>(key: MaybeRefOrGetter<string>, defaultValue: T, options?: {
-    schema?: FlagSchema<T>;
-}) => Readonly<Ref<T>>;
+const useFlag: <T extends FlagValue>(key: MaybeRefOrGetter<string>, defaultValue: T, options?: FlagReadOptions<T>) => Readonly<Ref<T>>;
 ```
 
 ### `useFlags` (const)

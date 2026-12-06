@@ -322,6 +322,14 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 type ConnectionStatusStore = Readable<ConnectionStatus>;
 ```
 
+### `FlagReadOptions` (interface)
+
+```ts
+interface FlagReadOptions<T extends FlagValue> {
+    schema?: FlagSchema<T> | undefined;
+}
+```
+
 ### `FlagSchema` (interface)
 
 ```ts
@@ -730,13 +738,9 @@ const connectionStatus: (client?: LunoraClient) => ConnectionStatusStore;
 ### `flag` (function)
 
 ```ts
-function flag<T extends FlagValue>(key: string, defaultValue: T, options?: {
-    schema?: FlagSchema<T>;
-}): Readable<T>;
+function flag<T extends FlagValue>(key: string, defaultValue: T, options?: FlagReadOptions<T>): Readable<T>;
 
-function flag<T extends FlagValue>(client: LunoraClient, key: string, defaultValue: T, options?: {
-    schema?: FlagSchema<T>;
-}): Readable<T>;
+function flag<T extends FlagValue>(client: LunoraClient, key: string, defaultValue: T, options?: FlagReadOptions<T>): Readable<T>;
 ```
 
 ### `flags` (function)

@@ -199,6 +199,14 @@ const Authenticated: ({ children }: AuthGateProps) => ReactNode;
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `FlagReadOptions` (interface)
+
+```ts
+interface FlagReadOptions<T extends FlagValue> {
+    schema?: FlagSchema<T> | undefined;
+}
+```
+
 ### `FlagSchema` (interface)
 
 ```ts
@@ -1062,9 +1070,7 @@ Re-exported from `@visulima/storage-client` — signature tracked at its source.
 ### `useFlag` (const)
 
 ```ts
-const useFlag: <T extends FlagValue>(key: string, defaultValue: T, options?: {
-    schema?: FlagSchema<T>;
-}) => T;
+const useFlag: <T extends FlagValue>(key: string, defaultValue: T, options?: FlagReadOptions<T>) => T;
 ```
 
 ### `useFlags` (const)

@@ -494,6 +494,14 @@ interface CreateVoiceAgentResult {
 }
 ```
 
+### `FlagReadOptions` (interface)
+
+```ts
+interface FlagReadOptions<T extends FlagValue> {
+    schema?: FlagSchema<T> | undefined;
+}
+```
+
 ### `FlagSchema` (interface)
 
 ```ts
@@ -744,9 +752,7 @@ const createConnectionStatus: () => Accessor<ConnectionStatus>;
 ### `createFlag` (const)
 
 ```ts
-const createFlag: <T extends FlagValue>(key: MaybeAccessor<string>, defaultValue: T, options?: {
-    schema?: FlagSchema<T>;
-}) => Accessor<T>;
+const createFlag: <T extends FlagValue>(key: MaybeAccessor<string>, defaultValue: T, options?: FlagReadOptions<T>) => Accessor<T>;
 ```
 
 ### `createFlags` (const)
