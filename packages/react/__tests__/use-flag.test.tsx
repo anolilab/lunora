@@ -298,7 +298,111 @@ describe("useFlag with a schema", () => {
     });
 });
 
+describe("useFlag schema changes", () => {
+    it("checks each push against the schema of the latest render, without re-subscribing", async () => {
+        expect.hasAssertions();
+
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        const mock = createMockClient();
+        const LayoutView = ({ schema }: { schema?: FlagSchema<{ columns: number; wide: boolean }> }): ReactElement => {
+            const layout = useFlag("layout", { columns: 1, wide: false }, { schema });
+
+            return <div data-testid="flag">{JSON.stringify(layout)}</div>;
+        };
+        const tree = (schema?: FlagSchema<{ columns: number; wide: boolean }>): ReactElement => (
+            <LunoraProvider client={mock.asClient}>
+                <LayoutView schema={schema} />
+            </LunoraProvider>
+        );
+        const rejectAll: FlagSchema<{ columns: number; wide: boolean }> = {
+            "~standard": {
+                validate: () => {
+                    return { issues: [{ message: "rejected" }] };
+                },
+            },
+        };
+
+        const view = render(tree());
+
+        await waitFor(() => {
+            expect(mock.subscribe).toHaveBeenCalledTimes(1);
+        });
+
+        // Added after the subscription opened.
+        view.rerender(tree(layoutSchema));
+
+        await act(async () => {
+            mock.emit(FLAGS_REF, { columns: 3 });
+        });
+
+        expect(screen.getByTestId("flag").textContent).toBe('{"columns":3,"wide":true}');
+
+        // Replaced.
+        view.rerender(tree(rejectAll));
+
+        await act(async () => {
+            mock.emit(FLAGS_REF, { columns: 4 });
+        });
+
+        expect(screen.getByTestId("flag").textContent).toBe('{"columns":1,"wide":false}');
+
+        // Removed.
+        view.rerender(tree());
+
+        await act(async () => {
+            mock.emit(FLAGS_REF, { columns: 5 });
+        });
+
+        expect(screen.getByTestId("flag").textContent).toBe('{"columns":5}');
+        expect(mock.subscribe).toHaveBeenCalledTimes(1);
+
+        vi.restoreAllMocks();
+    });
+});
+
 describe("useFlag default changes", () => {
+    it("keeps the served value, rather than flashing the new default, when only the default changes", async () => {
+        expect.hasAssertions();
+
+        const mock = createMockClient();
+        const commits: string[] = [];
+        const HeroView = ({ fallback }: { fallback: string }): ReactElement => {
+            const hero = useFlag("hero", fallback);
+
+            useLayoutEffect(() => {
+                commits.push(hero);
+            });
+
+            return <div data-testid="flag">{hero}</div>;
+        };
+        const tree = (fallback: string): ReactElement => (
+            <LunoraProvider client={mock.asClient}>
+                <HeroView fallback={fallback} />
+            </LunoraProvider>
+        );
+
+        const view = render(tree("control"));
+
+        await waitFor(() => {
+            expect(mock.subscribe).toHaveBeenCalledTimes(1);
+        });
+
+        await act(async () => {
+            mock.emit(FLAGS_REF, "variant");
+        });
+
+        commits.length = 0;
+        view.rerender(tree("fallback"));
+
+        await waitFor(() => {
+            expect(mock.subscribe).toHaveBeenCalledTimes(2);
+        });
+
+        expect(commits).not.toContain("fallback");
+        expect(screen.getByTestId("flag").textContent).toBe("variant");
+    });
+
     it("falls back to the current default, not the one captured at subscribe time, when the schema rejects", async () => {
         expect.hasAssertions();
 

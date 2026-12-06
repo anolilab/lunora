@@ -4,7 +4,7 @@ import type { Unsubscribe } from "@lunora/client";
 import { stableWireKey } from "@lunora/wire";
 import { useEffect, useRef, useState } from "react";
 
-import type { FlagReadOptions, FlagValue } from "../../../shared/flag-subscription";
+import type { FlagReadOptions, FlagSchema, FlagValue } from "../../../shared/flag-subscription";
 import { flagKind, subscribeFlag } from "../../../shared/flag-subscription";
 import { useLunora } from "./lunora-provider";
 
@@ -28,9 +28,9 @@ import { useLunora } from "./lunora-provider";
  * default (the same fail-open contract as server-side `ctx.flags`).
  *
  * Pass a Standard Schema as `{ schema }` to check each value the provider
- * pushes: a value that fails it resolves the default and is logged. The schema
- * is read when the subscription opens, so a new schema object on each render
- * does not re-subscribe.
+ * pushes: a value that fails it resolves the default and is logged. Each push is
+ * checked against the schema of the latest render, so a new schema object on
+ * each render does not re-subscribe; a changed schema applies from the next push.
  */
 const useFlag = <T extends FlagValue>(key: string, defaultValue: T, options: FlagReadOptions<T> = {}): T => {
     const client = useLunora();
@@ -65,6 +65,10 @@ const useFlag = <T extends FlagValue>(key: string, defaultValue: T, options: Fla
     const latestDefault = useRef(defaultValue);
     const latestSchema = useRef(options.schema);
 
+    // The flag the open subscription serves. A re-subscribe for a changed default alone keeps
+    // showing the value already served instead of flashing the default until the next push.
+    const subscribedFlag = useRef<{ client: typeof client; flag: string } | undefined>(undefined);
+
     useEffect(() => {
         latestDefault.current = defaultValue;
         latestSchema.current = options.schema;
@@ -73,14 +77,28 @@ const useFlag = <T extends FlagValue>(key: string, defaultValue: T, options: Fla
     useEffect(() => {
         let cancelled = false;
         const currentDefault = latestDefault.current;
+        const flag = `${key}::${type}`;
+        const isSameFlag = subscribedFlag.current?.client === client && subscribedFlag.current.flag === flag;
+
+        subscribedFlag.current = { client, flag };
 
         // A different key is a different flag — drop the prior value so the UI
         // shows this flag's default until its first evaluation lands.
-        setValue(currentDefault);
+        if (!isSameFlag) {
+            setValue(currentDefault);
+        }
+
+        // Delegates to the schema of the latest render on every push, so an inline schema (a new
+        // object each render) is honoured without re-subscribing.
+        const schema: FlagSchema<T> = {
+            "~standard": {
+                validate: (input) => latestSchema.current?.["~standard"].validate(input) ?? { value: input as T },
+            },
+        };
 
         // `subscribeFlag` owns the fail-open contract (attach throw and
         // server-pushed provider error both resolve the default).
-        const unsubscribe = subscribeFlag<T>(client, { default: currentDefault, key, schema: latestSchema.current }, (next) => {
+        const unsubscribe = subscribeFlag<T>(client, { default: currentDefault, key, schema }, (next) => {
             if (!cancelled) {
                 setValue(next);
             }
