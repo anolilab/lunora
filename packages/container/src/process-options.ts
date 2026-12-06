@@ -13,11 +13,12 @@ import { isPlainObject } from "../../../shared/is-plain-object";
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
 /**
- * Whether `value` is an array holding only strings. Not `value.every`: it skips
- * the holes of a sparse array, which `JSON.stringify` then sends as `null`.
+ * Whether `value` is an array holding only strings. By index, as `JSON.stringify`
+ * reads it: `value.every` skips the holes of a sparse array (sent as `null`), and
+ * iterating would follow a custom iterator instead of the entries that are sent.
  */
 const isStringArray = (value: unknown): value is string[] =>
-    Array.isArray(value) && Array.from(value, (item: unknown) => typeof item === "string").every(Boolean);
+    Array.isArray(value) && Array.from({ length: value.length }, (_, index) => typeof value[index] === "string").every(Boolean);
 
 /**
  * Whether `value` is a plain object of string values. `isPlainObject`, not an

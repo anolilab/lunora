@@ -300,8 +300,10 @@ const execViaFetch =
     async (command, options = {}) => {
         // Checked before the command runs, not after it has already had effects.
         // `command` last: a stray `command` key on an untyped options object must
-        // not replace the one the caller passed.
-        const request = parseExecRequest({ ...options, command });
+        // not replace the one the caller passed. Every later read goes through
+        // `signal` or `request`, so a getter on `options` is read once.
+        const { signal, ...fields } = options;
+        const request = parseExecRequest({ ...fields, command });
 
         if (typeof request === "string") {
             throw new LunoraError("BAD_REQUEST", `${label}: exec ${request}`);
@@ -309,7 +311,7 @@ const execViaFetch =
 
         const limit = request.maxOutputBytes ?? DEFAULT_EXEC_MAX_OUTPUT_BYTES;
 
-        const deadline = execDeadline(options.signal, options.timeoutMs);
+        const deadline = execDeadline(signal, request.timeoutMs);
 
         // The whole call, not just the fetch: `fetch` resolves on HEADERS, so
         // disposing the deadline around the request alone clears the timer
@@ -335,7 +337,7 @@ const execViaFetch =
 
             if (!response.ok) {
                 const quoted = await readCapped(response.body, EXEC_ERROR_BODY_LIMIT, deadline.signal).then(
-                    (body) => redactEnvValues(body.text, options.env),
+                    (body) => redactEnvValues(body.text, request.env),
                     () => "<unreadable body>",
                 );
 

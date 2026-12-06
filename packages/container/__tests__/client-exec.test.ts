@@ -355,6 +355,28 @@ describe("containerHandle.exec", () => {
         await expect(pending).rejects.toThrow(/caller gave up/u);
     });
 
+    it("reads the caller's signal once, so a getter cannot hand the deadline a different one", async () => {
+        expect.assertions(1);
+
+        const controller = new AbortController();
+        const { namespace } = execNamespace(slowContainer());
+        const containers = createContainerContext({ CONTAINER_RUNNER: namespace }, SPEC);
+        let reads = 0;
+        const options = {
+            get signal() {
+                reads += 1;
+
+                return reads === 1 ? controller.signal : undefined;
+            },
+        };
+
+        const pending = containers.runner!.get("s").exec("sleep", options);
+
+        controller.abort(new Error("caller gave up"));
+
+        await expect(pending).rejects.toThrow(/caller gave up/u);
+    });
+
     it("honours whichever of signal and timeoutMs fires first", async () => {
         expect.assertions(1);
 
@@ -542,6 +564,13 @@ describe("containerHandle.exec", () => {
         ["args holding a non-string", { args: ["a", 1] }, /`args` must be an array of strings/u],
         // eslint-disable-next-line no-sparse-arrays -- the hole is the case under test
         ["a sparse args array", { args: ["a", , "b"] }, /`args` must be an array of strings/u],
+        [
+            "args whose iterator hides a non-string entry",
+            {
+                args: Object.assign(["a", 1], { [Symbol.iterator]: () => ["a", "b"].values() }),
+            },
+            /`args` must be an array of strings/u,
+        ],
         ["a non-string cwd", { cwd: 5 }, /`cwd` must be a string/u],
         ["an env with a number value", { env: { A: 1 } }, /`env` must be an object of string values/u],
         ["a negative timeoutMs", { timeoutMs: -1 }, /`timeoutMs` must be a finite positive number/u],
