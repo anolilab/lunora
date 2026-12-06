@@ -9,7 +9,7 @@
  */
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 
-import type { Infer, InferInput, InferInsert, InferValidatorMap, InferValidatorMapInput, InsertShape } from "../src/index";
+import type { Infer, InferInput, InferInsert, InferValidatorMap, InferValidatorMapInput, InsertShape, Validator } from "../src/index";
 import { v } from "../src/index";
 import type { Assert, Equal, Extends } from "./__helpers__/type-assert";
 
@@ -85,6 +85,9 @@ const missingCount: InferValidatorMapInput<typeof coercedColumns> = { loose: 1 }
 
 type _MissingCount = typeof missingCount;
 
+// A validator without a column carrier is written as it is parsed: by its input.
+type _PlainValidatorInsert = Assert<Equal<InferInsert<Validator<number, string>>, string>>;
+
 // A native validator has one side: its input is its output.
 type _NativeInput = Assert<Equal<InferInput<ReturnType<typeof v.string>>, string>>;
 
@@ -130,6 +133,7 @@ export type {
     _ObjectOutput,
     _PartialInput,
     _PartialInsert,
+    _PlainValidatorInsert,
     _RecordKeyInput,
     _RecordKeyOutput,
     _RejectedKey,
