@@ -143,6 +143,40 @@ describe("v.from() in codegen", () => {
         expect(validatorToType(post)).toBe("{ draft: boolean }");
     });
 
+    it("makes a key optional on the side where the wrapped schema admits undefined", () => {
+        expect.assertions(4);
+
+        setStandardTypeResolver(resolveStandardSchemaType);
+
+        writeFunction(
+            "posts.ts",
+            `
+            import { query, v } from "@lunora/server";
+
+            interface Std<I, O> {
+                "~standard": { types?: { input: I; output: O }; validate: (value: unknown) => { value: O }; vendor: string; version: 1 };
+            }
+
+            declare const defaulted: Std<string | undefined, string>;
+            declare const maybe: Std<number | undefined, number | undefined>;
+
+            export const create = query({ args: { maybe: v.from(maybe), title: v.from(defaulted) }, handler: () => null });
+        `,
+        );
+
+        // Without strict null checks `string | undefined` collapses to `string`
+        // and there is nothing to detect.
+        const project = new Project({ compilerOptions: { strict: true }, skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: false });
+        const [discovered] = discoverFunctions(project, workdir);
+        const args = discovered?.args ?? {};
+
+        expect(args["title"]).toStrictEqual({ inputAcceptsUndefined: true, inputTsType: "string | undefined", kind: "from", tsType: "string" });
+        expect(args["maybe"]).toStrictEqual({ acceptsUndefined: true, inputAcceptsUndefined: true, kind: "from", tsType: "number | undefined" });
+        // A caller may omit both; the handler sees `title` filled in by the default.
+        expect(renderArgsType(args)).toBe("{ maybe?: number | undefined; title?: string | undefined }");
+        expect(validatorToType({ kind: "object", shape: args })).toBe("{ maybe?: number | undefined; title: string }");
+    });
+
     it("stays on `unknown` when the wrapped schema declares no ~standard.types", () => {
         expect.assertions(1);
 

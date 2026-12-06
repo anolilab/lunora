@@ -6,11 +6,23 @@ import { diagnosticAt } from "./diagnostics";
 import { staticPropertyName } from "./discover/property-name";
 import type { ColumnMetaIR, ValidatorIR } from "./ir";
 
+/** One side of a wrapped Standard Schema's declared `~standard.types`. */
+interface StandardSchemaSide {
+    /**
+     * `undefined extends` the type: `Infer` makes such a key optional and the
+     * parser accepts the field absent. Known even when `text` is not, because an
+     * unrenderable type still decides optionality.
+     */
+    acceptsUndefined: boolean;
+    /** The type as TS source valid inside `_generated/`; `undefined` when it cannot be rendered safely. */
+    text: string | undefined;
+}
+
 /**
- * Resolves a `v.from(...)` argument expression to the wrapped Standard Schema's
- * inferred type, rendered as TS source valid inside `_generated/`.
+ * Resolves a `v.from(...)` argument expression to one side of the wrapped
+ * Standard Schema's inferred type; `undefined` when the schema declares none.
  */
-type StandardTypeResolver = (node: Node, side: "input" | "output") => string | undefined;
+type StandardTypeResolver = (node: Node, side: "input" | "output") => StandardSchemaSide | undefined;
 
 /**
  * Registered by the codegen run, because recovering the type needs the type
@@ -531,15 +543,21 @@ const parseFrom = (schemaArgument: Node | undefined): ValidatorIR => {
         return { kind: "from" };
     }
 
-    const tsType = standardTypeResolver(schemaArgument, "output");
+    const output = standardTypeResolver(schemaArgument, "output");
+    const input = standardTypeResolver(schemaArgument, "input");
+    const node: ValidatorIR = {
+        ...(output?.acceptsUndefined ? { acceptsUndefined: true } : {}),
+        ...(input?.acceptsUndefined ? { inputAcceptsUndefined: true } : {}),
+        kind: "from",
+    };
 
-    if (tsType === undefined) {
-        return { kind: "from" };
+    if (output?.text === undefined) {
+        return node;
     }
 
-    const inputTsType = standardTypeResolver(schemaArgument, "input");
-
-    return inputTsType === undefined || inputTsType === tsType ? { kind: "from", tsType } : { inputTsType, kind: "from", tsType };
+    return input?.text === undefined || input.text === output.text
+        ? { ...node, tsType: output.text }
+        : { ...node, inputTsType: input.text, tsType: output.text };
 };
 
 /**
@@ -711,4 +729,4 @@ export {
     setStandardTypeResolver,
     validatorContainsSensitive,
 };
-export type { StandardTypeResolver };
+export type { StandardSchemaSide, StandardTypeResolver };

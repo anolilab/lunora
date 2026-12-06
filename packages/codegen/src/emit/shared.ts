@@ -345,6 +345,25 @@ const kindToType = (validator: ValidatorIR, side: TypeSide): string => {
 };
 
 /**
+ * Whether a field may be absent on `side`: {@link acceptsAbsentIr}, plus a
+ * `v.from(...)` whose schema admits `undefined` there. `Infer` makes such a key optional by its `undefined extends …` rule
+ * and the runtime parses an absent field through the schema, but the IR only
+ * learns it from the checker, so the shared predicate cannot see it. The input
+ * side is the one a default (`z.string().default("")`) changes.
+ */
+const acceptsAbsentOn = (validator: ValidatorIR, side: TypeSide): boolean => {
+    if (validator.kind === "from") {
+        return (side === "input" ? validator.inputAcceptsUndefined : validator.acceptsUndefined) === true;
+    }
+
+    if (validator.kind === "union") {
+        return acceptsAbsentIr(validator) || (validator.members ?? []).some((member) => acceptsAbsentOn(member, side));
+    }
+
+    return acceptsAbsentIr(validator);
+};
+
+/**
  * Render one `{key: type}` entry of an object shape, mapping a validator the
  * runtime parses an ABSENT field for to the optional PROPERTY `key?: T` rather
  * than the required `key: T | undefined`.
@@ -372,9 +391,10 @@ const renderShapeEntry = (key: string, validator: ValidatorIR, side: TypeSide): 
         return `${propertyKey}?: ${inner}`;
     }
 
-    // `v.any()`, and a `v.union(...)` with an `any`/optional member: the type
-    // already admits `undefined`, so it is rendered verbatim under an optional key.
-    if (acceptsAbsentIr(validator)) {
+    // `v.any()`, a `v.union(...)` with an `any`/optional member, and a `v.from(...)`
+    // whose schema admits `undefined` on this side: the type already admits it, so
+    // it is rendered verbatim under an optional key.
+    if (acceptsAbsentOn(validator, side)) {
         return `${propertyKey}?: ${validatorToType(validator, side)}`;
     }
 

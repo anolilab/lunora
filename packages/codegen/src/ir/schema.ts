@@ -20,6 +20,12 @@ export interface ColumnMetaIR {
 
 /** Reflective representation of a single validator call from the schema. */
 export interface ValidatorIR {
+    /**
+     * For `v.from(externalSchema)` — the schema's output admits `undefined`, so
+     * the field may be absent where the output is rendered (a handler's args).
+     * Recorded even when `tsType` could not be.
+     */
+    acceptsUndefined?: true;
     /** For `v.storage(bucket?)` — the named typed bucket the object key lives in, when given. */
     bucket?: string;
     /** Column modifiers (`.unique()`, `.default()`, `.nullable()`, …) when present. */
@@ -37,6 +43,9 @@ export interface ValidatorIR {
     /** For `v.optional(inner)` / `v.array(inner)`. */
     inner?: ValidatorIR;
 
+    /** {@link ValidatorIR.acceptsUndefined} for the schema's input: what a caller may omit. */
+    inputAcceptsUndefined?: true;
+
     /**
      * For `v.from(externalSchema)` — the schema's `~standard.types.input`, when
      * it differs from `tsType` (a default or transform makes them differ).
@@ -44,6 +53,7 @@ export interface ValidatorIR {
      * and handler args keep the output. Absent means "same as the output".
      */
     inputTsType?: string;
+
     /** For `v.record(key, value)`. */
     keyType?: ValidatorIR;
     /** Kind of validator (string, number, id, object, optional, array, union, literal, record, ...). */

@@ -1185,10 +1185,12 @@ const VERSION = "0.0.0";
 
 ```ts
 interface ValidatorIR {
+    acceptsUndefined?: true;
     bucket?: string;
     column?: ColumnMetaIR;
     hasRefinement?: boolean;
     inner?: ValidatorIR;
+    inputAcceptsUndefined?: true;
     inputTsType?: string;
     keyType?: ValidatorIR;
     kind: string;
