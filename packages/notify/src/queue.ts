@@ -236,6 +236,35 @@ const runRetryIds = async (push: LunoraPush, payload: PushContent, ids: Readonly
     return { failedIds, nextFilter: undefined, result };
 };
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** What is wrong with a job body, or `undefined` when it has the {@link PushBroadcastJob} shape. */
+const jobProblem = (job: unknown): string | undefined => {
+    if (!isPlainObject(job)) {
+        return "the job is not an object";
+    }
+
+    if (job["type"] !== "lunora.push.broadcast") {
+        return `\`type\` is not "lunora.push.broadcast"`;
+    }
+
+    if (!isPlainObject(job["payload"])) {
+        return "`payload` is not an object";
+    }
+
+    if (job["filter"] !== undefined && !isPlainObject(job["filter"])) {
+        return "`filter` is not an object";
+    }
+
+    const { retryIds } = job;
+
+    if (retryIds !== undefined && (!Array.isArray(retryIds) || retryIds.some((id) => typeof id !== "string"))) {
+        return "`retryIds` is not an array of subscription ids";
+    }
+
+    return undefined;
+};
+
 /**
  * Run ONE bounded page of an enqueued broadcast job on the consumer side,
  * delivering through the push facade's {@link LunoraPush.broadcastPage} (which
@@ -275,8 +304,21 @@ const runRetryIds = async (push: LunoraPush, payload: PushContent, ids: Readonly
  * - Gone subscriptions (Web Push 404/410, FCM's `UNREGISTERED` for a dead token) are pruned by the page and
  * never appear in `failedIds` — an all-`pruned` page is a success, not a
  * failure, as is an empty page.
+ * - A job that does not have the {@link PushBroadcastJob} shape (a body sent from the queue dashboard, or
+ * by an older deploy) throws a `VALIDATION_ERROR` before anything is sent. It is a 400, which a
+ * consumer calling this through `message.run` takes as permanent: the message is acked and logged
+ * instead of retried. Do not catch it and `retry()`, since no redelivery can repair the body. The
+ * check matters beyond tidiness: `retryIds: {}` would otherwise broadcast to the whole audience,
+ * and `retryIds: "abc"` would send to each character.
  */
 const runPushBroadcastPage = async (push: LunoraPush, job: PushBroadcastJob): Promise<PushBroadcastPageOutcome> => {
+    // The parameter is typed, but a queue body is whatever was enqueued.
+    const problem = jobProblem(job);
+
+    if (problem !== undefined) {
+        throw new LunoraError("VALIDATION_ERROR", `@lunora/notify: malformed push broadcast job (${problem})`);
+    }
+
     if (job.retryIds !== undefined && job.retryIds.length > 0) {
         return runRetryIds(push, job.payload, job.retryIds);
     }

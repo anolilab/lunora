@@ -263,4 +263,48 @@ describe("queue-backed fan-out", () => {
 
         expect(broadcastPage).toHaveBeenCalledWith(job.payload, { after: "wp2_1111111111111111", userId: "u1" });
     });
+
+    describe("a malformed job body", () => {
+        const malformed: [string, unknown][] = [
+            ["null", null],
+            ["a string", "job"],
+            ["a wrong type tag", { payload: { body: "hi" }, type: "other" }],
+            ["no type tag", { payload: { body: "hi" } }],
+            ["a missing payload", { type: "lunora.push.broadcast" }],
+            ["an array payload", { payload: [], type: "lunora.push.broadcast" }],
+            ["a non-object filter", { filter: "u1", payload: { body: "hi" }, type: "lunora.push.broadcast" }],
+            ["retryIds: null", { payload: { body: "hi" }, retryIds: null, type: "lunora.push.broadcast" }],
+            ["retryIds: {} (would broadcast to everyone)", { payload: { body: "hi" }, retryIds: {}, type: "lunora.push.broadcast" }],
+            ["retryIds: a string (would send to each character)", { payload: { body: "hi" }, retryIds: "abc", type: "lunora.push.broadcast" }],
+            ["retryIds holding a non-string", { payload: { body: "hi" }, retryIds: ["a", 2], type: "lunora.push.broadcast" }],
+        ];
+
+        it.each(malformed)("is rejected as VALIDATION_ERROR before anything is sent: %s", async (_label, job) => {
+            expect.assertions(3);
+
+            const broadcastPage = vi.fn();
+            const send = vi.fn();
+
+            await expect(runPushBroadcastPage({ broadcastPage, send } as unknown as LunoraPush, job as PushBroadcastJob)).rejects.toMatchObject({
+                code: "VALIDATION_ERROR",
+            });
+            expect(broadcastPage).not.toHaveBeenCalled();
+            expect(send).not.toHaveBeenCalled();
+        });
+
+        it("still runs a well-formed job with retryIds and a filter", async () => {
+            expect.assertions(1);
+
+            const send = vi.fn().mockResolvedValue({ errorMessages: [], successful: true });
+
+            await runPushBroadcastPage({ send } as unknown as LunoraPush, {
+                filter: { userId: "u1" },
+                payload: { body: "hi" },
+                retryIds: ["a"],
+                type: "lunora.push.broadcast",
+            });
+
+            expect(send).toHaveBeenCalledTimes(1);
+        });
+    });
 });
