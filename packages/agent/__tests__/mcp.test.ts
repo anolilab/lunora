@@ -177,7 +177,7 @@ describe(mcpTools, () => {
         const result = await runAgentLoop(loopDefaults(agent, { generate, run: runtime.run, step: journal }));
 
         expect(result.stopped).toBe("final");
-        expect(journal.invoked).toStrictEqual(["llm:turn:0", "tool:get_weather:call_1", "llm:turn:1"]);
+        expect(journal.invoked).toStrictEqual(["llm:turn:0", "tool-input-check:call_1", "tool:get_weather:call_1", "llm:turn:1"]);
         expect(client.calls).toStrictEqual([{ arguments: { city: "Berlin" }, name: "get_weather" }]);
 
         const toolRow = [...runtime.messages.values()].find((message) => message.role === "tool");
