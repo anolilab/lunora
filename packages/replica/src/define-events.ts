@@ -29,6 +29,7 @@
  * ```
  */
 
+import { isPlainObject } from "@lunora/wire";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 
 import type { InputEvent } from "./seq";
@@ -85,6 +86,37 @@ type EventTypeMap<TDefinition extends Record<string, Record<string, unknown>>> =
 >;
 
 /**
+ * Whether `value` comes back from a JSON round trip as itself. The log stores `JSON.stringify(payload)`
+ * (and the remote client sends it that way), so a `Set`, `Map`, `Date` or class instance would be
+ * stored as `{}` or a string and a `bigint` would make every append throw. An `undefined` object
+ * property is fine: JSON drops the key and a reader sees the same absent value.
+ */
+const survivesJson = (value: unknown, ancestors: ReadonlySet<unknown> = new Set()): boolean => {
+    if (value === null || typeof value === "boolean" || typeof value === "string") {
+        return true;
+    }
+
+    if (typeof value === "number") {
+        return Number.isFinite(value);
+    }
+
+    if (ancestors.has(value)) {
+        return false;
+    }
+
+    const path = new Set(ancestors).add(value);
+
+    if (Array.isArray(value)) {
+        return value.every((item) => survivesJson(item, path));
+    }
+
+    return isPlainObject(value) && Object.values(value).every((item) => item === undefined || survivesJson(item, path));
+};
+
+/** A synchronous result is `{ value }` or `{ issues }`; only a callable `then` makes it a promise. */
+const isThenable = <T extends object>(result: T | PromiseLike<T>): result is PromiseLike<T> => typeof (result as { then?: unknown }).then === "function";
+
+/**
  * Return the schema's output for `payload`, or throw when it does not satisfy the schema. The output,
  * not the input, is what the log stores: a defaulting or transforming schema would otherwise append
  * a value that differs from the type the reducers read it as. A factory is synchronous, so an asynchronous
@@ -94,7 +126,7 @@ type EventTypeMap<TDefinition extends Record<string, Record<string, unknown>>> =
 const validatePayload = (type: string, schema: StandardSchemaV1, payload: unknown): unknown => {
     const result = schema["~standard"].validate(payload);
 
-    if ("then" in result) {
+    if (isThenable(result)) {
         // Nothing awaits it, so a rejection would surface as an unhandled one.
         Promise.resolve(result).catch(() => undefined);
 
@@ -105,6 +137,12 @@ const validatePayload = (type: string, schema: StandardSchemaV1, payload: unknow
     const { issues } = result;
 
     if (!issues) {
+        if (!survivesJson(result.value)) {
+            throw new TypeError(
+                `Event "${type}" has a payload schema whose output is not JSON-safe; the log stores payloads as JSON, so it would not replay as the declared type`,
+            );
+        }
+
         return result.value;
     }
 

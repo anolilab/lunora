@@ -64,4 +64,55 @@ describe("defineEvents schema output", () => {
         expectTypeOf(events.chat.bare).parameter(0).toEqualTypeOf<{ id: string }>();
         expectTypeOf(events.chat.descriptor).parameter(0).toEqualTypeOf<{ id: string }>();
     });
+
+    const outputting = (output: unknown) => ({
+        "~standard": { validate: () => ({ value: output }), vendor: "test", version: 1 as const },
+    });
+
+    it.each([
+        ["a Set", new Set([1])],
+        ["a Map", new Map([["a", 1]])],
+        ["a Date", new Date(0)],
+        ["a bigint", 1n],
+        ["a bigint nested in an array", [1n]],
+        ["undefined", undefined],
+        ["a non-finite number", Number.NaN],
+        ["an undefined array item", [undefined]],
+    ])("refuses a schema output that is %s, because the JSON log would not replay it", (_label, output) => {
+        expect.assertions(1);
+
+        const events = defineEvents({ chat: { odd: outputting(output) } });
+
+        expect(() => events.chat.odd({})).toThrow(/not JSON-safe/u);
+    });
+
+    it("refuses a cyclic schema output", () => {
+        expect.assertions(1);
+
+        const cycle: Record<string, unknown> = {};
+
+        cycle.self = cycle;
+
+        expect(() => defineEvents({ chat: { odd: outputting(cycle) } }).chat.odd({})).toThrow(/not JSON-safe/u);
+    });
+
+    it("keeps a JSON-safe output, including a repeated reference and a dropped undefined property", () => {
+        expect.assertions(1);
+
+        const shared = { id: "1" };
+        const output = { a: shared, b: shared, list: [1, "x", null, true], skipped: undefined };
+
+        expect(defineEvents({ chat: { fine: outputting(output) } }).chat.fine({}).payload).toStrictEqual(output);
+    });
+
+    it("accepts a synchronous result whose `then` is not callable", () => {
+        expect.assertions(1);
+
+        const schema = {
+            // eslint-disable-next-line unicorn/no-thenable -- the non-callable `then` is the case under test
+            "~standard": { validate: () => ({ value: { ok: true }, then: "metadata" }), vendor: "test", version: 1 as const },
+        };
+
+        expect(defineEvents({ chat: { fine: schema } }).chat.fine({}).payload).toStrictEqual({ ok: true });
+    });
 });
