@@ -10,7 +10,7 @@ import { warnUnwiredComponents } from "../../../src/discover/functions/internal/
 import { emitApi } from "../../../src/emit/api";
 import { emitFunctions } from "../../../src/emit/functions";
 import type { FunctionIR } from "../../../src/ir";
-import { validatorIrToJsonSchema } from "../../../src/schema-ir";
+import { objectSchema, validatorIrToJsonSchema } from "../../../src/schema-ir";
 
 // The built `@lunora/server`. Linked into a scratch project, its `definePresence`
 // reaches the checker only as `dist/*.d.ts`, the way it does from npm: the
@@ -242,7 +242,7 @@ export const { save } = functions;
     });
 
     it("keeps a published argument required when its schema coerces from a bare unknown", () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         mkdirSync(join(workdir, "node_modules/coercing-component"), { recursive: true });
         writeFileSync(join(workdir, "node_modules/coercing-component/package.json"), JSON.stringify({ name: "coercing-component", types: "index.d.ts" }));
@@ -265,6 +265,7 @@ export const { save } = functions;
 
         expect(functions[0]?.args).toStrictEqual({ count: { kind: "from" }, loose: { kind: "any" } });
         expect(emitApi({ functions })).toMatch(/count: unknown;/u);
+        expect(objectSchema(functions[0]?.args ?? {}, "input")).toMatchObject({ required: ["count"] });
     });
 
     it("discovers a published stream with its chunk type", () => {
