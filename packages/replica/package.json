@@ -72,7 +72,8 @@
         "test:coverage": "vitest run --coverage"
     },
     "dependencies": {
-        "@lunora/wire": "^1.0.0-alpha.7"
+        "@lunora/wire": "^1.0.0-alpha.7",
+        "@standard-schema/spec": "catalog:types"
     },
     "devDependencies": {
         "@cloudflare/vitest-plugin": "catalog:cloudflare",

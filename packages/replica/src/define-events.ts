@@ -19,14 +19,18 @@
  * });
  *
  * // Factory
- * const entry = events.chat.messageSent({ channelId: "c1", text: "hello", author: "alice" });
- * //    ^ { type: "chat.messageSent", payload: { channelId, text, author }, timestamp: number }
+ * const entry = events.chat.messageSent({ channelId: "c1", text: "hello" });
+ * //    ^ { type: "chat.messageSent", payload: { channelId, text }, timestamp: number }
+ * // The payload stored is the schema's parsed output, so keys it does not declare are dropped.
  *
  * // Type-only introspection
  * type AllEvents = typeof events._types;
- * //    ^ { "chat.messageSent": { channelId: string; text: string; author: string }; ... }
+ * //    ^ { "chat.messageSent": { channelId: string; text: string }; ... }
  * ```
  */
+
+import { isPlainObject } from "@lunora/wire";
+import type { StandardSchemaV1 } from "@standard-schema/spec";
 
 import type { InputEvent } from "./seq";
 
@@ -43,9 +47,30 @@ type QualifiedType<Ns extends string, Name extends string> = `${Ns}.${Name}`;
  * — otherwise a validator, being object-shaped, would fall through to the
  * `Record` branch and resolve to the validator instance itself rather than its
  * validated `{ … }` output. A bare factory function or plain descriptor object
- * is still supported as a fallback.
+ * is still supported as a fallback. A Standard Schema without `__type` (zod, valibot, …) declares its
+ * output on `~standard.types`.
  */
-type PayloadOf<T> = T extends { readonly __type: infer P } ? P : T extends (payload: infer P) => unknown ? P : T extends Record<string, unknown> ? T : never;
+type PayloadOf<T> = T extends { readonly __type: infer P }
+    ? P
+    : T extends StandardSchemaV1<unknown, infer P>
+      ? P
+      : T extends (payload: infer P) => unknown
+        ? P
+        : T extends Record<string, unknown>
+          ? T
+          : never;
+
+/**
+ * The type a factory accepts. A Standard Schema declares it on `~standard.types.input`, which can
+ * differ from the output (a `.default()` makes a field optional, a `.transform()` changes its type).
+ * Anything without that declaration (a bare function, a descriptor, a validator that omits `types`)
+ * takes the same type it stores.
+ */
+type InputOf<T> = T extends StandardSchemaV1
+    ? [NonNullable<T["~standard"]["types"]>] extends [never]
+        ? PayloadOf<T>
+        : StandardSchemaV1.InferInput<T>
+    : PayloadOf<T>;
 
 type UnionToIntersection<U> = (U extends unknown ? (k: U) => void : never) extends (k: infer I) => void ? I : never;
 
@@ -60,41 +85,65 @@ type EventTypeMap<TDefinition extends Record<string, Record<string, unknown>>> =
     }[keyof TDefinition & string]
 >;
 
-/** The synchronous slice of Standard Schema v1 that a `@lunora/values` validator (or zod, valibot, …) exposes. */
-interface StandardIssue {
-    readonly message: string;
-    readonly path?: ReadonlyArray<unknown>;
-}
-
-type StandardValidate = (value: unknown) => { readonly issues?: ReadonlyArray<StandardIssue> } | PromiseLike<unknown>;
-
 /**
- * The payload check a schema carries, or `undefined` for a plain descriptor or bare
- * function (those only type the payload; there is nothing to run). Matched by the Standard
- * Schema `~standard` hook so this package takes no dependency on any one validator library.
+ * Whether `value` comes back from a JSON round trip as itself. The log stores `JSON.stringify(payload)`
+ * (and the remote client sends it that way), so a `Set`, `Map`, `Date` or class instance would be
+ * stored as `{}` or a string and a `bigint` would make every append throw. An `undefined` object
+ * property is fine: JSON drops the key and a reader sees the same absent value.
  */
-const standardValidateOf = (schema: unknown): StandardValidate | undefined => {
-    if ((typeof schema !== "object" && typeof schema !== "function") || schema === null) {
-        return undefined;
+const survivesJson = (value: unknown, ancestors: ReadonlySet<unknown> = new Set()): boolean => {
+    if (value === null || typeof value === "boolean" || typeof value === "string") {
+        return true;
     }
 
-    const validate = (schema as { "~standard"?: { validate?: unknown } })["~standard"]?.validate;
+    if (typeof value === "number") {
+        return Number.isFinite(value);
+    }
 
-    return typeof validate === "function" ? (validate as StandardValidate) : undefined;
+    if (ancestors.has(value) || !(Array.isArray(value) || isPlainObject(value))) {
+        return false;
+    }
+
+    // Descriptors, not values: reading a getter would run it, and the log would store whatever it returned that time.
+    const descriptors: Record<string, PropertyDescriptor> = Object.getOwnPropertyDescriptors(value);
+    const toJson = descriptors["toJSON"];
+
+    // `JSON.stringify` calls a `toJSON` it finds, enumerable or not, and stores its result instead.
+    if (toJson !== undefined && (!("value" in toJson) || typeof toJson.value === "function")) {
+        return false;
+    }
+
+    const path = new Set(ancestors).add(value);
+
+    if (Array.isArray(value)) {
+        // JSON writes a hole as `null` and drops a named property, so the array must hold exactly its indices.
+        return (
+            Object.keys(value).length === value.length &&
+            Array.from({ length: value.length }, (_, index) => descriptors[index]).every(
+                (descriptor) => descriptor !== undefined && "value" in descriptor && survivesJson(descriptor.value, path),
+            )
+        );
+    }
+
+    return Object.values(descriptors).every(
+        (descriptor) => !descriptor.enumerable || ("value" in descriptor && (descriptor.value === undefined || survivesJson(descriptor.value, path))),
+    );
 };
 
-/** A Standard Schema path segment is a bare key or a `{ key }` object. */
-const pathKey = (segment: unknown): string => (typeof segment === "object" && segment !== null && "key" in segment ? String(segment.key) : String(segment));
+/** A synchronous result is `{ value }` or `{ issues }`; only a callable `then` makes it a promise. */
+const isThenable = <T extends object>(result: T | PromiseLike<T>): result is PromiseLike<T> => typeof (result as { then?: unknown }).then === "function";
 
 /**
- * Throw when `payload` does not satisfy the schema. A factory is synchronous, so an asynchronous
+ * Return the schema's output for `payload`, or throw when it does not satisfy the schema. The output,
+ * not the input, is what the log stores: a defaulting or transforming schema would otherwise append
+ * a value that differs from the type the reducers read it as. A factory is synchronous, so an asynchronous
  * validator cannot be awaited here; it is refused rather than skipped, because skipping would let
  * an invalid payload into the log.
  */
-const assertPayload = (type: string, validate: StandardValidate, payload: unknown): void => {
+const validatePayload = (type: string, validate: StandardSchemaV1.Props["validate"], payload: unknown): unknown => {
     const result = validate(payload);
 
-    if (typeof (result as PromiseLike<unknown>).then === "function") {
+    if (isThenable(result)) {
         // Nothing awaits it, so a rejection would surface as an unhandled one.
         Promise.resolve(result).catch(() => undefined);
 
@@ -102,10 +151,16 @@ const assertPayload = (type: string, validate: StandardValidate, payload: unknow
     }
 
     // Standard Schema: only a missing `issues` is success, so an empty array is still a failure.
-    const { issues } = result as { issues?: ReadonlyArray<StandardIssue> };
+    const { issues } = result;
 
     if (!issues) {
-        return;
+        if (!survivesJson(result.value)) {
+            throw new TypeError(
+                `Event "${type}" has a payload schema whose output is not JSON-safe; the log stores payloads as JSON, so it would not replay as the declared type`,
+            );
+        }
+
+        return result.value;
     }
 
     const detail =
@@ -114,12 +169,30 @@ const assertPayload = (type: string, validate: StandardValidate, payload: unknow
             : issues
                   .map((issue) =>
                       issue.path !== undefined && issue.path.length > 0
-                          ? `${issue.path.map((segment) => pathKey(segment)).join(".")}: ${issue.message}`
+                          ? `${issue.path.map((segment) => String(typeof segment === "object" ? segment.key : segment)).join(".")}: ${issue.message}`
                           : issue.message,
                   )
                   .join("; ");
 
     throw new Error(`Invalid payload for event "${type}": ${detail}`);
+};
+
+/**
+ * The payload parser for one event: the schema's own check when it is a Standard Schema, else the
+ * identity, because a plain descriptor or bare function only types the payload.
+ */
+const payloadParserOf = (type: string, schema: unknown): ((payload: unknown) => unknown) => {
+    const standard = (schema as Partial<StandardSchemaV1> | null | undefined)?.["~standard"];
+    const validate = standard?.validate;
+
+    if (typeof validate !== "function") {
+        return (payload) => payload;
+    }
+
+    // Read once: the validator that was checked is the one every payload runs through.
+    const bound = validate.bind(standard);
+
+    return (payload) => validatePayload(type, bound, payload);
 };
 
 // ── Factory result type ──────────────────────────────────────────────────
@@ -131,8 +204,8 @@ const assertPayload = (type: string, validate: StandardValidate, payload: unknow
  * that the event log will assign a sequence number to on append.
  * @experimental
  */
-export interface EventFactory<Type extends string, Payload> {
-    (payload: Payload): InputEvent<Type, Payload>;
+export interface EventFactory<Type extends string, Payload, Input = Payload> {
+    (payload: Input): InputEvent<Type, Payload>;
     /** The fully qualified event type string (e.g. `"chat.messageSent"`). */
     readonly type: Type;
 }
@@ -142,7 +215,7 @@ export interface EventFactory<Type extends string, Payload> {
  * @experimental
  */
 export type EventNamespace<Ns extends string, TDefinition extends Record<string, unknown>> = {
-    [Name in keyof TDefinition & string]: EventFactory<QualifiedType<Ns, Name>, PayloadOf<TDefinition[Name]>>;
+    [Name in keyof TDefinition & string]: EventFactory<QualifiedType<Ns, Name>, PayloadOf<TDefinition[Name]>, InputOf<TDefinition[Name]>>;
 };
 
 /**
@@ -205,23 +278,15 @@ export const defineEvents = <TDefinition extends Record<string, Record<string, u
             // Store the type mapping for _types
             typeMap[qualifiedType] = undefined;
 
-            const validate = standardValidateOf(events[name]);
+            // The only place the declared schema is in scope: the log (and the DO behind it) stores
+            // whatever type string and payload it is handed. Parsing here keeps a payload that breaks
+            // its declaration out of the log, where every later reducer would read it typed as the
+            // declared shape, and stores the schema's output rather than the caller's input.
+            const parse = payloadParserOf(qualifiedType, events[name]);
 
             const factory = Object.assign(
                 (payload: unknown): InputEvent => {
-                    // The only place the declared schema is in scope: the log (and the DO behind it)
-                    // stores whatever type string and payload it is handed. Checking here keeps a
-                    // payload that breaks its declaration out of the log, where every later reducer
-                    // would read it typed as the declared shape.
-                    if (validate !== undefined) {
-                        assertPayload(qualifiedType, validate, payload);
-                    }
-
-                    return {
-                        type: qualifiedType,
-                        payload,
-                        timestamp: Date.now(),
-                    };
+                    return { type: qualifiedType, payload: parse(payload), timestamp: Date.now() };
                 },
                 { type: qualifiedType },
             );
