@@ -71,8 +71,8 @@ const literalConst = (literalValue: string | undefined): JsonSchema => {
  * fragments are always absent (`constraints` → `undefined`). A `literal`'s `const`
  * is parsed from the verbatim source text the IR records (see {@link literalConst}),
  * not a live value. Whether a `v.from(...)` takes its field absent is what the
- * checker saw in the schema's declared input/output types. Plugging this reader into the shared {@link jsonSchemaFromNode}
- * core keeps the dialect (Draft 2020-12 / OpenAPI 3.1) identical to
+ * checker saw in the schema's declared input/output types. Plugging this reader
+ * into the shared {@link jsonSchemaFromNode} core keeps the dialect (Draft 2020-12 / OpenAPI 3.1) identical to
  * `@lunora/values`' `toJsonSchema` by construction.
  */
 const irReader: SchemaNodeReader<ValidatorIR> = {
