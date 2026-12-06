@@ -3,6 +3,58 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-06T21:10:15.941Z",
+      "key": "@lunora/angular@1.0.0-alpha.277"
+    },
+    {
+      "at": "2026-12-06T21:10:15.941Z",
+      "key": "@lunora/values@1.0.0-alpha.98"
+    },
+    {
+      "at": "2026-12-06T21:10:15.941Z",
+      "key": "@lunora/workflow@1.0.0-alpha.116"
+    },
+    {
+      "at": "2026-12-06T21:10:15.941Z",
+      "key": "@lunora/shard-engine@1.0.0-alpha.221"
+    },
+    {
+      "at": "2026-12-06T21:10:15.941Z",
+      "key": "@lunora/server@1.0.0-alpha.295"
+    },
+    {
+      "at": "2026-12-06T21:10:15.941Z",
+      "key": "@lunora/codegen@1.0.0-alpha.465"
+    },
+    {
+      "at": "2026-12-06T21:10:15.941Z",
+      "key": "@lunora/flags@1.0.0-alpha.106"
+    },
+    {
+      "at": "2026-12-06T21:10:15.941Z",
+      "key": "@lunora/react@1.0.0-alpha.311"
+    },
+    {
+      "at": "2026-12-06T21:10:15.941Z",
+      "key": "@lunora/solid@1.0.0-alpha.298"
+    },
+    {
+      "at": "2026-12-06T21:10:15.941Z",
+      "key": "@lunora/sql-store@1.0.0-alpha.254"
+    },
+    {
+      "at": "2026-12-06T21:10:15.941Z",
+      "key": "@lunora/svelte@1.0.0-alpha.327"
+    },
+    {
+      "at": "2026-12-06T21:10:15.941Z",
+      "key": "@lunora/testing@1.0.0-alpha.345"
+    },
+    {
+      "at": "2026-12-06T21:10:15.941Z",
+      "key": "@lunora/vue@1.0.0-alpha.327"
+    },
+    {
       "at": "2026-12-06T20:51:40.466Z",
       "key": "@lunora/notify@1.0.0-alpha.118"
     },
@@ -349,60 +401,8 @@
     {
       "at": "2026-12-02T01:27:23.057Z",
       "key": "@lunora/auth@1.0.0-alpha.284"
-    },
-    {
-      "at": "2026-12-02T01:27:23.057Z",
-      "key": "@lunora/runtime@1.0.0-alpha.308"
-    },
-    {
-      "at": "2026-12-02T01:27:23.057Z",
-      "key": "@lunora/cli@1.0.0-alpha.523"
-    },
-    {
-      "at": "2026-12-02T01:27:23.057Z",
-      "key": "@lunora/client@1.0.0-alpha.308"
-    },
-    {
-      "at": "2026-12-01T22:40:17.051Z",
-      "key": "@lunora/shard-engine@1.0.0-alpha.219"
-    },
-    {
-      "at": "2026-12-01T22:40:17.051Z",
-      "key": "@lunora/server@1.0.0-alpha.292"
-    },
-    {
-      "at": "2026-12-01T22:40:17.051Z",
-      "key": "@lunora/sql-store@1.0.0-alpha.252"
-    },
-    {
-      "at": "2026-12-01T20:36:11.101Z",
-      "key": "@lunora/ai@1.0.0-alpha.166"
-    },
-    {
-      "at": "2026-12-01T20:36:11.101Z",
-      "key": "@lunora/agent@1.0.0-alpha.290"
-    },
-    {
-      "at": "2026-12-01T20:36:11.101Z",
-      "key": "@lunora/codegen@1.0.0-alpha.458"
-    },
-    {
-      "at": "2026-12-01T20:36:11.101Z",
-      "key": "@lunora/cli@1.0.0-alpha.522"
-    },
-    {
-      "at": "2026-12-01T19:12:14.715Z",
-      "key": "@lunora/errors@1.0.0-alpha.96"
-    },
-    {
-      "at": "2026-12-01T19:12:14.715Z",
-      "key": "@lunora/wire@1.0.0-alpha.7"
-    },
-    {
-      "at": "2026-12-01T19:12:14.715Z",
-      "key": "@lunora/fingerprint@1.0.0-alpha.11"
     }
   ],
-  "updatedAt": "2026-12-06T20:51:40.466Z",
+  "updatedAt": "2026-12-06T21:10:15.942Z",
   "version": 1
 }
