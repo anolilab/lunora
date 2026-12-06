@@ -60,7 +60,16 @@ export { defineIdentity } from "./identity";
 export { default as defineIdentityGuard } from "./identity-guard";
 export type { LifecycleHandler, ShardInitHandler } from "./lifecycle";
 export { onConnect, onDisconnect, onShardInit } from "./lifecycle";
-export type { DefineListArgsConfig, ListArgsSpec, ListArgsValidators, ListArgsValue, ListFilterOperators, ListOrderByEntry, ListWhere } from "./list-args";
+export type {
+    DefineListArgsConfig,
+    ListArgsSpec,
+    ListArgsValidators,
+    ListArgsValue,
+    ListFilterOperators,
+    ListOrderByEntry,
+    ListWhere,
+    ListWhereInput,
+} from "./list-args";
 export { clampLimit, DEFAULT_LIMIT, DEFAULT_MAX_LIMIT, defineListArgs } from "./list-args";
 export type {
     LiveRouterApp,
