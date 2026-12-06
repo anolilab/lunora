@@ -24,6 +24,9 @@ const sameRecord = (a: FileRecord, b: FileRecord): boolean =>
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** A byte count or offset: the provider uses these as write offsets and length limits. */
+const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
 /**
  * Whether stored JSON has the shape the current code reads. A state written before a deploy that
  * changed `UploadState` can parse cleanly and still lack a field the provider dereferences, which
@@ -41,11 +44,13 @@ const isUploadState = (value: unknown): value is UploadState => {
         typeof file.id === "string" &&
         typeof file.name === "string" &&
         typeof file.status === "string" &&
-        typeof file.bytesWritten === "number" &&
+        // `create` always declares a size, so a state without one was not written by it.
+        isCount(file.size) &&
+        isCount(file.bytesWritten) &&
         Array.isArray(parts) &&
-        parts.every((part) => isRecord(part) && typeof part.etag === "string" && typeof part.partNumber === "number") &&
+        parts.every((part) => isRecord(part) && typeof part.etag === "string" && isCount(part.partNumber) && part.partNumber > 0) &&
         Array.isArray(segments) &&
-        segments.every((segment) => isRecord(segment) && typeof segment.key === "string" && typeof segment.size === "number") &&
+        segments.every((segment) => isRecord(segment) && typeof segment.key === "string" && isCount(segment.size)) &&
         (uploadId === undefined || typeof uploadId === "string") &&
         (createOnly === undefined || typeof createOnly === "boolean") &&
         (lock === undefined || (isRecord(lock) && typeof lock.expiresAt === "number" && typeof lock.token === "string"))
@@ -105,10 +110,12 @@ class R2UploadStateStore extends MetaStorage {
             return undefined;
         }
 
+        // Read outside the parse guard: a failed body read is a storage fault, not a missing upload.
+        const body = await object.text();
         let parsed: unknown;
 
         try {
-            parsed = JSON.parse(await object.text());
+            parsed = JSON.parse(body);
         } catch {
             return undefined;
         }

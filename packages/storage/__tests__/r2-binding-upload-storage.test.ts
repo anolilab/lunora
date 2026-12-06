@@ -248,6 +248,18 @@ describe(createR2BindingUploadStorage, () => {
                 return { ...state, upload: { ...state.upload, parts: "none" } };
             },
         ],
+        [
+            "declares no size",
+            (state: { file: Record<string, unknown> }) => {
+                return { ...state, file: { ...state.file, size: undefined } };
+            },
+        ],
+        [
+            "carries a negative byte count",
+            (state: { file: Record<string, unknown> }) => {
+                return { ...state, file: { ...state.file, bytesWritten: -1 } };
+            },
+        ],
         ["is not an upload state at all", () => ["old", "shape"]],
     ])("treats a stored state that %s as no upload, so a resume answers 404 and the client restarts", async (_name, rewrite) => {
         expect.hasAssertions();
@@ -283,6 +295,31 @@ describe(createR2BindingUploadStorage, () => {
         await bucket.put(`${STATE_PREFIX}${location.split("/").pop() ?? ""}.json`, "{not json");
 
         await expect(statusOf(driver.head(location))).resolves.toBe(404);
+    });
+
+    it("surfaces a failed read of the stored state as an error, not as no upload", async () => {
+        expect.assertions(2);
+
+        const bucket = createFakeR2UploadBucket();
+        const driver = tusDriver(handlerOver(bucket));
+        const location = await driver.create(1000);
+        const stateKey = `${STATE_PREFIX}${location.split("/").pop() ?? ""}.json`;
+        const get = bucket.get.bind(bucket);
+
+        vi.spyOn(bucket, "get").mockImplementation(async (key, options) => {
+            const object = await get(key, options);
+
+            if (key === stateKey && object !== null) {
+                return { ...object, text: () => Promise.reject(new Error("R2 body read failed")) };
+            }
+
+            return object;
+        });
+
+        const status = await statusOf(driver.head(location));
+
+        expect(status).not.toBe(404);
+        expect(status).toBeGreaterThanOrEqual(500);
     });
 
     it("drives a whole upload from the TUS client with its default 5 MiB chunks", async () => {
