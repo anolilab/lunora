@@ -76,6 +76,25 @@ describe("discover/queues", () => {
         ]);
     });
 
+    it("flags a queue spread config and a topic config held in a variable, which may hide a schema", () => {
+        expect.assertions(2);
+
+        writeQueues(`
+            import { defineQueue, defineTopic } from "@lunora/queue";
+
+            const shared = { handler: async () => {}, schema };
+            const config = { schema };
+
+            export const spread = defineQueue({ ...shared });
+            export const indirect = defineTopic(config);
+        `);
+
+        const { queues, topics } = discoverQueueDeclarations(newProject(), workdir);
+
+        expect(queues.map((queue) => [queue.exportName, queue.hasSchema])).toEqual([["spread", true]]);
+        expect(topics.map((topic) => [topic.exportName, topic.hasSchema])).toEqual([["indirect", true]]);
+    });
+
     it("honors an explicit non-empty name override", () => {
         expect.assertions(1);
 
