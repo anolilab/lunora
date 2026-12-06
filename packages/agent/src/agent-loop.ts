@@ -46,7 +46,7 @@ import type {
     AnyAgentTool,
     EnsureThreadOutcome,
 } from "./types";
-import { toolInputProblem } from "./validate-tool-input";
+import { needsJsonSchemaCheck, toolInputProblem } from "./validate-tool-input";
 
 /**
  * `AgentLoopOptions` is part of the experimental `@lunora/agent` API and may change without a major version bump.
@@ -697,13 +697,20 @@ const runToolCall = async (turnContext: TurnContext, call: AgentToolCall, turn: 
     // Before the approval prompt, so nobody is asked to approve a call that cannot run.
     // A step of its own: the run replays from the top after every sleep or eviction, and a
     // schema tightened or relaxed by a deploy in between must not overturn what was decided
-    // (and possibly already executed) before. Distinct from `stepName`, which memoizes the
-    // tool's outcome by name.
-    const { problem: inputProblem } = await step.do(`tool:input-check:${callKey}`, async (): Promise<{ problem?: string }> => {
-        const found = await toolInputProblem(tool.inputSchema, call.input);
+    // (and possibly already executed) before. Named outside the `tool:<name>:<callKey>` space
+    // so no tool name can make it collide with `stepName`, which memoizes the tool's outcome.
+    // Only for a schema the SDK left unchecked; any other has no verdict to record.
+    let inputProblem: string | undefined;
 
-        return found === undefined ? {} : { problem: found };
-    });
+    if (needsJsonSchemaCheck(tool.inputSchema)) {
+        const verdict = await step.do(`tool-input-check:${callKey}`, async (): Promise<{ problem?: string }> => {
+            const found = await toolInputProblem(tool.inputSchema, call.input);
+
+            return found === undefined ? {} : { problem: found };
+        });
+
+        inputProblem = verdict.problem;
+    }
 
     if (inputProblem !== undefined) {
         await persist({

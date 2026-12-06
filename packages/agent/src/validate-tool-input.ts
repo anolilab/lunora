@@ -33,6 +33,21 @@ const draftOf = (schema: JsonSchema): SchemaDraft => {
 };
 
 /**
+ * Whether the SDK leaves this schema's arguments unchecked: a bare `jsonSchema(...)`, with a
+ * `jsonSchema` key and no `validate`. The one condition both the loop (to skip a durable step)
+ * and {@link toolInputProblem} rely on.
+ */
+const needsJsonSchemaCheck = (inputSchema: unknown): inputSchema is object => {
+    if (typeof inputSchema !== "object" || inputSchema === null) {
+        return false;
+    }
+
+    const { jsonSchema, validate } = inputSchema as JsonSchemaLike;
+
+    return validate === undefined && jsonSchema !== undefined;
+};
+
+/**
  * Check a model's tool arguments against the tool's JSON Schema, for a schema the AI SDK cannot
  * check itself.
  *
@@ -47,15 +62,11 @@ const draftOf = (schema: JsonSchema): SchemaDraft => {
  * @returns the failure text for the model, or `undefined` when the input is acceptable.
  */
 const toolInputProblem = async (inputSchema: unknown, input: unknown): Promise<string | undefined> => {
-    if (typeof inputSchema !== "object" || inputSchema === null) {
+    if (!needsJsonSchemaCheck(inputSchema)) {
         return undefined;
     }
 
-    const { jsonSchema, validate } = inputSchema as JsonSchemaLike;
-
-    if (validate !== undefined || jsonSchema === undefined) {
-        return undefined;
-    }
+    const { jsonSchema } = inputSchema as JsonSchemaLike;
 
     // Per schema object: the `jsonSchema` getter resolves a lazy schema once and the validator
     // resolves `$ref`s up front, neither of which should repeat per call.
@@ -93,5 +104,4 @@ const toolInputProblem = async (inputSchema: unknown, input: unknown): Promise<s
     return result.errors.map((error) => `${error.instanceLocation}: ${error.error}`).join("; ");
 };
 
-// eslint-disable-next-line import/prefer-default-export -- named export by package convention
-export { toolInputProblem };
+export { needsJsonSchemaCheck, toolInputProblem };

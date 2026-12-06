@@ -271,7 +271,7 @@ describe(agentAsTool, () => {
         const result = await runAgentLoop(loopDefaults(supervisor, { env: { ResearchAgentWorkflow: binding }, generate, run: runtime.run, step: journal }));
 
         expect(result.stopped).toBe("final");
-        expect(journal.invoked).toStrictEqual(["llm:turn:0", "tool:input-check:call_9", "tool:research:call_9", "llm:turn:1"]);
+        expect(journal.invoked).toStrictEqual(["llm:turn:0", "tool-input-check:call_9", "tool:research:call_9", "llm:turn:1"]);
         expect(binding.created[0]?.id).toBe("sub-research-b0724d177b75c671");
 
         const toolRow = [...runtime.messages.values()].find((message) => message.role === "tool" && message.toolName === "research");

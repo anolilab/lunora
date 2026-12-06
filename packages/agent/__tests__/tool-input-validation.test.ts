@@ -66,6 +66,57 @@ describe("a tool whose inputSchema is a bare jsonSchema()", () => {
     });
 });
 
+describe("the input-check step", () => {
+    const runWithJournal = async (name: string, inputSchema: AnyAgentTool["inputSchema"], input: unknown) => {
+        const journal = new DurableStepJournal();
+        const runtime = memoryRuntime();
+        const executed: unknown[] = [];
+        const agent = defineAgent({
+            maxTurns: 2,
+            model: MODEL,
+            tools: {
+                [name]: defineAgentTool({
+                    description: "x",
+                    execute: (toolInput: unknown) => {
+                        executed.push(toolInput);
+
+                        return "real output";
+                    },
+                    inputSchema,
+                }),
+            },
+        });
+
+        await runAgentLoop(
+            loopDefaults(agent, { generate: scriptedGenerate([toolTurn("call-1", name, input), finalTurn("done")]), run: runtime.run, step: journal }),
+        );
+
+        return { executed, journal, toolRow: [...runtime.messages.values()].find((message) => message.role === "tool")?.content };
+    };
+
+    it("does not shadow the execution step of a tool named input-check", async () => {
+        const { executed, toolRow } = await runWithJournal("input-check", jsonSchema({ type: "object" }), { id: "o_1" });
+
+        expect(executed).toStrictEqual([{ id: "o_1" }]);
+        expect(toolRow).toBe("real output");
+    });
+
+    it("records no step for a schema the SDK already validates", async () => {
+        const validated = jsonSchema(
+            { type: "object" },
+            {
+                validate: (value) => {
+                    return { success: true, value: value as object };
+                },
+            },
+        );
+        const { executed, journal } = await runWithJournal("subject", validated, { id: "o_1" });
+
+        expect(executed).toStrictEqual([{ id: "o_1" }]);
+        expect(journal.invoked.some((name) => name.startsWith("tool-input-check:"))).toBe(false);
+    });
+});
+
 describe("built-in tools reject a non-string field before execute", () => {
     it("webSearchTool rejects a non-string query", async () => {
         const { executed, toolRow } = await callThroughLoop(webSearchTool(), { query: { q: "lunora" } });
@@ -164,15 +215,15 @@ describe("a replayed run", () => {
 
     it("keeps a completed tool result when a deploy tightens the schema", async () => {
         const journal = new DurableStepJournal();
-        const runtime = memoryRuntime();
         const relaxed = { type: "object" };
         const strict = { properties: { id: { type: "string" } }, required: ["id"], type: "object" };
 
-        const first = await executedRun(relaxed, journal, runtime);
+        const first = await executedRun(relaxed, journal);
 
         expect(first.executed).toStrictEqual([{ id: 7 }]);
 
-        const replay = await executedRun(strict, journal, runtime);
+        // A fresh runtime: the original row is gone, so a wrongful rejection on replay would show.
+        const replay = await executedRun(strict, journal, memoryRuntime());
 
         expect(replay.executed).toStrictEqual([]);
         expect(replay.toolRow).toBe("ran");
