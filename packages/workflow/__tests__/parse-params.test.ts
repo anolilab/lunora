@@ -66,6 +66,27 @@ describe(parseWorkflowParams, () => {
         expect(error.message).toBe('@lunora/workflow: workflow "order" rejected its params: orderId: Expected string; items[0]: Too small');
     });
 
+    it("keeps the path prefix when the field name only occurs inside a word", async () => {
+        expect.assertions(1);
+
+        const error = await failureOf(parseWorkflowParams(schemaReturning({ issues: [{ message: "did not pass validation", path: ["id"] }] }), {}, "order"));
+
+        expect(error.message).toBe('@lunora/workflow: workflow "order" rejected its params: id: did not pass validation');
+    });
+
+    it.each([
+        ["null", null],
+        ["a string", "ok"],
+        ["an object with neither issues nor value", {}],
+    ])("fails with a validation error when the schema returns %s", async (_label, result) => {
+        expect.assertions(2);
+
+        const error = await failureOf(parseWorkflowParams(schemaReturning(result as never), {}, "order"));
+
+        expect(error).toMatchObject({ code: "VALIDATION_ERROR" });
+        expect(error.message).toContain("malformed result");
+    });
+
     it("treats an empty issues array as a failure", async () => {
         expect.assertions(2);
 

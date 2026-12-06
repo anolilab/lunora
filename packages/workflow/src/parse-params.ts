@@ -16,8 +16,11 @@ const issueLine = (issue: StandardSchemaV1.Issue): string => {
     const where = formatPath(path);
 
     // A `v.*` validator already names the path in its message ("Expected string at
-    // orderId, …"); third-party ones mostly do not.
-    return issue.message.includes(where) ? issue.message : `${where}: ${issue.message}`;
+    // orderId, received …"); third-party ones mostly do not. Matched in that exact
+    // position, so a field name that merely occurs in a word keeps its prefix.
+    const named = issue.message.includes(` at ${where},`) || issue.message.endsWith(` at ${where}`);
+
+    return named ? issue.message : `${where}: ${issue.message}`;
 };
 
 /**
@@ -38,6 +41,14 @@ const parseWorkflowParams = async <Output>(schema: StandardSchemaV1<unknown, Out
         result = await schema["~standard"].validate(payload);
     } catch (error: unknown) {
         throw new LunoraError("VALIDATION_ERROR", `${prefix}: the schema threw`, { cause: error });
+    }
+
+    // A third-party validator is a trust boundary too: a result with neither a failure
+    // nor a `value` would otherwise hand the handler `undefined` as validated params.
+    const shape = result as unknown;
+
+    if (typeof shape !== "object" || shape === null || (!("issues" in shape) && !("value" in shape))) {
+        throw new LunoraError("VALIDATION_ERROR", `${prefix}: the schema returned a malformed result`);
     }
 
     // Any defined `issues` is a failure, an empty array included: the spec treats only a
