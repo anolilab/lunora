@@ -148,7 +148,7 @@ describe(resolveWorkflowParams, () => {
                 version: 1,
             },
         };
-        const payload = { [BRANCH_MARKER_KEY]: { eventType: "lunora:branch:x", index: 0, parentClassName: "P", parentId: "p" }, n: 1 };
+        const payload = { [BRANCH_MARKER_KEY]: { eventType: "lunora:branch:x", index: 0, parentClassName: "ParentWorkflow", parentId: "p" }, n: 1 };
 
         await expect(resolveWorkflowParams({ exportName: "child", payload, schema: strict })).resolves.toStrictEqual({ n: 1 });
     });
@@ -158,6 +158,23 @@ describe(resolveWorkflowParams, () => {
 
         await expect(resolveWorkflowParams({ exportName: "list", payload: [1, 2] })).resolves.toStrictEqual([1, 2]);
         await expect(resolveWorkflowParams({ exportName: "amount", payload: encodeWire(10n) })).resolves.toBe(10n);
+    });
+
+    it("leaves a malformed branch marker for a strict schema to reject", async () => {
+        expect.assertions(1);
+
+        const strict: StandardSchemaV1<unknown, { n: number }> = {
+            "~standard": {
+                validate: (value) =>
+                    Object.keys(value as object).length === 1 ? { value: value as { n: number } } : { issues: [{ message: "Unrecognized key" }] },
+                vendor: "lunora-test",
+                version: 1,
+            },
+        };
+
+        await expect(resolveWorkflowParams({ exportName: "child", payload: { [BRANCH_MARKER_KEY]: "invalid", n: 1 }, schema: strict })).rejects.toThrow(
+            "Unrecognized key",
+        );
     });
 
     it("decodes without a schema", async () => {

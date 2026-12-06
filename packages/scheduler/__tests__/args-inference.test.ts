@@ -113,8 +113,10 @@ describe("workflow targets", () => {
 
         // @ts-expect-error -- codegen would deploy this as `{}`
         const primitive: CronTargetArgs<Definition> = "1";
+        // A one-shot start forwards the payload as is, so the primitive stays allowed there.
+        const oneShot: ScheduleTargetArgs<Definition> = "1";
 
-        expect([accepted, primitive]).toHaveLength(2);
+        expect([accepted, primitive, oneShot]).toHaveLength(3);
     });
 
     it("keeps reading a generated reference's params from __params", () => {

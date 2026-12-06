@@ -12,14 +12,13 @@ import { LunoraError } from "@lunora/errors";
 import { decodeWire } from "@lunora/wire";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 
-import { hasBranchMarker } from "../../../shared/branch-marker";
 import { resolveWorkflowHandle } from "../../../shared/workflow-binding";
 import { dedupNamespace, pinDedupId } from "./dedup-id";
 import { workflowClassName } from "./define-workflow";
 import type { NativeNonRetryableErrorConstructor } from "./errors";
 import { raiseNonRetryable } from "./errors";
 import type { WorkflowBindingResolver } from "./fan-out";
-import { createParallel, createSpawn, stripBranchMarker } from "./fan-out";
+import { createParallel, createSpawn, extractBranchMarker, stripBranchMarker } from "./fan-out";
 import { parseWorkflowParams } from "./parse-params";
 import { createRunStep } from "./run-step";
 import type { WorkflowBindingLike, WorkflowEventLike, WorkflowLogger, WorkflowRunContext, WorkflowRunFunction, WorkflowStepLike } from "./types";
@@ -81,9 +80,10 @@ const resolveWorkflowParams = async <Params>(options: {
     payload: unknown;
     schema?: StandardSchemaV1<unknown, Params>;
 }): Promise<Readonly<Params>> => {
-    // Only a marked payload is rebuilt: `stripBranchMarker` spreads its input, which
-    // would turn a root array — and so a top-level wire frame — into a plain object.
-    const unmarked = hasBranchMarker(options.payload) ? stripBranchMarker(options.payload) : options.payload;
+    // Only a payload with a well-formed marker is rebuilt: `stripBranchMarker` spreads
+    // its input, which would turn a root array — and so a top-level wire frame — into a
+    // plain object, and a malformed reserved key is left for the schema to reject.
+    const unmarked = extractBranchMarker(options.payload) === undefined ? options.payload : stripBranchMarker(options.payload);
     const decoded = decodeWorkflowParams(unmarked, options.exportName, options.nonRetryableErrorClass);
 
     return (options.schema === undefined ? decoded : await parseWorkflowParams(options.schema, decoded, options.exportName)) as Readonly<Params>;

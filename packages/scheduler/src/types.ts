@@ -51,24 +51,14 @@ export type SchedulableReference<Args = unknown, Return = unknown> = FunctionRef
 export type CronTarget = SchedulableReference | WorkflowReference;
 
 /**
- * The arguments a cron's target accepts: the params a caller passes to start a
- * workflow target, else an open record (function args aren't inferred).
- *
- * A `defineWorkflow` definition passed directly carries those params as
- * `__paramsInput` — its `__params` is the handler side, which differs when its
- * `params` schema transforms its input — while a generated reference carries them
- * as `__params`. Keyed on the property's presence, because every object type
- * satisfies an optional `__paramsInput` match.
- *
- * Narrowed to object types: codegen reads a cron's args only from an object
- * literal and deploys anything else as `{}`, so a schema that also accepts a
- * primitive must not let one compile. An untyped reference's `unknown` is left
- * as is.
+ * The arguments a cron's target accepts: {@link ScheduleTargetArgs} for a workflow
+ * target, narrowed to object types, else an open record (function args aren't
+ * inferred). Codegen reads a cron's args only from an object literal and deploys
+ * anything else as `{}`, so a schema that also accepts a primitive must not let
+ * one compile here. An untyped reference's `unknown` is left as is.
  */
 export type CronTargetArgs<T extends CronTarget> = T extends WorkflowReference
-    ? (
-          "__paramsInput" extends keyof T ? Exclude<T["__paramsInput" & keyof T], undefined> : T extends WorkflowReference<infer Params> ? Params : never
-      ) extends infer Args
+    ? ScheduleTargetArgs<T> extends infer Args
         ? unknown extends Args
             ? Args
             : Extract<Args, object>
@@ -82,9 +72,19 @@ export type CronTargetArgs<T extends CronTarget> = T extends WorkflowReference
  * {@link WorkflowReference}'s `params`, so scheduling a generated function
  * reference is arg-checked against that function's validator while scheduling a
  * workflow/agent is checked against its `params`.
+ *
+ * A workflow's params are the ones a caller passes to start it. A `defineWorkflow`
+ * definition passed directly carries those as `__paramsInput` — its `__params` is
+ * the handler side, which differs when its `params` schema transforms its input —
+ * while a generated reference carries them as `__params`. Keyed on the property's
+ * presence, because every object type satisfies an optional `__paramsInput` match.
  */
 export type ScheduleTargetArgs<T extends CronTarget> = T extends WorkflowReference
-    ? CronTargetArgs<T>
+    ? "__paramsInput" extends keyof T
+        ? Exclude<T["__paramsInput" & keyof T], undefined>
+        : T extends WorkflowReference<infer Params>
+          ? Params
+          : never
     : T extends SchedulableReference
       ? ArgsOf<T>
       : Record<string, unknown>;
