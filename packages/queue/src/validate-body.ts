@@ -9,11 +9,16 @@ import type { StandardSchemaV1 } from "@standard-schema/spec";
 /** The most issues spelled out in an error or log line; the rest are counted. */
 const MAX_LISTED_ISSUES = 5;
 
-type BodyVerdict = { error: string; kind: "invalid" | "threw" } | { kind: "valid"; value: unknown };
+/**
+ * `error` spells out the validator's own messages for the caller that supplied the body. `safe` is
+ * for logs and capture records, where the body came from elsewhere: validator messages, path keys
+ * and exception text can quote body values, so it carries only a count or a fixed reason.
+ */
+type BodyVerdict = { error: string; kind: "invalid" | "threw"; safe: string } | { kind: "valid"; value: unknown };
 
 const segmentKey = (segment: PropertyKey | StandardSchemaV1.PathSegment): string => String(typeof segment === "object" ? segment.key : segment);
 
-/** `path: message` for each issue, capped. The body itself is never included: it may carry what a log must not. */
+/** `path: message` for each issue, capped. For the producer's own caller only; see {@link BodyVerdict}. */
 const describeIssues = (issues: ReadonlyArray<StandardSchemaV1.Issue>): string => {
     const listed = issues.slice(0, MAX_LISTED_ISSUES).map((issue) => {
         const path = (issue.path ?? []).map((segment) => segmentKey(segment)).join(".");
@@ -35,9 +40,11 @@ const checkBody = async (schema: StandardSchemaV1, body: unknown): Promise<BodyV
         const result = await schema["~standard"].validate(body);
 
         // `issues` is the spec's discriminant, and an empty array still means failure.
-        return result.issues === undefined ? { kind: "valid", value: result.value } : { error: describeIssues(result.issues), kind: "invalid" };
+        return result.issues === undefined
+            ? { kind: "valid", value: result.value }
+            : { error: describeIssues(result.issues), kind: "invalid", safe: `${String(result.issues.length)} schema issue(s)` };
     } catch (error) {
-        return { error: error instanceof Error ? error.message : String(error), kind: "threw" };
+        return { error: error instanceof Error ? error.message : String(error), kind: "threw", safe: "the schema's validate threw" };
     }
 };
 

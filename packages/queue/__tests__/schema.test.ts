@@ -128,6 +128,30 @@ describe("producer-side validation", () => {
         expect(binding.send).not.toHaveBeenCalled();
     });
 
+    it("calls the binding synchronously when a queue declares no schema", () => {
+        expect.assertions(1);
+
+        const binding = fakeBinding();
+        const queues = createQueues({ bindings: { jobs: binding } });
+        const body = { id: 0 };
+
+        queues.jobs.send(body).catch(() => {});
+
+        expect(binding.send).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not read an inherited Object member as a schema loader", async () => {
+        expect.assertions(2);
+
+        const binding = fakeBinding();
+        const queues = createQueues({ bindings: { toString: binding }, schemas: {} });
+
+        await queues.toString.send({ to: 1 });
+
+        expect(binding.send).toHaveBeenCalledTimes(1);
+        expect(binding.send).toHaveBeenCalledWith({ to: 1 }, undefined);
+    });
+
     it("reports a validator that throws as an internal error, not a bad body", async () => {
         expect.assertions(1);
 
@@ -221,7 +245,7 @@ describe("consumer-side validation", () => {
         expect(seen).toStrictEqual([{ address: "a@b.c" }]);
         expect(bad.acked).toBe(true);
         expect(bad.retried).toBe(false);
-        expect(error.mock.calls.map(([line]) => String(line)).join("\n")).toMatch(/message bad dropped.*to: expected a recipient/u);
+        expect(error.mock.calls.map(([line]) => String(line)).join("\n")).toMatch(/message bad dropped.*1 schema issue/u);
         // The log names the issue, never the body.
         expect(error.mock.calls.map(([line]) => String(line)).join("\n")).not.toMatch(/hunter2/u);
         expect(records.find((record) => record.messageId === "bad")).toMatchObject({ deadLettered: false, outcome: "error" });
@@ -305,7 +329,69 @@ describe("consumer-side validation", () => {
 
         expect(m.retried).toBe(true);
         expect(m.acked).toBe(false);
-        expect(error).toHaveBeenCalledWith(expect.stringMatching(/will be retried.*validator exploded/u));
+        expect(error).toHaveBeenCalledWith(expect.stringMatching(/will be retried.*validate threw/u));
+    });
+
+    it("keeps validator messages and thrown text out of the log and the capture record", async () => {
+        expect.assertions(3);
+
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const quoting = (throws: boolean): StandardSchemaV1 => {
+            return {
+                "~standard": {
+                    validate: (value: unknown) => {
+                        const text = `bad token ${(value as { token: string }).token}`;
+
+                        if (throws) {
+                            throw new Error(text);
+                        }
+
+                        return { issues: [{ message: text, path: [(value as { token: string }).token] }] };
+                    },
+                    vendor: "test",
+                    version: 1,
+                },
+            };
+        };
+        const records: CapturedQueueMessage[] = [];
+
+        for (const throws of [false, true]) {
+            // eslint-disable-next-line no-await-in-loop -- two sequential dispatches
+            await dispatchQueueBatch(batchOf("q", [message({ token: "s3cret" })]), registryFor(defineQueue({ handler: () => {}, schema: quoting(throws) })), {
+                capture: (captured) => {
+                    records.push(...captured);
+                },
+                env: {},
+            });
+        }
+
+        expect(error.mock.calls.map(([line]) => String(line)).join("\n")).not.toMatch(/s3cret/u);
+        expect(records.map((record) => record.error).join("\n")).not.toMatch(/s3cret/u);
+        expect(records).toHaveLength(2);
+    });
+
+    it("records a throwing validator as a retry, dead-lettered once retries run out", async () => {
+        expect.assertions(2);
+
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        const q = defineQueue({ deadLetterQueue: "dlq", handler: () => {}, maxRetries: 2, schema: recipient({ throws: true }) });
+        const early = message({ to: "a" }, "early");
+        const last = message({ to: "a" }, "last");
+
+        (last as { attempts: number }).attempts = 3;
+
+        const records: CapturedQueueMessage[] = [];
+
+        await dispatchQueueBatch(batchOf("q", [early, last]), registryFor(q), {
+            capture: (captured) => {
+                records.push(...captured);
+            },
+            env: {},
+        });
+
+        expect(records.find((record) => record.messageId === "early")).toMatchObject({ deadLettered: false, outcome: "retry" });
+        expect(records.find((record) => record.messageId === "last")).toMatchObject({ deadLettered: true, outcome: "retry" });
     });
 
     it("checks a requeued copy against the schema on its original body", async () => {

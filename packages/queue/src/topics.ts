@@ -87,7 +87,8 @@ const publisherFor = (bindings: ReadonlyArray<QueueBindingLike>, loadSchema: Que
         publish: async (payload: unknown, options?: QueueSendOptions): Promise<void> => {
             assertSendable(payload, options, "publish");
 
-            const schema = await loadSchema?.();
+            // Not `await loadSchema?.()`: that yields even without a loader, deferring the binding call a microtask.
+            const schema = loadSchema === undefined ? undefined : await loadSchema();
 
             if (schema !== undefined) {
                 await assertBody(schema, payload, "publish");
@@ -97,7 +98,8 @@ const publisherFor = (bindings: ReadonlyArray<QueueBindingLike>, loadSchema: Que
         },
         publishBatch: async (messages: Iterable<MessageSendRequestLike>, options?: QueueSendBatchOptions): Promise<void> => {
             const batch = prepareBatch(messages, options, "publishBatch");
-            const schema = await loadSchema?.();
+            // Not `await loadSchema?.()`: that yields even without a loader, deferring the binding call a microtask.
+            const schema = loadSchema === undefined ? undefined : await loadSchema();
 
             if (schema !== undefined) {
                 await assertBatchBodies(schema, batch, "publishBatch");

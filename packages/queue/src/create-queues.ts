@@ -108,7 +108,8 @@ const producerFor = (binding: QueueBindingLike, loadSchema: QueueSchemaLoader | 
         send: async (body: unknown, options?: QueueSendOptions): Promise<void> => {
             assertSendable(body, options, "send");
 
-            const schema = await loadSchema?.();
+            // Not `await loadSchema?.()`: that yields even without a loader, deferring the binding call a microtask.
+            const schema = loadSchema === undefined ? undefined : await loadSchema();
 
             if (schema !== undefined) {
                 await assertBody(schema, body, "send");
@@ -118,7 +119,8 @@ const producerFor = (binding: QueueBindingLike, loadSchema: QueueSchemaLoader | 
         },
         sendBatch: async (messages: Iterable<MessageSendRequestLike>, options?: QueueSendBatchOptions): Promise<void> => {
             const batch = prepareBatch(messages, options, "sendBatch");
-            const schema = await loadSchema?.();
+            // Not `await loadSchema?.()`: that yields even without a loader, deferring the binding call a microtask.
+            const schema = loadSchema === undefined ? undefined : await loadSchema();
 
             if (schema !== undefined) {
                 await assertBatchBodies(schema, batch, "sendBatch");
@@ -179,7 +181,10 @@ const createQueues = <Name extends string>(options: LunoraQueuesOptions<Name>): 
     const producers: Record<string, QueueProducer> = {};
 
     for (const [exportName, binding] of Object.entries(bindings)) {
-        producers[exportName] = producerFor(binding, options.schemas?.[exportName as Name]);
+        producers[exportName] = producerFor(
+            binding,
+            options.schemas !== undefined && Object.hasOwn(options.schemas, exportName) ? options.schemas[exportName as Name] : undefined,
+        );
     }
 
     return namedLookup<Name, QueueProducer>(producers, "queue", (reject) => {

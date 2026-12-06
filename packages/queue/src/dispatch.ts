@@ -33,6 +33,7 @@ import type {
     QueueRetryOptions,
     SubscriptionDefinition,
 } from "./types";
+import type { BodyVerdict } from "./validate-body";
 import { checkBody } from "./validate-body";
 
 /** One declared queue, keyed for batch routing by its stable wrangler name. */
@@ -183,7 +184,7 @@ interface CaptureHarness {
      * Messages whose body failed the queue's `schema` and were settled before the
      * handler ran, with the reason they record. They are not in `wrappedBatch`.
      */
-    rejected: Map<MessageLike, string>;
+    rejected: Map<MessageLike, Exclude<BodyVerdict, { kind: "valid" }>>;
     /** Messages {@link resolveDeclinedBatch} re-enqueued as a delayed copy and acked. */
     requeued: Set<MessageLike>;
     /** Each original's {@link MessageView}. */
@@ -328,7 +329,7 @@ const wrapBatch = (
     batch: MessageBatchLike,
     wrappedMessages: ReadonlyArray<QueueMessage>,
     fillUndecided: (outcome: QueueMessageOutcome) => void,
-    rejected: ReadonlyMap<MessageLike, string>,
+    rejected: ReadonlyMap<MessageLike, unknown>,
 ): QueueMessageBatch =>
     new Proxy(batch, {
         get: (target, property): unknown => {
@@ -392,7 +393,7 @@ const wrapBatch = (
 const settleRejected = (
     message: MessageLike,
     view: MessageView,
-    verdict: { error: string; kind: "invalid" | "threw" },
+    verdict: Exclude<BodyVerdict, { kind: "valid" }>,
     dispositions: Map<MessageLike, QueueMessageOutcome>,
     queue: string,
     entry: QueueRegistryEntry,
@@ -402,7 +403,7 @@ const settleRejected = (
     if (verdict.kind === "invalid") {
         dispositions.set(message, "ack");
         // eslint-disable-next-line no-console -- last-resort operator signal for a dropped message; there is no injected logger on the dispatch path
-        console.error(`${where} dropped: its body does not match the queue's schema (${verdict.error}). It was acked, not retried, and is not dead-lettered.`);
+        console.error(`${where} dropped: its body does not match the queue's schema (${verdict.safe}). It was acked, not retried, and is not dead-lettered.`);
         message.ack();
 
         return;
@@ -410,7 +411,7 @@ const settleRejected = (
 
     dispositions.set(message, "retry");
     // eslint-disable-next-line no-console -- last-resort operator signal; there is no injected logger on the dispatch path
-    console.error(`${where} will be retried: the queue's schema threw while validating it (${verdict.error}).`);
+    console.error(`${where} will be retried: ${verdict.safe} while validating it.`);
     message.retry();
 };
 
@@ -429,7 +430,7 @@ const instrumentBatch = async (
     const dispositions = new Map<MessageLike, QueueMessageOutcome>();
     const originals = batch.messages;
     const views = new Map<MessageLike, MessageView>();
-    const rejected = new Map<MessageLike, string>();
+    const rejected = new Map<MessageLike, Exclude<BodyVerdict, { kind: "valid" }>>();
     // A subscription declares no schema of its own: its topic's applies.
     const schema = entry.definition.schema ?? ("topic" in entry.definition ? (entry.definition as SubscriptionDefinition).topic.schema : undefined);
 
@@ -453,7 +454,7 @@ const instrumentBatch = async (
             continue;
         }
 
-        rejected.set(message, verdict.error);
+        rejected.set(message, verdict);
         settleRejected(message, view, verdict, dispositions, queue, entry);
     }
 
@@ -549,14 +550,17 @@ const buildCaptureRecords = (
         const view = viewIn(harness, message);
 
         if (rejection !== undefined) {
+            // A throwing validator is retried like any other retry; only an invalid body is acked and dropped.
+            const retried = rejection.kind === "threw";
+
             return {
                 attempts,
                 body: view.body,
-                deadLettered: false,
-                error: `body does not match the queue's schema: ${rejection}`,
+                deadLettered: retried && hasDeadLetterQueue && attempts > maxRetries,
+                error: retried ? rejection.safe : `body does not match the queue's schema: ${rejection.safe}`,
                 exportName: entry.exportName,
                 messageId: view.id,
-                outcome: "error",
+                outcome: retried ? "retry" : "error",
                 queue,
                 timestamp: timestampToMs(message.timestamp),
             };
