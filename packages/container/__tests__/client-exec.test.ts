@@ -536,6 +536,10 @@ describe("containerHandle.exec", () => {
         ["an infinite timeoutMs", { timeoutMs: Number.POSITIVE_INFINITY }, /`timeoutMs` must be a finite positive number/u],
         ["a string timeoutMs", { timeoutMs: "5" }, /`timeoutMs` must be a finite positive number/u],
         ["a zero maxOutputBytes", { maxOutputBytes: 0 }, /`maxOutputBytes` must be a positive whole number/u],
+        ["a Map as env", { env: new Map([["A", "1"]]) }, /`env` must be an object of string values/u],
+        ["a timeoutMs past the largest timer delay", { timeoutMs: 2 ** 31 }, /no greater than 2147483647/u],
+        ["a NaN timeoutMs, named as NaN", { timeoutMs: Number.NaN }, /got NaN/u],
+        ["a NaN maxOutputBytes, named as NaN", { maxOutputBytes: Number.NaN }, /got NaN/u],
     ])("rejects %s before any request is made", async (_name, options, message) => {
         expect.assertions(2);
 

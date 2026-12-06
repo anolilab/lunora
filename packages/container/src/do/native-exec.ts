@@ -6,20 +6,11 @@
  */
 import type { Container } from "@cloudflare/containers";
 
-import { DEFAULT_EXEC_MAX_OUTPUT_BYTES, execOptionProblem } from "../exec";
+import type { ExecRequestBody } from "../exec";
+import { DEFAULT_EXEC_MAX_OUTPUT_BYTES, parseExecRequest } from "../exec";
 
 /** The runtime's `ctx.container.exec`. */
 type ContainerExec = NonNullable<ConstructorParameters<typeof Container>[0]["container"]>["exec"];
-
-/** The `{ args, command, cwd, env, maxOutputBytes, timeoutMs }` body `execViaFetch` POSTs. */
-interface ExecRequestBody {
-    args?: string[];
-    command: string;
-    cwd?: string;
-    env?: Record<string, string>;
-    maxOutputBytes?: number;
-    timeoutMs?: number;
-}
 
 /**
  * Start the process and read both streams under the output cap. Native exec
@@ -165,22 +156,12 @@ const runNativeExec = async (exec: ContainerExec, request: Request, startEnv: Re
         return new Response(`container "${label}": exec body must be JSON`, { status: 400 });
     }
 
-    // `null` and arrays are valid JSON, but not a request: reading `.command` off
-    // `null` would throw instead of answering.
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return new Response(`container "${label}": exec body must be a JSON object`, { status: 400 });
-    }
+    // Not a cast: `null`, arrays and a missing `command` are valid JSON but not
+    // a request, and every option is checked before a process is started.
+    const body = parseExecRequest(parsed);
 
-    const body = parsed as ExecRequestBody;
-
-    if (typeof body.command !== "string" || body.command.length === 0) {
-        return new Response(`container "${label}": exec requires a non-empty \`command\``, { status: 400 });
-    }
-
-    const problem = execOptionProblem(body);
-
-    if (problem !== undefined) {
-        return new Response(`container "${label}": exec ${problem}`, { status: 400 });
+    if (typeof body === "string") {
+        return new Response(`container "${label}": exec ${body}`, { status: 400 });
     }
 
     return collect(exec, body, startEnv, label);

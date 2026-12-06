@@ -12,7 +12,9 @@ import { LunoraError } from "@lunora/errors";
 
 import type { AbortDeadline } from "../../../shared/abort-deadline";
 import { abortDeadline } from "../../../shared/abort-deadline";
+import { isPlainObject } from "../../../shared/is-plain-object";
 import { readCapped } from "../../../shared/read-capped";
+import { describeValue, isStringArray, isStringRecord, processOptionProblem } from "./process-options";
 
 /**
  * The only thing the exec contract needs from a handle: a way to send a
@@ -197,43 +199,60 @@ const redactEnvValues = (text: string, environment: Readonly<Record<string, stri
     return redacted;
 };
 
+/** The `{ args, command, cwd, env, maxOutputBytes, timeoutMs }` body `execViaFetch` POSTs. */
+interface ExecRequestBody {
+    args?: string[];
+    command: string;
+    cwd?: string;
+    env?: Record<string, string>;
+    maxOutputBytes?: number;
+    timeoutMs?: number;
+}
+
 /**
- * The first rule the exec options (or a runner's request body) break, as a
- * message naming the field, or `undefined` when they are well formed. One pure
- * check shared by `execViaFetch` (which throws) and the native runner (which
- * answers 400), so the two sides cannot disagree about what a valid call is.
- * Takes `unknown` fields: the native side feeds it parsed JSON, and an
- * unchecked `args: "ls"` would spread into characters, an `env` number would
- * reach the runtime as one, and a `NaN` deadline fires immediately or never.
+ * Parse an exec request — the body the native runner received, or the
+ * `{ command, ...options }` a caller passed — into a typed body, or the first
+ * rule it breaks as a message naming the field. One parser shared by
+ * `execViaFetch` (which throws) and the native runner (which answers 400), so
+ * the two sides cannot disagree about what a valid call is. The result carries
+ * only the contract's fields, so a caller's `signal` never rides along.
  */
-const execOptionProblem = (options: { args?: unknown; cwd?: unknown; env?: unknown; maxOutputBytes?: unknown; timeoutMs?: unknown }): string | undefined => {
-    const { args, cwd, env, maxOutputBytes, timeoutMs } = options;
-
-    if (args !== undefined && (!Array.isArray(args) || args.some((argument) => typeof argument !== "string"))) {
-        return "`args` must be an array of strings";
+// eslint-disable-next-line sonarjs/function-return-type -- a typed body or the message naming the broken field is the contract
+const parseExecRequest = (value: unknown): ExecRequestBody | string => {
+    if (!isPlainObject(value)) {
+        return "body must be a JSON object";
     }
 
-    if (cwd !== undefined && typeof cwd !== "string") {
-        return "`cwd` must be a string";
+    const { command, maxOutputBytes } = value;
+
+    if (typeof command !== "string" || command.length === 0) {
+        return "requires a non-empty `command`";
     }
 
-    if (env !== undefined && (env === null || typeof env !== "object" || Array.isArray(env) || Object.values(env).some((value) => typeof value !== "string"))) {
-        return "`env` must be an object of string values";
+    const problem = processOptionProblem(value);
+
+    if (problem !== undefined) {
+        return problem;
     }
 
     // A cap that isn't a whole positive number isn't a cap: `NaN` — the shape of
     // `Number(env.EXEC_LIMIT)` on a typo — makes every comparison false, so the
     // reader buffers the whole body, which is the isolate-terminating outcome
     // the cap exists to prevent; a negative one overflows on the first byte.
-    if (maxOutputBytes !== undefined && (!Number.isSafeInteger(maxOutputBytes) || (maxOutputBytes as number) <= 0)) {
-        return `\`maxOutputBytes\` must be a positive whole number of bytes, got ${JSON.stringify(maxOutputBytes)}`;
+    if (maxOutputBytes !== undefined && (typeof maxOutputBytes !== "number" || !Number.isSafeInteger(maxOutputBytes) || maxOutputBytes <= 0)) {
+        return `\`maxOutputBytes\` must be a positive whole number of bytes, got ${describeValue(maxOutputBytes)}`;
     }
 
-    if (timeoutMs !== undefined && (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0)) {
-        return `\`timeoutMs\` must be a finite positive number of milliseconds, got ${JSON.stringify(timeoutMs)}`;
-    }
+    const { args, cwd, env, timeoutMs } = value;
 
-    return undefined;
+    return {
+        command,
+        ...(isStringArray(args) ? { args } : {}),
+        ...(typeof cwd === "string" ? { cwd } : {}),
+        ...(isStringRecord(env) ? { env } : {}),
+        ...(typeof maxOutputBytes === "number" ? { maxOutputBytes } : {}),
+        ...(typeof timeoutMs === "number" ? { timeoutMs } : {}),
+    };
 };
 
 /**
@@ -279,18 +298,14 @@ const execDeadline = (signal: AbortSignal | undefined, timeoutMs: number | undef
 const execViaFetch =
     (fetchFunction: ExecFetch, label: string): ContainerExec =>
     async (command, options = {}) => {
-        if (typeof command !== "string" || command.length === 0) {
-            throw new LunoraError("BAD_REQUEST", `${label}: exec requires a non-empty \`command\``);
-        }
-
         // Checked before the command runs, not after it has already had effects.
-        const problem = execOptionProblem(options);
+        const request = parseExecRequest({ command, ...options });
 
-        if (problem !== undefined) {
-            throw new LunoraError("BAD_REQUEST", `${label}: exec ${problem}`);
+        if (typeof request === "string") {
+            throw new LunoraError("BAD_REQUEST", `${label}: exec ${request}`);
         }
 
-        const limit = options.maxOutputBytes ?? DEFAULT_EXEC_MAX_OUTPUT_BYTES;
+        const limit = request.maxOutputBytes ?? DEFAULT_EXEC_MAX_OUTPUT_BYTES;
 
         const deadline = execDeadline(options.signal, options.timeoutMs);
 
@@ -304,15 +319,12 @@ const execViaFetch =
         try {
             const response = await fetchFunction(CONTAINER_EXEC_PATH, {
                 body: JSON.stringify({
-                    args: options.args ?? [],
-                    command,
-                    ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-                    ...(options.env === undefined ? {} : { env: options.env }),
+                    ...request,
+                    args: request.args ?? [],
                     // Lets a runner that buffers the output itself — the native
                     // `ctx.container.exec()` path in `LunoraContainer` — stop at
                     // the same cap instead of holding more than the caller reads.
                     maxOutputBytes: limit,
-                    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
                 }),
                 headers: { "content-type": "application/json", [CONTAINER_EXEC_HEADER]: "1" },
                 method: "POST",
@@ -368,5 +380,5 @@ const execViaFetch =
         }
     };
 
-export type { ContainerExecOptions, ContainerExecResult };
-export { CONTAINER_EXEC_HEADER, CONTAINER_EXEC_PATH, DEFAULT_EXEC_MAX_OUTPUT_BYTES, execOptionProblem, execViaFetch, pathMatchesAnyDecoding };
+export type { ContainerExecOptions, ContainerExecResult, ExecRequestBody };
+export { CONTAINER_EXEC_HEADER, CONTAINER_EXEC_PATH, DEFAULT_EXEC_MAX_OUTPUT_BYTES, execViaFetch, parseExecRequest, pathMatchesAnyDecoding };

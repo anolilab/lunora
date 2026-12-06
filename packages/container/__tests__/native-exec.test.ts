@@ -39,7 +39,8 @@ describe("runNativeExec body validation", () => {
         ["a negative timeoutMs", { timeoutMs: -1 }, /`timeoutMs` must be a finite positive number/u],
         ["a zero timeoutMs", { timeoutMs: 0 }, /`timeoutMs` must be a finite positive number/u],
         ["a string timeoutMs", { timeoutMs: "5" }, /`timeoutMs` must be a finite positive number/u],
-        ["a null timeoutMs", { timeoutMs: null }, /`timeoutMs` must be a finite positive number/u],
+        ["a null timeoutMs (what JSON makes of NaN or Infinity)", { timeoutMs: null }, /`timeoutMs` must be a finite positive number/u],
+        ["a timeoutMs past the largest timer delay", { timeoutMs: 2 ** 31 }, /no greater than 2147483647/u],
         ["a zero maxOutputBytes", { maxOutputBytes: 0 }, /`maxOutputBytes` must be a positive whole number/u],
         ["a negative maxOutputBytes", { maxOutputBytes: -5 }, /`maxOutputBytes` must be a positive whole number/u],
         ["a fractional maxOutputBytes", { maxOutputBytes: 1.5 }, /`maxOutputBytes` must be a positive whole number/u],
@@ -51,15 +52,6 @@ describe("runNativeExec body validation", () => {
 
         expect(response.status).toBe(400);
         await expect(response.text()).resolves.toMatch(message);
-        expect(exec).toHaveBeenCalledTimes(0);
-    });
-
-    it("rejects a timeoutMs that JSON turns from NaN or Infinity into null", async () => {
-        expect.assertions(2);
-
-        const { exec, response } = await run({ command: "ls", timeoutMs: Number.NaN });
-
-        expect(response.status).toBe(400);
         expect(exec).toHaveBeenCalledTimes(0);
     });
 

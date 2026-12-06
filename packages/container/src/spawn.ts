@@ -6,6 +6,7 @@
  * `do/spawn.ts`. This module owns the request shape both halves agree on and
  * turns the RPC result into a {@link ContainerProcess}.
  */
+import { processOptionProblem } from "./process-options";
 
 /** Per-call options for `handle.spawn()`. */
 interface ContainerSpawnOptions {
@@ -98,6 +99,14 @@ interface ContainerProcess {
 const toSpawnRequest = (command: string, options: ContainerSpawnOptions): ContainerSpawnRequest => {
     if (command.length === 0) {
         throw new TypeError("spawn: `command` must be a non-empty string");
+    }
+
+    // The only way into `lunoraSpawn` from a handle, so checking here covers the
+    // container side too; unchecked, `args: "ls"` is spread into characters.
+    const problem = processOptionProblem(options);
+
+    if (problem !== undefined) {
+        throw new TypeError(`spawn: ${problem}`);
     }
 
     return {
