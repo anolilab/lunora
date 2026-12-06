@@ -156,6 +156,8 @@ and `(push: LunoraPush, job: PushBroadcastJob) => Promise<PushBroadcastPageOutco
 `enqueuePushBroadcast` hands a broadcast job to a queue. `runPushBroadcastPage`
 delivers one page of that job and returns the outcome.
 
+A queue body is whatever was enqueued, including a message sent from the Cloudflare dashboard or by an older deploy, so `runPushBroadcastPage` checks the job's shape first. A malformed job (a wrong `type`, a `payload` that is not an object, `retryIds` that is not an array of ids) throws a `VALIDATION_ERROR` before anything is sent. Called through `message.run`, that 400 is permanent: the consumer acks the message and logs it instead of retrying. Do not catch it and `retry()`.
+
 ### `ctx.push.sendToTopic(topic, payload)` and `ctx.push.sendToCondition(expression, payload)`
 
 **Type:** `(topic: string, payload: PushContent) => Promise<SuccessReceipt>` and

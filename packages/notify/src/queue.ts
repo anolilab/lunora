@@ -236,6 +236,74 @@ const runRetryIds = async (push: LunoraPush, payload: PushContent, ids: Readonly
     return { failedIds, nextFilter: undefined, result };
 };
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** What is wrong with a job's `filter`, or `undefined` when it is absent or well-formed. */
+const filterProblemOf = (filter: unknown): string | undefined => {
+    if (filter === undefined) {
+        return undefined;
+    }
+
+    if (!isPlainObject(filter)) {
+        return "`filter` is not an object";
+    }
+
+    // A non-numeric `limit` becomes a NaN page size, which the store reads as "no cap".
+    if (filter["limit"] !== undefined && !Number.isFinite(filter["limit"])) {
+        return "`filter.limit` is not a finite number";
+    }
+
+    const { after, kind, userId } = filter;
+
+    if ((after !== undefined && typeof after !== "string") || (userId !== undefined && userId !== null && typeof userId !== "string")) {
+        return "`filter.after` and `filter.userId` must be strings";
+    }
+
+    // Any other kind matches no stored subscription, so the broadcast would finish having sent nothing.
+    if (kind !== undefined && kind !== "fcm" && kind !== "web-push") {
+        return '`filter.kind` must be "fcm" or "web-push"';
+    }
+
+    return undefined;
+};
+
+/** What is wrong with a job body, or `undefined` when it has the {@link PushBroadcastJob} shape. */
+const jobProblem = (job: unknown): string | undefined => {
+    if (!isPlainObject(job)) {
+        return "the job is not an object";
+    }
+
+    if (job["type"] !== "lunora.push.broadcast") {
+        return `\`type\` is not "lunora.push.broadcast"`;
+    }
+
+    const { payload } = job;
+
+    if (!isPlainObject(payload)) {
+        return "`payload` is not an object";
+    }
+
+    // `Object.entries(data)` in the payload size check throws on `null`, which the queue would retry.
+    if (payload["data"] !== undefined && !isPlainObject(payload["data"])) {
+        return "`payload.data` is not an object";
+    }
+
+    const filterProblem = filterProblemOf(job["filter"]);
+
+    if (filterProblem !== undefined) {
+        return filterProblem;
+    }
+
+    const { retryIds } = job;
+
+    // An empty list is malformed too: the retry branch needs ids, so it would fall through to a whole-audience broadcast.
+    if (retryIds !== undefined && (!Array.isArray(retryIds) || retryIds.length === 0 || retryIds.some((id) => typeof id !== "string"))) {
+        return "`retryIds` is not a non-empty array of subscription ids";
+    }
+
+    return undefined;
+};
+
 /**
  * Run ONE bounded page of an enqueued broadcast job on the consumer side,
  * delivering through the push facade's {@link LunoraPush.broadcastPage} (which
@@ -275,8 +343,21 @@ const runRetryIds = async (push: LunoraPush, payload: PushContent, ids: Readonly
  * - Gone subscriptions (Web Push 404/410, FCM's `UNREGISTERED` for a dead token) are pruned by the page and
  * never appear in `failedIds` — an all-`pruned` page is a success, not a
  * failure, as is an empty page.
+ * - A job that does not have the {@link PushBroadcastJob} shape (a body sent from the queue dashboard, or
+ * by an older deploy) throws a `VALIDATION_ERROR` before anything is sent. It is a 400, which a
+ * consumer calling this through `message.run` takes as permanent: the message is acked and logged
+ * instead of retried. Do not catch it and `retry()`, since no redelivery can repair the body. The
+ * check matters beyond tidiness: `retryIds: {}` would otherwise broadcast to the whole audience,
+ * and `retryIds: "abc"` would send to each character.
  */
 const runPushBroadcastPage = async (push: LunoraPush, job: PushBroadcastJob): Promise<PushBroadcastPageOutcome> => {
+    // The parameter is typed, but a queue body is whatever was enqueued.
+    const problem = jobProblem(job);
+
+    if (problem !== undefined) {
+        throw new LunoraError("VALIDATION_ERROR", `@lunora/notify: malformed push broadcast job (${problem})`);
+    }
+
     if (job.retryIds !== undefined && job.retryIds.length > 0) {
         return runRetryIds(push, job.payload, job.retryIds);
     }

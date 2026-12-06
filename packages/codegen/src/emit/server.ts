@@ -303,7 +303,7 @@ ${workflows.map((workflow) => `    get(name: ${JSON.stringify(workflow.exportNam
             ? `
 
 /** Message body type carried by a \`defineQueue\` / \`defineTopic\` definition (its phantom \`__lunoraBody\`). */
-type QueueBodyOf<Definition> = Definition extends { __lunoraBody?: infer Body } ? (unknown extends Body ? unknown : NonNullable<Body>) : unknown;`
+type QueueBodyOf<Definition> = Definition extends { __lunoraBody?: infer Body } ? (unknown extends Body ? unknown : Exclude<Body, undefined>) : unknown;`
             : "";
     const queuesInterface = hasQueues
         ? `

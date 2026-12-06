@@ -227,6 +227,8 @@ export const push = defineQueue<PushBroadcastJob>({
 });
 ```
 
+`runPushBroadcastPage` rejects a job that does not have the `PushBroadcastJob` shape (for instance a message sent from the queue dashboard) with a `VALIDATION_ERROR` before sending anything. Through `message.run` that is a permanent failure: the message is acked and logged, so do not catch it and `retry()`.
+
 ## Subscription storage
 
 `SubscriptionStore` implementations: `memorySubscriptionStore()` (non-durable, tests/dev) and `d1SubscriptionStore(db)` (durable, edge-safe, lazy table creation). With no `store` configured, development falls back to an in-memory store. Outside development there is no fallback: a store-backed call rejects on first use, and calls that need no store, such as topic sends, still work. Lifecycle: register (upsert), list/filter (by kind or user), status marking, and automatic prune of gone subscriptions on send/broadcast.

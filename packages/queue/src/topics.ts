@@ -7,10 +7,14 @@
  *
  * Node-safe (structural binding types only), like `create-queues.ts`.
  */
+import type { StandardSchemaV1 } from "@standard-schema/spec";
+
 import { assertSendable, namedLookup, prepareBatch, resolveQueueBinding } from "./create-queues";
+import { assertStandardSchema } from "./define-queue";
 import type {
     MessageSendRequestLike,
     QueueBindingLike,
+    QueueSchemaLoader,
     QueueSendBatchOptions,
     QueueSendOptions,
     SubscriptionConfig,
@@ -20,14 +24,27 @@ import type {
     TopicPublisher,
     Topics,
 } from "./types";
+import { assertBatchBodies, assertBody } from "./validate-body";
 
 /**
- * Declare a topic in `lunora/queues.ts`. The payload type is the only thing a
- * topic carries; delivery config lives on each subscription.
+ * Declare a topic in `lunora/queues.ts`. The payload type, or a Standard Schema
+ * to take it from, is all a topic carries; delivery config lives on each
+ * subscription. With a `schema`, `publish` validates before sending and every
+ * subscription validates again before its handler (see `defineQueue`).
  */
-const defineTopic = <Payload = unknown>(): TopicDefinition<Payload> => {
-    return { isLunoraTopic: true };
-};
+function defineTopic<Payload = unknown>(): TopicDefinition<Payload>;
+function defineTopic<Schema extends StandardSchemaV1>(config: {
+    schema: Schema;
+}): TopicDefinition<StandardSchemaV1.InferInput<Schema>, StandardSchemaV1.InferOutput<Schema>>;
+function defineTopic(config?: { schema?: StandardSchemaV1 }): TopicDefinition<unknown, unknown> {
+    if (config?.schema === undefined) {
+        return { isLunoraTopic: true };
+    }
+
+    assertStandardSchema(config.schema, "defineTopic");
+
+    return { isLunoraTopic: true, schema: config.schema };
+}
 
 /** True when a value is a `defineTopic` result (the runtime brand check). */
 const isTopicDefinition = (value: unknown): value is TopicDefinition =>
@@ -41,7 +58,10 @@ const isTopicDefinition = (value: unknown): value is TopicDefinition =>
  * ⚠️ Same trust model as a queue handler: `message.run(...)` dispatches with the
  * system identity, so validate `message.body` before acting on it.
  */
-const defineSubscription = <Payload>(topic: TopicDefinition<Payload>, config: SubscriptionConfig<Payload>): SubscriptionDefinition<Payload> => {
+const defineSubscription = <Payload, Output = Payload>(
+    topic: TopicDefinition<Payload, Output>,
+    config: SubscriptionConfig<Output>,
+): SubscriptionDefinition<Payload, Output> => {
     if (!isTopicDefinition(topic)) {
         throw new TypeError("defineSubscription: the first argument must be a `defineTopic()` result");
     }
@@ -62,15 +82,28 @@ const defineSubscription = <Payload>(topic: TopicDefinition<Payload>, config: Su
  * in parallel — so a transient send failure rejects the publish after the other
  * subscriptions already got their copy, and a retry re-delivers to them.
  */
-const publisherFor = (bindings: ReadonlyArray<QueueBindingLike>): TopicPublisher => {
+const publisherFor = (bindings: ReadonlyArray<QueueBindingLike>, loadSchema: QueueSchemaLoader | undefined): TopicPublisher => {
     return {
         publish: async (payload: unknown, options?: QueueSendOptions): Promise<void> => {
             assertSendable(payload, options, "publish");
+
+            // Not `await loadSchema?.()`: that yields even without a loader, deferring the binding call a microtask.
+            const schema = loadSchema === undefined ? undefined : await loadSchema();
+
+            if (schema !== undefined) {
+                await assertBody(schema, payload, "publish");
+            }
 
             await Promise.all(bindings.map(async (binding) => binding.send(payload, options)));
         },
         publishBatch: async (messages: Iterable<MessageSendRequestLike>, options?: QueueSendBatchOptions): Promise<void> => {
             const batch = prepareBatch(messages, options, "publishBatch");
+            // Not `await loadSchema?.()`: that yields even without a loader, deferring the binding call a microtask.
+            const schema = loadSchema === undefined ? undefined : await loadSchema();
+
+            if (schema !== undefined) {
+                await assertBatchBodies(schema, batch, "publishBatch");
+            }
 
             await Promise.all(bindings.map(async (binding) => binding.sendBatch(batch, options)));
         },
@@ -115,7 +148,7 @@ const createTopicContext = <Name extends string>(env: Record<string, unknown>, s
             }
         }
 
-        publishers[spec.exportName] = unbound.length > 0 ? unboundPublisher(unbound) : publisherFor(bound);
+        publishers[spec.exportName] = unbound.length > 0 ? unboundPublisher(unbound) : publisherFor(bound, spec.loadSchema);
     }
 
     return namedLookup<Name, TopicPublisher>(publishers, "topic", (reject) => {
