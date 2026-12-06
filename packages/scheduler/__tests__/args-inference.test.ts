@@ -15,7 +15,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { ArgsOf, FunctionReference, QueueWorkpool, Scheduler, Workpool } from "../src/types";
+import type { ArgsOf, CronTargetArgs, FunctionReference, QueueWorkpool, Scheduler, ScheduleTargetArgs, WorkflowReference, Workpool } from "../src/types";
 
 /** Stand-in for a generated `api.billing.charge` reference (see `_generated/api.ts`). */
 type ChargeRef = FunctionReference<"mutation", { amount: number; currency: string }, { ok: boolean }>;
@@ -82,5 +82,38 @@ describe("scheduling entry points", () => {
         };
 
         expect(typeChecks).toBeTypeOf("function");
+    });
+});
+
+describe("workflow targets", () => {
+    it("types a direct definition's args from its caller-side params, not the handler side", () => {
+        expect.assertions(1);
+
+        // The shape a `defineWorkflow` definition with a defaulting `params` schema has:
+        // callers may omit `priority`, the handler always sees it.
+        type Definition = WorkflowReference<{ orderId: string; priority: "high" | "normal" }> & {
+            readonly __paramsInput?: { orderId: string; priority?: "high" | "normal" };
+        };
+
+        const scheduled: ScheduleTargetArgs<Definition> = { orderId: "1" };
+        const cron: CronTargetArgs<Definition> = { orderId: "1" };
+
+        // @ts-expect-error -- `orderId` is still required
+        const missing: ScheduleTargetArgs<Definition> = {};
+
+        expect([scheduled, cron, missing]).toHaveLength(3);
+    });
+
+    it("keeps reading a generated reference's params from __params", () => {
+        expect.assertions(1);
+
+        type Generated = WorkflowReference<{ orderId: string }>;
+
+        const accepted: ScheduleTargetArgs<Generated> = { orderId: "1" };
+
+        // @ts-expect-error -- `orderId` is required
+        const missing: CronTargetArgs<Generated> = {};
+
+        expect([accepted, missing]).toHaveLength(2);
     });
 });

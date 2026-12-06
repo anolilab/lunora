@@ -697,7 +697,7 @@ public API and is gated as one. Listed once per package, sorted by name.
 ### `CronTargetArgs` (type)
 
 ```ts
-type CronTargetArgs<T extends CronTarget> = T extends WorkflowReference<infer Params> ? Params : Record<string, unknown>;
+type CronTargetArgs<T extends CronTarget> = T extends WorkflowReference ? "__paramsInput" extends keyof T ? Exclude<T["__paramsInput" & keyof T], undefined> : T extends WorkflowReference<infer Params> ? Params : never : Record<string, unknown>;
 ```
 
 ### `SchedulableReference` (type)
@@ -709,5 +709,5 @@ type SchedulableReference<Args = unknown, Return = unknown> = FunctionReference<
 ### `ScheduleTargetArgs` (type)
 
 ```ts
-type ScheduleTargetArgs<T extends CronTarget> = T extends WorkflowReference<infer Params> ? Params : T extends SchedulableReference ? ArgsOf<T> : Record<string, unknown>;
+type ScheduleTargetArgs<T extends CronTarget> = T extends WorkflowReference ? CronTargetArgs<T> : T extends SchedulableReference ? ArgsOf<T> : Record<string, unknown>;
 ```

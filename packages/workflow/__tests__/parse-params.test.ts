@@ -31,6 +31,14 @@ describe(parseWorkflowParams, () => {
         await expect(parseWorkflowParams(orderParamsSchema, { orderId: "1" }, "order")).resolves.toStrictEqual({ orderId: "1", priority: "normal" });
     });
 
+    it("does not repeat a path a Lunora validator's message already names", async () => {
+        expect.assertions(1);
+
+        const error = await failureOf(parseWorkflowParams(v.object({ orderId: v.string() }), { orderId: 1 }, "order"));
+
+        expect(error.message).toBe('@lunora/workflow: workflow "order" rejected its params: Expected string at orderId, received number 1');
+    });
+
     it("accepts a Lunora validator", async () => {
         expect.assertions(1);
 

@@ -50,8 +50,23 @@ export type SchedulableReference<Args = unknown, Return = unknown> = FunctionRef
 /** A cron job's target: either a one-shot function dispatch or a durable workflow start. */
 export type CronTarget = SchedulableReference | WorkflowReference;
 
-/** The arguments a cron's target accepts: a workflow's inferred `params`, else an open record (function args aren't inferred). */
-export type CronTargetArgs<T extends CronTarget> = T extends WorkflowReference<infer Params> ? Params : Record<string, unknown>;
+/**
+ * The arguments a cron's target accepts: the params a caller passes to start a
+ * workflow target, else an open record (function args aren't inferred).
+ *
+ * A `defineWorkflow` definition passed directly carries those params as
+ * `__paramsInput` — its `__params` is the handler side, which differs when its
+ * `params` schema transforms its input — while a generated reference carries them
+ * as `__params`. Keyed on the property's presence, because every object type
+ * satisfies an optional `__paramsInput` match.
+ */
+export type CronTargetArgs<T extends CronTarget> = T extends WorkflowReference
+    ? "__paramsInput" extends keyof T
+        ? Exclude<T["__paramsInput" & keyof T], undefined>
+        : T extends WorkflowReference<infer Params>
+          ? Params
+          : never
+    : Record<string, unknown>;
 
 /**
  * The arguments a one-shot schedule target ({@link Scheduler.runAfter} /
@@ -61,8 +76,11 @@ export type CronTargetArgs<T extends CronTarget> = T extends WorkflowReference<i
  * reference is arg-checked against that function's validator while scheduling a
  * workflow/agent is checked against its `params`.
  */
-export type ScheduleTargetArgs<T extends CronTarget> =
-    T extends WorkflowReference<infer Params> ? Params : T extends SchedulableReference ? ArgsOf<T> : Record<string, unknown>;
+export type ScheduleTargetArgs<T extends CronTarget> = T extends WorkflowReference
+    ? CronTargetArgs<T>
+    : T extends SchedulableReference
+      ? ArgsOf<T>
+      : Record<string, unknown>;
 
 /** Narrow a {@link CronTarget} to a {@link WorkflowReference} by its runtime brand. */
 export const isWorkflowReference = (target: unknown): target is WorkflowReference =>

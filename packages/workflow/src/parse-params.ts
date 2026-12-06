@@ -9,7 +9,15 @@ import type { StandardSchemaV1 } from "@standard-schema/spec";
 const issueLine = (issue: StandardSchemaV1.Issue): string => {
     const path = standardIssuePath(issue.path);
 
-    return path.length === 0 ? issue.message : `${formatPath(path)}: ${issue.message}`;
+    if (path.length === 0) {
+        return issue.message;
+    }
+
+    const where = formatPath(path);
+
+    // A `v.*` validator already names the path in its message ("Expected string at
+    // orderId, …"); third-party ones mostly do not.
+    return issue.message.includes(where) ? issue.message : `${where}: ${issue.message}`;
 };
 
 /**
