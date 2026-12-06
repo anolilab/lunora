@@ -1,4 +1,45 @@
 import type { EvaluationContext, EvaluationDetails, Hook, JsonValue, Logger, Provider } from "@openfeature/server-sdk";
+import type { StandardSchemaV1 } from "@standard-schema/spec";
+
+/**
+ * Options for the object readers' opt-in schema check. A distinct 4th argument
+ * (rather than something sniffed out of `context`) because `EvaluationContext`
+ * is an open record: any key a schema object could carry is also a legal
+ * targeting attribute.
+ */
+export interface FlagObjectOptions<S extends StandardSchemaV1<unknown, JsonValue> = StandardSchemaV1<unknown, JsonValue>> {
+    /**
+     * Standard Schema (Zod, Valibot, ArkType, `@lunora/values`, …) the provider's
+     * value must satisfy. On success the caller receives the schema's OUTPUT (so
+     * defaults and transforms apply); on failure the caller's `defaultValue` is
+     * returned. A default the provider hands back for a missing flag is never validated,
+     * so it must already be an output. The check runs after OpenFeature hooks, so a hook
+     * that records exposures still sees the provider's value, including a rejected one.
+     */
+    schema: S;
+}
+
+/** `ctx.flags.object` — plain, or checked against a schema when `options.schema` is given. */
+export interface FlagObjectReader {
+    <T extends JsonValue>(flagKey: string, defaultValue: T, context?: EvaluationContext): Promise<T>;
+    <S extends StandardSchemaV1<unknown, JsonValue>>(
+        flagKey: string,
+        defaultValue: StandardSchemaV1.InferOutput<S>,
+        context: EvaluationContext | undefined,
+        options: FlagObjectOptions<S>,
+    ): Promise<StandardSchemaV1.InferOutput<S>>;
+}
+
+/** `ctx.flags.details.object` — see {@link FlagObjectReader}. */
+export interface FlagObjectDetailsReader {
+    <T extends JsonValue>(flagKey: string, defaultValue: T, context?: EvaluationContext): Promise<EvaluationDetails<T>>;
+    <S extends StandardSchemaV1<unknown, JsonValue>>(
+        flagKey: string,
+        defaultValue: StandardSchemaV1.InferOutput<S>,
+        context: EvaluationContext | undefined,
+        options: FlagObjectOptions<S>,
+    ): Promise<EvaluationDetails<StandardSchemaV1.InferOutput<S>>>;
+}
 
 /**
  * The flag-evaluation surface spliced onto every Lunora `ctx` as `ctx.flags`
@@ -21,13 +62,19 @@ export interface LunoraFlags {
     details: {
         boolean: (flagKey: string, defaultValue: boolean, context?: EvaluationContext) => Promise<EvaluationDetails<boolean>>;
         number: (flagKey: string, defaultValue: number, context?: EvaluationContext) => Promise<EvaluationDetails<number>>;
-        object: <T extends JsonValue>(flagKey: string, defaultValue: T, context?: EvaluationContext) => Promise<EvaluationDetails<T>>;
+        object: FlagObjectDetailsReader;
         string: (flagKey: string, defaultValue: string, context?: EvaluationContext) => Promise<EvaluationDetails<string>>;
     };
     /** Resolve a number flag (rate limits, thresholds, percentages). */
     number: (flagKey: string, defaultValue: number, context?: EvaluationContext) => Promise<number>;
-    /** Resolve an object/JSON flag (complex configuration). */
-    object: <T extends JsonValue>(flagKey: string, defaultValue: T, context?: EvaluationContext) => Promise<T>;
+
+    /**
+     * Resolve an object/JSON flag (complex configuration). Pass `{ schema }` as the
+     * 4th argument to validate what the provider returned; a value that fails
+     * resolves with `defaultValue` (and is logged) instead of reaching the caller
+     * mis-shaped.
+     */
+    object: FlagObjectReader;
     /** Resolve a string flag (A/B variants, copy experiments). */
     string: (flagKey: string, defaultValue: string, context?: EvaluationContext) => Promise<string>;
 }

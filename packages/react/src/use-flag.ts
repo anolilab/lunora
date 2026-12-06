@@ -1,12 +1,12 @@
 "use client";
 
 import type { Unsubscribe } from "@lunora/client";
+import { stableWireKey } from "@lunora/wire";
 import { useEffect, useRef, useState } from "react";
 
-import type { FlagValue } from "../../../shared/flag-subscription";
+import type { FlagReadOptions, FlagSchema, FlagValue } from "../../../shared/flag-subscription";
 import { flagKind, subscribeFlag } from "../../../shared/flag-subscription";
 import { useLunora } from "./lunora-provider";
-import { stableStringify } from "./query-key";
 
 /**
  * Subscribe to a single feature flag, live over Lunora's WebSocket.
@@ -26,8 +26,13 @@ import { stableStringify } from "./query-key";
  * Evaluation runs through whatever OpenFeature provider the app wired in
  * `lunora/flags.ts`; the read never throws — a provider error resolves the
  * default (the same fail-open contract as server-side `ctx.flags`).
+ *
+ * Pass a Standard Schema as `{ schema }` to check each value the provider
+ * pushes: a value that fails it resolves the default and is logged. Each push is
+ * checked against the schema of the latest render, so a new schema object on
+ * each render does not re-subscribe; a changed schema applies from the next push.
  */
-const useFlag = <T extends FlagValue>(key: string, defaultValue: T): T => {
+const useFlag = <T extends FlagValue>(key: string, defaultValue: T, options: FlagReadOptions<T> = {}): T => {
     const client = useLunora();
     const [value, setValue] = useState<T>(defaultValue);
 
@@ -49,26 +54,53 @@ const useFlag = <T extends FlagValue>(key: string, defaultValue: T): T => {
         setValue(defaultValue);
     }
 
+    // The subscription holds `default` for the server-side fallback and the schema-failure
+    // fallback, so a changed default (same key and kind) must re-subscribe or those keep the
+    // old one. Encoded structurally so an equal fresh object literal does not, and with the wire
+    // key so a default holding a `Date` or a `bigint` hashes instead of throwing during render.
+    const defaultSpec = stableWireKey(defaultValue);
+
     // The latest default, read at subscribe time so re-creating an equal default
-    // (a fresh object/array literal) doesn't churn the subscription — the effect
-    // keys off `key`/`type`, which capture every change the server can see.
+    // (a fresh object/array literal) doesn't churn the subscription.
     const latestDefault = useRef(defaultValue);
+    const latestSchema = useRef(options.schema);
+
+    // The flag the open subscription serves. A re-subscribe for a changed default alone keeps
+    // showing the value already served instead of flashing the default until the next push.
+    const subscribedFlag = useRef<{ client: typeof client; flag: string } | undefined>(undefined);
 
     useEffect(() => {
         latestDefault.current = defaultValue;
+        latestSchema.current = options.schema;
     });
 
     useEffect(() => {
         let cancelled = false;
         const currentDefault = latestDefault.current;
+        const flag = `${key}::${type}`;
+        const isSameFlag = subscribedFlag.current?.client === client && subscribedFlag.current.flag === flag;
+
+        subscribedFlag.current = { client, flag };
 
         // A different key is a different flag — drop the prior value so the UI
         // shows this flag's default until its first evaluation lands.
-        setValue(currentDefault);
+        if (!isSameFlag) {
+            setValue(currentDefault);
+        }
+
+        // Delegates to the schema of the latest render on every push, so an inline schema (a new
+        // object each render) is honoured without re-subscribing.
+        const schema: FlagSchema<T> = {
+            "~standard": {
+                // Only a missing schema passes the value through: a schema that returns nothing is a malformed
+                // result, which the check refuses as it does on every other reader.
+                validate: (input) => (latestSchema.current === undefined ? { value: input as T } : latestSchema.current["~standard"].validate(input)),
+            },
+        };
 
         // `subscribeFlag` owns the fail-open contract (attach throw and
         // server-pushed provider error both resolve the default).
-        const unsubscribe = subscribeFlag<T>(client, { default: currentDefault, key }, (next) => {
+        const unsubscribe = subscribeFlag<T>(client, { default: currentDefault, key, schema }, (next) => {
             if (!cancelled) {
                 setValue(next);
             }
@@ -78,7 +110,7 @@ const useFlag = <T extends FlagValue>(key: string, defaultValue: T): T => {
             cancelled = true;
             unsubscribe();
         };
-    }, [client, key, type]);
+    }, [client, key, type, defaultSpec]);
 
     return value;
 };
@@ -99,7 +131,7 @@ const useFlags = <T extends Record<string, FlagValue>>(flags: T): T => {
 
     // The flag set is identified by its keys + defaults; an equal-but-new object
     // doesn't re-subscribe.
-    const spec = stableStringify(flags);
+    const spec = stableWireKey(flags);
 
     // Reset to the new defaults DURING render (guarded by a ref) when the flag
     // set changes, so the first paint returns a record shaped like the new
@@ -154,5 +186,5 @@ const useFlags = <T extends Record<string, FlagValue>>(flags: T): T => {
     return values;
 };
 
-export type { FlagValue } from "../../../shared/flag-subscription";
+export type { FlagReadOptions, FlagSchema, FlagValue } from "../../../shared/flag-subscription";
 export { useFlag, useFlags };

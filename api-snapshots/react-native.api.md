@@ -99,6 +99,14 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
+### `FlagReadOptions` (interface)
+
+Re-exported from `@lunora/react` — signature tracked at its source.
+
+### `FlagSchema` (interface)
+
+Re-exported from `@lunora/react` — signature tracked at its source.
+
 ### `FlagValue` (type)
 
 Re-exported from `@lunora/react` — signature tracked at its source.

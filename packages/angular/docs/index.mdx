@@ -437,10 +437,11 @@ and `reset()`.
 
 ### `flag(key, defaultValue, options?)`
 
-**Type:** `<T extends FlagValue>(key: string, defaultValue: T, options?: FlagOptions) => Signal<T>`
+**Type:** `<T extends FlagValue>(key: string, defaultValue: T, options?: FlagOptions<T>) => Signal<T>`
 
-Returns a signal of one feature flag's value. Options are `client` and
-`destroyRef`.
+Returns a signal of one feature flag's value. Options are `client`, `destroyRef`
+and `schema`, a Standard Schema that checks an object flag: the signal holds the
+schema's output, or `defaultValue` when the value fails it.
 
 ### `flags(defaults, options?)`
 

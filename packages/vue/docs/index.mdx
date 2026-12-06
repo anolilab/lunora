@@ -423,12 +423,14 @@ Subscribe to a query that takes a `paginationOpts` argument and returns a
 `PaginationResult`. `usePaginatedQuery` exposes one page at a time.
 `useInfiniteQuery` grows the feed page by page and keeps every loaded page live.
 
-### `useFlag(key, defaultValue)` and `useFlags(flags)`
+### `useFlag(key, defaultValue, options?)` and `useFlags(flags)`
 
 Live feature flags over the WebSocket. `useFlag` returns a readonly ref holding
 `defaultValue` until the first evaluation arrives. The value's type comes from
 `defaultValue`, so `useFlag("dark", false)` is a boolean. `useFlags` takes an object of
-defaults and returns a readonly ref of the same shape.
+defaults and returns a readonly ref of the same shape. Pass a Standard Schema as
+`options.schema` to check an object flag: the ref holds the schema's output, or `defaultValue` when
+the value fails it.
 
 ### `useConnectionStatus()`
 

@@ -134,6 +134,18 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
+### `FlagReadOptions` (interface)
+
+```ts
+interface FlagReadOptions<T extends FlagValue$1> {
+    schema?: FlagSchema$1<T> | undefined;
+}
+```
+
+### `FlagSchema` (type)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
 ### `FlagValue` (type)
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
@@ -547,3 +559,44 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 ### `upload` (const)
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
+## Referenced internal declarations
+
+Not exported, and reachable only through a signature above. Their members
+are part of that signature's meaning, so a change here is a change to the
+public API and is gated as one. Listed once per package, sorted by name.
+
+### `FlagSchema$1` (interface)
+
+```ts
+interface FlagSchema$1<Output = unknown> {
+    readonly "~standard": {
+        readonly types?: {
+            readonly input: unknown;
+            readonly output: Output;
+        } | undefined;
+        readonly validate: (value: unknown) => FlagSchemaResult<Output> | PromiseLike<FlagSchemaResult<Output>>;
+    };
+}
+```
+
+### `FlagSchemaResult` (type)
+
+```ts
+type FlagSchemaResult<Output> = {
+    readonly issues: ReadonlyArray<{
+        readonly message: string;
+    }>;
+} | {
+    readonly issues?: undefined;
+    readonly value: Output;
+};
+```
+
+### `FlagValue$1` (type)
+
+```ts
+type FlagValue$1 = boolean | number | string | {
+    [key: string]: unknown;
+} | unknown[] | null;
+```

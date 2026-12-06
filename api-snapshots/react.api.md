@@ -199,6 +199,28 @@ const Authenticated: ({ children }: AuthGateProps) => ReactNode;
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `FlagReadOptions` (interface)
+
+```ts
+interface FlagReadOptions<T extends FlagValue> {
+    schema?: FlagSchema<T> | undefined;
+}
+```
+
+### `FlagSchema` (interface)
+
+```ts
+interface FlagSchema<Output = unknown> {
+    readonly "~standard": {
+        readonly types?: {
+            readonly input: unknown;
+            readonly output: Output;
+        } | undefined;
+        readonly validate: (value: unknown) => FlagSchemaResult<Output> | PromiseLike<FlagSchemaResult<Output>>;
+    };
+}
+```
+
 ### `FlagValue` (type)
 
 ```ts
@@ -1048,7 +1070,7 @@ Re-exported from `@visulima/storage-client` — signature tracked at its source.
 ### `useFlag` (const)
 
 ```ts
-const useFlag: <T extends FlagValue>(key: string, defaultValue: T) => T;
+const useFlag: <T extends FlagValue>(key: string, defaultValue: T, options?: FlagReadOptions<T>) => T;
 ```
 
 ### `useFlags` (const)
@@ -1623,6 +1645,19 @@ type CreateSocket = (url: string) => VoiceSocket;
 type CreateSpeaker = (config: {
     audioFormat: VoiceAudioFormat;
 }) => VoiceSpeaker;
+```
+
+### `FlagSchemaResult` (type)
+
+```ts
+type FlagSchemaResult<Output> = {
+    readonly issues: ReadonlyArray<{
+        readonly message: string;
+    }>;
+} | {
+    readonly issues?: undefined;
+    readonly value: Output;
+};
 ```
 
 ### `MicrophoneConfig` (interface)

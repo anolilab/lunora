@@ -3,10 +3,12 @@ import { LunoraError } from "@lunora/errors";
 // code-point-stable, recursively-sorted cache-key encoder, so the flags memo
 // keys match the client/react/do dedup semantics.
 import { stableStringify } from "@lunora/wire";
-import type { Client, EvaluationContext, EvaluationDetails, FlagValue, Logger, Provider } from "@openfeature/server-sdk";
+import type { Client, EvaluationContext, EvaluationDetails, FlagValue, JsonValue, Logger, Provider } from "@openfeature/server-sdk";
 import { ErrorCode, OpenFeature } from "@openfeature/server-sdk";
 
-import type { FlagsDefinition, LunoraFlags } from "./types";
+import type { FlagSchema } from "../../../shared/flag-schema";
+import { checkFlagSchema, isFlagDefault } from "../../../shared/flag-schema";
+import type { FlagObjectOptions, FlagsDefinition, LunoraFlags } from "./types";
 
 /**
  * OpenFeature domain the FIRST bound (definition, env) pair gets — the only
@@ -82,41 +84,16 @@ const envKeyFor = (env: object): object => (Object.keys(env).length === 0 ? EMPT
 const isThenable = (value: unknown): value is Promise<unknown> => typeof (value as { then?: unknown } | null)?.then === "function";
 
 /**
- * Report a provider bind that failed — the ONE place this package is allowed to
- * be loud.
+ * Log a message through the definition's `logger`, falling back to `console.error`.
  *
- * Every evaluation is contractually silent: `ctx.flags.*` never throws, and a
- * provider error resolves with the caller's `defaultValue`. That is right for an
- * evaluation and wrong for a bind, because a bind fails for exactly one reason —
- * the deployment is misconfigured (`flagshipProvider`'s missing `FLAGS` binding,
- * its `authToken` thunk resolving to nothing, a provider `initialize` that
- * throws) — and the resulting fleet-wide fallback to checked-in defaults is
- * invisible in every other signal. The error is reachable per-evaluation via
- * `ctx.flags.details.*().errorMessage`, but nothing reads that on the path a
- * kill-switch is written on.
- *
- * The definition's own `logger` is preferred (it is where the app already sends
- * OpenFeature diagnostics); `console.error` is the fallback, since a Worker with
- * no logger configured still has a tail. `client.setLogger` cannot serve here —
- * it runs only after a bind SUCCEEDS.
- *
- * Fires once per failed bind attempt, and each request makes at most one bind
- * attempt (see {@link createFlags}), so a broken deployment logs on the order of
- * once per request rather than once per flag read.
- *
- * That `logger` is app-supplied, so `logger.error` can itself throw — and the
- * only call site is a `.catch()` on a floating promise, where a rethrow becomes
- * an unhandled rejection. Reporting must never change control flow, so a
- * throwing logger is contained here and falls through to the same
- * `console.error` as no logger at all, keeping the failure it was meant to
- * report visible. `@lunora/client`'s `reportPersistenceError` is the same shape
- * for the same reason.
+ * `logger` is app-supplied, so `logger.error` can itself throw — and a call site
+ * may be a `.catch()` on a floating promise, where a rethrow becomes an unhandled
+ * rejection. Reporting must never change control flow, so a throwing logger is
+ * contained here and falls through to the same `console.error` as no logger at
+ * all, keeping the failure it was meant to report visible. `@lunora/client`'s
+ * `reportPersistenceError` is the same shape for the same reason.
  */
-const reportBindFailure = (logger: Logger | undefined, error: unknown): void => {
-    const message = `@lunora/flags: could not bind the OpenFeature provider — every flag read falls back to its caller-supplied default until this is fixed: ${
-        error instanceof Error ? error.message : String(error)
-    }`;
-
+const report = (logger: Logger | undefined, message: string): void => {
     if (logger) {
         try {
             // `Logger.error` is typed `void`, but nothing stops an implementation
@@ -139,6 +116,100 @@ const reportBindFailure = (logger: Logger | undefined, error: unknown): void => 
 
     // eslint-disable-next-line no-console -- a misconfigured flag provider silently serving checked-in defaults fleet-wide is worth a Worker tail line
     console.error(message);
+};
+
+/**
+ * Report a provider bind that failed — the ONE place this package is allowed to
+ * be loud about the deployment rather than a single value.
+ *
+ * Every evaluation is contractually silent: `ctx.flags.*` never throws, and a
+ * provider error resolves with the caller's `defaultValue`. That is right for an
+ * evaluation and wrong for a bind, because a bind fails for exactly one reason —
+ * the deployment is misconfigured (`flagshipProvider`'s missing `FLAGS` binding,
+ * its `authToken` thunk resolving to nothing, a provider `initialize` that
+ * throws) — and the resulting fleet-wide fallback to checked-in defaults is
+ * invisible in every other signal. The error is reachable per-evaluation via
+ * `ctx.flags.details.*().errorMessage`, but nothing reads that on the path a
+ * kill-switch is written on.
+ *
+ * The definition's own `logger` is preferred (it is where the app already sends
+ * OpenFeature diagnostics); `client.setLogger` cannot serve here — it runs only
+ * after a bind SUCCEEDS.
+ *
+ * Fires once per failed bind attempt, and each request makes at most one bind
+ * attempt (see {@link createFlags}), so a broken deployment logs on the order of
+ * once per request rather than once per flag read.
+ */
+const reportBindFailure = (logger: Logger | undefined, error: unknown): void => {
+    report(
+        logger,
+        `@lunora/flags: could not bind the OpenFeature provider — every flag read falls back to its caller-supplied default until this is fixed: ${
+            error instanceof Error ? error.message : String(error)
+        }`,
+    );
+};
+
+/**
+ * Structural, because the memo key serializes the default: a second call with an
+ * equal but distinct default object gets the first call's resolution back.
+ * Never throws — a value the comparison can't walk (a cycle) counts as "not the default".
+ */
+const isCallerDefault = (value: FlagValue, defaultValue: unknown): boolean => {
+    try {
+        return isFlagDefault(value, defaultValue);
+    } catch {
+        return false;
+    }
+};
+
+/**
+ * Check an object flag's provider value against the caller's schema.
+ *
+ * Runs per call, AFTER the memo lookup, so the memo holds only the raw provider
+ * result and two calls on one key with different schemas never share a verdict.
+ * Because it runs after the OpenFeature hooks, those hooks see the provider's
+ * result — including a value this check then rejects.
+ *
+ * A resolution that hands back the caller's default passes through untouched:
+ * the default is an OUTPUT value, so running it through a schema that
+ * transforms would reject a perfectly good default. That is an error, or reason
+ * `DEFAULT` with a value equal to the default (the env provider's answer for a
+ * missing flag). Equal values under any other reason (`STATIC`,
+ * `TARGETING_MATCH`, ...) are configured data and are checked: structural
+ * equality alone would skip a transforming schema for a configured value that
+ * happens to match the default. The residue is a provider's own `DEFAULT`
+ * variant that equals the caller's default, which is indistinguishable here.
+ * A mismatch fails closed with OpenFeature's TYPE_MISMATCH and is logged, since
+ * a dashboard edit shipping the wrong shape is otherwise invisible.
+ */
+const validateObject = async (
+    details: EvaluationDetails<FlagValue>,
+    defaultValue: JsonValue,
+    schema: FlagSchema<JsonValue>,
+    logger: Logger | undefined,
+): Promise<EvaluationDetails<JsonValue>> => {
+    if (details.errorCode !== undefined || details.reason === "ERROR" || (details.reason === "DEFAULT" && isCallerDefault(details.value, defaultValue))) {
+        return { ...details, value: defaultValue };
+    }
+
+    const verdict = await checkFlagSchema(schema, details.value);
+
+    if (verdict.ok) {
+        return { ...details, value: verdict.value };
+    }
+
+    report(logger, `@lunora/flags: flag "${details.flagKey}" does not match its schema, using the default: ${verdict.message}`);
+
+    // The provider's variant and metadata describe the rejected value, not the default served, so
+    // they are dropped, as on any other failure (see `failClosed` in `createFlags`).
+    return {
+        errorCode: ErrorCode.TYPE_MISMATCH,
+        errorMessage: verdict.message,
+        flagKey: details.flagKey,
+        flagMetadata: {},
+        reason: "ERROR",
+        value: defaultValue,
+    };
 };
 
 /**
@@ -426,16 +497,23 @@ const createFlags = (definition: FlagsDefinition, env: Record<string, unknown>, 
         return pending as Promise<EvaluationDetails<T>>;
     };
 
+    const objectDetails = async (flagKey: string, defaultValue: FlagValue, context?: EvaluationContext, objectOptions?: FlagObjectOptions) => {
+        const details = await evaluate("object", flagKey, defaultValue, context);
+
+        return objectOptions ? validateObject(details, defaultValue, objectOptions.schema, definition.logger) : details;
+    };
+
     return {
         boolean: (flagKey, defaultValue, context) => evaluate("boolean", flagKey, defaultValue, context).then((details) => details.value),
         details: {
             boolean: (flagKey, defaultValue, context) => evaluate("boolean", flagKey, defaultValue, context),
             number: (flagKey, defaultValue, context) => evaluate("number", flagKey, defaultValue, context),
-            object: (flagKey, defaultValue, context) => evaluate("object", flagKey, defaultValue, context),
+            object: objectDetails,
             string: (flagKey, defaultValue, context) => evaluate("string", flagKey, defaultValue, context),
         },
         number: (flagKey, defaultValue, context) => evaluate("number", flagKey, defaultValue, context).then((details) => details.value),
-        object: (flagKey, defaultValue, context) => evaluate("object", flagKey, defaultValue, context).then((details) => details.value),
+        object: (flagKey: string, defaultValue: FlagValue, context?: EvaluationContext, objectOptions?: FlagObjectOptions) =>
+            objectDetails(flagKey, defaultValue, context, objectOptions).then((details) => details.value),
         string: (flagKey, defaultValue, context) => evaluate("string", flagKey, defaultValue, context).then((details) => details.value),
     };
 };

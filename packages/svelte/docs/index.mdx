@@ -456,6 +456,8 @@ bound handle, not by this wrapper.
 of an object of flags. Evaluation uses the caller's verified identity and never throws.
 A provider error resolves the default. Pass an explicit `client` as the first
 argument to override the ambient one.
+`flag` takes `{ schema }` after the default: a Standard Schema that checks an object
+flag, so the store holds the schema's output, or the default when the value fails it.
 
 ### `rateLimit(config, options?)`
 

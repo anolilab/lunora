@@ -3421,6 +3421,18 @@ Re-exported from `@openfeature/core` — signature tracked at its source.
 
 Re-exported from `@openfeature/core` — signature tracked at its source.
 
+### `FlagObjectDetailsReader` (interface)
+
+Re-exported from `@lunora/flags` — signature tracked at its source.
+
+### `FlagObjectOptions` (interface)
+
+Re-exported from `@lunora/flags` — signature tracked at its source.
+
+### `FlagObjectReader` (interface)
+
+Re-exported from `@lunora/flags` — signature tracked at its source.
+
 ### `FlagsAuth` (interface)
 
 Re-exported from `@lunora/flags` — signature tracked at its source.
