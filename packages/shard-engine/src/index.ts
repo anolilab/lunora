@@ -300,7 +300,7 @@ export {
 export type { CapturedMailRow, RecordMailInput } from "./mail-catcher";
 export { clearCapturedMail, ensureMailTable, MAIL_RETENTION, MAIL_TABLE, readCapturedMail, recordCapturedMail } from "./mail-catcher";
 export { NotFoundError } from "./not-found-error";
-export { assertPatchAllowed, operatorFields, patchDependsOnRow, readPatchField, resolvePatch } from "./patch-operators";
+export { assertInsertAllowed, assertPatchAllowed, operatorFields, patchDependsOnRow, readPatchField, resolvePatch } from "./patch-operators";
 export type { PitrBookmarkResult, PitrRestoreArgs, PitrRestoreResult, PitrStorage } from "./pitr";
 export { armRestore, readBookmark } from "./pitr";
 export {
@@ -413,6 +413,7 @@ export type {
     GuardableSchema,
     IndexDefinitionLike,
     IndexRangeBuilderLike,
+    InsertVerifier,
     NestedWith,
     NullPlacement,
     OnDeleteActionLike,

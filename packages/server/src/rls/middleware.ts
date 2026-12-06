@@ -97,8 +97,11 @@ interface PatchWriteOptions {
 /** Structural mirror of `@lunora/shard-engine`'s `DeleteVerifier`: a delete verdict the store takes on the row it reads. */
 type DeleteVerifier = (row: Record<string, unknown>) => boolean;
 
-/** Both delete verdicts have to pass, as {@link bothVerify} requires of patch verdicts. */
-const bothDeleteVerify = (caller: DeleteVerifier | undefined, policy: DeleteVerifier | undefined): DeleteVerifier | undefined =>
+/** Structural mirror of `@lunora/shard-engine`'s `InsertVerifier`: an insert verdict the store takes on the row it writes. */
+type InsertVerifier = (row: Record<string, unknown>) => boolean;
+
+/** Both verdicts on one row have to pass, as {@link bothVerify} requires of patch verdicts. */
+const bothRowVerify = (caller: DeleteVerifier | undefined, policy: DeleteVerifier | undefined): DeleteVerifier | undefined =>
     caller === undefined || policy === undefined ? (caller ?? policy) : (row) => caller(row) && policy(row);
 
 /** The verdicts of `ids` that carry one, as `deleteMany` options; none when no id does. */
@@ -341,17 +344,17 @@ interface DatabaseWriterLike {
      */
     groupBy: (tableName: string, options: GroupByArgs) => Promise<ReadonlyArray<{ key: Record<string, unknown>; value: null | number }>>;
 
-    insert: (tableName: string, document: Record<string, unknown>, options?: { clientId?: string }) => Promise<string>;
+    insert: (tableName: string, document: Record<string, unknown>, options?: { clientId?: string; verify?: InsertVerifier }) => Promise<string>;
     insertMany: (
         tableName: string,
         documents: ReadonlyArray<Record<string, unknown>>,
-        options?: { limit?: number; skipDuplicates?: boolean },
+        options?: { limit?: number; skipDuplicates?: boolean; verify?: InsertVerifier },
     ) => Promise<(string | null)[]>;
 
     insertManyUnsafe: (
         tableName: string,
         documents: ReadonlyArray<Record<string, unknown>>,
-        options?: { allowExplicitId?: boolean; limit?: number },
+        options?: { allowExplicitId?: boolean; limit?: number; verify?: InsertVerifier },
     ) => Promise<string[]>;
 
     /**
@@ -1041,6 +1044,10 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
         return true;
     };
 
+    /** The insert policy as a verdict the store takes on the row it writes, joined with the caller's own. */
+    const insertVerdict = (tableName: string, caller: InsertVerifier | undefined): InsertVerifier | undefined =>
+        bothRowVerify(caller, (row) => allowsWrite(tableName, "insert", row));
+
     /**
      * Route a READ to the writer that should service it. Uses `raw` (bypassing the
      * secure-by-default guard) only when the table has an active `on:"read"` policy
@@ -1485,7 +1492,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
             gateById(table, id, "delete", async (writer, owner) => {
                 // The verdict goes with the delete for the store to take again on the row it reads just before
                 // removing it: the row can be handed to someone else after this check.
-                const verify = bothDeleteVerify(options?.verify, owner === undefined ? undefined : (row) => allowsWrite(owner, "delete", row));
+                const verify = bothRowVerify(options?.verify, owner === undefined ? undefined : (row) => allowsWrite(owner, "delete", row));
 
                 return writer.delete(table, id, verify === undefined ? options : { ...options, verify });
             }),
@@ -1542,7 +1549,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                 // eslint-disable-next-line no-await-in-loop -- sequential per-row policy gate, so the first denied id is the one reported
                 const { owner, writer } = await decideById(table, id, "delete");
                 // An outer `rls()` step's verdict has to pass too, as on a single patch.
-                const verdict = bothDeleteVerify(options?.verify?.get(id), owner === undefined ? undefined : (row) => allowsWrite(owner, "delete", row));
+                const verdict = bothRowVerify(options?.verify?.get(id), owner === undefined ? undefined : (row) => allowsWrite(owner, "delete", row));
 
                 if (verdict !== undefined) {
                     verify.set(id, verdict);
@@ -1725,8 +1732,10 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                 }
 
                 // Policy table, insert authorized: write through the UNGUARDED
-                // `raw` writer (the guard would deny this protected table).
-                return raw.insert(tableName, document, options);
+                // `raw` writer (the guard would deny this protected table). The store
+                // fills defaults after this check, so it takes the verdict again on the
+                // row it writes.
+                return raw.insert(tableName, document, { ...options, verify: insertVerdict(tableName, options?.verify) });
             }
 
             // Non-policy table → GUARDED `base` enforces secure-by-default: a
@@ -1752,7 +1761,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                     }
                 }
 
-                return raw.insertMany(tableName, documents, options);
+                return raw.insertMany(tableName, documents, { ...options, verify: insertVerdict(tableName, options?.verify) });
             }
 
             // Non-policy table → GUARDED `base` enforces secure-by-default.
@@ -1774,7 +1783,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                     }
                 }
 
-                return raw.insertManyUnsafe(tableName, documents, options);
+                return raw.insertManyUnsafe(tableName, documents, { ...options, verify: insertVerdict(tableName, options?.verify) });
             }
 
             // Non-policy table → GUARDED `base` enforces secure-by-default.

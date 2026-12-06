@@ -3,7 +3,7 @@ import type { SchemaLike, ValidatorLike } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createSqlCtxDb } from "../src/ctx-db";
-import { createSqliteHarness, makeSqliteDialect } from "./_helpers/sqlite";
+import { createSqliteBatchHarness, createSqliteHarness, makeSqliteDialect } from "./_helpers/sqlite";
 
 /**
  * The SQL store (the `.global()` / D1 backend) must store what the Durable Object
@@ -612,6 +612,34 @@ describe("createSqlCtxDb fills a v.from column the write left out from its schem
             code: "FORBIDDEN",
         });
         await expect(stored("posts", id, "status")).resolves.toBe("live");
+    });
+
+    it("an insert's verify sees the default it fills, and refuses a row the verdict denies", async () => {
+        expect.assertions(3);
+
+        const notDraft = { verify: (row: Record<string, unknown>) => row["status"] !== "draft" };
+
+        await expect(writer.insert("posts", { label: "a" }, notDraft)).rejects.toMatchObject({ code: "FORBIDDEN", message: "insert denied by policy" });
+        await expect(writer.insertMany!("posts", [{ label: "b", status: "live" }, { label: "c" }], notDraft)).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+        // The per-row path stores the rows ahead of a refusal, as it does for any failure.
+        await expect(writer.findMany("posts", {})).resolves.toMatchObject({ page: [{ label: "b", status: "live" }] });
+    });
+
+    it("a batched insertMany checks every row's verdict before it writes any", async () => {
+        expect.assertions(2);
+
+        const batch = createSqliteBatchHarness();
+        const batched = createSqlCtxDb({ clock: () => 1_700_000_000_000, dialect: makeSqliteDialect(), exec: batch.exec, schema });
+
+        try {
+            await expect(
+                batched.insertMany!("posts", [{ label: "b", status: "live" }, { label: "c" }], { verify: (row) => row["status"] !== "draft" }),
+            ).rejects.toMatchObject({ code: "FORBIDDEN" });
+            await expect(batched.findMany("posts", {})).resolves.toMatchObject({ page: [] });
+        } finally {
+            batch.close();
+        }
     });
 
     it("a trusted replace restores the document as given, without filling the default", async () => {
