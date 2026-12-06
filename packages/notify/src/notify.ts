@@ -769,6 +769,12 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
         },
     };
 
+    /**
+     * A copy of `payload` that belongs to one send. The failure reason is recorded against the object the engine
+     * is handed, so two sends of the same caller object would otherwise write to and read from one slot.
+     */
+    const ownedBy = (payload: unknown): unknown => (typeof payload === "object" && payload !== null ? { ...payload } : payload);
+
     /** The receipt with the reason its payload's failure was recorded under, when there is one. */
     const withReason = (receipt: Receipt, payload: unknown): DeliveryReceipt => {
         const reason = receipt.successful ? undefined : failureReasonOf(payload);
@@ -783,7 +789,8 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
             throw new LunoraError("BAD_REQUEST", `@lunora/notify: the "${channel}" channel is not configured in defineNotify(...)`);
         }
 
-        const receipt = await engine.sendToChannel(channel, payload as never);
+        const sent = ownedBy(payload);
+        const receipt = await engine.sendToChannel(channel, sent as never);
         const status: NotifyDeliveryStatus = receipt.successful ? "accepted" : "failed";
 
         countSend(channel, receipt.provider, status);
@@ -792,7 +799,7 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
             warnFailedSend(channel, receipt.provider, { error: receiptError(receipt) });
         }
 
-        return withReason(receipt, payload);
+        return withReason(receipt, sent);
     };
 
     const notify: LunoraNotify = {
@@ -800,7 +807,8 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
         inApp: (payload) => sendToChannel("inapp", payload),
         push,
         send: async (message) => {
-            const receipts = await engine.send(message);
+            const sent = Object.fromEntries(Object.entries(message).map(([channel, payload]) => [channel, ownedBy(payload)])) as typeof message;
+            const receipts = await engine.send(sent);
 
             // One measurement per channel receipt — `channel`/`provider` come off
             // the receipt (the multi-channel engine labels each), defaulting when
@@ -819,7 +827,7 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
             // The engine labels each receipt with its channel, and hands each channel's payload to the
             // middleware by reference, which is how the failure reason finds its way back here.
             return receipts.map((receipt) =>
-                withReason(receipt, receipt.channel === undefined ? undefined : (message as Record<string, unknown>)[receipt.channel]),
+                withReason(receipt, receipt.channel === undefined ? undefined : (sent as Record<string, unknown>)[receipt.channel]),
             );
         },
         webhook: (payload) => sendToChannel("webhook", payload),

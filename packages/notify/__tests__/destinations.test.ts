@@ -711,6 +711,45 @@ describe("chat and webhook destinations", () => {
             expect(failureReasonOf("not an object")).toBeUndefined();
         });
 
+        it("keeps each receipt's own reason when one payload object is sent twice at once", async () => {
+            expect.hasAssertions();
+
+            // The first request is refused as gone, the second as rejected; the two sends share one payload object.
+            let seen = 0;
+
+            stubFetch(() => {
+                seen += 1;
+
+                return new Response("", { status: seen === 1 ? 410 : 400 });
+            });
+
+            const notify = makeNotify({ webhook: {} });
+            const payload = { body: {}, url: "https://twice.example.com/x" };
+
+            const receipts = await Promise.all([notify.webhook(payload), notify.webhook(payload)]);
+
+            expect(receipts.map((receipt) => receipt.reason).toSorted((a, b) => String(a).localeCompare(String(b)))).toStrictEqual(["gone", "rejected"]);
+        });
+
+        it("keeps each channel's own reason when one message object is sent twice at once", async () => {
+            expect.hasAssertions();
+
+            let seen = 0;
+
+            stubFetch(() => {
+                seen += 1;
+
+                return new Response("", { status: seen === 1 ? 410 : 400 });
+            });
+
+            const notify = makeNotify({ webhook: {} });
+            const message = { webhook: { body: {}, url: "https://twice.example.com/y" } };
+
+            const [first, second] = await Promise.all([notify.send(message), notify.send(message)]);
+
+            expect([first?.[0]?.reason, second?.[0]?.reason].toSorted((a, b) => String(a).localeCompare(String(b)))).toStrictEqual(["gone", "rejected"]);
+        });
+
         it("carries the reason on the receipts of a multi-channel send too", async () => {
             expect.hasAssertions();
 
