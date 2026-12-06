@@ -345,25 +345,6 @@ const kindToType = (validator: ValidatorIR, side: TypeSide): string => {
 };
 
 /**
- * Whether a field may be absent on `side`: {@link acceptsAbsentIr}, plus a
- * `v.from(...)` whose schema admits `undefined` there. `Infer` makes such a key optional by its `undefined extends …` rule
- * and the runtime parses an absent field through the schema, but the IR only
- * learns it from the checker, so the shared predicate cannot see it. The input
- * side is the one a default (`z.string().default("")`) changes.
- */
-const acceptsAbsentOn = (validator: ValidatorIR, side: TypeSide): boolean => {
-    if (validator.kind === "from") {
-        return (side === "input" ? validator.inputAcceptsUndefined : validator.acceptsUndefined) === true;
-    }
-
-    if (validator.kind === "union") {
-        return acceptsAbsentIr(validator) || (validator.members ?? []).some((member) => acceptsAbsentOn(member, side));
-    }
-
-    return acceptsAbsentIr(validator);
-};
-
-/**
  * Render one `{key: type}` entry of an object shape, mapping a validator the
  * runtime parses an ABSENT field for to the optional PROPERTY `key?: T` rather
  * than the required `key: T | undefined`.
@@ -394,7 +375,7 @@ const renderShapeEntry = (key: string, validator: ValidatorIR, side: TypeSide): 
     // `v.any()`, a `v.union(...)` with an `any`/optional member, and a `v.from(...)`
     // whose schema admits `undefined` on this side: the type already admits it, so
     // it is rendered verbatim under an optional key.
-    if (acceptsAbsentOn(validator, side)) {
+    if (acceptsAbsentIr(validator, side)) {
         return `${propertyKey}?: ${validatorToType(validator, side)}`;
     }
 
@@ -417,10 +398,14 @@ const renderArgsType = (args: Record<string, ValidatorIR>): string => {
 };
 
 /**
- * A field is optional on **insert** when it is `v.optional(...)` or declares a
- * `.default()`/`.$defaultFn()` (codegen records the latter as `column.hasDefault`).
+ * A field is optional on **insert** when the store takes it absent: the parser
+ * accepts it absent on the caller's side ({@link acceptsAbsentIr} — `v.optional`,
+ * `v.any()`, a union with such a member, a `v.from(...)` whose schema defaults,
+ * which the store fills), or it declares a `.default()`/`.$defaultFn()`
+ * (`column.hasDefault`). The `Insert_` type and the Studio's insert form both
+ * read it, so they cannot disagree.
  */
-const isOptionalOnInsert = (validator: ValidatorIR): boolean => validator.kind === "optional" || Boolean(validator.column?.hasDefault);
+const isOptionalOnInsert = (validator: ValidatorIR): boolean => Boolean(validator.column?.hasDefault) || acceptsAbsentIr(validator, "input");
 
 /** The wrapped validator of a `v.optional(...)`, or the validator itself. */
 const unwrapOptional = (validator: ValidatorIR): ValidatorIR => (validator.kind === "optional" && validator.inner ? validator.inner : validator);
@@ -429,8 +414,7 @@ const unwrapOptional = (validator: ValidatorIR): ValidatorIR => (validator.kind 
  * Render an `Insert_<table>` interface: the document shape as accepted by
  * `ctx.db.<table>.insert(...)`, typed by what a `v.from` schema accepts, since
  * the store parses it. System fields (`_id`, `_creationTime`) are always optional
- * (minted by the runtime); user fields follow {@link isOptionalOnInsert}, plus a
- * `v.from` column whose schema accepts `undefined`.
+ * (minted by the runtime); user fields follow {@link isOptionalOnInsert}.
  */
 const renderInsertInterface = (table: TableIR): string => {
     assertIdentifier(table.name, "table name");
@@ -440,10 +424,8 @@ const renderInsertInterface = (table: TableIR): string => {
             const inner = unwrapOptional(validator);
             const type = validatorToType(inner, "input");
             const propertyKey = renderPropertyKey(fieldName);
-            // The store fills such a column from its schema's default.
-            const optional = isOptionalOnInsert(validator) || (inner.kind === "from" && inner.inputAcceptsUndefined === true);
 
-            return optional ? `    ${propertyKey}?: ${type};` : `    ${propertyKey}: ${type};`;
+            return isOptionalOnInsert(validator) ? `    ${propertyKey}?: ${type};` : `    ${propertyKey}: ${type};`;
         })
         .join("\n");
     const body = fields ? `\n${fields}\n` : "";

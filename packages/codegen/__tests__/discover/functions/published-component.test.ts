@@ -373,7 +373,7 @@ export declare const functions: { unlock: RegisteredMutation<{ key: Validator<"s
 
         const [unlock] = discover({ "unlock.ts": `import { functions } from "key-component";\nexport const { unlock } = functions;\n` });
         // `v.sensitive` cannot be seen in a type, so the value could be the secret it guards.
-        const schema = JSON.stringify(validatorIrToJsonSchema(unlock?.args["key"] ?? { kind: "unknown" }));
+        const schema = JSON.stringify(validatorIrToJsonSchema(unlock?.args["key"] ?? { kind: "unknown" }, "input"));
 
         expect(schema).not.toContain("sk_live_secret");
         expect(schema).toContain('"type":"string"');

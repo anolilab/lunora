@@ -7,7 +7,7 @@ import { GENERATED_HEADER } from "./emit";
 import type { ExposeCacheIR, FunctionIR, HttpRouteIR, ModuleIR, ValidatorIR } from "./ir";
 import renderJsonData from "./json-data";
 import { sanitizeNamespace } from "./paths";
-import { LUNORA_ERROR_CODES, objectSchema, validatorIrToJsonSchema } from "./schema-ir";
+import { acceptsAbsentIr, LUNORA_ERROR_CODES, objectSchema, validatorIrToJsonSchema } from "./schema-ir";
 
 // ─── OpenAPI document assembly ───────────────────────────────────────────────
 
@@ -50,8 +50,8 @@ const buildParameters = (route: HttpRouteIR): OpenApiParameter[] => {
             description: `Query parameter \`${name}\``,
             in: "query",
             name,
-            required: validator.kind !== "optional",
-            schema: validatorIrToJsonSchema(inner),
+            required: !acceptsAbsentIr(validator, "input"),
+            schema: validatorIrToJsonSchema(inner, "input"),
         });
     }
 
@@ -65,8 +65,8 @@ const buildParameters = (route: HttpRouteIR): OpenApiParameter[] => {
             // mismatch is visible rather than silently dropped.
             in: declaredPathNames.has(name) ? "path" : "query",
             name,
-            required: declaredPathNames.has(name) ? true : validator.kind !== "optional",
-            schema: validatorIrToJsonSchema(inner),
+            required: declaredPathNames.has(name) ? true : !acceptsAbsentIr(validator, "input"),
+            schema: validatorIrToJsonSchema(inner, "input"),
         });
     }
 
@@ -77,7 +77,7 @@ const buildParameters = (route: HttpRouteIR): OpenApiParameter[] => {
 const successResponse = (output: ValidatorIR | undefined): Record<string, unknown> => {
     if (output) {
         return {
-            content: { "application/json": { schema: validatorIrToJsonSchema(output) } },
+            content: { "application/json": { schema: validatorIrToJsonSchema(output, "output") } },
             description: "Successful response.",
         };
     }
@@ -110,7 +110,7 @@ const httpRouteOperation = (route: HttpRouteIR, tag: string): Record<string, unk
 
     if (Object.keys(route.body).length > 0) {
         operation.requestBody = {
-            content: { "application/json": { schema: objectSchema(route.body) } },
+            content: { "application/json": { schema: objectSchema(route.body, "input") } },
             required: true,
         };
     }
@@ -139,7 +139,7 @@ const rpcOperation = (definition: FunctionIR, tag: string): { operation: Record<
     const requestSchema: JsonSchema = {
         additionalProperties: false,
         properties: {
-            args: objectSchema(definition.args),
+            args: objectSchema(definition.args, "input"),
             functionPath: { const: functionPath, type: "string" },
             shardKey: { description: "Optional shard key; omitted routes to the default shard.", type: "string" },
         },
@@ -271,7 +271,7 @@ const restOperation = (definition: FunctionIR, tag: string): { method: "get" | "
     };
 
     if (isQuery) {
-        // A query's args ride the query string; each becomes an optional query parameter.
+        // A query's args ride the query string; each becomes a query parameter, required unless the arg may be absent.
         const parameters = Object.entries(definition.args).map(([name, validator]) => {
             const inner = unwrapOptional(validator);
 
@@ -279,8 +279,8 @@ const restOperation = (definition: FunctionIR, tag: string): { method: "get" | "
                 description: `Argument \`${name}\` (JSON-encoded for non-string values).`,
                 in: "query" as const,
                 name,
-                required: validator.kind !== "optional",
-                schema: validatorIrToJsonSchema(inner),
+                required: !acceptsAbsentIr(validator, "input"),
+                schema: validatorIrToJsonSchema(inner, "input"),
             };
         });
 
@@ -292,7 +292,7 @@ const restOperation = (definition: FunctionIR, tag: string): { method: "get" | "
     }
 
     operation.requestBody = {
-        content: { "application/json": { schema: objectSchema(definition.args) } },
+        content: { "application/json": { schema: objectSchema(definition.args, "input") } },
         required: Object.keys(definition.args).length > 0,
     };
 

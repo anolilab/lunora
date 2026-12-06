@@ -353,19 +353,19 @@ describe("v.sensitive — JSON Schema", () => {
     it("emits writeOnly and format password on a plain string", () => {
         expect.assertions(1);
 
-        expect(toJsonSchema(v.sensitive(v.string()))).toStrictEqual({ format: "password", type: "string", writeOnly: true });
+        expect(toJsonSchema(v.sensitive(v.string()), "output")).toStrictEqual({ format: "password", type: "string", writeOnly: true });
     });
 
     it("keeps an existing string format and still marks the node writeOnly", () => {
         expect.assertions(1);
 
-        expect(toJsonSchema(v.sensitive(v.string().email()))).toMatchObject({ format: "email", type: "string", writeOnly: true });
+        expect(toJsonSchema(v.sensitive(v.string().email()), "output")).toMatchObject({ format: "email", type: "string", writeOnly: true });
     });
 
     it("applies writeOnly under nullable without wrapping the flag outside the anyOf", () => {
         expect.assertions(1);
 
-        expect(toJsonSchema(v.sensitive(v.string()).nullable())).toStrictEqual({
+        expect(toJsonSchema(v.sensitive(v.string()).nullable(), "output")).toStrictEqual({
             anyOf: [{ format: "password", type: "string", writeOnly: true }, { type: "null" }],
         });
     });
@@ -382,7 +382,7 @@ describe("v.sensitive — JSON Schema", () => {
     it("leaves an unmarked validator's schema unchanged", () => {
         expect.assertions(1);
 
-        expect(toJsonSchema(v.string())).toStrictEqual({ type: "string" });
+        expect(toJsonSchema(v.string(), "output")).toStrictEqual({ type: "string" });
     });
 });
 
@@ -440,16 +440,16 @@ describe("v.sensitive — a literal's value is not published", () => {
         expect(token.parse("secret-token")).toBe("secret-token");
         expect(error.message).toBe("Expected literal at <root>, received string");
         expect(error.received).toBe("string");
-        expect(toJsonSchema(token)).toStrictEqual({ format: "password", type: "string", writeOnly: true });
+        expect(toJsonSchema(token, "output")).toStrictEqual({ format: "password", type: "string", writeOnly: true });
         expect(argsToJsonSchema({ token }).properties).toStrictEqual({ token: { format: "password", type: "string", writeOnly: true } });
     });
 
     it("publishes no literal value nested in a sensitive object, array or record", () => {
         expect.assertions(3);
 
-        expect(JSON.stringify(toJsonSchema(v.sensitive(v.object({ pin: v.literal("1234") }))))).not.toContain("1234");
-        expect(JSON.stringify(toJsonSchema(v.sensitive(v.array(v.literal("1234")))))).not.toContain("1234");
-        expect(JSON.stringify(toJsonSchema(v.sensitive(v.record(v.string(), v.literal("1234")))))).not.toContain("1234");
+        expect(JSON.stringify(toJsonSchema(v.sensitive(v.object({ pin: v.literal("1234") })), "output"))).not.toContain("1234");
+        expect(JSON.stringify(toJsonSchema(v.sensitive(v.array(v.literal("1234"))), "output"))).not.toContain("1234");
+        expect(JSON.stringify(toJsonSchema(v.sensitive(v.record(v.string(), v.literal("1234"))), "output"))).not.toContain("1234");
     });
 
     it("publishes no literal value under an optional sensitive literal argument", () => {
@@ -463,7 +463,7 @@ describe("v.sensitive — a literal's value is not published", () => {
     it("publishes no literal value under a sensitive union of literals either", () => {
         expect.assertions(1);
 
-        expect(toJsonSchema(v.sensitive(v.union(v.literal("alpha"), v.literal("beta"))))).toStrictEqual({
+        expect(toJsonSchema(v.sensitive(v.union(v.literal("alpha"), v.literal("beta"))), "output")).toStrictEqual({
             anyOf: [
                 { format: "password", type: "string", writeOnly: true },
                 { format: "password", type: "string", writeOnly: true },

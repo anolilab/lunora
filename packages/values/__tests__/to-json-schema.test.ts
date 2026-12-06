@@ -11,35 +11,35 @@ describe("toJsonSchema", () => {
         it("maps the primitive kinds", () => {
             expect.assertions(4);
 
-            expect(toJsonSchema(v.string())).toStrictEqual({ type: "string" });
-            expect(toJsonSchema(v.number())).toStrictEqual({ type: "number" });
-            expect(toJsonSchema(v.boolean())).toStrictEqual({ type: "boolean" });
-            expect(toJsonSchema(v.null())).toStrictEqual({ type: "null" });
+            expect(toJsonSchema(v.string(), "output")).toStrictEqual({ type: "string" });
+            expect(toJsonSchema(v.number(), "output")).toStrictEqual({ type: "number" });
+            expect(toJsonSchema(v.boolean(), "output")).toStrictEqual({ type: "boolean" });
+            expect(toJsonSchema(v.null(), "output")).toStrictEqual({ type: "null" });
         });
 
         it("carries bigint as an int64 decimal string", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.bigint())).toStrictEqual({ format: "int64", type: "string" });
+            expect(toJsonSchema(v.bigint(), "output")).toStrictEqual({ format: "int64", type: "string" });
         });
 
         it("schemas date and timestamp as epoch-millisecond integers", () => {
             expect.assertions(2);
 
-            expect(toJsonSchema(v.date())).toStrictEqual({ description: "epoch milliseconds (date)", type: "integer" });
-            expect(toJsonSchema(v.timestamp())).toStrictEqual({ description: "epoch milliseconds (timestamp)", type: "integer" });
+            expect(toJsonSchema(v.date(), "output")).toStrictEqual({ description: "epoch milliseconds (date)", type: "integer" });
+            expect(toJsonSchema(v.timestamp(), "output")).toStrictEqual({ description: "epoch milliseconds (timestamp)", type: "integer" });
         });
 
         it("schemas bytes as base64-encoded string", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.bytes())).toStrictEqual({ contentEncoding: "base64", description: "binary (ArrayBuffer)", type: "string" });
+            expect(toJsonSchema(v.bytes(), "output")).toStrictEqual({ contentEncoding: "base64", description: "binary (ArrayBuffer)", type: "string" });
         });
 
         it("represents any as the empty (anything) schema", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.any())).toStrictEqual({});
+            expect(toJsonSchema(v.any(), "output")).toStrictEqual({});
         });
     });
 
@@ -47,20 +47,20 @@ describe("toJsonSchema", () => {
         it("annotates an id with its target table", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.id("users"))).toStrictEqual({ description: 'Id<"users">', type: "string", "x-lunora-table": "users" });
+            expect(toJsonSchema(v.id("users"), "output")).toStrictEqual({ description: 'Id<"users">', type: "string", "x-lunora-table": "users" });
         });
 
         it("emits a const for a literal", () => {
             expect.assertions(2);
 
-            expect(toJsonSchema(v.literal("admin"))).toStrictEqual({ const: "admin" });
-            expect(toJsonSchema(v.literal(42))).toStrictEqual({ const: 42 });
+            expect(toJsonSchema(v.literal("admin"), "output")).toStrictEqual({ const: "admin" });
+            expect(toJsonSchema(v.literal(42), "output")).toStrictEqual({ const: 42 });
         });
 
         it("marks a storage key as a string with the lunora-storage extension", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.storage())).toStrictEqual({ description: "storage object key", type: "string", "x-lunora-storage": true });
+            expect(toJsonSchema(v.storage(), "output")).toStrictEqual({ description: "storage object key", type: "string", "x-lunora-storage": true });
         });
     });
 
@@ -68,13 +68,13 @@ describe("toJsonSchema", () => {
         it("maps an array to items", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.array(v.string()))).toStrictEqual({ items: { type: "string" }, type: "array" });
+            expect(toJsonSchema(v.array(v.string()), "output")).toStrictEqual({ items: { type: "string" }, type: "array" });
         });
 
         it("maps a record to additionalProperties", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.record(v.string(), v.number()))).toStrictEqual({
+            expect(toJsonSchema(v.record(v.string(), v.number()), "output")).toStrictEqual({
                 additionalProperties: { type: "number" },
                 propertyNames: { type: "string" },
                 type: "object",
@@ -84,7 +84,7 @@ describe("toJsonSchema", () => {
         it("maps a union to anyOf", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.union(v.string(), v.number()))).toStrictEqual({ anyOf: [{ type: "string" }, { type: "number" }] });
+            expect(toJsonSchema(v.union(v.string(), v.number()), "output")).toStrictEqual({ anyOf: [{ type: "string" }, { type: "number" }] });
         });
 
         it("expands a nested object, listing only non-optional keys as required", () => {
@@ -96,6 +96,7 @@ describe("toJsonSchema", () => {
                     name: v.string(),
                     tags: v.array(v.string()),
                 }),
+                "output",
             );
 
             expect(schema).toStrictEqual({
@@ -112,7 +113,7 @@ describe("toJsonSchema", () => {
         it("recurses through deeply nested shapes", () => {
             expect.assertions(1);
 
-            const schema = toJsonSchema(v.object({ author: v.object({ id: v.id("users") }) }));
+            const schema = toJsonSchema(v.object({ author: v.object({ id: v.id("users") }) }), "output");
 
             expect(schema).toStrictEqual({
                 properties: {
@@ -132,7 +133,7 @@ describe("toJsonSchema", () => {
         it("widens a nullable validator to also accept null", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.string().nullable())).toStrictEqual({ anyOf: [{ type: "string" }, { type: "null" }] });
+            expect(toJsonSchema(v.string().nullable(), "output")).toStrictEqual({ anyOf: [{ type: "string" }, { type: "null" }] });
         });
     });
 
@@ -140,7 +141,10 @@ describe("toJsonSchema", () => {
         it("merges a .check() schema fragment onto the node", () => {
             expect.assertions(1);
 
-            const schema = toJsonSchema(v.string().check((s) => s.length > 0, { message: "non-empty", schema: { minLength: 1 } }));
+            const schema = toJsonSchema(
+                v.string().check((s) => s.length > 0, { message: "non-empty", schema: { minLength: 1 } }),
+                "output",
+            );
 
             expect(schema).toStrictEqual({ minLength: 1, type: "string" });
         });
@@ -148,7 +152,12 @@ describe("toJsonSchema", () => {
         it("ignores a predicate-only .check() (stays opaque)", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.string().check((s) => s.length > 0, "non-empty"))).toStrictEqual({ type: "string" });
+            expect(
+                toJsonSchema(
+                    v.string().check((s) => s.length > 0, "non-empty"),
+                    "output",
+                ),
+            ).toStrictEqual({ type: "string" });
         });
 
         it("composes multiple .check() fragments, later keys winning on conflict", () => {
@@ -159,6 +168,7 @@ describe("toJsonSchema", () => {
                     .number()
                     .check((n) => n >= 0, { schema: { minimum: 0 } })
                     .check((n) => n <= 100, { schema: { maximum: 100, minimum: 1 } }),
+                "output",
             );
 
             expect(schema).toStrictEqual({ maximum: 100, minimum: 1, type: "number" });
@@ -167,7 +177,7 @@ describe("toJsonSchema", () => {
         it("reflects .meta() description and schema", () => {
             expect.assertions(1);
 
-            const schema = toJsonSchema(v.string().meta({ description: "a slug", schema: { pattern: "^[a-z]+$" } }));
+            const schema = toJsonSchema(v.string().meta({ description: "a slug", schema: { pattern: "^[a-z]+$" } }), "output");
 
             expect(schema).toStrictEqual({ description: "a slug", pattern: "^[a-z]+$", type: "string" });
         });
@@ -180,6 +190,7 @@ describe("toJsonSchema", () => {
                     .string()
                     .check((s) => s.length > 0, { schema: { minLength: 1 } })
                     .nullable(),
+                "output",
             );
 
             expect(schema).toStrictEqual({ anyOf: [{ minLength: 1, type: "string" }, { type: "null" }] });
@@ -221,7 +232,7 @@ describe("literal const carrier", () => {
 
         // The `typeof value === "bigint"` branch of validatorReader.literalSchema —
         // JSON Schema `const` must be JSON-serializable, so a bigint is stringified.
-        expect(toJsonSchema(v.literal(9_007_199_254_740_993n))).toStrictEqual({ const: "9007199254740993", format: "int64", type: "string" });
+        expect(toJsonSchema(v.literal(9_007_199_254_740_993n), "output")).toStrictEqual({ const: "9007199254740993", format: "int64", type: "string" });
     });
 });
 
@@ -233,7 +244,7 @@ describe("metaOf fallback", () => {
         // validator-shaped node carrying only a `kind` and no `_meta`.
         const metaless = { kind: "any" } as unknown as Validator;
 
-        expect(toJsonSchema(metaless)).toStrictEqual({});
+        expect(toJsonSchema(metaless, "output")).toStrictEqual({});
     });
 });
 
@@ -244,6 +255,7 @@ describe("jsonSchemaFromNode over an IR-style reader", () => {
     const makeReader = (): SchemaNodeReader<{ kind: ValidatorKind }> => {
         return {
             constraints: () => undefined,
+            fromAcceptsAbsent: (_node, side) => side === "input",
             inner: () => undefined,
             isNullable: () => false,
             sensitive: () => false,
@@ -266,7 +278,7 @@ describe("jsonSchemaFromNode over an IR-style reader", () => {
 
         const node: { kind: ValidatorKind } = { kind: "array" };
 
-        expect(jsonSchemaFromNode(node, makeReader())).toStrictEqual({ items: {}, type: "array" });
+        expect(jsonSchemaFromNode(node, makeReader(), "output")).toStrictEqual({ items: {}, type: "array" });
     });
 
     it("maps an optional node with an absent inner child to an empty schema", () => {
@@ -274,7 +286,7 @@ describe("jsonSchemaFromNode over an IR-style reader", () => {
 
         const node: { kind: ValidatorKind } = { kind: "optional" };
 
-        expect(jsonSchemaFromNode(node, makeReader())).toStrictEqual({});
+        expect(jsonSchemaFromNode(node, makeReader(), "output")).toStrictEqual({});
     });
 
     it("maps a record node with an absent value child to open additionalProperties", () => {
@@ -282,7 +294,7 @@ describe("jsonSchemaFromNode over an IR-style reader", () => {
 
         const node: { kind: ValidatorKind } = { kind: "record" };
 
-        expect(jsonSchemaFromNode(node, makeReader())).toStrictEqual({ additionalProperties: {}, type: "object" });
+        expect(jsonSchemaFromNode(node, makeReader(), "output")).toStrictEqual({ additionalProperties: {}, type: "object" });
     });
 
     it("falls back to the empty schema for an unknown kind (default case)", () => {
@@ -292,7 +304,16 @@ describe("jsonSchemaFromNode over an IR-style reader", () => {
         const reader = makeReader();
         const node: { kind: ValidatorKind } = { kind: "totally-unknown" as ValidatorKind };
 
-        expect(jsonSchemaFromNode<{ kind: ValidatorKind }>(node, reader)).toStrictEqual({});
+        expect(jsonSchemaFromNode<{ kind: ValidatorKind }>(node, reader, "output")).toStrictEqual({});
+    });
+
+    it("asks the reader whether a from node may be absent, per side", () => {
+        expect.assertions(2);
+
+        const shape: Record<string, { kind: ValidatorKind }> = { filled: { kind: "from" } };
+
+        expect(objectSchemaFromNodes(shape, makeReader(), "input")).toStrictEqual({ properties: { filled: {} }, required: [], type: "object" });
+        expect(objectSchemaFromNodes(shape, makeReader(), "output")).toStrictEqual({ properties: { filled: {} }, required: ["filled"], type: "object" });
     });
 
     it("objectSchemaFromNodes lists every non-optional key as required", () => {
@@ -300,7 +321,7 @@ describe("jsonSchemaFromNode over an IR-style reader", () => {
 
         const reader: SchemaNodeReader<{ kind: ValidatorKind }> = makeReader();
         const shape: Record<string, { kind: ValidatorKind }> = { flag: { kind: "boolean" }, maybe: { kind: "optional" } };
-        const schema: JsonSchema = objectSchemaFromNodes(shape, reader);
+        const schema: JsonSchema = objectSchemaFromNodes(shape, reader, "output");
 
         expect(schema).toStrictEqual({
             properties: { flag: { type: "boolean" }, maybe: {} },
@@ -326,7 +347,7 @@ describe("schema agrees with the runtime parser", () => {
         const validator = v.object({ a: v.string() });
 
         expect(validator.safeParse({ a: "x", b: 1 }).ok).toBe(true);
-        expect(toJsonSchema(validator)).toStrictEqual({
+        expect(toJsonSchema(validator, "output")).toStrictEqual({
             properties: { a: { type: "string" } },
             required: ["a"],
             type: "object",
@@ -354,8 +375,8 @@ describe("schema agrees with the runtime parser", () => {
         // payload, and `v.literal(5n)`'s own `const` — so the schema says string
         // too, exactly as `bytes` already says base64 string for an ArrayBuffer.
         expect(v.bigint().safeParse(5).ok).toBe(false);
-        expect(toJsonSchema(v.bigint())).toStrictEqual({ format: "int64", type: "string" });
-        expect(toJsonSchema(v.literal(5n))).toStrictEqual({ const: "5", format: "int64", type: "string" });
+        expect(toJsonSchema(v.bigint(), "output")).toStrictEqual({ format: "int64", type: "string" });
+        expect(toJsonSchema(v.literal(5n), "output")).toStrictEqual({ const: "5", format: "int64", type: "string" });
     });
 
     it("reflects a record's key constraint the parser enforces", () => {
@@ -366,10 +387,38 @@ describe("schema agrees with the runtime parser", () => {
         const validator = v.record(v.string().pattern(/^k_/u), v.number());
 
         expect(validator.safeParse({ nope: 1 }).ok).toBe(false);
-        expect(toJsonSchema(validator)).toStrictEqual({
+        expect(toJsonSchema(validator, "output")).toStrictEqual({
             additionalProperties: { type: "number" },
             propertyNames: { pattern: "^k_", type: "string" },
             type: "object",
         });
+    });
+});
+
+describe("a v.from field's optionality", () => {
+    /** Fills an absent value with `"x"`; refuses anything but a string otherwise. */
+    const standard = (fillsAbsent: boolean) => {
+        return {
+            "~standard": {
+                validate: (value: unknown) => {
+                    if (value === undefined && fillsAbsent) {
+                        return { value: "x" };
+                    }
+
+                    return typeof value === "string" ? { value } : { issues: [{ message: "expected a string" }] };
+                },
+                vendor: "test",
+                version: 1 as const,
+            },
+        };
+    };
+
+    it("lets a caller omit a defaulting schema but always hands it back", () => {
+        expect.assertions(2);
+
+        const shape = { filled: v.from(standard(true)), strict: v.from(standard(false)) };
+
+        expect(argsToJsonSchema(shape).required).toStrictEqual(["strict"]);
+        expect(toJsonSchema(v.object(shape), "output").required).toStrictEqual(["filled", "strict"]);
     });
 });

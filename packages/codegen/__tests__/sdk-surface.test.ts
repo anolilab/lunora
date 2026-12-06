@@ -74,7 +74,7 @@ describe("generated SDKs over the sdk-surface spec", () => {
     ])("finds a v.bigint() at the %s position", (_, validator) => {
         expect.assertions(1);
 
-        expect(hasUnrepresentableWireType(toJsonSchema(validator))).toBe(true);
+        expect(hasUnrepresentableWireType(toJsonSchema(validator, "input"))).toBe(true);
     });
 
     it.each(Object.keys(SDK_TARGETS))("%s: generates no typed model for a bigint argument or result", async (language) => {

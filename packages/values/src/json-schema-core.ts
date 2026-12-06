@@ -10,6 +10,13 @@ interface JsonSchema {
 }
 
 /**
+ * Which side of a value a schema describes: `input` is what a caller sends (args,
+ * request bodies, inserts), `output` what a reader receives (responses, rows).
+ * They differ only under a `v.from(...)` schema that defaults or transforms.
+ */
+type SchemaSide = "input" | "output";
+
+/**
  * Structural reader over a validator-like node. The shared mapping algorithm
  * ({@link jsonSchemaFromNode}) is parameterized by this interface so the same
  * switch/recursion serves both inputs Lunora maps to JSON Schema: the runtime
@@ -32,6 +39,15 @@ interface SchemaNodeReader<TNode> {
      * silently weaken — the schema.
      */
     constraints: (node: TNode) => JsonSchema | undefined;
+
+    /**
+     * Whether a `from` node (a wrapped Standard Schema) accepts its field absent
+     * on `side`. The mapper cannot see through the wrapped schema, so the reader
+     * answers: the runtime asks the schema, the IR reads what the checker saw.
+     * A defaulting schema differs by side — a caller may omit the field, and a
+     * reader always finds it filled.
+     */
+    fromAcceptsAbsent: (node: TNode, side: SchemaSide) => boolean;
 
     /** Inner child of an `array`/`optional` node. May be absent on the IR side. */
     inner: (node: TNode) => TNode | undefined;
@@ -142,7 +158,7 @@ const markSensitive = (schema: JsonSchema): JsonSchema => {
  * node widens to also accept `null`; constraints describe the underlying value,
  * so they ride inside the non-null branch rather than on the wrapping `anyOf`.
  */
-const jsonSchemaFromNode = <TNode>(node: TNode, reader: SchemaNodeReader<TNode>): JsonSchema => {
+const jsonSchemaFromNode = <TNode>(node: TNode, reader: SchemaNodeReader<TNode>, side: SchemaSide): JsonSchema => {
     const base = ((): JsonSchema => {
         switch (reader.kind(node)) {
             case "any": {
@@ -152,7 +168,7 @@ const jsonSchemaFromNode = <TNode>(node: TNode, reader: SchemaNodeReader<TNode>)
             case "array": {
                 const inner = reader.inner(node);
 
-                return { items: inner === undefined ? {} : jsonSchemaFromNode(inner, reader), type: "array" };
+                return { items: inner === undefined ? {} : jsonSchemaFromNode(inner, reader, side), type: "array" };
             }
             case "bigint": {
                 // A DECIMAL STRING, not a JSON number. `type: "integer"`
@@ -206,14 +222,14 @@ const jsonSchemaFromNode = <TNode>(node: TNode, reader: SchemaNodeReader<TNode>)
             }
             case "object": {
                 // eslint-disable-next-line @typescript-eslint/no-use-before-define -- objectSchemaFromNodes is mutually recursive with this mapper
-                return objectSchemaFromNodes(reader.shape(node), reader);
+                return objectSchemaFromNodes(reader.shape(node), reader, side);
             }
             case "optional": {
                 // Optionality is expressed in the parent's `required` list; a standalone
                 // optional just unwraps to its inner schema.
                 const inner = reader.inner(node);
 
-                return inner === undefined ? {} : jsonSchemaFromNode(inner, reader);
+                return inner === undefined ? {} : jsonSchemaFromNode(inner, reader, side);
             }
             case "record": {
                 const value = reader.valueChild(node);
@@ -224,8 +240,8 @@ const jsonSchemaFromNode = <TNode>(node: TNode, reader: SchemaNodeReader<TNode>)
                 const key = reader.keyChild(node);
 
                 return {
-                    additionalProperties: value === undefined ? {} : jsonSchemaFromNode(value, reader),
-                    ...(key === undefined ? {} : { propertyNames: jsonSchemaFromNode(key, reader) }),
+                    additionalProperties: value === undefined ? {} : jsonSchemaFromNode(value, reader, side),
+                    ...(key === undefined ? {} : { propertyNames: jsonSchemaFromNode(key, reader, side) }),
                     type: "object",
                 };
             }
@@ -239,7 +255,7 @@ const jsonSchemaFromNode = <TNode>(node: TNode, reader: SchemaNodeReader<TNode>)
                 return { description: "epoch milliseconds (timestamp)", type: "integer" };
             }
             case "union": {
-                return { anyOf: reader.members(node).map((member) => jsonSchemaFromNode(member, reader)) };
+                return { anyOf: reader.members(node).map((member) => jsonSchemaFromNode(member, reader, side)) };
             }
             default: {
                 return {};
@@ -273,16 +289,23 @@ const jsonSchemaFromNode = <TNode>(node: TNode, reader: SchemaNodeReader<TNode>)
  * generated `_generated/api.ts` argument types, the emitted OpenAPI/OpenRPC
  * specs, and `Infer`'s `undefined extends …` optionality rule all answer this
  * one question the same way.
+ *
+ * The answer depends on `side` only under a `v.from(...)` schema: one that
+ * defaults takes the field absent from a caller but never hands it back absent.
  * @returns `true` when an absent value parses.
  */
-const acceptsAbsent = <TNode>(node: TNode, reader: SchemaNodeReader<TNode>): boolean => {
+const acceptsAbsent = <TNode>(node: TNode, reader: SchemaNodeReader<TNode>, side: SchemaSide): boolean => {
     const kind = reader.kind(node);
 
     if (kind === "any" || kind === "optional") {
         return true;
     }
 
-    return kind === "union" && reader.members(node).some((member) => acceptsAbsent(member, reader));
+    if (kind === "from") {
+        return reader.fromAcceptsAbsent(node, side);
+    }
+
+    return kind === "union" && reader.members(node).some((member) => acceptsAbsent(member, reader, side));
 };
 
 /**
@@ -297,14 +320,14 @@ const acceptsAbsent = <TNode>(node: TNode, reader: SchemaNodeReader<TNode>): boo
  * `required` lists every key whose field cannot be absent — see
  * {@link acceptsAbsent}.
  */
-const objectSchemaFromNodes = <TNode>(shape: Record<string, TNode>, reader: SchemaNodeReader<TNode>): JsonSchema => {
+const objectSchemaFromNodes = <TNode>(shape: Record<string, TNode>, reader: SchemaNodeReader<TNode>, side: SchemaSide): JsonSchema => {
     const properties: Record<string, JsonSchema> = {};
     const required: string[] = [];
 
     for (const [key, child] of Object.entries(shape)) {
-        properties[key] = jsonSchemaFromNode(child, reader);
+        properties[key] = jsonSchemaFromNode(child, reader, side);
 
-        if (!acceptsAbsent(child, reader)) {
+        if (!acceptsAbsent(child, reader, side)) {
             required.push(key);
         }
     }
@@ -312,5 +335,5 @@ const objectSchemaFromNodes = <TNode>(shape: Record<string, TNode>, reader: Sche
     return { properties, required, type: "object" };
 };
 
-export type { JsonSchema, SchemaNodeReader };
+export type { JsonSchema, SchemaNodeReader, SchemaSide };
 export { acceptsAbsent, jsonSchemaFromNode, objectSchemaFromNodes };
