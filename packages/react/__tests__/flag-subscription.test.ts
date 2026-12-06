@@ -104,37 +104,76 @@ describe(subscribeFlag, () => {
         expect(set).toHaveBeenLastCalledWith(fallback);
     });
 
-    it("passes a value equal to the default through without running the schema", () => {
+    it("runs the schema on a value equal to the default, so a transform still applies", () => {
         expect.hasAssertions();
 
-        const validate = vi.fn<(value: unknown) => SchemaResult>(() => {
-            return { issues: [{ message: "the default is an output, not an input" }] };
-        });
         const fake = createClient();
         const set = vi.fn<(value: Layout) => void>();
 
-        subscribeFlag(fake.client, { default: fallback, key: "layout", schema: schemaOf(validate) }, set);
+        subscribeFlag(fake.client, { default: { columns: 3, wide: false }, key: "layout", schema: layoutSchema }, set);
+        fake.emit({ columns: 3, wide: false });
+
+        expect(set).toHaveBeenLastCalledWith({ columns: 3, wide: true });
+    });
+
+    it("resolves the default without a log line when the schema rejects a value equal to it", () => {
+        expect.hasAssertions();
+
+        // The wire cannot tell a configured value from a missing flag's default, and the default is an output.
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        const fake = createClient();
+        const set = vi.fn<(value: Layout) => void>();
+        const rejecting = schemaOf(() => {
+            return { issues: [{ message: "the default is an output, not an input" }] };
+        });
+
+        subscribeFlag(fake.client, { default: fallback, key: "layout", schema: rejecting }, set);
         fake.emit({ columns: 1, wide: false });
 
-        expect(validate).not.toHaveBeenCalled();
         expect(set).toHaveBeenLastCalledWith(fallback);
+        expect(log).not.toHaveBeenCalled();
     });
 
     it("treats a default with an undefined field as equal to its decoded form", () => {
         expect.hasAssertions();
 
         // JSON drops `undefined` fields, so the wire never carries one; `ctx.flags.object` already agrees.
-        const validate = vi.fn<(value: unknown) => SchemaResult>(() => {
-            return { issues: [{ message: "the default is an output, not an input" }] };
-        });
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
         const fake = createClient();
         const set = vi.fn<(value: Layout) => void>();
+        const rejecting = schemaOf(() => {
+            return { issues: [{ message: "the default is an output, not an input" }] };
+        });
         const withHole = { columns: 1, note: undefined, wide: false } as Layout;
 
-        subscribeFlag(fake.client, { default: withHole, key: "layout", schema: schemaOf(validate) }, set);
+        subscribeFlag(fake.client, { default: withHole, key: "layout", schema: rejecting }, set);
         fake.emit({ columns: 1, wide: false });
 
-        expect(validate).not.toHaveBeenCalled();
+        expect(set).toHaveBeenLastCalledWith(withHole);
+        expect(log).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["undefined", undefined],
+        ["null", null],
+        ["a string", "ok"],
+        ["an object with neither issues nor value", {}],
+    ])("resolves the default, never throws, when an async schema resolves %s", async (_label, result) => {
+        expect.hasAssertions();
+
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        const fake = createClient();
+        const set = vi.fn<(value: Layout) => void>();
+        const pending = Promise.resolve(result as never);
+
+        subscribeFlag(fake.client, { default: fallback, key: "layout", schema: schemaOf(() => pending) }, set);
+        fake.emit({ columns: 3 });
+
+        await pending;
+        await Promise.resolve();
+
+        expect(set).toHaveBeenLastCalledWith(fallback);
     });
 
     it("does not take a different non-plain object for the default", () => {

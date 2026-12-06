@@ -113,10 +113,13 @@ interface FlagSubscription<T extends FlagValue> {
  *
  * With a `schema`, a pushed value that fails it (or makes it throw) resolves
  * `default` too and is logged, through the same check as `ctx.flags.object` (`shared/flag-schema.ts`). A value equal
- * to `default` skips the schema: the server hands the default back for a missing
- * flag, and the default is an output a transforming schema may reject. An async
- * verdict is dropped once a newer push, an error or the unsubscribe overtakes
- * it, so a slow check never overwrites a later value.
+ * to `default` is checked as well: the wire carries only the value, so a configured
+ * value that matches the default cannot be told from the default the server hands
+ * back for a missing flag, and skipping the schema would bypass its transforms. If
+ * the schema rejects such a value (the default is an output a transforming schema may
+ * not accept) the caller gets `default` without a log line, since the two are the
+ * same value. An async verdict is dropped once a newer push, an error or the
+ * unsubscribe overtakes it, so a slow check never overwrites a later value.
  *
  * The caller owns its own SSR guard and reactive write-back; see the file
  * header.
@@ -133,12 +136,13 @@ const subscribeFlag = <T extends FlagValue>(client: FlagClient, args: FlagSubscr
     const receive = (next: FlagValue): void => {
         generation += 1;
 
-        if (schema === undefined || isFlagDefault(next, fallback)) {
+        if (schema === undefined) {
             set(next as T);
 
             return;
         }
 
+        const isDefault = isFlagDefault(next, fallback);
         const current = generation;
         const settle = (verdict: FlagSchemaVerdict<T>): void => {
             if (current !== generation) {
@@ -147,6 +151,8 @@ const subscribeFlag = <T extends FlagValue>(client: FlagClient, args: FlagSubscr
 
             if (verdict.ok) {
                 set(verdict.value);
+            } else if (isDefault) {
+                set(fallback);
             } else {
                 reject(verdict.message);
             }

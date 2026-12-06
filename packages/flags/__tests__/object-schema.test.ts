@@ -1,6 +1,6 @@
 import type { Provider } from "@openfeature/server-sdk";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import { defineFlags } from "../src/define-flags";
 import { createFlags, resetFlags } from "../src/flags";
@@ -28,6 +28,13 @@ const layoutSchema = make<Layout>((value) => {
     return typeof input.columns === "number" ? { value: { columns: input.columns } } : { issues: [{ message: "columns must be a number" }] };
 });
 
+// What a `@lunora/values` optional field infers: guards that an optional key still satisfies the reader's JSON constraint.
+type Sparse = { bar: string; foo?: number };
+
+const sparseSchema = make<Sparse>((value) => {
+    return { value: value as Sparse };
+});
+
 const flagsFor = (map: Record<string, MemoryFlagValue>) => {
     const logger = { debug: vi.fn<() => void>(), error: vi.fn<() => void>(), info: vi.fn<() => void>(), warn: vi.fn<() => void>() };
     return { flags: createFlags(defineFlags({ logger, provider: memoryProvider(map) }), {}), logger };
@@ -36,6 +43,19 @@ const flagsFor = (map: Record<string, MemoryFlagValue>) => {
 describe("object flag schema", () => {
     afterEach(async () => {
         await resetFlags();
+    });
+
+    it("accepts a schema whose output has an optional field, and infers it", async () => {
+        expect.assertions(2);
+
+        const { flags } = flagsFor({ sparse: { bar: "b", foo: 1 } });
+        const read = flags.object("sparse", { bar: "" }, undefined, { schema: sparseSchema });
+        const details = flags.details.object("sparse", { bar: "" }, undefined, { schema: sparseSchema });
+
+        expectTypeOf(read).toEqualTypeOf<Promise<Sparse>>();
+
+        await expect(read).resolves.toStrictEqual({ bar: "b", foo: 1 });
+        await expect(details).resolves.toMatchObject({ value: { bar: "b", foo: 1 } });
     });
 
     it("returns the schema output for a valid value", async () => {
@@ -131,6 +151,34 @@ describe("object flag schema", () => {
         expect(validate).not.toHaveBeenCalled();
     });
 
+    it("runs a transforming schema on a configured value that equals the caller's default", async () => {
+        expect.assertions(1);
+
+        const doubling = make<Layout>((value) => {
+            return { value: { columns: (value as Layout).columns * 10 } };
+        });
+        const { flags } = flagsFor({ layout: { columns: 2 } });
+
+        await expect(flags.object("layout", { columns: 2 }, undefined, { schema: doubling })).resolves.toStrictEqual({ columns: 20 });
+    });
+
+    it.each([
+        ["undefined", undefined],
+        ["null", null],
+        ["a string", "ok"],
+        ["an object with neither issues nor value", {}],
+        ["issues that are not a list", { issues: "nope" }],
+    ])("resolves the default, never throws, when an async schema resolves %s", async (_label, result) => {
+        expect.assertions(2);
+
+        const malformed = make<Layout>(() => Promise.resolve(result as never));
+        const { flags } = flagsFor({ layout: { columns: 5 } });
+        const details = await flags.details.object("layout", { columns: 2 }, undefined, { schema: malformed });
+
+        expect(details.value).toStrictEqual({ columns: 2 });
+        expect(details.errorCode).toBe("TYPE_MISMATCH");
+    });
+
     it("contains a schema that throws", async () => {
         expect.assertions(2);
 
@@ -144,7 +192,7 @@ describe("object flag schema", () => {
         expect(details.errorMessage).toBe("schema boom");
     });
 
-    it("drops the rejected variant and metadata so exposure logging does not record the wrong arm", async () => {
+    it("drops the rejected variant and metadata from the details the caller receives", async () => {
         expect.assertions(4);
 
         const provider: Provider = {
@@ -172,7 +220,16 @@ describe("object flag schema", () => {
         const validate = vi.fn<(value: unknown) => StandardSchemaV1.Result<Layout>>(() => {
             return { issues: [{ message: "a default must never be validated" }] };
         });
-        const { flags } = flagsFor({ layout: { columns: 2 } });
+        // A provider that answers a missing flag the way the env one does, with a decoded copy of the default.
+        const provider: Provider = {
+            metadata: { name: "decoded-default" },
+            resolveBooleanEvaluation: (_key, value) => Promise.resolve({ reason: "DEFAULT", value }),
+            resolveNumberEvaluation: (_key, value) => Promise.resolve({ reason: "DEFAULT", value }),
+            resolveObjectEvaluation: () => Promise.resolve({ reason: "DEFAULT", value: { columns: 2 } as never }),
+            resolveStringEvaluation: (_key, value) => Promise.resolve({ reason: "DEFAULT", value }),
+            runsOn: "server",
+        };
+        const flags = createFlags(defineFlags({ provider: () => provider }), {});
 
         await flags.object("layout", { columns: 2, note: undefined } as unknown as Layout, undefined, { schema: make(validate) });
 

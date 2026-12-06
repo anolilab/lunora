@@ -167,12 +167,18 @@ const isCallerDefault = (value: FlagValue, defaultValue: unknown): boolean => {
  *
  * Runs per call, AFTER the memo lookup, so the memo holds only the raw provider
  * result and two calls on one key with different schemas never share a verdict.
- * Resolutions that carry the caller's default (an error, or a provider such as
- * the env one handing a missing flag's default back) pass through untouched:
+ * Because it runs after the OpenFeature hooks, those hooks see the provider's
+ * result — including a value this check then rejects.
+ *
+ * A resolution that hands back the caller's default passes through untouched:
  * the default is an OUTPUT value, so running it through a schema that
- * transforms would reject a perfectly good default. That is decided by value,
- * not by `reason`, because providers also report `DEFAULT` for their OWN
- * configured default variant — provider data that must still be checked.
+ * transforms would reject a perfectly good default. That is an error, or reason
+ * `DEFAULT` with a value equal to the default (the env provider's answer for a
+ * missing flag). Equal values under any other reason (`STATIC`,
+ * `TARGETING_MATCH`, ...) are configured data and are checked: structural
+ * equality alone would skip a transforming schema for a configured value that
+ * happens to match the default. The residue is a provider's own `DEFAULT`
+ * variant that equals the caller's default, which is indistinguishable here.
  * A mismatch fails closed with OpenFeature's TYPE_MISMATCH and is logged, since
  * a dashboard edit shipping the wrong shape is otherwise invisible.
  */
@@ -182,7 +188,7 @@ const validateObject = async (
     schema: FlagSchema<JsonValue>,
     logger: Logger | undefined,
 ): Promise<EvaluationDetails<JsonValue>> => {
-    if (details.errorCode !== undefined || details.reason === "ERROR" || isCallerDefault(details.value, defaultValue)) {
+    if (details.errorCode !== undefined || details.reason === "ERROR" || (details.reason === "DEFAULT" && isCallerDefault(details.value, defaultValue))) {
         return { ...details, value: defaultValue };
     }
 

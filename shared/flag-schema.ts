@@ -25,11 +25,27 @@ interface FlagSchema<Output = unknown> {
 
 type FlagSchemaVerdict<Output> = { message: string; ok: false } | { ok: true; value: Output };
 
-const toVerdict = <Output extends FlagValue>(result: FlagSchemaResult<Output>): FlagSchemaVerdict<Output> =>
-    result.issues === undefined ? { ok: true, value: result.value } : { message: result.issues.map((issue) => issue.message).join("; "), ok: false };
+const toVerdict = <Output extends FlagValue>(result: FlagSchemaResult<Output>): FlagSchemaVerdict<Output> => {
+    // `validate` is third-party code, so what it resolves to is not trusted to have the declared
+    // shape: an async one in particular is only checked by the compiler, never at runtime.
+    if (typeof result !== "object" || result === null || (result.issues === undefined && !("value" in result))) {
+        return { message: "the schema returned something that is not a Standard Schema result", ok: false };
+    }
+
+    return result.issues === undefined ? { ok: true, value: result.value } : { message: result.issues.map((issue) => issue.message).join("; "), ok: false };
+};
 
 const toFailure = (error: unknown): FlagSchemaVerdict<never> => {
     return { message: error instanceof Error ? error.message : String(error), ok: false };
+};
+
+// `toVerdict` can still throw on a malformed result (`issues` that is not an array, say).
+const toSafeVerdict = <Output extends FlagValue>(result: FlagSchemaResult<Output>): FlagSchemaVerdict<Output> => {
+    try {
+        return toVerdict(result);
+    } catch (error) {
+        return toFailure(error);
+    }
 };
 
 /**
@@ -47,7 +63,7 @@ const checkFlagSchema = <Output extends FlagValue>(
     try {
         const result = schema["~standard"].validate(value);
 
-        return "then" in result ? result.then(toVerdict, toFailure) : toVerdict(result);
+        return "then" in result ? result.then(toSafeVerdict, toFailure) : toSafeVerdict(result);
     } catch (error) {
         return toFailure(error);
     }

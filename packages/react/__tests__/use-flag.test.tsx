@@ -298,6 +298,53 @@ describe("useFlag with a schema", () => {
     });
 });
 
+describe("useFlag default changes", () => {
+    it("falls back to the current default, not the one captured at subscribe time, when the schema rejects", async () => {
+        expect.hasAssertions();
+
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        const mock = createMockClient();
+        const LayoutView = ({ columns }: { columns: number }): ReactElement => {
+            const layout = useFlag("layout", { columns, wide: false }, { schema: layoutSchema });
+
+            return <div data-testid="flag">{JSON.stringify(layout)}</div>;
+        };
+        const tree = (columns: number): ReactElement => (
+            <LunoraProvider client={mock.asClient}>
+                <LayoutView columns={columns} />
+            </LunoraProvider>
+        );
+
+        const view = render(tree(1));
+
+        await waitFor(() => {
+            expect(mock.subscribe).toHaveBeenCalledTimes(1);
+        });
+
+        view.rerender(tree(5));
+
+        await waitFor(() => {
+            expect(mock.subscribe).toHaveBeenCalledTimes(2);
+        });
+
+        expect(mock.subscribe.mock.calls[1]?.[1]).toStrictEqual({ default: { columns: 5, wide: false }, key: "layout", type: "object" });
+
+        await act(async () => {
+            mock.emit(FLAGS_REF, { columns: "three" });
+        });
+
+        expect(screen.getByTestId("flag").textContent).toBe('{"columns":5,"wide":false}');
+
+        // An equal fresh literal is the same default: no churn.
+        view.rerender(tree(5));
+
+        expect(mock.subscribe).toHaveBeenCalledTimes(2);
+
+        vi.restoreAllMocks();
+    });
+});
+
 describe("useFlags", () => {
     it("opens one subscription per key and resolves each independently", async () => {
         expect.hasAssertions();

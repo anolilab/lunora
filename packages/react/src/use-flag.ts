@@ -54,9 +54,13 @@ const useFlag = <T extends FlagValue>(key: string, defaultValue: T, options: Fla
         setValue(defaultValue);
     }
 
+    // The subscription holds `default` for the server-side fallback and the schema-failure
+    // fallback, so a changed default (same key and kind) must re-subscribe or those keep the
+    // old one. Encoded structurally so an equal fresh object literal does not.
+    const defaultSpec = stableStringify(defaultValue);
+
     // The latest default, read at subscribe time so re-creating an equal default
-    // (a fresh object/array literal) doesn't churn the subscription — the effect
-    // keys off `key`/`type`, which capture every change the server can see.
+    // (a fresh object/array literal) doesn't churn the subscription.
     const latestDefault = useRef(defaultValue);
     const latestSchema = useRef(options.schema);
 
@@ -85,7 +89,7 @@ const useFlag = <T extends FlagValue>(key: string, defaultValue: T, options: Fla
             cancelled = true;
             unsubscribe();
         };
-    }, [client, key, type]);
+    }, [client, key, type, defaultSpec]);
 
     return value;
 };

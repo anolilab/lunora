@@ -12,7 +12,9 @@ export interface FlagObjectOptions<S extends StandardSchemaV1<unknown, JsonValue
      * Standard Schema (Zod, Valibot, ArkType, `@lunora/values`, …) the provider's
      * value must satisfy. On success the caller receives the schema's OUTPUT (so
      * defaults and transforms apply); on failure the caller's `defaultValue` is
-     * returned. The default is never validated, so it must already be an output.
+     * returned. A default the provider hands back for a missing flag is never validated,
+     * so it must already be an output. The check runs after OpenFeature hooks, so a hook
+     * that records exposures still sees the provider's value, including a rejected one.
      */
     schema: S;
 }
