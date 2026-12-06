@@ -299,7 +299,9 @@ const execViaFetch =
     (fetchFunction: ExecFetch, label: string): ContainerExec =>
     async (command, options = {}) => {
         // Checked before the command runs, not after it has already had effects.
-        const request = parseExecRequest({ command, ...options });
+        // `command` last: a stray `command` key on an untyped options object must
+        // not replace the one the caller passed.
+        const request = parseExecRequest({ ...options, command });
 
         if (typeof request === "string") {
             throw new LunoraError("BAD_REQUEST", `${label}: exec ${request}`);

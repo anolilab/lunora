@@ -126,6 +126,17 @@ describe("containerHandle.exec", () => {
         expect(requests[0]!.headers.get("content-type")).toBe("application/json");
     });
 
+    it("sends the positional command even when options carry a `command` key", async () => {
+        expect.assertions(1);
+
+        const { namespace, requests } = execNamespace(() => jsonResponse({ code: 0, stderr: "", stdout: "" }));
+        const containers = createContainerContext({ CONTAINER_RUNNER: namespace }, SPEC);
+
+        await containers.runner!.get("s").exec("ls", { command: "rm" } as never);
+
+        await expect(requests[0]!.json()).resolves.toStrictEqual({ args: [], command: "ls", maxOutputBytes: 1_000_000 });
+    });
+
     it("forwards cwd, env and timeoutMs only when set", async () => {
         expect.assertions(2);
 
@@ -529,6 +540,8 @@ describe("containerHandle.exec", () => {
     it.each([
         ["args as a string", { args: "ls" }, /`args` must be an array of strings/u],
         ["args holding a non-string", { args: ["a", 1] }, /`args` must be an array of strings/u],
+        // eslint-disable-next-line no-sparse-arrays -- the hole is the case under test
+        ["a sparse args array", { args: ["a", , "b"] }, /`args` must be an array of strings/u],
         ["a non-string cwd", { cwd: 5 }, /`cwd` must be a string/u],
         ["an env with a number value", { env: { A: 1 } }, /`env` must be an object of string values/u],
         ["a negative timeoutMs", { timeoutMs: -1 }, /`timeoutMs` must be a finite positive number/u],
