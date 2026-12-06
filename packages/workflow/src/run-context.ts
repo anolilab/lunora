@@ -178,7 +178,11 @@ const createWorkflowRunContext = <Params = Record<string, unknown>>(options: Run
         step: options.step,
     };
 
-    const params = options.params ?? (decodeWorkflowParams(options.event.payload, options.exportName, options.nonRetryableErrorClass) as Readonly<Params>);
+    // Keyed on presence, not value: a schema may resolve the params to `undefined` or `null`.
+    const params =
+        "params" in options
+            ? (options.params as Readonly<Params>)
+            : (decodeWorkflowParams(options.event.payload, options.exportName, options.nonRetryableErrorClass) as Readonly<Params>);
 
     return {
         env: options.env,
