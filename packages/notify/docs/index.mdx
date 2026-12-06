@@ -48,9 +48,21 @@ reference them without restating string literals.
 - `store`: builds the subscription store from `env`. Left out, the facade falls back to
   one non-durable in-memory store per isolate and logs a one-time warning, so set it
   before production.
-- `chat`, `inApp`, `webhook`: `(env) => provider` factories for the single-channel
-  senders (`ctx.notify.chat`, `inApp`, `webhook`). Chat and webhook providers come
-  from `@visulima/notification/providers/*`; the in-app one is `createInAppProvider`
+- `chat`, `webhook`: a config object or an `(env) => config` function for `ctx.notify.chat`
+  and `ctx.notify.webhook`. `chat` wires any of `slack`, `msteams`, `discord`, `telegram` and
+  `googlechat`, each with an optional default `to`; a send passes its own `to` (a tenant's
+  webhook URL or chat id) and, with several services wired, a `provider`. Both sends go through
+  a destination guard: `https` only, no IP literals, the host resolved over DNS-over-HTTPS and
+  refused if any address is private, loopback, link-local or a metadata address, no redirects,
+  a timeout (`timeoutMs`, default 5000) and a response cap (`maxResponseBytes`, default 64 KiB).
+  `allowedHosts` pins the exact hostnames a destination may use and replaces the address
+  check. The circuit breaker is per destination (`breakerKey` overrides the key). A failed
+  receipt carries `reason`: `gone` (404/410), `rejected` (other 4xx, a redirect, a refused
+  destination) or `unavailable` (5xx, 408, 429, timeout, open circuit). A webhook sent with a
+  `secret` is signed `x-lunora-signature: t=<ts>,v1=<HMAC-SHA256(secret, "<ts>.<body>")>`;
+  `signature: { prefix | header }` renames the header, and `verifyWebhookSignature` checks it
+  on the receiving end.
+- `inApp`: an `(env) => provider` factory for `ctx.notify.inApp`, using `createInAppProvider`
   from `@visulima/notification/channels/inapp`. At least one of `webPush` or `fcm` is still required.
 - `allowedPushOrigins`: exact origins a Web Push endpoint may register from. Unset, an
   endpoint must be `https:` with a host that is not private, loopback or link-local; that

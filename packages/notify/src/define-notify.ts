@@ -1,5 +1,26 @@
 import type { NotifyConfig, NotifyDefinition } from "./types";
 
+const assertDestinationConfig = (key: "chat" | "webhook", value: unknown): void => {
+    if (value === undefined || typeof value === "function") {
+        return;
+    }
+
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        throw new TypeError(`defineNotify: \`${key}\` must be a config object or an \`(env) => config\` function`);
+    }
+
+    // `chat` holds one config per service, `webhook` is one config itself.
+    const configs: [string, unknown][] = key === "chat" ? Object.entries(value) : [[key, value]];
+
+    for (const [name, config] of configs) {
+        const { allowedHosts } = (config ?? {}) as { allowedHosts?: unknown };
+
+        if (allowedHosts !== undefined && (!Array.isArray(allowedHosts) || allowedHosts.some((host) => typeof host !== "string"))) {
+            throw new TypeError(`defineNotify: \`${key === "chat" ? `chat.${name}` : key}.allowedHosts\` must be an array of hostnames when provided`);
+        }
+    }
+};
+
 /**
  * Declare the notification channels for a Lunora app. Pure validation +
  * branding — codegen discovers the default export of `lunora/notify.ts`, imports
@@ -31,6 +52,10 @@ const defineNotify = (config: NotifyConfig): NotifyDefinition => {
     if (config.fcm !== undefined && typeof config.fcm !== "function" && typeof config.fcm !== "object") {
         throw new TypeError("defineNotify: `fcm` must be an FcmConfig object or an `(env) => FcmConfig` function");
     }
+
+    // A malformed destination config is reported where the app can see it, not on the first send.
+    assertDestinationConfig("chat", config.chat);
+    assertDestinationConfig("webhook", config.webhook);
 
     if (config.store !== undefined && typeof config.store !== "function") {
         throw new TypeError("defineNotify: `store` must be a function `(env) => SubscriptionStore` when provided");

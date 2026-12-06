@@ -508,6 +508,7 @@ export const DOC_TOPICS: ReadonlyArray<{
             "Native devices (Android and iOS)",
             "Register a browser push subscription",
             "Send from an action",
+            "Chat and webhook destinations",
             "Queue-backed fan-out",
         ],
         id: "concepts/notifications",

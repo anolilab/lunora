@@ -14,7 +14,8 @@ const baseDefinition = (store: SubscriptionStore, chat = false): NotifyDefinitio
         isLunoraNotify: true,
         store: () => store,
         webPush: { vapidPrivateKey: "d", vapidPublicKey: "p", vapidSubject: "mailto:a@b.c" },
-        ...(chat ? { chat: () => mockChatProvider() } : {}),
+        // The engine is injected, so this only has to be a valid chat config.
+        ...(chat ? { chat: { slack: {} } } : {}),
     };
 };
 
@@ -1119,7 +1120,7 @@ describe("delivery observability (ctx.log + ctx.metrics)", () => {
 
         const returned = await notify.send({ chat: { text: "hi" } });
 
-        expect(returned).toBe(receipts);
+        expect(returned).toStrictEqual(receipts);
         expect(metrics.count).toHaveBeenCalledWith("notify.send", 1, { channel: "chat", provider: "slack", status: "accepted" });
         expect(metrics.count).toHaveBeenCalledWith("notify.send", 1, { channel: "unknown", provider: "unknown", status: "failed" });
         expect(log.warn).toHaveBeenCalledWith(

@@ -165,6 +165,46 @@ await ctx.notify.send({
 });
 ```
 
+## Chat and webhook destinations
+
+`chat` and `webhook` in `defineNotify` are config objects (or `(env) => config` functions). A send
+can name its own destination, so each tenant can use its own Slack channel or endpoint:
+
+```ts
+export default defineNotify({
+    webPush: (env) => webPushFromEnv(env),
+    chat: (env) => ({ slack: { token: env.SLACK_BOT_TOKEN as string }, msteams: {} }),
+    webhook: { timeoutMs: 3000 },
+});
+
+await ctx.notify.chat({ provider: "slack", to: tenant.slackWebhookUrl, text: "Build finished" });
+await ctx.notify.webhook({ url: tenant.hookUrl, body: { event: "build.finished" }, secret: tenant.hookSecret });
+```
+
+The services are `slack`, `msteams`, `discord`, `telegram` and `googlechat`. `provider` is needed once more
+than one is wired, and a service's configured `to` is only the default.
+
+- **Destination guard.** The URL must be `https`, carry no credentials and name a host, not an IP. The
+  host is resolved over DNS-over-HTTPS and refused when any address is private, loopback, link-local or a
+  metadata address. Redirects are not followed, a request times out after `timeoutMs` (default 5000) and
+  a response is read up to `maxResponseBytes` (default 64 KiB). `allowedHosts` pins the exact hostnames a
+  destination may use and replaces the address check. An empty list allows no host. The DNS check runs before the request and `fetch` resolves the name
+  again, so it does not stop a name whose DNS rebinds between the two; pin hosts you must trust with
+  `allowedHosts`.
+- **Circuit breaker.** It is keyed per destination (origin plus path, hashed), so one tenant's dead
+  endpoint does not shed another's sends. `breakerKey` overrides the key. A `gone` or `rejected`
+  destination does not count as down.
+- **Why a send failed.** A failed receipt has `reason`: `gone` (HTTP 404 or 410, stop sending),
+  `rejected` (any other 4xx, a redirect or a destination the guard refused, fix the request) or
+  `unavailable` (5xx, 408, 429, a timeout or an open circuit, retry later).
+- **Signing.** A webhook sent with a `secret` carries
+  `x-lunora-signature: t=<unix seconds>,v1=<HMAC-SHA256(secret, "<t>.<body>")>`. Rename the header with
+  `signature: { prefix }` or `signature: { header }`. The receiver calls
+  `verifyWebhookSignature(secret, rawBody, header)`, which also refuses a timestamp more than 300 seconds
+  old and accepts several `v1` values while a secret is rotated.
+
+A destination URL is a credential: it is kept out of errors, logs and circuit keys.
+
 ## Queue-backed fan-out
 
 Move a large broadcast off the request path with

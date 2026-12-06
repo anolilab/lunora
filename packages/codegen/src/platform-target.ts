@@ -231,7 +231,8 @@ type PlatformFeatureKey = keyof PlatformCapabilities["features"];
  * Queue binding itself (`createMailer({ queue })`, and `mailer.queue()`
  * throws without one), so a target without queues cannot serve its surface.
  * `@lunora/notify` holds nothing: Web Push and FCM delivery are `fetch` under
- * VAPID/FCM credentials, the subscription store is a caller-supplied
+ * VAPID/FCM credentials, chat and webhook sends are `fetch` behind a guard that
+ * resolves the host over DNS-over-HTTPS, the subscription store is a caller-supplied
  * `(env) => SubscriptionStore` that falls back to an in-memory one (and the
  * shipped D1 store is structurally typed, never a `D1Database` import), and
  * the fan-out seam takes the producer as an argument (`QueueProducerLike`) so
