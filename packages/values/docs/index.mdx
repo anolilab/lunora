@@ -246,7 +246,10 @@ handler receives (`"output"`). `argsToJsonSchema(argsMap)` converts a function's
 to a single object schema; `required` lists every arg that does **not** accept an
 absent field (see [Which keys are optional](#which-keys-are-optional)).
 `acceptsAbsent(node, reader, side)` is that predicate, exported so a build-time consumer
-holding its own validator representation can answer the question the same way.
+holding its own validator representation can answer the question the same way. Its
+`SchemaNodeReader` must implement `fromAcceptsAbsent(node, side)`: the predicate cannot see
+inside a `v.from` schema, so the reader answers for it, and a defaulting schema answers
+differently per side.
 
 ```ts
 import { argsToJsonSchema, v } from "@lunora/values";
