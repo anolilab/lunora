@@ -208,6 +208,8 @@ await ctx.notify.chat({ provider: "slack", to: tenant.slackWebhookUrl, text: "Bu
 await ctx.notify.webhook({ url: tenant.hookUrl, body: { event: "build.finished" }, secret: tenant.hookSecret });
 ```
 
+A webhook `body` that is a string is sent as it is with `content-type: text/plain`; anything else is sent as JSON.
+
 Chat services: `slack`, `msteams`, `discord`, `telegram`, `googlechat`. A webhook URL is a credential, so it is never put in a log line, an error message or a circuit key.
 
 **Destination guard.** Every chat and webhook send is checked before it leaves, because the destination can be tenant-supplied:

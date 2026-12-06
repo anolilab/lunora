@@ -1,7 +1,7 @@
 import type { ChatPayload, Provider } from "@visulima/notification";
 
 import type { DestinationPolicy, GuardedResponse } from "./destination";
-import { DestinationError, destinationHash, destinationIdentity, guardedRequest } from "./destination";
+import { DestinationError, destinationHash, destinationIdentity, guardedRequest, serialiseBody } from "./destination";
 
 /** The chat services `ctx.notify.chat` can post to. */
 type ChatProviderName = "discord" | "googlechat" | "msteams" | "slack" | "telegram";
@@ -342,7 +342,7 @@ const chatProvider = (config: ChatConfig): Provider<unknown, ChatPayload> => {
                 const request = buildRequest(config, target, sent);
                 const response = await guardedRequest(
                     {
-                        body: JSON.stringify(request.body),
+                        body: serialiseBody(request.body),
                         headers: { "content-type": "application/json", ...request.headers },
                         method: "POST",
                         policy: { ...request.policy, maxResponseBytes: config.maxResponseBytes, timeoutMs: config.timeoutMs },

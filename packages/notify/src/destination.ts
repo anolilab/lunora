@@ -81,12 +81,21 @@ const REBIND_VERDICT_CAPACITY = 256;
 /** The (memoized) rebinding verdict for `hostname`. */
 const rebindVerdictFor = async (hostname: string): Promise<SsrfResolution> => {
     const cached = rebindVerdicts.get(hostname);
-    const pending = cached ?? resolveHostSsrf(hostname);
+
+    if (cached !== undefined) {
+        return cached;
+    }
+
+    // Kept while the lookup is in flight, so a burst of sends to one new host shares one lookup.
+    const pending = resolveHostSsrf(hostname);
+
+    evictOldestEntry(rebindVerdicts, REBIND_VERDICT_CAPACITY);
+    rebindVerdicts.set(hostname, pending);
+
     const resolution = await pending;
 
-    if (cached === undefined && (resolution.kind === "private" || resolution.kind === "public")) {
-        evictOldestEntry(rebindVerdicts, REBIND_VERDICT_CAPACITY);
-        rebindVerdicts.set(hostname, pending);
+    if (resolution.kind !== "private" && resolution.kind !== "public" && rebindVerdicts.get(hostname) === pending) {
+        rebindVerdicts.delete(hostname);
     }
 
     return resolution;
@@ -170,6 +179,20 @@ const assertDestination = async (rawUrl: string, policy: DestinationPolicy = {})
     }
 
     return url;
+};
+
+/** `body` as the request text: a string as it is, anything else as JSON. */
+const serialiseBody = (body: unknown): string => {
+    if (typeof body === "string") {
+        return body;
+    }
+
+    try {
+        return JSON.stringify(body ?? null);
+    } catch {
+        // A BigInt or a cycle is the caller's data, not an outage: retrying it only opens the destination's circuit.
+        throw new DestinationError("rejected", "@lunora/notify: the request body cannot be serialised to JSON");
+    }
 };
 
 /** What {@link guardedRequest} gives back. `body` is cut at `maxResponseBytes`. */
@@ -256,15 +279,13 @@ const guardedRequest = async (request: GuardedRequest, onFailure?: (response: Gu
             throw new DestinationError("unavailable", `@lunora/notify: request to destination host "${host}" ${timedOut ? "timed out" : "failed"}`);
         }
 
-        let body: string;
+        let body = "";
 
         try {
             ({ text: body } = await readCapped(response.body, policy.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES, deadline.signal));
         } catch {
-            throw new DestinationError(
-                "unavailable",
-                `@lunora/notify: reading the response of destination host "${host}" ${deadline.signal?.aborted === true ? "timed out" : "failed"}`,
-            );
+            // The status is already known. A 2xx whose body was cut off was still accepted, and failing it here would
+            // make the retry middleware send the same message again; a failure status is classified as usual.
         }
 
         return settle(response, body, host, onFailure);
@@ -323,4 +344,4 @@ const failureReasonOf = (payload: unknown): DeliveryFailureReason | undefined =>
     typeof payload === "object" && payload !== null ? failureReasons.get(payload) : undefined;
 
 export type { DeliveryFailureReason, DestinationPolicy, GuardedResponse };
-export { DestinationError, destinationHash, destinationIdentity, failureReasonOf, guardedRequest, rebindVerdictFor, recordFailureReason };
+export { DestinationError, destinationHash, destinationIdentity, failureReasonOf, guardedRequest, rebindVerdictFor, recordFailureReason, serialiseBody };

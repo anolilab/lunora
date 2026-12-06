@@ -2,7 +2,7 @@ import type { Provider, WebhookPayload } from "@visulima/notification";
 
 import { constantTimeEqual } from "../../../shared/constant-time-equal";
 import { signSiblingBody } from "../../../shared/relay-signature";
-import { DestinationError, destinationHash, destinationIdentity, guardedRequest } from "./destination";
+import { DestinationError, destinationHash, destinationIdentity, guardedRequest, serialiseBody } from "./destination";
 
 /** Outbound webhooks wired into `ctx.notify.webhook`. */
 interface WebhookConfig {
@@ -134,19 +134,6 @@ const webhookBreakerKey = (config: WebhookConfig, payload: LunoraWebhookPayload)
     return url === undefined ? undefined : `${WEBHOOK_PROVIDER_ID}:${destinationIdentity(url)}`;
 };
 
-const serialiseBody = (body: unknown): string => {
-    if (typeof body === "string") {
-        return body;
-    }
-
-    try {
-        return JSON.stringify(body ?? null);
-    } catch {
-        // A BigInt or a cycle is the caller's data, not an outage: retrying it only opens the destination's circuit.
-        throw new DestinationError("rejected", "@lunora/notify: the webhook body cannot be serialised to JSON");
-    }
-};
-
 /**
  * The webhook {@link Provider}, on the same guarded `fetch` as chat (see `chatProvider` for why it is not the
  * engine's own). It answers with a failed `Result` rather than throwing.
@@ -178,7 +165,7 @@ const webhookProvider = (config: WebhookConfig): Provider<unknown, WebhookPayloa
                 // The signature covers the bytes that go out, so a GET or HEAD, which sends none, signs an empty body.
                 const sentBody = bodylessMethods.has(method) ? undefined : body;
                 const headers: Record<string, string> = {
-                    "content-type": "application/json",
+                    "content-type": typeof sent.body === "string" ? "text/plain; charset=utf-8" : "application/json",
                     ...lowercaseKeys(config.headers),
                     ...lowercaseKeys(sent.headers),
                 };

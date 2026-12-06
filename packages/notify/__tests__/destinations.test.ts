@@ -356,10 +356,10 @@ describe("chat and webhook destinations", () => {
             expect(JSON.stringify(receipt)).toContain("timed out");
         });
 
-        it("reports a response that stalls mid-body as a timeout, not as delivered", async () => {
+        it("counts a 2xx whose body stalls as accepted, and sends the message once", async () => {
             expect.hasAssertions();
 
-            // A fresh stream per call: the send is retried, and a stream can be wrapped once.
+            // A fresh stream per call, in case the send were retried: a stream can be wrapped once.
             stubFetch(
                 () =>
                     new Response(
@@ -372,10 +372,73 @@ describe("chat and webhook destinations", () => {
                     ),
             );
 
-            const receipt = await makeNotify({ webhook: { timeoutMs: 5 } }).webhook({ body: {}, url: "https://stall.example.com/x" });
+            await expect(makeNotify({ webhook: { timeoutMs: 5 } }).webhook({ body: {}, url: "https://stall.example.com/x" })).resolves.toMatchObject({
+                successful: true,
+            });
+            expect(calls).toHaveLength(1);
+        });
 
-            expect(receipt).toMatchObject({ reason: "unavailable", successful: false });
-            expect(JSON.stringify(receipt)).toContain("timed out");
+        it("classifies a failure status by its code even when its body stalls", async () => {
+            expect.hasAssertions();
+
+            stubFetch(
+                () =>
+                    new Response(
+                        new ReadableStream<Uint8Array>({
+                            start: (controller) => {
+                                controller.enqueue(new TextEncoder().encode("par"));
+                            },
+                        }),
+                        { status: 410 },
+                    ),
+            );
+
+            await expect(makeNotify({ webhook: { timeoutMs: 5 } }).webhook({ body: {}, url: "https://stall.example.com/gone" })).resolves.toMatchObject({
+                reason: "gone",
+                successful: false,
+            });
+        });
+
+        it("looks a new host up once for a burst of sends", async () => {
+            expect.hasAssertions();
+
+            stubFetch();
+
+            const notify = makeNotify({ webhook: {} });
+
+            await Promise.all(Array.from({ length: 5 }, async () => notify.webhook({ body: {}, url: "https://burst.example.com/x" })));
+
+            expect(dohLookups.filter((name) => name === "burst.example.com")).toHaveLength(2);
+        });
+
+        it("labels a plain-text body as text, and an object body as JSON", async () => {
+            expect.hasAssertions();
+
+            stubFetch();
+
+            const notify = makeNotify({ webhook: {} });
+
+            await notify.webhook({ body: "hello", url: "https://type.example.com/x" });
+            await notify.webhook({ body: { a: 1 }, url: "https://type.example.com/x" });
+
+            expect(calls[0]?.headers["content-type"]).toMatch(/^text\/plain/u);
+            expect(calls[1]?.headers["content-type"]).toBe("application/json");
+        });
+
+        it("refuses a chat message whose blocks cannot be serialised, without retrying", async () => {
+            expect.hasAssertions();
+
+            stubFetch();
+
+            const cyclic: Record<string, unknown> = {};
+
+            cyclic.self = cyclic;
+
+            await expect(makeNotify({ chat: { slack: {} } }).chat({ blocks: cyclic, text: "hi", to: slackHook })).resolves.toMatchObject({
+                reason: "rejected",
+                successful: false,
+            });
+            expect(calls).toHaveLength(0);
         });
 
         it("stops reading a response at the body cap", async () => {
