@@ -16,6 +16,15 @@ describe(defineEvents, () => {
         expect(() => events.chat.messageSent("nope" as never)).toThrow(/Invalid payload for event "chat\.messageSent"/);
     });
 
+    it("names a field reported as a { key } path segment", () => {
+        expect.assertions(1);
+
+        const keyed = { "~standard": { validate: () => ({ issues: [{ message: "Expected string", path: [{ key: "text" }] }] }), vendor: "test", version: 1 } };
+        const events = defineEvents({ chat: { messageSent: keyed } } as never) as unknown as { chat: { messageSent: (payload: unknown) => unknown } };
+
+        expect(() => events.chat.messageSent({})).toThrow('Invalid payload for event "chat.messageSent": text: Expected string');
+    });
+
     it("keeps an invalid payload out of the log: the throw happens before append", () => {
         expect.assertions(2);
 

@@ -83,6 +83,9 @@ const standardValidateOf = (schema: unknown): StandardValidate | undefined => {
     return typeof validate === "function" ? (validate as StandardValidate) : undefined;
 };
 
+/** A Standard Schema path segment is a bare key or a `{ key }` object. */
+const pathKey = (segment: unknown): string => (typeof segment === "object" && segment !== null && "key" in segment ? String(segment.key) : String(segment));
+
 /**
  * Throw when `payload` does not satisfy the schema. An asynchronous validator is skipped:
  * a factory is synchronous, and awaiting here would change what every caller gets back.
@@ -101,7 +104,9 @@ const assertPayload = (type: string, validate: StandardValidate, payload: unknow
     }
 
     const detail = issues
-        .map((issue) => (issue.path !== undefined && issue.path.length > 0 ? `${issue.path.map(String).join(".")}: ${issue.message}` : issue.message))
+        .map((issue) =>
+            issue.path !== undefined && issue.path.length > 0 ? `${issue.path.map((segment) => pathKey(segment)).join(".")}: ${issue.message}` : issue.message,
+        )
         .join("; ");
 
     throw new Error(`Invalid payload for event "${type}": ${detail}`);
