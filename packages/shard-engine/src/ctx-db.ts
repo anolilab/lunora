@@ -5728,6 +5728,9 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 trusted,
             });
 
+            // As for patch: the verdict is taken on what lands, a schema default and an update hook's value included.
+            assertPatchAllowed(replaceOptions, previous, replaced);
+
             if (hasMatchingTrigger(tableName, "before", "update")) {
                 await fireTriggers("before", "update", { doc: { ...replaced }, id, op: "update", previous, table: tableName });
             }

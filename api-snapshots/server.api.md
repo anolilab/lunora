@@ -6729,7 +6729,7 @@ interface DatabaseWriterLike {
     rankPageRows?: (tableName: string, indexName: string, options?: RankPageArgs) => Promise<ShardRankPageResultLike>;
     related?: (start: RelatedStartLike, options?: RelatedArgs) => Promise<RelatedPageLike>;
     relationEdges?: ReadonlyArray<RelationEdgeLike>;
-    replace: (table: string, id: string, document: Record<string, unknown>) => Promise<void>;
+    replace: (table: string, id: string, document: Record<string, unknown>, options?: PatchWriteOptions) => Promise<void>;
     restore?: (table: string, id: string) => Promise<void>;
     softDeleteFields?: ReadonlyMap<string, string>;
     wipeShard?: (options?: {

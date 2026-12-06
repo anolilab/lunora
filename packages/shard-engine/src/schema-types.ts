@@ -1056,7 +1056,8 @@ export interface DatabaseWriterLike {
     /** Per-relation facts the table facade needs for nested relation writes (`connect`/`disconnect`/`set`). */
     relationWrites?: RelationWriteMap;
 
-    replace: (table: string, id: string, document: Record<string, unknown>, options?: { allowExplicitId?: boolean }) => Promise<void>;
+    /** `verify` is taken on the row the replace writes, after defaults and update hooks; `false` raises FORBIDDEN. */
+    replace: (table: string, id: string, document: Record<string, unknown>, options?: { allowExplicitId?: boolean; verify?: PatchVerifier }) => Promise<void>;
     restore?: (table: string, id: string) => Promise<void>;
 
     /**

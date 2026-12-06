@@ -437,7 +437,7 @@ interface DatabaseWriterLike {
      */
     relationEdges?: ReadonlyArray<RelationEdgeLike>;
 
-    replace: (table: string, id: string, document: Record<string, unknown>) => Promise<void>;
+    replace: (table: string, id: string, document: Record<string, unknown>, options?: PatchWriteOptions) => Promise<void>;
     restore?: (table: string, id: string) => Promise<void>;
 
     /**
@@ -2005,24 +2005,28 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                 await perform(table, id);
             }),
 
-        replace: (table, id, document) =>
-            gateById(
+        replace: async (table, id, document) => {
+            // Mirror the writer's post-image: `_id` always comes from the
+            // existing row; `_creationTime` honors a caller-supplied value
+            // (the writer keeps `document._creationTime` when present) and
+            // otherwise falls back to the existing row's value.
+            const { owner, writer } = await decideById(table, id, "update", (preRow) => {
+                return {
+                    ...document,
+                    _creationTime: document["_creationTime"] ?? preRow["_creationTime"],
+                    _id: preRow["_id"],
+                };
+            });
+
+            // The store fills a column the document leaves out (a schema default, an update hook) after this
+            // gate, so it takes the verdict again on the row it writes, as for patch.
+            await writer.replace(
                 table,
                 id,
-                "update",
-                (writer) => writer.replace(table, id, document),
-                // Mirror the writer's post-image: `_id` always comes from the
-                // existing row; `_creationTime` honors a caller-supplied value
-                // (the writer keeps `document._creationTime` when present) and
-                // otherwise falls back to the existing row's value.
-                (preRow) => {
-                    return {
-                        ...document,
-                        _creationTime: document["_creationTime"] ?? preRow["_creationTime"],
-                        _id: preRow["_id"],
-                    };
-                },
-            ),
+                document,
+                owner === undefined ? undefined : { verify: (previous, next) => allowsWrite(owner, "update", previous, next) },
+            );
+        },
 
         // Analytical reads — plain methods (the writer always implements them;
         // see the required signatures on `DatabaseWriterLike`). `aggregate` /

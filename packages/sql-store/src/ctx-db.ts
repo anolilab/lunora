@@ -5664,6 +5664,11 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 trusted,
             });
 
+            // As for patch: the verdict is taken on what lands, a schema default and an update hook's value included.
+            if (replaceOptions?.verify !== undefined) {
+                assertPatchAllowed(replaceOptions, previous ?? decodeRow(definition, snapshot) ?? {}, replaced);
+            }
+
             assertStorableStrings(dialect.name, replaced);
 
             if (hasMatchingTrigger(tableName, "before", "update")) {

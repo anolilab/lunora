@@ -603,6 +603,17 @@ describe("createSqlCtxDb fills a v.from column the write left out from its schem
         await expect(stored("posts", id, "status")).resolves.toBe("draft");
     });
 
+    it("a replace's verify sees the default it fills, and refuses a row the verdict denies", async () => {
+        expect.assertions(2);
+
+        const id = await writer.insert("posts", { label: "a", status: "live" });
+
+        await expect(writer.replace("posts", id, { label: "b" }, { verify: (_previous, next) => next["status"] !== "draft" })).rejects.toMatchObject({
+            code: "FORBIDDEN",
+        });
+        await expect(stored("posts", id, "status")).resolves.toBe("live");
+    });
+
     it("a trusted replace restores the document as given, without filling the default", async () => {
         expect.assertions(1);
 

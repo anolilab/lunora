@@ -150,7 +150,7 @@ interface GuardableWriter {
     rankBefore?: (tableName: string, indexName: string, options: unknown) => unknown;
     rankPage: (tableName: string, indexName: string, options?: unknown) => unknown;
     rankPageRows?: (tableName: string, indexName: string, options?: unknown) => unknown;
-    replace: (table: string, id: string, document: unknown, options?: { allowExplicitId?: boolean }) => unknown;
+    replace: (table: string, id: string, document: unknown, options?: { allowExplicitId?: boolean; verify?: unknown }) => unknown;
     restore?: (table: string, id: string) => unknown;
     wipeShard?: (options?: { chunkSize?: number; exclude?: ReadonlyArray<string>; tables?: ReadonlyArray<string> }) => unknown;
 }
@@ -523,7 +523,7 @@ const guardWriter = <W>(raw: W, schema: GuardableSchema, tableOfId: TableOfId, r
                   return await base.patchWhere?.(tableName, args, options);
               }
             : undefined,
-        replace: async (table: string, id: string, document: unknown, options?: { allowExplicitId?: boolean }) => {
+        replace: async (table: string, id: string, document: unknown, options?: { allowExplicitId?: boolean; verify?: unknown }) => {
             guardTable(table);
 
             return await base.replace(table, id, document, options);

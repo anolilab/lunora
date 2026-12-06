@@ -778,6 +778,7 @@ interface DatabaseWriterLike {
     relationWrites?: RelationWriteMap;
     replace: (table: string, id: string, document: Record<string, unknown>, options?: {
         allowExplicitId?: boolean;
+        verify?: PatchVerifier;
     }) => Promise<void>;
     restore?: (table: string, id: string) => Promise<void>;
     softDeleteFields?: ReadonlyMap<string, string>;
