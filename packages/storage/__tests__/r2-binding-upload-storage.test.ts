@@ -229,6 +229,62 @@ describe(createR2BindingUploadStorage, () => {
         expect(bucket.partSizes).toStrictEqual([[R2_PART_SIZE, 2_000_000]]);
     });
 
+    const statusOf = async (response: Promise<Response>): Promise<number> => {
+        const resolved = await response;
+
+        return resolved.status;
+    };
+
+    it.each([
+        [
+            "lacks a field the provider reads",
+            (state: { upload: Record<string, unknown> }) => {
+                return { ...state, upload: { ...state.upload, segments: undefined } };
+            },
+        ],
+        [
+            "carries a field of the wrong type",
+            (state: { upload: Record<string, unknown> }) => {
+                return { ...state, upload: { ...state.upload, parts: "none" } };
+            },
+        ],
+        ["is not an upload state at all", () => ["old", "shape"]],
+    ])("treats a stored state that %s as no upload, so a resume answers 404 and the client restarts", async (_name, rewrite) => {
+        expect.hasAssertions();
+
+        const bucket = createFakeR2UploadBucket();
+        const bytes = pattern(1000);
+        const driver = tusDriver(handlerOver(bucket));
+        const location = await driver.create(bytes.byteLength);
+
+        await sendChunks(driver, location, bytes, 400, 0, 400);
+
+        const key = `${STATE_PREFIX}${location.split("/").pop() ?? ""}.json`;
+
+        await expect(statusOf(driver.head(location))).resolves.toBe(200);
+
+        // An upload started before a deploy that changed the state's shape.
+        await bucket.put(key, JSON.stringify(rewrite(readState(bucket, location))));
+
+        const resumed = tusDriver(handlerOver(bucket));
+
+        await expect(statusOf(resumed.head(location))).resolves.toBe(404);
+        await expect(statusOf(resumed.patch(location, 400, bytes.slice(400, 800)))).resolves.toBe(404);
+        expect(bucket.objects.has(key)).toBe(true);
+    });
+
+    it("treats a stored state that is not JSON as no upload", async () => {
+        expect.assertions(1);
+
+        const bucket = createFakeR2UploadBucket();
+        const driver = tusDriver(handlerOver(bucket));
+        const location = await driver.create(1000);
+
+        await bucket.put(`${STATE_PREFIX}${location.split("/").pop() ?? ""}.json`, "{not json");
+
+        await expect(statusOf(driver.head(location))).resolves.toBe(404);
+    });
+
     it("drives a whole upload from the TUS client with its default 5 MiB chunks", async () => {
         expect.hasAssertions();
 

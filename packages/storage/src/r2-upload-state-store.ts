@@ -22,6 +22,36 @@ const PROVIDER_OWNED_FIELDS = ["bytesWritten", "ETag", "id", "name", "size", "st
 const sameRecord = (a: FileRecord, b: FileRecord): boolean =>
     JSON.stringify({ ...a, modifiedAt: undefined }) === JSON.stringify({ ...b, modifiedAt: undefined });
 
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * Whether stored JSON has the shape the current code reads. A state written before a deploy that
+ * changed `UploadState` can parse cleanly and still lack a field the provider dereferences, which
+ * would otherwise surface as a `TypeError` mid-upload rather than a resumable error.
+ */
+const isUploadState = (value: unknown): value is UploadState => {
+    if (!isRecord(value) || !isRecord(value.file) || !isRecord(value.upload)) {
+        return false;
+    }
+
+    const { file, upload } = value;
+    const { createOnly, lock, parts, segments, uploadId } = upload;
+
+    return (
+        typeof file.id === "string" &&
+        typeof file.name === "string" &&
+        typeof file.status === "string" &&
+        typeof file.bytesWritten === "number" &&
+        Array.isArray(parts) &&
+        parts.every((part) => isRecord(part) && typeof part.etag === "string" && typeof part.partNumber === "number") &&
+        Array.isArray(segments) &&
+        segments.every((segment) => isRecord(segment) && typeof segment.key === "string" && typeof segment.size === "number") &&
+        (uploadId === undefined || typeof uploadId === "string") &&
+        (createOnly === undefined || typeof createOnly === "boolean") &&
+        (lock === undefined || (isRecord(lock) && typeof lock.expiresAt === "number" && typeof lock.token === "string"))
+    );
+};
+
 interface StoredState {
     etag: string;
     state: UploadState;
@@ -63,6 +93,11 @@ class R2UploadStateStore extends MetaStorage {
         return `${this.currentPrefix()}${id}/`;
     }
 
+    /**
+     * The stored state, or `undefined` when there is none or it is unreadable (not JSON, or not the
+     * current shape). Unusable state is treated as absent so a resume answers `FILE_NOT_FOUND` and the
+     * client restarts the upload, instead of continuing on a shape the provider cannot trust.
+     */
     public async read(id: string): Promise<StoredState | undefined> {
         const object = await this.bucket.get(this.getMetaName(id));
 
@@ -70,9 +105,15 @@ class R2UploadStateStore extends MetaStorage {
             return undefined;
         }
 
-        const body = await object.text();
+        let parsed: unknown;
 
-        return { etag: object.etag, state: JSON.parse(body) as UploadState };
+        try {
+            parsed = JSON.parse(await object.text());
+        } catch {
+            return undefined;
+        }
+
+        return isUploadState(parsed) ? { etag: object.etag, state: parsed } : undefined;
     }
 
     /** Write a new upload's state, only if no state exists under its id yet. Answers whether it did. */
