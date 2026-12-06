@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.222](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.221...@lunora/shard-engine@1.0.0-alpha.222) (2026-12-06)
+
+- fix(server): judge write policies on the row the store writes (#1865)
+
 ## @lunora/shard-engine [1.0.0-alpha.221](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.220...@lunora/shard-engine@1.0.0-alpha.221) (2026-12-06)
 
 - fix(values)!: type a write by what a v.from schema accepts (#1862)

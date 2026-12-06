@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.255](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.254...@lunora/sql-store@1.0.0-alpha.255) (2026-12-06)
+
+- fix(server): judge write policies on the row the store writes (#1865)
+
 ## @lunora/sql-store [1.0.0-alpha.254](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.253...@lunora/sql-store@1.0.0-alpha.254) (2026-12-06)
 
 - fix(values)!: type a write by what a v.from schema accepts (#1862)

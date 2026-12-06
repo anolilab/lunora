@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.466](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.465...@lunora/codegen@1.0.0-alpha.466) (2026-12-06)
+
+- fix(server): judge write policies on the row the store writes (#1865)
+
 ## @lunora/codegen [1.0.0-alpha.465](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.464...@lunora/codegen@1.0.0-alpha.465) (2026-12-06)
 
 - fix(values)!: type a write by what a v.from schema accepts (#1862)
