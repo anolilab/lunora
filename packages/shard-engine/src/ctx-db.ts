@@ -85,7 +85,7 @@ import { renderSql, unionAll } from "./drizzle";
 import { estimateUtf8Bytes, utf8ByteLength } from "./estimate-bytes";
 import { boundingBoxGeohashes, coveringGeohashes, haversineMeters, pointInBoundingBox } from "./geo";
 import { NotFoundError } from "./not-found-error";
-import { assertPatchAllowed, operatorFields, readPatchField, resolvePatch } from "./patch-operators";
+import { assertInsertAllowed, assertPatchAllowed, operatorFields, readPatchField, resolvePatch } from "./patch-operators";
 import { applySelect, softDeleteScope } from "./query-args";
 import { encodePartitionKey, RANK_TIEBREAK, rankTableName, resolveRankPartition, sortColumnName } from "./rank";
 import rankPivotConditionSql from "./rank-sql";
@@ -129,6 +129,7 @@ import type {
     GeoIndexDefinitionLike,
     GroupByEntry,
     IndexRangeBuilderLike,
+    InsertVerifier,
     NestedWith,
     PaginationOptions,
     PatchWriteOptions,
@@ -3112,13 +3113,14 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         tableName: string,
         documents: ReadonlyArray<Record<string, unknown>>,
         allowExplicitId: boolean | undefined,
+        verify: InsertVerifier | undefined,
     ): Promise<string[]> => {
         if (global.insertMany === undefined) {
             const ids: string[] = [];
 
             for (const document of documents) {
                 // eslint-disable-next-line no-await-in-loop -- this global writer has no batch primitive; sequential per row, in order
-                ids.push(await insertGlobal(global, tableName, document, { allowExplicitId }, false));
+                ids.push(await insertGlobal(global, tableName, document, { allowExplicitId, ...(verify === undefined ? {} : { verify }) }, false));
             }
 
             return ids;
@@ -3144,6 +3146,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                     broadcastGlobalInsert(tableName, document, id);
                 }
             },
+            ...(verify === undefined ? {} : { verify }),
         });
 
         return documents.map((_document, index) => {
@@ -4798,6 +4801,9 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 trusted,
             });
 
+            // The caller's verdict, taken on the row with its defaults: one the gate never saw can land here.
+            assertInsertAllowed(insertOptions?.verify, withDefaults);
+
             // A client-chosen id is honored two ways: a validated `clientId`
             // (public, UUID-shaped — keys an optimistic row before the server
             // responds) or the trusted-import `allowExplicitId` (verbatim `_id`).
@@ -4880,7 +4886,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                     meterWrite(document);
                 }
 
-                return insertGlobalRows(global, tableName, documents, batchOptions?.allowExplicitId);
+                return insertGlobalRows(global, tableName, documents, batchOptions?.allowExplicitId, batchOptions?.verify);
             }
 
             const definition = schema.tables[tableName];
@@ -4922,6 +4928,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 const defaulted = applyInsertDefaults(definition, document, auth);
                 const withDefaults =
                     transformColumns === undefined ? defaulted : runRowValidators(transformColumns, defaulted, { supplied: document, table: tableName });
+
+                // Before any row is written, as the id check below is, so a refusal writes nothing.
+                assertInsertAllowed(batchOptions?.verify, withDefaults);
+
                 const explicitId = batchOptions?.allowExplicitId === true && typeof withDefaults["_id"] === "string" ? withDefaults["_id"] : undefined;
 
                 // Checked on the value stored: the rows are all built before any is written, so a refusal writes nothing.
@@ -5053,12 +5063,13 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 // `skipDuplicates` stays on the per-row loop: a skipped row must not abort its neighbours, and a
                 // batch rolls back whole on a duplicate.
                 if (!skipDuplicates) {
-                    return insertGlobalRows(global, tableName, documents, undefined);
+                    return insertGlobalRows(global, tableName, documents, undefined, batchOptions?.verify);
                 }
             }
 
+            const rowOptions = batchOptions?.verify === undefined ? undefined : { verify: batchOptions.verify };
             const insertOne = async (document: Record<string, unknown>): Promise<string> =>
-                global ? insertGlobal(global, tableName, document, undefined, false) : writer.insert(tableName, document);
+                global ? insertGlobal(global, tableName, document, rowOptions, false) : writer.insert(tableName, document, rowOptions);
 
             for (const document of documents) {
                 try {

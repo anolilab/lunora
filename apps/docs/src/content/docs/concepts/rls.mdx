@@ -80,7 +80,8 @@ const documentPolicies = definePolicies([
   (see below). Fails closed for unknown roles.
 - `auth.identity`: the raw identity claims.
 - `row`: present only on **write** policies; the candidate document on
-  `insert`, the pre-write row on `update`/`delete`.
+  `insert` (and again the row the store writes, with its defaults filled in),
+  the pre-write row on `update`/`delete`.
 - `ctx`: the full procedure context the middleware closed over.
 
 :::caution[No policy reaches a live shape unless the shape names it]
@@ -215,6 +216,11 @@ narrow, so the `rls()` chain discovers a policy authored either way the same.
   instead of returning a truncated window.
 - **Writes throw on denial.** `insert`, `patch`/`replace`, and `delete` evaluate
   the candidate/pre-write row and throw `FORBIDDEN` (HTTP 403) on a mismatch.
+  An `insert`, `patch` or `replace` is judged again on the row the store is about
+  to write, after defaults and update hooks fill what the caller left out, so a
+  filled-in column cannot land outside the policy. A `replace` leaves its new row
+  to that check alone, so a policy column the caller omits and a default fills is
+  judged by its filled value.
 - **`count` is unsupported on a restricted table.** It throws
   `COUNT_RLS_UNSUPPORTED` (HTTP 422), because a count over a row-filtered table
   would leak the size of rows you can't see.

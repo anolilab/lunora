@@ -126,8 +126,11 @@ import { httpAction, httpRouter, isHttpRouter } from "./http";
 
 /** One declared topic: the key that addresses it (string-valued fields, in order) and the payload it carries. */
 interface LiveTopicDeclaration {
-    /** Absent for a keyless topic, whose wire topic is just its name. Every value is a string on the wire. */
-    key?: Readonly<Record<string, Validator<string, unknown>>>;
+    /**
+     * Absent for a keyless topic, whose wire topic is just its name. Every value is a string on the wire, so each
+     * validator takes a string and gives one back; `defineLiveStream` refuses any but a string, id or string literal.
+     */
+    key?: Readonly<Record<string, Validator<string>>>;
     payload: Validator;
 }
 

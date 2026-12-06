@@ -3,8 +3,10 @@
  * value once accepts a transforming `v.from(...)` schema and infers the type it
  * produces, not the one it accepts. A workflow event's payload is parsed again on
  * receive, so its schema must accept its own output and a transforming one is
- * rejected.
+ * rejected; a live topic's key travels as a string, so its validator must take one.
  */
+import type { InferInput } from "@lunora/values";
+
 import type { WorkflowEventDefinition } from "../src/index";
 import { defineListArgs, defineLiveStream, v } from "../src/index";
 
@@ -33,6 +35,7 @@ declare const looseString: {
 };
 
 const check = (): unknown[] => {
+    // @ts-expect-error -- a key travels as a string, so its validator must accept one and nothing else
     const stream = defineLiveStream({ id: "rooms", topics: { room: { key: { roomId: v.from(looseString) }, payload: v.string() } } });
 
     // @ts-expect-error -- the payload is parsed again on receive, so the schema must accept its own output
@@ -47,7 +50,11 @@ const check = (): unknown[] => {
     type ScoreWhere = NonNullable<NonNullable<Parameters<typeof list.toQueryArgs>[0]["where"]>["score"]>;
     const whereTakesTheOutput: Assert<Equal<Extract<ScoreWhere, number | string>, number>> = true;
 
-    return [stream, event, list, whereTakesTheOutput];
+    // A caller sends what the filter validator accepts: the numeric string it parses, not the number it produces.
+    type ScoreWhereInput = NonNullable<NonNullable<InferInput<typeof list.args.where>>["score"]>;
+    const callerSendsTheInput: Assert<Equal<Extract<ScoreWhereInput, number | string>, string>> = true;
+
+    return [stream, event, list, whereTakesTheOutput, callerSendsTheInput];
 };
 
 export default check;

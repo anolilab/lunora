@@ -187,6 +187,13 @@ export type PatchVerifier = (previous: Record<string, unknown>, next: Record<str
  */
 export type DeleteVerifier = (row: Record<string, unknown>) => boolean;
 
+/**
+ * Decides whether a row may be inserted, given the row the store is about to write: the caller's document with every
+ * default filled in and each transform column parsed. The RLS gate passes one so its insert policy is taken on what
+ * lands, not only on the document it was handed.
+ */
+export type InsertVerifier = (row: Record<string, unknown>) => boolean;
+
 /** Optional extras for a single `patch` call. */
 export interface PatchWriteOptions {
     /** Checked on every attempt, after operators resolve and before the write; `false` raises FORBIDDEN. */
@@ -915,7 +922,11 @@ export interface DatabaseWriterLike {
     findMany: (tableName: string, args?: QueryArgs) => Promise<QueryPage>;
     get: (table: string, id: string) => Promise<Record<string, unknown> | null>;
     groupBy: (tableName: string, options: GroupByOptions) => Promise<ReadonlyArray<GroupByEntry>>;
-    insert: (tableName: string, document: Record<string, unknown>, options?: { allowExplicitId?: boolean; clientId?: string }) => Promise<string>;
+    insert: (
+        tableName: string,
+        document: Record<string, unknown>,
+        options?: { allowExplicitId?: boolean; clientId?: string; verify?: InsertVerifier },
+    ) => Promise<string>;
 
     /**
      * `allowExplicitId` is the trusted-import opt-in `insert` takes, honoured by the `.global()` writer, which
@@ -932,7 +943,13 @@ export interface DatabaseWriterLike {
     insertMany?: (
         tableName: string,
         documents: ReadonlyArray<Record<string, unknown>>,
-        options?: { allowExplicitId?: boolean; limit?: number; onStored?: (ids: ReadonlyArray<string>, startIndex: number) => void; skipDuplicates?: boolean },
+        options?: {
+            allowExplicitId?: boolean;
+            limit?: number;
+            onStored?: (ids: ReadonlyArray<string>, startIndex: number) => void;
+            skipDuplicates?: boolean;
+            verify?: InsertVerifier;
+        },
     ) => Promise<(string | null)[]>;
 
     /**
@@ -951,7 +968,7 @@ export interface DatabaseWriterLike {
     insertManyUnsafe?: (
         tableName: string,
         documents: ReadonlyArray<Record<string, unknown>>,
-        options?: { allowExplicitId?: boolean; limit?: number },
+        options?: { allowExplicitId?: boolean; limit?: number; verify?: InsertVerifier },
     ) => Promise<string[]>;
 
     /**

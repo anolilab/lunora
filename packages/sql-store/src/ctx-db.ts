@@ -62,6 +62,7 @@ import {
     applySchemaDefaults,
     applySelect,
     assertFlatPredicate,
+    assertInsertAllowed,
     assertNoExplicitUndefined,
     assertPatchAllowed,
     assertStorableRowId,
@@ -3791,6 +3792,10 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             trusted: insertOptions?.allowExplicitId === true,
         });
 
+        // The caller's verdict, taken on the row with its defaults: one the gate never saw can land here. Before any
+        // write, so a refused row in a batch sends nothing.
+        assertInsertAllowed(insertOptions?.verify, withDefaults);
+
         assertStorableStrings(dialect.name, withDefaults);
 
         let id: string;
@@ -4909,7 +4914,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         async insertMany(tableName, documents, batchOptions) {
             assertWithinBatchCap(documents.length, resolveBatchCap(batchOptions?.limit, "insertMany", batchLimitError), "insertMany", batchLimitError);
 
-            const insertOptions = batchOptions?.allowExplicitId === true ? { allowExplicitId: true } : undefined;
+            const insertOptions = { ...(batchOptions?.allowExplicitId === true ? { allowExplicitId: true } : {}), verify: batchOptions?.verify };
 
             if (batchOptions?.skipDuplicates === true || documents.length < 2 || !insertBatchEligible(tableName)) {
                 return insertEachRow(

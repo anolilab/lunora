@@ -320,7 +320,7 @@ interface ArrayColumnValidator<TItem, TItemInput = TItem> extends ColumnValidato
 type InferSelect<V> = Infer<V>;
 
 /** The type a validator/column accepts on **insert** (writes). */
-type InferInsert<V> = V extends Column<unknown, infer I> ? I : Infer<V>;
+type InferInsert<V> = V extends Column<unknown, infer I> ? I : InferInput<V>;
 
 /** Derive the read shape of a table's column map. */
 type SelectShape<S extends Record<string, Validator>> = {

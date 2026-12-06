@@ -54,12 +54,12 @@ interface FakeDatabase {
         insertMany: (
             tableName: string,
             documents: ReadonlyArray<Record<string, unknown>>,
-            options?: { limit?: number; skipDuplicates?: boolean },
+            options?: { limit?: number; skipDuplicates?: boolean; verify?: (row: Record<string, unknown>) => boolean },
         ) => Promise<(string | null)[]>;
         insertManyUnsafe: (
             tableName: string,
             documents: ReadonlyArray<Record<string, unknown>>,
-            options?: { allowExplicitId?: boolean; limit?: number },
+            options?: { allowExplicitId?: boolean; limit?: number; verify?: (row: Record<string, unknown>) => boolean },
         ) => Promise<string[]>;
         /** The fake writer stands in for a mutation's writer by default (inside a transaction); override per-test for an action. */
         inTransaction?: () => boolean;
@@ -189,7 +189,7 @@ const createFakeDatabase = (rows: (Record<string, unknown> & { _id: string; tabl
                 return options?.clientId ?? (document["_id"] as string | undefined) ?? "new-id";
             },
             async insertMany(tableName, documents, options) {
-                calls.push({ args: documents, method: "insertMany", tableOrId: tableName });
+                calls.push({ args: options?.verify === undefined ? documents : { documents, options }, method: "insertMany", tableOrId: tableName });
 
                 return documents.map((document, index) => {
                     if (options?.skipDuplicates === true && index === 0 && document["_id"] === "dup") {
@@ -199,8 +199,8 @@ const createFakeDatabase = (rows: (Record<string, unknown> & { _id: string; tabl
                     return (document["_id"] as string | undefined) ?? `new-id-${String(index)}`;
                 });
             },
-            async insertManyUnsafe(tableName, documents) {
-                calls.push({ args: documents, method: "insertManyUnsafe", tableOrId: tableName });
+            async insertManyUnsafe(tableName, documents, options) {
+                calls.push({ args: options?.verify === undefined ? documents : { documents, options }, method: "insertManyUnsafe", tableOrId: tableName });
 
                 return documents.map((document, index) => (document["_id"] as string | undefined) ?? `new-id-${String(index)}`);
             },
@@ -1050,7 +1050,34 @@ describe("rls — write path", () => {
             .handler(makeContext(database, "u1"), {});
 
         expect(id).toBe(clientId);
-        expect(database.calls.find((call) => call.method === "insert")?.args).toStrictEqual({ document: { title: "t" }, options: { clientId } });
+        // A policy table's insert also carries the policy's verdict for the store; see the test after this one.
+        expect(database.calls.find((call) => call.method === "insert")?.args).toMatchObject({ document: { title: "t" }, options: { clientId } });
+    });
+
+    it("hands the store an insert verdict, joined with the caller's, for the defaults it fills after the gate", async () => {
+        expect.assertions(4);
+
+        const policy = definePolicy<TestContext>({ on: "insert", table: "documents", when: ({ row }) => row?.["visibility"] !== "public" });
+        const database = createFakeDatabase([]);
+        const titled = (row: Record<string, unknown>): boolean => row["title"] === "t";
+
+        await lunora.mutation
+            .use(rlsForTest<TestContext>([policy]))
+            .mutation(async ({ ctx }) => {
+                await ctx.db.insert("documents", { title: "t" }, { verify: titled });
+                await ctx.db.insertMany("documents", [{ title: "t" }]);
+                await ctx.db.insertManyUnsafe("documents", [{ title: "t" }]);
+            })
+            .handler(makeContext(database, "u1"), {});
+
+        const verdicts = database.calls.map((call) => (call.args as { options?: { verify?: (row: Record<string, unknown>) => boolean } }).options?.verify);
+        const [single, many, unsafe] = verdicts;
+
+        // The document leaves `visibility` out, so only the verdict the store takes on the row it writes sees a default.
+        expect(single?.({ title: "t", visibility: "public" })).toBe(false);
+        expect(single?.({ title: "u", visibility: "private" })).toBe(false);
+        expect(single?.({ title: "t", visibility: "private" })).toBe(true);
+        expect([many?.({ visibility: "public" }), unsafe?.({ visibility: "public" })]).toStrictEqual([false, false]);
     });
 
     it("update policy denies a conditional patch with FORBIDDEN before it reaches the writer", async () => {
@@ -1247,7 +1274,7 @@ describe("rls — write path", () => {
         expect(database.calls.some((call) => call.method === "patch")).toBe(false);
     });
 
-    it("boolean update policy denies a replace that reassigns the policy column (WITH-CHECK post-image)", async () => {
+    it("boolean update policy hands the store a verdict that denies a replace reassigning the policy column (WITH-CHECK post-image)", async () => {
         expect.assertions(2);
 
         const policy = definePolicy<TestContext>({
@@ -1257,16 +1284,45 @@ describe("rls — write path", () => {
         });
         const database = createFakeDatabase([{ _id: "d1", ownerId: "u1", table: "documents" }]);
 
-        const handler = lunora.mutation
+        await lunora.mutation
             .use(rlsForTest<TestContext>([policy]))
-            .mutation(async ({ ctx }) => ctx.db.replace("documents", "d1", { ownerId: "u2", title: "x" }));
+            .mutation(async ({ ctx }) => ctx.db.replace("documents", "d1", { ownerId: "u2", title: "x" }))
+            .handler(makeContext(database, "u1"), {});
 
-        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({
-            code: "FORBIDDEN",
-            name: "LunoraError",
+        const call = database.calls.find((entry) => entry.method === "replace");
+
+        expect(call?.verify?.({ _id: "d1", ownerId: "u1" }, { _id: "d1", ownerId: "u2", title: "x" })).toBe(false);
+        expect(call?.verify?.({ _id: "d1", ownerId: "u1" }, { _id: "d1", ownerId: "u1", title: "x" })).toBe(true);
+    });
+
+    it("lets a replace leave out a policy column the store fills in, and still denies a stored row outside the policy", async () => {
+        expect.assertions(3);
+
+        const policy = definePolicy<TestContext>({
+            on: "update",
+            table: "documents",
+            when: () => {
+                return { tenant: "alice" };
+            },
         });
+        const database = createFakeDatabase([
+            { _id: "d1", table: "documents", tenant: "alice" },
+            { _id: "d2", table: "documents", tenant: "bob" },
+        ]);
+        const replace = (id: string) =>
+            lunora.mutation
+                .use(rlsForTest<TestContext>([policy]))
+                .mutation(async ({ ctx }) => ctx.db.replace("documents", id, { title: "x" }))
+                .handler(makeContext(database, "u1"), {});
 
-        expect(database.calls.some((call) => call.method === "replace")).toBe(false);
+        // The document has no `tenant`; a schema default would fill it with "alice" in the store.
+        await replace("d1");
+
+        expect(database.calls.find((entry) => entry.method === "replace")?.verify?.({ tenant: "alice" }, { tenant: "alice", title: "x" })).toBe(true);
+
+        await expect(replace("d2")).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+        expect(database.calls.filter((entry) => entry.method === "replace")).toHaveLength(1);
     });
 
     it("hands the store a replace verdict for the columns it fills in after the gate", async () => {
