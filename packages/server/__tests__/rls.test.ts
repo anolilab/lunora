@@ -1274,7 +1274,7 @@ describe("rls — write path", () => {
         expect(database.calls.some((call) => call.method === "patch")).toBe(false);
     });
 
-    it("boolean update policy denies a replace that reassigns the policy column (WITH-CHECK post-image)", async () => {
+    it("boolean update policy hands the store a verdict that denies a replace reassigning the policy column (WITH-CHECK post-image)", async () => {
         expect.assertions(2);
 
         const policy = definePolicy<TestContext>({
@@ -1284,16 +1284,45 @@ describe("rls — write path", () => {
         });
         const database = createFakeDatabase([{ _id: "d1", ownerId: "u1", table: "documents" }]);
 
-        const handler = lunora.mutation
+        await lunora.mutation
             .use(rlsForTest<TestContext>([policy]))
-            .mutation(async ({ ctx }) => ctx.db.replace("documents", "d1", { ownerId: "u2", title: "x" }));
+            .mutation(async ({ ctx }) => ctx.db.replace("documents", "d1", { ownerId: "u2", title: "x" }))
+            .handler(makeContext(database, "u1"), {});
 
-        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({
-            code: "FORBIDDEN",
-            name: "LunoraError",
+        const call = database.calls.find((entry) => entry.method === "replace");
+
+        expect(call?.verify?.({ _id: "d1", ownerId: "u1" }, { _id: "d1", ownerId: "u2", title: "x" })).toBe(false);
+        expect(call?.verify?.({ _id: "d1", ownerId: "u1" }, { _id: "d1", ownerId: "u1", title: "x" })).toBe(true);
+    });
+
+    it("lets a replace leave out a policy column the store fills in, and still denies a stored row outside the policy", async () => {
+        expect.assertions(3);
+
+        const policy = definePolicy<TestContext>({
+            on: "update",
+            table: "documents",
+            when: () => {
+                return { tenant: "alice" };
+            },
         });
+        const database = createFakeDatabase([
+            { _id: "d1", table: "documents", tenant: "alice" },
+            { _id: "d2", table: "documents", tenant: "bob" },
+        ]);
+        const replace = (id: string) =>
+            lunora.mutation
+                .use(rlsForTest<TestContext>([policy]))
+                .mutation(async ({ ctx }) => ctx.db.replace("documents", id, { title: "x" }))
+                .handler(makeContext(database, "u1"), {});
 
-        expect(database.calls.some((call) => call.method === "replace")).toBe(false);
+        // The document has no `tenant`; a schema default would fill it with "alice" in the store.
+        await replace("d1");
+
+        expect(database.calls.find((entry) => entry.method === "replace")?.verify?.({ tenant: "alice" }, { tenant: "alice", title: "x" })).toBe(true);
+
+        await expect(replace("d2")).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+        expect(database.calls.filter((entry) => entry.method === "replace")).toHaveLength(1);
     });
 
     it("hands the store a replace verdict for the columns it fills in after the gate", async () => {

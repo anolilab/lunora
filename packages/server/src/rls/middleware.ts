@@ -2015,20 +2015,11 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
             }),
 
         replace: async (table, id, document, options) => {
-            // Mirror the writer's post-image: `_id` always comes from the
-            // existing row; `_creationTime` honors a caller-supplied value
-            // (the writer keeps `document._creationTime` when present) and
-            // otherwise falls back to the existing row's value.
-            const { owner, writer } = await decideById(table, id, "update", (preRow) => {
-                return {
-                    ...document,
-                    _creationTime: document["_creationTime"] ?? preRow["_creationTime"],
-                    _id: preRow["_id"],
-                };
-            });
-
-            // The store fills a column the document leaves out (a schema default, an update hook) after this
-            // gate, so it takes the verdict again on the row it writes, as for patch.
+            // The gate takes the verdict on the stored row only. The row a replace writes is the document plus what
+            // the store fills in (a schema default, an update hook), which only the store knows: judged here, a policy
+            // column the document leaves out and a default fills would be refused. The store takes the verdict on
+            // that row instead.
+            const { owner, writer } = await decideById(table, id, "update");
             const policy: PatchVerifier | undefined = owner === undefined ? undefined : (previous, next) => allowsWrite(owner, "update", previous, next);
 
             await writer.replace(table, id, document, { ...options, verify: bothVerify(options?.verify, policy) });
