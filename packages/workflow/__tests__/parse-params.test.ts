@@ -90,6 +90,7 @@ describe(parseWorkflowParams, () => {
         ["an object with neither issues nor value", {}],
         ["undefined issues and no value", { issues: undefined }],
         ["null issues", { issues: null }],
+        ["an issues array with a null entry", { issues: [null] }],
     ])("fails with a validation error when the schema returns %s", async (_label, result) => {
         expect.assertions(2);
 
