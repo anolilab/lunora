@@ -25,6 +25,24 @@ describe(defineEvents, () => {
         expect(() => events.chat.messageSent({})).toThrow('Invalid payload for event "chat.messageSent": text: Expected string');
     });
 
+    it("treats an empty issues array as a failure", () => {
+        expect.assertions(1);
+
+        const failing = { "~standard": { validate: () => ({ issues: [] }), vendor: "test", version: 1 } };
+        const events = defineEvents({ chat: { messageSent: failing } } as never) as unknown as { chat: { messageSent: (payload: unknown) => unknown } };
+
+        expect(() => events.chat.messageSent({})).toThrow('Invalid payload for event "chat.messageSent": validation failed');
+    });
+
+    it("refuses an asynchronous payload schema instead of skipping it", () => {
+        expect.assertions(1);
+
+        const asynchronous = { "~standard": { validate: async () => ({ issues: [{ message: "no" }] }), vendor: "test", version: 1 } };
+        const events = defineEvents({ chat: { messageSent: asynchronous } } as never) as unknown as { chat: { messageSent: (payload: unknown) => unknown } };
+
+        expect(() => events.chat.messageSent({})).toThrow(/asynchronous payload schema/);
+    });
+
     it("keeps an invalid payload out of the log: the throw happens before append", () => {
         expect.assertions(2);
 

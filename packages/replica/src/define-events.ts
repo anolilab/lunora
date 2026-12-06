@@ -87,27 +87,34 @@ const standardValidateOf = (schema: unknown): StandardValidate | undefined => {
 const pathKey = (segment: unknown): string => (typeof segment === "object" && segment !== null && "key" in segment ? String(segment.key) : String(segment));
 
 /**
- * Throw when `payload` does not satisfy the schema. An asynchronous validator is skipped:
- * a factory is synchronous, and awaiting here would change what every caller gets back.
+ * Throw when `payload` does not satisfy the schema. A factory is synchronous, so an asynchronous
+ * validator cannot be awaited here; it is refused rather than skipped, because skipping would let
+ * an invalid payload into the log.
  */
 const assertPayload = (type: string, validate: StandardValidate, payload: unknown): void => {
     const result = validate(payload);
 
     if (typeof (result as PromiseLike<unknown>).then === "function") {
-        return;
+        throw new TypeError(`Event "${type}" has an asynchronous payload schema; async schemas are not supported for event payloads`);
     }
 
+    // Standard Schema: only a missing `issues` is success, so an empty array is still a failure.
     const { issues } = result as { issues?: ReadonlyArray<StandardIssue> };
 
-    if (issues === undefined || issues.length === 0) {
+    if (!issues) {
         return;
     }
 
-    const detail = issues
-        .map((issue) =>
-            issue.path !== undefined && issue.path.length > 0 ? `${issue.path.map((segment) => pathKey(segment)).join(".")}: ${issue.message}` : issue.message,
-        )
-        .join("; ");
+    const detail =
+        issues.length === 0
+            ? "validation failed"
+            : issues
+                  .map((issue) =>
+                      issue.path !== undefined && issue.path.length > 0
+                          ? `${issue.path.map((segment) => pathKey(segment)).join(".")}: ${issue.message}`
+                          : issue.message,
+                  )
+                  .join("; ");
 
     throw new Error(`Invalid payload for event "${type}": ${detail}`);
 };
