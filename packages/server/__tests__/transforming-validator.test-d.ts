@@ -3,7 +3,7 @@
  * value once accepts a transforming `v.from(...)` schema and infers the type it
  * produces, not the one it accepts. A workflow event's payload is parsed again on
  * receive, so its schema must accept its own output and a transforming one is
- * rejected.
+ * rejected; a live topic's key travels as a string, so its validator must take one.
  */
 import type { WorkflowEventDefinition } from "../src/index";
 import { defineListArgs, defineLiveStream, v } from "../src/index";
@@ -33,6 +33,7 @@ declare const looseString: {
 };
 
 const check = (): unknown[] => {
+    // @ts-expect-error -- a key travels as a string, so its validator must accept one and nothing else
     const stream = defineLiveStream({ id: "rooms", topics: { room: { key: { roomId: v.from(looseString) }, payload: v.string() } } });
 
     // @ts-expect-error -- the payload is parsed again on receive, so the schema must accept its own output
