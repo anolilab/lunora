@@ -1,0 +1,86 @@
+/**
+ * The one schema check for object flags, shared by `ctx.flags.object`
+ * (`@lunora/flags`) and the client adapters' single-flag readers, via
+ * `shared/flag-subscription.ts`. Two copies would drift on what counts as "the
+ * caller's default" or on how a throwing schema is reported, and the server and
+ * the client must agree on both.
+ *
+ * Bundler-inlined, so it stays zero-dependency: the Standard Schema v1 shape is
+ * mirrored structurally rather than imported from `@standard-schema/spec`.
+ */
+
+/** The result half of a Standard Schema v1 `validate`. */
+type FlagSchemaResult<Output> = { readonly issues: ReadonlyArray<{ readonly message: string }> } | { readonly issues?: undefined; readonly value: Output };
+
+/** Structural mirror of a Standard Schema v1, the shape Zod, Valibot, ArkType and `@lunora/values` implement. */
+interface FlagSchema<Output = unknown> {
+    readonly "~standard": {
+        readonly types?: { readonly input: unknown; readonly output: Output } | undefined;
+        readonly validate: (value: unknown) => FlagSchemaResult<Output> | PromiseLike<FlagSchemaResult<Output>>;
+    };
+}
+
+type FlagSchemaVerdict<Output> = { message: string; ok: false } | { ok: true; value: Output };
+
+const toVerdict = <Output>(result: FlagSchemaResult<Output>): FlagSchemaVerdict<Output> =>
+    result.issues === undefined ? { ok: true, value: result.value } : { message: result.issues.map((issue) => issue.message).join("; "), ok: false };
+
+const toFailure = (error: unknown): FlagSchemaVerdict<never> => {
+    return { message: error instanceof Error ? error.message : String(error), ok: false };
+};
+
+/**
+ * Run `schema` over `value`. A schema that throws or rejects is a failed verdict,
+ * never an exception: a flag read has no error channel.
+ *
+ * The verdict is returned synchronously when the schema's `validate` is
+ * synchronous, so a client reader can write a valid value back in the same tick
+ * it arrived; callers that can wait simply `await` it.
+ */
+const checkFlagSchema = <Output>(schema: FlagSchema<Output>, value: unknown): FlagSchemaVerdict<Output> | PromiseLike<FlagSchemaVerdict<Output>> => {
+    try {
+        const result = schema["~standard"].validate(value);
+
+        return "then" in result ? result.then(toVerdict, toFailure) : toVerdict(result);
+    } catch (error) {
+        return toFailure(error);
+    }
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> => {
+    if (typeof value !== "object" || value === null) {
+        return false;
+    }
+
+    const proto = Object.getPrototypeOf(value) as object | null;
+
+    return proto === null || proto === Object.prototype;
+};
+
+/**
+ * Whether `value` is the caller's `fallback`, by JSON structure: a pushed or
+ * provider value is decoded and is never the default object by identity. An
+ * object field set to `undefined` counts as absent, as it does once serialized.
+ * Anything that is not a plain object or an array (a `Date`, a `Map`) is equal
+ * only by identity, so two different ones never pass for the same default.
+ */
+const isFlagDefault = (value: unknown, fallback: unknown): boolean => {
+    if (Object.is(value, fallback)) {
+        return true;
+    }
+
+    if (Array.isArray(value) && Array.isArray(fallback)) {
+        return value.length === fallback.length && value.every((item, index) => isFlagDefault(item, fallback[index]));
+    }
+
+    if (!isRecord(value) || !isRecord(fallback)) {
+        return false;
+    }
+
+    const keys = new Set([...Object.keys(value), ...Object.keys(fallback)]);
+
+    return [...keys].every((key) => isFlagDefault(value[key], fallback[key]));
+};
+
+export type { FlagSchema, FlagSchemaResult, FlagSchemaVerdict };
+export { checkFlagSchema, isFlagDefault };

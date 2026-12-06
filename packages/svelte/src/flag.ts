@@ -2,7 +2,7 @@ import type { LunoraClient, Unsubscribe } from "@lunora/client";
 import type { Readable } from "svelte/store";
 import { readable } from "svelte/store";
 
-import type { FlagSchema, FlagSubscription, FlagValue } from "../../../shared/flag-subscription";
+import type { FlagReadOptions, FlagSubscription, FlagValue } from "../../../shared/flag-subscription";
 import { subscribeFlag } from "../../../shared/flag-subscription";
 import { isBrowser } from "../../../shared/is-browser";
 import { isClient } from "./agent";
@@ -50,19 +50,19 @@ const openFlag = <T extends FlagValue>(client: LunoraClient, subscription: FlagS
  * Pass a Standard Schema as `{ schema }` to check each value the provider
  * pushes: a value that fails it resolves the default and is logged.
  */
-export function flag<T extends FlagValue>(key: string, defaultValue: T, options?: { schema?: FlagSchema<T> }): Readable<T>;
-export function flag<T extends FlagValue>(client: LunoraClient, key: string, defaultValue: T, options?: { schema?: FlagSchema<T> }): Readable<T>;
+export function flag<T extends FlagValue>(key: string, defaultValue: T, options?: FlagReadOptions<T>): Readable<T>;
+export function flag<T extends FlagValue>(client: LunoraClient, key: string, defaultValue: T, options?: FlagReadOptions<T>): Readable<T>;
 export function flag<T extends FlagValue>(
     clientOrKey: LunoraClient | string,
     keyOrDefault: T | string,
-    defaultOrOptions?: T | { schema?: FlagSchema<T> },
-    maybeOptions?: { schema?: FlagSchema<T> },
+    defaultOrOptions?: T | FlagReadOptions<T>,
+    maybeOptions?: FlagReadOptions<T>,
 ): Readable<T> {
     const hasExplicitClient = isClient(clientOrKey);
     const client = hasExplicitClient ? clientOrKey : getLunoraClient();
     const key = (hasExplicitClient ? keyOrDefault : clientOrKey) as string;
     const defaultValue = (hasExplicitClient ? defaultOrOptions : keyOrDefault) as T;
-    const options = (hasExplicitClient ? maybeOptions : defaultOrOptions) as { schema?: FlagSchema<T> } | undefined;
+    const options = (hasExplicitClient ? maybeOptions : defaultOrOptions) as FlagReadOptions<T> | undefined;
 
     return readable<T>(defaultValue, (set) => openFlag(client, { default: defaultValue, key, schema: options?.schema }, set));
 }
@@ -109,4 +109,4 @@ export function flags<T extends Record<string, FlagValue>>(clientOrFlags: Lunora
     });
 }
 
-export type { FlagSchema, FlagValue } from "../../../shared/flag-subscription";
+export type { FlagReadOptions, FlagSchema, FlagValue } from "../../../shared/flag-subscription";

@@ -26,6 +26,9 @@
  * for this out-of-package file under `tsc --noEmit`).
  */
 
+import { checkFlagSchema, isFlagDefault } from "./flag-schema";
+import type { FlagSchema, FlagSchemaVerdict } from "./flag-schema";
+
 /**
  * The reserved runtime path the generated flag-subscription read override
  * answers. Any `__lunora_flags__:` path routes there (the suffix is free), and
@@ -84,19 +87,10 @@ interface FlagClient {
 /** A typed reference to the reserved flags channel so `client.subscribe` infers its args/return. */
 const flagsReference: FlagsReference = { __lunoraRef: FLAGS_EVAL_PATH };
 
-/** The result half of a Standard Schema v1 `validate`, mirrored for the same reason as {@link FlagsReference}. */
-type FlagSchemaResult<Output> = { readonly issues: ReadonlyArray<{ readonly message: string }> } | { readonly issues?: undefined; readonly value: Output };
-
-/**
- * Structural mirror of a Standard Schema v1 (`@standard-schema/spec`), the shape
- * Zod, Valibot, ArkType and `@lunora/values` implement — re-declared rather than
- * imported because `shared/` carries no package imports.
- */
-interface FlagSchema<Output = unknown> {
-    readonly "~standard": {
-        readonly types?: { readonly input: unknown; readonly output: Output } | undefined;
-        readonly validate: (value: unknown) => FlagSchemaResult<Output> | PromiseLike<FlagSchemaResult<Output>>;
-    };
+/** The options every single-flag client reader takes. */
+interface FlagReadOptions<T extends FlagValue> {
+    /** Each pushed value must satisfy it; a value that fails resolves the default and is logged. */
+    schema?: FlagSchema<T> | undefined;
 }
 
 /** What identifies one flag read. Only `default` and `key` go on the wire. */
@@ -107,30 +101,6 @@ interface FlagSubscription<T extends FlagValue> {
     /** Each pushed value must satisfy it; the caller gets the schema's output. */
     schema?: FlagSchema<T> | undefined;
 }
-
-/**
- * JSON equality, because a pushed value arrives decoded from the wire and is
- * never the caller's default object by identity.
- */
-const sameJson = (left: unknown, right: unknown): boolean => {
-    if (Object.is(left, right)) {
-        return true;
-    }
-
-    if (typeof left !== "object" || typeof right !== "object" || left === null || right === null || Array.isArray(left) !== Array.isArray(right)) {
-        return false;
-    }
-
-    const leftRecord = left as Record<string, unknown>;
-    const rightRecord = right as Record<string, unknown>;
-    const keys = Object.keys(leftRecord);
-
-    return (
-        keys.length === Object.keys(rightRecord).length && keys.every((key) => Object.hasOwn(rightRecord, key) && sameJson(leftRecord[key], rightRecord[key]))
-    );
-};
-
-const describeError = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /**
  * Open one flag subscription, pushing each evaluation into `set`, and return its
@@ -145,7 +115,7 @@ const describeError = (error: unknown): string => (error instanceof Error ? erro
  * edit rather than ten.
  *
  * With a `schema`, a pushed value that fails it (or makes it throw) resolves
- * `default` too and is logged, matching `ctx.flags.object`'s check. A value equal
+ * `default` too and is logged, through the same check as `ctx.flags.object` (`shared/flag-schema.ts`). A value equal
  * to `default` skips the schema: the server hands the default back for a missing
  * flag, and the default is an output a transforming schema may reject. An async
  * verdict is dropped once a newer push, an error or the unsubscribe overtakes
@@ -166,43 +136,32 @@ const subscribeFlag = <T extends FlagValue>(client: FlagClient, args: FlagSubscr
     const receive = (next: FlagValue): void => {
         generation += 1;
 
-        if (schema === undefined || sameJson(next, fallback)) {
+        if (schema === undefined || isFlagDefault(next, fallback)) {
             set(next as T);
 
             return;
         }
 
         const current = generation;
-        const settle = (result: FlagSchemaResult<T>): void => {
+        const settle = (verdict: FlagSchemaVerdict<T>): void => {
             if (current !== generation) {
                 return;
             }
 
-            if (result.issues) {
-                reject(result.issues.map((issue) => issue.message).join("; "));
+            if (verdict.ok) {
+                set(verdict.value);
             } else {
-                set(result.value);
+                reject(verdict.message);
             }
         };
 
-        let result: ReturnType<FlagSchema<T>["~standard"]["validate"]>;
+        const verdict = checkFlagSchema(schema, next);
 
-        try {
-            result = schema["~standard"].validate(next);
-        } catch (error) {
-            reject(describeError(error));
-
-            return;
-        }
-
-        if ("then" in result) {
-            result.then(settle, (error: unknown) => {
-                if (current === generation) {
-                    reject(describeError(error));
-                }
-            });
+        if ("then" in verdict) {
+            // `checkFlagSchema` turns a rejection into a failed verdict, so this never rejects.
+            void verdict.then(settle);
         } else {
-            settle(result);
+            settle(verdict);
         }
     };
 
@@ -224,5 +183,5 @@ const subscribeFlag = <T extends FlagValue>(client: FlagClient, args: FlagSubscr
     }
 };
 
-export type { FlagSchema, FlagSubscription, FlagValue };
+export type { FlagReadOptions, FlagSchema, FlagSubscription, FlagValue };
 export { flagKind, subscribeFlag };

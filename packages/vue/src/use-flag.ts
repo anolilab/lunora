@@ -2,7 +2,7 @@ import type { Unsubscribe } from "@lunora/client";
 import type { MaybeRefOrGetter, Ref } from "vue";
 import { shallowRef, toValue, watch } from "vue";
 
-import type { FlagSchema, FlagValue } from "../../../shared/flag-subscription";
+import type { FlagReadOptions, FlagValue } from "../../../shared/flag-subscription";
 import { subscribeFlag } from "../../../shared/flag-subscription";
 import { isBrowser } from "../../../shared/is-browser";
 import { useLunora } from "./lunora-provider";
@@ -37,7 +37,7 @@ import onScopeDisposeOrWarn from "./scope-dispose";
  * Pass a Standard Schema as `{ schema }` to check each value the provider
  * pushes: a value that fails it resolves the default and is logged.
  */
-const useFlag = <T extends FlagValue>(key: MaybeRefOrGetter<string>, defaultValue: T, options: { schema?: FlagSchema<T> } = {}): Readonly<Ref<T>> => {
+const useFlag = <T extends FlagValue>(key: MaybeRefOrGetter<string>, defaultValue: T, options: FlagReadOptions<T> = {}): Readonly<Ref<T>> => {
     const client = useLunora();
     const value = shallowRef<T>(defaultValue) as Ref<T>;
 
@@ -113,5 +113,5 @@ const useFlags = <T extends Record<string, FlagValue>>(flags: T): Readonly<Ref<T
     return values;
 };
 
-export type { FlagSchema, FlagValue } from "../../../shared/flag-subscription";
+export type { FlagReadOptions, FlagSchema, FlagValue } from "../../../shared/flag-subscription";
 export { useFlag, useFlags };

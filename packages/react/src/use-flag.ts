@@ -3,7 +3,7 @@
 import type { Unsubscribe } from "@lunora/client";
 import { useEffect, useRef, useState } from "react";
 
-import type { FlagSchema, FlagValue } from "../../../shared/flag-subscription";
+import type { FlagReadOptions, FlagValue } from "../../../shared/flag-subscription";
 import { flagKind, subscribeFlag } from "../../../shared/flag-subscription";
 import { useLunora } from "./lunora-provider";
 import { stableStringify } from "./query-key";
@@ -32,7 +32,7 @@ import { stableStringify } from "./query-key";
  * is read when the subscription opens, so a new schema object on each render
  * does not re-subscribe.
  */
-const useFlag = <T extends FlagValue>(key: string, defaultValue: T, options: { schema?: FlagSchema<T> } = {}): T => {
+const useFlag = <T extends FlagValue>(key: string, defaultValue: T, options: FlagReadOptions<T> = {}): T => {
     const client = useLunora();
     const [value, setValue] = useState<T>(defaultValue);
 
@@ -161,5 +161,5 @@ const useFlags = <T extends Record<string, FlagValue>>(flags: T): T => {
     return values;
 };
 
-export type { FlagSchema, FlagValue } from "../../../shared/flag-subscription";
+export type { FlagReadOptions, FlagSchema, FlagValue } from "../../../shared/flag-subscription";
 export { useFlag, useFlags };

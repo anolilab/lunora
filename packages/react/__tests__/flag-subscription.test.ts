@@ -120,6 +120,40 @@ describe(subscribeFlag, () => {
         expect(set).toHaveBeenLastCalledWith(fallback);
     });
 
+    it("treats a default with an undefined field as equal to its decoded form", () => {
+        expect.hasAssertions();
+
+        // JSON drops `undefined` fields, so the wire never carries one; `ctx.flags.object` already agrees.
+        const validate = vi.fn<(value: unknown) => SchemaResult>(() => {
+            return { issues: [{ message: "the default is an output, not an input" }] };
+        });
+        const fake = createClient();
+        const set = vi.fn<(value: Layout) => void>();
+        const withHole = { columns: 1, note: undefined, wide: false } as Layout;
+
+        subscribeFlag(fake.client, { default: withHole, key: "layout", schema: schemaOf(validate) }, set);
+        fake.emit({ columns: 1, wide: false });
+
+        expect(validate).not.toHaveBeenCalled();
+    });
+
+    it("does not take a different non-plain object for the default", () => {
+        expect.hasAssertions();
+
+        const validate = vi.fn<(value: unknown) => SchemaResult>(() => {
+            return { issues: [{ message: "rejected" }] };
+        });
+        const fake = createClient();
+        const set = vi.fn<(value: Layout) => void>();
+        const dated = { at: new Date(0) } as unknown as Layout;
+
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        subscribeFlag(fake.client, { default: dated, key: "layout", schema: schemaOf(validate) }, set);
+        fake.emit({ at: new Date(5) });
+
+        expect(validate).toHaveBeenCalledTimes(1);
+    });
+
     it("drops an async verdict that a newer push overtook", async () => {
         expect.hasAssertions();
 

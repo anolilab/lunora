@@ -5,8 +5,9 @@ import { LunoraError } from "@lunora/errors";
 import { stableStringify } from "@lunora/wire";
 import type { Client, EvaluationContext, EvaluationDetails, FlagValue, JsonValue, Logger, Provider } from "@openfeature/server-sdk";
 import { ErrorCode, OpenFeature } from "@openfeature/server-sdk";
-import type { StandardSchemaV1 } from "@standard-schema/spec";
 
+import type { FlagSchema } from "../../../shared/flag-schema";
+import { checkFlagSchema, isFlagDefault } from "../../../shared/flag-schema";
 import type { FlagObjectOptions, FlagsDefinition, LunoraFlags } from "./types";
 
 /**
@@ -83,35 +84,14 @@ const envKeyFor = (env: object): object => (Object.keys(env).length === 0 ? EMPT
 const isThenable = (value: unknown): value is Promise<unknown> => typeof (value as { then?: unknown } | null)?.then === "function";
 
 /**
- * Report a provider bind that failed — the ONE place this package is allowed to
- * be loud.
+ * Log a message through the definition's `logger`, falling back to `console.error`.
  *
- * Every evaluation is contractually silent: `ctx.flags.*` never throws, and a
- * provider error resolves with the caller's `defaultValue`. That is right for an
- * evaluation and wrong for a bind, because a bind fails for exactly one reason —
- * the deployment is misconfigured (`flagshipProvider`'s missing `FLAGS` binding,
- * its `authToken` thunk resolving to nothing, a provider `initialize` that
- * throws) — and the resulting fleet-wide fallback to checked-in defaults is
- * invisible in every other signal. The error is reachable per-evaluation via
- * `ctx.flags.details.*().errorMessage`, but nothing reads that on the path a
- * kill-switch is written on.
- *
- * The definition's own `logger` is preferred (it is where the app already sends
- * OpenFeature diagnostics); `console.error` is the fallback, since a Worker with
- * no logger configured still has a tail. `client.setLogger` cannot serve here —
- * it runs only after a bind SUCCEEDS.
- *
- * Fires once per failed bind attempt, and each request makes at most one bind
- * attempt (see {@link createFlags}), so a broken deployment logs on the order of
- * once per request rather than once per flag read.
- *
- * That `logger` is app-supplied, so `logger.error` can itself throw — and the
- * only call site is a `.catch()` on a floating promise, where a rethrow becomes
- * an unhandled rejection. Reporting must never change control flow, so a
- * throwing logger is contained here and falls through to the same
- * `console.error` as no logger at all, keeping the failure it was meant to
- * report visible. `@lunora/client`'s `reportPersistenceError` is the same shape
- * for the same reason.
+ * `logger` is app-supplied, so `logger.error` can itself throw — and a call site
+ * may be a `.catch()` on a floating promise, where a rethrow becomes an unhandled
+ * rejection. Reporting must never change control flow, so a throwing logger is
+ * contained here and falls through to the same `console.error` as no logger at
+ * all, keeping the failure it was meant to report visible. `@lunora/client`'s
+ * `reportPersistenceError` is the same shape for the same reason.
  */
 const report = (logger: Logger | undefined, message: string): void => {
     if (logger) {
@@ -138,6 +118,28 @@ const report = (logger: Logger | undefined, message: string): void => {
     console.error(message);
 };
 
+/**
+ * Report a provider bind that failed — the ONE place this package is allowed to
+ * be loud about the deployment rather than a single value.
+ *
+ * Every evaluation is contractually silent: `ctx.flags.*` never throws, and a
+ * provider error resolves with the caller's `defaultValue`. That is right for an
+ * evaluation and wrong for a bind, because a bind fails for exactly one reason —
+ * the deployment is misconfigured (`flagshipProvider`'s missing `FLAGS` binding,
+ * its `authToken` thunk resolving to nothing, a provider `initialize` that
+ * throws) — and the resulting fleet-wide fallback to checked-in defaults is
+ * invisible in every other signal. The error is reachable per-evaluation via
+ * `ctx.flags.details.*().errorMessage`, but nothing reads that on the path a
+ * kill-switch is written on.
+ *
+ * The definition's own `logger` is preferred (it is where the app already sends
+ * OpenFeature diagnostics); `client.setLogger` cannot serve here — it runs only
+ * after a bind SUCCEEDS.
+ *
+ * Fires once per failed bind attempt, and each request makes at most one bind
+ * attempt (see {@link createFlags}), so a broken deployment logs on the order of
+ * once per request rather than once per flag read.
+ */
 const reportBindFailure = (logger: Logger | undefined, error: unknown): void => {
     report(
         logger,
@@ -150,11 +152,11 @@ const reportBindFailure = (logger: Logger | undefined, error: unknown): void => 
 /**
  * Structural, because the memo key serializes the default: a second call with an
  * equal but distinct default object gets the first call's resolution back.
- * Never throws — an unencodable value simply counts as "not the default".
+ * Never throws — a value the comparison can't walk (a cycle) counts as "not the default".
  */
 const isCallerDefault = (value: FlagValue, defaultValue: unknown): boolean => {
     try {
-        return value === defaultValue || stableStringify(value) === stableStringify(defaultValue);
+        return isFlagDefault(value, defaultValue);
     } catch {
         return false;
     }
@@ -174,33 +176,34 @@ const isCallerDefault = (value: FlagValue, defaultValue: unknown): boolean => {
  * A mismatch fails closed with OpenFeature's TYPE_MISMATCH and is logged, since
  * a dashboard edit shipping the wrong shape is otherwise invisible.
  */
-const validateObject = async <S extends StandardSchemaV1<unknown, JsonValue>>(
+const validateObject = async (
     details: EvaluationDetails<FlagValue>,
-    defaultValue: StandardSchemaV1.InferOutput<S>,
-    schema: S,
+    defaultValue: JsonValue,
+    schema: FlagSchema<JsonValue>,
     logger: Logger | undefined,
-): Promise<EvaluationDetails<StandardSchemaV1.InferOutput<S>>> => {
+): Promise<EvaluationDetails<JsonValue>> => {
     if (details.errorCode !== undefined || details.reason === "ERROR" || isCallerDefault(details.value, defaultValue)) {
         return { ...details, value: defaultValue };
     }
 
-    let errorMessage: string;
+    const verdict = await checkFlagSchema(schema, details.value);
 
-    try {
-        const result = await schema["~standard"].validate(details.value);
-
-        if (!result.issues) {
-            return { ...details, value: result.value };
-        }
-
-        errorMessage = result.issues.map((issue) => issue.message).join("; ");
-    } catch (error) {
-        errorMessage = error instanceof Error ? error.message : String(error);
+    if (verdict.ok) {
+        return { ...details, value: verdict.value };
     }
 
-    report(logger, `@lunora/flags: flag "${details.flagKey}" does not match its schema, using the default: ${errorMessage}`);
+    report(logger, `@lunora/flags: flag "${details.flagKey}" does not match its schema, using the default: ${verdict.message}`);
 
-    return { ...details, errorCode: ErrorCode.TYPE_MISMATCH, errorMessage, reason: "ERROR", value: defaultValue };
+    // The provider's variant and metadata describe the rejected value, not the default served, so
+    // they are dropped, as on any other failure (see `failClosed` in `createFlags`).
+    return {
+        errorCode: ErrorCode.TYPE_MISMATCH,
+        errorMessage: verdict.message,
+        flagKey: details.flagKey,
+        flagMetadata: {},
+        reason: "ERROR",
+        value: defaultValue,
+    };
 };
 
 /**

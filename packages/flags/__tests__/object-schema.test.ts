@@ -143,4 +143,39 @@ describe("object flag schema", () => {
         expect(details.value).toStrictEqual({ columns: 2 });
         expect(details.errorMessage).toBe("schema boom");
     });
+
+    it("drops the rejected variant and metadata so exposure logging does not record the wrong arm", async () => {
+        expect.assertions(4);
+
+        const provider: Provider = {
+            metadata: { name: "variant-provider" },
+            resolveBooleanEvaluation: (_key, value) => Promise.resolve({ reason: "DEFAULT", value }),
+            resolveNumberEvaluation: (_key, value) => Promise.resolve({ reason: "DEFAULT", value }),
+            // `as never`: the provider deliberately serves a value outside the caller's `T`.
+            resolveObjectEvaluation: () =>
+                Promise.resolve({ flagMetadata: { owner: "growth" }, reason: "TARGETING_MATCH", value: { columns: "wide" } as never, variant: "wide-arm" }),
+            resolveStringEvaluation: (_key, value) => Promise.resolve({ reason: "DEFAULT", value }),
+            runsOn: "server",
+        };
+        const flags = createFlags(defineFlags({ logger: { debug() {}, error() {}, info() {}, warn() {} }, provider: () => provider }), {});
+        const details = await flags.details.object("layout", { columns: 2 }, undefined, { schema: layoutSchema });
+
+        expect(details.errorCode).toBe("TYPE_MISMATCH");
+        expect(details.variant).toBeUndefined();
+        expect(details.flagMetadata).toStrictEqual({});
+        expect(details.flagKey).toBe("layout");
+    });
+
+    it("treats a default with an undefined field as equal to the provider's decoded copy", async () => {
+        expect.assertions(1);
+
+        const validate = vi.fn<(value: unknown) => StandardSchemaV1.Result<Layout>>(() => {
+            return { issues: [{ message: "a default must never be validated" }] };
+        });
+        const { flags } = flagsFor({ layout: { columns: 2 } });
+
+        await flags.object("layout", { columns: 2, note: undefined } as unknown as Layout, undefined, { schema: make(validate) });
+
+        expect(validate).not.toHaveBeenCalled();
+    });
 });

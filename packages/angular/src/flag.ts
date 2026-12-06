@@ -2,7 +2,7 @@ import type { Signal } from "@angular/core";
 import { DestroyRef, inject, signal } from "@angular/core";
 import type { LunoraClient, Unsubscribe } from "@lunora/client";
 
-import type { FlagSchema as SharedFlagSchema, FlagValue as SharedFlagValue } from "../../../shared/flag-subscription";
+import type { FlagReadOptions, FlagSchema as SharedFlagSchema, FlagValue as SharedFlagValue } from "../../../shared/flag-subscription";
 import { subscribeFlag } from "../../../shared/flag-subscription";
 import { resolveLunoraClient } from "./client";
 import { shouldOpenSubscription } from "./platform";
@@ -23,15 +23,12 @@ type FlagSchema<Output = unknown> = SharedFlagSchema<Output>;
  * `FlagOptions` is part of the experimental `@lunora/angular` API and may change without a major version bump.
  * @experimental
  */
-export interface FlagOptions<T extends FlagValue = FlagValue> {
+export interface FlagOptions<T extends FlagValue = FlagValue> extends FlagReadOptions<T> {
     /** Client to bind to. Defaults to the injected `LUNORA_CLIENT`. */
     client?: LunoraClient;
 
     /** `DestroyRef` whose `onDestroy` tears down the subscription. Defaults to `inject(DestroyRef)`. */
     destroyRef?: DestroyRef;
-
-    /** Each pushed value must satisfy it; a value that fails resolves the default and is logged. */
-    schema?: FlagSchema<T>;
 }
 
 /**
@@ -144,4 +141,5 @@ export const flags = <T extends Record<string, FlagValue>>(flagDefaults: T, opti
     return values.asReadonly();
 };
 
+export type { FlagReadOptions } from "../../../shared/flag-subscription";
 export type { FlagSchema, FlagValue };

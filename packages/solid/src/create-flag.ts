@@ -2,7 +2,7 @@ import type { Unsubscribe } from "@lunora/client";
 import type { Accessor } from "solid-js";
 import { createSignal } from "solid-js";
 
-import type { FlagSchema, FlagValue } from "../../../shared/flag-subscription";
+import type { FlagReadOptions, FlagValue } from "../../../shared/flag-subscription";
 import { subscribeFlag } from "../../../shared/flag-subscription";
 import { useLunora } from "./context";
 import type { MaybeAccessor } from "./create-agent";
@@ -35,7 +35,7 @@ import { onMounted, trackedEffect } from "./solid-compat";
  * Pass a Standard Schema as `{ schema }` to check each value the provider
  * pushes: a value that fails it resolves the default and is logged.
  */
-const createFlag = <T extends FlagValue>(key: MaybeAccessor<string>, defaultValue: T, options: { schema?: FlagSchema<T> } = {}): Accessor<T> => {
+const createFlag = <T extends FlagValue>(key: MaybeAccessor<string>, defaultValue: T, options: FlagReadOptions<T> = {}): Accessor<T> => {
     const client = useLunora();
     const [value, setValue] = createSignal<T>(defaultValue);
 
@@ -97,5 +97,5 @@ const createFlags = <T extends Record<string, FlagValue>>(flags: T): Accessor<T>
     return values;
 };
 
-export type { FlagSchema, FlagValue } from "../../../shared/flag-subscription";
+export type { FlagReadOptions, FlagSchema, FlagValue } from "../../../shared/flag-subscription";
 export { createFlag, createFlags };

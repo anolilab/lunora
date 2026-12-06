@@ -45,7 +45,7 @@ export { connectionStatus } from "./connection-status";
  * `+page.ts` / `+layout.ts` load.
  */
 export { getLunoraClient, setLunoraClient } from "./context";
-export type { FlagSchema, FlagValue } from "./flag";
+export type { FlagReadOptions, FlagSchema, FlagValue } from "./flag";
 export { flag, flags } from "./flag";
 export { hydratePreloaded } from "./hydrate-preloaded";
 export type { LiveTopicState } from "./live-topic";
