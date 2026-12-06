@@ -699,7 +699,7 @@ const runToolCall = async (turnContext: TurnContext, call: AgentToolCall, turn: 
 
     if (inputProblem !== undefined) {
         await persist({
-            content: `Error: invalid input for tool "${call.name}" — it was not run. ${inputProblem}`,
+            content: capToolOutputText(`Error: invalid input for tool "${call.name}" — it was not run. ${inputProblem}`),
             messageKey,
             role: "tool",
             stepName,

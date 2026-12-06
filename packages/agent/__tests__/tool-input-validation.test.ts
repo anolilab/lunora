@@ -88,3 +88,35 @@ describe("built-in tools reject a non-string field before execute", () => {
         expect(toolRow).toContain("#/prompt");
     });
 });
+
+describe("a bare jsonSchema() the validator cannot honour as written", () => {
+    const toolWith = (schema: Record<string, unknown>): AnyAgentTool =>
+        defineAgentTool({ description: "x", execute: () => "ok", inputSchema: jsonSchema(schema as never) });
+
+    it("enforces a constraint written beside a local $ref", async () => {
+        const { executed } = await callThroughLoop(
+            toolWith({
+                $defs: { any: { type: "object" } },
+                $ref: "#/$defs/any",
+                $schema: "https://json-schema.org/draft/2020-12/schema",
+                maxProperties: 1,
+            }),
+            { a: 1, b: 2 },
+        );
+
+        expect(executed).toStrictEqual([]);
+    });
+
+    it("answers an unresolvable $ref with a tool result instead of failing the run", async () => {
+        const { executed, toolRow } = await callThroughLoop(toolWith({ $ref: "https://example.invalid/missing.json", type: "object" }), {});
+
+        expect(executed).toStrictEqual([]);
+        expect(toolRow).toContain("could not be checked");
+    });
+
+    it("caps the persisted error for a call with a huge argument name", async () => {
+        const { toolRow } = await callThroughLoop(toolWith({ additionalProperties: false, type: "object" }), { ["k".repeat(20_000)]: 1 });
+
+        expect(toolRow?.length).toBeLessThanOrEqual(4000);
+    });
+});

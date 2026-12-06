@@ -1,5 +1,5 @@
 import type { Schema } from "@ai-sdk/provider-utils";
-import type { Schema as JsonSchema, Validator } from "@cfworker/json-schema";
+import type { Schema as JsonSchema, SchemaDraft, Validator } from "@cfworker/json-schema";
 
 /** The slice of a `jsonSchema(...)` result this module reads; a zod or standard schema has no `jsonSchema` key. */
 interface JsonSchemaLike {
@@ -8,6 +8,28 @@ interface JsonSchemaLike {
 }
 
 const validators = new WeakMap<object, Promise<Validator>>();
+
+/**
+ * The validator dialect a schema declares. An undeclared one gets 2019-09, the closest superset of
+ * Draft 7 that also enforces `dependentRequired` and constraints beside a `$ref`.
+ */
+const draftOf = (schema: JsonSchema): SchemaDraft => {
+    const declared = typeof schema.$schema === "string" ? schema.$schema : "";
+
+    if (declared.includes("2020-12")) {
+        return "2020-12";
+    }
+
+    if (declared.includes("draft-07")) {
+        return "7";
+    }
+
+    if (declared.includes("draft-04")) {
+        return "4";
+    }
+
+    return "2019-09";
+};
 
 /**
  * Check a model's tool arguments against the tool's JSON Schema, for a schema the AI SDK cannot
@@ -41,17 +63,26 @@ const toolInputProblem = async (inputSchema: unknown, input: unknown): Promise<s
     if (pending === undefined) {
         pending = (async () => {
             const { Validator: JsonSchemaValidator } = await import("@cfworker/json-schema");
-
-            // Draft 7 is what the AI SDK and MCP servers emit.
             const resolved = (await jsonSchema) as JsonSchema;
 
-            return new JsonSchemaValidator(resolved, "7");
+            return new JsonSchemaValidator(resolved, draftOf(resolved));
         })();
         validators.set(inputSchema, pending);
     }
 
-    const validator = await pending;
-    const result = validator.validate(input);
+    let result: ReturnType<Validator["validate"]>;
+
+    try {
+        const validator = await pending;
+
+        result = validator.validate(input);
+    } catch {
+        // A schema that cannot be built (an unresolvable `$ref`, a malformed keyword) is the
+        // tool's fault, not the run's: fail closed with a tool result and let a later call retry.
+        validators.delete(inputSchema);
+
+        return "the tool's input schema could not be checked";
+    }
 
     if (result.valid) {
         return undefined;
