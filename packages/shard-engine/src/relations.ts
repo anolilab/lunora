@@ -1180,7 +1180,8 @@ const applySchemaDefaults = (definition: TableDefinitionLike, document: Record<s
 
         if (value !== undefined) {
             filled ??= { ...document };
-            filled[field] = value;
+            // A schema may hand back the same default object on every parse, as a literal `.default()` is shared.
+            filled[field] = cloneDefault(value);
         }
     }
 

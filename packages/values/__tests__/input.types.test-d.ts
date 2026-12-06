@@ -69,18 +69,48 @@ type _DefaultedInsert = Assert<Same<InsertShape<typeof columns>, { label: string
 // A native validator has one side: its input is its output.
 type _NativeInput = Assert<Equal<InferInput<ReturnType<typeof v.string>>, string>>;
 
+// `$type` overrides what a transforming column produces, not what its schema accepts.
+declare const parsedNumber: StandardSchemaV1<string, number>;
+type Cents = number & { readonly __cents: true };
+
+const branded = v.from(parsedNumber).$type<Cents>();
+const narrowed = v.string().$type<"admin" | "user">();
+
+type _BrandedInput = Assert<Equal<InferInput<typeof branded>, string>>;
+type _BrandedOutput = Assert<Equal<Infer<typeof branded>, Cents>>;
+type _NarrowedInput = Assert<Equal<InferInput<typeof narrowed>, "admin" | "user">>;
+
+// A record key is parsed from `Object.keys`, so its validator must take a string, and callers send its input.
+declare const numericKey: StandardSchemaV1<number, string>;
+declare const upperKey: StandardSchemaV1<string, Uppercase<string>>;
+
+// @ts-expect-error -- a key validator that wants a number never sees one
+const numericKeyed = v.record(v.from(numericKey), v.number());
+
+const upperKeyed = v.record(v.from(upperKey), v.number());
+
+type _RejectedKey = typeof numericKeyed;
+type _RecordKeyInput = Assert<Equal<InferInput<typeof upperKeyed>, Record<string, number>>>;
+type _RecordKeyOutput = Assert<Equal<Infer<typeof upperKeyed>, Record<Uppercase<string>, number>>>;
+
 export type {
+    _BrandedInput,
+    _BrandedOutput,
     _DefaultedInsert,
     _FromInput,
     _FromOutput,
     _MapInput,
     _MapOutput,
+    _NarrowedInput,
     _NativeInput,
     _ObjectInput,
     _ObjectInsert,
     _ObjectOutput,
     _PartialInput,
     _PartialInsert,
+    _RecordKeyInput,
+    _RecordKeyOutput,
+    _RejectedKey,
     _UnionInput,
     _UnionInsert,
     _UnionOutput,

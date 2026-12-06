@@ -5654,12 +5654,14 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             // field still has to satisfy its `.check()` predicate. A `v.from` column
             // the caller wrote is stored as its parsed output; an update hook's value
             // is already that output, and so is a trusted replay's document.
-            // `replace` takes an insert document, so a column it leaves out takes its schema's default as on insert.
-            const replaced = runRowValidators(definition, applySchemaDefaults(definition, replacement), {
+            // `replace` takes an insert document, so a column it leaves out takes its schema's default as on insert,
+            // except on a trusted replay, which restores a stored row as it was.
+            const trusted = replaceOptions?.allowExplicitId === true;
+            const replaced = runRowValidators(definition, trusted ? replacement : applySchemaDefaults(definition, replacement), {
                 previous: () => previous ?? decodeRow(definition, snapshot) ?? undefined,
                 supplied: document,
                 table: tableName,
-                trusted: replaceOptions?.allowExplicitId === true,
+                trusted,
             });
 
             assertStorableStrings(dialect.name, replaced);

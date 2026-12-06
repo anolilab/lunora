@@ -170,6 +170,12 @@ const schema = {
         },
         labelled: { indexes: [], shape: { labels: lowercasedKeyRecord() }, shardMode: { kind: "global" } },
         posts: { indexes: [], shape: { label: col("string"), status: defaultedFromColumn() }, shardMode: { kind: "global" } },
+        // A nullable column, so a trusted replace may leave it out.
+        replays: {
+            indexes: [],
+            shape: { label: col("string"), status: { ...defaultedFromColumn(), _meta: { column: {} } } },
+            shardMode: { kind: "global" },
+        },
         drafts: {
             indexes: [],
             shape: { count: countedColumn(), kind: unionWithDefault(), label: col("string"), note: optionalDefaultedFrom() },
@@ -595,6 +601,16 @@ describe("createSqlCtxDb fills a v.from column the write left out from its schem
         await writer.replace("posts", id, { label: "c" });
 
         await expect(stored("posts", id, "status")).resolves.toBe("draft");
+    });
+
+    it("a trusted replace restores the document as given, without filling the default", async () => {
+        expect.assertions(1);
+
+        const id = await writer.insert("replays", { label: "a", status: "live" });
+
+        await writer.replace("replays", id, { label: "b" }, { allowExplicitId: true });
+
+        await expect(stored("replays", id, "status")).resolves.toBeNull();
     });
 
     it("a trusted insert fills it as it applies a .default()", async () => {

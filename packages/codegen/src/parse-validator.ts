@@ -551,13 +551,15 @@ const parseFrom = (schemaArgument: Node | undefined): ValidatorIR => {
         kind: "from",
     };
 
-    if (output?.text === undefined) {
-        return node;
-    }
+    // Each side falls back to `unknown` on its own: a transform's output says nothing about what it accepts.
+    const outputText = output?.text ?? "unknown";
+    const inputText = input?.text ?? "unknown";
 
-    return input?.text === undefined || input.text === output.text
-        ? { ...node, tsType: output.text }
-        : { ...node, inputTsType: input.text, tsType: output.text };
+    return {
+        ...node,
+        ...(outputText === "unknown" ? {} : { tsType: outputText }),
+        ...(inputText === outputText ? {} : { inputTsType: inputText }),
+    };
 };
 
 /**

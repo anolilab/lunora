@@ -57,7 +57,7 @@ interface ColumnMeta {
 interface ColumnValidator<TSelect, TInsert, TInput = TSelect> extends Column<TSelect, TInsert>, Validator<TSelect, TInput> {
     $defaultFn: (function_: () => TSelect) => ColumnValidator<TSelect, TInsert | undefined, TInput>;
     $onUpdateFn: (function_: () => TSelect) => ColumnValidator<TSelect, TInsert, TInput>;
-    $type: <TOverride>() => ColumnValidator<TOverride, TOverride>;
+    $type: <TOverride>() => ColumnValidator<TOverride, OverriddenInput<TSelect, TInput, TOverride>, OverriddenInput<TSelect, TInput, TOverride>>;
     check: (predicate: (value: TSelect) => boolean, options?: CheckOptions | string) => ColumnValidator<TSelect, TInsert, TInput>;
     default: (value: TSelect) => ColumnValidator<TSelect, TInsert | undefined, TInput>;
     meta: (options: MetaOptions) => ColumnValidator<TSelect, TInsert, TInput>;
@@ -497,6 +497,20 @@ type OptionalizeShape<M> = {
 };
 ```
 
+### `OverriddenInput` (type)
+
+```ts
+type OverriddenInput<TSelect, TInput, TOverride> = [
+    TInput
+] extends [
+    TSelect
+] ? ([
+    TSelect
+] extends [
+    TInput
+] ? TOverride : TInput) : TInput;
+```
+
 ### `PartialShape` (type)
 
 ```ts
@@ -598,7 +612,7 @@ const partial: <S extends ObjectShape>(shape: S) => PartialShape<S>;
 ### `record` (const)
 
 ```ts
-const record: <K extends Validator<string, unknown>, V extends Validator>(keyValidator: K, valueValidator: V) => ColumnValidator<Record<Infer<K>, Infer<V>>, Record<Infer<K>, InferInput<V>>, Record<Infer<K>, InferInput<V>>>;
+const record: <K extends Validator<string>, V extends Validator>(keyValidator: K, valueValidator: V) => ColumnValidator<Record<Infer<K>, Infer<V>>, Record<InferInput<K>, InferInput<V>>, Record<InferInput<K>, InferInput<V>>>;
 ```
 
 ### `sensitive` (const)

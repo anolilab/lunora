@@ -178,6 +178,9 @@ interface Column<TSelect, TInsert> {
     readonly __column: { insert: TInsert; select: TSelect };
 }
 
+/** What a caller sends after `$type`: the override, unless a transform gave the column an input of its own. */
+type OverriddenInput<TSelect, TInput, TOverride> = [TInput] extends [TSelect] ? ([TSelect] extends [TInput] ? TOverride : TInput) : TInput;
+
 /**
  * A {@link Validator} carrying the chainable column-modifier API. The factories
  * (`v.string()`, …) return this so modifiers are available inside `defineTable`.
@@ -198,9 +201,10 @@ interface ColumnValidator<TSelect, TInsert, TInput = TSelect> extends Column<TSe
      * parser still accepts any value of the base kind, so codegen's `Doc_*` /
      * `Insert_*` / procedure-arg types keep the base type (`string`) — the one
      * the stored value is actually guaranteed to have. For a document id use
-     * `v.id("users")`, which is checked.
+     * `v.id("users")`, which is checked. On a transforming `v.from` column only
+     * the output is overridden: the schema still parses what callers send.
      */
-    $type: <TOverride>() => ColumnValidator<TOverride, TOverride>;
+    $type: <TOverride>() => ColumnValidator<TOverride, OverriddenInput<TSelect, TInput, TOverride>, OverriddenInput<TSelect, TInput, TOverride>>;
     /** Refinement predicate run after parsing — see {@link Validator.check}. Chainable; preserves column modifiers. */
     check: (predicate: (value: TSelect) => boolean, options?: CheckOptions | string) => ColumnValidator<TSelect, TInsert, TInput>;
     /** Literal default applied in the write layer; field becomes optional on insert. */
@@ -1217,10 +1221,11 @@ const sensitive = <V extends Validator>(validator: V): V => {
 /** Path segment standing in for a record key that may be a secret (see `record`). */
 const RECORD_KEY_PLACEHOLDER = "<key>";
 
-const record = <K extends Validator<string, unknown>, V extends Validator>(
+// A key validator takes string input: the parser hands it `Object.keys`.
+const record = <K extends Validator<string>, V extends Validator>(
     keyValidator: K,
     valueValidator: V,
-): ColumnValidator<Record<Infer<K>, Infer<V>>, Record<Infer<K>, InferInput<V>>, Record<Infer<K>, InferInput<V>>> => {
+): ColumnValidator<Record<Infer<K>, Infer<V>>, Record<InferInput<K>, InferInput<V>>, Record<InferInput<K>, InferInput<V>>> => {
     // A record whose key or value tree holds a sensitive field: its keys are caller
     // text that can carry the secret, so they are kept out of the path and out of the
     // key's own diagnostic. Parsing the key through `sensitive` withholds its literal

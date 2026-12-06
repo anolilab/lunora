@@ -696,6 +696,16 @@ describe("ctx.db fills a v.from column the write left out from its schema's defa
         await expect(stored("posts", id, "status")).resolves.toBe("draft");
     });
 
+    it("a trusted replace restores the document as given, without filling the default", async () => {
+        expect.assertions(1);
+
+        const id = await writer.insert("posts", { label: "a", score: "1", status: "live" });
+
+        await writer.replace("posts", id, { label: "a", score: 1 }, { allowExplicitId: true });
+
+        await expect(read("posts", id)).resolves.toStrictEqual(expect.not.objectContaining({ status: expect.anything() }));
+    });
+
     it("insertManyUnsafe fills it too", async () => {
         expect.assertions(1);
 

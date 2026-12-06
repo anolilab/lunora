@@ -192,7 +192,7 @@ you also need the runtime check.
 | -------------------------------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Validator<T, I>`                                  | interface | The object every `v.*` factory returns, with `parse`, `safeParse`, `check` and `meta`. `T` is the output, `I` the input; only `v.from()` makes them differ. |
 | `ValidatorMap`                                     | type      | `Record<string, Validator>`, the shape of a procedure's args or a table's columns.                                                                          |
-| `ValidationPath`                                   | type      | `ReadonlyArray<number \                                                                                                                                     |
+| `ValidationPath`                                   | type      | `ReadonlyArray<number \| string>`, the path type carried by `ValidationError.path`.                                                                         |
 | `ColumnValidator<TSelect, TInsert, TInput>`        | interface | A validator inside `defineTable`. Carries the column modifiers listed above.                                                                                |
 | `CheckOptions`                                     | interface | Options for `.check()`: `message` (failure text) and `schema` (a JSON Schema fragment).                                                                     |
 | `MetaOptions`                                      | interface | Options for `.meta()`: `description` and `schema`.                                                                                                          |
@@ -207,7 +207,7 @@ you also need the runtime check.
 | `describeValue(value, options?)`                   | function  | Summarises a value for an error message. Pass `{ literal: false }` to return only the type.                                                                 |
 | `cyrb53(text, seed?)`                              | function  | A 53-bit string hash. `@lunora/do` and `@lunora/seed` use it for stable ids and seeded data.                                                                |
 | `containsSensitive(validator)`                     | function  | Returns `true` when a validator, or one it wraps, is marked with `v.sensitive()`.                                                                           |
-| `acceptsAbsent(node, reader)`                      | function  | The predicate behind [Which keys are optional](#which-keys-are-optional), for a custom schema representation.                                               |
+| `acceptsAbsent(node, reader, side)`                | function  | The predicate behind [Which keys are optional](#which-keys-are-optional), for a custom schema representation. `side` is `"input"` or `"output"`.            |
 
 ## `Infer<T>`
 
@@ -240,11 +240,12 @@ to SQL types.
 
 ## JSON Schema
 
-`toJsonSchema(validator)` converts one validator to a JSON Schema node (Draft
-2020-12 / OpenAPI 3.1). `argsToJsonSchema(argsMap)` converts a function's arg map
+`toJsonSchema(validator, side)` converts one validator to a JSON Schema node (Draft
+2020-12 / OpenAPI 3.1), describing what a caller sends (`"input"`) or what a
+handler receives (`"output"`). `argsToJsonSchema(argsMap)` converts a function's arg map
 to a single object schema; `required` lists every arg that does **not** accept an
 absent field (see [Which keys are optional](#which-keys-are-optional)).
-`acceptsAbsent(node, reader)` is that predicate, exported so a build-time consumer
+`acceptsAbsent(node, reader, side)` is that predicate, exported so a build-time consumer
 holding its own validator representation can answer the question the same way.
 
 ```ts

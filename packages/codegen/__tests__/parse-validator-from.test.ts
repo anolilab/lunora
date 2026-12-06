@@ -128,6 +128,35 @@ describe("v.from() in codegen", () => {
         expect(discovered?.args["slug"]).toStrictEqual({ kind: "from", tsType: "string" });
     });
 
+    it("falls back to `unknown` on whichever side cannot be rendered, never to the other side", () => {
+        expect.assertions(2);
+
+        setStandardTypeResolver(resolveStandardSchemaType);
+
+        writeFunction(
+            "counts.ts",
+            `
+            import { query, v } from "@lunora/server";
+
+            interface Std<I, O> {
+                "~standard": { types?: { input: I; output: O }; validate: (value: unknown) => { value: O }; vendor: string; version: 1 };
+            }
+
+            declare const anyToNumber: Std<any, number>;
+            declare const stringToAny: Std<string, any>;
+
+            export const count = query({ args: { parsed: v.from(anyToNumber), raw: v.from(stringToAny) }, handler: () => null });
+        `,
+        );
+
+        const project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: false });
+        const [discovered] = discoverFunctions(project, workdir);
+
+        // A caller may send anything the schema accepts, so `number` would reject valid input.
+        expect(discovered?.args["parsed"]).toStrictEqual({ inputTsType: "unknown", kind: "from", tsType: "number" });
+        expect(discovered?.args["raw"]).toStrictEqual({ inputTsType: "string", kind: "from" });
+    });
+
     it("renders the schema input for caller args, at any depth, and the output everywhere else", () => {
         expect.assertions(3);
 

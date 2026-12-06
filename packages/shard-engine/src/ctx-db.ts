@@ -5719,8 +5719,9 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // the caller wrote is stored as its parsed output; an update hook's value
             // is already that output, and so is a trusted replay's document.
             const trusted = replaceOptions?.allowExplicitId === true;
-            // `replace` takes an insert document, so a column it leaves out takes its schema's default as on insert.
-            const replaced = runRowValidators(tableDefinition, applySchemaDefaults(tableDefinition, replacement), {
+            // `replace` takes an insert document, so a column it leaves out takes its schema's default as on insert,
+            // except on a trusted replay, which restores a stored row as it was.
+            const replaced = runRowValidators(tableDefinition, trusted ? replacement : applySchemaDefaults(tableDefinition, replacement), {
                 previous: () => previous,
                 supplied: document,
                 table: tableName,
