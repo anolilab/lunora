@@ -53,6 +53,38 @@ describe("defineNotify", () => {
         expect(defineNotify({ broadcastPageSize: 500, concurrency: 4, webPush }).broadcastPageSize).toBe(500);
     });
 
+    it("accepts config objects and factories for chat and webhook, and rejects other shapes", () => {
+        expect.hasAssertions();
+
+        const webPush = { vapidPrivateKey: "d", vapidPublicKey: "p", vapidSubject: "s" };
+
+        expect(isNotifyDefinition(defineNotify({ chat: { slack: {} }, webhook: { allowedHosts: ["a.example.com"] }, webPush }))).toBe(true);
+        expect(
+            isNotifyDefinition(
+                defineNotify({
+                    chat: () => {
+                        return { slack: {} };
+                    },
+                    webhook: () => {
+                        return {};
+                    },
+                    webPush,
+                }),
+            ),
+        ).toBe(true);
+
+        // @ts-expect-error — a string is not a config
+        expect(() => defineNotify({ chat: "slack", webPush })).toThrow(/`chat` must be a config object/u);
+        // @ts-expect-error — an array is not a config
+        expect(() => defineNotify({ webhook: [], webPush })).toThrow(/`webhook` must be a config object/u);
+        // @ts-expect-error — allowedHosts must be strings
+        expect(() => defineNotify({ webhook: { allowedHosts: "a.example.com" }, webPush })).toThrow(/`webhook.allowedHosts` must be an array/u);
+        // @ts-expect-error — allowedHosts must be strings
+        expect(() => defineNotify({ chat: { slack: {} }, webhook: { allowedHosts: [1] }, webPush })).toThrow(/`webhook.allowedHosts`/u);
+        // @ts-expect-error — allowedHosts must be strings
+        expect(() => defineNotify({ chat: { slack: { allowedHosts: "hooks.slack.com" } }, webPush })).toThrow(/`chat.slack.allowedHosts`/u);
+    });
+
     it("rejects non-definition values in the brand guard", () => {
         expect.hasAssertions();
 

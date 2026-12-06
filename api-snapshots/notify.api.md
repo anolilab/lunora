@@ -31,9 +31,44 @@ interface BroadcastResult {
 }
 ```
 
+### `ChatConfig` (interface)
+
+```ts
+interface ChatConfig {
+    discord?: ChatWebhookConfig;
+    googlechat?: ChatWebhookConfig;
+    maxResponseBytes?: number;
+    msteams?: ChatWebhookConfig;
+    slack?: SlackChatConfig;
+    telegram?: TelegramChatConfig;
+    timeoutMs?: number;
+}
+```
+
+### `ChatConfigFactory` (type)
+
+```ts
+type ChatConfigFactory = (env: NotifyEnv) => ChatConfig | undefined;
+```
+
 ### `ChatPayload` (interface)
 
 Re-exported from `@visulima/notification` — signature tracked at its source.
+
+### `ChatProviderName` (type)
+
+```ts
+type ChatProviderName = "discord" | "googlechat" | "msteams" | "slack" | "telegram";
+```
+
+### `ChatWebhookConfig` (interface)
+
+```ts
+interface ChatWebhookConfig {
+    allowedHosts?: string[];
+    to?: string;
+}
+```
 
 ### `CreateNotifyOptions` (interface)
 
@@ -76,6 +111,20 @@ interface D1PreparedLike {
 interface D1StoreOptions {
     tableName?: string;
 }
+```
+
+### `DeliveryFailureReason` (type)
+
+```ts
+type DeliveryFailureReason = "gone" | "rejected" | "unavailable";
+```
+
+### `DeliveryReceipt` (type)
+
+```ts
+type DeliveryReceipt = Receipt & {
+    reason?: DeliveryFailureReason;
+};
 ```
 
 ### `FCM_ENV_KEYS` (const)
@@ -205,15 +254,24 @@ interface FcmWebpushConfig {
 
 Re-exported from `@visulima/notification` — signature tracked at its source.
 
+### `LunoraChatPayload` (interface)
+
+```ts
+interface LunoraChatPayload extends ChatPayload {
+    breakerKey?: string;
+    provider?: ChatProviderName;
+}
+```
+
 ### `LunoraNotify` (interface)
 
 ```ts
 interface LunoraNotify {
-    chat: (payload: ChatPayload) => Promise<Receipt>;
-    inApp: (payload: InAppPayload) => Promise<Receipt>;
+    chat: (payload: LunoraChatPayload) => Promise<DeliveryReceipt>;
+    inApp: (payload: InAppPayload) => Promise<DeliveryReceipt>;
     push: LunoraPush;
-    send: (message: NotificationMessage) => Promise<Receipt[]>;
-    webhook: (payload: WebhookPayload) => Promise<Receipt>;
+    send: (message: NotificationMessage) => Promise<DeliveryReceipt[]>;
+    webhook: (payload: LunoraWebhookPayload) => Promise<DeliveryReceipt>;
 }
 ```
 
@@ -232,11 +290,22 @@ interface LunoraPush {
 }
 ```
 
+### `LunoraWebhookPayload` (interface)
+
+```ts
+interface LunoraWebhookPayload extends WebhookPayload {
+    breakerKey?: string;
+    secret?: string;
+}
+```
+
 ### `NotificationMessage` (type)
 
 ```ts
-type NotificationMessage = Omit<NotificationMessage$1, "push"> & {
+type NotificationMessage = Omit<NotificationMessage$1, "chat" | "push" | "webhook"> & {
+    chat?: LunoraChatPayload;
     push?: PushMessage;
+    webhook?: LunoraWebhookPayload;
 };
 ```
 
@@ -246,12 +315,12 @@ type NotificationMessage = Omit<NotificationMessage$1, "push"> & {
 interface NotifyConfig {
     allowedPushOrigins?: string[];
     broadcastPageSize?: number;
-    chat?: (env: NotifyEnv) => unknown;
+    chat?: ChatConfig | ChatConfigFactory;
     concurrency?: number;
     fcm?: FcmConfig | FcmConfigFactory;
     inApp?: (env: NotifyEnv) => unknown;
     store?: (env: NotifyEnv) => SubscriptionStore;
-    webhook?: (env: NotifyEnv) => unknown;
+    webhook?: WebhookConfig | WebhookConfigFactory;
     webPush?: WebPushConfig | WebPushConfigFactory;
 }
 ```
@@ -382,10 +451,10 @@ type RegisterInput = {
 ```ts
 interface ResolvedProviders {
     allowedPushOrigins?: string[];
-    chat?: Provider;
+    chat?: ChatConfig;
     fcm?: FcmConfig;
     inApp?: Provider;
-    webhook?: Provider;
+    webhook?: WebhookConfig;
     webPush?: WebPushConfig;
 }
 ```
@@ -398,6 +467,14 @@ interface RoutingPushOptions {
     fcm?: Provider<unknown, PushPayload>;
     retryBaseDelay?: number;
     webPush?: Provider<unknown, PushPayload>;
+}
+```
+
+### `SlackChatConfig` (interface)
+
+```ts
+interface SlackChatConfig extends ChatWebhookConfig {
+    token?: string;
 }
 ```
 
@@ -472,6 +549,25 @@ interface SubscriptionStore {
 }
 ```
 
+### `TelegramChatConfig` (interface)
+
+```ts
+interface TelegramChatConfig {
+    botToken: string;
+    parseMode?: "HTML" | "Markdown" | "MarkdownV2";
+    to?: string;
+}
+```
+
+### `VerifyWebhookSignatureOptions` (interface)
+
+```ts
+interface VerifyWebhookSignatureOptions {
+    now?: number;
+    toleranceSeconds?: number;
+}
+```
+
 ### `WEB_PUSH_ENV_KEYS` (const)
 
 ```ts
@@ -490,6 +586,29 @@ Re-exported from `@visulima/notification` — signature tracked at its source.
 
 ```ts
 type WebPushConfigFactory = (env: NotifyEnv) => WebPushConfig | undefined;
+```
+
+### `WebhookConfig` (interface)
+
+```ts
+interface WebhookConfig {
+    allowedHosts?: string[];
+    headers?: Record<string, string>;
+    maxResponseBytes?: number;
+    method?: string;
+    signature?: {
+        header?: string;
+        prefix?: string;
+    };
+    timeoutMs?: number;
+    url?: string;
+}
+```
+
+### `WebhookConfigFactory` (type)
+
+```ts
+type WebhookConfigFactory = (env: NotifyEnv) => WebhookConfig | undefined;
 ```
 
 ### `WebhookPayload` (interface)
@@ -581,6 +700,12 @@ const runPushBroadcastPage: (push: LunoraPush, job: PushBroadcastJob) => Promise
 
 ```ts
 const targetOf: (subscription: StoredSubscription) => string;
+```
+
+### `verifyWebhookSignature` (const)
+
+```ts
+const verifyWebhookSignature: (secret: string, body: string, header: string | null | undefined, options?: VerifyWebhookSignatureOptions) => Promise<boolean>;
 ```
 
 ### `webPushFromEnv` (const)

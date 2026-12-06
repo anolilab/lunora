@@ -2,6 +2,7 @@ import { LunoraError } from "@lunora/errors";
 import type { Notification, Provider, Receipt, SuccessReceipt } from "@visulima/notification";
 
 import { isDevelopmentEnvironment } from "../../../shared/dev-environment";
+import { failureReasonOf } from "./destination";
 import type { FcmTransport } from "./fcm-transport";
 import { assertFcmTarget, createFcmTransport } from "./fcm-transport";
 import { assertPushPayloadFits } from "./payload-size";
@@ -13,6 +14,7 @@ import type {
     BroadcastOutcome,
     BroadcastPageResult,
     BroadcastResult,
+    DeliveryReceipt,
     LunoraNotify,
     LunoraPush,
     NotifyDefinition,
@@ -92,10 +94,10 @@ const checkPushPayload = (payload: PushContent, { fcm }: { fcm: boolean }): void
 const resolveProviders = (definition: NotifyDefinition, env: NotifyEnv): ResolvedProviders => {
     return {
         allowedPushOrigins: definition.allowedPushOrigins,
-        chat: resolveMaybeFactory(definition.chat, env) as Provider | undefined,
+        chat: resolveMaybeFactory(definition.chat, env),
         fcm: resolveMaybeFactory(definition.fcm, env),
         inApp: resolveMaybeFactory(definition.inApp, env) as Provider | undefined,
-        webhook: resolveMaybeFactory(definition.webhook, env) as Provider | undefined,
+        webhook: resolveMaybeFactory(definition.webhook, env),
         webPush: resolveMaybeFactory(definition.webPush, env),
     };
 };
@@ -767,7 +769,14 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
         },
     };
 
-    const sendToChannel = async (channel: "chat" | "inapp" | "webhook", payload: unknown): Promise<Receipt> => {
+    /** The receipt with the reason its payload's failure was recorded under, when there is one. */
+    const withReason = (receipt: Receipt, payload: unknown): DeliveryReceipt => {
+        const reason = receipt.successful ? undefined : failureReasonOf(payload);
+
+        return reason === undefined ? receipt : { ...receipt, reason };
+    };
+
+    const sendToChannel = async (channel: "chat" | "inapp" | "webhook", payload: unknown): Promise<DeliveryReceipt> => {
         if (engine.getProvider(channel) === undefined) {
             observeSkip(channel, "channel-not-configured");
 
@@ -783,7 +792,7 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
             warnFailedSend(channel, receipt.provider, { error: receiptError(receipt) });
         }
 
-        return receipt;
+        return withReason(receipt, payload);
     };
 
     const notify: LunoraNotify = {
@@ -807,7 +816,11 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
                 }
             }
 
-            return receipts;
+            // The engine labels each receipt with its channel, and hands each channel's payload to the
+            // middleware by reference, which is how the failure reason finds its way back here.
+            return receipts.map((receipt) =>
+                withReason(receipt, receipt.channel === undefined ? undefined : (message as Record<string, unknown>)[receipt.channel]),
+            );
         },
         webhook: (payload) => sendToChannel("webhook", payload),
     };

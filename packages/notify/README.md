@@ -7,7 +7,7 @@ Multi-channel notifications for Lunora, wrapping the [`@visulima/notification`](
 
 ## Edge safety
 
-Web Push (VAPID + RFC 8291) and FCM (HTTP v1) run on `fetch` + Web Crypto — no `node:*`. **APNs** (`node:http2`) and the **BullMQ / pg-boss / SQS** queue adapters are Node-only and are **not** wired into this facade; route heavy fan-out through `@lunora/queue`.
+Web Push (VAPID + RFC 8291) and FCM (HTTP v1) run on `fetch` + Web Crypto — no `node:*`. **APNs** (`node:http2`) and the **BullMQ / pg-boss / SQS** queue adapters are Node-only and are **not** wired into this facade; route heavy fan-out through `@lunora/queue`. Chat and webhook sends are `fetch` too; their destination guard resolves the host over DNS-over-HTTPS, so it needs outbound `fetch` to `cloudflare-dns.com`.
 
 ## Configure
 
@@ -187,6 +187,58 @@ await ctx.notify.send({
 });
 ```
 
+## Chat and webhook destinations
+
+`chat` and `webhook` are config objects (or `(env) => config` functions), not provider instances. A send may name its own destination, so each tenant can use its own Slack channel or endpoint:
+
+```ts
+export default defineNotify({
+    webPush: (env) => webPushFromEnv(env),
+    chat: (env) => ({
+        slack: { token: env.SLACK_BOT_TOKEN as string }, // `to` may be a channel id when a token is set
+        msteams: {}, // `to` is always a webhook URL
+        telegram: { botToken: env.TELEGRAM_BOT_TOKEN as string, to: env.TELEGRAM_DEFAULT_CHAT as string },
+    }),
+    webhook: { timeoutMs: 3000 },
+});
+
+// `provider` is required once more than one chat service is wired. `to` is the tenant's webhook URL
+// (or a chat id); a service's configured `to` is only the default.
+await ctx.notify.chat({ provider: "slack", to: tenant.slackWebhookUrl, text: "Build finished" });
+await ctx.notify.webhook({ url: tenant.hookUrl, body: { event: "build.finished" }, secret: tenant.hookSecret });
+```
+
+Chat services: `slack`, `msteams`, `discord`, `telegram`, `googlechat`. A webhook URL is a credential, so it is never put in a log line, an error message or a circuit key.
+
+**Destination guard.** Every chat and webhook send is checked before it leaves, because the destination can be tenant-supplied:
+
+- the URL must be `https:`, carry no credentials, and name a host rather than an IP literal;
+- the host is resolved over DNS-over-HTTPS, and a name is refused when any of its addresses is private, loopback, link-local or a metadata address. A name that does not resolve is refused; a lookup that fails is reported `unavailable`, so it is retried rather than refused for good;
+- redirects are not followed, a request times out after `timeoutMs` (default 5000), and a response body is read only up to `maxResponseBytes` (default 64 KiB);
+- `allowedHosts`, per chat service and on `webhook`, pins the exact hostnames a destination may use. When it is set it is the only host check, so it may name an internal service.
+
+**Circuit breaker.** The breaker is keyed per destination (origin plus path, hashed, query dropped), so one tenant's dead endpoint does not shed another's sends. Pass `breakerKey` to group or split destinations yourself. A destination that is `gone` or `rejected` is not counted as down.
+
+**Why a send failed.** A failed receipt carries `reason`:
+
+| `reason`      | Meaning                                                                     | What to do                           |
+| ------------- | --------------------------------------------------------------------------- | ------------------------------------ |
+| `gone`        | HTTP 404 or 410, or the service reports the chat or bot as gone             | stop sending to that destination     |
+| `rejected`    | any other 4xx, a redirect, or a destination the guard or the config refused | fix the request or the configuration |
+| `unavailable` | HTTP 5xx, 408 or 429, a timeout, a failed DNS lookup, or an open circuit    | retry later                          |
+
+`gone` and `rejected` are not retried. `errorMessages` keeps the human text.
+
+**Signing.** A webhook sent with a `secret` carries `x-lunora-signature: t=<unix seconds>,v1=<hex>`, where `v1` is HMAC-SHA256 of `<t>.<body>` under the secret. Rename the header with `webhook: { signature: { prefix: "acme" } }` (`x-acme-signature`) or `signature: { header: "x-acme-webhook-signature" }`. The receiver checks it against the raw body:
+
+```ts
+import { verifyWebhookSignature } from "@lunora/notify";
+
+const ok = await verifyWebhookSignature(secret, await request.text(), request.headers.get("x-lunora-signature"));
+```
+
+A timestamp more than 300 seconds from now (`toleranceSeconds`) is refused, which stops a captured request being replayed. A header with several `v1` values (a secret being rotated) passes when any one matches.
+
 ## Queue-backed fan-out
 
 Move a large broadcast off the request path with `@lunora/queue`:
@@ -270,6 +322,8 @@ Every send is counted onto `ctx.metrics` and failures onto `ctx.log` for you —
 
 - **`notify.send`** `{ channel, provider, status }` — attempted sends. `status` is `accepted` (the provider took it), `failed`, or `gone` (endpoint unregistered — Web Push 404/410, or FCM's `UNREGISTERED` for a dead token — and pruned). A single send counts 1; a **broadcast aggregates** into one count per `(provider, status)` bucket (value = the bucket's count), not one per recipient — each `ctx.metrics.count` is a durable write.
 - **`notify.skipped`** `{ channel, reason }` — a send that reached nobody: `no-subscriptions-matched` (empty broadcast) or `channel-not-configured`.
+
+Chat and webhook sends are labelled `provider: "lunora-chat"` / `"lunora-webhook"` whichever chat service or destination they went to, so the series stays low-cardinality; a destination URL never reaches a label, a log line or an error message.
 
 A **failed** send also emits one `ctx.log.warn` line carrying the error and, for push, the subscription/user ids — trace-correlated to the enclosing action and durably archived. Successes and prunes stay off the log; failure logs stay per-recipient even in a broadcast (they have no durable write).
 
