@@ -117,14 +117,13 @@ interface Validator<T = unknown, I = T> extends StandardSchemaV1<I, T> {
 }
 
 /** Extract the TS type a validator describes (the **select** type). */
-// `unknown` for the input slot: left to its `= T` default, the pattern would only match validators whose input equals their output.
-type Infer<V> = V extends Validator<infer T, unknown> ? T : never;
+type Infer<V> = V extends StandardSchemaV1 ? StandardSchemaV1.InferOutput<V> : never;
 
 /**
  * The type a validator accepts from a caller — what goes INTO `parse`. Equals
  * {@link Infer} unless a transforming `v.from(...)` schema sits in the tree.
  */
-type InferInput<V> = V extends Validator<unknown, infer I> ? I : never;
+type InferInput<V> = V extends StandardSchemaV1 ? StandardSchemaV1.InferInput<V> : never;
 
 /**
  * Column constraints/defaults collected from the `v.*` modifier chain used
@@ -314,10 +313,10 @@ interface ArrayColumnValidator<TItem, TItemInput = TItem> extends ColumnValidato
 }
 
 /** The type a validator/column presents on **select** (reads). */
-type InferSelect<V> = V extends Validator<infer T, unknown> ? T : never;
+type InferSelect<V> = Infer<V>;
 
 /** The type a validator/column accepts on **insert** (writes). */
-type InferInsert<V> = V extends Column<unknown, infer I> ? I : V extends Validator<infer T, unknown> ? T : never;
+type InferInsert<V> = V extends Column<unknown, infer I> ? I : Infer<V>;
 
 /** Derive the read shape of a table's column map. */
 type SelectShape<S extends Record<string, Validator>> = {
