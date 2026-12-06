@@ -2,10 +2,22 @@ import type { FunctionReference, LunoraClient, SubscriptionErrorCallback } from 
 import { get } from "svelte/store";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import type { FlagSchema } from "../src/flag";
 import { flag, flags } from "../src/flag";
 
 /** The reserved reactive channel every flag read subscribes to. */
 const FLAGS_REF = "__lunora_flags__:eval";
+
+/** Accepts `{ columns: number }` and derives `wide`, so a passing value is visibly the schema's output. */
+const layoutSchema: FlagSchema<{ columns: number; wide: boolean }> = {
+    "~standard": {
+        validate: (value) => {
+            const { columns } = value as { columns?: unknown };
+
+            return typeof columns === "number" ? { value: { columns, wide: columns > 2 } } : { issues: [{ message: "columns must be a number" }] };
+        },
+    },
+};
 
 interface FlagSubscribeCall {
     args: { default: unknown; key: string; type: string };
@@ -148,6 +160,24 @@ describe("flag store fail-open contract", () => {
         expect(get(store)).toBe("control");
 
         stop();
+    });
+
+    it("resolves the schema's output, and the default for a value that fails it", () => {
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        const fake = createFakeClient();
+        const store = flag(fake.client, "layout", { columns: 1, wide: false }, { schema: layoutSchema });
+        const stop = store.subscribe(() => {});
+
+        fake.pushKey("layout", { columns: 3 });
+
+        expect(get(store)).toStrictEqual({ columns: 3, wide: true });
+
+        fake.pushKey("layout", { columns: "three" });
+
+        expect(get(store)).toStrictEqual({ columns: 1, wide: false });
+
+        stop();
+        log.mockRestore();
     });
 
     it("fails open per key in the batched flags store", () => {

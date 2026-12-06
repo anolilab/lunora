@@ -15,7 +15,16 @@
 export { defineFlags, isFlagsDefinition } from "./define-flags";
 export type { CreateFlagsOptions } from "./flags";
 export { createFlags } from "./flags";
-export type { FlagsAuth, FlagsConfig, FlagsDefinition, FlagsProviderFactory, LunoraFlags } from "./types";
+export type {
+    FlagObjectDetailsReader,
+    FlagObjectOptions,
+    FlagObjectReader,
+    FlagsAuth,
+    FlagsConfig,
+    FlagsDefinition,
+    FlagsProviderFactory,
+    LunoraFlags,
+} from "./types";
 
 // Re-export the OpenFeature types an app touches when authoring `defineFlags` or
 // reading evaluation details, so consumers don't need a direct dependency on

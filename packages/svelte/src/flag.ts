@@ -2,7 +2,7 @@ import type { LunoraClient, Unsubscribe } from "@lunora/client";
 import type { Readable } from "svelte/store";
 import { readable } from "svelte/store";
 
-import type { FlagValue } from "../../../shared/flag-subscription";
+import type { FlagSchema, FlagSubscription, FlagValue } from "../../../shared/flag-subscription";
 import { subscribeFlag } from "../../../shared/flag-subscription";
 import { isBrowser } from "../../../shared/is-browser";
 import { isClient } from "./agent";
@@ -23,8 +23,8 @@ import { getLunoraClient } from "./context";
  * Every subscribing primitive in this package carries the same guard. The store
  * holds its default until hydration.
  */
-const openFlag = <T extends FlagValue>(client: LunoraClient, key: string, defaultValue: T, set: (value: T) => void): Unsubscribe =>
-    isBrowser() ? subscribeFlag<T>(client, { default: defaultValue, key }, set) : () => {};
+const openFlag = <T extends FlagValue>(client: LunoraClient, subscription: FlagSubscription<T>, set: (value: T) => void): Unsubscribe =>
+    isBrowser() ? subscribeFlag<T>(client, subscription, set) : () => {};
 
 /**
  * Open a single feature flag as a Svelte readable store, live over Lunora's
@@ -46,16 +46,25 @@ const openFlag = <T extends FlagValue>(client: LunoraClient, key: string, defaul
  * last subscriber detaches. Pass `client` explicitly, or omit it to resolve the
  * ambient client published by `setLunoraClient`. Evaluation never throws — a
  * provider error resolves the default (the same fail-open contract as `ctx.flags`).
+ *
+ * Pass a Standard Schema as `{ schema }` to check each value the provider
+ * pushes: a value that fails it resolves the default and is logged.
  */
-export function flag<T extends FlagValue>(key: string, defaultValue: T): Readable<T>;
-export function flag<T extends FlagValue>(client: LunoraClient, key: string, defaultValue: T): Readable<T>;
-export function flag<T extends FlagValue>(clientOrKey: LunoraClient | string, keyOrDefault: T | string, maybeDefault?: T): Readable<T> {
+export function flag<T extends FlagValue>(key: string, defaultValue: T, options?: { schema?: FlagSchema<T> }): Readable<T>;
+export function flag<T extends FlagValue>(client: LunoraClient, key: string, defaultValue: T, options?: { schema?: FlagSchema<T> }): Readable<T>;
+export function flag<T extends FlagValue>(
+    clientOrKey: LunoraClient | string,
+    keyOrDefault: T | string,
+    defaultOrOptions?: T | { schema?: FlagSchema<T> },
+    maybeOptions?: { schema?: FlagSchema<T> },
+): Readable<T> {
     const hasExplicitClient = isClient(clientOrKey);
     const client = hasExplicitClient ? clientOrKey : getLunoraClient();
     const key = (hasExplicitClient ? keyOrDefault : clientOrKey) as string;
-    const defaultValue = (hasExplicitClient ? maybeDefault : keyOrDefault) as T;
+    const defaultValue = (hasExplicitClient ? defaultOrOptions : keyOrDefault) as T;
+    const options = (hasExplicitClient ? maybeOptions : defaultOrOptions) as { schema?: FlagSchema<T> } | undefined;
 
-    return readable<T>(defaultValue, (set) => openFlag(client, key, defaultValue, set));
+    return readable<T>(defaultValue, (set) => openFlag(client, { default: defaultValue, key, schema: options?.schema }, set));
 }
 
 /**
@@ -85,7 +94,7 @@ export function flags<T extends Record<string, FlagValue>>(clientOrFlags: Lunora
 
         for (const [key, defaultValue] of Object.entries(flagDefaults)) {
             unsubscribes.push(
-                openFlag(client, key, defaultValue, (next) => {
+                openFlag(client, { default: defaultValue, key }, (next) => {
                     current = { ...current, [key]: next };
                     set(current);
                 }),
@@ -100,4 +109,4 @@ export function flags<T extends Record<string, FlagValue>>(clientOrFlags: Lunora
     });
 }
 
-export type { FlagValue } from "../../../shared/flag-subscription";
+export type { FlagSchema, FlagValue } from "../../../shared/flag-subscription";

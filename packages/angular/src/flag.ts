@@ -2,7 +2,7 @@ import type { Signal } from "@angular/core";
 import { DestroyRef, inject, signal } from "@angular/core";
 import type { LunoraClient, Unsubscribe } from "@lunora/client";
 
-import type { FlagValue as SharedFlagValue } from "../../../shared/flag-subscription";
+import type { FlagSchema as SharedFlagSchema, FlagValue as SharedFlagValue } from "../../../shared/flag-subscription";
 import { subscribeFlag } from "../../../shared/flag-subscription";
 import { resolveLunoraClient } from "./client";
 import { shouldOpenSubscription } from "./platform";
@@ -14,15 +14,24 @@ import { shouldOpenSubscription } from "./platform";
 type FlagValue = SharedFlagValue;
 
 /**
+ * A Standard Schema (Zod, Valibot, ArkType, `@lunora/values`, …) a flag's pushed value must satisfy.
+ * @experimental
+ */
+type FlagSchema<Output = unknown> = SharedFlagSchema<Output>;
+
+/**
  * `FlagOptions` is part of the experimental `@lunora/angular` API and may change without a major version bump.
  * @experimental
  */
-export interface FlagOptions {
+export interface FlagOptions<T extends FlagValue = FlagValue> {
     /** Client to bind to. Defaults to the injected `LUNORA_CLIENT`. */
     client?: LunoraClient;
 
     /** `DestroyRef` whose `onDestroy` tears down the subscription. Defaults to `inject(DestroyRef)`. */
     destroyRef?: DestroyRef;
+
+    /** Each pushed value must satisfy it; a value that fails resolves the default and is logged. */
+    schema?: FlagSchema<T>;
 }
 
 /**
@@ -50,7 +59,7 @@ export interface FlagOptions {
  * ```
  * @experimental
  */
-export const flag = <T extends FlagValue>(key: string, defaultValue: T, options: FlagOptions = {}): Signal<T> => {
+export const flag = <T extends FlagValue>(key: string, defaultValue: T, options: FlagOptions<T> = {}): Signal<T> => {
     const client = resolveLunoraClient(options.client);
     const fromInjectionContext = options.destroyRef === undefined;
     const destroyRef = options.destroyRef ?? inject(DestroyRef);
@@ -70,7 +79,7 @@ export const flag = <T extends FlagValue>(key: string, defaultValue: T, options:
     // `subscribeFlag` owns the fail-open contract (attach throw and
     // server-pushed provider error both resolve the default).
     destroyRef.onDestroy(
-        subscribeFlag<T>(client, { default: defaultValue, key }, (next) => {
+        subscribeFlag<T>(client, { default: defaultValue, key, schema: options.schema }, (next) => {
             value.set(next);
         }),
     );
@@ -135,4 +144,4 @@ export const flags = <T extends Record<string, FlagValue>>(flagDefaults: T, opti
     return values.asReadonly();
 };
 
-export type { FlagValue };
+export type { FlagSchema, FlagValue };

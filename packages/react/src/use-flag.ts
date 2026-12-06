@@ -3,7 +3,7 @@
 import type { Unsubscribe } from "@lunora/client";
 import { useEffect, useRef, useState } from "react";
 
-import type { FlagValue } from "../../../shared/flag-subscription";
+import type { FlagSchema, FlagValue } from "../../../shared/flag-subscription";
 import { flagKind, subscribeFlag } from "../../../shared/flag-subscription";
 import { useLunora } from "./lunora-provider";
 import { stableStringify } from "./query-key";
@@ -26,8 +26,13 @@ import { stableStringify } from "./query-key";
  * Evaluation runs through whatever OpenFeature provider the app wired in
  * `lunora/flags.ts`; the read never throws — a provider error resolves the
  * default (the same fail-open contract as server-side `ctx.flags`).
+ *
+ * Pass a Standard Schema as `{ schema }` to check each value the provider
+ * pushes: a value that fails it resolves the default and is logged. The schema
+ * is read when the subscription opens, so a new schema object on each render
+ * does not re-subscribe.
  */
-const useFlag = <T extends FlagValue>(key: string, defaultValue: T): T => {
+const useFlag = <T extends FlagValue>(key: string, defaultValue: T, options: { schema?: FlagSchema<T> } = {}): T => {
     const client = useLunora();
     const [value, setValue] = useState<T>(defaultValue);
 
@@ -53,9 +58,11 @@ const useFlag = <T extends FlagValue>(key: string, defaultValue: T): T => {
     // (a fresh object/array literal) doesn't churn the subscription — the effect
     // keys off `key`/`type`, which capture every change the server can see.
     const latestDefault = useRef(defaultValue);
+    const latestSchema = useRef(options.schema);
 
     useEffect(() => {
         latestDefault.current = defaultValue;
+        latestSchema.current = options.schema;
     });
 
     useEffect(() => {
@@ -68,7 +75,7 @@ const useFlag = <T extends FlagValue>(key: string, defaultValue: T): T => {
 
         // `subscribeFlag` owns the fail-open contract (attach throw and
         // server-pushed provider error both resolve the default).
-        const unsubscribe = subscribeFlag<T>(client, { default: currentDefault, key }, (next) => {
+        const unsubscribe = subscribeFlag<T>(client, { default: currentDefault, key, schema: latestSchema.current }, (next) => {
             if (!cancelled) {
                 setValue(next);
             }
@@ -154,5 +161,5 @@ const useFlags = <T extends Record<string, FlagValue>>(flags: T): T => {
     return values;
 };
 
-export type { FlagValue } from "../../../shared/flag-subscription";
+export type { FlagSchema, FlagValue } from "../../../shared/flag-subscription";
 export { useFlag, useFlags };

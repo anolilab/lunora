@@ -134,6 +134,10 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
+### `FlagSchema` (type)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
 ### `FlagValue` (type)
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._

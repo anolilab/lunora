@@ -2,7 +2,7 @@ import type { Unsubscribe } from "@lunora/client";
 import type { MaybeRefOrGetter, Ref } from "vue";
 import { shallowRef, toValue, watch } from "vue";
 
-import type { FlagValue } from "../../../shared/flag-subscription";
+import type { FlagSchema, FlagValue } from "../../../shared/flag-subscription";
 import { subscribeFlag } from "../../../shared/flag-subscription";
 import { isBrowser } from "../../../shared/is-browser";
 import { useLunora } from "./lunora-provider";
@@ -33,8 +33,11 @@ import onScopeDisposeOrWarn from "./scope-dispose";
  * attach throw and a provider error pushed mid-session. Call inside `setup()`
  * (or any active effect scope); the subscription tears down on unmount. During
  * SSR no subscription opens at all and the ref stays at `defaultValue`.
+ *
+ * Pass a Standard Schema as `{ schema }` to check each value the provider
+ * pushes: a value that fails it resolves the default and is logged.
  */
-const useFlag = <T extends FlagValue>(key: MaybeRefOrGetter<string>, defaultValue: T): Readonly<Ref<T>> => {
+const useFlag = <T extends FlagValue>(key: MaybeRefOrGetter<string>, defaultValue: T, options: { schema?: FlagSchema<T> } = {}): Readonly<Ref<T>> => {
     const client = useLunora();
     const value = shallowRef<T>(defaultValue) as Ref<T>;
 
@@ -58,7 +61,7 @@ const useFlag = <T extends FlagValue>(key: MaybeRefOrGetter<string>, defaultValu
             // `subscribeFlag` owns the fail-open contract (attach throw and
             // server-pushed provider error both resolve the default).
             onCleanup(
-                subscribeFlag<T>(client, { default: defaultValue, key: currentKey }, (next) => {
+                subscribeFlag<T>(client, { default: defaultValue, key: currentKey, schema: options.schema }, (next) => {
                     value.value = next;
                 }),
             );
@@ -110,5 +113,5 @@ const useFlags = <T extends Record<string, FlagValue>>(flags: T): Readonly<Ref<T
     return values;
 };
 
-export type { FlagValue } from "../../../shared/flag-subscription";
+export type { FlagSchema, FlagValue } from "../../../shared/flag-subscription";
 export { useFlag, useFlags };

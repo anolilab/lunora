@@ -3,10 +3,11 @@ import { LunoraError } from "@lunora/errors";
 // code-point-stable, recursively-sorted cache-key encoder, so the flags memo
 // keys match the client/react/do dedup semantics.
 import { stableStringify } from "@lunora/wire";
-import type { Client, EvaluationContext, EvaluationDetails, FlagValue, Logger, Provider } from "@openfeature/server-sdk";
+import type { Client, EvaluationContext, EvaluationDetails, FlagValue, JsonValue, Logger, Provider } from "@openfeature/server-sdk";
 import { ErrorCode, OpenFeature } from "@openfeature/server-sdk";
+import type { StandardSchemaV1 } from "@standard-schema/spec";
 
-import type { FlagsDefinition, LunoraFlags } from "./types";
+import type { FlagObjectOptions, FlagsDefinition, LunoraFlags } from "./types";
 
 /**
  * OpenFeature domain the FIRST bound (definition, env) pair gets — the only
@@ -112,11 +113,7 @@ const isThenable = (value: unknown): value is Promise<unknown> => typeof (value 
  * report visible. `@lunora/client`'s `reportPersistenceError` is the same shape
  * for the same reason.
  */
-const reportBindFailure = (logger: Logger | undefined, error: unknown): void => {
-    const message = `@lunora/flags: could not bind the OpenFeature provider — every flag read falls back to its caller-supplied default until this is fixed: ${
-        error instanceof Error ? error.message : String(error)
-    }`;
-
+const report = (logger: Logger | undefined, message: string): void => {
     if (logger) {
         try {
             // `Logger.error` is typed `void`, but nothing stops an implementation
@@ -139,6 +136,71 @@ const reportBindFailure = (logger: Logger | undefined, error: unknown): void => 
 
     // eslint-disable-next-line no-console -- a misconfigured flag provider silently serving checked-in defaults fleet-wide is worth a Worker tail line
     console.error(message);
+};
+
+const reportBindFailure = (logger: Logger | undefined, error: unknown): void => {
+    report(
+        logger,
+        `@lunora/flags: could not bind the OpenFeature provider — every flag read falls back to its caller-supplied default until this is fixed: ${
+            error instanceof Error ? error.message : String(error)
+        }`,
+    );
+};
+
+/**
+ * Structural, because the memo key serializes the default: a second call with an
+ * equal but distinct default object gets the first call's resolution back.
+ * Never throws — an unencodable value simply counts as "not the default".
+ */
+const isCallerDefault = (value: FlagValue, defaultValue: unknown): boolean => {
+    try {
+        return value === defaultValue || stableStringify(value) === stableStringify(defaultValue);
+    } catch {
+        return false;
+    }
+};
+
+/**
+ * Check an object flag's provider value against the caller's schema.
+ *
+ * Runs per call, AFTER the memo lookup, so the memo holds only the raw provider
+ * result and two calls on one key with different schemas never share a verdict.
+ * Resolutions that carry the caller's default (an error, or a provider such as
+ * the env one handing a missing flag's default back) pass through untouched:
+ * the default is an OUTPUT value, so running it through a schema that
+ * transforms would reject a perfectly good default. That is decided by value,
+ * not by `reason`, because providers also report `DEFAULT` for their OWN
+ * configured default variant — provider data that must still be checked.
+ * A mismatch fails closed with OpenFeature's TYPE_MISMATCH and is logged, since
+ * a dashboard edit shipping the wrong shape is otherwise invisible.
+ */
+const validateObject = async <S extends StandardSchemaV1<unknown, JsonValue>>(
+    details: EvaluationDetails<FlagValue>,
+    defaultValue: StandardSchemaV1.InferOutput<S>,
+    schema: S,
+    logger: Logger | undefined,
+): Promise<EvaluationDetails<StandardSchemaV1.InferOutput<S>>> => {
+    if (details.errorCode !== undefined || details.reason === "ERROR" || isCallerDefault(details.value, defaultValue)) {
+        return { ...details, value: defaultValue };
+    }
+
+    let errorMessage: string;
+
+    try {
+        const result = await schema["~standard"].validate(details.value);
+
+        if (!result.issues) {
+            return { ...details, value: result.value };
+        }
+
+        errorMessage = result.issues.map((issue) => issue.message).join("; ");
+    } catch (error) {
+        errorMessage = error instanceof Error ? error.message : String(error);
+    }
+
+    report(logger, `@lunora/flags: flag "${details.flagKey}" does not match its schema, using the default: ${errorMessage}`);
+
+    return { ...details, errorCode: ErrorCode.TYPE_MISMATCH, errorMessage, reason: "ERROR", value: defaultValue };
 };
 
 /**
@@ -426,16 +488,23 @@ const createFlags = (definition: FlagsDefinition, env: Record<string, unknown>, 
         return pending as Promise<EvaluationDetails<T>>;
     };
 
+    const objectDetails = async (flagKey: string, defaultValue: FlagValue, context?: EvaluationContext, objectOptions?: FlagObjectOptions) => {
+        const details = await evaluate("object", flagKey, defaultValue, context);
+
+        return objectOptions ? validateObject(details, defaultValue, objectOptions.schema, definition.logger) : details;
+    };
+
     return {
         boolean: (flagKey, defaultValue, context) => evaluate("boolean", flagKey, defaultValue, context).then((details) => details.value),
         details: {
             boolean: (flagKey, defaultValue, context) => evaluate("boolean", flagKey, defaultValue, context),
             number: (flagKey, defaultValue, context) => evaluate("number", flagKey, defaultValue, context),
-            object: (flagKey, defaultValue, context) => evaluate("object", flagKey, defaultValue, context),
+            object: objectDetails,
             string: (flagKey, defaultValue, context) => evaluate("string", flagKey, defaultValue, context),
         },
         number: (flagKey, defaultValue, context) => evaluate("number", flagKey, defaultValue, context).then((details) => details.value),
-        object: (flagKey, defaultValue, context) => evaluate("object", flagKey, defaultValue, context).then((details) => details.value),
+        object: (flagKey: string, defaultValue: FlagValue, context?: EvaluationContext, objectOptions?: FlagObjectOptions) =>
+            objectDetails(flagKey, defaultValue, context, objectOptions).then((details) => details.value),
         string: (flagKey, defaultValue, context) => evaluate("string", flagKey, defaultValue, context).then((details) => details.value),
     };
 };

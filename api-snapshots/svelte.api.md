@@ -322,6 +322,20 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 type ConnectionStatusStore = Readable<ConnectionStatus>;
 ```
 
+### `FlagSchema` (interface)
+
+```ts
+interface FlagSchema<Output = unknown> {
+    readonly "~standard": {
+        readonly types?: {
+            readonly input: unknown;
+            readonly output: Output;
+        } | undefined;
+        readonly validate: (value: unknown) => FlagSchemaResult<Output> | PromiseLike<FlagSchemaResult<Output>>;
+    };
+}
+```
+
 ### `FlagValue` (type)
 
 ```ts
@@ -716,9 +730,13 @@ const connectionStatus: (client?: LunoraClient) => ConnectionStatusStore;
 ### `flag` (function)
 
 ```ts
-function flag<T extends FlagValue>(key: string, defaultValue: T): Readable<T>;
+function flag<T extends FlagValue>(key: string, defaultValue: T, options?: {
+    schema?: FlagSchema<T>;
+}): Readable<T>;
 
-function flag<T extends FlagValue>(client: LunoraClient, key: string, defaultValue: T): Readable<T>;
+function flag<T extends FlagValue>(client: LunoraClient, key: string, defaultValue: T, options?: {
+    schema?: FlagSchema<T>;
+}): Readable<T>;
 ```
 
 ### `flags` (function)
@@ -1110,6 +1128,19 @@ type CreateSocket = (url: string) => VoiceSocket;
 type CreateSpeaker = (config: {
     audioFormat: VoiceAudioFormat;
 }) => VoiceSpeaker;
+```
+
+### `FlagSchemaResult` (type)
+
+```ts
+type FlagSchemaResult<Output> = {
+    readonly issues: ReadonlyArray<{
+        readonly message: string;
+    }>;
+} | {
+    readonly issues?: undefined;
+    readonly value: Output;
+};
 ```
 
 ### `MicrophoneConfig` (interface)

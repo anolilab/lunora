@@ -1,14 +1,26 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { useLayoutEffect } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { LunoraProvider } from "../src/lunora-provider";
+import type { FlagSchema } from "../src/use-flag";
 import { useFlag, useFlags } from "../src/use-flag";
 import { createMockClient } from "./mock-client";
 
 /** The reserved reactive channel every flag read subscribes to. */
 const FLAGS_REF = "__lunora_flags__:eval";
+
+/** Accepts `{ columns: number }` and derives `wide`, so a passing value is visibly the schema's output. */
+const layoutSchema: FlagSchema<{ columns: number; wide: boolean }> = {
+    "~standard": {
+        validate: (value) => {
+            const { columns } = value as { columns?: unknown };
+
+            return typeof columns === "number" ? { value: { columns, wide: columns > 2 } } : { issues: [{ message: "columns must be a number" }] };
+        },
+    },
+};
 
 /**
  * Records every COMMITTED value of a single flag (via a layout effect). A stale
@@ -244,6 +256,45 @@ describe("useFlag", () => {
         });
 
         expect(screen.getByTestId("flag").textContent).toBe("control");
+    });
+});
+
+describe("useFlag with a schema", () => {
+    it("renders the schema's output, and the default for a value that fails it", async () => {
+        expect.hasAssertions();
+
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        const mock = createMockClient();
+        const LayoutView = (): ReactElement => {
+            const layout = useFlag("layout", { columns: 1, wide: false }, { schema: layoutSchema });
+
+            return <div data-testid="flag">{JSON.stringify(layout)}</div>;
+        };
+
+        render(
+            <LunoraProvider client={mock.asClient}>
+                <LayoutView />
+            </LunoraProvider>,
+        );
+
+        await waitFor(() => {
+            expect(mock.subscribe).toHaveBeenCalledTimes(1);
+        });
+
+        await act(async () => {
+            mock.emit(FLAGS_REF, { columns: 3 });
+        });
+
+        expect(screen.getByTestId("flag").textContent).toBe('{"columns":3,"wide":true}');
+
+        await act(async () => {
+            mock.emit(FLAGS_REF, { columns: "three" });
+        });
+
+        expect(screen.getByTestId("flag").textContent).toBe('{"columns":1,"wide":false}');
+
+        vi.restoreAllMocks();
     });
 });
 

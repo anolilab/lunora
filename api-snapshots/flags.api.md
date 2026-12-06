@@ -26,6 +26,32 @@ Re-exported from `@openfeature/core` — signature tracked at its source.
 
 Re-exported from `@openfeature/core` — signature tracked at its source.
 
+### `FlagObjectDetailsReader` (interface)
+
+```ts
+interface FlagObjectDetailsReader {
+    <T extends JsonValue>(flagKey: string, defaultValue: T, context?: EvaluationContext): Promise<EvaluationDetails<T>>;
+    <S extends StandardSchemaV1<unknown, JsonValue>>(flagKey: string, defaultValue: StandardSchemaV1.InferOutput<S>, context: EvaluationContext | undefined, options: FlagObjectOptions<S>): Promise<EvaluationDetails<StandardSchemaV1.InferOutput<S>>>;
+}
+```
+
+### `FlagObjectOptions` (interface)
+
+```ts
+interface FlagObjectOptions<S extends StandardSchemaV1<unknown, JsonValue> = StandardSchemaV1<unknown, JsonValue>> {
+    schema: S;
+}
+```
+
+### `FlagObjectReader` (interface)
+
+```ts
+interface FlagObjectReader {
+    <T extends JsonValue>(flagKey: string, defaultValue: T, context?: EvaluationContext): Promise<T>;
+    <S extends StandardSchemaV1<unknown, JsonValue>>(flagKey: string, defaultValue: StandardSchemaV1.InferOutput<S>, context: EvaluationContext | undefined, options: FlagObjectOptions<S>): Promise<StandardSchemaV1.InferOutput<S>>;
+}
+```
+
 ### `FlagsAuth` (interface)
 
 ```ts
@@ -80,11 +106,11 @@ interface LunoraFlags {
     details: {
         boolean: (flagKey: string, defaultValue: boolean, context?: EvaluationContext) => Promise<EvaluationDetails<boolean>>;
         number: (flagKey: string, defaultValue: number, context?: EvaluationContext) => Promise<EvaluationDetails<number>>;
-        object: <T extends JsonValue>(flagKey: string, defaultValue: T, context?: EvaluationContext) => Promise<EvaluationDetails<T>>;
+        object: FlagObjectDetailsReader;
         string: (flagKey: string, defaultValue: string, context?: EvaluationContext) => Promise<EvaluationDetails<string>>;
     };
     number: (flagKey: string, defaultValue: number, context?: EvaluationContext) => Promise<number>;
-    object: <T extends JsonValue>(flagKey: string, defaultValue: T, context?: EvaluationContext) => Promise<T>;
+    object: FlagObjectReader;
     string: (flagKey: string, defaultValue: string, context?: EvaluationContext) => Promise<string>;
 }
 ```

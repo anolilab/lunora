@@ -84,12 +84,53 @@ interface FlagClient {
 /** A typed reference to the reserved flags channel so `client.subscribe` infers its args/return. */
 const flagsReference: FlagsReference = { __lunoraRef: FLAGS_EVAL_PATH };
 
-/** What identifies one flag read on the wire. */
+/** The result half of a Standard Schema v1 `validate`, mirrored for the same reason as {@link FlagsReference}. */
+type FlagSchemaResult<Output> = { readonly issues: ReadonlyArray<{ readonly message: string }> } | { readonly issues?: undefined; readonly value: Output };
+
+/**
+ * Structural mirror of a Standard Schema v1 (`@standard-schema/spec`), the shape
+ * Zod, Valibot, ArkType and `@lunora/values` implement — re-declared rather than
+ * imported because `shared/` carries no package imports.
+ */
+interface FlagSchema<Output = unknown> {
+    readonly "~standard": {
+        readonly types?: { readonly input: unknown; readonly output: Output } | undefined;
+        readonly validate: (value: unknown) => FlagSchemaResult<Output> | PromiseLike<FlagSchemaResult<Output>>;
+    };
+}
+
+/** What identifies one flag read. Only `default` and `key` go on the wire. */
 interface FlagSubscription<T extends FlagValue> {
     /** Held until the first evaluation lands, and re-applied on any failure (see {@link subscribeFlag}). */
     default: T;
     key: string;
+    /** Each pushed value must satisfy it; the caller gets the schema's output. */
+    schema?: FlagSchema<T> | undefined;
 }
+
+/**
+ * JSON equality, because a pushed value arrives decoded from the wire and is
+ * never the caller's default object by identity.
+ */
+const sameJson = (left: unknown, right: unknown): boolean => {
+    if (Object.is(left, right)) {
+        return true;
+    }
+
+    if (typeof left !== "object" || typeof right !== "object" || left === null || right === null || Array.isArray(left) !== Array.isArray(right)) {
+        return false;
+    }
+
+    const leftRecord = left as Record<string, unknown>;
+    const rightRecord = right as Record<string, unknown>;
+    const keys = Object.keys(leftRecord);
+
+    return (
+        keys.length === Object.keys(rightRecord).length && keys.every((key) => Object.hasOwn(rightRecord, key) && sameJson(leftRecord[key], rightRecord[key]))
+    );
+};
+
+const describeError = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /**
  * Open one flag subscription, pushing each evaluation into `set`, and return its
@@ -103,28 +144,85 @@ interface FlagSubscription<T extends FlagValue> {
  * `ctx.flags`. Both halves live here so a future change to that contract is one
  * edit rather than ten.
  *
+ * With a `schema`, a pushed value that fails it (or makes it throw) resolves
+ * `default` too and is logged, matching `ctx.flags.object`'s check. A value equal
+ * to `default` skips the schema: the server hands the default back for a missing
+ * flag, and the default is an output a transforming schema may reject. An async
+ * verdict is dropped once a newer push, an error or the unsubscribe overtakes
+ * it, so a slow check never overwrites a later value.
+ *
  * The caller owns its own SSR guard and reactive write-back; see the file
  * header.
  */
 const subscribeFlag = <T extends FlagValue>(client: FlagClient, args: FlagSubscription<T>, set: (value: T) => void): (() => void) => {
+    const { default: fallback, key, schema } = args;
+    let generation = 0;
+
+    const reject = (reason: string): void => {
+        console.error(`@lunora: flag "${key}" does not match its schema, using the default: ${reason}`);
+        set(fallback);
+    };
+
+    const receive = (next: FlagValue): void => {
+        generation += 1;
+
+        if (schema === undefined || sameJson(next, fallback)) {
+            set(next as T);
+
+            return;
+        }
+
+        const current = generation;
+        const settle = (result: FlagSchemaResult<T>): void => {
+            if (current !== generation) {
+                return;
+            }
+
+            if (result.issues) {
+                reject(result.issues.map((issue) => issue.message).join("; "));
+            } else {
+                set(result.value);
+            }
+        };
+
+        let result: ReturnType<FlagSchema<T>["~standard"]["validate"]>;
+
+        try {
+            result = schema["~standard"].validate(next);
+        } catch (error) {
+            reject(describeError(error));
+
+            return;
+        }
+
+        if ("then" in result) {
+            result.then(settle, (error: unknown) => {
+                if (current === generation) {
+                    reject(describeError(error));
+                }
+            });
+        } else {
+            settle(result);
+        }
+    };
+
     try {
-        return client.subscribe(
-            flagsReference,
-            { default: args.default, key: args.key, type: flagKind(args.default) },
-            (next) => {
-                set(next as T);
+        const unsubscribe = client.subscribe(flagsReference, { default: fallback, key, type: flagKind(fallback) }, receive, {
+            onError: () => {
+                generation += 1;
+                set(fallback);
             },
-            {
-                onError: () => {
-                    set(args.default);
-                },
-            },
-        );
+        });
+
+        return () => {
+            generation += 1;
+            unsubscribe();
+        };
     } catch {
         // The attach threw (e.g. the client is closed). Keep the default.
         return () => {};
     }
 };
 
-export type { FlagSubscription, FlagValue };
+export type { FlagSchema, FlagSubscription, FlagValue };
 export { flagKind, subscribeFlag };

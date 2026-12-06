@@ -494,6 +494,20 @@ interface CreateVoiceAgentResult {
 }
 ```
 
+### `FlagSchema` (interface)
+
+```ts
+interface FlagSchema<Output = unknown> {
+    readonly "~standard": {
+        readonly types?: {
+            readonly input: unknown;
+            readonly output: Output;
+        } | undefined;
+        readonly validate: (value: unknown) => FlagSchemaResult<Output> | PromiseLike<FlagSchemaResult<Output>>;
+    };
+}
+```
+
 ### `FlagValue` (type)
 
 ```ts
@@ -730,7 +744,9 @@ const createConnectionStatus: () => Accessor<ConnectionStatus>;
 ### `createFlag` (const)
 
 ```ts
-const createFlag: <T extends FlagValue>(key: MaybeAccessor<string>, defaultValue: T) => Accessor<T>;
+const createFlag: <T extends FlagValue>(key: MaybeAccessor<string>, defaultValue: T, options?: {
+    schema?: FlagSchema<T>;
+}) => Accessor<T>;
 ```
 
 ### `createFlags` (const)
@@ -1121,6 +1137,19 @@ type CreateSocket = (url: string) => VoiceSocket;
 type CreateSpeaker = (config: {
     audioFormat: VoiceAudioFormat;
 }) => VoiceSpeaker;
+```
+
+### `FlagSchemaResult` (type)
+
+```ts
+type FlagSchemaResult<Output> = {
+    readonly issues: ReadonlyArray<{
+        readonly message: string;
+    }>;
+} | {
+    readonly issues?: undefined;
+    readonly value: Output;
+};
 ```
 
 ### `MaybeAccessor` (type)

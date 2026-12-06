@@ -60,7 +60,7 @@ export { useAgentToolEvents } from "./use-agent-tool-events";
 export type { UseAuthResult } from "./use-auth";
 export { useAuth } from "./use-auth";
 export { default as useConnectionStatus } from "./use-connection-status";
-export type { FlagValue } from "./use-flag";
+export type { FlagSchema, FlagValue } from "./use-flag";
 export { useFlag, useFlags } from "./use-flag";
 export type { UseLiveTopicOptions, UseLiveTopicResult } from "./use-live-topic";
 export { useLiveTopic } from "./use-live-topic";
