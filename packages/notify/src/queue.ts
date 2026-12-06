@@ -238,6 +238,34 @@ const runRetryIds = async (push: LunoraPush, payload: PushContent, ids: Readonly
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** What is wrong with a job's `filter`, or `undefined` when it is absent or well-formed. */
+const filterProblemOf = (filter: unknown): string | undefined => {
+    if (filter === undefined) {
+        return undefined;
+    }
+
+    if (!isPlainObject(filter)) {
+        return "`filter` is not an object";
+    }
+
+    // A non-numeric `limit` becomes a NaN page size, which the store reads as "no cap".
+    if (filter["limit"] !== undefined && !Number.isFinite(filter["limit"])) {
+        return "`filter.limit` is not a finite number";
+    }
+
+    const { after, kind, userId } = filter;
+
+    if (
+        (after !== undefined && typeof after !== "string") ||
+        (kind !== undefined && typeof kind !== "string") ||
+        (userId !== undefined && userId !== null && typeof userId !== "string")
+    ) {
+        return "`filter.after`, `filter.kind` and `filter.userId` must be strings";
+    }
+
+    return undefined;
+};
+
 /** What is wrong with a job body, or `undefined` when it has the {@link PushBroadcastJob} shape. */
 const jobProblem = (job: unknown): string | undefined => {
     if (!isPlainObject(job)) {
@@ -248,18 +276,28 @@ const jobProblem = (job: unknown): string | undefined => {
         return `\`type\` is not "lunora.push.broadcast"`;
     }
 
-    if (!isPlainObject(job["payload"])) {
+    const { payload } = job;
+
+    if (!isPlainObject(payload)) {
         return "`payload` is not an object";
     }
 
-    if (job["filter"] !== undefined && !isPlainObject(job["filter"])) {
-        return "`filter` is not an object";
+    // `Object.entries(data)` in the payload size check throws on `null`, which the queue would retry.
+    if (payload["data"] !== undefined && !isPlainObject(payload["data"])) {
+        return "`payload.data` is not an object";
+    }
+
+    const filterProblem = filterProblemOf(job["filter"]);
+
+    if (filterProblem !== undefined) {
+        return filterProblem;
     }
 
     const { retryIds } = job;
 
-    if (retryIds !== undefined && (!Array.isArray(retryIds) || retryIds.some((id) => typeof id !== "string"))) {
-        return "`retryIds` is not an array of subscription ids";
+    // An empty list is malformed too: the retry branch needs ids, so it would fall through to a whole-audience broadcast.
+    if (retryIds !== undefined && (!Array.isArray(retryIds) || retryIds.length === 0 || retryIds.some((id) => typeof id !== "string"))) {
+        return "`retryIds` is not a non-empty array of subscription ids";
     }
 
     return undefined;

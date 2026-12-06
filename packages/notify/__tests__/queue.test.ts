@@ -276,6 +276,12 @@ describe("queue-backed fan-out", () => {
             ["retryIds: null", { payload: { body: "hi" }, retryIds: null, type: "lunora.push.broadcast" }],
             ["retryIds: {} (would broadcast to everyone)", { payload: { body: "hi" }, retryIds: {}, type: "lunora.push.broadcast" }],
             ["retryIds: a string (would send to each character)", { payload: { body: "hi" }, retryIds: "abc", type: "lunora.push.broadcast" }],
+            ["retryIds: [] (would broadcast to everyone)", { payload: { body: "hi" }, retryIds: [], type: "lunora.push.broadcast" }],
+            ["payload.data: null", { payload: { body: "hi", data: null }, type: "lunora.push.broadcast" }],
+            ["a non-numeric filter.limit (would lift the cap)", { filter: { limit: "5" }, payload: { body: "hi" }, type: "lunora.push.broadcast" }],
+            ["a NaN filter.limit", { filter: { limit: Number.NaN }, payload: { body: "hi" }, type: "lunora.push.broadcast" }],
+            ["a non-string filter.userId", { filter: { userId: 7 }, payload: { body: "hi" }, type: "lunora.push.broadcast" }],
+            ["a non-string filter.after", { filter: { after: 1 }, payload: { body: "hi" }, type: "lunora.push.broadcast" }],
             ["retryIds holding a non-string", { payload: { body: "hi" }, retryIds: ["a", 2], type: "lunora.push.broadcast" }],
         ];
 
