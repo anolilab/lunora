@@ -7,7 +7,6 @@ export { defineWorkflow, isWorkflowDefinition, workflowClassName, workflowDefaul
 export type { NativeNonRetryableErrorConstructor } from "./errors";
 export { convertNonRetryableError, isDuplicateInstanceError, isNonRetryableError, NonRetryableError, toNativeNonRetryableError } from "./errors";
 export { branch, MAX_BRANCHES } from "./fan-out";
-export { parseWorkflowParams } from "./parse-params";
 export type {
     WorkflowInstanceAction,
     WorkflowInstanceCreated,
@@ -19,7 +18,7 @@ export type {
     WorkflowStepDetail,
 } from "./rest-api";
 export { createWorkflowsRestClient, WorkflowsRestError } from "./rest-api";
-export { createWorkflowRunContext } from "./run-context";
+export { createWorkflowLogger, createWorkflowRunContext, resolveWorkflowParams } from "./run-context";
 export { createRunStep, validateStepArgs } from "./run-step";
 export type {
     ArgsOf,

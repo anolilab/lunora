@@ -12,8 +12,7 @@ import { NonRetryableError } from "cloudflare:workflows";
 
 import { convertNonRetryableError } from "../errors";
 import { errorOutcome, extractBranchMarker, okOutcome, signalBranchParentSafe, stripBranchMarker } from "../fan-out";
-import { parseWorkflowParams } from "../parse-params";
-import { createWorkflowRunContext } from "../run-context";
+import { createWorkflowLogger, createWorkflowRunContext, resolveWorkflowParams } from "../run-context";
 import type { WorkflowDefinition, WorkflowStepLike } from "../types";
 
 /**
@@ -65,19 +64,9 @@ class LunoraWorkflow<Params = Record<string, unknown>, Output = unknown> extends
         const marker = extractBranchMarker(event.payload);
         const handlerEvent = marker ? ({ ...event, payload: stripBranchMarker(event.payload) } as Readonly<WorkflowEvent<Params>>) : event;
 
-        const contextFor = (runEvent: Readonly<WorkflowEvent<Params>>) =>
-            createWorkflowRunContext<Params>({
-                env: this.env,
-                exports: this.ctx.exports,
-                event: runEvent,
-                exportName: this.#lunoraName,
-                nonRetryableErrorClass: NonRetryableError,
-                step: nativeStep,
-            });
-
-        // Built from the raw payload first so the `catch` below has a logger even
-        // when the params check is what fails.
-        let context = contextFor(handlerEvent);
+        // Not the context's logger: the context is only built once the params
+        // resolve, and a failure before that must still reach the branch parent.
+        const log = createWorkflowLogger(this.#lunoraName);
 
         let output: Output;
 
@@ -89,13 +78,24 @@ class LunoraWorkflow<Params = Record<string, unknown>, Output = unknown> extends
                 this.#definition = await this.#definition();
             }
 
-            // Inside the `try`, like the loader: a rejected payload must still signal a
-            // `ctx.parallel` parent. It re-runs on every replay, outside any step.
-            if (this.#definition.params !== undefined) {
-                const payload = (await parseWorkflowParams(this.#definition.params, handlerEvent.payload, this.#lunoraName)) as Readonly<Params>;
+            // Inside the `try` too, for the same reason: undecodable or rejected params must
+            // still signal a `ctx.parallel` parent. Re-runs on every replay, outside any step.
+            const params = await resolveWorkflowParams({
+                exportName: this.#lunoraName,
+                nonRetryableErrorClass: NonRetryableError,
+                payload: handlerEvent.payload,
+                schema: this.#definition.params,
+            });
 
-                context = contextFor({ ...handlerEvent, payload });
-            }
+            const context = createWorkflowRunContext<Params>({
+                env: this.env,
+                exports: this.ctx.exports,
+                event: handlerEvent,
+                exportName: this.#lunoraName,
+                nonRetryableErrorClass: NonRetryableError,
+                params,
+                step: nativeStep,
+            });
 
             output = await this.#definition.handler(context);
         } catch (error: unknown) {
@@ -105,7 +105,7 @@ class LunoraWorkflow<Params = Record<string, unknown>, Output = unknown> extends
             // failure (`signalBranchParentSafe`) so a broken parent signal never
             // replaces the handler's real error nor skips the conversion below.
             if (marker) {
-                await signalBranchParentSafe({ env: this.env, exports: this.ctx.exports, log: context.log, step: nativeStep }, marker, errorOutcome(error));
+                await signalBranchParentSafe({ env: this.env, exports: this.ctx.exports, log, step: nativeStep }, marker, errorOutcome(error));
             }
 
             // Convert a portable `NonRetryableError` thrown outside a step (in
@@ -119,7 +119,7 @@ class LunoraWorkflow<Params = Record<string, unknown>, Output = unknown> extends
         // join resolves this branch's slot. Swallowed on failure so a broken parent
         // signal never marks a successfully-completed child instance as errored.
         if (marker) {
-            await signalBranchParentSafe({ env: this.env, exports: this.ctx.exports, log: context.log, step: nativeStep }, marker, okOutcome(output));
+            await signalBranchParentSafe({ env: this.env, exports: this.ctx.exports, log, step: nativeStep }, marker, okOutcome(output));
         }
 
         return output;

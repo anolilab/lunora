@@ -77,7 +77,7 @@ import type {
     WorkflowStepLike,
     WorkflowStepRollbackOptionsLike,
 } from "@lunora/workflow";
-import { createWorkflowRunContext, isWorkflowDefinition, parseWorkflowParams, workflowClassName, workflowDefaultName } from "@lunora/workflow";
+import { createWorkflowRunContext, isWorkflowDefinition, resolveWorkflowParams, workflowClassName, workflowDefaultName } from "@lunora/workflow";
 import type { RunContext, RunStatus, WorkflowRuntime, WorkflowStore } from "@visulima/workflow";
 import { createRuntime, defineWorkflow as defineVisulimaWorkflow } from "@visulima/workflow";
 
@@ -564,17 +564,17 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
             tags: [exportName],
             run: async (runContext: RunContext) => {
                 const step = createStepAdapter(runContext);
-                const payload =
-                    definition.params === undefined ? runContext.payload : await parseWorkflowParams(definition.params, runContext.payload, exportName);
+                const params = await resolveWorkflowParams({ exportName, payload: runContext.payload, schema: definition.params });
                 const context = createWorkflowRunContext({
                     env,
                     event: {
                         instanceId: runContext.runId,
-                        payload: payload as Record<string, unknown>,
+                        payload: runContext.payload as Record<string, unknown>,
                         timestamp: new Date(),
                         workflowName: id,
                     },
                     exportName,
+                    params,
                     step,
                 });
 

@@ -30,6 +30,15 @@ export type {
     Validator,
     ValidatorKind,
 } from "./v";
-export { containsSensitive, isOrWrapsFromValidator, isStringValidator, optionalInner, sensitiveArgumentNames, v } from "./v";
+export {
+    containsSensitive,
+    isOrWrapsFromValidator,
+    isStandardSchema,
+    isStringValidator,
+    optionalInner,
+    sensitiveArgumentNames,
+    standardIssuePath,
+    v,
+} from "./v";
 export type { CompiledValidatorMap, InferValidatorMap, ValidatorMap } from "./validator-map";
 export { DEFER_VALIDATION, installCompiledValidatorMap, parseValidatorMap } from "./validator-map";

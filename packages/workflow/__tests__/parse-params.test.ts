@@ -1,9 +1,12 @@
 import { v } from "@lunora/values";
+import { encodeWire } from "@lunora/wire";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { describe, expect, it } from "vitest";
 
+import { BRANCH_MARKER_KEY } from "../../../shared/branch-marker";
 import { defineWorkflow } from "../src/define-workflow";
 import { parseWorkflowParams } from "../src/parse-params";
+import { resolveWorkflowParams } from "../src/run-context";
 import type { OrderParams, OrderParamsInput } from "./order-params-schema";
 import { orderParamsSchema } from "./order-params-schema";
 
@@ -81,6 +84,50 @@ describe(parseWorkflowParams, () => {
 
         expect(error).toMatchObject({ code: "VALIDATION_ERROR" });
         expect(error.cause).toBe(thrown);
+    });
+});
+
+describe(resolveWorkflowParams, () => {
+    it("validates the decoded payload, so a wire-encoded bigint passes a bigint schema", async () => {
+        expect.assertions(1);
+
+        // A scheduled start stores its args in wire form; the schema must see the decoded value.
+        const payload = encodeWire({ amount: 10n });
+
+        await expect(resolveWorkflowParams({ exportName: "billing", payload, schema: v.object({ amount: v.bigint() }) })).resolves.toStrictEqual({
+            amount: 10n,
+        });
+    });
+
+    it("hands back the schema output as-is rather than decoding it a second time", async () => {
+        expect.assertions(1);
+
+        const at = new Date("2026-01-01T00:00:00.000Z");
+        const toDate = schemaReturning({ value: { at } });
+
+        await expect(resolveWorkflowParams({ exportName: "billing", payload: { at: at.toISOString() }, schema: toDate })).resolves.toStrictEqual({ at });
+    });
+
+    it("removes the ctx.parallel branch marker before the schema sees the payload", async () => {
+        expect.assertions(1);
+
+        const strict: StandardSchemaV1<unknown, { n: number }> = {
+            "~standard": {
+                validate: (value) =>
+                    Object.keys(value as object).length === 1 ? { value: value as { n: number } } : { issues: [{ message: "Unrecognized key" }] },
+                vendor: "lunora-test",
+                version: 1,
+            },
+        };
+        const payload = { [BRANCH_MARKER_KEY]: { eventType: "lunora:branch:x", index: 0, parentClassName: "P", parentId: "p" }, n: 1 };
+
+        await expect(resolveWorkflowParams({ exportName: "child", payload, schema: strict })).resolves.toStrictEqual({ n: 1 });
+    });
+
+    it("decodes without a schema", async () => {
+        expect.assertions(1);
+
+        await expect(resolveWorkflowParams({ exportName: "billing", payload: encodeWire({ amount: 10n }) })).resolves.toStrictEqual({ amount: 10n });
     });
 });
 

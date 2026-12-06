@@ -4,7 +4,8 @@
  * imports — so codegen and `@lunora/config` derive class names and workflow
  * names from the exact same logic the runtime uses (mirrors `defineContainer`).
  */
-import { isStandardSchema } from "./parse-params";
+import { isStandardSchema } from "@lunora/values";
+
 import type { WorkflowConfig, WorkflowDefinition } from "./types";
 
 /**

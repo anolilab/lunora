@@ -35,7 +35,7 @@ export const api: ApiTypes = {
 };
 
 /** Params a caller passes to start a `defineWorkflow` definition (its phantom `__paramsInput`). */
-type WorkflowParamsOf<Definition> = Definition extends { __paramsInput?: infer Params } ? (unknown extends Params ? Record<string, unknown> : Params) : Record<string, unknown>;
+type WorkflowParamsInputOf<Definition> = Definition extends { __paramsInput?: infer Params } ? (unknown extends Params ? Record<string, unknown> : Params) : Record<string, unknown>;
 
 /** A typed reference to a durable workflow, addressable for `cronJobs()` targets. Mirrors `@lunora/scheduler`'s `WorkflowReference` structurally. */
 export interface WorkflowReference<Params = Record<string, unknown>> {
@@ -47,9 +47,9 @@ export interface WorkflowReference<Params = Record<string, unknown>> {
 
 /** This project's durable workflows, addressable as typed references (e.g. `crons.daily("digest", …, workflows.digestPipeline, params)`). */
 export interface WorkflowsRef {
-    privacyErasure: WorkflowReference<WorkflowParamsOf<typeof lunoraWorkflowDefinitions.privacyErasure>>;
-    privacyExport: WorkflowReference<WorkflowParamsOf<typeof lunoraWorkflowDefinitions.privacyExport>>;
-    privacyRestore: WorkflowReference<WorkflowParamsOf<typeof lunoraWorkflowDefinitions.privacyRestore>>;
+    privacyErasure: WorkflowReference<WorkflowParamsInputOf<typeof lunoraWorkflowDefinitions.privacyErasure>>;
+    privacyExport: WorkflowReference<WorkflowParamsInputOf<typeof lunoraWorkflowDefinitions.privacyExport>>;
+    privacyRestore: WorkflowReference<WorkflowParamsInputOf<typeof lunoraWorkflowDefinitions.privacyRestore>>;
 }
 
 export const workflows: WorkflowsRef = {

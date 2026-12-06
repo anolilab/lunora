@@ -56,8 +56,8 @@ const renderApiBody = (functions: ReadonlyArray<FunctionIR>): string =>
  *
  * Each `lunora/workflows.ts` export becomes a `workflows.<name>` reference
  * carrying its class name (its `ctx.exports` key) and — via the definition's phantom
- * `__params` — its `params` type, so a `cronJobs()` registration that targets it
- * infers the args. Each `lunora/agents.ts` export becomes an `agents.<name>`
+ * `__paramsInput` — the params a caller passes, so a `cronJobs()` registration that
+ * targets it infers the args. Each `lunora/agents.ts` export becomes an `agents.<name>`
  * reference carrying its export key (an agent compiles onto a Cloudflare
  * Workflow, so it IS a workflow reference structurally) typed with the flat
  * `AgentRunInput`, so `crons.daily("sweep", …, agents.support, { input,
@@ -78,12 +78,12 @@ const renderSchedulerReferences = (workflows: ReadonlyArray<WorkflowIR>, agents:
     const importLines: string[] = [];
     let block = "";
 
-    // `WorkflowParamsOf` is workflow-specific (agents carry the concrete flat
+    // `WorkflowParamsInputOf` is workflow-specific (agents carry the concrete flat
     // `AgentRunInput`), so it is emitted only when workflows are declared.
     if (workflows.length > 0) {
         block += `
 /** Params a caller passes to start a \`defineWorkflow\` definition (its phantom \`__paramsInput\`). */
-type WorkflowParamsOf<Definition> = Definition extends { __paramsInput?: infer Params } ? (unknown extends Params ? Record<string, unknown> : Params) : Record<string, unknown>;
+type WorkflowParamsInputOf<Definition> = Definition extends { __paramsInput?: infer Params } ? (unknown extends Params ? Record<string, unknown> : Params) : Record<string, unknown>;
 `;
     }
 
@@ -104,7 +104,7 @@ export interface WorkflowReference<Params = Record<string, unknown>> {
     if (workflows.length > 0) {
         const sorted = [...workflows].toSorted((a, b) => a.exportName.localeCompare(b.exportName));
         const refMembers = sorted
-            .map((workflow) => `    ${workflow.exportName}: WorkflowReference<WorkflowParamsOf<typeof lunoraWorkflowDefinitions.${workflow.exportName}>>;`)
+            .map((workflow) => `    ${workflow.exportName}: WorkflowReference<WorkflowParamsInputOf<typeof lunoraWorkflowDefinitions.${workflow.exportName}>>;`)
             .join("\n");
         const objectMembers = sorted
             .map(

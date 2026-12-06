@@ -140,7 +140,7 @@ export interface CloudflareBindings {
 export type Env = CloudflareBindings;
 
 /** Params a caller passes to `create()` (a `defineWorkflow` definition's phantom `__paramsInput`). */
-type WorkflowParamsOf<Definition> = Definition extends { __paramsInput?: infer Params }
+type WorkflowParamsInputOf<Definition> = Definition extends { __paramsInput?: infer Params }
     ? unknown extends Params
         ? Record<string, unknown>
         : NonNullable<Params>
@@ -148,9 +148,9 @@ type WorkflowParamsOf<Definition> = Definition extends { __paramsInput?: infer P
 
 /** This project's declared workflows, addressable from `ctx.workflows` by their `lunora/workflows.ts` export name. */
 export interface LunoraWorkflows {
-    get(name: "privacyErasure"): WorkflowHandle<WorkflowParamsOf<typeof lunoraWorkflowDefinitions.privacyErasure>>;
-    get(name: "privacyExport"): WorkflowHandle<WorkflowParamsOf<typeof lunoraWorkflowDefinitions.privacyExport>>;
-    get(name: "privacyRestore"): WorkflowHandle<WorkflowParamsOf<typeof lunoraWorkflowDefinitions.privacyRestore>>;
+    get(name: "privacyErasure"): WorkflowHandle<WorkflowParamsInputOf<typeof lunoraWorkflowDefinitions.privacyErasure>>;
+    get(name: "privacyExport"): WorkflowHandle<WorkflowParamsInputOf<typeof lunoraWorkflowDefinitions.privacyExport>>;
+    get(name: "privacyRestore"): WorkflowHandle<WorkflowParamsInputOf<typeof lunoraWorkflowDefinitions.privacyRestore>>;
 }
 
 /**

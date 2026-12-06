@@ -736,6 +736,12 @@ const createWaitForEvent: (deps: WaitForEventDeps) => WorkflowWaitForEventFuncti
 const createWorkflowContext: (env: Record<string, unknown>, specs: ReadonlyArray<WorkflowBindingSpec>, exports?: unknown) => Workflows;
 ```
 
+### `createWorkflowLogger` (const)
+
+```ts
+const createWorkflowLogger: (exportName: string) => WorkflowLogger;
+```
+
 ### `createWorkflowRunContext` (const)
 
 ```ts
@@ -802,10 +808,15 @@ const isWorkflowDefinition: (value: unknown) => value is WorkflowDefinition;
 const isWorkflowEventDefinition: (value: unknown) => value is WorkflowEventDefinition;
 ```
 
-### `parseWorkflowParams` (const)
+### `resolveWorkflowParams` (const)
 
 ```ts
-const parseWorkflowParams: (schema: StandardSchemaV1, payload: unknown, exportName: string) => Promise<unknown>;
+const resolveWorkflowParams: <Params>(options: {
+    exportName: string;
+    nonRetryableErrorClass?: NativeNonRetryableErrorConstructor;
+    payload: unknown;
+    schema?: StandardSchemaV1<unknown, Params>;
+}) => Promise<Readonly<Params>>;
 ```
 
 ### `toNativeNonRetryableError` (const)
@@ -860,6 +871,7 @@ interface RunContextOptions<Params> {
     exports?: unknown;
     fetchImpl?: typeof fetch;
     nonRetryableErrorClass?: NativeNonRetryableErrorConstructor;
+    params?: Readonly<Params>;
     step: WorkflowStepLike;
 }
 ```

@@ -356,6 +356,12 @@ const installCompiledValidatorMap: (validators: object, compiled: CompiledValida
 const isOrWrapsFromValidator: (validator: Validator) => boolean;
 ```
 
+### `isStandardSchema` (const)
+
+```ts
+const isStandardSchema: (value: unknown) => value is StandardSchemaV1;
+```
+
 ### `isStringValidator` (const)
 
 ```ts
@@ -390,6 +396,12 @@ const parseValidatorMap: (validators: ValidatorMap, source: Record<string, unkno
 
 ```ts
 const sensitiveArgumentNames: (args: Readonly<Record<string, unknown>>) => ReadonlySet<string>;
+```
+
+### `standardIssuePath` (const)
+
+```ts
+const standardIssuePath: (path: ReadonlyArray<unknown> | undefined) => (number | string)[];
 ```
 
 ### `toJsonSchema` (const)
