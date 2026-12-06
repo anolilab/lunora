@@ -12,6 +12,7 @@ import { LunoraError } from "@lunora/errors";
 import { decodeWire } from "@lunora/wire";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 
+import { hasBranchMarker } from "../../../shared/branch-marker";
 import { resolveWorkflowHandle } from "../../../shared/workflow-binding";
 import { dedupNamespace, pinDedupId } from "./dedup-id";
 import { workflowClassName } from "./define-workflow";
@@ -80,7 +81,10 @@ const resolveWorkflowParams = async <Params>(options: {
     payload: unknown;
     schema?: StandardSchemaV1<unknown, Params>;
 }): Promise<Readonly<Params>> => {
-    const decoded = decodeWorkflowParams(stripBranchMarker(options.payload), options.exportName, options.nonRetryableErrorClass);
+    // Only a marked payload is rebuilt: `stripBranchMarker` spreads its input, which
+    // would turn a root array — and so a top-level wire frame — into a plain object.
+    const unmarked = hasBranchMarker(options.payload) ? stripBranchMarker(options.payload) : options.payload;
+    const decoded = decodeWorkflowParams(unmarked, options.exportName, options.nonRetryableErrorClass);
 
     return (options.schema === undefined ? decoded : await parseWorkflowParams(options.schema, decoded, options.exportName)) as Readonly<Params>;
 };

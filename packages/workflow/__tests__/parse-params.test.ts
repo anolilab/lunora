@@ -124,6 +124,13 @@ describe(resolveWorkflowParams, () => {
         await expect(resolveWorkflowParams({ exportName: "child", payload, schema: strict })).resolves.toStrictEqual({ n: 1 });
     });
 
+    it("keeps a root array and a top-level wire frame intact when no branch marker is present", async () => {
+        expect.assertions(2);
+
+        await expect(resolveWorkflowParams({ exportName: "list", payload: [1, 2] })).resolves.toStrictEqual([1, 2]);
+        await expect(resolveWorkflowParams({ exportName: "amount", payload: encodeWire(10n) })).resolves.toBe(10n);
+    });
+
     it("decodes without a schema", async () => {
         expect.assertions(1);
 
