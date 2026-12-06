@@ -3,7 +3,7 @@
 // still stands up without the DO runtime — it just no longer restates the
 // unions that the engines validate against.
 import type { SearchLanguage, SearchStrategy } from "@lunora/search-core";
-import type { Id, Infer, InferValidatorMap, Validator, ValidatorMap } from "@lunora/values";
+import type { Id, Infer, InferValidatorMap, InferValidatorMapInput, Validator, ValidatorMap } from "@lunora/values";
 
 import type { LiveTopicRef } from "../../../shared/live-stream";
 import type { RestCachePolicy } from "../../../shared/rest-surface";
@@ -14,6 +14,12 @@ type ArgsValidator = ValidatorMap;
 
 /** Infer the args object type from an {@link ArgsValidator}. Alias of `@lunora/values`' shared {@link InferValidatorMap}. */
 type InferArgs<A extends ArgsValidator> = InferValidatorMap<A>;
+
+/**
+ * What a caller passes for an {@link ArgsValidator} — the input side of {@link InferArgs}.
+ * A handler sees the parsed output; whoever calls it supplies the input.
+ */
+type InferArgsInput<A extends ArgsValidator> = InferValidatorMapInput<A>;
 
 /** Storage backend for a `.global()` table: D1 (default) or a Postgres/MySQL database via Cloudflare Hyperdrive (PlanetScale, Neon, …). */
 type GlobalBackend = "d1" | "hyperdrive";
@@ -754,19 +760,19 @@ interface RunQueryOptions {
 }
 
 interface RunQuery {
-    <A extends ArgsValidator, R>(reference: RegisteredQuery<A, R, FunctionVisibility>, args: InferArgs<A>, options?: RunQueryOptions): Promise<R>;
+    <A extends ArgsValidator, R>(reference: RegisteredQuery<A, R, FunctionVisibility>, args: InferArgsInput<A>, options?: RunQueryOptions): Promise<R>;
     <Args, R>(reference: FunctionHandle<"query", Args, R>, args: Args, options?: RunQueryOptions): Promise<R>;
 }
 
 /** `ctx.runMutation` — overloaded for the same reason as {@link RunQuery}. */
 interface RunMutation {
-    <A extends ArgsValidator, R>(reference: RegisteredMutation<A, R, FunctionVisibility>, args: InferArgs<A>): Promise<R>;
+    <A extends ArgsValidator, R>(reference: RegisteredMutation<A, R, FunctionVisibility>, args: InferArgsInput<A>): Promise<R>;
     <Args, R>(reference: FunctionHandle<"mutation", Args, R>, args: Args): Promise<R>;
 }
 
 /** `ctx.runAction` — overloaded for the same reason as {@link RunQuery}. */
 interface RunAction {
-    <A extends ArgsValidator, R>(reference: RegisteredAction<A, R, FunctionVisibility>, args: InferArgs<A>): Promise<R>;
+    <A extends ArgsValidator, R>(reference: RegisteredAction<A, R, FunctionVisibility>, args: InferArgsInput<A>): Promise<R>;
     <Args, R>(reference: FunctionHandle<"action", Args, R>, args: Args): Promise<R>;
 }
 
@@ -2895,6 +2901,7 @@ export type {
     IndexDefinition,
     IndexRangeBuilder,
     InferArgs,
+    InferArgsInput,
     KeyedRelationDefinition,
     LifecycleEvent,
     LifecycleEventKind,

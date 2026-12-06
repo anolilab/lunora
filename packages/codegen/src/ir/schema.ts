@@ -33,8 +33,17 @@ export interface ValidatorIR {
      * NOT set it.
      */
     hasRefinement?: boolean;
+
     /** For `v.optional(inner)` / `v.array(inner)`. */
     inner?: ValidatorIR;
+
+    /**
+     * For `v.from(externalSchema)` — the schema's `~standard.types.input`, when
+     * it differs from `tsType` (a default or transform makes them differ).
+     * Procedure args render it, because that is what a caller sends; documents
+     * and handler args keep the output. Absent means "same as the output".
+     */
+    inputTsType?: string;
     /** For `v.record(key, value)`. */
     keyType?: ValidatorIR;
     /** Kind of validator (string, number, id, object, optional, array, union, literal, record, ...). */

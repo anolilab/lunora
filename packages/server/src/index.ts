@@ -189,6 +189,7 @@ export type {
     IndexDefinition,
     IndexRangeBuilder,
     InferArgs,
+    InferArgsInput,
     LifecycleEvent,
     LifecycleEventKind,
     LogFields,

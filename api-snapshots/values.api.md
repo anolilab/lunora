@@ -12,9 +12,9 @@ here is a public-API change and must be reviewed as one (SemVer applies).
 ### `ArrayColumnValidator` (interface)
 
 ```ts
-interface ArrayColumnValidator<TItem> extends ColumnValidator<TItem[], TItem[]> {
-    max: (max: number) => ArrayColumnValidator<TItem>;
-    min: (min: number) => ArrayColumnValidator<TItem>;
+interface ArrayColumnValidator<TItem, TItemInput = TItem> extends ColumnValidator<TItem[], TItem[], TItemInput[]> {
+    max: (max: number) => ArrayColumnValidator<TItem, TItemInput>;
+    min: (min: number) => ArrayColumnValidator<TItem, TItemInput>;
 }
 ```
 
@@ -54,16 +54,16 @@ interface ColumnMeta {
 ### `ColumnValidator` (interface)
 
 ```ts
-interface ColumnValidator<TSelect, TInsert> extends Column<TSelect, TInsert>, Validator<TSelect> {
-    $defaultFn: (function_: () => TSelect) => ColumnValidator<TSelect, TInsert | undefined>;
-    $onUpdateFn: (function_: () => TSelect) => ColumnValidator<TSelect, TInsert>;
+interface ColumnValidator<TSelect, TInsert, TInput = TSelect> extends Column<TSelect, TInsert>, Validator<TSelect, TInput> {
+    $defaultFn: (function_: () => TSelect) => ColumnValidator<TSelect, TInsert | undefined, TInput>;
+    $onUpdateFn: (function_: () => TSelect) => ColumnValidator<TSelect, TInsert, TInput>;
     $type: <TOverride>() => ColumnValidator<TOverride, TOverride>;
-    check: (predicate: (value: TSelect) => boolean, options?: CheckOptions | string) => ColumnValidator<TSelect, TInsert>;
-    default: (value: TSelect) => ColumnValidator<TSelect, TInsert | undefined>;
-    meta: (options: MetaOptions) => ColumnValidator<TSelect, TInsert>;
-    nullable: () => ColumnValidator<null | TSelect, null | TInsert>;
-    serverDefault: (function_: (context: ServerDefaultContext) => TSelect) => ColumnValidator<TSelect, TInsert | undefined>;
-    unique: () => ColumnValidator<TSelect, TInsert>;
+    check: (predicate: (value: TSelect) => boolean, options?: CheckOptions | string) => ColumnValidator<TSelect, TInsert, TInput>;
+    default: (value: TSelect) => ColumnValidator<TSelect, TInsert | undefined, TInput>;
+    meta: (options: MetaOptions) => ColumnValidator<TSelect, TInsert, TInput>;
+    nullable: () => ColumnValidator<null | TSelect, null | TInsert, null | TInput>;
+    serverDefault: (function_: (context: ServerDefaultContext) => TSelect) => ColumnValidator<TSelect, TInsert | undefined, TInput>;
+    unique: () => ColumnValidator<TSelect, TInsert, TInput>;
 }
 ```
 
@@ -99,19 +99,25 @@ type Id<TableName extends string> = string & {
 ### `Infer` (type)
 
 ```ts
-type Infer<V> = V extends Validator<infer T> ? T : never;
+type Infer<V> = V extends Validator<infer T, unknown> ? T : never;
+```
+
+### `InferInput` (type)
+
+```ts
+type InferInput<V> = V extends Validator<unknown, infer I> ? I : never;
 ```
 
 ### `InferInsert` (type)
 
 ```ts
-type InferInsert<V> = V extends Column<unknown, infer I> ? I : V extends Validator<infer T> ? T : never;
+type InferInsert<V> = V extends Column<unknown, infer I> ? I : V extends Validator<infer T, unknown> ? T : never;
 ```
 
 ### `InferSelect` (type)
 
 ```ts
-type InferSelect<V> = V extends Validator<infer T> ? T : never;
+type InferSelect<V> = V extends Validator<infer T, unknown> ? T : never;
 ```
 
 ### `InferStandardInput` (type)
@@ -131,6 +137,14 @@ type InferStandardOutput<S extends StandardSchemaV1> = StandardSchemaV1.InferOut
 ```ts
 type InferValidatorMap<A extends ValidatorMap> = OptionalizeShape<{
     [K in keyof A]: Infer<A[K]>;
+}>;
+```
+
+### `InferValidatorMapInput` (type)
+
+```ts
+type InferValidatorMapInput<A extends ValidatorMap> = OptionalizeShape<{
+    [K in keyof A]: InferInput<A[K]>;
 }>;
 ```
 
@@ -183,8 +197,8 @@ interface NumberColumnValidator extends ColumnValidator<number, number> {
 ### `ObjectColumnValidator` (interface)
 
 ```ts
-interface ObjectColumnValidator<T> extends ColumnValidator<T, T> {
-    strip: () => ObjectColumnValidator<T>;
+interface ObjectColumnValidator<T, I = T> extends ColumnValidator<T, T, I> {
+    strip: () => ObjectColumnValidator<T, I>;
 }
 ```
 
@@ -278,11 +292,11 @@ type ValidationPath = ReadonlyArray<number | string>;
 ### `Validator` (interface)
 
 ```ts
-interface Validator<T = unknown> extends StandardSchemaV1<T, T> {
+interface Validator<T = unknown, I = T> extends StandardSchemaV1<I, T> {
     readonly __type: T;
-    check: (predicate: (value: T) => boolean, options?: CheckOptions | string) => Validator<T>;
+    check: (predicate: (value: T) => boolean, options?: CheckOptions | string) => Validator<T, I>;
     readonly kind: ValidatorKind;
-    meta: (options: MetaOptions) => Validator<T>;
+    meta: (options: MetaOptions) => Validator<T, I>;
     parse: (value: unknown, options?: ParseOptions) => T;
     safeParse: (value: unknown, options?: ParseOptions) => {
         error: ValidationError;
@@ -450,6 +464,14 @@ public API and is gated as one. Listed once per package, sorted by name.
 type ObjectShape = Record<string, Validator>;
 ```
 
+### `ObjectShapeInput` (type)
+
+```ts
+type ObjectShapeInput<S extends ObjectShape> = OptionalizeShape<{
+    [K in keyof S]: InferInput<S[K]>;
+}>;
+```
+
 ### `ObjectShapeType` (type)
 
 ```ts
@@ -472,7 +494,7 @@ type OptionalizeShape<M> = {
 
 ```ts
 type PartialShape<S extends ObjectShape> = {
-    [K in keyof S]: ColumnValidator<Infer<S[K]> | undefined, Infer<S[K]> | undefined>;
+    [K in keyof S]: ColumnValidator<Infer<S[K]> | undefined, Infer<S[K]> | undefined, InferInput<S[K]> | undefined>;
 };
 ```
 
@@ -485,7 +507,7 @@ const any: () => ColumnValidator<unknown, unknown>;
 ### `array` (const)
 
 ```ts
-const array: <V extends Validator>(inner: V) => ArrayColumnValidator<Infer<V>>;
+const array: <V extends Validator>(inner: V) => ArrayColumnValidator<Infer<V>, InferInput<V>>;
 ```
 
 ### `bigintValidator` (const)
@@ -515,7 +537,7 @@ const date: () => TimestampColumnValidator;
 ### `from` (const)
 
 ```ts
-const from: <S extends StandardSchemaV1>(schema: S) => ColumnValidator<InferStandardOutput<S>, InferStandardInput<S>>;
+const from: <S extends StandardSchemaV1>(schema: S) => ColumnValidator<InferStandardOutput<S>, InferStandardInput<S>, InferStandardInput<S>>;
 ```
 
 ### `geoPoint` (const)
@@ -551,13 +573,13 @@ const number: () => NumberColumnValidator;
 ### `objectValidator` (const)
 
 ```ts
-const objectValidator: <S extends ObjectShape>(shape: S, stripUnknown?: boolean) => ObjectColumnValidator<ObjectShapeType<S>>;
+const objectValidator: <S extends ObjectShape>(shape: S, stripUnknown?: boolean) => ObjectColumnValidator<ObjectShapeType<S>, ObjectShapeInput<S>>;
 ```
 
 ### `optional` (const)
 
 ```ts
-const optional: <V extends Validator>(inner: V) => ColumnValidator<Infer<V> | undefined, Infer<V> | undefined>;
+const optional: <V extends Validator>(inner: V) => ColumnValidator<Infer<V> | undefined, Infer<V> | undefined, InferInput<V> | undefined>;
 ```
 
 ### `partial` (const)
@@ -569,7 +591,7 @@ const partial: <S extends ObjectShape>(shape: S) => PartialShape<S>;
 ### `record` (const)
 
 ```ts
-const record: <K extends Validator<string>, V extends Validator>(keyValidator: K, valueValidator: V) => ColumnValidator<Record<Infer<K>, Infer<V>>, Record<Infer<K>, Infer<V>>>;
+const record: <K extends Validator<string, unknown>, V extends Validator>(keyValidator: K, valueValidator: V) => ColumnValidator<Record<Infer<K>, Infer<V>>, Record<Infer<K>, Infer<V>>, Record<Infer<K>, InferInput<V>>>;
 ```
 
 ### `sensitive` (const)
@@ -599,5 +621,5 @@ const timestamp: () => TimestampColumnValidator;
 ### `union` (const)
 
 ```ts
-const union: <Vs extends ReadonlyArray<Validator>>(...members: Vs) => ColumnValidator<Infer<Vs[number]>, Infer<Vs[number]>>;
+const union: <Vs extends ReadonlyArray<Validator>>(...members: Vs) => ColumnValidator<Infer<Vs[number]>, Infer<Vs[number]>, InferInput<Vs[number]>>;
 ```

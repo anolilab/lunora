@@ -26,6 +26,7 @@ export type {
     FunctionKind,
     FunctionReference,
     InferStepArgs,
+    InferStepArgsInput,
     LunoraWorkflowsOptions,
     RunFunctionOptions,
     RunStepOptions,

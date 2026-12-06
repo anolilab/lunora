@@ -935,6 +935,12 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 type InferArgs<A extends ArgsValidator> = InferValidatorMap<A>;
 ```
 
+### `InferArgsInput` (type)
+
+```ts
+type InferArgsInput<A extends ArgsValidator> = InferValidatorMapInput<A>;
+```
+
 ### `InferEnv` (type)
 
 ```ts
@@ -5938,6 +5944,10 @@ Re-exported from `@lunora/server` — signature tracked in that section.
 
 Re-exported from `@lunora/server` — signature tracked in that section.
 
+### `InferArgsInput` (type)
+
+Re-exported from `@lunora/server` — signature tracked in that section.
+
 ### `KeyedRelationDefinition` (interface)
 
 ```ts
@@ -7430,7 +7440,7 @@ type RlsDatabase = DatabaseWriterLike;
 
 ```ts
 interface RunAction {
-    <A extends ArgsValidator, R>(reference: RegisteredAction<A, R, FunctionVisibility>, args: InferArgs<A>): Promise<R>;
+    <A extends ArgsValidator, R>(reference: RegisteredAction<A, R, FunctionVisibility>, args: InferArgsInput<A>): Promise<R>;
     <Args, R>(reference: FunctionHandle<"action", Args, R>, args: Args): Promise<R>;
 }
 ```
@@ -7439,7 +7449,7 @@ interface RunAction {
 
 ```ts
 interface RunMutation {
-    <A extends ArgsValidator, R>(reference: RegisteredMutation<A, R, FunctionVisibility>, args: InferArgs<A>): Promise<R>;
+    <A extends ArgsValidator, R>(reference: RegisteredMutation<A, R, FunctionVisibility>, args: InferArgsInput<A>): Promise<R>;
     <Args, R>(reference: FunctionHandle<"mutation", Args, R>, args: Args): Promise<R>;
 }
 ```
@@ -7448,7 +7458,7 @@ interface RunMutation {
 
 ```ts
 interface RunQuery {
-    <A extends ArgsValidator, R>(reference: RegisteredQuery<A, R, FunctionVisibility>, args: InferArgs<A>, options?: RunQueryOptions): Promise<R>;
+    <A extends ArgsValidator, R>(reference: RegisteredQuery<A, R, FunctionVisibility>, args: InferArgsInput<A>, options?: RunQueryOptions): Promise<R>;
     <Args, R>(reference: FunctionHandle<"query", Args, R>, args: Args, options?: RunQueryOptions): Promise<R>;
 }
 ```

@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import discoverFunctions from "../src/discover/functions";
 import resolveStandardSchemaType from "../src/discover/functions/resolve-standard-schema-type";
+import { renderArgsType, validatorToType } from "../src/emit/shared";
 import { setStandardTypeResolver } from "../src/parse-validator";
 
 let workdir: string;
@@ -92,6 +93,54 @@ describe("v.from() in codegen", () => {
         expect(discovered?.args["email"]).toStrictEqual({ kind: "from", tsType: "string" });
         // The adjacent native validator is untouched.
         expect(discovered?.args["count"]).toStrictEqual({ kind: "number" });
+    });
+
+    it("records the schema input beside the output when a default or transform makes them differ", () => {
+        expect.assertions(2);
+
+        setStandardTypeResolver(resolveStandardSchemaType);
+
+        writeFunction(
+            "posts.ts",
+            `
+            import { query, v } from "@lunora/server";
+
+            interface Std<I, O> {
+                "~standard": { types?: { input: I; output: O }; validate: (value: unknown) => { value: O }; vendor: string; version: 1 };
+            }
+
+            declare const withDefault: Std<{ title: string; draft?: boolean }, { title: string; draft: boolean }>;
+            declare const plain: Std<string, string>;
+
+            export const create = query({ args: { post: v.from(withDefault), slug: v.from(plain) }, handler: () => null });
+        `,
+        );
+
+        const project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: false });
+        const [discovered] = discoverFunctions(project, workdir);
+
+        expect(discovered?.args["post"]).toStrictEqual({
+            inputTsType: "{ title: string; draft?: boolean; }",
+            kind: "from",
+            tsType: "{ title: string; draft: boolean; }",
+        });
+        // Identical sides record only the output.
+        expect(discovered?.args["slug"]).toStrictEqual({ kind: "from", tsType: "string" });
+    });
+
+    it("renders the schema input for caller args, at any depth, and the output everywhere else", () => {
+        expect.assertions(3);
+
+        const post = { inputTsType: "{ draft?: boolean }", kind: "from", tsType: "{ draft: boolean }" } as const;
+        const args = {
+            nested: { kind: "object", shape: { list: { inner: post, kind: "array" }, maybe: { inner: post, kind: "optional" } } },
+            post,
+        } as const;
+
+        expect(renderArgsType(args)).toBe("{ nested: { list: Array<{ draft?: boolean }>; maybe?: { draft?: boolean } }; post: { draft?: boolean } }");
+        // A handler, a document and a declared output all see the parsed value.
+        expect(validatorToType(args.nested)).toBe("{ list: Array<{ draft: boolean }>; maybe?: { draft: boolean } }");
+        expect(validatorToType(post)).toBe("{ draft: boolean }");
     });
 
     it("stays on `unknown` when the wrapped schema declares no ~standard.types", () => {

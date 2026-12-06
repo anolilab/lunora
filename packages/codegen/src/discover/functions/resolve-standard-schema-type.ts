@@ -9,10 +9,11 @@ import { expandUnreachableType, referencesUnreachableLocalType } from "./interna
  * The inferred type of a `v.from(externalSchema)` argument, rendered for
  * `_generated/`.
  *
- * Reads `~standard.types.output` off the wrapped schema — the property Standard
- * Schema v1 exposes precisely so tooling can recover the inferred type, and the
- * same one the runtime's `InferStandardOutput` reads, so the emitted type and
- * the value that actually reaches the handler agree.
+ * Reads `~standard.types.output` (or `.input`) off the wrapped schema — the
+ * properties Standard Schema v1 exposes precisely so tooling can recover the
+ * inferred types. `output` is what reaches the handler and what a row holds;
+ * `input` is what a caller may send, which differs once the schema defaults or
+ * transforms (zod `.default()`, `.transform()`), so procedure args render it.
  *
  * Runs the result through the same guards as the handler-return path: an
  * `any`-degraded render (checker without tsconfig wiring) falls back to
@@ -21,7 +22,7 @@ import { expandUnreachableType, referencesUnreachableLocalType } from "./interna
  * name that would not resolve. Returns `undefined` when nothing safe can be
  * produced, leaving the caller on `unknown`.
  */
-const resolveStandardSchemaType = (node: Node): string | undefined => {
+const resolveStandardSchemaType = (node: Node, side: "input" | "output" = "output"): string | undefined => {
     const standard = node.getType().getProperty("~standard");
 
     if (!standard) {
@@ -34,13 +35,13 @@ const resolveStandardSchemaType = (node: Node): string | undefined => {
         return undefined;
     }
 
-    const output = types.getTypeAtLocation(node).getNonNullableType().getProperty("output");
+    const property = types.getTypeAtLocation(node).getNonNullableType().getProperty(side);
 
-    if (!output) {
+    if (!property) {
         return undefined;
     }
 
-    const outputType = output.getTypeAtLocation(node);
+    const outputType = property.getTypeAtLocation(node);
     const rendered = canonicalTypeText(outputType.getText(node));
 
     if (!rendered || rendered === "any" || rendered === "never" || isAnyDegraded(rendered)) {
@@ -56,7 +57,7 @@ const resolveStandardSchemaType = (node: Node): string | undefined => {
         // way: the caller turns `undefined` into `unknown` and nothing else says
         // a declared output type was dropped (issue #810). Only reported for
         // `.output(...)`; the same schema in a table or `.input(...)` is no return.
-        if (expanded === undefined) {
+        if (expanded === undefined && side === "output") {
             recordErasedOutput(rendered);
         }
 

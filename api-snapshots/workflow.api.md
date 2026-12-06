@@ -55,6 +55,12 @@ interface FunctionReference<Kind extends FunctionKind = FunctionKind, Args = unk
 type InferStepArgs<A extends StepArgsValidator> = InferValidatorMap<A>;
 ```
 
+### `InferStepArgsInput` (type)
+
+```ts
+type InferStepArgsInput<A extends StepArgsValidator> = InferValidatorMapInput<A>;
+```
+
 ### `LunoraWorkflowsOptions` (interface)
 
 ```ts
@@ -532,7 +538,7 @@ type WorkflowRunFunction = <F extends FunctionReference>(function_: F, args?: Ar
 ### `WorkflowRunStepFunction` (type)
 
 ```ts
-type WorkflowRunStepFunction = <A extends StepArgsValidator, Result>(step: StepDefinition<A, Result>, args: InferStepArgs<A>, options?: RunStepOptions) => Promise<Result>;
+type WorkflowRunStepFunction = <A extends StepArgsValidator, Result>(step: StepDefinition<A, Result>, args: InferStepArgsInput<A>, options?: RunStepOptions) => Promise<Result>;
 ```
 
 ### `WorkflowSpawnFunction` (type)

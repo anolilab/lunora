@@ -55,6 +55,16 @@ declare const boundReader: TableReader<{ channelId: string; text: string }, "by_
 /** A reader for a table that declares no indexes of any kind — every name is rejected. */
 declare const unindexedReader: TableReader<{ text: string }, never, never, never>;
 
+/** A Standard Schema that defaults `draft`: callers may omit it, the handler always gets it. */
+declare const draftSchema: {
+    readonly "~standard": {
+        readonly types?: { readonly input: { draft?: boolean; title: string }; readonly output: { draft: boolean; title: string } };
+        readonly validate: (value: unknown) => { value: { draft: boolean; title: string } };
+        readonly vendor: string;
+        readonly version: 1;
+    };
+};
+
 const check = (): void => {
     const { mutation, query } = initLunora.dataModel().create();
 
@@ -216,6 +226,14 @@ const check = (): void => {
     type Check27 = Assert<Equal<Accepts<{ id: string; tabel: string }>, false>>;
     type Check28 = Assert<Equal<Accepts<Record<string, unknown>>, false>>;
 
+    // A caller sends the schema's INPUT, at any depth; the handler receives its
+    // OUTPUT. Typing `ctx.run*` args with the output demanded the very field the
+    // schema exists to default.
+    const createPost = query.input({ post: v.object({ body: v.from(draftSchema) }) }).query(({ args }) => args.post.body.draft);
+    const ranWithDefaultedField = actionCtx.runQuery(createPost, { post: { body: { title: "hi" } } });
+
+    type Check29 = Assert<Equal<Awaited<typeof ranWithDefaultedField>, boolean>>;
+
     // `ctx.db.system` — read-only system tables. The overloaded `query`/`get`
     // resolve the per-table doc type (`_scheduled_functions` → ScheduledFunctionDoc,
     // `_storage` → StorageMetadata), so these awaited results are exactly typed.
@@ -291,6 +309,7 @@ const check = (): void => {
         Check26,
         Check27,
         Check28,
+        Check29,
     ];
 
     // eslint-disable-next-line no-void, sonarjs/void-use -- marks the type-assertion tuple as used so its `@ts-expect-error`/`Equal<>` checks are evaluated

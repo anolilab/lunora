@@ -10,7 +10,7 @@ import type { ColumnMetaIR, ValidatorIR } from "./ir";
  * Resolves a `v.from(...)` argument expression to the wrapped Standard Schema's
  * inferred type, rendered as TS source valid inside `_generated/`.
  */
-type StandardTypeResolver = (node: Node) => string | undefined;
+type StandardTypeResolver = (node: Node, side: "input" | "output") => string | undefined;
 
 /**
  * Registered by the codegen run, because recovering the type needs the type
@@ -527,9 +527,19 @@ const renderLiteralSource = (node: Node | undefined): string => {
  * the emitted type is `unknown` exactly as before.
  */
 const parseFrom = (schemaArgument: Node | undefined): ValidatorIR => {
-    const tsType = schemaArgument && standardTypeResolver ? standardTypeResolver(schemaArgument) : undefined;
+    if (!schemaArgument || !standardTypeResolver) {
+        return { kind: "from" };
+    }
 
-    return tsType === undefined ? { kind: "from" } : { kind: "from", tsType };
+    const tsType = standardTypeResolver(schemaArgument, "output");
+
+    if (tsType === undefined) {
+        return { kind: "from" };
+    }
+
+    const inputTsType = standardTypeResolver(schemaArgument, "input");
+
+    return inputTsType === undefined || inputTsType === tsType ? { kind: "from", tsType } : { inputTsType, kind: "from", tsType };
 };
 
 /**

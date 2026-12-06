@@ -1189,6 +1189,7 @@ interface ValidatorIR {
     column?: ColumnMetaIR;
     hasRefinement?: boolean;
     inner?: ValidatorIR;
+    inputTsType?: string;
     keyType?: ValidatorIR;
     kind: string;
     literalValue?: string;

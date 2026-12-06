@@ -13,6 +13,7 @@ export type {
     GeoPoint,
     Id,
     Infer,
+    InferInput,
     InferInsert,
     InferSelect,
     InferStandardInput,
@@ -40,5 +41,5 @@ export {
     standardIssuePath,
     v,
 } from "./v";
-export type { CompiledValidatorMap, InferValidatorMap, ValidatorMap } from "./validator-map";
+export type { CompiledValidatorMap, InferValidatorMap, InferValidatorMapInput, ValidatorMap } from "./validator-map";
 export { DEFER_VALIDATION, installCompiledValidatorMap, parseValidatorMap } from "./validator-map";

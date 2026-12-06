@@ -1,5 +1,5 @@
 import { ValidationError } from "./errors";
-import type { Infer, OptionalizeShape, Validator } from "./v";
+import type { Infer, InferInput, OptionalizeShape, Validator } from "./v";
 
 /** Map of validators describing a record of named fields (a function's args, a step's args, an HTTP query/body/params). */
 type ValidatorMap = Record<string, Validator>;
@@ -11,6 +11,13 @@ type ValidatorMap = Record<string, Validator>;
  * inference can never drift.
  */
 type InferValidatorMap<A extends ValidatorMap> = OptionalizeShape<{ [K in keyof A]: Infer<A[K]> }>;
+
+/**
+ * What a caller may hand to a {@link ValidatorMap} — the input side of
+ * {@link InferValidatorMap}. Differs from it only where a transforming
+ * `v.from(...)` schema sits in the tree.
+ */
+type InferValidatorMapInput<A extends ValidatorMap> = OptionalizeShape<{ [K in keyof A]: InferInput<A[K]> }>;
 
 /**
  * A precompiled fast-path parser for one {@link ValidatorMap}. Returns the fully
@@ -141,5 +148,5 @@ const parseValidatorMap = (validators: ValidatorMap, source: Record<string, unkn
     return out;
 };
 
-export type { CompiledValidatorMap, InferValidatorMap, ValidatorMap };
+export type { CompiledValidatorMap, InferValidatorMap, InferValidatorMapInput, ValidatorMap };
 export { DEFER_VALIDATION, installCompiledValidatorMap, parseValidatorMap };

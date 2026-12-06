@@ -68,7 +68,11 @@ type ValidatorKind =
     | "timestamp"
     | "union";
 
-interface Validator<T = unknown> extends StandardSchemaV1<T, T> {
+/**
+ * `T` is what parsing returns; `I` is what a caller may hand in. They differ only
+ * through a transforming {@link from} schema somewhere in the tree.
+ */
+interface Validator<T = unknown, I = T> extends StandardSchemaV1<I, T> {
     readonly __type: T;
 
     /**
@@ -95,7 +99,7 @@ interface Validator<T = unknown> extends StandardSchemaV1<T, T> {
      * escape hatch for anything the shortcuts don't cover, e.g.
      * `v.string().check(s => s.length > 0, { message: "non-empty", schema: { minLength: 1 } })`.
      */
-    check: (predicate: (value: T) => boolean, options?: CheckOptions | string) => Validator<T>;
+    check: (predicate: (value: T) => boolean, options?: CheckOptions | string) => Validator<T, I>;
 
     readonly kind: ValidatorKind;
 
@@ -105,7 +109,7 @@ interface Validator<T = unknown> extends StandardSchemaV1<T, T> {
      * validator's emitted JSON Schema node, composing with any `.check()`
      * `schema` fragments (later wins on conflicting keys).
      */
-    meta: (options: MetaOptions) => Validator<T>;
+    meta: (options: MetaOptions) => Validator<T, I>;
 
     parse: (value: unknown, options?: ParseOptions) => T;
 
@@ -113,7 +117,14 @@ interface Validator<T = unknown> extends StandardSchemaV1<T, T> {
 }
 
 /** Extract the TS type a validator describes (the **select** type). */
-type Infer<V> = V extends Validator<infer T> ? T : never;
+// `unknown` for the input slot: left to its `= T` default, the pattern would only match validators whose input equals their output.
+type Infer<V> = V extends Validator<infer T, unknown> ? T : never;
+
+/**
+ * The type a validator accepts from a caller — what goes INTO `parse`. Equals
+ * {@link Infer} unless a transforming `v.from(...)` schema sits in the tree.
+ */
+type InferInput<V> = V extends Validator<unknown, infer I> ? I : never;
 
 /**
  * Column constraints/defaults collected from the `v.*` modifier chain used
@@ -172,13 +183,15 @@ interface Column<TSelect, TInsert> {
  * A {@link Validator} carrying the chainable column-modifier API. The factories
  * (`v.string()`, …) return this so modifiers are available inside `defineTable`.
  * `TSelect` is the read type; `TInsert` is the write type (modifiers may make it
- * `| undefined`, marking the field optional on insert).
+ * `| undefined`, marking the field optional on insert). `TInput` is what
+ * `parse` accepts; column defaults do not touch it, because argument parsing
+ * never fills them.
  */
-interface ColumnValidator<TSelect, TInsert> extends Column<TSelect, TInsert>, Validator<TSelect> {
+interface ColumnValidator<TSelect, TInsert, TInput = TSelect> extends Column<TSelect, TInsert>, Validator<TSelect, TInput> {
     /** Default factory applied in the write layer; field becomes optional on insert. */
-    $defaultFn: (function_: () => TSelect) => ColumnValidator<TSelect, TInsert | undefined>;
+    $defaultFn: (function_: () => TSelect) => ColumnValidator<TSelect, TInsert | undefined, TInput>;
     /** Recompute the field on every patch/replace when not explicitly provided. */
-    $onUpdateFn: (function_: () => TSelect) => ColumnValidator<TSelect, TInsert>;
+    $onUpdateFn: (function_: () => TSelect) => ColumnValidator<TSelect, TInsert, TInput>;
 
     /**
      * Override the type `Infer<>` gives this validator without changing runtime
@@ -190,13 +203,13 @@ interface ColumnValidator<TSelect, TInsert> extends Column<TSelect, TInsert>, Va
      */
     $type: <TOverride>() => ColumnValidator<TOverride, TOverride>;
     /** Refinement predicate run after parsing — see {@link Validator.check}. Chainable; preserves column modifiers. */
-    check: (predicate: (value: TSelect) => boolean, options?: CheckOptions | string) => ColumnValidator<TSelect, TInsert>;
+    check: (predicate: (value: TSelect) => boolean, options?: CheckOptions | string) => ColumnValidator<TSelect, TInsert, TInput>;
     /** Literal default applied in the write layer; field becomes optional on insert. */
-    default: (value: TSelect) => ColumnValidator<TSelect, TInsert | undefined>;
+    default: (value: TSelect) => ColumnValidator<TSelect, TInsert | undefined, TInput>;
     /** Attach JSON Schema metadata — see {@link Validator.meta}. Chainable; preserves column modifiers. */
-    meta: (options: MetaOptions) => ColumnValidator<TSelect, TInsert>;
+    meta: (options: MetaOptions) => ColumnValidator<TSelect, TInsert, TInput>;
     /** Allow SQL NULL — widens the select type to `T | null`. */
-    nullable: () => ColumnValidator<null | TSelect, null | TInsert>;
+    nullable: () => ColumnValidator<null | TSelect, null | TInsert, null | TInput>;
 
     /**
      * Stamp this column SERVER-side from the request auth on every write,
@@ -204,9 +217,9 @@ interface ColumnValidator<TSelect, TInsert> extends Column<TSelect, TInsert>, Va
      * insert (the server fills it). Use for owner/tenant columns that must never
      * be client-controllable — e.g. `v.string().serverDefault(({ auth }) => auth.userId)`.
      */
-    serverDefault: (function_: (context: ServerDefaultContext) => TSelect) => ColumnValidator<TSelect, TInsert | undefined>;
+    serverDefault: (function_: (context: ServerDefaultContext) => TSelect) => ColumnValidator<TSelect, TInsert | undefined, TInput>;
     /** Enforce a UNIQUE constraint (synthesizes a unique index). */
-    unique: () => ColumnValidator<TSelect, TInsert>;
+    unique: () => ColumnValidator<TSelect, TInsert, TInput>;
 }
 
 /**
@@ -277,7 +290,7 @@ interface NumberColumnValidator extends ColumnValidator<number, number> {
 /**
  * A {@link ColumnValidator} for `v.object(...)`, carrying the `.strip()` opt-out.
  */
-interface ObjectColumnValidator<T> extends ColumnValidator<T, T> {
+interface ObjectColumnValidator<T, I = T> extends ColumnValidator<T, T, I> {
     /**
      * Drop keys this shape does not declare, even under `.output()`.
      *
@@ -286,25 +299,25 @@ interface ObjectColumnValidator<T> extends ColumnValidator<T, T> {
      * reaches a client); without it, an undeclared key on the way OUT is an
      * error, because the alternative is deleting server data silently.
      */
-    strip: () => ObjectColumnValidator<T>;
+    strip: () => ObjectColumnValidator<T, I>;
 }
 
 /**
  * A {@link ColumnValidator} for `v.array(...)` with ergonomic length-refinement
  * shortcuts — see {@link StringColumnValidator} for the delegation pattern.
  */
-interface ArrayColumnValidator<TItem> extends ColumnValidator<TItem[], TItem[]> {
+interface ArrayColumnValidator<TItem, TItemInput = TItem> extends ColumnValidator<TItem[], TItem[], TItemInput[]> {
     /** Require at most `max` items (`maxItems`). */
-    max: (max: number) => ArrayColumnValidator<TItem>;
+    max: (max: number) => ArrayColumnValidator<TItem, TItemInput>;
     /** Require at least `min` items (`minItems`). */
-    min: (min: number) => ArrayColumnValidator<TItem>;
+    min: (min: number) => ArrayColumnValidator<TItem, TItemInput>;
 }
 
 /** The type a validator/column presents on **select** (reads). */
-type InferSelect<V> = V extends Validator<infer T> ? T : never;
+type InferSelect<V> = V extends Validator<infer T, unknown> ? T : never;
 
 /** The type a validator/column accepts on **insert** (writes). */
-type InferInsert<V> = V extends Column<unknown, infer I> ? I : V extends Validator<infer T> ? T : never;
+type InferInsert<V> = V extends Column<unknown, infer I> ? I : V extends Validator<infer T, unknown> ? T : never;
 
 /** Derive the read shape of a table's column map. */
 type SelectShape<S extends Record<string, Validator>> = {
@@ -741,8 +754,8 @@ const createValidator = <T>(
 const toInternal = <T>(validator: Validator<T>): InternalValidator<T> => validator as InternalValidator<T>;
 
 /** Bridge the loose runtime validator to the precise public column surface. */
-const asColumn = <TSelect, TInsert = TSelect>(validator: InternalColumnValidator<TSelect>): ColumnValidator<TSelect, TInsert> =>
-    validator as unknown as ColumnValidator<TSelect, TInsert>;
+const asColumn = <TSelect, TInsert = TSelect, TInput = TSelect>(validator: InternalColumnValidator<TSelect>): ColumnValidator<TSelect, TInsert, TInput> =>
+    validator as unknown as ColumnValidator<TSelect, TInsert, TInput>;
 
 /** Bridge the loose runtime validator to the public {@link StringColumnValidator} surface. */
 const asStringColumn = (validator: InternalStringColumnValidator): StringColumnValidator => validator as unknown as StringColumnValidator;
@@ -751,7 +764,7 @@ const asStringColumn = (validator: InternalStringColumnValidator): StringColumnV
 const asNumberColumn = (validator: InternalNumberColumnValidator): NumberColumnValidator => validator as unknown as NumberColumnValidator;
 
 /** Bridge the loose runtime validator to the public {@link ArrayColumnValidator} surface. */
-const asArrayColumn = <T>(validator: InternalArrayColumnValidator<T>): ArrayColumnValidator<T> => validator as unknown as ArrayColumnValidator<T>;
+const asArrayColumn = <T, I = T>(validator: InternalArrayColumnValidator<T>): ArrayColumnValidator<T, I> => validator as unknown as ArrayColumnValidator<T, I>;
 
 const string = (): StringColumnValidator =>
     asStringColumn(
@@ -973,7 +986,7 @@ const childValidatorsOf = (validator: Validator): Validator[] => {
 const containsSensitive = (validator: Validator): boolean =>
     (validator as { _meta?: Record<string, unknown> })._meta?.sensitive === true || childValidatorsOf(validator).some((child) => containsSensitive(child));
 
-const array = <V extends Validator>(inner: V): ArrayColumnValidator<Infer<V>> => {
+const array = <V extends Validator>(inner: V): ArrayColumnValidator<Infer<V>, InferInput<V>> => {
     const innerInternal = toInternal(inner as Validator<Infer<V>>);
     const sensitiveItems = containsSensitive(inner);
 
@@ -1034,6 +1047,7 @@ type OptionalizeShape<M> = {
 
 type ObjectShape = Record<string, Validator>;
 type ObjectShapeType<S extends ObjectShape> = OptionalizeShape<{ [K in keyof S]: Infer<S[K]> }>;
+type ObjectShapeInput<S extends ObjectShape> = OptionalizeShape<{ [K in keyof S]: InferInput<S[K]> }>;
 
 /** The keys of `input` absent from `declared`, in input order — allocated on the first miss only, so a clean result just scans. */
 const undeclaredKeysOf = (input: Record<string, unknown>, declared: ReadonlySet<string>): string[] | undefined => {
@@ -1049,7 +1063,7 @@ const undeclaredKeysOf = (input: Record<string, unknown>, declared: ReadonlySet<
     return undeclared;
 };
 
-const objectValidator = <S extends ObjectShape>(shape: S, stripUnknown?: boolean): ObjectColumnValidator<ObjectShapeType<S>> => {
+const objectValidator = <S extends ObjectShape>(shape: S, stripUnknown?: boolean): ObjectColumnValidator<ObjectShapeType<S>, ObjectShapeInput<S>> => {
     // Precompute the key list, per-key internal validator, and the optional flag
     // once at construction time — the shape is fixed, so the per-parse hot path
     // never re-runs Object.keys (one array alloc) or re-casts each child.
@@ -1145,7 +1159,7 @@ const objectValidator = <S extends ObjectShape>(shape: S, stripUnknown?: boolean
             },
             { shape },
         ),
-    ) as unknown as ObjectColumnValidator<ObjectShapeType<S>>;
+    ) as unknown as ObjectColumnValidator<ObjectShapeType<S>, ObjectShapeInput<S>>;
 
     // Rebuilt rather than mutated, so `.strip()` returns a NEW validator: the
     // shape it is called on may already be a const shared across procedures, and
@@ -1204,10 +1218,10 @@ const sensitive = <V extends Validator>(validator: V): V => {
 /** Path segment standing in for a record key that may be a secret (see `record`). */
 const RECORD_KEY_PLACEHOLDER = "<key>";
 
-const record = <K extends Validator<string>, V extends Validator>(
+const record = <K extends Validator<string, unknown>, V extends Validator>(
     keyValidator: K,
     valueValidator: V,
-): ColumnValidator<Record<Infer<K>, Infer<V>>, Record<Infer<K>, Infer<V>>> => {
+): ColumnValidator<Record<Infer<K>, Infer<V>>, Record<Infer<K>, Infer<V>>, Record<Infer<K>, InferInput<V>>> => {
     // A record whose key or value tree holds a sensitive field: its keys are caller
     // text that can carry the secret, so they are kept out of the path and out of the
     // key's own diagnostic. Parsing the key through `sensitive` withholds its literal
@@ -1320,7 +1334,7 @@ const literalShortcutOf = (member: InternalValidator<unknown>): unknown => {
     return member.kind === "literal" && (meta?.column as ColumnMeta | undefined)?.notNull !== false ? meta?.value : NO_SHORTCUT;
 };
 
-const union = <Vs extends ReadonlyArray<Validator>>(...members: Vs): ColumnValidator<Infer<Vs[number]>, Infer<Vs[number]>> => {
+const union = <Vs extends ReadonlyArray<Validator>>(...members: Vs): ColumnValidator<Infer<Vs[number]>, Infer<Vs[number]>, InferInput<Vs[number]>> => {
     if (members.length === 0) {
         throw new LunoraError("INTERNAL", "v.union requires at least one member");
     }
@@ -1389,7 +1403,7 @@ const union = <Vs extends ReadonlyArray<Validator>>(...members: Vs): ColumnValid
     );
 };
 
-const optional = <V extends Validator>(inner: V): ColumnValidator<Infer<V> | undefined, Infer<V> | undefined> => {
+const optional = <V extends Validator>(inner: V): ColumnValidator<Infer<V> | undefined, Infer<V> | undefined, InferInput<V> | undefined> => {
     const innerInternal = toInternal(inner as Validator<Infer<V>>);
 
     return asColumn(
@@ -1402,7 +1416,9 @@ const optional = <V extends Validator>(inner: V): ColumnValidator<Infer<V> | und
 };
 
 /** Every member of a shape made optional — the result of {@link partial}. */
-type PartialShape<S extends ObjectShape> = { [K in keyof S]: ColumnValidator<Infer<S[K]> | undefined, Infer<S[K]> | undefined> };
+type PartialShape<S extends ObjectShape> = {
+    [K in keyof S]: ColumnValidator<Infer<S[K]> | undefined, Infer<S[K]> | undefined, InferInput<S[K]> | undefined>;
+};
 
 /**
  * Wrap every member of a shape in {@link optional}.
@@ -1537,7 +1553,7 @@ const isStandardSchema = (value: unknown): value is StandardSchemaV1 => {
  * post-transform value from a caller whose value the validator is there to
  * transform.
  */
-const from = <S extends StandardSchemaV1>(schema: S): ColumnValidator<InferStandardOutput<S>, InferStandardInput<S>> => {
+const from = <S extends StandardSchemaV1>(schema: S): ColumnValidator<InferStandardOutput<S>, InferStandardInput<S>, InferStandardInput<S>> => {
     // The static type guarantees `~standard`, but `v.from` is a runtime boundary
     // (callers pass untyped values via `as any`), so the guard must actually run.
     if (!isStandardSchema(schema)) {
@@ -1784,6 +1800,7 @@ export type {
     GeoPoint,
     Id,
     Infer,
+    InferInput,
     InferInsert,
     InferSelect,
     InferStandardInput,
