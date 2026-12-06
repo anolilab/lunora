@@ -36,7 +36,12 @@ const toVerdict = <Output extends FlagValue>(result: FlagSchemaResult<Output>): 
 };
 
 const toFailure = (error: unknown): FlagSchemaVerdict<never> => {
-    return { message: error instanceof Error ? error.message : String(error), ok: false };
+    // A schema can throw anything, including a null-prototype object that `String()` throws on.
+    try {
+        return { message: error instanceof Error ? error.message : String(error), ok: false };
+    } catch {
+        return { message: "the schema threw a value that cannot be described", ok: false };
+    }
 };
 
 // `toVerdict` can still throw on a malformed result (`issues` that is not an array, say).
@@ -101,7 +106,10 @@ const isFlagDefault = (value: unknown, fallback: unknown): boolean => {
 
     const keys = new Set([...Object.keys(value), ...Object.keys(fallback)]);
 
-    return [...keys].every((key) => isFlagDefault(value[key], fallback[key]));
+    // Own fields only: a decoded `{}` inherits `toString`, which JSON never carries.
+    const own = (record: Record<string, unknown>, key: string): unknown => (Object.hasOwn(record, key) ? record[key] : undefined);
+
+    return [...keys].every((key) => isFlagDefault(own(value, key), own(fallback, key)));
 };
 
 export type { FlagSchema, FlagSchemaResult, FlagSchemaVerdict, FlagValue };

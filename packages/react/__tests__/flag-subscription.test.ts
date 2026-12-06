@@ -104,6 +104,24 @@ describe(subscribeFlag, () => {
         expect(set).toHaveBeenLastCalledWith(fallback);
     });
 
+    it("resolves the default when the schema throws a value that cannot be turned into a string", () => {
+        expect.hasAssertions();
+
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        const fake = createClient();
+        const set = vi.fn<(value: Layout) => void>();
+        const throwing = schemaOf(() => {
+            // `String()` of a null-prototype object throws, so describing it must not.
+            throw Object.create(null) as Error;
+        });
+
+        subscribeFlag(fake.client, { default: fallback, key: "layout", schema: throwing }, set);
+
+        expect(() => fake.emit({ columns: 3 })).not.toThrow();
+        expect(set).toHaveBeenLastCalledWith(fallback);
+    });
+
     it("runs the schema on a value equal to the default, so a transform still applies", () => {
         expect.hasAssertions();
 
@@ -150,6 +168,25 @@ describe(subscribeFlag, () => {
         fake.emit({ columns: 1, wide: false });
 
         expect(set).toHaveBeenLastCalledWith(withHole);
+        expect(log).not.toHaveBeenCalled();
+    });
+
+    it("compares only a default's own fields, not ones a decoded value inherits", () => {
+        expect.hasAssertions();
+
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        const fake = createClient();
+        const set = vi.fn<(value: Layout) => void>();
+        const rejecting = schemaOf(() => {
+            return { issues: [{ message: "the default is an output, not an input" }] };
+        });
+        // Decoded `{}` inherits `toString`; the default's own `toString` is absent once serialized.
+        const shadowing = { toString: undefined } as unknown as Layout;
+
+        subscribeFlag(fake.client, { default: shadowing, key: "layout", schema: rejecting }, set);
+        fake.emit({});
+
+        expect(set).toHaveBeenLastCalledWith(shadowing);
         expect(log).not.toHaveBeenCalled();
     });
 
@@ -226,6 +263,24 @@ describe(subscribeFlag, () => {
         fake.emit({ columns: 3 });
 
         await rejection.catch(() => {});
+
+        expect(set).toHaveBeenLastCalledWith(fallback);
+    });
+
+    it("resolves the default when an async schema rejects with a value that cannot be turned into a string", async () => {
+        expect.hasAssertions();
+
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        const fake = createClient();
+        const set = vi.fn<(value: Layout) => void>();
+        const rejection = Promise.reject(Object.create(null) as Error);
+
+        subscribeFlag(fake.client, { default: fallback, key: "layout", schema: schemaOf(() => rejection) }, set);
+        fake.emit({ columns: 3 });
+
+        await rejection.catch(() => {});
+        await Promise.resolve();
 
         expect(set).toHaveBeenLastCalledWith(fallback);
     });

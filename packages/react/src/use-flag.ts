@@ -1,12 +1,12 @@
 "use client";
 
 import type { Unsubscribe } from "@lunora/client";
+import { stableWireKey } from "@lunora/wire";
 import { useEffect, useRef, useState } from "react";
 
 import type { FlagReadOptions, FlagValue } from "../../../shared/flag-subscription";
 import { flagKind, subscribeFlag } from "../../../shared/flag-subscription";
 import { useLunora } from "./lunora-provider";
-import { stableStringify } from "./query-key";
 
 /**
  * Subscribe to a single feature flag, live over Lunora's WebSocket.
@@ -56,8 +56,9 @@ const useFlag = <T extends FlagValue>(key: string, defaultValue: T, options: Fla
 
     // The subscription holds `default` for the server-side fallback and the schema-failure
     // fallback, so a changed default (same key and kind) must re-subscribe or those keep the
-    // old one. Encoded structurally so an equal fresh object literal does not.
-    const defaultSpec = stableStringify(defaultValue);
+    // old one. Encoded structurally so an equal fresh object literal does not, and with the wire
+    // key so a default holding a `Date` or a `bigint` hashes instead of throwing during render.
+    const defaultSpec = stableWireKey(defaultValue);
 
     // The latest default, read at subscribe time so re-creating an equal default
     // (a fresh object/array literal) doesn't churn the subscription.
@@ -110,7 +111,7 @@ const useFlags = <T extends Record<string, FlagValue>>(flags: T): T => {
 
     // The flag set is identified by its keys + defaults; an equal-but-new object
     // doesn't re-subscribe.
-    const spec = stableStringify(flags);
+    const spec = stableWireKey(flags);
 
     // Reset to the new defaults DURING render (guarded by a ref) when the flag
     // set changes, so the first paint returns a record shaped like the new

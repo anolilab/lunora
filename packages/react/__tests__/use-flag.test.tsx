@@ -343,6 +343,33 @@ describe("useFlag default changes", () => {
 
         vi.restoreAllMocks();
     });
+
+    it("keys a default holding a wire-typed value without throwing, and keeps an equal one stable", async () => {
+        expect.hasAssertions();
+
+        const mock = createMockClient();
+        const ScheduleView = (): ReactElement => {
+            const schedule = useFlag("schedule", { at: new Date(0) });
+
+            return <div data-testid="flag">{schedule.at instanceof Date ? "date" : "other"}</div>;
+        };
+        const tree = (): ReactElement => (
+            <LunoraProvider client={mock.asClient}>
+                <ScheduleView />
+            </LunoraProvider>
+        );
+
+        const view = render(tree());
+
+        await waitFor(() => {
+            expect(mock.subscribe).toHaveBeenCalledTimes(1);
+        });
+
+        view.rerender(tree());
+
+        expect(screen.getByTestId("flag").textContent).toBe("date");
+        expect(mock.subscribe).toHaveBeenCalledTimes(1);
+    });
 });
 
 describe("useFlags", () => {
