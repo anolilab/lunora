@@ -1485,6 +1485,18 @@ type InferStandardOutput<S extends StandardSchemaV1> = StandardSchemaV1.InferOut
 type InferStandardInput<S extends StandardSchemaV1> = StandardSchemaV1.InferInput<S>;
 
 /**
+ * What a `v.from` column or argument takes from a caller. An input of bare `unknown` (or `any`) is what a
+ * coercing schema declares, and it still rejects `undefined`: unless the output admits `undefined`, the
+ * key stays required (see `OptionalizeShape`), as the parser and codegen treat it.
+ */
+type FromInput<S extends StandardSchemaV1> =
+    unknown extends InferStandardInput<S>
+        ? undefined extends InferStandardOutput<S>
+            ? InferStandardInput<S>
+            : NonNullable<unknown> | null
+        : InferStandardInput<S>;
+
+/**
  * Build the issue path from a Standard Schema issue's `path` segments. Each
  * segment is either a `PropertyKey` or a `{ key: PropertyKey }` object; only
  * string/number keys are kept. Typed loosely (a read-only array of `unknown`)
@@ -1557,7 +1569,7 @@ const isStandardSchema = (value: unknown): value is StandardSchemaV1 => {
  * post-transform value from a caller whose value the validator is there to
  * transform.
  */
-const from = <S extends StandardSchemaV1>(schema: S): ColumnValidator<InferStandardOutput<S>, InferStandardInput<S>, InferStandardInput<S>> => {
+const from = <S extends StandardSchemaV1>(schema: S): ColumnValidator<InferStandardOutput<S>, FromInput<S>, FromInput<S>> => {
     // The static type guarantees `~standard`, but `v.from` is a runtime boundary
     // (callers pass untyped values via `as any`), so the guard must actually run.
     if (!isStandardSchema(schema)) {

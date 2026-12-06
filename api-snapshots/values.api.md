@@ -465,6 +465,12 @@ Not exported, and reachable only through a signature above. Their members
 are part of that signature's meaning, so a change here is a change to the
 public API and is gated as one. Listed once per package, sorted by name.
 
+### `FromInput` (type)
+
+```ts
+type FromInput<S extends StandardSchemaV1> = unknown extends InferStandardInput<S> ? undefined extends InferStandardOutput<S> ? InferStandardInput<S> : NonNullable<unknown> | null : InferStandardInput<S>;
+```
+
 ### `ObjectShape` (type)
 
 ```ts
@@ -558,7 +564,7 @@ const date: () => TimestampColumnValidator;
 ### `from` (const)
 
 ```ts
-const from: <S extends StandardSchemaV1>(schema: S) => ColumnValidator<InferStandardOutput<S>, InferStandardInput<S>, InferStandardInput<S>>;
+const from: <S extends StandardSchemaV1>(schema: S) => ColumnValidator<InferStandardOutput<S>, FromInput<S>, FromInput<S>>;
 ```
 
 ### `geoPoint` (const)

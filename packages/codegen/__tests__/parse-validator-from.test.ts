@@ -206,6 +206,37 @@ describe("v.from() in codegen", () => {
         expect(validatorToType({ kind: "object", shape: args }, "output")).toBe("{ maybe?: number | undefined; title: string }");
     });
 
+    it("keeps a key required when the schema takes bare `unknown` and its output rejects undefined", () => {
+        expect.assertions(3);
+
+        setStandardTypeResolver(resolveStandardSchemaType);
+
+        writeFunction(
+            "posts.ts",
+            `
+            import { query, v } from "@lunora/server";
+
+            interface Std<I, O> {
+                "~standard": { types?: { input: I; output: O }; validate: (value: unknown) => { value: O }; vendor: string; version: 1 };
+            }
+
+            declare const coerced: Std<unknown, number>;
+            declare const opaque: Std<unknown, unknown>;
+
+            export const create = query({ args: { count: v.from(coerced), payload: v.from(opaque) }, handler: () => null });
+        `,
+        );
+
+        const project = new Project({ compilerOptions: { strict: true }, skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: false });
+        const [discovered] = discoverFunctions(project, workdir);
+        const args = discovered?.args ?? {};
+
+        // A coercing schema declares `unknown` and still rejects `undefined`, as its parse does.
+        expect(args["count"]).toStrictEqual({ inputTsType: "unknown", kind: "from", tsType: "number" });
+        expect(args["payload"]).toStrictEqual({ acceptsUndefined: true, inputAcceptsUndefined: true, kind: "from" });
+        expect(renderArgsType(args)).toBe("{ count: unknown; payload?: unknown }");
+    });
+
     it("types an insert by what the schema accepts, and lets it omit a column the store fills", () => {
         expect.assertions(1);
 

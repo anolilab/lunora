@@ -66,6 +66,25 @@ const columns = { label: v.string(), status: v.from(defaultedSchema) };
 
 type _DefaultedInsert = Assert<Same<InsertShape<typeof columns>, { label: string; status?: string }>>;
 
+// A coercing schema declares `unknown` input and still rejects `undefined`, so the key stays required;
+// a schema whose output admits `undefined` (`unknown` on both sides) leaves it optional.
+declare const coerced: StandardSchemaV1<unknown, number>;
+declare const anyInput: StandardSchemaV1<any, number>;
+declare const opaque: StandardSchemaV1<unknown, unknown>;
+
+const coercedColumns = { count: v.from(coerced), loose: v.from(anyInput), payload: v.from(opaque) };
+
+type _CoercedArgs = Assert<
+    Same<InferValidatorMapInput<typeof coercedColumns>, { count: NonNullable<unknown> | null; loose: NonNullable<unknown> | null; payload?: unknown }>
+>;
+type _CoercedInsert = Assert<
+    Same<InsertShape<typeof coercedColumns>, { count: NonNullable<unknown> | null; loose: NonNullable<unknown> | null; payload?: unknown }>
+>;
+// @ts-expect-error -- a coerced key cannot be left out
+const missingCount: InferValidatorMapInput<typeof coercedColumns> = { loose: 1 };
+
+type _MissingCount = typeof missingCount;
+
 // A native validator has one side: its input is its output.
 type _NativeInput = Assert<Equal<InferInput<ReturnType<typeof v.string>>, string>>;
 
@@ -96,11 +115,14 @@ type _RecordKeyOutput = Assert<Equal<Infer<typeof upperKeyed>, Record<Uppercase<
 export type {
     _BrandedInput,
     _BrandedOutput,
+    _CoercedArgs,
+    _CoercedInsert,
     _DefaultedInsert,
     _FromInput,
     _FromOutput,
     _MapInput,
     _MapOutput,
+    _MissingCount,
     _NarrowedInput,
     _NativeInput,
     _ObjectInput,
