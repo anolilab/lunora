@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { BRANCH_MARKER_KEY } from "../../../shared/branch-marker";
 import { defineWorkflow } from "../src/define-workflow";
+import type LunoraWorkflow from "../src/do";
 import { parseWorkflowParams } from "../src/parse-params";
 import { resolveWorkflowParams } from "../src/run-context";
 import type { OrderParams, OrderParamsInput } from "./order-params-schema";
@@ -87,6 +88,8 @@ describe(parseWorkflowParams, () => {
         ["null", null],
         ["a string", "ok"],
         ["an object with neither issues nor value", {}],
+        ["undefined issues and no value", { issues: undefined }],
+        ["null issues", { issues: null }],
     ])("fails with a validation error when the schema returns %s", async (_label, result) => {
         expect.assertions(2);
 
@@ -251,6 +254,20 @@ describe("defineWorkflow params", () => {
         const missing: CallerParams = {};
 
         expect(missing).toStrictEqual({});
+    });
+
+    it("lets a generated entrypoint run a workflow whose params schema is optional", () => {
+        expect.assertions(1);
+
+        const optional = defineWorkflow({ handler: (context) => context.params?.orderId, params: v.optional(v.object({ orderId: v.string() })) });
+
+        // What codegen hands the entrypoint: `Params` inferred from the optional phantom.
+        type Params = NonNullable<(typeof optional)["__params"]>;
+        type DefinitionArgument = ConstructorParameters<typeof LunoraWorkflow<Params, string | undefined>>[2];
+
+        const accepted: DefinitionArgument = optional;
+
+        expect(accepted).toBe(optional);
     });
 
     it("keeps an explicit params type argument working without a schema", () => {

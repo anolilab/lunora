@@ -844,7 +844,7 @@ const workflowDefaultName: (exportName: string) => string;
 ```ts
 class LunoraWorkflow<Params = Record<string, unknown>, Output = unknown> extends WorkflowEntrypoint<Record<string, unknown>, Params> {
     #private;
-    constructor(context: ConstructorParameters<typeof WorkflowEntrypoint>[0], env: Record<string, unknown>, definition: WorkflowDefinition<Params, Output, unknown> | (() => Promise<WorkflowDefinition<Params, Output, unknown>>), exportName?: string);
+    constructor(context: ConstructorParameters<typeof WorkflowEntrypoint>[0], env: Record<string, unknown>, definition: EntrypointDefinition<Params, Output> | (() => Promise<EntrypointDefinition<Params, Output>>), exportName?: string);
     override run(event: Readonly<WorkflowEvent<Params>>, step: WorkflowStep): Promise<Output>;
 }
 ```
@@ -854,6 +854,14 @@ class LunoraWorkflow<Params = Record<string, unknown>, Output = unknown> extends
 Not exported, and reachable only through a signature above. Their members
 are part of that signature's meaning, so a change here is a change to the
 public API and is gated as one. Listed once per package, sorted by name.
+
+### `EntrypointDefinition` (type)
+
+```ts
+type EntrypointDefinition<Params, Output> = Omit<WorkflowDefinition<Params, Output, unknown>, "params"> & {
+    readonly params?: StandardSchemaV1<unknown, Params | null | undefined>;
+};
+```
 
 ### `RunContextOptions` (interface)
 

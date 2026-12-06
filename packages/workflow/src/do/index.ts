@@ -6,6 +6,7 @@
  * stays importable from Node tooling (codegen, config, app unit tests) while the
  * generated `_generated/workflows.ts` imports the base class from here.
  */
+import type { StandardSchemaV1 } from "@standard-schema/spec";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 import { WorkflowEntrypoint } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
@@ -14,6 +15,16 @@ import { convertNonRetryableError } from "../errors";
 import { errorOutcome, extractBranchMarker, okOutcome, signalBranchParentSafe, stripBranchMarker } from "../fan-out";
 import { createWorkflowLogger, createWorkflowRunContext, resolveWorkflowParams } from "../run-context";
 import type { WorkflowDefinition, WorkflowStepLike } from "../types";
+
+/**
+ * The definition an entrypoint runs. Its `params` schema may output `undefined` or
+ * `null` (an optional schema, which a scheduled workflow needs) although the
+ * generated `Params` drops them: it is inferred from the optional `__params`
+ * phantom, and inference from an optional property loses `undefined`.
+ */
+type EntrypointDefinition<Params, Output> = Omit<WorkflowDefinition<Params, Output, unknown>, "params"> & {
+    readonly params?: StandardSchemaV1<unknown, Params | null | undefined>;
+};
 
 /**
  * Base class for the generated `WorkflowEntrypoint` classes. Applies a
@@ -41,12 +52,12 @@ class LunoraWorkflow<Params = Record<string, unknown>, Output = unknown> extends
      * on the first `run`, not at isolate startup: nothing on a `WorkflowEntrypoint` reads
      * the definition before `run`, and `run` is async and replays from the top.
      */
-    #definition: WorkflowDefinition<Params, Output, unknown> | (() => Promise<WorkflowDefinition<Params, Output, unknown>>);
+    #definition: EntrypointDefinition<Params, Output> | (() => Promise<EntrypointDefinition<Params, Output>>);
 
     public constructor(
         context: ConstructorParameters<typeof WorkflowEntrypoint>[0],
         env: Record<string, unknown>,
-        definition: WorkflowDefinition<Params, Output, unknown> | (() => Promise<WorkflowDefinition<Params, Output, unknown>>),
+        definition: EntrypointDefinition<Params, Output> | (() => Promise<EntrypointDefinition<Params, Output>>),
         exportName?: string,
     ) {
         super(context, env);
@@ -93,7 +104,8 @@ class LunoraWorkflow<Params = Record<string, unknown>, Output = unknown> extends
                 event: handlerEvent,
                 exportName: this.#lunoraName,
                 nonRetryableErrorClass: NonRetryableError,
-                params,
+                // The handler's own context type already admits what the schema outputs.
+                params: params as Readonly<Params>,
                 step: nativeStep,
             });
 

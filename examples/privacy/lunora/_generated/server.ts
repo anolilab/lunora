@@ -143,7 +143,7 @@ export type Env = CloudflareBindings;
 type WorkflowParamsInputOf<Definition> = Definition extends { __paramsInput?: infer Params }
     ? unknown extends Params
         ? Record<string, unknown>
-        : NonNullable<Params>
+        : Params
     : Record<string, unknown>;
 
 /** This project's declared workflows, addressable from `ctx.workflows` by their `lunora/workflows.ts` export name. */
