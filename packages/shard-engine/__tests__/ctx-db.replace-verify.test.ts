@@ -11,7 +11,7 @@ import createSqliteExec from "./_helpers/node-sqlite";
  * would otherwise land without ever being checked.
  */
 
-/** Takes a string; a missing value becomes "V". */
+/** A schema with its own default: `undefined` in, `"V"` out. */
 const ownerDefaultsToV = {
     "~standard": {
         validate: (value: unknown) => {
