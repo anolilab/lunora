@@ -9266,6 +9266,25 @@ abstract class ShardDO {
         // `onConnect` lifecycle hooks under the socket's verified identity.
         let attachment = this.readAttachmentCopy(ws);
 
+        // `context` and `clientId` are client-supplied and reach app hooks typed as a record / string,
+        // so the type is checked here; the id is held on the attachment, so it is length-capped too.
+        // Refused before anything is stored, with nothing sent that reveals who the socket is.
+        if (
+            (envelope.context !== undefined && !isPlainObject(envelope.context)) ||
+            (envelope.clientId !== undefined &&
+                (typeof envelope.clientId !== "string" || envelope.clientId.length === 0 || envelope.clientId.length > MAX_LIVE_CONTROL_KEY_LENGTH))
+        ) {
+            if (attachment.authenticated === false) {
+                this.refusePendingSocket(ws);
+
+                return;
+            }
+
+            this.sendFrame(ws, JSON.stringify({ message: "invalid connect frame", type: "error" }), "control");
+
+            return;
+        }
+
         // Verified before `identity` is sent, so a refused socket learns nothing
         // about who it is. Only an unauthenticated socket reaches this check.
         if (attachment.authenticated === false) {

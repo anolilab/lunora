@@ -1933,6 +1933,46 @@ describe("shardDO connect: serializeAttachment failure retry", () => {
         expect(shard.connectDispatches).toBe(1);
     });
 
+    it.each([
+        ["a string context", { context: "x" }],
+        ["an array context", { context: ["x"] }],
+        ["a null context", { context: null }],
+        ["a numeric clientId", { clientId: 7 }],
+        ["an empty clientId", { clientId: "" }],
+        ["an over-long clientId", { clientId: "c".repeat(257) }],
+    ])("refuses a connect frame with %s: no onConnect, nothing stored, an error frame back", async (_name, extra) => {
+        expect.assertions(4);
+
+        const shard = new ConnectShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+
+        await shard.driveMessage(ws, { id: "connect", type: "connect", ...extra } as unknown as SubscriptionEnvelope);
+
+        expect(shard.connectDispatches).toBe(0);
+        expect(ws.attachment?.connected).not.toBe(true);
+        expect(ws.attachment?.context).toBeUndefined();
+        expect(ws.sent.map((line) => JSON.parse(line) as { message?: string; type: string })).toStrictEqual([
+            { message: "invalid connect frame", type: "error" },
+        ]);
+    });
+
+    it("still accepts a connect frame with a plain-object context and a string clientId", async () => {
+        expect.assertions(3);
+
+        const shard = new ConnectShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+
+        await shard.driveMessage(ws, { clientId: "client-a", context: { room: "r1" }, id: "connect", type: "connect" });
+
+        expect(shard.connectDispatches).toBe(1);
+        expect(ws.attachment?.clientId).toBe("client-a");
+        expect(ws.attachment?.context).toStrictEqual({ room: "r1" });
+    });
+
     it("fires no onConnect when even the context-less retry fails to persist", async () => {
         expect.assertions(2);
 
