@@ -1,3 +1,4 @@
+import { v } from "@lunora/values";
 import type { WorkflowDefinition } from "@lunora/workflow";
 import { defineWorkflow } from "@lunora/workflow";
 
@@ -48,6 +49,40 @@ const withAutoOtlpTelemetry = (
         },
     };
 };
+
+// A run can start from places that never saw `AgentRunInput` (Studio, the Cloudflare
+// dashboard or REST API, a channel or mail mapper, a schedule), so the loop's reads of
+// `threadKey` / `input` / `owner` are only safe once the shape is checked here. `v.object`
+// drops undeclared keys, which is intended: the loop reads exactly these fields, and the
+// `ctx.parallel` branch marker is removed before this runs.
+const replyRefSchema = v.union(
+    v.object({ channel: v.literal("discord"), channelId: v.string(), messageId: v.optional(v.string()) }),
+    v.object({
+        channel: v.literal("email"),
+        from: v.string(),
+        messageId: v.string(),
+        references: v.optional(v.string()),
+        to: v.array(v.string()),
+    }),
+    v.object({
+        channel: v.literal("github"),
+        commentId: v.optional(v.number()),
+        issueNumber: v.number(),
+        owner: v.string(),
+        repo: v.string(),
+    }),
+    v.object({ channel: v.literal("slack"), channelId: v.string(), threadTs: v.string() }),
+);
+
+const agentRunInputSchema = v.object({
+    depth: v.optional(v.number()),
+    input: v.string(),
+    owner: v.optional(v.string()),
+    replyRef: v.optional(replyRefSchema),
+    shardKey: v.optional(v.string()),
+    threadKey: v.string(),
+    title: v.optional(v.string()),
+});
 
 /**
  * Compile a `defineAgent` definition into the workflow the generated
@@ -131,6 +166,7 @@ const compileAgentWorkflow = (
             });
         },
         name: agent.name ?? agentDefaultName(exportName),
+        params: agentRunInputSchema,
     });
 
 export default compileAgentWorkflow;
