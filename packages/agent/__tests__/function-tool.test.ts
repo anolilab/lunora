@@ -125,7 +125,7 @@ describe(functionTool, () => {
         const result = await runAgentLoop(loopDefaults(agent, { generate, run, step: journal }));
 
         expect(result.stopped).toBe("final");
-        expect(journal.invoked).toStrictEqual(["llm:turn:0", "tool:lookupOrder:call_1", "llm:turn:1"]);
+        expect(journal.invoked).toStrictEqual(["llm:turn:0", "tool:input-check:call_1", "tool:lookupOrder:call_1", "llm:turn:1"]);
 
         const thread = [...runtime.messages.values()].toSorted((a, b) => a.seq - b.seq);
         const toolRow = thread.find((message) => message.role === "tool");

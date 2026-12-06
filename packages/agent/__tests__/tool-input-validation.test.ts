@@ -7,7 +7,7 @@ import { defineAgent, defineAgentTool } from "../src/define-agent";
 import { jsCodeTool } from "../src/js-code-tool";
 import type { AnyAgentTool } from "../src/types";
 import { webSearchTool } from "../src/web-search-tool";
-import { finalTurn, loopDefaults, memoryRuntime, scriptedGenerate, toolTurn } from "./loop-harness";
+import { DurableStepJournal, finalTurn, loopDefaults, memoryRuntime, scriptedGenerate, toolTurn } from "./loop-harness";
 
 const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
@@ -118,5 +118,81 @@ describe("a bare jsonSchema() the validator cannot honour as written", () => {
         const { toolRow } = await callThroughLoop(toolWith({ additionalProperties: false, type: "object" }), { ["k".repeat(20_000)]: 1 });
 
         expect(toolRow?.length).toBeLessThanOrEqual(4000);
+    });
+});
+
+describe("a replayed run", () => {
+    const executedRun = async (schema: Record<string, unknown>, journal: DurableStepJournal, runtime = memoryRuntime()) => {
+        const executed: unknown[] = [];
+        const agent = defineAgent({
+            maxTurns: 2,
+            model: MODEL,
+            tools: {
+                subject: defineAgentTool({
+                    description: "x",
+                    execute: (input: unknown) => {
+                        executed.push(input);
+
+                        return "ran";
+                    },
+                    inputSchema: jsonSchema(schema as never),
+                }),
+            },
+        });
+
+        await runAgentLoop(
+            loopDefaults(agent, { generate: scriptedGenerate([toolTurn("call-1", "subject", { id: 7 }), finalTurn("done")]), run: runtime.run, step: journal }),
+        );
+
+        return { executed, toolRow: [...runtime.messages.values()].find((message) => message.role === "tool")?.content };
+    };
+
+    it("keeps a recorded rejection when a deploy relaxes the schema", async () => {
+        const journal = new DurableStepJournal();
+        const strict = { properties: { id: { type: "string" } }, required: ["id"], type: "object" };
+        const relaxed = { type: "object" };
+
+        const first = await executedRun(strict, journal);
+
+        expect(first.executed).toStrictEqual([]);
+
+        const replay = await executedRun(relaxed, journal);
+
+        expect(replay.executed).toStrictEqual([]);
+        expect(replay.toolRow).toContain("it was not run");
+    });
+
+    it("keeps a completed tool result when a deploy tightens the schema", async () => {
+        const journal = new DurableStepJournal();
+        const runtime = memoryRuntime();
+        const relaxed = { type: "object" };
+        const strict = { properties: { id: { type: "string" } }, required: ["id"], type: "object" };
+
+        const first = await executedRun(relaxed, journal, runtime);
+
+        expect(first.executed).toStrictEqual([{ id: 7 }]);
+
+        const replay = await executedRun(strict, journal, runtime);
+
+        expect(replay.executed).toStrictEqual([]);
+        expect(replay.toolRow).toBe("ran");
+    });
+});
+
+describe("a Draft 6 schema", () => {
+    it("ignores a constraint written beside $ref, as Draft 6 does", async () => {
+        const tool = defineAgentTool({
+            description: "x",
+            execute: () => "ok",
+            inputSchema: jsonSchema({
+                $ref: "#/definitions/any",
+                $schema: "http://json-schema.org/draft-06/schema#",
+                definitions: { any: { type: "object" } },
+                maxProperties: 1,
+            } as never),
+        });
+        const { executed } = await callThroughLoop(tool, { a: 1, b: 2 });
+
+        expect(executed).toStrictEqual([{ a: 1, b: 2 }]);
     });
 });

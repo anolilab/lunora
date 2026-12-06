@@ -695,7 +695,15 @@ const runToolCall = async (turnContext: TurnContext, call: AgentToolCall, turn: 
     // here unchecked — a non-string `query` would go straight into `execute`. Answered the
     // way an `invalid` call is: a tool result the model reads next turn, `execute` never run.
     // Before the approval prompt, so nobody is asked to approve a call that cannot run.
-    const inputProblem = await toolInputProblem(tool.inputSchema, call.input);
+    // A step of its own: the run replays from the top after every sleep or eviction, and a
+    // schema tightened or relaxed by a deploy in between must not overturn what was decided
+    // (and possibly already executed) before. Distinct from `stepName`, which memoizes the
+    // tool's outcome by name.
+    const { problem: inputProblem } = await step.do(`tool:input-check:${callKey}`, async (): Promise<{ problem?: string }> => {
+        const found = await toolInputProblem(tool.inputSchema, call.input);
+
+        return found === undefined ? {} : { problem: found };
+    });
 
     if (inputProblem !== undefined) {
         await persist({

@@ -20,7 +20,8 @@ const draftOf = (schema: JsonSchema): SchemaDraft => {
         return "2020-12";
     }
 
-    if (declared.includes("draft-07")) {
+    // Draft 6 ignores keywords beside a `$ref` as Draft 7 does, and the validator has no 6 dialect.
+    if (declared.includes("draft-07") || declared.includes("draft-06")) {
         return "7";
     }
 
