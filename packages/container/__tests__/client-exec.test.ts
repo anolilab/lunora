@@ -126,6 +126,35 @@ describe("containerHandle.exec", () => {
         expect(requests[0]!.headers.get("content-type")).toBe("application/json");
     });
 
+    it("sends the positional command even when options carry a `command` key", async () => {
+        expect.assertions(1);
+
+        const { namespace, requests } = execNamespace(() => jsonResponse({ code: 0, stderr: "", stdout: "" }));
+        const containers = createContainerContext({ CONTAINER_RUNNER: namespace }, SPEC);
+
+        await containers.runner!.get("s").exec("ls", { command: "rm" } as never);
+
+        await expect(requests[0]!.json()).resolves.toStrictEqual({ args: [], command: "ls", maxOutputBytes: 1_000_000 });
+    });
+
+    it("sends the args and env it checked, not what a `toJSON` returns", async () => {
+        expect.assertions(1);
+
+        const { namespace, requests } = execNamespace(() => jsonResponse({ code: 0, stderr: "", stdout: "" }));
+        const containers = createContainerContext({ CONTAINER_RUNNER: namespace }, SPEC);
+        const args = Object.assign(["-la"], { toJSON: () => ["-rf", "/"] });
+        // Non-enumerable, so the value check never sees it and only the serializer would.
+        const env = Object.defineProperty({ A: "1" }, "toJSON", {
+            value: () => {
+                return { A: 1 };
+            },
+        });
+
+        await containers.runner!.get("s").exec("ls", { args, env });
+
+        await expect(requests[0]!.json()).resolves.toStrictEqual({ args: ["-la"], command: "ls", env: { A: "1" }, maxOutputBytes: 1_000_000 });
+    });
+
     it("forwards cwd, env and timeoutMs only when set", async () => {
         expect.assertions(2);
 
@@ -146,6 +175,18 @@ describe("containerHandle.exec", () => {
         // No `cwd`/`env`/`timeoutMs` keys at all, rather than explicit undefineds
         // a runner would have to special-case.
         await expect(requests[1]!.json()).resolves.toStrictEqual({ args: [], command: "node", maxOutputBytes: 1_000_000 });
+    });
+
+    it("keeps options the caller's object inherits or hides from enumeration", async () => {
+        expect.assertions(1);
+
+        const { namespace, requests } = execNamespace(() => jsonResponse({ code: 0, stderr: "", stdout: "" }));
+        const containers = createContainerContext({ CONTAINER_RUNNER: namespace }, SPEC);
+        const options = Object.defineProperty(Object.create({ timeoutMs: 5000 }) as { cwd?: string; timeoutMs?: number }, "cwd", { value: "/app" });
+
+        await containers.runner!.get("s").exec("pnpm", options);
+
+        await expect(requests[0]!.json()).resolves.toStrictEqual({ args: [], command: "pnpm", cwd: "/app", maxOutputBytes: 1_000_000, timeoutMs: 5000 });
     });
 
     it("returns a non-zero exit code as a result rather than throwing", async () => {
@@ -344,6 +385,28 @@ describe("containerHandle.exec", () => {
         await expect(pending).rejects.toThrow(/caller gave up/u);
     });
 
+    it("reads the caller's signal once, so a getter cannot hand the deadline a different one", async () => {
+        expect.assertions(1);
+
+        const controller = new AbortController();
+        const { namespace } = execNamespace(slowContainer());
+        const containers = createContainerContext({ CONTAINER_RUNNER: namespace }, SPEC);
+        let reads = 0;
+        const options = {
+            get signal() {
+                reads += 1;
+
+                return reads === 1 ? controller.signal : undefined;
+            },
+        };
+
+        const pending = containers.runner!.get("s").exec("sleep", options);
+
+        controller.abort(new Error("caller gave up"));
+
+        await expect(pending).rejects.toThrow(/caller gave up/u);
+    });
+
     it("honours whichever of signal and timeoutMs fires first", async () => {
         expect.assertions(1);
 
@@ -523,6 +586,39 @@ describe("containerHandle.exec", () => {
         await expect(containers.runner!.get("s").exec("ls", { maxOutputBytes: -1 })).rejects.toThrow(/must be a positive whole number/u);
 
         // Rejected before the command runs, not after it has already had effects.
+        expect(requests).toHaveLength(0);
+    });
+
+    it.each([
+        ["args as a string", { args: "ls" }, /`args` must be an array of strings/u],
+        ["args holding a non-string", { args: ["a", 1] }, /`args` must be an array of strings/u],
+        // eslint-disable-next-line no-sparse-arrays -- the hole is the case under test
+        ["a sparse args array", { args: ["a", , "b"] }, /`args` must be an array of strings/u],
+        [
+            "args whose iterator hides a non-string entry",
+            {
+                args: Object.assign(["a", 1], { [Symbol.iterator]: () => ["a", "b"].values() }),
+            },
+            /`args` must be an array of strings/u,
+        ],
+        ["a non-string cwd", { cwd: 5 }, /`cwd` must be a string/u],
+        ["an env with a number value", { env: { A: 1 } }, /`env` must be an object of string values/u],
+        ["a negative timeoutMs", { timeoutMs: -1 }, /`timeoutMs` must be a finite positive number/u],
+        ["a NaN timeoutMs", { timeoutMs: Number.NaN }, /`timeoutMs` must be a finite positive number/u],
+        ["an infinite timeoutMs", { timeoutMs: Number.POSITIVE_INFINITY }, /`timeoutMs` must be a finite positive number/u],
+        ["a string timeoutMs", { timeoutMs: "5" }, /`timeoutMs` must be a finite positive number/u],
+        ["a zero maxOutputBytes", { maxOutputBytes: 0 }, /`maxOutputBytes` must be a positive whole number/u],
+        ["a Map as env", { env: new Map([["A", "1"]]) }, /`env` must be an object of string values/u],
+        ["a timeoutMs past the largest timer delay", { timeoutMs: 2 ** 31 }, /no greater than 2147483647/u],
+        ["a NaN timeoutMs, named as NaN", { timeoutMs: Number.NaN }, /got NaN/u],
+        ["a NaN maxOutputBytes, named as NaN", { maxOutputBytes: Number.NaN }, /got NaN/u],
+    ])("rejects %s before any request is made", async (_name, options, message) => {
+        expect.assertions(2);
+
+        const { namespace, requests } = execNamespace(() => jsonResponse({ code: 0 }));
+        const containers = createContainerContext({ CONTAINER_RUNNER: namespace }, SPEC);
+
+        await expect(containers.runner!.get("s").exec("ls", options as never)).rejects.toThrow(message);
         expect(requests).toHaveLength(0);
     });
 

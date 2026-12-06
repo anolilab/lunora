@@ -12,7 +12,9 @@ import { LunoraError } from "@lunora/errors";
 
 import type { AbortDeadline } from "../../../shared/abort-deadline";
 import { abortDeadline } from "../../../shared/abort-deadline";
+import { isPlainObject } from "../../../shared/is-plain-object";
 import { readCapped } from "../../../shared/read-capped";
+import { describeValue, isStringArray, isStringRecord, processOptionProblem, readProcessOptions } from "./process-options";
 
 /**
  * The only thing the exec contract needs from a handle: a way to send a
@@ -197,6 +199,63 @@ const redactEnvValues = (text: string, environment: Readonly<Record<string, stri
     return redacted;
 };
 
+/** The `{ args, command, cwd, env, maxOutputBytes, timeoutMs }` body `execViaFetch` POSTs. */
+interface ExecRequestBody {
+    args?: string[];
+    command: string;
+    cwd?: string;
+    env?: Record<string, string>;
+    maxOutputBytes?: number;
+    timeoutMs?: number;
+}
+
+/**
+ * Parse an exec request — the body the native runner received, or a caller's
+ * options with its `command` — into a typed body, or the first
+ * rule it breaks as a message naming the field. One parser shared by
+ * `execViaFetch` (which throws) and the native runner (which answers 400), so
+ * the two sides cannot disagree about what a valid call is. The result carries
+ * only the contract's fields, so a caller's `signal` never rides along.
+ */
+// eslint-disable-next-line sonarjs/function-return-type -- a typed body or the message naming the broken field is the contract
+const parseExecRequest = (value: unknown): ExecRequestBody | string => {
+    if (!isPlainObject(value)) {
+        return "body must be a JSON object";
+    }
+
+    const { command, maxOutputBytes } = value;
+
+    if (typeof command !== "string" || command.length === 0) {
+        return "requires a non-empty `command`";
+    }
+
+    const options = readProcessOptions(value);
+    const problem = processOptionProblem(options);
+
+    if (problem !== undefined) {
+        return problem;
+    }
+
+    // A cap that isn't a whole positive number isn't a cap: `NaN` — the shape of
+    // `Number(env.EXEC_LIMIT)` on a typo — makes every comparison false, so the
+    // reader buffers the whole body, which is the isolate-terminating outcome
+    // the cap exists to prevent; a negative one overflows on the first byte.
+    if (maxOutputBytes !== undefined && (typeof maxOutputBytes !== "number" || !Number.isSafeInteger(maxOutputBytes) || maxOutputBytes <= 0)) {
+        return `\`maxOutputBytes\` must be a positive whole number of bytes, got ${describeValue(maxOutputBytes)}`;
+    }
+
+    const { args, cwd, env, timeoutMs } = options;
+
+    return {
+        command,
+        ...(isStringArray(args) ? { args } : {}),
+        ...(typeof cwd === "string" ? { cwd } : {}),
+        ...(isStringRecord(env) ? { env } : {}),
+        ...(typeof maxOutputBytes === "number" ? { maxOutputBytes } : {}),
+        ...(typeof timeoutMs === "number" ? { timeoutMs } : {}),
+    };
+};
+
 /**
  * Narrow an unknown parsed body to {@link ContainerExecResult}. `stdout`/`stderr`
  * default to `""` when absent — a command that wrote nothing to a stream is
@@ -240,23 +299,21 @@ const execDeadline = (signal: AbortSignal | undefined, timeoutMs: number | undef
 const execViaFetch =
     (fetchFunction: ExecFetch, label: string): ContainerExec =>
     async (command, options = {}) => {
-        if (typeof command !== "string" || command.length === 0) {
-            throw new LunoraError("BAD_REQUEST", `${label}: exec requires a non-empty \`command\``);
+        // Checked before the command runs, not after it has already had effects.
+        // Named reads, not a rest spread: a spread copies own enumerable keys
+        // only, so an option the caller inherited from a prototype (or defined
+        // non-enumerable) would vanish, and a `timeoutMs` with it. Each is read
+        // once; every later read goes through `signal` or `request`.
+        const { args, cwd, env, maxOutputBytes, signal, timeoutMs } = options;
+        const request = parseExecRequest({ args, command, cwd, env, maxOutputBytes, timeoutMs });
+
+        if (typeof request === "string") {
+            throw new LunoraError("BAD_REQUEST", `${label}: exec ${request}`);
         }
 
-        const limit = options.maxOutputBytes ?? DEFAULT_EXEC_MAX_OUTPUT_BYTES;
+        const limit = request.maxOutputBytes ?? DEFAULT_EXEC_MAX_OUTPUT_BYTES;
 
-        // Checked before the command runs, not after. A cap that isn't a whole
-        // positive number isn't a cap: `NaN` — the shape of
-        // `Number(env.EXEC_LIMIT)` on a typo — makes every comparison false, so
-        // the reader buffers the whole body, which is the isolate-terminating
-        // outcome the cap exists to prevent; a negative one overflows on the
-        // first byte instead.
-        if (!Number.isSafeInteger(limit) || limit <= 0) {
-            throw new LunoraError("BAD_REQUEST", `${label}: exec \`maxOutputBytes\` must be a positive whole number of bytes, got ${String(limit)}`);
-        }
-
-        const deadline = execDeadline(options.signal, options.timeoutMs);
+        const deadline = execDeadline(signal, request.timeoutMs);
 
         // The whole call, not just the fetch: `fetch` resolves on HEADERS, so
         // disposing the deadline around the request alone clears the timer
@@ -268,15 +325,12 @@ const execViaFetch =
         try {
             const response = await fetchFunction(CONTAINER_EXEC_PATH, {
                 body: JSON.stringify({
-                    args: options.args ?? [],
-                    command,
-                    ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-                    ...(options.env === undefined ? {} : { env: options.env }),
+                    ...request,
+                    args: request.args ?? [],
                     // Lets a runner that buffers the output itself — the native
                     // `ctx.container.exec()` path in `LunoraContainer` — stop at
                     // the same cap instead of holding more than the caller reads.
                     maxOutputBytes: limit,
-                    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
                 }),
                 headers: { "content-type": "application/json", [CONTAINER_EXEC_HEADER]: "1" },
                 method: "POST",
@@ -285,7 +339,7 @@ const execViaFetch =
 
             if (!response.ok) {
                 const quoted = await readCapped(response.body, EXEC_ERROR_BODY_LIMIT, deadline.signal).then(
-                    (body) => redactEnvValues(body.text, options.env),
+                    (body) => redactEnvValues(body.text, request.env),
                     () => "<unreadable body>",
                 );
 
@@ -332,5 +386,5 @@ const execViaFetch =
         }
     };
 
-export type { ContainerExecOptions, ContainerExecResult };
-export { CONTAINER_EXEC_HEADER, CONTAINER_EXEC_PATH, DEFAULT_EXEC_MAX_OUTPUT_BYTES, execViaFetch, pathMatchesAnyDecoding };
+export type { ContainerExecOptions, ContainerExecResult, ExecRequestBody };
+export { CONTAINER_EXEC_HEADER, CONTAINER_EXEC_PATH, DEFAULT_EXEC_MAX_OUTPUT_BYTES, execViaFetch, parseExecRequest, pathMatchesAnyDecoding };
