@@ -13,6 +13,17 @@ const run = async (body: unknown): Promise<{ exec: ReturnType<typeof vi.fn<(...a
 };
 
 describe("runNativeExec body validation", () => {
+    it("answers 400, not a throw, for a body that is not JSON", async () => {
+        expect.assertions(3);
+
+        const exec = vi.fn<(...args: unknown[]) => unknown>();
+        const response = await runNativeExec(exec as never, post("{ command: ls"), {}, "runner");
+
+        expect(response.status).toBe(400);
+        await expect(response.text()).resolves.toBe('container "runner": exec body must be JSON');
+        expect(exec).toHaveBeenCalledTimes(0);
+    });
+
     it.each([
         ["null", null, /exec body must be a JSON object/u],
         ["an array", [{ command: "ls" }], /exec body must be a JSON object/u],
