@@ -127,7 +127,7 @@ import { httpAction, httpRouter, isHttpRouter } from "./http";
 /** One declared topic: the key that addresses it (string-valued fields, in order) and the payload it carries. */
 interface LiveTopicDeclaration {
     /** Absent for a keyless topic, whose wire topic is just its name. Every value is a string on the wire. */
-    key?: Readonly<Record<string, Validator<string>>>;
+    key?: Readonly<Record<string, Validator<string, unknown>>>;
     payload: Validator;
 }
 

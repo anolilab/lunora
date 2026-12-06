@@ -87,7 +87,7 @@ type ListFilterOperators<T> = WhereOperators<T>;
  * `keyof Doc` is what turns a typo'd or renamed column into a compile error
  * instead of a predicate that silently never matches.
  */
-type ListFilterShape<TDocument> = { [K in keyof TDocument & string]?: Validator<TDocument[K]> };
+type ListFilterShape<TDocument> = { [K in keyof TDocument & string]?: Validator<TDocument[K], unknown> };
 
 /** The `where` argument: each declared filter column, optionally, as a bare value or an operator object. */
 type ListWhere<F> = {

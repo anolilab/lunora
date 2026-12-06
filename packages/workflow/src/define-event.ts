@@ -82,7 +82,7 @@ const eventDefinitionProblem = (value: unknown): string | undefined => {
  * await ctx.workflows.get("orderPipeline").sendEvent(instanceId, orderApproved, { approvedBy });
  * ```
  */
-const defineWorkflowEvent = <Payload>(type: string, payload: Validator<Payload>): WorkflowEventDefinition<Payload> => {
+const defineWorkflowEvent = <Payload>(type: string, payload: Validator<Payload, unknown>): WorkflowEventDefinition<Payload> => {
     if (typeof type !== "string" || type.length === 0) {
         throw new TypeError("defineWorkflowEvent: `type` must be a non-empty string (the wire event type)");
     }

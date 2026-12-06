@@ -1813,7 +1813,7 @@ interface WorkflowCreateOptions<Params = Record<string, unknown>> {
  */
 interface WorkflowEventDefinition<Payload = unknown> {
     readonly isLunoraWorkflowEvent: true;
-    readonly payload: Validator<Payload>;
+    readonly payload: Validator<Payload, unknown>;
     readonly type: string;
 }
 

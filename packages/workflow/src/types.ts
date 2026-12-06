@@ -355,7 +355,7 @@ export interface StepConfig<A extends StepArgsValidator, Result> {
     /** The work the step performs. */
     handler: StepHandler<A, Result>;
     /** Optional validator for the return value — validated before the result leaves the step. */
-    returns?: Validator<Result>;
+    returns?: Validator<Result, unknown>;
     /** Optional compensation run when a later step fails after this one completed. */
     rollback?: StepRollbackHandler<A, Result>;
     /** Optional durability config for the rollback step itself. */
@@ -379,7 +379,7 @@ export interface StepDefinition<A extends StepArgsValidator = StepArgsValidator,
     /** The durable step's name — also the `step.do(...)` label. */
     readonly name: string;
     /** Optional result validator. */
-    readonly returns?: Validator<Result>;
+    readonly returns?: Validator<Result, unknown>;
     /** Optional compensation handler. */
     readonly rollback?: StepRollbackHandler<A, Result>;
     /** Optional rollback durability config. */
@@ -436,7 +436,7 @@ export interface WorkflowEventDefinition<Payload = unknown> {
     /** Runtime brand check (see `isWorkflowEventDefinition`). */
     readonly isLunoraWorkflowEvent: true;
     /** Validator for the event payload — parsed on send and again on receive. */
-    readonly payload: Validator<Payload>;
+    readonly payload: Validator<Payload, unknown>;
     /** The wire event type Cloudflare matches `sendEvent` against `waitForEvent`. */
     readonly type: string;
 }
