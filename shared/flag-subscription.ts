@@ -27,7 +27,7 @@
  */
 
 import { checkFlagSchema, isFlagDefault } from "./flag-schema";
-import type { FlagSchema, FlagSchemaVerdict } from "./flag-schema";
+import type { FlagSchema, FlagSchemaVerdict, FlagValue } from "./flag-schema";
 
 /**
  * The reserved runtime path the generated flag-subscription read override
@@ -45,9 +45,6 @@ import type { FlagSchema, FlagSchemaVerdict } from "./flag-schema";
  * evaluation belongs in a server function, via `ctx.flags.*`.
  */
 const FLAGS_EVAL_PATH = "__lunora_flags__:eval";
-
-/** The value kinds a flag resolves to — OpenFeature's boolean / number / string / structured (JSON) flags. */
-type FlagValue = boolean | number | string | { [key: string]: unknown } | unknown[] | null;
 
 /** Wire args the generated flag-subscription read override reads: the key, its value kind, and the fallback. */
 interface FlagSubscribeArgs extends Record<string, unknown> {

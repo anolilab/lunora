@@ -9,6 +9,9 @@
  * mirrored structurally rather than imported from `@standard-schema/spec`.
  */
 
+/** The value kinds a flag resolves to — OpenFeature's boolean / number / string / structured (JSON) flags. */
+type FlagValue = boolean | number | string | { [key: string]: unknown } | unknown[] | null;
+
 /** The result half of a Standard Schema v1 `validate`. */
 type FlagSchemaResult<Output> = { readonly issues: ReadonlyArray<{ readonly message: string }> } | { readonly issues?: undefined; readonly value: Output };
 
@@ -22,7 +25,7 @@ interface FlagSchema<Output = unknown> {
 
 type FlagSchemaVerdict<Output> = { message: string; ok: false } | { ok: true; value: Output };
 
-const toVerdict = <Output>(result: FlagSchemaResult<Output>): FlagSchemaVerdict<Output> =>
+const toVerdict = <Output extends FlagValue>(result: FlagSchemaResult<Output>): FlagSchemaVerdict<Output> =>
     result.issues === undefined ? { ok: true, value: result.value } : { message: result.issues.map((issue) => issue.message).join("; "), ok: false };
 
 const toFailure = (error: unknown): FlagSchemaVerdict<never> => {
@@ -37,7 +40,10 @@ const toFailure = (error: unknown): FlagSchemaVerdict<never> => {
  * synchronous, so a client reader can write a valid value back in the same tick
  * it arrived; callers that can wait simply `await` it.
  */
-const checkFlagSchema = <Output>(schema: FlagSchema<Output>, value: unknown): FlagSchemaVerdict<Output> | PromiseLike<FlagSchemaVerdict<Output>> => {
+const checkFlagSchema = <Output extends FlagValue>(
+    schema: FlagSchema<Output>,
+    value: unknown,
+): FlagSchemaVerdict<Output> | PromiseLike<FlagSchemaVerdict<Output>> => {
     try {
         const result = schema["~standard"].validate(value);
 
@@ -82,5 +88,5 @@ const isFlagDefault = (value: unknown, fallback: unknown): boolean => {
     return [...keys].every((key) => isFlagDefault(value[key], fallback[key]));
 };
 
-export type { FlagSchema, FlagSchemaResult, FlagSchemaVerdict };
+export type { FlagSchema, FlagSchemaResult, FlagSchemaVerdict, FlagValue };
 export { checkFlagSchema, isFlagDefault };
