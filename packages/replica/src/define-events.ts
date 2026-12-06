@@ -43,9 +43,32 @@ type QualifiedType<Ns extends string, Name extends string> = `${Ns}.${Name}`;
  * — otherwise a validator, being object-shaped, would fall through to the
  * `Record` branch and resolve to the validator instance itself rather than its
  * validated `{ … }` output. A bare factory function or plain descriptor object
- * is still supported as a fallback.
+ * is still supported as a fallback. A Standard Schema without `__type` (zod, valibot, …) declares its
+ * output on `~standard.types.output`.
  */
-type PayloadOf<T> = T extends { readonly __type: infer P } ? P : T extends (payload: infer P) => unknown ? P : T extends Record<string, unknown> ? T : never;
+type PayloadOf<T> = T extends { readonly __type: infer P }
+    ? P
+    : T extends { readonly "~standard": { readonly types?: { readonly output: infer P } } }
+      ? P
+      : T extends (payload: infer P) => unknown
+        ? P
+        : T extends Record<string, unknown>
+          ? T
+          : never;
+
+/**
+ * The type a factory accepts. A Standard Schema declares it on `~standard.types.input`, which can
+ * differ from the output (a `.default()` makes a field optional, a `.transform()` changes its type).
+ * Anything without that declaration (a bare function, a descriptor, a validator that omits `types`)
+ * takes the same type it stores.
+ */
+type InputOf<T> = T extends { readonly "~standard": { readonly types?: infer Types } }
+    ? [NonNullable<Types>] extends [never]
+        ? PayloadOf<T>
+        : NonNullable<Types> extends { readonly input: infer I }
+          ? I
+          : PayloadOf<T>
+    : PayloadOf<T>;
 
 type UnionToIntersection<U> = (U extends unknown ? (k: U) => void : never) extends (k: infer I) => void ? I : never;
 
@@ -66,7 +89,7 @@ interface StandardIssue {
     readonly path?: ReadonlyArray<unknown>;
 }
 
-type StandardValidate = (value: unknown) => { readonly issues?: ReadonlyArray<StandardIssue> } | PromiseLike<unknown>;
+type StandardValidate = (value: unknown) => { readonly issues?: ReadonlyArray<StandardIssue>; readonly value?: unknown } | PromiseLike<unknown>;
 
 /**
  * The payload check a schema carries, or `undefined` for a plain descriptor or bare
@@ -87,11 +110,13 @@ const standardValidateOf = (schema: unknown): StandardValidate | undefined => {
 const pathKey = (segment: unknown): string => (typeof segment === "object" && segment !== null && "key" in segment ? String(segment.key) : String(segment));
 
 /**
- * Throw when `payload` does not satisfy the schema. A factory is synchronous, so an asynchronous
+ * Return the schema's output for `payload`, or throw when it does not satisfy the schema. The output,
+ * not the input, is what the log stores: a defaulting or transforming schema would otherwise append
+ * a value that differs from the type the reducers read it as. A factory is synchronous, so an asynchronous
  * validator cannot be awaited here; it is refused rather than skipped, because skipping would let
  * an invalid payload into the log.
  */
-const assertPayload = (type: string, validate: StandardValidate, payload: unknown): void => {
+const validatePayload = (type: string, validate: StandardValidate, payload: unknown): unknown => {
     const result = validate(payload);
 
     if (typeof (result as PromiseLike<unknown>).then === "function") {
@@ -102,10 +127,10 @@ const assertPayload = (type: string, validate: StandardValidate, payload: unknow
     }
 
     // Standard Schema: only a missing `issues` is success, so an empty array is still a failure.
-    const { issues } = result as { issues?: ReadonlyArray<StandardIssue> };
+    const { issues, value } = result as { issues?: ReadonlyArray<StandardIssue>; value?: unknown };
 
     if (!issues) {
-        return;
+        return value;
     }
 
     const detail =
@@ -131,8 +156,8 @@ const assertPayload = (type: string, validate: StandardValidate, payload: unknow
  * that the event log will assign a sequence number to on append.
  * @experimental
  */
-export interface EventFactory<Type extends string, Payload> {
-    (payload: Payload): InputEvent<Type, Payload>;
+export interface EventFactory<Type extends string, Payload, Input = Payload> {
+    (payload: Input): InputEvent<Type, Payload>;
     /** The fully qualified event type string (e.g. `"chat.messageSent"`). */
     readonly type: Type;
 }
@@ -142,7 +167,7 @@ export interface EventFactory<Type extends string, Payload> {
  * @experimental
  */
 export type EventNamespace<Ns extends string, TDefinition extends Record<string, unknown>> = {
-    [Name in keyof TDefinition & string]: EventFactory<QualifiedType<Ns, Name>, PayloadOf<TDefinition[Name]>>;
+    [Name in keyof TDefinition & string]: EventFactory<QualifiedType<Ns, Name>, PayloadOf<TDefinition[Name]>, InputOf<TDefinition[Name]>>;
 };
 
 /**
@@ -213,13 +238,9 @@ export const defineEvents = <TDefinition extends Record<string, Record<string, u
                     // stores whatever type string and payload it is handed. Checking here keeps a
                     // payload that breaks its declaration out of the log, where every later reducer
                     // would read it typed as the declared shape.
-                    if (validate !== undefined) {
-                        assertPayload(qualifiedType, validate, payload);
-                    }
-
                     return {
                         type: qualifiedType,
-                        payload,
+                        payload: validate === undefined ? payload : validatePayload(qualifiedType, validate, payload),
                         timestamp: Date.now(),
                     };
                 },
