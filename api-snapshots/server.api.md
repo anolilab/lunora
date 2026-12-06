@@ -1226,7 +1226,7 @@ type LiveSubscribeOptions<Topics extends LiveTopics> = {
 
 ```ts
 interface LiveTopicDeclaration {
-    key?: Readonly<Record<string, Validator<string>>>;
+    key?: Readonly<Record<string, Validator<string, unknown>>>;
     payload: Validator;
 }
 ```
@@ -3462,7 +3462,7 @@ interface WorkflowCreateOptions<Params = Record<string, unknown>> {
 ```ts
 interface WorkflowEventDefinition<Payload = unknown> {
     readonly isLunoraWorkflowEvent: true;
-    readonly payload: Validator<Payload>;
+    readonly payload: Validator<Payload, unknown>;
     readonly type: string;
 }
 ```
@@ -6953,7 +6953,7 @@ interface Link {
 
 ```ts
 type ListFilterShape<TDocument> = {
-    [K in keyof TDocument & string]?: Validator<TDocument[K]>;
+    [K in keyof TDocument & string]?: Validator<TDocument[K], unknown>;
 };
 ```
 

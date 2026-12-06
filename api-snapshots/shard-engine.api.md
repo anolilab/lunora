@@ -3919,6 +3919,12 @@ const applyInsertDefaults: (definition: TableDefinitionLike, document: Record<st
 const applyOnDelete: (options: ApplyOnDeleteOptions) => Promise<void>;
 ```
 
+### `applySchemaDefaults` (const)
+
+```ts
+const applySchemaDefaults: (definition: TableDefinitionLike, document: Record<string, unknown>) => Record<string, unknown>;
+```
+
 ### `applySelect` (const)
 
 ```ts

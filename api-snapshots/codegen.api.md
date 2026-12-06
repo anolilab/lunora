@@ -1897,7 +1897,7 @@ const tsconfigFingerprint: (tsconfigPath: string) => string;
 ### `validatorIrToJsonSchema` (const)
 
 ```ts
-const validatorIrToJsonSchema: (validator: ValidatorIR) => JsonSchema;
+const validatorIrToJsonSchema: (validator: ValidatorIR, side: SchemaSide) => JsonSchema;
 ```
 
 ## `@lunora/codegen/sdk`

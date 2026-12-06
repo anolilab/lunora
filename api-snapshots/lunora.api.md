@@ -9331,6 +9331,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 
 Re-exported from `@lunora/values` — signature tracked at its source.
 
+### `SchemaSide` (type)
+
+Re-exported from `@lunora/values` — signature tracked at its source.
+
 ### `SelectShape` (type)
 
 Re-exported from `@lunora/values` — signature tracked at its source.

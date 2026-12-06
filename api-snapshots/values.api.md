@@ -99,25 +99,25 @@ type Id<TableName extends string> = string & {
 ### `Infer` (type)
 
 ```ts
-type Infer<V> = V extends Validator<infer T, unknown> ? T : never;
+type Infer<V> = V extends StandardSchemaV1 ? StandardSchemaV1.InferOutput<V> : never;
 ```
 
 ### `InferInput` (type)
 
 ```ts
-type InferInput<V> = V extends Validator<unknown, infer I> ? I : never;
+type InferInput<V> = V extends StandardSchemaV1 ? StandardSchemaV1.InferInput<V> : never;
 ```
 
 ### `InferInsert` (type)
 
 ```ts
-type InferInsert<V> = V extends Column<unknown, infer I> ? I : V extends Validator<infer T, unknown> ? T : never;
+type InferInsert<V> = V extends Column<unknown, infer I> ? I : Infer<V>;
 ```
 
 ### `InferSelect` (type)
 
 ```ts
-type InferSelect<V> = V extends Validator<infer T, unknown> ? T : never;
+type InferSelect<V> = Infer<V>;
 ```
 
 ### `InferStandardInput` (type)
@@ -215,6 +215,7 @@ interface ParseOptions {
 ```ts
 interface SchemaNodeReader<TNode> {
     constraints: (node: TNode) => JsonSchema | undefined;
+    fromAcceptsAbsent: (node: TNode, side: SchemaSide) => boolean;
     inner: (node: TNode) => TNode | undefined;
     isNullable: (node: TNode) => boolean;
     keyChild: (node: TNode) => TNode | undefined;
@@ -226,6 +227,12 @@ interface SchemaNodeReader<TNode> {
     tableName: (node: TNode) => unknown;
     valueChild: (node: TNode) => TNode | undefined;
 }
+```
+
+### `SchemaSide` (type)
+
+```ts
+type SchemaSide = "input" | "output";
 ```
 
 ### `SelectShape` (type)
@@ -323,7 +330,7 @@ type ValidatorMap = Record<string, Validator>;
 ### `acceptsAbsent` (const)
 
 ```ts
-const acceptsAbsent: <TNode>(node: TNode, reader: SchemaNodeReader<TNode>) => boolean;
+const acceptsAbsent: <TNode>(node: TNode, reader: SchemaNodeReader<TNode>, side: SchemaSide) => boolean;
 ```
 
 ### `argsToJsonSchema` (const)
@@ -385,13 +392,13 @@ const isStringValidator: (validator: Validator) => boolean;
 ### `jsonSchemaFromNode` (const)
 
 ```ts
-const jsonSchemaFromNode: <TNode>(node: TNode, reader: SchemaNodeReader<TNode>) => JsonSchema;
+const jsonSchemaFromNode: <TNode>(node: TNode, reader: SchemaNodeReader<TNode>, side: SchemaSide) => JsonSchema;
 ```
 
 ### `objectSchemaFromNodes` (const)
 
 ```ts
-const objectSchemaFromNodes: <TNode>(shape: Record<string, TNode>, reader: SchemaNodeReader<TNode>) => JsonSchema;
+const objectSchemaFromNodes: <TNode>(shape: Record<string, TNode>, reader: SchemaNodeReader<TNode>, side: SchemaSide) => JsonSchema;
 ```
 
 ### `optionalInner` (const)
@@ -421,7 +428,7 @@ const standardIssuePath: (path: ReadonlyArray<unknown> | undefined) => (number |
 ### `toJsonSchema` (const)
 
 ```ts
-const toJsonSchema: (validator: Validator) => JsonSchema;
+const toJsonSchema: (validator: Validator, side: SchemaSide) => JsonSchema;
 ```
 
 ### `v` (const)
