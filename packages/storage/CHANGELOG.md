@@ -1,3 +1,7 @@
+## @lunora/storage [1.0.0-alpha.178](https://github.com/anolilab/lunora/compare/@lunora/storage@1.0.0-alpha.177...@lunora/storage@1.0.0-alpha.178) (2026-12-06)
+
+- fix: reject malformed connect frames, event payloads and upload state (#1857)
+
 ## @lunora/storage [1.0.0-alpha.177](https://github.com/anolilab/lunora/compare/@lunora/storage@1.0.0-alpha.176...@lunora/storage@1.0.0-alpha.177) (2026-12-05)
 
 - fix: make silent failures loud across packages (#1846)

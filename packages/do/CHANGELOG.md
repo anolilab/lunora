@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.309](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.308...@lunora/do@1.0.0-alpha.309) (2026-12-06)
+
+- fix: reject malformed connect frames, event payloads and upload state (#1857)
+
 ## @lunora/do [1.0.0-alpha.308](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.307...@lunora/do@1.0.0-alpha.308) (2026-12-05)
 
 - fix: make silent failures loud across packages (#1846)
