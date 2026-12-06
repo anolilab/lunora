@@ -1,3 +1,7 @@
+## @lunora/values [1.0.0-alpha.98](https://github.com/anolilab/lunora/compare/@lunora/values@1.0.0-alpha.97...@lunora/values@1.0.0-alpha.98) (2026-12-06)
+
+- fix(values)!: type a write by what a v.from schema accepts (#1862)
+
 ## @lunora/values [1.0.0-alpha.97](https://github.com/anolilab/lunora/compare/@lunora/values@1.0.0-alpha.96...@lunora/values@1.0.0-alpha.97) (2026-12-06)
 
 - feat(workflow): reject bad workflow params before the run starts (#1854)

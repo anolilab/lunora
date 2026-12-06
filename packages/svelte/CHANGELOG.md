@@ -1,3 +1,7 @@
+## @lunora/svelte [1.0.0-alpha.327](https://github.com/anolilab/lunora/compare/@lunora/svelte@1.0.0-alpha.326...@lunora/svelte@1.0.0-alpha.327) (2026-12-06)
+
+- feat(flags): validate object flags against a schema (#1861)
+
 ## @lunora/svelte [1.0.0-alpha.326](https://github.com/anolilab/lunora/compare/@lunora/svelte@1.0.0-alpha.325...@lunora/svelte@1.0.0-alpha.326) (2026-12-05)
 
 - fix: make silent failures loud across packages (#1846)

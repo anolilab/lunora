@@ -1,3 +1,7 @@
+## @lunora/solid [1.0.0-alpha.298](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.297...@lunora/solid@1.0.0-alpha.298) (2026-12-06)
+
+- feat(flags): validate object flags against a schema (#1861)
+
 ## @lunora/solid [1.0.0-alpha.297](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.296...@lunora/solid@1.0.0-alpha.297) (2026-12-05)
 
 - fix: make silent failures loud across packages (#1846)

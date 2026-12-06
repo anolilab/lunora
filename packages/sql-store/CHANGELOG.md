@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.254](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.253...@lunora/sql-store@1.0.0-alpha.254) (2026-12-06)
+
+- fix(values)!: type a write by what a v.from schema accepts (#1862)
+
 ## @lunora/sql-store [1.0.0-alpha.253](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.252...@lunora/sql-store@1.0.0-alpha.253) (2026-12-04)
 
 - fix(auth): let .auth() serve an app whose schema declares the auth tables (#1820)

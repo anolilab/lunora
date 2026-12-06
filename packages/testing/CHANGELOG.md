@@ -1,3 +1,7 @@
+## @lunora/testing [1.0.0-alpha.345](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.344...@lunora/testing@1.0.0-alpha.345) (2026-12-06)
+
+- fix(values)!: type a write by what a v.from schema accepts (#1862)
+
 ## @lunora/testing [1.0.0-alpha.344](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.343...@lunora/testing@1.0.0-alpha.344) (2026-12-01)
 
 - Updated dependency @lunora/wire@1.0.0-alpha.7

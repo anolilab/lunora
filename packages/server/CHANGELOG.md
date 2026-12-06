@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.295](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.294...@lunora/server@1.0.0-alpha.295) (2026-12-06)
+
+- fix(values)!: type a write by what a v.from schema accepts (#1862)
+
 ## @lunora/server [1.0.0-alpha.294](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.293...@lunora/server@1.0.0-alpha.294) (2026-12-05)
 
 - fix: make silent failures loud across packages (#1846)

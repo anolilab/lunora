@@ -1,6 +1,6 @@
 {
     "name": "@lunora/server",
-    "version": "1.0.0-alpha.294",
+    "version": "1.0.0-alpha.295",
     "description": "Server primitives for Lunora: defineSchema, defineTable, query, mutation, and action",
     "keywords": [
         "backend",
@@ -87,8 +87,8 @@
     "dependencies": {
         "@lunora/errors": ">=1.0.0-alpha.77 <2.0.0-0",
         "@lunora/scheduler": "^1.0.0-alpha.177",
-        "@lunora/shard-engine": "^1.0.0-alpha.220",
-        "@lunora/values": "^1.0.0-alpha.96",
+        "@lunora/shard-engine": "^1.0.0-alpha.221",
+        "@lunora/values": "^1.0.0-alpha.98",
         "@lunora/wire": "^1.0.0-alpha.8",
         "drizzle-orm": "catalog:drizzle",
         "hono": "catalog:http"

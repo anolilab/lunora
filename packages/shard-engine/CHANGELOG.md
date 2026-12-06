@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.221](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.220...@lunora/shard-engine@1.0.0-alpha.221) (2026-12-06)
+
+- fix(values)!: type a write by what a v.from schema accepts (#1862)
+
 ## @lunora/shard-engine [1.0.0-alpha.220](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.219...@lunora/shard-engine@1.0.0-alpha.220) (2026-12-05)
 
 - fix: treat a deploy as development only when every env var says so (#1843)

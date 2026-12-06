@@ -1,3 +1,7 @@
+## @lunora/angular [1.0.0-alpha.277](https://github.com/anolilab/lunora/compare/@lunora/angular@1.0.0-alpha.276...@lunora/angular@1.0.0-alpha.277) (2026-12-06)
+
+- feat(flags): validate object flags against a schema (#1861)
+
 ## @lunora/angular [1.0.0-alpha.276](https://github.com/anolilab/lunora/compare/@lunora/angular@1.0.0-alpha.275...@lunora/angular@1.0.0-alpha.276) (2026-12-05)
 
 - fix: make silent failures loud across packages (#1846)

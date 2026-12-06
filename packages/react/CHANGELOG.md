@@ -1,3 +1,7 @@
+## @lunora/react [1.0.0-alpha.311](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.310...@lunora/react@1.0.0-alpha.311) (2026-12-06)
+
+- feat(flags): validate object flags against a schema (#1861)
+
 ## @lunora/react [1.0.0-alpha.310](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.309...@lunora/react@1.0.0-alpha.310) (2026-12-05)
 
 - fix: make names, errors and signatures consistent across packages (#1844)
