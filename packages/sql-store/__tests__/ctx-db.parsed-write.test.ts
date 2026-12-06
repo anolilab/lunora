@@ -103,6 +103,21 @@ const lowercasedKeyRecord = (): ValidatorLike => {
     };
 };
 
+/** A `v.from` column whose schema answers `undefined` with a default, as a `.default("draft")` does. */
+const defaultedFromColumn = (): ValidatorLike => {
+    return {
+        _meta: { column: { notNull: true } },
+        kind: "from",
+        parse: (value: unknown) => {
+            if (value === undefined) {
+                return "draft";
+            }
+
+            return typeof value === "string" ? value : refuse();
+        },
+    };
+};
+
 const schema = {
     tables: {
         priced: {
@@ -116,6 +131,7 @@ const schema = {
             shardMode: { kind: "global" },
         },
         labelled: { indexes: [], shape: { labels: lowercasedKeyRecord() }, shardMode: { kind: "global" } },
+        posts: { indexes: [], shape: { label: col("string"), status: defaultedFromColumn() }, shardMode: { kind: "global" } },
         nested: {
             indexes: [],
             shape: { box: objectWithFrom(), deep: doublyOptionalFrom(), label: col("string"), scores: arrayOfFrom(), stamp: hookedFromColumn() },
@@ -504,5 +520,37 @@ describe("createSqlCtxDb: a patch verifier sees the row that will be stored", ()
             code: "FORBIDDEN",
         });
         await expect(stored("items", id, "score")).resolves.toBe(42);
+    });
+});
+
+describe("createSqlCtxDb fills a v.from column the write left out from its schema's default", () => {
+    beforeEach(() => {
+        harness = createSqliteHarness();
+        writer = createSqlCtxDb({ clock: () => 1_700_000_000_000, dialect: makeSqliteDialect(), exec: harness.exec, schema });
+    });
+
+    afterEach(() => {
+        harness.close();
+    });
+
+    it("insert, insertMany and replace store the default; a patch leaves the stored value", async () => {
+        expect.assertions(4);
+
+        const id = await writer.insert("posts", { label: "a" });
+
+        await expect(stored("posts", id, "status")).resolves.toBe("draft");
+
+        const ids = (await writer.insertMany("posts", [{ label: "b" }, { label: "c", status: "live" }])) as string[];
+
+        await expect(Promise.all(ids.map(async (each) => stored("posts", each, "status")))).resolves.toStrictEqual(["draft", "live"]);
+
+        await writer.patch("posts", id, { status: "live" });
+        await writer.patch("posts", id, { label: "b" });
+
+        await expect(stored("posts", id, "status")).resolves.toBe("live");
+
+        await writer.replace("posts", id, { label: "c" });
+
+        await expect(stored("posts", id, "status")).resolves.toBe("draft");
     });
 });
