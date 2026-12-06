@@ -104,19 +104,32 @@ describe("workflow targets", () => {
         expect([scheduled, cron, missing]).toHaveLength(3);
     });
 
-    it("rejects a primitive the schema accepts, since a cron's args must be an object literal", () => {
+    it("rejects a primitive or null the schema accepts, since a scheduled start carries only an object", () => {
         expect.assertions(1);
 
-        type Definition = WorkflowReference<{ orderId: string }> & { readonly __paramsInput?: string | { orderId: string } };
+        type Definition = WorkflowReference<{ orderId: string }> & { readonly __paramsInput?: string | { orderId: string } | null };
 
         const accepted: CronTargetArgs<Definition> = { orderId: "1" };
 
         // @ts-expect-error -- codegen would deploy this as `{}`
         const primitive: CronTargetArgs<Definition> = "1";
-        // A one-shot start forwards the payload as is, so the primitive stays allowed there.
+        // @ts-expect-error -- the run's shard stamp would spread it into an indexed object
         const oneShot: ScheduleTargetArgs<Definition> = "1";
+        // @ts-expect-error -- the scheduler stores `null` args as `{}`
+        const nullArgs: ScheduleTargetArgs<Definition> = null;
 
-        expect([accepted, primitive, oneShot]).toHaveLength(3);
+        expect([accepted, primitive, oneShot, nullArgs]).toHaveLength(4);
+    });
+
+    it("gives an untyped workflow reference an open record, not unknown", () => {
+        expect.assertions(1);
+
+        const record: CronTargetArgs<WorkflowReference<unknown>> = { region: "eu" };
+
+        // @ts-expect-error -- `jobs()` reports args as a record
+        const number: CronTargetArgs<WorkflowReference<unknown>> = 0;
+
+        expect([record, number]).toHaveLength(2);
     });
 
     it("keeps an array out of a cron's args, which codegen would deploy as {}", () => {

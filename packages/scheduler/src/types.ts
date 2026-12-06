@@ -50,21 +50,8 @@ export type SchedulableReference<Args = unknown, Return = unknown> = FunctionRef
 /** A cron job's target: either a one-shot function dispatch or a durable workflow start. */
 export type CronTarget = SchedulableReference | WorkflowReference<unknown>;
 
-/**
- * The arguments a cron's target accepts: {@link ScheduleTargetArgs} for a workflow
- * target, narrowed to object types, else an open record (function args aren't
- * inferred). Codegen reads a cron's args only from an object literal and deploys
- * anything else as `{}`, so a schema that also accepts a primitive or an array
- * must not let one compile here. An untyped reference's `unknown` is left as is.
- */
-export type CronTargetArgs<T extends CronTarget> =
-    T extends WorkflowReference<unknown>
-        ? ScheduleTargetArgs<T> extends infer Args
-            ? unknown extends Args
-                ? Args
-                : Exclude<Extract<Args, object>, ReadonlyArray<unknown>>
-            : never
-        : Record<string, unknown>;
+/** The arguments a cron's target accepts: the same as {@link ScheduleTargetArgs} for a workflow, else an open record (function args aren't inferred). */
+export type CronTargetArgs<T extends CronTarget> = T extends WorkflowReference<unknown> ? ScheduleTargetArgs<T> : Record<string, unknown>;
 
 /**
  * The arguments a one-shot schedule target ({@link Scheduler.runAfter} /
@@ -79,14 +66,21 @@ export type CronTargetArgs<T extends CronTarget> =
  * the handler side, which differs when its `params` schema transforms its input —
  * while a generated reference carries them as `__params`. Keyed on the property's
  * presence, because every object type satisfies an optional `__paramsInput` match.
+ *
+ * Narrowed to non-array objects, because that is all a scheduled start carries:
+ * codegen reads a cron's args only from an object literal, the scheduler stores
+ * absent or `null` args as `{}`, and the run's shard stamp spreads them. An
+ * untyped reference takes an open record.
  */
 export type ScheduleTargetArgs<T extends CronTarget> =
     T extends WorkflowReference<unknown>
-        ? "__paramsInput" extends keyof T
-            ? Exclude<T["__paramsInput" & keyof T], undefined>
-            : T extends WorkflowReference<infer Params>
-              ? Params
-              : never
+        ? (
+              "__paramsInput" extends keyof T ? Exclude<T["__paramsInput" & keyof T], undefined> : T extends WorkflowReference<infer Params> ? Params : never
+          ) extends infer Args
+            ? unknown extends Args
+                ? Record<string, unknown>
+                : Exclude<Extract<Args, object>, ReadonlyArray<unknown>>
+            : never
         : T extends SchedulableReference
           ? ArgsOf<T>
           : Record<string, unknown>;
