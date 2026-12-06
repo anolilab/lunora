@@ -47,8 +47,9 @@ const parseWorkflowParams = async <Output>(schema: StandardSchemaV1<unknown, Out
     // failure an `issues` array; anything else would hand the handler `undefined` as
     // validated params or crash while the issues are formatted.
     const shape = result as unknown;
-    const issues = typeof shape === "object" && shape !== null ? (shape as { issues?: unknown }).issues : undefined;
-    const isSuccess = typeof shape === "object" && shape !== null && issues === undefined && "value" in shape;
+    const isObject = typeof shape === "object" && shape !== null;
+    const issues = isObject ? (shape as { issues?: unknown }).issues : undefined;
+    const isSuccess = isObject && issues === undefined && "value" in shape;
 
     if (!isSuccess && !Array.isArray(issues)) {
         throw new LunoraError("VALIDATION_ERROR", `${prefix}: the schema returned a malformed result`);
