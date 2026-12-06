@@ -1,3 +1,7 @@
+## @lunora/workflow [1.0.0-alpha.115](https://github.com/anolilab/lunora/compare/@lunora/workflow@1.0.0-alpha.114...@lunora/workflow@1.0.0-alpha.115) (2026-12-06)
+
+- feat(workflow): reject bad workflow params before the run starts (#1854)
+
 ## @lunora/workflow [1.0.0-alpha.114](https://github.com/anolilab/lunora/compare/@lunora/workflow@1.0.0-alpha.113...@lunora/workflow@1.0.0-alpha.114) (2026-12-05)
 
 - fix: make names, errors and signatures consistent across packages (#1844)

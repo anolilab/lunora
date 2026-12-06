@@ -1,3 +1,7 @@
+## @lunora/platform-node [1.0.0-alpha.236](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.235...@lunora/platform-node@1.0.0-alpha.236) (2026-12-06)
+
+- feat(workflow): reject bad workflow params before the run starts (#1854)
+
 ## @lunora/platform-node [1.0.0-alpha.235](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.234...@lunora/platform-node@1.0.0-alpha.235) (2026-12-04)
 
 - feat(payment)!: gate the dev provider on the shared dev rule (#1841)

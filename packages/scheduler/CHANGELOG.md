@@ -1,3 +1,7 @@
+## @lunora/scheduler [1.0.0-alpha.178](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.177...@lunora/scheduler@1.0.0-alpha.178) (2026-12-06)
+
+- feat(workflow): reject bad workflow params before the run starts (#1854)
+
 ## @lunora/scheduler [1.0.0-alpha.177](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.176...@lunora/scheduler@1.0.0-alpha.177) (2026-12-05)
 
 - fix: make silent failures loud across packages (#1846)

@@ -1,3 +1,7 @@
+## @lunora/values [1.0.0-alpha.97](https://github.com/anolilab/lunora/compare/@lunora/values@1.0.0-alpha.96...@lunora/values@1.0.0-alpha.97) (2026-12-06)
+
+- feat(workflow): reject bad workflow params before the run starts (#1854)
+
 ## @lunora/values [1.0.0-alpha.96](https://github.com/anolilab/lunora/compare/@lunora/values@1.0.0-alpha.95...@lunora/values@1.0.0-alpha.96) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)
