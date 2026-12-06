@@ -14,7 +14,7 @@ import type { AbortDeadline } from "../../../shared/abort-deadline";
 import { abortDeadline } from "../../../shared/abort-deadline";
 import { isPlainObject } from "../../../shared/is-plain-object";
 import { readCapped } from "../../../shared/read-capped";
-import { describeValue, isStringArray, isStringRecord, processOptionProblem } from "./process-options";
+import { describeValue, isStringArray, isStringRecord, processOptionProblem, readProcessOptions } from "./process-options";
 
 /**
  * The only thing the exec contract needs from a handle: a way to send a
@@ -229,7 +229,8 @@ const parseExecRequest = (value: unknown): ExecRequestBody | string => {
         return "requires a non-empty `command`";
     }
 
-    const problem = processOptionProblem(value);
+    const options = readProcessOptions(value);
+    const problem = processOptionProblem(options);
 
     if (problem !== undefined) {
         return problem;
@@ -243,7 +244,7 @@ const parseExecRequest = (value: unknown): ExecRequestBody | string => {
         return `\`maxOutputBytes\` must be a positive whole number of bytes, got ${describeValue(maxOutputBytes)}`;
     }
 
-    const { args, cwd, env, timeoutMs } = value;
+    const { args, cwd, env, timeoutMs } = options;
 
     return {
         command,

@@ -6,7 +6,7 @@
  * `do/spawn.ts`. This module owns the request shape both halves agree on and
  * turns the RPC result into a {@link ContainerProcess}.
  */
-import { processOptionProblem } from "./process-options";
+import { isStringArray, isStringRecord, processOptionProblem, readProcessOptions } from "./process-options";
 
 /** Per-call options for `handle.spawn()`. */
 interface ContainerSpawnOptions {
@@ -103,20 +103,23 @@ const toSpawnRequest = (command: string, options: ContainerSpawnOptions): Contai
 
     // The only way into `lunoraSpawn` from a handle, so checking here covers the
     // container side too; unchecked, `args: "ls"` is spread into characters.
-    const problem = processOptionProblem(options);
+    const { args, cwd, env, timeoutMs } = readProcessOptions(options);
+    const problem = processOptionProblem({ args, cwd, env, timeoutMs });
 
     if (problem !== undefined) {
         throw new TypeError(`spawn: ${problem}`);
     }
 
+    const { pty, stdin } = options;
+
     return {
         command,
-        ...(options.args === undefined ? {} : { args: [...options.args] }),
-        ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-        ...(options.env === undefined ? {} : { env: { ...options.env } }),
-        ...(options.pty === undefined ? {} : { pty: { ...options.pty } }),
-        ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
-        ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+        ...(isStringArray(args) ? { args } : {}),
+        ...(typeof cwd === "string" ? { cwd } : {}),
+        ...(isStringRecord(env) ? { env } : {}),
+        ...(pty === undefined ? {} : { pty: { ...pty } }),
+        ...(stdin === undefined ? {} : { stdin }),
+        ...(typeof timeoutMs === "number" ? { timeoutMs } : {}),
     };
 };
 

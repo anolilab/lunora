@@ -42,6 +42,27 @@ const describeValue = (value: unknown): string => {
 };
 
 /**
+ * The process options read once each, with `args` copied by index and `env` by
+ * own entry. Validate and send the copy: a getter or a `toJSON` on the caller's
+ * value could otherwise hand the serializer something other than what was checked.
+ */
+const readProcessOptions = (options: {
+    args?: unknown;
+    cwd?: unknown;
+    env?: unknown;
+    timeoutMs?: unknown;
+}): { args: unknown; cwd: unknown; env: unknown; timeoutMs: unknown } => {
+    const { args, cwd, env, timeoutMs } = options;
+
+    return {
+        args: Array.isArray(args) ? Array.from({ length: args.length }, (_, index): unknown => args[index]) : args,
+        cwd,
+        env: isPlainObject(env) ? Object.fromEntries(Object.entries(env)) : env,
+        timeoutMs,
+    };
+};
+
+/**
  * The first rule the process options break, as a message naming the field, or
  * `undefined` when they are well formed. Takes `unknown` fields: the container
  * feeds it parsed JSON, and an unchecked `args: "ls"` would spread into
@@ -70,4 +91,4 @@ const processOptionProblem = (options: { args?: unknown; cwd?: unknown; env?: un
     return undefined;
 };
 
-export { describeValue, isStringArray, isStringRecord, processOptionProblem };
+export { describeValue, isStringArray, isStringRecord, processOptionProblem, readProcessOptions };

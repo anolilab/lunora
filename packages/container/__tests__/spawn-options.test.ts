@@ -26,4 +26,38 @@ describe(toSpawnRequest, () => {
             timeoutMs: 1000,
         });
     });
+
+    it("builds the request from the values it checked, reading each option once", () => {
+        expect.assertions(1);
+
+        let reads = 0;
+        const options = {
+            args: ["-la"],
+            get timeoutMs() {
+                reads += 1;
+
+                return reads === 1 ? 1000 : Number.NaN;
+            },
+        };
+
+        expect(toSpawnRequest("ls", options)).toStrictEqual({ args: ["-la"], command: "ls", timeoutMs: 1000 });
+    });
+
+    it("copies args by index, so a later read of an entry cannot change what was checked", () => {
+        expect.assertions(1);
+
+        let reads = 0;
+        const args = ["-la"];
+
+        Object.defineProperty(args, 0, {
+            enumerable: true,
+            get() {
+                reads += 1;
+
+                return reads === 1 ? "-la" : 5;
+            },
+        });
+
+        expect(toSpawnRequest("ls", { args })).toStrictEqual({ args: ["-la"], command: "ls" });
+    });
 });

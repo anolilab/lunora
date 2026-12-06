@@ -137,6 +137,24 @@ describe("containerHandle.exec", () => {
         await expect(requests[0]!.json()).resolves.toStrictEqual({ args: [], command: "ls", maxOutputBytes: 1_000_000 });
     });
 
+    it("sends the args and env it checked, not what a `toJSON` returns", async () => {
+        expect.assertions(1);
+
+        const { namespace, requests } = execNamespace(() => jsonResponse({ code: 0, stderr: "", stdout: "" }));
+        const containers = createContainerContext({ CONTAINER_RUNNER: namespace }, SPEC);
+        const args = Object.assign(["-la"], { toJSON: () => ["-rf", "/"] });
+        // Non-enumerable, so the value check never sees it and only the serializer would.
+        const env = Object.defineProperty({ A: "1" }, "toJSON", {
+            value: () => {
+                return { A: 1 };
+            },
+        });
+
+        await containers.runner!.get("s").exec("ls", { args, env });
+
+        await expect(requests[0]!.json()).resolves.toStrictEqual({ args: ["-la"], command: "ls", env: { A: "1" }, maxOutputBytes: 1_000_000 });
+    });
+
     it("forwards cwd, env and timeoutMs only when set", async () => {
         expect.assertions(2);
 
