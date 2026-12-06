@@ -111,7 +111,7 @@ type InferInput<V> = V extends StandardSchemaV1 ? StandardSchemaV1.InferInput<V>
 ### `InferInsert` (type)
 
 ```ts
-type InferInsert<V> = V extends Column<unknown, infer I> ? I : Infer<V>;
+type InferInsert<V> = V extends Column<unknown, infer I> ? I : InferInput<V>;
 ```
 
 ### `InferSelect` (type)

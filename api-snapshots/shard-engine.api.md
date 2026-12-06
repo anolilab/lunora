@@ -724,16 +724,19 @@ interface DatabaseWriterLike {
     insert: (tableName: string, document: Record<string, unknown>, options?: {
         allowExplicitId?: boolean;
         clientId?: string;
+        verify?: InsertVerifier;
     }) => Promise<string>;
     insertMany?: (tableName: string, documents: ReadonlyArray<Record<string, unknown>>, options?: {
         allowExplicitId?: boolean;
         limit?: number;
         onStored?: (ids: ReadonlyArray<string>, startIndex: number) => void;
         skipDuplicates?: boolean;
+        verify?: InsertVerifier;
     }) => Promise<(string | null)[]>;
     insertManyUnsafe?: (tableName: string, documents: ReadonlyArray<Record<string, unknown>>, options?: {
         allowExplicitId?: boolean;
         limit?: number;
+        verify?: InsertVerifier;
     }) => Promise<string[]>;
     inTransaction?: () => boolean;
     lookupById?: (id: string, expectedTable?: string) => Promise<null | {
@@ -1409,6 +1412,12 @@ interface IndexRangeBuilderLike {
     lt: (field: string, value: unknown) => IndexRangeBuilderLike;
     lte: (field: string, value: unknown) => IndexRangeBuilderLike;
 }
+```
+
+### `InsertVerifier` (type)
+
+```ts
+type InsertVerifier = (row: Record<string, unknown>) => boolean;
 ```
 
 ### `KeyRange` (interface)
@@ -3954,6 +3963,12 @@ const assertFlatPredicate: (where: WhereInput | undefined, schema: ResolveContex
 
 ```ts
 const assertImportSessionId: (session: unknown) => string;
+```
+
+### `assertInsertAllowed` (const)
+
+```ts
+const assertInsertAllowed: (verify: InsertVerifier | undefined, row: Record<string, unknown>) => void;
 ```
 
 ### `assertNoExplicitUndefined` (const)

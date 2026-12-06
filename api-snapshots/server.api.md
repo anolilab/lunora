@@ -1101,7 +1101,7 @@ interface ListArgsValidators<F, O extends string> {
     cursor: ColumnValidator<null | number | string | undefined, null | number | string | undefined>;
     limit: ColumnValidator<number | undefined, number | undefined>;
     orderBy: ColumnValidator<ListOrderByEntry<O>[] | undefined, ListOrderByEntry<O>[] | undefined>;
-    where: ColumnValidator<ListWhere<F> | undefined, ListWhere<F> | undefined>;
+    where: ColumnValidator<ListWhere<F> | undefined, ListWhereInput<F> | undefined, ListWhereInput<F> | undefined>;
 }
 ```
 
@@ -1226,7 +1226,7 @@ type LiveSubscribeOptions<Topics extends LiveTopics> = {
 
 ```ts
 interface LiveTopicDeclaration {
-    key?: Readonly<Record<string, Validator<string, unknown>>>;
+    key?: Readonly<Record<string, Validator<string>>>;
     payload: Validator;
 }
 ```
@@ -6676,14 +6676,17 @@ interface DatabaseWriterLike {
     }>>;
     insert: (tableName: string, document: Record<string, unknown>, options?: {
         clientId?: string;
+        verify?: InsertVerifier;
     }) => Promise<string>;
     insertMany: (tableName: string, documents: ReadonlyArray<Record<string, unknown>>, options?: {
         limit?: number;
         skipDuplicates?: boolean;
+        verify?: InsertVerifier;
     }) => Promise<(string | null)[]>;
     insertManyUnsafe: (tableName: string, documents: ReadonlyArray<Record<string, unknown>>, options?: {
         allowExplicitId?: boolean;
         limit?: number;
+        verify?: InsertVerifier;
     }) => Promise<string[]>;
     inTransaction?: () => boolean;
     lookupById?: (id: string, expectedTable?: string) => Promise<null | {
@@ -6911,6 +6914,12 @@ interface InsertManyOptions extends BatchWriteOptions {
 }
 ```
 
+### `InsertVerifier` (type)
+
+```ts
+type InsertVerifier = (row: Record<string, unknown>) => boolean;
+```
+
 ### `InstalledTables` (type)
 
 ```ts
@@ -6954,6 +6963,14 @@ interface Link {
 ```ts
 type ListFilterShape<TDocument> = {
     [K in keyof TDocument & string]?: Validator<TDocument[K], unknown>;
+};
+```
+
+### `ListWhereInput` (type)
+
+```ts
+type ListWhereInput<F> = {
+    [K in keyof F]?: ColumnWhere<InferInput<NonNullable<F[K]>>>;
 };
 ```
 
