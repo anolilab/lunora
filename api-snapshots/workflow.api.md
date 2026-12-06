@@ -736,12 +736,6 @@ const createWaitForEvent: (deps: WaitForEventDeps) => WorkflowWaitForEventFuncti
 const createWorkflowContext: (env: Record<string, unknown>, specs: ReadonlyArray<WorkflowBindingSpec>, exports?: unknown) => Workflows;
 ```
 
-### `createWorkflowLogger` (const)
-
-```ts
-const createWorkflowLogger: (exportName: string) => WorkflowLogger;
-```
-
 ### `createWorkflowRunContext` (const)
 
 ```ts
