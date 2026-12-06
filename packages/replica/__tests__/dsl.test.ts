@@ -1,3 +1,4 @@
+import { v } from "@lunora/server";
 import { describe, expect, it } from "vitest";
 
 import { defineEvents, defineMaterializer, EventLog, InMemorySnapshotStore, MaterializerRuntime, UNHANDLED } from "../src/index";
@@ -5,6 +6,34 @@ import { defineEvents, defineMaterializer, EventLog, InMemorySnapshotStore, Mate
 // ─── defineEvents ─────────────────────────────────────────────────────
 
 describe(defineEvents, () => {
+    it("runs a validator payload schema and throws, naming the event and field, on a mismatch", () => {
+        expect.assertions(3);
+
+        const events = defineEvents({ chat: { messageSent: v.object({ channelId: v.string(), text: v.string() }) } });
+
+        expect(events.chat.messageSent({ channelId: "c1", text: "hi" }).payload).toStrictEqual({ channelId: "c1", text: "hi" });
+        expect(() => events.chat.messageSent({ channelId: "c1", text: 5 } as never)).toThrow(/Invalid payload for event "chat\.messageSent".*text/);
+        expect(() => events.chat.messageSent("nope" as never)).toThrow(/Invalid payload for event "chat\.messageSent"/);
+    });
+
+    it("keeps an invalid payload out of the log: the throw happens before append", () => {
+        expect.assertions(2);
+
+        const log = new EventLog();
+        const events = defineEvents({ counter: { incremented: v.object({ by: v.number() }) } });
+
+        expect(() => log.append(events.counter.incremented({ by: "1" } as never))).toThrow(/Invalid payload/);
+        expect(log.size).toBe(0);
+    });
+
+    it("applies the version prefix to the error's event type", () => {
+        expect.assertions(1);
+
+        const events = defineEvents({ chat: { messageSent: v.object({ text: v.string() }) } }, { version: "v2" });
+
+        expect(() => events.chat.messageSent({} as never)).toThrow(/event "v2\.chat\.messageSent"/);
+    });
+
     it("creates factory functions with qualified type names", () => {
         expect.assertions(3);
 

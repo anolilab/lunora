@@ -60,6 +60,53 @@ type EventTypeMap<TDefinition extends Record<string, Record<string, unknown>>> =
     }[keyof TDefinition & string]
 >;
 
+/** The synchronous slice of Standard Schema v1 that a `@lunora/values` validator (or zod, valibot, …) exposes. */
+interface StandardIssue {
+    readonly message: string;
+    readonly path?: ReadonlyArray<unknown>;
+}
+
+type StandardValidate = (value: unknown) => { readonly issues?: ReadonlyArray<StandardIssue> } | PromiseLike<unknown>;
+
+/**
+ * The payload check a schema carries, or `undefined` for a plain descriptor or bare
+ * function (those only type the payload; there is nothing to run). Matched by the Standard
+ * Schema `~standard` hook so this package takes no dependency on any one validator library.
+ */
+const standardValidateOf = (schema: unknown): StandardValidate | undefined => {
+    if ((typeof schema !== "object" && typeof schema !== "function") || schema === null) {
+        return undefined;
+    }
+
+    const validate = (schema as { "~standard"?: { validate?: unknown } })["~standard"]?.validate;
+
+    return typeof validate === "function" ? (validate as StandardValidate) : undefined;
+};
+
+/**
+ * Throw when `payload` does not satisfy the schema. An asynchronous validator is skipped:
+ * a factory is synchronous, and awaiting here would change what every caller gets back.
+ */
+const assertPayload = (type: string, validate: StandardValidate, payload: unknown): void => {
+    const result = validate(payload);
+
+    if (typeof (result as PromiseLike<unknown>).then === "function") {
+        return;
+    }
+
+    const { issues } = result as { issues?: ReadonlyArray<StandardIssue> };
+
+    if (issues === undefined || issues.length === 0) {
+        return;
+    }
+
+    const detail = issues
+        .map((issue) => (issue.path !== undefined && issue.path.length > 0 ? `${issue.path.map(String).join(".")}: ${issue.message}` : issue.message))
+        .join("; ");
+
+    throw new Error(`Invalid payload for event "${type}": ${detail}`);
+};
+
 // ── Factory result type ──────────────────────────────────────────────────
 
 /**
@@ -143,8 +190,18 @@ export const defineEvents = <TDefinition extends Record<string, Record<string, u
             // Store the type mapping for _types
             typeMap[qualifiedType] = undefined;
 
+            const validate = standardValidateOf(events[name]);
+
             const factory = Object.assign(
                 (payload: unknown): InputEvent => {
+                    // The only place the declared schema is in scope: the log (and the DO behind it)
+                    // stores whatever type string and payload it is handed. Checking here keeps a
+                    // payload that breaks its declaration out of the log, where every later reducer
+                    // would read it typed as the declared shape.
+                    if (validate !== undefined) {
+                        assertPayload(qualifiedType, validate, payload);
+                    }
+
                     return {
                         type: qualifiedType,
                         payload,
