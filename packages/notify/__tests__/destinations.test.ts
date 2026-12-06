@@ -69,7 +69,7 @@ describe("chat and webhook destinations", () => {
 
             const call: Call = {
                 body: typeof init?.body === "string" ? init.body : "",
-                headers: { ...(init?.headers as Record<string, string>) },
+                headers: Object.fromEntries(new Headers(init?.headers)),
                 init: init ?? {},
                 url,
             };
@@ -269,6 +269,30 @@ describe("chat and webhook destinations", () => {
             });
             expect(calls[0]?.init.body).toBeUndefined();
             expect(calls[0]?.init.method).toBe("GET");
+        });
+
+        it("treats an empty allow-list as allowing no host", async () => {
+            expect.hasAssertions();
+
+            stubFetch();
+
+            await expect(makeNotify({ webhook: { allowedHosts: [] } }).webhook({ body: {}, url: "https://anywhere.example.com/x" })).resolves.toMatchObject({
+                reason: "rejected",
+                successful: false,
+            });
+            expect(calls).toHaveLength(0);
+        });
+
+        it("refuses, without retrying, a header `fetch` would not accept", async () => {
+            expect.hasAssertions();
+
+            stubFetch();
+
+            const receipt = await makeNotify({ webhook: {} }).webhook({ body: {}, headers: { "x-token": "a\nb" }, url: "https://headers.example.com/x" });
+
+            expect(receipt).toMatchObject({ reason: "rejected", successful: false });
+            expect(JSON.stringify(receipt)).not.toContain("a\nb");
+            expect(calls).toHaveLength(0);
         });
 
         it("refuses internal host names that no address check would catch", async () => {
@@ -477,6 +501,46 @@ describe("chat and webhook destinations", () => {
             stubFetch(() => Response.json({ description: "Forbidden: bot was blocked by the user", ok: false }, { status: 403 }));
 
             await expect(makeNotify({ chat: { telegram: { botToken: "1:T" } } }).chat({ text: "hi", to: "42" })).resolves.toMatchObject({ reason: "gone" });
+        });
+
+        it("sends a Teams MessageCard as it is, and wraps plain text in an Adaptive Card", async () => {
+            expect.hasAssertions();
+
+            stubFetch();
+
+            const notify = makeNotify({ chat: { msteams: {} } });
+            const to = "https://contoso.webhook.office.com/webhookb2/abc";
+            const card = { "@type": "MessageCard", sections: [{ facts: [{ name: "a", value: "b" }] }], type: "MessageCard" };
+
+            await notify.chat({ blocks: card, text: "hi", to });
+            await notify.chat({ text: "plain", to });
+
+            expect(JSON.parse(calls[0]?.body ?? "")).toStrictEqual(card);
+            expect(JSON.parse(calls[1]?.body ?? "")).toMatchObject({ attachments: [{ contentType: "application/vnd.microsoft.card.adaptive" }] });
+        });
+
+        it("reports a Telegram 404, which is a wrong bot token, as rejected rather than one chat gone", async () => {
+            expect.hasAssertions();
+
+            stubFetch(() => Response.json({ description: "Not Found", ok: false }, { status: 404 }));
+
+            await expect(makeNotify({ chat: { telegram: { botToken: "1:T" } } }).chat({ text: "hi", to: "42" })).resolves.toMatchObject({
+                reason: "rejected",
+                successful: false,
+            });
+        });
+
+        it("recognises a Slack webhook URL whatever the case of its scheme", async () => {
+            expect.hasAssertions();
+
+            stubFetch();
+
+            await expect(
+                makeNotify({ chat: { slack: { token: "xoxb-1" } } }).chat({ text: "hi", to: "HTTPS://hooks.slack.com/services/T0/B0/X" }),
+            ).resolves.toMatchObject({
+                successful: true,
+            });
+            expect(calls[0]?.url).toContain("hooks.slack.com/services/T0/B0/X");
         });
 
         it("reads a Teams delivery failure out of a 200 answer", async () => {

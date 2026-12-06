@@ -132,7 +132,8 @@ const assertDestination = async (rawUrl: string, policy: DestinationPolicy = {})
 
     const allowed = policy.allowedHosts;
 
-    if (allowed !== undefined && allowed.length > 0) {
+    // An empty list is still a list: it allows no host, rather than reading as "not configured".
+    if (allowed !== undefined) {
         if (!allowed.some((entry) => normalizeHost(entry) === host)) {
             throw new DestinationError("rejected", `@lunora/notify: destination host "${host}" is not in the allowed hosts; refusing to send`);
         }
@@ -226,6 +227,15 @@ const guardedRequest = async (request: GuardedRequest, onFailure?: (response: Gu
     const url = await assertDestination(request.url, policy);
     const host = normalizeHost(url.hostname);
 
+    let headers: Headers;
+
+    try {
+        headers = new Headers(request.headers);
+    } catch {
+        // A header name or value `fetch` refuses is the caller's data, not an outage, and the values may be credentials.
+        throw new DestinationError("rejected", `@lunora/notify: the request headers for destination host "${host}" are not valid`);
+    }
+
     const deadline = abortDeadline(undefined, policy.timeoutMs ?? DEFAULT_TIMEOUT_MS, () => new DOMException("timed out", "TimeoutError"));
 
     try {
@@ -234,7 +244,7 @@ const guardedRequest = async (request: GuardedRequest, onFailure?: (response: Gu
         try {
             response = await fetch(url, {
                 body: request.body,
-                headers: request.headers,
+                headers,
                 method: request.method,
                 redirect: "manual",
                 signal: deadline.signal,

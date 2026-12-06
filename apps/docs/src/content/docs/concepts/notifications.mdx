@@ -188,7 +188,9 @@ than one is wired, and a service's configured `to` is only the default.
   host is resolved over DNS-over-HTTPS and refused when any address is private, loopback, link-local or a
   metadata address. Redirects are not followed, a request times out after `timeoutMs` (default 5000) and
   a response is read up to `maxResponseBytes` (default 64 KiB). `allowedHosts` pins the exact hostnames a
-  destination may use and replaces the address check.
+  destination may use and replaces the address check. An empty list allows no host. The DNS check runs before the request and `fetch` resolves the name
+  again, so it does not stop a name whose DNS rebinds between the two; pin hosts you must trust with
+  `allowedHosts`.
 - **Circuit breaker.** It is keyed per destination (origin plus path, hashed), so one tenant's dead
   endpoint does not shed another's sends. `breakerKey` overrides the key. A `gone` or `rejected`
   destination does not count as down.

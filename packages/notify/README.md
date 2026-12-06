@@ -215,7 +215,9 @@ Chat services: `slack`, `msteams`, `discord`, `telegram`, `googlechat`. A webhoo
 - the URL must be `https:`, carry no credentials, and name a host rather than an IP literal;
 - the host is resolved over DNS-over-HTTPS, and a name is refused when any of its addresses is private, loopback, link-local or a metadata address. A name that does not resolve is refused; a lookup that fails is reported `unavailable`, so it is retried rather than refused for good;
 - redirects are not followed, a request times out after `timeoutMs` (default 5000), and a response body is read only up to `maxResponseBytes` (default 64 KiB);
-- `allowedHosts`, per chat service and on `webhook`, pins the exact hostnames a destination may use. When it is set it is the only host check, so it may name an internal service.
+- `allowedHosts`, per chat service and on `webhook`, pins the exact hostnames a destination may use. When it is set it is the only host check, so it may name an internal service. An empty list allows no host.
+
+The DNS check runs before the request, and `fetch` resolves the name again itself, so a name that answers differently the second time (DNS rebinding) is not caught by it: the check stops destinations that are private to begin with, not an attacker who controls the name's DNS. Where a tenant's host must be pinned hard, list it in `allowedHosts`.
 
 **Circuit breaker.** The breaker is keyed per destination (origin plus path, hashed, query dropped), so one tenant's dead endpoint does not shed another's sends. Pass `breakerKey` to group or split destinations yourself. A destination that is `gone` or `rejected` is not counted as down.
 

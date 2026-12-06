@@ -137,6 +137,9 @@ const parseJson = (text: string): Record<string, unknown> | undefined => {
     }
 };
 
+/** A destination that is a URL (the scheme is case-insensitive), as opposed to a channel id. */
+const SECURE_URL = /^https:\/\//iu;
+
 const SLACK_GONE = new Set(["account_inactive", "channel_not_found", "is_archived", "team_disabled"]);
 const SLACK_UNAVAILABLE = new Set(["fatal_error", "internal_error", "ratelimited", "request_timeout", "service_unavailable"]);
 
@@ -144,7 +147,7 @@ const slackRequest = (config: NonNullable<ChatConfig["slack"]>, to: string, payl
     const threadTs = payload.threadId === undefined ? {} : { thread_ts: payload.threadId };
     const blocks = payload.blocks === undefined ? {} : { blocks: payload.blocks };
 
-    if (to.startsWith("https://")) {
+    if (SECURE_URL.test(to)) {
         return { body: { text: payload.text, ...blocks, ...threadTs }, policy: { allowedHosts: config.allowedHosts }, url: to };
     }
 
@@ -179,11 +182,13 @@ const slackRequest = (config: NonNullable<ChatConfig["slack"]>, to: string, payl
     };
 };
 
-/** Teams wants its message envelope; a card passed as `blocks` is wrapped, an envelope is sent as is. */
+/** Teams wants its message envelope; an Adaptive Card passed as `blocks` is wrapped, an envelope or a legacy MessageCard is sent as is. */
+const TEAMS_ENVELOPES = new Set(["message", "MessageCard"]);
+
 const teamsBody = (payload: LunoraChatPayload): unknown => {
     const { blocks } = payload;
 
-    if (typeof blocks === "object" && blocks !== null && (blocks as { type?: unknown }).type === "message") {
+    if (typeof blocks === "object" && blocks !== null && TEAMS_ENVELOPES.has((blocks as { type?: unknown }).type as string)) {
         return blocks;
     }
 
@@ -215,6 +220,11 @@ const telegramRequest = (config: NonNullable<ChatConfig["telegram"]>, to: string
         onFailure: ({ body, status }) => {
             const description = parseJson(body)?.description;
             const text = typeof description === "string" ? description : "";
+
+            // A 404 is Telegram not knowing the bot URL (an unset or wrong token), which is the configuration's fault for every chat, not one chat gone.
+            if (status === 404) {
+                return new DestinationError("rejected", "@lunora/notify: Telegram refused the bot token (HTTP 404)");
+            }
 
             // Telegram answers a blocked bot with 403 and a missing chat with 400; both mean this chat will not take a message again.
             if (status === 403 || TELEGRAM_GONE.test(text)) {
