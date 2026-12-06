@@ -2,29 +2,11 @@ import type { Node, Type } from "ts-morph";
 
 import type { StandardSchemaSide } from "../../parse-validator";
 import { recordErasedOutput } from "../erased-returns";
+import { admitsUndefined, inputAdmitsUndefined } from "./internal/admits-undefined";
 import isAnyDegraded from "./internal/any-token";
 import { canonicalTypeText } from "./internal/canonical-type-text";
 import standardTypesSide from "./internal/standard-types-side";
 import { expandUnreachableType, referencesUnreachableLocalType } from "./internal/type-expansion";
-
-/** Whether `undefined extends type`. An `any` says nothing: it is a checker without tsconfig wiring. */
-const admitsUndefined = (type: Type): boolean =>
-    type.isUndefined() || type.isUnknown() || type.isVoid() || (type.isUnion() && type.getUnionTypes().some((member) => admitsUndefined(member)));
-
-/**
- * Whether a caller may leave the key out. An input of bare `unknown` does not say: a coercing schema
- * (`z.coerce.number()`) declares it and rejects `undefined`, so the output answers, as the runtime
- * check does by parsing `undefined`.
- */
-const inputAdmitsUndefined = (type: Type, node: Node): boolean => {
-    if (!type.isUnknown()) {
-        return admitsUndefined(type);
-    }
-
-    const output = standardTypesSide(node.getType(), node, "output");
-
-    return output === undefined || admitsUndefined(output);
-};
 
 /** Renders one side as TS source, through the same guards as the handler-return path. */
 const resolveText = (type: Type, node: Node, side: "input" | "output"): string | undefined => {
@@ -79,7 +61,10 @@ const resolveStandardSchemaType = (node: Node, side: "input" | "output"): Standa
         return undefined;
     }
 
-    return { acceptsUndefined: side === "input" ? inputAdmitsUndefined(type, node) : admitsUndefined(type), text: resolveText(type, node, side) };
+    return {
+        acceptsUndefined: side === "input" ? inputAdmitsUndefined(type, node.getType(), node) : admitsUndefined(type),
+        text: resolveText(type, node, side),
+    };
 };
 
 export default resolveStandardSchemaType;

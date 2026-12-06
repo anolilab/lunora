@@ -4,9 +4,11 @@ import type { Node, Type } from "ts-morph";
 import type { FunctionIR, ValidatorIR } from "../../../ir";
 import type { LifecycleMoment } from "../classify-procedure-call";
 import { renderReturnType } from "../unwrap-handler-return";
+import { inputAdmitsUndefined } from "./admits-undefined";
 import { canonicalTypeText, compareCodeUnits } from "./canonical-type-text";
 import { literalProperty, registeredKindOf } from "./registered-type";
 import standardTypesSide from "./standard-types-side";
+import { expandUnreachableType, referencesUnreachableLocalType } from "./type-expansion";
 
 const LIFECYCLE_MOMENTS = new Set<LifecycleMoment>(["connect", "disconnect", "init", "reactor", "whisper"]);
 
@@ -15,11 +17,43 @@ const NAMED_VALUE_KINDS: Readonly<Record<string, string>> = { ArrayBuffer: "byte
 /** Nesting past this renders as `from`: a recursive value type would otherwise never bottom out. */
 const MAX_TYPE_DEPTH = 8;
 
-/** A type the mapper has no IR kind for, carried through as its rendered TS text. */
+/**
+ * Whether an anonymous object in `type` is keyed by a `unique symbol` (`{ readonly [emailBrand]: true }`). The printer
+ * names the symbol bare, and nothing imports it into `_generated/`; the reachability walk never sees it, since it
+ * descends only into members it could re-express.
+ */
+const hasSymbolKey = (type: Type): boolean => {
+    if (type.isUnion()) {
+        return type.getUnionTypes().some((member) => hasSymbolKey(member));
+    }
+
+    if (type.isIntersection()) {
+        return type.getIntersectionTypes().some((member) => hasSymbolKey(member));
+    }
+
+    return type.isAnonymous() && type.getProperties().some((property) => property.getName().startsWith("__@"));
+};
+
+/**
+ * A type the mapper has no IR kind for, carried through as its rendered TS text — when that text names only what
+ * `_generated/` can reach, as a return type must. Otherwise a bare `from`, which renders as `unknown`.
+ */
 const opaque = (type: Type, at: Node): ValidatorIR => {
     const tsType = canonicalTypeText(type.getText(at));
 
-    return tsType === "" ? { kind: "from" } : { kind: "from", tsType };
+    if (tsType === "" || hasSymbolKey(type)) {
+        return { kind: "from" };
+    }
+
+    const filePath = at.getSourceFile().getFilePath();
+
+    if (!referencesUnreachableLocalType(type, at, filePath)) {
+        return { kind: "from", tsType };
+    }
+
+    const expanded = expandUnreachableType(type, at, filePath, 0, new Set<Type>());
+
+    return expanded === undefined ? { kind: "from" } : { kind: "from", tsType: canonicalTypeText(expanded) };
 };
 
 const LITERAL_BOOLEANS = new Set(["false", "true"]);
@@ -170,6 +204,12 @@ const argumentIr = (validatorType: Type, at: Node): ValidatorIR => {
     const valueType = standardTypesSide(validatorType, at, "input") ?? validatorType.getProperty("__type")?.getTypeAtLocation(at);
 
     if (valueType === undefined) {
+        return { kind: "from" };
+    }
+
+    // A coercing schema declares a bare `unknown` input and still refuses an absent value. As `any`, the key would read
+    // as omittable; a bare `from` renders the same `unknown` and stays required.
+    if (valueType.isUnknown() && !inputAdmitsUndefined(valueType, validatorType, at)) {
         return { kind: "from" };
     }
 
