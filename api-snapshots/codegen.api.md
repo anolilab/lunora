@@ -840,6 +840,7 @@ interface QueueIR {
     exportName: string;
     filePath: string;
     handlerSite?: HandlerSiteIR;
+    hasSchema?: true;
     line?: number;
     mode: "pull" | "push";
     name: string;
@@ -1169,6 +1170,7 @@ interface TargetScope {
 interface TopicIR {
     exportName: string;
     filePath: string;
+    hasSchema?: true;
     line?: number;
 }
 ```

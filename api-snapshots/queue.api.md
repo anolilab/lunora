@@ -66,6 +66,7 @@ interface FunctionReference {
 ```ts
 interface LunoraQueuesOptions<Name extends string = string> {
     bindings: Record<Name, QueueBindingLike>;
+    schemas?: Partial<Record<Name, QueueSchemaLoader>>;
 }
 ```
 
@@ -91,6 +92,7 @@ Re-exported from `@lunora/platform` — signature tracked at its source.
 interface QueueBindingSpec<Name extends string = string> {
     binding: string;
     exportName: Name;
+    loadSchema?: QueueSchemaLoader;
     name: string;
 }
 ```
@@ -113,10 +115,11 @@ type QueueCaptureSink = (messages: CapturedQueueMessage[]) => Promise<void> | vo
 ### `QueueConfig` (interface)
 
 ```ts
-interface QueueConfig<Body = unknown> extends QueueConsumerTuning {
-    handler?: QueueHandler<Body>;
+interface QueueConfig<Body = unknown, Output = Body> extends QueueConsumerTuning {
+    handler?: QueueHandler<Output>;
     mode?: QueueConsumerMode;
     name?: string;
+    schema?: StandardSchemaV1<Body, Output>;
 }
 ```
 
@@ -146,7 +149,7 @@ Re-exported from `@lunora/platform` — signature tracked at its source.
 ### `QueueDefinition` (interface)
 
 ```ts
-interface QueueDefinition<Body = unknown> extends QueueConfig<Body> {
+interface QueueDefinition<Body = unknown, Output = Body> extends QueueConfig<Body, Output> {
     readonly __lunoraBody?: Body;
     isLunoraQueue: true;
 }
@@ -247,6 +250,12 @@ interface QueueRunContext {
 type DispatchRunFunction = <F extends FunctionReference>(function_: F, args?: ArgsOf<F>, options?: RunFunctionOptions) => Promise<unknown>;
 ```
 
+### `QueueSchemaLoader` (type)
+
+```ts
+type QueueSchemaLoader = () => Promise<StandardSchemaV1 | undefined>;
+```
+
 ### `QueueSendBatchOptions` (interface)
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
@@ -275,8 +284,8 @@ interface RunFunctionOptions {
 ### `SubscriptionConfig` (interface)
 
 ```ts
-interface SubscriptionConfig<Payload = unknown> extends QueueConsumerTuning {
-    handler: QueueHandler<Payload>;
+interface SubscriptionConfig<Output = unknown> extends QueueConsumerTuning {
+    handler: QueueHandler<Output>;
     name?: string;
 }
 ```
@@ -284,10 +293,10 @@ interface SubscriptionConfig<Payload = unknown> extends QueueConsumerTuning {
 ### `SubscriptionDefinition` (interface)
 
 ```ts
-interface SubscriptionDefinition<Payload = unknown> extends QueueDefinition<Payload> {
-    handler: QueueHandler<Payload>;
+interface SubscriptionDefinition<Payload = unknown, Output = Payload> extends QueueDefinition<Payload, Output> {
+    handler: QueueHandler<Output>;
     mode: "push";
-    topic: TopicDefinition<Payload>;
+    topic: TopicDefinition<Payload, Output>;
 }
 ```
 
@@ -296,6 +305,7 @@ interface SubscriptionDefinition<Payload = unknown> extends QueueDefinition<Payl
 ```ts
 interface TopicBindingSpec<Name extends string = string> {
     exportName: Name;
+    loadSchema?: QueueSchemaLoader;
     subscriptions: ReadonlyArray<{
         binding: string;
         exportName: string;
@@ -306,9 +316,10 @@ interface TopicBindingSpec<Name extends string = string> {
 ### `TopicDefinition` (interface)
 
 ```ts
-interface TopicDefinition<Payload = unknown> {
+interface TopicDefinition<Payload = unknown, Output = Payload> {
     readonly __lunoraBody?: Payload;
     isLunoraTopic: true;
+    schema?: StandardSchemaV1<Payload, Output>;
 }
 ```
 
@@ -357,22 +368,32 @@ const createQueues: <Name extends string>(options: LunoraQueuesOptions<Name>) =>
 const createTopicContext: <Name extends string>(env: Record<string, unknown>, specs: ReadonlyArray<TopicBindingSpec<Name>>) => Topics<Name>;
 ```
 
-### `defineQueue` (const)
+### `defineQueue` (function)
 
 ```ts
-const defineQueue: <Body = unknown>(config: QueueConfig<Body>) => QueueDefinition<Body>;
+function defineQueue<Body = unknown>(config: QueueConfig<Body> & {
+    schema?: never;
+}): QueueDefinition<Body>;
+
+function defineQueue<Schema extends StandardSchemaV1>(config: QueueConfig<StandardSchemaV1.InferInput<Schema>, StandardSchemaV1.InferOutput<Schema>> & {
+    schema: Schema;
+}): QueueDefinition<StandardSchemaV1.InferInput<Schema>, StandardSchemaV1.InferOutput<Schema>>;
 ```
 
 ### `defineSubscription` (const)
 
 ```ts
-const defineSubscription: <Payload>(topic: TopicDefinition<Payload>, config: SubscriptionConfig<Payload>) => SubscriptionDefinition<Payload>;
+const defineSubscription: <Payload, Output = Payload>(topic: TopicDefinition<Payload, Output>, config: SubscriptionConfig<Output>) => SubscriptionDefinition<Payload, Output>;
 ```
 
-### `defineTopic` (const)
+### `defineTopic` (function)
 
 ```ts
-const defineTopic: <Payload = unknown>() => TopicDefinition<Payload>;
+function defineTopic<Payload = unknown>(): TopicDefinition<Payload>;
+
+function defineTopic<Schema extends StandardSchemaV1>(config: {
+    schema: Schema;
+}): TopicDefinition<StandardSchemaV1.InferInput<Schema>, StandardSchemaV1.InferOutput<Schema>>;
 ```
 
 ### `dispatchForwardedQueueBatch` (const)
