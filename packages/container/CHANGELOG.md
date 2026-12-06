@@ -1,3 +1,7 @@
+## @lunora/container [1.0.0-alpha.112](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.111...@lunora/container@1.0.0-alpha.112) (2026-12-06)
+
+- fix(container): validate every exec option, not just command (#1860)
+
 ## @lunora/container [1.0.0-alpha.111](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.110...@lunora/container@1.0.0-alpha.111) (2026-12-05)
 
 - fix: make silent failures loud across packages (#1846)
