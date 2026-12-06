@@ -40,7 +40,9 @@ const parseWorkflowParams = async <Output>(schema: StandardSchemaV1<unknown, Out
     try {
         result = await schema["~standard"].validate(payload);
     } catch (error: unknown) {
-        throw new LunoraError("VALIDATION_ERROR", `${prefix}: the schema threw`, { cause: error });
+        throw new LunoraError("VALIDATION_ERROR", `${prefix}: the schema threw — ${error instanceof Error ? error.message : String(error)}`, {
+            cause: error,
+        });
     }
 
     // A third-party validator is a trust boundary too. A success must carry `value` and a

@@ -110,7 +110,7 @@ describe(parseWorkflowParams, () => {
     });
 
     it("fails with a validation error when the schema throws, keeping the thrown error as the cause", async () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const thrown = new Error("schema bug");
         const schema: StandardSchemaV1 = {
@@ -125,6 +125,7 @@ describe(parseWorkflowParams, () => {
         const error = await failureOf(parseWorkflowParams(schema, {}, "order"));
 
         expect(error).toMatchObject({ code: "VALIDATION_ERROR" });
+        expect(error.message).toContain("the schema threw — schema bug");
         expect(error.cause).toBe(thrown);
     });
 });
