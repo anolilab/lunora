@@ -1139,6 +1139,14 @@ type ListWhere<F> = {
 };
 ```
 
+### `ListWhereInput` (type)
+
+```ts
+type ListWhereInput<F> = {
+    [K in keyof F]?: ColumnWhere<InferInput<NonNullable<F[K]>>>;
+};
+```
+
 ### `LivePublishOptions` (interface)
 
 ```ts
@@ -6963,14 +6971,6 @@ interface Link {
 ```ts
 type ListFilterShape<TDocument> = {
     [K in keyof TDocument & string]?: Validator<TDocument[K], unknown>;
-};
-```
-
-### `ListWhereInput` (type)
-
-```ts
-type ListWhereInput<F> = {
-    [K in keyof F]?: ColumnWhere<InferInput<NonNullable<F[K]>>>;
 };
 ```
 
