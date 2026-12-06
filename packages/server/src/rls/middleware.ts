@@ -2005,7 +2005,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                 await perform(table, id);
             }),
 
-        replace: async (table, id, document) => {
+        replace: async (table, id, document, options) => {
             // Mirror the writer's post-image: `_id` always comes from the
             // existing row; `_creationTime` honors a caller-supplied value
             // (the writer keeps `document._creationTime` when present) and
@@ -2020,12 +2020,9 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
 
             // The store fills a column the document leaves out (a schema default, an update hook) after this
             // gate, so it takes the verdict again on the row it writes, as for patch.
-            await writer.replace(
-                table,
-                id,
-                document,
-                owner === undefined ? undefined : { verify: (previous, next) => allowsWrite(owner, "update", previous, next) },
-            );
+            const policy: PatchVerifier | undefined = owner === undefined ? undefined : (previous, next) => allowsWrite(owner, "update", previous, next);
+
+            await writer.replace(table, id, document, { ...options, verify: bothVerify(options?.verify, policy) });
         },
 
         // Analytical reads — plain methods (the writer always implements them;

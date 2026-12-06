@@ -1293,6 +1293,35 @@ describe("rls — write path", () => {
         expect(call?.verify?.({ visibility: "private" }, { ownerId: "u1", title: "x", visibility: "private" })).toBe(true);
     });
 
+    it("keeps the caller's replace verdict alongside the policy's", async () => {
+        expect.assertions(3);
+
+        const policy = definePolicy<TestContext>({
+            on: "update",
+            table: "documents",
+            when: ({ row }) => row?.["visibility"] !== "public",
+        });
+        const database = createFakeDatabase([{ _id: "d1", ownerId: "u1", table: "documents", visibility: "private" }]);
+
+        await lunora.mutation
+            .use(rlsForTest<TestContext>([policy]))
+            .mutation(async ({ ctx }) =>
+                ctx.db.replace(
+                    "documents",
+                    "d1",
+                    { ownerId: "u1", title: "x" },
+                    { verify: (_previous: Record<string, unknown>, next: Record<string, unknown>) => next["title"] === "x" },
+                ),
+            )
+            .handler(makeContext(database, "u1"), {});
+
+        const call = database.calls.find((entry) => entry.method === "replace");
+
+        expect(call?.verify?.({}, { title: "y", visibility: "private" })).toBe(false);
+        expect(call?.verify?.({}, { title: "x", visibility: "public" })).toBe(false);
+        expect(call?.verify?.({}, { title: "x", visibility: "private" })).toBe(true);
+    });
+
     it("boolean update policy allows a patch that keeps the row inside the policy", async () => {
         expect.assertions(2);
 
