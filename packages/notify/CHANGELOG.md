@@ -1,3 +1,7 @@
+## @lunora/notify [1.0.0-alpha.118](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.117...@lunora/notify@1.0.0-alpha.118) (2026-12-06)
+
+- fix(notify): keep each receipt's reason when one payload is sent twice at once (#1864)
+
 ## @lunora/notify [1.0.0-alpha.117](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.116...@lunora/notify@1.0.0-alpha.117) (2026-12-06)
 
 - feat(notify)!: per-tenant chat and webhook destinations with a guard (#1863)
