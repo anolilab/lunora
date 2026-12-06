@@ -1486,8 +1486,9 @@ type InferStandardInput<S extends StandardSchemaV1> = StandardSchemaV1.InferInpu
 
 /**
  * What a `v.from` column or argument takes from a caller. An input of bare `unknown` (or `any`) is what a
- * coercing schema declares, and it still rejects `undefined`: unless the output admits `undefined`, the
- * key stays required (see `OptionalizeShape`), as the parser and codegen treat it.
+ * coercing schema declares, and it usually still rejects `undefined`: unless the output admits `undefined`, the
+ * key stays required (see `OptionalizeShape`). The type cannot see a schema that answers `undefined` with its
+ * own default (`z.coerce.number().default(0)`), so it asks for a key the runtime would fill.
  */
 type FromInput<S extends StandardSchemaV1> =
     unknown extends InferStandardInput<S>
