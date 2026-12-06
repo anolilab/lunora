@@ -95,6 +95,9 @@ const assertPayload = (type: string, validate: StandardValidate, payload: unknow
     const result = validate(payload);
 
     if (typeof (result as PromiseLike<unknown>).then === "function") {
+        // Nothing awaits it, so a rejection would surface as an unhandled one.
+        Promise.resolve(result).catch(() => undefined);
+
         throw new TypeError(`Event "${type}" has an asynchronous payload schema; async schemas are not supported for event payloads`);
     }
 

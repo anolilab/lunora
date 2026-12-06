@@ -43,6 +43,44 @@ describe(defineEvents, () => {
         expect(() => events.chat.messageSent({})).toThrow(/asynchronous payload schema/);
     });
 
+    it("leaves no unhandled rejection behind a refused asynchronous schema", async () => {
+        expect.assertions(2);
+
+        const unhandled: unknown[] = [];
+        const onUnhandled = (reason: unknown): void => {
+            unhandled.push(reason);
+        };
+
+        process.on("unhandledRejection", onUnhandled);
+
+        try {
+            const rejecting = {
+                "~standard": {
+                    validate: async () => {
+                        throw new Error("validator failed");
+                    },
+                    vendor: "test",
+                    version: 1,
+                },
+            };
+            const events = defineEvents({ chat: { messageSent: rejecting } } as never) as unknown as { chat: { messageSent: (payload: unknown) => unknown } };
+
+            expect(() => events.chat.messageSent({})).toThrow(/asynchronous payload schema/);
+
+            // Let the rejection settle and the runtime report it if nothing handled it.
+            await new Promise((resolve) => {
+                setImmediate(resolve);
+            });
+            await new Promise((resolve) => {
+                setImmediate(resolve);
+            });
+
+            expect(unhandled).toStrictEqual([]);
+        } finally {
+            process.off("unhandledRejection", onUnhandled);
+        }
+    });
+
     it("keeps an invalid payload out of the log: the throw happens before append", () => {
         expect.assertions(2);
 
