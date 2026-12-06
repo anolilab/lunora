@@ -1,6 +1,6 @@
 {
     "name": "@lunora/codegen",
-    "version": "1.0.0-alpha.462",
+    "version": "1.0.0-alpha.463",
     "description": "Code generator for Lunora: emits _generated/{api,server,dataModel}.ts from your schema",
     "keywords": [
         "cloudflare",
@@ -72,7 +72,7 @@
         "@lunora/container": "^1.0.0-alpha.111",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
         "@lunora/platform": "^1.0.0-alpha.85",
-        "@lunora/queue": "^1.0.0-alpha.149",
+        "@lunora/queue": "^1.0.0-alpha.150",
         "@lunora/scheduler": "^1.0.0-alpha.178",
         "@lunora/values": "^1.0.0-alpha.97",
         "@lunora/workflow": "^1.0.0-alpha.115",

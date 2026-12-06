@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.463](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.462...@lunora/codegen@1.0.0-alpha.463) (2026-12-06)
+
+- feat(queue): reject malformed queue and topic messages with a schema (#1856)
+
 ## @lunora/codegen [1.0.0-alpha.462](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.461...@lunora/codegen@1.0.0-alpha.462) (2026-12-06)
 
 - feat(workflow): reject bad workflow params before the run starts (#1854)

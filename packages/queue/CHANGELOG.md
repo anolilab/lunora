@@ -1,3 +1,7 @@
+## @lunora/queue [1.0.0-alpha.150](https://github.com/anolilab/lunora/compare/@lunora/queue@1.0.0-alpha.149...@lunora/queue@1.0.0-alpha.150) (2026-12-06)
+
+- feat(queue): reject malformed queue and topic messages with a schema (#1856)
+
 ## @lunora/queue [1.0.0-alpha.149](https://github.com/anolilab/lunora/compare/@lunora/queue@1.0.0-alpha.148...@lunora/queue@1.0.0-alpha.149) (2026-12-05)
 
 - fix: treat a deploy as development only when every env var says so (#1843)

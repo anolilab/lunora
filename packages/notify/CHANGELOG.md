@@ -1,3 +1,7 @@
+## @lunora/notify [1.0.0-alpha.116](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.115...@lunora/notify@1.0.0-alpha.116) (2026-12-06)
+
+- feat(queue): reject malformed queue and topic messages with a schema (#1856)
+
 ## @lunora/notify [1.0.0-alpha.115](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.114...@lunora/notify@1.0.0-alpha.115) (2026-12-05)
 
 - fix: make silent failures loud across packages (#1846)
