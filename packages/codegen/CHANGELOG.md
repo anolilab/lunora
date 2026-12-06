@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.464](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.463...@lunora/codegen@1.0.0-alpha.464) (2026-12-06)
+
+- feat(notify)!: per-tenant chat and webhook destinations with a guard (#1863)
+
 ## @lunora/codegen [1.0.0-alpha.463](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.462...@lunora/codegen@1.0.0-alpha.463) (2026-12-06)
 
 - feat(queue): reject malformed queue and topic messages with a schema (#1856)
