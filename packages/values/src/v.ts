@@ -1489,6 +1489,21 @@ const standardIssuePath = (path: ReadonlyArray<unknown> | undefined): (number | 
 };
 
 /**
+ * True when `value` carries a Standard Schema v1 `~standard` block with a
+ * `validate` function. A schema may be a callable (arktype's are), so a function
+ * passes as well as an object.
+ */
+const isStandardSchema = (value: unknown): value is StandardSchemaV1 => {
+    if ((typeof value !== "object" && typeof value !== "function") || value === null) {
+        return false;
+    }
+
+    const props = (value as { "~standard"?: { validate?: unknown; version?: unknown } })["~standard"];
+
+    return props?.version === 1 && typeof props.validate === "function";
+};
+
+/**
  * Wrap any Standard Schema v1 validator (`zod`, `valibot`, `arktype`, …) so it
  * can be used as an args validator in `query`/`mutation`/`action`, or as a table
  * column. The wrapped validator's output type is inferred from
@@ -1523,16 +1538,13 @@ const standardIssuePath = (path: ReadonlyArray<unknown> | undefined): (number | 
  * transform.
  */
 const from = <S extends StandardSchemaV1>(schema: S): ColumnValidator<InferStandardOutput<S>, InferStandardInput<S>> => {
-    // Cast through a loose shape: the static type guarantees `~standard`, but
-    // `v.from` is a runtime boundary (callers pass untyped values via `as any`),
-    // so the guard below must actually run.
-    const props = (schema as { "~standard"?: { validate?: unknown; version?: number } })["~standard"];
-
-    if (props?.version !== 1 || typeof props.validate !== "function") {
+    // The static type guarantees `~standard`, but `v.from` is a runtime boundary
+    // (callers pass untyped values via `as any`), so the guard must actually run.
+    if (!isStandardSchema(schema)) {
         throw new LunoraError("INTERNAL", '@lunora/values: v.from() expects a Standard Schema v1 object (missing or invalid "~standard")');
     }
 
-    const validate = props.validate as StandardSchemaV1["~standard"]["validate"];
+    const { validate } = schema["~standard"];
 
     return asColumn(
         createValidator<InferStandardOutput<S>>("from", (value, context) => {
@@ -1791,4 +1803,4 @@ export type {
     Validator,
     ValidatorKind,
 };
-export { containsSensitive, isOrWrapsFromValidator, isStringValidator, optionalInner, sensitiveArgumentNames, v };
+export { containsSensitive, isOrWrapsFromValidator, isStandardSchema, isStringValidator, optionalInner, sensitiveArgumentNames, standardIssuePath, v };

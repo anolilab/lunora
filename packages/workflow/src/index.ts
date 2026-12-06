@@ -18,7 +18,7 @@ export type {
     WorkflowStepDetail,
 } from "./rest-api";
 export { createWorkflowsRestClient, WorkflowsRestError } from "./rest-api";
-export { createWorkflowRunContext } from "./run-context";
+export { createWorkflowRunContext, resolveWorkflowParams } from "./run-context";
 export { createRunStep, validateStepArgs } from "./run-step";
 export type {
     ArgsOf,

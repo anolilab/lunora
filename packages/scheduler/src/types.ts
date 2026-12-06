@@ -48,10 +48,10 @@ export interface WorkflowReference<Params = Record<string, unknown>> {
 export type SchedulableReference<Args = unknown, Return = unknown> = FunctionReference<Exclude<FunctionKind, "stream">, Args, Return>;
 
 /** A cron job's target: either a one-shot function dispatch or a durable workflow start. */
-export type CronTarget = SchedulableReference | WorkflowReference;
+export type CronTarget = SchedulableReference | WorkflowReference<unknown>;
 
-/** The arguments a cron's target accepts: a workflow's inferred `params`, else an open record (function args aren't inferred). */
-export type CronTargetArgs<T extends CronTarget> = T extends WorkflowReference<infer Params> ? Params : Record<string, unknown>;
+/** The arguments a cron's target accepts: the same as {@link ScheduleTargetArgs} for a workflow, else an open record (function args aren't inferred). */
+export type CronTargetArgs<T extends CronTarget> = T extends WorkflowReference<unknown> ? ScheduleTargetArgs<T> : Record<string, unknown>;
 
 /**
  * The arguments a one-shot schedule target ({@link Scheduler.runAfter} /
@@ -60,12 +60,33 @@ export type CronTargetArgs<T extends CronTarget> = T extends WorkflowReference<i
  * {@link WorkflowReference}'s `params`, so scheduling a generated function
  * reference is arg-checked against that function's validator while scheduling a
  * workflow/agent is checked against its `params`.
+ *
+ * A workflow's params are the ones a caller passes to start it. A `defineWorkflow`
+ * definition passed directly carries those as `__paramsInput` — its `__params` is
+ * the handler side, which differs when its `params` schema transforms its input —
+ * while a generated reference carries them as `__params`. Keyed on the property's
+ * presence, because every object type satisfies an optional `__paramsInput` match.
+ *
+ * Narrowed to non-array objects, because that is all a scheduled start carries:
+ * codegen reads a cron's args only from an object literal, the scheduler stores
+ * absent or `null` args as `{}`, and the run's shard stamp spreads them. An
+ * untyped reference takes an open record.
  */
 export type ScheduleTargetArgs<T extends CronTarget> =
-    T extends WorkflowReference<infer Params> ? Params : T extends SchedulableReference ? ArgsOf<T> : Record<string, unknown>;
+    T extends WorkflowReference<unknown>
+        ? (
+              "__paramsInput" extends keyof T ? Exclude<T["__paramsInput" & keyof T], undefined> : T extends WorkflowReference<infer Params> ? Params : never
+          ) extends infer Args
+            ? unknown extends Args
+                ? Record<string, unknown>
+                : Exclude<Extract<Args, object>, ReadonlyArray<unknown>>
+            : never
+        : T extends SchedulableReference
+          ? ArgsOf<T>
+          : Record<string, unknown>;
 
 /** Narrow a {@link CronTarget} to a {@link WorkflowReference} by its runtime brand. */
-export const isWorkflowReference = (target: unknown): target is WorkflowReference =>
+export const isWorkflowReference = (target: unknown): target is WorkflowReference<unknown> =>
     typeof target === "object" && target !== null && (target as { isLunoraWorkflow?: unknown }).isLunoraWorkflow === true;
 
 /**

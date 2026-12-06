@@ -90,7 +90,7 @@ type CronScheduleKind = "daily" | "hourly" | "interval" | "monthly" | "weekly";
 ### `CronTarget` (type)
 
 ```ts
-type CronTarget = SchedulableReference | WorkflowReference;
+type CronTarget = SchedulableReference | WorkflowReference<unknown>;
 ```
 
 ### `CronTriggerOptions` (interface)
@@ -667,7 +667,7 @@ const isValidCronExpression: (schedule: string) => boolean;
 ### `isWorkflowReference` (const)
 
 ```ts
-const isWorkflowReference: (target: unknown) => target is WorkflowReference;
+const isWorkflowReference: (target: unknown) => target is WorkflowReference<unknown>;
 ```
 
 ### `resolveScheduleId` (const)
@@ -697,7 +697,7 @@ public API and is gated as one. Listed once per package, sorted by name.
 ### `CronTargetArgs` (type)
 
 ```ts
-type CronTargetArgs<T extends CronTarget> = T extends WorkflowReference<infer Params> ? Params : Record<string, unknown>;
+type CronTargetArgs<T extends CronTarget> = T extends WorkflowReference<unknown> ? ScheduleTargetArgs<T> : Record<string, unknown>;
 ```
 
 ### `SchedulableReference` (type)
@@ -709,5 +709,5 @@ type SchedulableReference<Args = unknown, Return = unknown> = FunctionReference<
 ### `ScheduleTargetArgs` (type)
 
 ```ts
-type ScheduleTargetArgs<T extends CronTarget> = T extends WorkflowReference<infer Params> ? Params : T extends SchedulableReference ? ArgsOf<T> : Record<string, unknown>;
+type ScheduleTargetArgs<T extends CronTarget> = T extends WorkflowReference<unknown> ? ("__paramsInput" extends keyof T ? Exclude<T["__paramsInput" & keyof T], undefined> : T extends WorkflowReference<infer Params> ? Params : never) extends (infer Args) ? unknown extends Args ? Record<string, unknown> : Exclude<Extract<Args, object>, ReadonlyArray<unknown>> : never : T extends SchedulableReference ? ArgsOf<T> : Record<string, unknown>;
 ```

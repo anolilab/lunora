@@ -13,6 +13,8 @@ import { defineStep } from "../../src/define-step";
 import { defineWorkflow } from "../../src/define-workflow";
 import LunoraWorkflow from "../../src/do";
 import type { WorkflowDefinition } from "../../src/types";
+import type { OrderParams, OrderParamsInput } from "../order-params-schema";
+import { orderParamsSchema } from "../order-params-schema";
 
 interface SmokeParams {
     orderId: string;
@@ -28,6 +30,7 @@ interface Env {
     WORKFLOW_DECLINE: Workflow<DeclineParams>;
     WORKFLOW_LAZY: Workflow<{ orderId: string }>;
     WORKFLOW_LAZY_FAIL: Workflow<Record<string, unknown>>;
+    WORKFLOW_PARAMS: Workflow<OrderParamsInput>;
     WORKFLOW_ROLLBACK_CONFIG: Workflow<Record<string, never>>;
     WORKFLOW_SMOKE: Workflow<SmokeParams>;
     WORKFLOW_TIMED_DECLINE: Workflow<DeclineParams>;
@@ -210,6 +213,25 @@ class LazyFailWorkflow extends LunoraWorkflow {
     }
 }
 
+/** How many times {@link paramsWorkflow}'s handler started. */
+const paramsLog = { runs: 0 };
+
+/** A workflow with a `params` schema: the handler returns the params it was handed. */
+const paramsWorkflow = defineWorkflow({
+    handler: async (context) => {
+        paramsLog.runs += 1;
+
+        return context.step.do("echo", () => Promise.resolve({ instanceId: context.event.instanceId, params: context.params }));
+    },
+    params: orderParamsSchema,
+});
+
+class ParamsWorkflow extends LunoraWorkflow<OrderParams, { instanceId: string; params: OrderParams }> {
+    public constructor(context: ConstructorParameters<typeof WorkflowEntrypoint>[0], env: Record<string, unknown>) {
+        super(context, env, paramsWorkflow, "paramsWorkflow");
+    }
+}
+
 const testWorker = {
     fetch(_request: Request, _env: Env): Response {
         return new Response("workflow-test-worker", { status: 200 });
@@ -253,6 +275,8 @@ export {
     LazyFailWorkflow,
     lazyLog,
     LazyWorkflow,
+    paramsLog,
+    ParamsWorkflow,
     RollbackConfigWorkflow,
     rollbackLog,
     SmokeWorkflow,

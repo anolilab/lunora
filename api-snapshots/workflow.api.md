@@ -245,13 +245,14 @@ type WorkflowBranchOutputs<B extends ReadonlyArray<WorkflowBranch>> = {
 ### `WorkflowConfig` (interface)
 
 ```ts
-interface WorkflowConfig<Params = Record<string, unknown>, Output = unknown> {
+interface WorkflowConfig<Params = Record<string, unknown>, Output = unknown, ParamsInput = Params> {
     defaultRetention?: WorkflowRetention;
     handler: WorkflowHandler<Params, Output>;
     limits?: {
         steps?: number;
     };
     name?: string;
+    params?: StandardSchemaV1<ParamsInput, Params>;
     schedules?: ReadonlyArray<string>;
 }
 ```
@@ -301,9 +302,10 @@ interface WorkflowCreateOptions<Params = Record<string, unknown>> {
 ### `WorkflowDefinition` (interface)
 
 ```ts
-interface WorkflowDefinition<Params = Record<string, unknown>, Output = unknown> extends WorkflowConfig<Params, Output> {
+interface WorkflowDefinition<Params = Record<string, unknown>, Output = unknown, ParamsInput = Params> extends WorkflowConfig<Params, Output, ParamsInput> {
     readonly __output?: Output;
     readonly __params?: Params;
+    readonly __paramsInput?: ParamsInput;
     readonly isLunoraWorkflow: true;
 }
 ```
@@ -761,7 +763,7 @@ const defineStep: <A extends StepArgsValidator, Result>(name: string, config: St
 ### `defineWorkflow` (const)
 
 ```ts
-const defineWorkflow: <Params = Record<string, unknown>, Output = unknown>(config: WorkflowConfig<Params, Output>) => WorkflowDefinition<Params, Output>;
+const defineWorkflow: <Params = Record<string, unknown>, Output = unknown, ParamsInput = Params>(config: WorkflowConfig<Params, Output, ParamsInput>) => WorkflowDefinition<Params, Output, ParamsInput>;
 ```
 
 ### `defineWorkflowEvent` (const)
@@ -800,6 +802,17 @@ const isWorkflowDefinition: (value: unknown) => value is WorkflowDefinition;
 const isWorkflowEventDefinition: (value: unknown) => value is WorkflowEventDefinition;
 ```
 
+### `resolveWorkflowParams` (const)
+
+```ts
+const resolveWorkflowParams: <Params>(options: {
+    exportName: string;
+    nonRetryableErrorClass?: NativeNonRetryableErrorConstructor;
+    payload: unknown;
+    schema?: StandardSchemaV1<unknown, Params>;
+}) => Promise<Readonly<Params>>;
+```
+
 ### `toNativeNonRetryableError` (const)
 
 ```ts
@@ -831,7 +844,7 @@ const workflowDefaultName: (exportName: string) => string;
 ```ts
 class LunoraWorkflow<Params = Record<string, unknown>, Output = unknown> extends WorkflowEntrypoint<Record<string, unknown>, Params> {
     #private;
-    constructor(context: ConstructorParameters<typeof WorkflowEntrypoint>[0], env: Record<string, unknown>, definition: WorkflowDefinition<Params, Output> | (() => Promise<WorkflowDefinition<Params, Output>>), exportName?: string);
+    constructor(context: ConstructorParameters<typeof WorkflowEntrypoint>[0], env: Record<string, unknown>, definition: EntrypointDefinition<Params, Output> | (() => Promise<EntrypointDefinition<Params, Output>>), exportName?: string);
     override run(event: Readonly<WorkflowEvent<Params>>, step: WorkflowStep): Promise<Output>;
 }
 ```
@@ -841,6 +854,14 @@ class LunoraWorkflow<Params = Record<string, unknown>, Output = unknown> extends
 Not exported, and reachable only through a signature above. Their members
 are part of that signature's meaning, so a change here is a change to the
 public API and is gated as one. Listed once per package, sorted by name.
+
+### `EntrypointDefinition` (type)
+
+```ts
+type EntrypointDefinition<Params, Output> = Omit<WorkflowDefinition<Params, Output, unknown>, "params"> & {
+    readonly params?: StandardSchemaV1<unknown, Params | null | undefined>;
+};
+```
 
 ### `RunContextOptions` (interface)
 
@@ -852,6 +873,7 @@ interface RunContextOptions<Params> {
     exports?: unknown;
     fetchImpl?: typeof fetch;
     nonRetryableErrorClass?: NativeNonRetryableErrorConstructor;
+    params?: Readonly<Params>;
     step: WorkflowStepLike;
 }
 ```

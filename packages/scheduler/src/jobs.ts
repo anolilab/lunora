@@ -345,7 +345,7 @@ const cronJobs = (): CronJobsBuilder => {
     const jobs: CronJob[] = [];
     const seen = new Set<string>();
 
-    const register = (name: string, cron: string, target: CronTarget, args: Record<string, unknown> | undefined): void => {
+    const register = (name: string, cron: string, target: CronTarget, args: unknown): void => {
         if (typeof name !== "string" || name.trim() === "") {
             throw new LunoraError("INTERNAL", `@lunora/scheduler: cron job name must be a non-empty string`);
         }
@@ -380,7 +380,9 @@ const cronJobs = (): CronJobsBuilder => {
         assertValidCronExpression(cron, `cron expression for job "${name}"`);
 
         seen.add(name);
-        jobs.push({ args: args ?? {}, cron, name, ...dispatchTarget });
+        // `CronTargetArgs` admits only an object for a typed target, and an untyped one
+        // keeps the open record it always had.
+        jobs.push({ args: (args ?? {}) as Record<string, unknown>, cron, name, ...dispatchTarget });
     };
 
     const builder: CronJobsBuilder = {

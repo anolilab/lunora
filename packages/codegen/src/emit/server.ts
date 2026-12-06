@@ -262,16 +262,16 @@ export type Env = CloudflareBindings;`;
     const workflowsTypeBlock = hasWorkflows
         ? `
 
-/** Params type carried by a \`defineWorkflow\` definition (its phantom \`__params\`). */
-type WorkflowParamsOf<Definition> = Definition extends { __params?: infer Params }
+/** Params a caller passes to \`create()\` (a \`defineWorkflow\` definition's phantom \`__paramsInput\`). */
+type WorkflowParamsInputOf<Definition> = Definition extends { __paramsInput?: infer Params }
     ? unknown extends Params
         ? Record<string, unknown>
-        : NonNullable<Params>
+        : Params
     : Record<string, unknown>;
 
 /** This project's declared workflows, addressable from \`ctx.workflows\` by their \`lunora/workflows.ts\` export name. */
 export interface LunoraWorkflows {
-${workflows.map((workflow) => `    get(name: ${JSON.stringify(workflow.exportName)}): WorkflowHandle<WorkflowParamsOf<typeof lunoraWorkflowDefinitions.${workflow.exportName}>>;`).join("\n")}
+${workflows.map((workflow) => `    get(name: ${JSON.stringify(workflow.exportName)}): WorkflowHandle<WorkflowParamsInputOf<typeof lunoraWorkflowDefinitions.${workflow.exportName}>>;`).join("\n")}
 }`
         : "";
     const workflowsOmit = hasWorkflows ? ` | "workflows"` : "";

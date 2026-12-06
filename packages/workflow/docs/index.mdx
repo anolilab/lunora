@@ -59,6 +59,46 @@ export const channelWelcome = defineWorkflow<
 - `handler`: the workflow body; receives the run context (below).
 - `name` (optional): override the deployed workflow name. Defaults to the
   kebab-cased export name (`orderPipeline` → `order-pipeline`).
+- `params` (optional): a Standard Schema for the instance params, checked when
+  each run starts (see below).
+
+### Validating params
+
+The type arguments above check params only where TypeScript sees the call. An
+instance started from Studio, the Cloudflare dashboard or the REST API, or with
+a payload from an older deploy, reaches the handler with whatever it was given.
+Pass `params` to check it at run start:
+
+```ts
+import { v } from "@lunora/values";
+
+export const channelWelcome = defineWorkflow({
+    params: v.object({ channelId: v.id("channels") }),
+    handler: async (context) => {
+        const { channelId } = context.params; // typed from the schema
+        // …
+    },
+});
+```
+
+Any [Standard Schema](https://standardschema.dev) works: a `v.*` validator,
+zod, valibot, arktype. Async validators are awaited. The handler gets the
+schema's output, so a default or a transform applies, and `create({ params })`
+is typed by the schema's input.
+
+A payload that fails errors the instance on its first attempt, before any step
+runs, with a `VALIDATION_ERROR` whose message lists each issue's path and
+message. A `ctx.parallel` branch
+that fails this way reports the error to its parent.
+
+Three rules follow from where the check runs:
+
+- **It re-runs on every replay.** The handler starts over after each sleep or
+  event wait, so a transform or default must be pure.
+- **Tightening a schema fails sleeping instances.** An instance created before
+  the deploy is checked against the new schema at its next wake.
+- **Scheduled starts carry no params.** A workflow with `schedules` needs a
+  schema that accepts an absent payload.
 
 ### The run context
 
@@ -67,7 +107,7 @@ function caller:
 
 | Member                 | What it is                                                                                                                        |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `context.params`       | The input passed to `.create({ params })`, typed as `Params`.                                                                     |
+| `context.params`       | The input passed to `.create({ params })`, typed as `Params`; the `params` schema's output when one is declared.                  |
 | `context.step`         | The durable-step API: `do` / `sleep` / `sleepUntil` / `waitForEvent`.                                                             |
 | `context.run`          | Call a Lunora function (`api.*`) by typed reference; `{ shardKey }` targets a shard, `{ dedupId }` overrides the replay-dedup id. |
 | `context.runStep`      | Run a reusable, schema-validated `defineStep` as a durable step (see below).                                                      |

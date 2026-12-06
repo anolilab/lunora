@@ -87,7 +87,7 @@ The handler context bundles:
 - `ctx.runStep(step, args, opts?)` — run a reusable, schema-validated `defineStep` as a durable step (see below).
 - `ctx.waitForEvent(event, opts?)` — hibernate until a declared `defineWorkflowEvent` arrives; resolves with its validated payload (see below).
 - `ctx.parallel([branch(name, params), …])` / `ctx.spawn(name, params)` — run declared child workflows as their own instances, awaiting their outputs (`parallel`) or not (`spawn`). Import `branch` from `@lunora/workflow`.
-- `ctx.event` / `ctx.params` — the triggering event and its payload.
+- `ctx.event` / `ctx.params` — the triggering event and its payload. Pass `params: <Standard Schema>` to `defineWorkflow` to check the payload when each run starts, whoever created the instance; a payload that fails errors the instance before any step runs, with a `VALIDATION_ERROR` listing the issues.
 - `ctx.env` — the Worker bindings.
 - `ctx.log` — a workflow-prefixed logger surfaced in `wrangler tail` / Studio.
 

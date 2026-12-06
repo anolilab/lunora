@@ -102,7 +102,7 @@ describe("emitApi", () => {
         expect(rendered).toContain('import type * as lunoraWorkflowDefinitions from "../workflows.js";');
         // Typed reference carries the inferred params.
         // eslint-disable-next-line no-secrets/no-secrets -- generated TS generic, not a credential
-        expect(rendered).toContain("digestPipeline: WorkflowReference<WorkflowParamsOf<typeof lunoraWorkflowDefinitions.digestPipeline>>;");
+        expect(rendered).toContain("digestPipeline: WorkflowReference<WorkflowParamsInputOf<typeof lunoraWorkflowDefinitions.digestPipeline>>;");
         // Runtime object carries the WORKFLOW_* binding + name.
         expect(rendered).toContain('digestPipeline: { isLunoraWorkflow: true, className: "DigestPipelineWorkflow", name: "digestPipeline" },');
         expect(rendered).toContain("export const workflows: WorkflowsRef = {");

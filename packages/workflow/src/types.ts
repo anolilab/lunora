@@ -8,6 +8,7 @@
  */
 
 import type { InferValidatorMap, Validator, ValidatorMap } from "@lunora/values";
+import type { StandardSchemaV1 } from "@standard-schema/spec";
 
 import type { ArgsOf, FunctionReference } from "../../../shared/function-reference";
 
@@ -603,8 +604,12 @@ export interface WorkflowRunContext<Params = Record<string, unknown>> {
 /** The workflow body. Receives a {@link WorkflowRunContext}, returns the output. */
 export type WorkflowHandler<Params = Record<string, unknown>, Output = unknown> = (context: WorkflowRunContext<Params>) => Output | Promise<Output>;
 
-/** Author-supplied config for `defineWorkflow`. */
-export interface WorkflowConfig<Params = Record<string, unknown>, Output = unknown> {
+/**
+ * Author-supplied config for `defineWorkflow`. `ParamsInput` is what a caller
+ * passes to `create()`; it differs from `Params` (what the handler reads) only
+ * when the `params` schema transforms its input, e.g. fills a default.
+ */
+export interface WorkflowConfig<Params = Record<string, unknown>, Output = unknown, ParamsInput = Params> {
     /**
      * How long finished instances keep their state and logs unless `create({
      * retention })` says otherwise — written to `exports.<Class>.default_retention`.
@@ -633,6 +638,20 @@ export interface WorkflowConfig<Params = Record<string, unknown>, Output = unkno
     name?: string;
 
     /**
+     * A Standard Schema (a Lunora `v.*` validator, zod, valibot, arktype, …) for
+     * the instance params, checked when each run starts — whoever created the
+     * instance: `ctx.workflows`, Studio, the Cloudflare dashboard or REST API.
+     * A failed check errors the instance with a `VALIDATION_ERROR` listing the
+     * issues, before any step runs; the handler receives the schema's output.
+     *
+     * The check runs again on every replay, so a transform or default must be
+     * pure, and tightening the schema fails a sleeping instance at its next wake.
+     * A `schedules` start carries no params, so a scheduled workflow's schema must
+     * accept an absent payload.
+     */
+    params?: StandardSchemaV1<ParamsInput, Params>;
+
+    /**
      * Cron expressions that each start a new instance with no params — written
      * to `exports.<Class>.schedules`, so no separate `scheduled()` handler is
      * needed. Five-field Cloudflare cron syntax (`"0 * * * *"`).
@@ -656,11 +675,17 @@ export interface WorkflowRetention {
  * config layer use to discover it. The phantom `__params` / `__output` carry
  * the inferred types to the generated `ctx.workflows` handle.
  */
-export interface WorkflowDefinition<Params = Record<string, unknown>, Output = unknown> extends WorkflowConfig<Params, Output> {
+export interface WorkflowDefinition<Params = Record<string, unknown>, Output = unknown, ParamsInput = Params> extends WorkflowConfig<
+    Params,
+    Output,
+    ParamsInput
+> {
     /** Phantom marker for the output type — never present at runtime. */
     readonly __output?: Output;
-    /** Phantom marker for the params type — never present at runtime. */
+    /** Phantom marker for the params type the handler reads — never present at runtime. */
     readonly __params?: Params;
+    /** Phantom marker for the params type a caller passes to `create()` — never present at runtime. */
+    readonly __paramsInput?: ParamsInput;
     /** Runtime brand check (see `isWorkflowDefinition`). */
     readonly isLunoraWorkflow: true;
 }

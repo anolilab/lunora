@@ -34,6 +34,14 @@ describe("createWorkflowRunContext", () => {
         vi.restoreAllMocks();
     });
 
+    it.each([null, undefined])("keeps resolved params of %s instead of decoding the raw payload", (resolved) => {
+        expect.assertions(1);
+
+        const context = createWorkflowRunContext({ env: {}, event: makeEvent(), exportName: "orderPipeline", params: resolved as never, step: makeStep() });
+
+        expect(context.params).toBe(resolved);
+    });
+
     it("decodes wire-form params, so a scheduled workflow sees real bigint and Date values", () => {
         expect.assertions(2);
 
