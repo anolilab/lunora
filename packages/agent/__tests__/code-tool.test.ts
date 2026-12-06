@@ -15,6 +15,7 @@ const DUPLICATE_ID_PATTERN = /duplicate code step id "dup"/u;
 const BOOM_PATTERN = /boom/u;
 const MAX_STEPS_PATTERN = /`maxSteps` must be a positive integer/u;
 const TOO_MANY_STEPS_PATTERN = /code_tool_too_many_steps — the script has 10 steps, over the cap of 3/u;
+const STRING_AMOUNT_PATTERN = /code step "a" input is invalid for tool "charge": .*#\/amount: Instance type "string"/u;
 const INVALID_STEP_INPUT_PATTERN = /code step "a" input is invalid for tool "charge": amount must be a number/u;
 const INHERITED_REF_PATTERNS = [/unknown result "constructor"/u, /unknown result "__proto__"/u, /unknown result "hasOwnProperty"/u];
 
@@ -238,6 +239,27 @@ describe(runToolScript, () => {
         await expect(
             runToolScript({ steps: [{ id: "a", input: { amount: "NaN-string", drop_table: true }, tool: "charge" }] }, tools, context, 4),
         ).rejects.toThrow(INVALID_STEP_INPUT_PATTERN);
+        expect(calls).toStrictEqual([]);
+    });
+
+    it("checks a step's input against a bare jsonSchema() tool, which the SDK has no validator for", async () => {
+        const calls: unknown[] = [];
+        const tools = {
+            charge: {
+                description: "charge",
+                execute: (input: unknown) => {
+                    calls.push(input);
+
+                    return "ok";
+                },
+                inputSchema: jsonSchema<{ amount: number }>({ properties: { amount: { type: "number" } }, required: ["amount"], type: "object" }),
+                isLunoraAgentTool: true,
+            } as AnyAgentTool,
+        };
+
+        await expect(runToolScript({ steps: [{ id: "a", input: { amount: "12" }, tool: "charge" }] }, tools, context, 4)).rejects.toThrow(
+            STRING_AMOUNT_PATTERN,
+        );
         expect(calls).toStrictEqual([]);
     });
 

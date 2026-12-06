@@ -4,6 +4,7 @@ import jsonSchema from "./json-schema";
 import isPositiveInteger from "./positive-integer";
 import { capToolOutputText, MAX_TOOL_OUTPUT_CHARS } from "./tool-output";
 import type { AgentToolContext, AgentToolDefinition, AnyAgentTool } from "./types";
+import { toolInputProblem } from "./validate-tool-input";
 
 /** Default cap on script steps so one code call can't fan out unboundedly. */
 const DEFAULT_MAX_STEPS = 16;
@@ -162,8 +163,9 @@ const resolveReferences = (value: unknown, results: Record<string, unknown>): un
  * TOP-LEVEL call to the same tool goes through the AI SDK's validation first.
  *
  * `asSchema(...).validate` is exactly what the SDK uses for that top-level
- * check, so the two paths accept and reject the same inputs — including the case
- * of a bare `jsonSchema(...)` with no validator, which neither path can check.
+ * check, so the two paths accept and reject the same inputs. A bare `jsonSchema(...)`
+ * with no validator, which the SDK cannot check, goes through the same JSON Schema
+ * check the loop applies to a top-level call.
  */
 const validatedStepInput = async (step: ToolScriptStep, tool: AnyAgentTool, input: unknown): Promise<unknown> => {
     // Imported here, not at module scope: the SDK's root pulls zod into the startup graph.
@@ -171,6 +173,12 @@ const validatedStepInput = async (step: ToolScriptStep, tool: AnyAgentTool, inpu
     const { validate } = asSchema(tool.inputSchema);
 
     if (validate === undefined) {
+        const problem = await toolInputProblem(tool.inputSchema, input);
+
+        if (problem !== undefined) {
+            throw new LunoraError("BAD_REQUEST", `@lunora/agent: code step "${step.id}" input is invalid for tool "${step.tool}": ${problem}`);
+        }
+
         return input;
     }
 

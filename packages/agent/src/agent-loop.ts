@@ -46,6 +46,7 @@ import type {
     AnyAgentTool,
     EnsureThreadOutcome,
 } from "./types";
+import { toolInputProblem } from "./validate-tool-input";
 
 /**
  * `AgentLoopOptions` is part of the experimental `@lunora/agent` API and may change without a major version bump.
@@ -690,6 +691,25 @@ const runToolCall = async (turnContext: TurnContext, call: AgentToolCall, turn: 
         return;
     }
 
+    // The AI SDK cannot check a bare `jsonSchema()` (no `validate`), so its arguments reach
+    // here unchecked — a non-string `query` would go straight into `execute`. Answered the
+    // way an `invalid` call is: a tool result the model reads next turn, `execute` never run.
+    // Before the approval prompt, so nobody is asked to approve a call that cannot run.
+    const inputProblem = await toolInputProblem(tool.inputSchema, call.input);
+
+    if (inputProblem !== undefined) {
+        await persist({
+            content: `Error: invalid input for tool "${call.name}" — it was not run. ${inputProblem}`,
+            messageKey,
+            role: "tool",
+            stepName,
+            toolCallId: call.id,
+            toolName: call.name,
+        });
+
+        return;
+    }
+
     // Ephemeral progress: tees onto the SAME live-only sink the token deltas
     // ride. A no-op when the runtime wired no sink (the durable default), and —
     // because it fires from inside the tool's memoized `step.do` below — never
@@ -775,12 +795,9 @@ const runToolCall = async (turnContext: TurnContext, call: AgentToolCall, turn: 
         ...(approvalScope === undefined ? {} : { approvalScope }),
     };
 
-    // The `invalid` branch above only fires for a tool whose `inputSchema`
-    // carries a `validate` — a bare `jsonSchema()` (every batteries-included
-    // tool here, and the documented `functionTool` shape) has none, and the AI
-    // SDK's `safeValidateTypes` waves an unvalidated schema straight through.
-    // So a type-wrong model argument does not arrive as `invalid`; it arrives as
-    // the dispatched function's own 400 thrown out of `execute`, and the SAME
+    // `toolInputProblem` above catches a type-wrong model argument for a bare `jsonSchema()`,
+    // but not what only the dispatched function knows (a path that must exist, a value out of
+    // range), which arrives as that function's own 400 thrown out of `execute`, and the SAME
     // 400 comes back on every retry. Recorded as a tool result the next turn can
     // read, exactly as an `invalid` call is, rather than burning the durable
     // step's retry budget re-dispatching it until the run fails. Only the

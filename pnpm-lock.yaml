@@ -3112,6 +3112,9 @@ importers:
       '@ai-sdk/provider-utils':
         specifier: catalog:ai
         version: 5.0.85(zod@4.6.7)
+      '@cfworker/json-schema':
+        specifier: catalog:mcp
+        version: 4.1.7
       '@lunora/ai':
         specifier: workspace:*
         version: link:../ai
