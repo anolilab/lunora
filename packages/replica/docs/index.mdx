@@ -186,6 +186,13 @@ type TodoEvents = typeof events._types;
 //   ^ { "todo.created": { id: string; title: string }; "todo.deleted": …; … }
 ```
 
+A factory runs a validator payload schema (anything exposing Standard Schema's
+`~standard.validate`, such as a `@lunora/values` validator) and **throws** when the payload does
+not match, so the event never reaches the log. A plain descriptor only types the payload and is not
+checked. Replay does not re-validate stored events: a log outlives its schema, and failing a replay
+on an old event would wedge every materializer reading it. Give a changed payload a new `version`
+so the reducer sees both shapes by type.
+
 ## EventLogDO (Durable Object)
 
 A Durable Object that persists events to DO SQLite storage.

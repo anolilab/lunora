@@ -22,6 +22,41 @@ const PROVIDER_OWNED_FIELDS = ["bytesWritten", "ETag", "id", "name", "size", "st
 const sameRecord = (a: FileRecord, b: FileRecord): boolean =>
     JSON.stringify({ ...a, modifiedAt: undefined }) === JSON.stringify({ ...b, modifiedAt: undefined });
 
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A byte count or offset: the provider uses these as write offsets and length limits. */
+const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
+/**
+ * Whether stored JSON has the shape the current code reads. A state written before a deploy that
+ * changed `UploadState` can parse cleanly and still lack a field the provider dereferences, which
+ * would otherwise surface as a `TypeError` mid-upload rather than a resumable error.
+ */
+const isUploadState = (value: unknown): value is UploadState => {
+    if (!isRecord(value) || !isRecord(value.file) || !isRecord(value.upload)) {
+        return false;
+    }
+
+    const { file, upload } = value;
+    const { createOnly, lock, parts, segments, uploadId } = upload;
+
+    return (
+        typeof file.id === "string" &&
+        typeof file.name === "string" &&
+        typeof file.status === "string" &&
+        // `create` always declares a size, so a state without one was not written by it.
+        isCount(file.size) &&
+        isCount(file.bytesWritten) &&
+        Array.isArray(parts) &&
+        parts.every((part) => isRecord(part) && typeof part.etag === "string" && isCount(part.partNumber) && part.partNumber > 0) &&
+        Array.isArray(segments) &&
+        segments.every((segment) => isRecord(segment) && typeof segment.key === "string" && isCount(segment.size)) &&
+        (uploadId === undefined || typeof uploadId === "string") &&
+        (createOnly === undefined || typeof createOnly === "boolean") &&
+        (lock === undefined || (isRecord(lock) && typeof lock.expiresAt === "number" && typeof lock.token === "string"))
+    );
+};
+
 interface StoredState {
     etag: string;
     state: UploadState;
@@ -63,23 +98,56 @@ class R2UploadStateStore extends MetaStorage {
         return `${this.currentPrefix()}${id}/`;
     }
 
+    /**
+     * The stored state, or `undefined` when there is none or it is unreadable (not JSON, not the
+     * current shape, or carrying another upload's id). Unusable state is treated as absent so a
+     * resume answers `FILE_NOT_FOUND` and the client restarts the upload, instead of continuing on a
+     * shape the provider cannot trust.
+     */
     public async read(id: string): Promise<StoredState | undefined> {
-        const object = await this.bucket.get(this.getMetaName(id));
+        const loaded = await this.load(id);
 
-        if (object === null) {
-            return undefined;
-        }
-
-        const body = await object.text();
-
-        return { etag: object.etag, state: JSON.parse(body) as UploadState };
+        return loaded?.state === undefined ? undefined : { etag: loaded.etag, state: loaded.state };
     }
 
-    /** Write a new upload's state, only if no state exists under its id yet. Answers whether it did. */
+    /**
+     * Write a new upload's state, only if no readable state exists under its id yet. Answers whether it
+     * did. An object that exists but is unreadable is replaced (on the etag read), so a named upload can
+     * restart after its state was left unusable; a readable one is never overwritten.
+     */
     public async create(id: string, state: UploadState): Promise<boolean> {
-        const stored = await this.bucket.put(this.getMetaName(id), JSON.stringify(state), { onlyIf: { etagDoesNotMatch: "*" } });
+        const key = this.getMetaName(id);
+        const body = JSON.stringify(state);
 
-        return stored !== null;
+        for (let attempt = 0; attempt < CAS_ATTEMPTS; attempt += 1) {
+            // eslint-disable-next-line no-await-in-loop -- each attempt re-reads what the previous one lost to
+            const created = await this.bucket.put(key, body, { onlyIf: { etagDoesNotMatch: "*" } });
+
+            if (created !== null) {
+                return true;
+            }
+
+            // eslint-disable-next-line no-await-in-loop -- see above
+            const existing = await this.load(id);
+
+            // Gone between the two calls: the create-only put goes again.
+            if (existing === undefined) {
+                continue;
+            }
+
+            if (existing.state !== undefined) {
+                return false;
+            }
+
+            // eslint-disable-next-line no-await-in-loop -- see above
+            const replaced = await this.bucket.put(key, body, { onlyIf: { etagMatches: existing.etag } });
+
+            if (replaced !== null) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Write `state` only if the stored object still carries `etag`. Answers the new etag, or `undefined` when it lost. */
@@ -159,6 +227,27 @@ class R2UploadStateStore extends MetaStorage {
 
     public override async delete(id: string): Promise<void> {
         await this.bucket.delete(this.getMetaName(id));
+    }
+
+    private async load(id: string): Promise<{ etag: string; state: UploadState | undefined } | undefined> {
+        const object = await this.bucket.get(this.getMetaName(id));
+
+        if (object === null) {
+            return undefined;
+        }
+
+        // Read outside the parse guard: a failed body read is a storage fault, not a missing upload.
+        const body = await object.text();
+        let parsed: unknown;
+
+        try {
+            parsed = JSON.parse(body);
+        } catch {
+            return { etag: object.etag, state: undefined };
+        }
+
+        // A state stored under another id would lease and write against a key it does not own.
+        return { etag: object.etag, state: isUploadState(parsed) && parsed.file.id === id ? parsed : undefined };
     }
 }
 

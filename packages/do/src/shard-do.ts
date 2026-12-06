@@ -9266,24 +9266,48 @@ abstract class ShardDO {
         // `onConnect` lifecycle hooks under the socket's verified identity.
         let attachment = this.readAttachmentCopy(ws);
 
-        // Verified before `identity` is sent, so a refused socket learns nothing
-        // about who it is. Only an unauthenticated socket reaches this check.
-        if (attachment.authenticated === false) {
-            // A connect past the deadline closes with the deadline reason, not the refusal: the sweep
-            // would have closed this socket, and the client reads only the reason to tell them apart.
-            if (attachment.pendingSince !== undefined && attachment.pendingSince + PENDING_CONNECT_DEADLINE_MS <= Date.now()) {
-                this.dropLiveSocket(attachment.connectionId);
+        // A connect past the deadline closes with the deadline reason, not a refusal, whatever the
+        // frame holds: the sweep would have closed this socket, and the client reads only the reason
+        // to tell them apart.
+        if (
+            attachment.authenticated === false &&
+            attachment.pendingSince !== undefined &&
+            attachment.pendingSince + PENDING_CONNECT_DEADLINE_MS <= Date.now()
+        ) {
+            this.dropLiveSocket(attachment.connectionId);
 
-                // A half-closed peer can make close throw; that must not escape as a socket error.
-                try {
-                    ws.close?.(4003, "connect deadline");
-                } catch {
-                    /* socket already gone */
-                }
+            // A half-closed peer can make close throw; that must not escape as a socket error.
+            try {
+                ws.close?.(4003, "connect deadline");
+            } catch {
+                /* socket already gone */
+            }
+
+            return;
+        }
+
+        // `context` and `clientId` are client-supplied and reach app hooks typed as a record / string,
+        // so the type is checked here; the id is held on the attachment, so it is length-capped too.
+        // Refused before anything is stored, with nothing sent that reveals who the socket is.
+        if (
+            (envelope.context !== undefined && !isPlainObject(envelope.context)) ||
+            (envelope.clientId !== undefined &&
+                (typeof envelope.clientId !== "string" || envelope.clientId.length === 0 || envelope.clientId.length > MAX_LIVE_CONTROL_KEY_LENGTH))
+        ) {
+            if (attachment.authenticated === false) {
+                this.refusePendingSocket(ws);
 
                 return;
             }
 
+            this.sendFrame(ws, JSON.stringify({ message: "invalid connect frame", type: "error" }), "control");
+
+            return;
+        }
+
+        // Verified before `identity` is sent, so a refused socket learns nothing
+        // about who it is. Only an unauthenticated socket reaches this check.
+        if (attachment.authenticated === false) {
             const expectedBearer = ((this.env ?? {}) as { LUNORA_WS_BEARER?: string }).LUNORA_WS_BEARER;
 
             if (expectedBearer === undefined || typeof envelope.token !== "string" || !constantTimeEqual(envelope.token, expectedBearer)) {
