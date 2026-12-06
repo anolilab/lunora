@@ -14,6 +14,15 @@ const schemaReturning = (result: StandardSchemaV1.Result<unknown> | Promise<Stan
     return { "~standard": { validate: () => result, vendor: "lunora-test", version: 1 } };
 };
 
+/** Accepts only `{ n }`, rejecting any extra key the way a strict object schema does. */
+const strict: StandardSchemaV1<unknown, { n: number }> = {
+    "~standard": {
+        validate: (value) => (Object.keys(value as object).length === 1 ? { value: value as { n: number } } : { issues: [{ message: "Unrecognized key" }] }),
+        vendor: "lunora-test",
+        version: 1,
+    },
+};
+
 const failureOf = async (promise: Promise<unknown>): Promise<Error> => {
     try {
         await promise;
@@ -140,14 +149,6 @@ describe(resolveWorkflowParams, () => {
     it("removes the ctx.parallel branch marker before the schema sees the payload", async () => {
         expect.assertions(1);
 
-        const strict: StandardSchemaV1<unknown, { n: number }> = {
-            "~standard": {
-                validate: (value) =>
-                    Object.keys(value as object).length === 1 ? { value: value as { n: number } } : { issues: [{ message: "Unrecognized key" }] },
-                vendor: "lunora-test",
-                version: 1,
-            },
-        };
         const payload = { [BRANCH_MARKER_KEY]: { eventType: "lunora:branch:x", index: 0, parentClassName: "ParentWorkflow", parentId: "p" }, n: 1 };
 
         await expect(resolveWorkflowParams({ exportName: "child", payload, schema: strict })).resolves.toStrictEqual({ n: 1 });
@@ -162,15 +163,6 @@ describe(resolveWorkflowParams, () => {
 
     it("leaves a malformed branch marker for a strict schema to reject", async () => {
         expect.assertions(1);
-
-        const strict: StandardSchemaV1<unknown, { n: number }> = {
-            "~standard": {
-                validate: (value) =>
-                    Object.keys(value as object).length === 1 ? { value: value as { n: number } } : { issues: [{ message: "Unrecognized key" }] },
-                vendor: "lunora-test",
-                version: 1,
-            },
-        };
 
         await expect(resolveWorkflowParams({ exportName: "child", payload: { [BRANCH_MARKER_KEY]: "invalid", n: 1 }, schema: strict })).rejects.toThrow(
             "Unrecognized key",
