@@ -49,7 +49,7 @@
  * arguments are the same declaration.
  */
 import { LunoraError } from "@lunora/errors";
-import type { ColumnValidator, Infer, Validator } from "@lunora/values";
+import type { ColumnValidator, Infer, InferInput, Validator } from "@lunora/values";
 import { optionalInner, v } from "@lunora/values";
 
 import type { ColumnWhere, OrderBy, QueryArgs, WhereOperators } from "./data-model";
@@ -94,6 +94,11 @@ type ListWhere<F> = {
     [K in keyof F]?: ColumnWhere<Infer<NonNullable<F[K]>>>;
 };
 
+/** {@link ListWhere} as a caller sends it: each operand is what its filter validator accepts, before it parses. */
+type ListWhereInput<F> = {
+    [K in keyof F]?: ColumnWhere<InferInput<NonNullable<F[K]>>>;
+};
+
 /** One `orderBy` entry. `direction` defaults to `"asc"`. */
 interface ListOrderByEntry<O extends string> {
     direction?: "asc" | "desc";
@@ -136,7 +141,7 @@ interface ListArgsValidators<F, O extends string> {
     cursor: ColumnValidator<null | number | string | undefined, null | number | string | undefined>;
     limit: ColumnValidator<number | undefined, number | undefined>;
     orderBy: ColumnValidator<ListOrderByEntry<O>[] | undefined, ListOrderByEntry<O>[] | undefined>;
-    where: ColumnValidator<ListWhere<F> | undefined, ListWhere<F> | undefined>;
+    where: ColumnValidator<ListWhere<F> | undefined, ListWhereInput<F> | undefined, ListWhereInput<F> | undefined>;
 }
 
 interface ListArgsSpec<TDocument, F, O extends string> {

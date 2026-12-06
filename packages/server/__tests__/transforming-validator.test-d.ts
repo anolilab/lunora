@@ -5,6 +5,8 @@
  * receive, so its schema must accept its own output and a transforming one is
  * rejected; a live topic's key travels as a string, so its validator must take one.
  */
+import type { InferInput } from "@lunora/values";
+
 import type { WorkflowEventDefinition } from "../src/index";
 import { defineListArgs, defineLiveStream, v } from "../src/index";
 
@@ -48,7 +50,11 @@ const check = (): unknown[] => {
     type ScoreWhere = NonNullable<NonNullable<Parameters<typeof list.toQueryArgs>[0]["where"]>["score"]>;
     const whereTakesTheOutput: Assert<Equal<Extract<ScoreWhere, number | string>, number>> = true;
 
-    return [stream, event, list, whereTakesTheOutput];
+    // A caller sends what the filter validator accepts: the numeric string it parses, not the number it produces.
+    type ScoreWhereInput = NonNullable<NonNullable<InferInput<typeof list.args.where>>["score"]>;
+    const callerSendsTheInput: Assert<Equal<Extract<ScoreWhereInput, number | string>, string>> = true;
+
+    return [stream, event, list, whereTakesTheOutput, callerSendsTheInput];
 };
 
 export default check;
