@@ -9,7 +9,7 @@
  */
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 
-import type { Infer, InferInput, InferValidatorMap, InferValidatorMapInput } from "../src/index";
+import type { Infer, InferInput, InferInsert, InferValidatorMap, InferValidatorMapInput, InsertShape } from "../src/index";
 import { v } from "../src/index";
 import type { Assert, Equal, Extends } from "./__helpers__/type-assert";
 
@@ -54,7 +54,34 @@ const args = { nested, note: v.optional(v.string()) };
 type _MapInput = Assert<Same<InferValidatorMapInput<typeof args>, { nested: { post: PostInput; tags: PostInput[] }; note?: string }>>;
 type _MapOutput = Assert<Same<InferValidatorMap<typeof args>, { nested: { post: PostOutput; tags: PostOutput[] }; note?: string }>>;
 
+// A write supplies the input too: the store parses a `v.from` column wherever it sits.
+type _ObjectInsert = Assert<Same<InferInsert<typeof nested>, { post: PostInput; tags: PostInput[] }>>;
+type _UnionInsert = Assert<Equal<InferInsert<typeof wrapped>, PostInput | Record<string, PostInput> | undefined>>;
+type _PartialInsert = Assert<Equal<InferInsert<(typeof partial)["post"]>, PostInput | undefined>>;
+
+// A schema that fills `undefined` itself leaves the column optional on insert, and the store fills it.
+declare const defaultedSchema: StandardSchemaV1<string | undefined, string>;
+
+const columns = { label: v.string(), status: v.from(defaultedSchema) };
+
+type _DefaultedInsert = Assert<Same<InsertShape<typeof columns>, { label: string; status?: string }>>;
+
 // A native validator has one side: its input is its output.
 type _NativeInput = Assert<Equal<InferInput<ReturnType<typeof v.string>>, string>>;
 
-export type { _FromInput, _FromOutput, _MapInput, _MapOutput, _NativeInput, _ObjectInput, _ObjectOutput, _PartialInput, _UnionInput, _UnionOutput };
+export type {
+    _DefaultedInsert,
+    _FromInput,
+    _FromOutput,
+    _MapInput,
+    _MapOutput,
+    _NativeInput,
+    _ObjectInput,
+    _ObjectInsert,
+    _ObjectOutput,
+    _PartialInput,
+    _PartialInsert,
+    _UnionInput,
+    _UnionInsert,
+    _UnionOutput,
+};

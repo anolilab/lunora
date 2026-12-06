@@ -114,10 +114,12 @@ idempotent.
 </Callout>
 
 <Callout type="warn">
-    `v.from(...)` works both as `query`/`mutation`/`action` args and as a `defineTable` column; the Standard Schema runs on every write. A column is stored by
-    the value's runtime type — a scalar verbatim (typed plain text on a `.global()` table), an object or array JSON-encoded — so a stored string that itself
-    looks like JSON is ambiguous on read. `@lunora/seed` cannot invent a conforming value, so it refuses to seed such a column. The wrapped `validate` must be
-    synchronous; an async result throws.
+    `v.from(...)` works both as `query`/`mutation`/`action` args and as a `defineTable` column; the Standard Schema runs on every write. A write supplies what
+    the schema accepts and the row stores what it returns. An insert or replace that leaves the column out stores the schema's answer to `undefined`, so a
+    `.default()` in the schema fills it and the generated insert type makes that key optional; a patch leaves it as stored. A column is stored by the value's
+    runtime type — a scalar verbatim (typed plain text on a `.global()` table), an object or array JSON-encoded — so a stored string that itself looks like JSON
+    is ambiguous on read. `@lunora/seed` cannot invent a conforming value, so it refuses to seed such a column. The wrapped `validate` must be synchronous; an
+    async result throws.
 </Callout>
 
 ## Column modifiers

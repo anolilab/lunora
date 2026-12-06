@@ -427,9 +427,10 @@ const unwrapOptional = (validator: ValidatorIR): ValidatorIR => (validator.kind 
 
 /**
  * Render an `Insert_<table>` interface: the document shape as accepted by
- * `ctx.db.<table>.insert(...)`. System fields (`_id`, `_creationTime`) are
- * always optional (minted by the runtime); user fields follow
- * {@link isOptionalOnInsert}.
+ * `ctx.db.<table>.insert(...)`, typed by what a `v.from` schema accepts, since
+ * the store parses it. System fields (`_id`, `_creationTime`) are always optional
+ * (minted by the runtime); user fields follow {@link isOptionalOnInsert}, plus a
+ * `v.from` column whose schema accepts `undefined`.
  */
 const renderInsertInterface = (table: TableIR): string => {
     assertIdentifier(table.name, "table name");
@@ -437,10 +438,12 @@ const renderInsertInterface = (table: TableIR): string => {
     const fields = Object.entries(table.shape)
         .map(([fieldName, validator]) => {
             const inner = unwrapOptional(validator);
-            const type = validatorToType(inner);
+            const type = validatorToType(inner, "input");
             const propertyKey = renderPropertyKey(fieldName);
+            // The store fills such a column from its schema's default.
+            const optional = isOptionalOnInsert(validator) || (inner.kind === "from" && inner.inputAcceptsUndefined === true);
 
-            return isOptionalOnInsert(validator) ? `    ${propertyKey}?: ${type};` : `    ${propertyKey}: ${type};`;
+            return optional ? `    ${propertyKey}?: ${type};` : `    ${propertyKey}: ${type};`;
         })
         .join("\n");
     const body = fields ? `\n${fields}\n` : "";

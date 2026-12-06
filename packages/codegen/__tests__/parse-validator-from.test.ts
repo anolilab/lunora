@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import discoverFunctions from "../src/discover/functions";
 import resolveStandardSchemaType from "../src/discover/functions/resolve-standard-schema-type";
-import { renderArgsType, validatorToType } from "../src/emit/shared";
+import { renderArgsType, renderInsertInterface, validatorToType } from "../src/emit/shared";
 import { setStandardTypeResolver } from "../src/parse-validator";
 
 let workdir: string;
@@ -175,6 +175,37 @@ describe("v.from() in codegen", () => {
         // A caller may omit both; the handler sees `title` filled in by the default.
         expect(renderArgsType(args)).toBe("{ maybe?: number | undefined; title?: string | undefined }");
         expect(validatorToType({ kind: "object", shape: args })).toBe("{ maybe?: number | undefined; title: string }");
+    });
+
+    it("types an insert by what the schema accepts, and lets it omit a column the store fills", () => {
+        expect.assertions(1);
+
+        const post = { inputTsType: "{ draft?: boolean }", kind: "from", tsType: "{ draft: boolean }" } as const;
+        const status = { inputAcceptsUndefined: true, inputTsType: "string | undefined", kind: "from", tsType: "string" } as const;
+        const shape = { post, posts: { inner: post, kind: "array" }, status } as const;
+
+        expect(
+            renderInsertInterface({
+                indexes: [],
+                name: "posts",
+                rankIndexes: [],
+                relations: [],
+                searchIndexes: [],
+                shape,
+                shardMode: "root",
+                vectorIndexes: [],
+            }),
+        ).toBe(
+            [
+                "export interface Insert_posts {",
+                '    _id?: Id<"posts">;',
+                "    _creationTime?: number;",
+                "    post: { draft?: boolean };",
+                "    posts: Array<{ draft?: boolean }>;",
+                "    status?: string | undefined;",
+                "}",
+            ].join("\n"),
+        );
     });
 
     it("stays on `unknown` when the wrapped schema declares no ~standard.types", () => {

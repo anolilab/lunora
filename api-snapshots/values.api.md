@@ -12,7 +12,7 @@ here is a public-API change and must be reviewed as one (SemVer applies).
 ### `ArrayColumnValidator` (interface)
 
 ```ts
-interface ArrayColumnValidator<TItem, TItemInput = TItem> extends ColumnValidator<TItem[], TItem[], TItemInput[]> {
+interface ArrayColumnValidator<TItem, TItemInput = TItem> extends ColumnValidator<TItem[], TItemInput[], TItemInput[]> {
     max: (max: number) => ArrayColumnValidator<TItem, TItemInput>;
     min: (min: number) => ArrayColumnValidator<TItem, TItemInput>;
 }
@@ -197,7 +197,7 @@ interface NumberColumnValidator extends ColumnValidator<number, number> {
 ### `ObjectColumnValidator` (interface)
 
 ```ts
-interface ObjectColumnValidator<T, I = T> extends ColumnValidator<T, T, I> {
+interface ObjectColumnValidator<T, I = T> extends ColumnValidator<T, I, I> {
     strip: () => ObjectColumnValidator<T, I>;
 }
 ```
@@ -494,7 +494,7 @@ type OptionalizeShape<M> = {
 
 ```ts
 type PartialShape<S extends ObjectShape> = {
-    [K in keyof S]: ColumnValidator<Infer<S[K]> | undefined, Infer<S[K]> | undefined, InferInput<S[K]> | undefined>;
+    [K in keyof S]: ColumnValidator<Infer<S[K]> | undefined, InferInput<S[K]> | undefined, InferInput<S[K]> | undefined>;
 };
 ```
 
@@ -579,7 +579,7 @@ const objectValidator: <S extends ObjectShape>(shape: S, stripUnknown?: boolean)
 ### `optional` (const)
 
 ```ts
-const optional: <V extends Validator>(inner: V) => ColumnValidator<Infer<V> | undefined, Infer<V> | undefined, InferInput<V> | undefined>;
+const optional: <V extends Validator>(inner: V) => ColumnValidator<Infer<V> | undefined, InferInput<V> | undefined, InferInput<V> | undefined>;
 ```
 
 ### `partial` (const)
@@ -591,7 +591,7 @@ const partial: <S extends ObjectShape>(shape: S) => PartialShape<S>;
 ### `record` (const)
 
 ```ts
-const record: <K extends Validator<string, unknown>, V extends Validator>(keyValidator: K, valueValidator: V) => ColumnValidator<Record<Infer<K>, Infer<V>>, Record<Infer<K>, Infer<V>>, Record<Infer<K>, InferInput<V>>>;
+const record: <K extends Validator<string, unknown>, V extends Validator>(keyValidator: K, valueValidator: V) => ColumnValidator<Record<Infer<K>, Infer<V>>, Record<Infer<K>, InferInput<V>>, Record<Infer<K>, InferInput<V>>>;
 ```
 
 ### `sensitive` (const)
@@ -621,5 +621,5 @@ const timestamp: () => TimestampColumnValidator;
 ### `union` (const)
 
 ```ts
-const union: <Vs extends ReadonlyArray<Validator>>(...members: Vs) => ColumnValidator<Infer<Vs[number]>, Infer<Vs[number]>, InferInput<Vs[number]>>;
+const union: <Vs extends ReadonlyArray<Validator>>(...members: Vs) => ColumnValidator<Infer<Vs[number]>, InferInput<Vs[number]>, InferInput<Vs[number]>>;
 ```

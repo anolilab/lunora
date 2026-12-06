@@ -290,7 +290,7 @@ interface NumberColumnValidator extends ColumnValidator<number, number> {
 /**
  * A {@link ColumnValidator} for `v.object(...)`, carrying the `.strip()` opt-out.
  */
-interface ObjectColumnValidator<T, I = T> extends ColumnValidator<T, T, I> {
+interface ObjectColumnValidator<T, I = T> extends ColumnValidator<T, I, I> {
     /**
      * Drop keys this shape does not declare, even under `.output()`.
      *
@@ -306,7 +306,7 @@ interface ObjectColumnValidator<T, I = T> extends ColumnValidator<T, T, I> {
  * A {@link ColumnValidator} for `v.array(...)` with ergonomic length-refinement
  * shortcuts — see {@link StringColumnValidator} for the delegation pattern.
  */
-interface ArrayColumnValidator<TItem, TItemInput = TItem> extends ColumnValidator<TItem[], TItem[], TItemInput[]> {
+interface ArrayColumnValidator<TItem, TItemInput = TItem> extends ColumnValidator<TItem[], TItemInput[], TItemInput[]> {
     /** Require at most `max` items (`maxItems`). */
     max: (max: number) => ArrayColumnValidator<TItem, TItemInput>;
     /** Require at least `min` items (`minItems`). */
@@ -1221,7 +1221,7 @@ const RECORD_KEY_PLACEHOLDER = "<key>";
 const record = <K extends Validator<string, unknown>, V extends Validator>(
     keyValidator: K,
     valueValidator: V,
-): ColumnValidator<Record<Infer<K>, Infer<V>>, Record<Infer<K>, Infer<V>>, Record<Infer<K>, InferInput<V>>> => {
+): ColumnValidator<Record<Infer<K>, Infer<V>>, Record<Infer<K>, InferInput<V>>, Record<Infer<K>, InferInput<V>>> => {
     // A record whose key or value tree holds a sensitive field: its keys are caller
     // text that can carry the secret, so they are kept out of the path and out of the
     // key's own diagnostic. Parsing the key through `sensitive` withholds its literal
@@ -1334,7 +1334,7 @@ const literalShortcutOf = (member: InternalValidator<unknown>): unknown => {
     return member.kind === "literal" && (meta?.column as ColumnMeta | undefined)?.notNull !== false ? meta?.value : NO_SHORTCUT;
 };
 
-const union = <Vs extends ReadonlyArray<Validator>>(...members: Vs): ColumnValidator<Infer<Vs[number]>, Infer<Vs[number]>, InferInput<Vs[number]>> => {
+const union = <Vs extends ReadonlyArray<Validator>>(...members: Vs): ColumnValidator<Infer<Vs[number]>, InferInput<Vs[number]>, InferInput<Vs[number]>> => {
     if (members.length === 0) {
         throw new LunoraError("INTERNAL", "v.union requires at least one member");
     }
@@ -1403,7 +1403,7 @@ const union = <Vs extends ReadonlyArray<Validator>>(...members: Vs): ColumnValid
     );
 };
 
-const optional = <V extends Validator>(inner: V): ColumnValidator<Infer<V> | undefined, Infer<V> | undefined, InferInput<V> | undefined> => {
+const optional = <V extends Validator>(inner: V): ColumnValidator<Infer<V> | undefined, InferInput<V> | undefined, InferInput<V> | undefined> => {
     const innerInternal = toInternal(inner as Validator<Infer<V>>);
 
     return asColumn(
@@ -1417,7 +1417,7 @@ const optional = <V extends Validator>(inner: V): ColumnValidator<Infer<V> | und
 
 /** Every member of a shape made optional — the result of {@link partial}. */
 type PartialShape<S extends ObjectShape> = {
-    [K in keyof S]: ColumnValidator<Infer<S[K]> | undefined, Infer<S[K]> | undefined, InferInput<S[K]> | undefined>;
+    [K in keyof S]: ColumnValidator<Infer<S[K]> | undefined, InferInput<S[K]> | undefined, InferInput<S[K]> | undefined>;
 };
 
 /**
