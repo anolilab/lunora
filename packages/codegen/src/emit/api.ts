@@ -82,8 +82,8 @@ const renderSchedulerReferences = (workflows: ReadonlyArray<WorkflowIR>, agents:
     // `AgentRunInput`), so it is emitted only when workflows are declared.
     if (workflows.length > 0) {
         block += `
-/** Params type carried by a \`defineWorkflow\` definition (its phantom \`__params\`). */
-type WorkflowParamsOf<Definition> = Definition extends { __params?: infer Params } ? (unknown extends Params ? Record<string, unknown> : Params) : Record<string, unknown>;
+/** Params a caller passes to start a \`defineWorkflow\` definition (its phantom \`__paramsInput\`). */
+type WorkflowParamsOf<Definition> = Definition extends { __paramsInput?: infer Params } ? (unknown extends Params ? Record<string, unknown> : Params) : Record<string, unknown>;
 `;
     }
 

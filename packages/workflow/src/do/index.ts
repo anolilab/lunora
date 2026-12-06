@@ -12,6 +12,7 @@ import { NonRetryableError } from "cloudflare:workflows";
 
 import { convertNonRetryableError } from "../errors";
 import { errorOutcome, extractBranchMarker, okOutcome, signalBranchParentSafe, stripBranchMarker } from "../fan-out";
+import { parseWorkflowParams } from "../parse-params";
 import { createWorkflowRunContext } from "../run-context";
 import type { WorkflowDefinition, WorkflowStepLike } from "../types";
 
@@ -41,12 +42,12 @@ class LunoraWorkflow<Params = Record<string, unknown>, Output = unknown> extends
      * on the first `run`, not at isolate startup: nothing on a `WorkflowEntrypoint` reads
      * the definition before `run`, and `run` is async and replays from the top.
      */
-    #definition: WorkflowDefinition<Params, Output> | (() => Promise<WorkflowDefinition<Params, Output>>);
+    #definition: WorkflowDefinition<Params, Output, unknown> | (() => Promise<WorkflowDefinition<Params, Output, unknown>>);
 
     public constructor(
         context: ConstructorParameters<typeof WorkflowEntrypoint>[0],
         env: Record<string, unknown>,
-        definition: WorkflowDefinition<Params, Output> | (() => Promise<WorkflowDefinition<Params, Output>>),
+        definition: WorkflowDefinition<Params, Output, unknown> | (() => Promise<WorkflowDefinition<Params, Output, unknown>>),
         exportName?: string,
     ) {
         super(context, env);
@@ -64,14 +65,19 @@ class LunoraWorkflow<Params = Record<string, unknown>, Output = unknown> extends
         const marker = extractBranchMarker(event.payload);
         const handlerEvent = marker ? ({ ...event, payload: stripBranchMarker(event.payload) } as Readonly<WorkflowEvent<Params>>) : event;
 
-        const context = createWorkflowRunContext<Params>({
-            env: this.env,
-            exports: this.ctx.exports,
-            event: handlerEvent,
-            exportName: this.#lunoraName,
-            nonRetryableErrorClass: NonRetryableError,
-            step: nativeStep,
-        });
+        const contextFor = (runEvent: Readonly<WorkflowEvent<Params>>) =>
+            createWorkflowRunContext<Params>({
+                env: this.env,
+                exports: this.ctx.exports,
+                event: runEvent,
+                exportName: this.#lunoraName,
+                nonRetryableErrorClass: NonRetryableError,
+                step: nativeStep,
+            });
+
+        // Built from the raw payload first so the `catch` below has a logger even
+        // when the params check is what fails.
+        let context = contextFor(handlerEvent);
 
         let output: Output;
 
@@ -81,6 +87,14 @@ class LunoraWorkflow<Params = Record<string, unknown>, Output = unknown> extends
             // a `ctx.parallel` parent waiting out its `waitForEvent` timeout.
             if (typeof this.#definition === "function") {
                 this.#definition = await this.#definition();
+            }
+
+            // Inside the `try`, like the loader: a rejected payload must still signal a
+            // `ctx.parallel` parent. It re-runs on every replay, outside any step.
+            if (this.#definition.params !== undefined) {
+                const payload = (await parseWorkflowParams(this.#definition.params, handlerEvent.payload, this.#lunoraName)) as Readonly<Params>;
+
+                context = contextFor({ ...handlerEvent, payload });
             }
 
             output = await this.#definition.handler(context);

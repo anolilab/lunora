@@ -6480,6 +6480,9 @@ importers:
       '@lunora/wire':
         specifier: ^1.0.0-alpha.8
         version: link:../wire
+      '@standard-schema/spec':
+        specifier: catalog:types
+        version: 1.1.0
     devDependencies:
       '@cloudflare/vitest-plugin':
         specifier: catalog:cloudflare

@@ -4,6 +4,7 @@
  * imports — so codegen and `@lunora/config` derive class names and workflow
  * names from the exact same logic the runtime uses (mirrors `defineContainer`).
  */
+import { isStandardSchema } from "./parse-params";
 import type { WorkflowConfig, WorkflowDefinition } from "./types";
 
 /**
@@ -67,9 +68,12 @@ const workflowSettingsProblem = (config: Pick<WorkflowConfig, "defaultRetention"
  * ```ts
  * // lunora/workflows.ts
  * import { defineWorkflow } from "@lunora/workflow";
+ * import { v } from "@lunora/values";
  * import { api } from "./_generated/api";
  *
- * export const orderPipeline = defineWorkflow<{ orderId: string }>({
+ * export const orderPipeline = defineWorkflow({
+ *     // Checked when each run starts, whoever created the instance; types `ctx.params`.
+ *     params: v.object({ orderId: v.string() }),
  *     handler: async (ctx) => {
  *         const order = await ctx.step.do("load", () => ctx.run(api.orders.get, { id: ctx.params.orderId }));
  *         await ctx.step.sleep("cool-off", "1 minute");
@@ -87,13 +91,19 @@ const workflowSettingsProblem = (config: Pick<WorkflowConfig, "defaultRetention"
  * });
  * ```
  */
-const defineWorkflow = <Params = Record<string, unknown>, Output = unknown>(config: WorkflowConfig<Params, Output>): WorkflowDefinition<Params, Output> => {
+const defineWorkflow = <Params = Record<string, unknown>, Output = unknown, ParamsInput = Params>(
+    config: WorkflowConfig<Params, Output, ParamsInput>,
+): WorkflowDefinition<Params, Output, ParamsInput> => {
     if (typeof config.handler !== "function") {
         throw new TypeError("defineWorkflow: `handler` must be a function (the workflow body)");
     }
 
     if (config.name !== undefined && (typeof config.name !== "string" || config.name.length === 0)) {
         throw new TypeError("defineWorkflow: `name` must be a non-empty string when provided");
+    }
+
+    if (config.params !== undefined && !isStandardSchema(config.params)) {
+        throw new TypeError("defineWorkflow: `params` must be a Standard Schema (a `v.*` validator, zod, valibot, …) when provided");
     }
 
     const settingsProblem = workflowSettingsProblem(config);

@@ -139,8 +139,8 @@ export interface CloudflareBindings {
 /** Alias for {@link CloudflareBindings} — the typed shape of `env`. */
 export type Env = CloudflareBindings;
 
-/** Params type carried by a `defineWorkflow` definition (its phantom `__params`). */
-type WorkflowParamsOf<Definition> = Definition extends { __params?: infer Params }
+/** Params a caller passes to `create()` (a `defineWorkflow` definition's phantom `__paramsInput`). */
+type WorkflowParamsOf<Definition> = Definition extends { __paramsInput?: infer Params }
     ? unknown extends Params
         ? Record<string, unknown>
         : NonNullable<Params>

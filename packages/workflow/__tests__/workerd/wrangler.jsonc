@@ -17,6 +17,7 @@
         { "name": "branch-parent-workflow", "binding": "WORKFLOW_BRANCH_PARENT", "class_name": "BranchParentWorkflow" },
         { "name": "lazy-fail-workflow", "binding": "WORKFLOW_LAZY_FAIL", "class_name": "LazyFailWorkflow" },
         { "name": "rollback-config-workflow", "binding": "WORKFLOW_ROLLBACK_CONFIG", "class_name": "RollbackConfigWorkflow" },
+        { "name": "params-workflow", "binding": "WORKFLOW_PARAMS", "class_name": "ParamsWorkflow" },
     ],
     // `SmokeWorkflow` is ALSO declared as an export under the binding's `name`, so
     // the two share instances: a create through `ctx.exports` (the shape codegen

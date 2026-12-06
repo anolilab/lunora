@@ -34,8 +34,8 @@ export const api: ApiTypes = {
     },
 };
 
-/** Params type carried by a `defineWorkflow` definition (its phantom `__params`). */
-type WorkflowParamsOf<Definition> = Definition extends { __params?: infer Params } ? (unknown extends Params ? Record<string, unknown> : Params) : Record<string, unknown>;
+/** Params a caller passes to start a `defineWorkflow` definition (its phantom `__paramsInput`). */
+type WorkflowParamsOf<Definition> = Definition extends { __paramsInput?: infer Params } ? (unknown extends Params ? Record<string, unknown> : Params) : Record<string, unknown>;
 
 /** A typed reference to a durable workflow, addressable for `cronJobs()` targets. Mirrors `@lunora/scheduler`'s `WorkflowReference` structurally. */
 export interface WorkflowReference<Params = Record<string, unknown>> {

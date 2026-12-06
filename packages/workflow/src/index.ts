@@ -7,6 +7,7 @@ export { defineWorkflow, isWorkflowDefinition, workflowClassName, workflowDefaul
 export type { NativeNonRetryableErrorConstructor } from "./errors";
 export { convertNonRetryableError, isDuplicateInstanceError, isNonRetryableError, NonRetryableError, toNativeNonRetryableError } from "./errors";
 export { branch, MAX_BRANCHES } from "./fan-out";
+export { parseWorkflowParams } from "./parse-params";
 export type {
     WorkflowInstanceAction,
     WorkflowInstanceCreated,
