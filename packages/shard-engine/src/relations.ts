@@ -1135,6 +1135,59 @@ const cloneDefault = (value: unknown): unknown => {
 };
 
 /**
+ * A validator's `ValidationError`, recognised by shape: `@lunora/values` is not a runtime
+ * dependency of this package, and the class the app's validators throw is the app's copy.
+ */
+const isValidationError = (error: unknown): error is ValidationError =>
+    error instanceof Error &&
+    (error as Partial<ValidationError>).code === "VALIDATION_ERROR" &&
+    Array.isArray((error as Partial<ValidationError>).path) &&
+    typeof (error as Partial<ValidationError>).expected === "string" &&
+    typeof (error as Partial<ValidationError>).received === "string";
+
+/**
+ * What a column holding a `v.from` (bare, or as a union member) holds when it is left out: the
+ * column's own answer to `undefined`, so a `.default()` declared in the schema applies as it does
+ * for an argument. Nothing when the column rejects `undefined` (a missing required column is left to
+ * the insert type, as for every other column) or answers it with `undefined`, as `v.optional` does.
+ */
+const schemaDefault = (validator: ValidatorLike): unknown => {
+    if (typeof validator.parse !== "function" || validator._meta?.column?.serverDefault !== undefined || !hasTransform(validator)) {
+        return undefined;
+    }
+
+    try {
+        return validator.parse(undefined);
+    } catch (error) {
+        if (isValidationError(error)) {
+            return undefined;
+        }
+
+        throw error;
+    }
+};
+
+/**
+ * The document with each {@link schemaDefault} filled in where it holds nothing. The value is the
+ * schema's output, which is what is stored, so the row validators keep it as written rather than
+ * parsing it a second time.
+ */
+const applySchemaDefaults = (definition: TableDefinitionLike, document: Record<string, unknown>): Record<string, unknown> => {
+    let filled: Record<string, unknown> | undefined;
+
+    for (const [field, validator] of Object.entries(definition.shape)) {
+        const value = document[field] === undefined ? schemaDefault(validator) : undefined;
+
+        if (value !== undefined) {
+            filled ??= { ...document };
+            filled[field] = value;
+        }
+    }
+
+    return filled ?? document;
+};
+
+/**
  * Fill any field absent from `document` that declares a `.default()` literal or
  * `.$defaultFn()` factory. The factory wins when both are present; a literal is
  * applied on presence (`"defaultValue" in column`), so `null`/`false`/`0`
@@ -1143,6 +1196,9 @@ const cloneDefault = (value: unknown): unknown => {
  * A `.serverDefault(fn)` column is SERVER-trusted: it is always stamped from
  * `auth` (overwriting any client-supplied value), so owner/tenant ids can never
  * be set by the client.
+ *
+ * A field still empty after those takes its `v.from` schema's default, see
+ * {@link applySchemaDefaults}.
  */
 const applyInsertDefaults = (
     definition: TableDefinitionLike,
@@ -1174,7 +1230,7 @@ const applyInsertDefaults = (
         }
     }
 
-    return result;
+    return applySchemaDefaults(definition, result);
 };
 
 /** A column path as `@lunora/values` prints one: `profile.tags[0]`. */
@@ -1223,17 +1279,6 @@ const receivedType = (error: ValidationError): string => {
 
     return error.received.startsWith("object") ? error.received : (error.received.split(" ")[0] ?? error.received);
 };
-
-/**
- * A validator's `ValidationError`, recognised by shape: `@lunora/values` is not a runtime
- * dependency of this package, and the class the app's validators throw is the app's copy.
- */
-const isValidationError = (error: unknown): error is ValidationError =>
-    error instanceof Error &&
-    (error as Partial<ValidationError>).code === "VALIDATION_ERROR" &&
-    Array.isArray((error as Partial<ValidationError>).path) &&
-    typeof (error as Partial<ValidationError>).expected === "string" &&
-    typeof (error as Partial<ValidationError>).received === "string";
 
 /**
  * Restate a column's validation failure for the whole-row check: the table, the column path, the
@@ -1294,58 +1339,14 @@ const parseColumn = (
 };
 
 /**
- * What a bare `v.from` column holds when it is left out: its schema's answer to `undefined`, so a
- * `.default()` declared in the schema applies as it does for an argument. Nothing when the schema
- * rejects `undefined`: a missing required column is left to the insert type, as for every other column.
- */
-const schemaDefault = (validator: ValidatorLike): unknown => {
-    if (validator.kind !== "from" || typeof validator.parse !== "function" || validator._meta?.column?.serverDefault !== undefined) {
-        return undefined;
-    }
-
-    try {
-        return validator.parse(undefined);
-    } catch (error) {
-        if (isValidationError(error)) {
-            return undefined;
-        }
-
-        throw error;
-    }
-};
-
-/**
- * The document with each {@link schemaDefault} filled in, on an insert or replace only: a patch
- * leaves a column it does not name as stored, and a trusted replay holds exactly what was stored.
- */
-const withSchemaDefaults = (definition: TableDefinitionLike, document: Record<string, unknown>, options: RowValidatorOptions): Record<string, unknown> => {
-    if (options.supplied === undefined || options.only !== undefined || options.trusted === true) {
-        return document;
-    }
-
-    let filled: Record<string, unknown> | undefined;
-
-    for (const [field, validator] of Object.entries(definition.shape)) {
-        const value = document[field] === undefined ? schemaDefault(validator) : undefined;
-
-        if (value !== undefined) {
-            filled ??= { ...document };
-            filled[field] = value;
-        }
-    }
-
-    return filled ?? document;
-};
-
-/**
  * Run each declared column's `validator.parse()` against the matching field on
  * `document`. Fires user refinements (e.g. `v.number().check(n => n >= 0)`)
  * at write time so an invariant violation surfaces as a `ValidationError`
  * before the row hits SQL.
  *
  * Skips fields the validator doesn't declare a `parse` for (the structural
- * fakes used in DO/D1 unit tests omit it), fields absent from the document (a bare `v.from`
- * column an insert or replace left out is filled first, see {@link withSchemaDefaults}), and
+ * fakes used in DO/D1 unit tests omit it), fields absent from the document (a `v.from`
+ * column an insert or replace left out is filled before, see {@link applySchemaDefaults}), and
  * — only when `options.tolerateStoredNull` is set, i.e. on the patch path — a `null` on
  * an optional field (see below). The shape is iterated, not the document, so
  * unknown fields pass through untouched — they're part of the JSON-blob shape
@@ -1367,14 +1368,12 @@ const withSchemaDefaults = (definition: TableDefinitionLike, document: Record<st
  * fakes (which never carry a runtime parser) keep working.
  */
 const runRowValidators = (definition: TableDefinitionLike, document: Record<string, unknown>, options: RowValidatorOptions = {}): Record<string, unknown> => {
-    // A filled column is not among the caller's fields, so the loop below keeps it as stored output.
-    const row = withSchemaDefaults(definition, document, options);
     let parsed: Record<string, unknown> | undefined;
     const isStored = storedValueCheck(options.previous);
     const only = options.only ?? (options.supplied === undefined ? undefined : callerFields(definition, options.supplied));
 
     for (const [field, validator] of Object.entries(definition.shape)) {
-        if (!(field in row)) {
+        if (!(field in document)) {
             continue;
         }
 
@@ -1384,7 +1383,7 @@ const runRowValidators = (definition: TableDefinitionLike, document: Record<stri
 
         const fromColumn = hasTransform(validator);
 
-        if (fromColumn && holdsStoredOutput(field, row[field], options, only, isStored)) {
+        if (fromColumn && holdsStoredOutput(field, document[field], options, only, isStored)) {
             continue;
         }
 
@@ -1405,7 +1404,7 @@ const runRowValidators = (definition: TableDefinitionLike, document: Record<stri
         //
         // Required fields are unaffected on every path: a null there is a genuine
         // violation and still throws.
-        if (options.tolerateStoredNull === true && row[field] === null && validator.kind === "optional") {
+        if (options.tolerateStoredNull === true && document[field] === null && validator.kind === "optional") {
             continue;
         }
 
@@ -1413,22 +1412,23 @@ const runRowValidators = (definition: TableDefinitionLike, document: Record<stri
         // refinement message and propagates up to the caller unchanged.
         const result = parseColumn(
             (input) => validator.parse?.(input),
-            { field, serverDefault: validator._meta?.column?.serverDefault !== undefined, value: row[field] },
+            { field, serverDefault: validator._meta?.column?.serverDefault !== undefined, value: document[field] },
             options,
         );
 
         if (fromColumn) {
-            parsed ??= { ...row };
+            parsed ??= { ...document };
             parsed[field] = result;
         }
     }
 
-    return parsed ?? row;
+    return parsed ?? document;
 };
 
 export {
     applyInsertDefaults,
     applyOnDelete,
+    applySchemaDefaults,
     CASCADE_MAX_ROWS,
     distinctValues,
     fanOutScalarCounts,

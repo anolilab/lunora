@@ -118,6 +118,44 @@ const defaultedFromColumn = (): ValidatorLike => {
     };
 };
 
+/** `v.union(v.from(defaulted), v.number())`: the union answers `undefined` with its member's default. */
+const unionWithDefault = (): ValidatorLike => {
+    return {
+        _meta: { column: { notNull: true }, members: [defaultedFromColumn(), col("number")] },
+        kind: "union",
+        parse: (value: unknown) => (value === undefined ? "draft" : value),
+    };
+};
+
+/** `v.optional(v.from(defaulted))`: `v.optional` answers `undefined` itself, so the column stays absent. */
+const optionalDefaultedFrom = (): ValidatorLike => {
+    return {
+        _meta: { column: { notNull: true }, inner: defaultedFromColumn() },
+        kind: "optional",
+        parse: (value: unknown) => value,
+    };
+};
+
+/** How often {@link countedColumn} was asked for its default. */
+const defaultCalls = { count: 0 };
+
+/** A default (`1`) that is not a valid input to its own schema, so a second parse would fail the write. */
+const countedColumn = (): ValidatorLike => {
+    return {
+        _meta: { column: { notNull: true } },
+        kind: "from",
+        parse: (value: unknown) => {
+            if (value === undefined) {
+                defaultCalls.count += 1;
+
+                return 1;
+            }
+
+            return typeof value === "string" ? value.length : refuse();
+        },
+    };
+};
+
 const schema = {
     tables: {
         priced: {
@@ -132,6 +170,11 @@ const schema = {
         },
         labelled: { indexes: [], shape: { labels: lowercasedKeyRecord() }, shardMode: { kind: "global" } },
         posts: { indexes: [], shape: { label: col("string"), status: defaultedFromColumn() }, shardMode: { kind: "global" } },
+        drafts: {
+            indexes: [],
+            shape: { count: countedColumn(), kind: unionWithDefault(), label: col("string"), note: optionalDefaultedFrom() },
+            shardMode: { kind: "global" },
+        },
         nested: {
             indexes: [],
             shape: { box: objectWithFrom(), deep: doublyOptionalFrom(), label: col("string"), scores: arrayOfFrom(), stamp: hookedFromColumn() },
@@ -540,7 +583,7 @@ describe("createSqlCtxDb fills a v.from column the write left out from its schem
 
         await expect(stored("posts", id, "status")).resolves.toBe("draft");
 
-        const ids = (await writer.insertMany("posts", [{ label: "b" }, { label: "c", status: "live" }])) as string[];
+        const ids = (await writer.insertMany!("posts", [{ label: "b" }, { label: "c", status: "live" }])) as string[];
 
         await expect(Promise.all(ids.map(async (each) => stored("posts", each, "status")))).resolves.toStrictEqual(["draft", "live"]);
 
@@ -552,5 +595,45 @@ describe("createSqlCtxDb fills a v.from column the write left out from its schem
         await writer.replace("posts", id, { label: "c" });
 
         await expect(stored("posts", id, "status")).resolves.toBe("draft");
+    });
+
+    it("a trusted insert fills it as it applies a .default()", async () => {
+        expect.assertions(1);
+
+        const id = await writer.insert("posts", { _id: "p1", label: "a" }, { allowExplicitId: true });
+
+        await expect(stored("posts", id, "status")).resolves.toBe("draft");
+    });
+
+    it("fills a union column through its v.from member and leaves a v.optional one absent", async () => {
+        expect.assertions(3);
+
+        const id = await writer.insert("drafts", { count: "abc", label: "a" });
+
+        await expect(stored("drafts", id, "kind")).resolves.toBe("draft");
+        await expect(stored("drafts", id, "note")).resolves.toBeUndefined();
+
+        await writer.replace("drafts", id, { count: "abc", kind: 2, label: "a" });
+        await writer.replace("drafts", id, { count: "abc", label: "a" });
+
+        await expect(stored("drafts", id, "kind")).resolves.toBe("draft");
+    });
+
+    it("asks the schema once per filled row and stores its answer unparsed", async () => {
+        expect.assertions(3);
+
+        defaultCalls.count = 0;
+        const id = await writer.insert("drafts", { kind: 1, label: "a" });
+        const ids = (await writer.insertMany!("drafts", [
+            { kind: 1, label: "b" },
+            { kind: 1, label: "c" },
+        ])) as string[];
+
+        await writer.replace("drafts", id, { kind: 1, label: "d" });
+
+        await expect(stored("drafts", id, "count")).resolves.toBe(1);
+        await expect(Promise.all(ids.map(async (each) => stored("drafts", each, "count")))).resolves.toStrictEqual([1, 1]);
+
+        expect(defaultCalls.count).toBe(4);
     });
 });
