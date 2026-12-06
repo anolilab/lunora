@@ -58,7 +58,7 @@ describe("v.geoPoint", () => {
     it("emits a JSON Schema object with bounded lat/lng", () => {
         expect.assertions(1);
 
-        expect(toJsonSchema(v.geoPoint())).toStrictEqual({
+        expect(toJsonSchema(v.geoPoint(), "output")).toStrictEqual({
             description: "geographic point (WGS84 decimal degrees)",
             properties: {
                 lat: { maximum: 90, minimum: -90, type: "number" },

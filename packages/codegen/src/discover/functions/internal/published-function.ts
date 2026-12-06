@@ -6,6 +6,7 @@ import type { LifecycleMoment } from "../classify-procedure-call";
 import { renderReturnType } from "../unwrap-handler-return";
 import { canonicalTypeText, compareCodeUnits } from "./canonical-type-text";
 import { literalProperty, registeredKindOf } from "./registered-type";
+import standardTypesSide from "./standard-types-side";
 
 const LIFECYCLE_MOMENTS = new Set<LifecycleMoment>(["connect", "disconnect", "init", "reactor", "whisper"]);
 
@@ -156,14 +157,17 @@ const fieldIr = (type: Type, optional: boolean, at: Node, depth: number): Valida
 };
 
 /**
- * One argument, from its validator's `__type` phantom (the parsed value type).
+ * One argument, as a caller sends it: the validator's declared
+ * `~standard.types.input`, else its `__type` phantom (the parsed value). The two
+ * differ only under a transforming `v.from(...)`, where the parsed value is not
+ * what the client may pass.
  *
  * The validator itself is not reachable: the declaration file carries its type,
  * not the `v.*()` call, so bounds and refinements are lost — the function is
  * marked `typeDerivedArgs` and the runtime parses through its own `args`.
  */
 const argumentIr = (validatorType: Type, at: Node): ValidatorIR => {
-    const valueType = validatorType.getProperty("__type")?.getTypeAtLocation(at);
+    const valueType = standardTypesSide(validatorType, at, "input") ?? validatorType.getProperty("__type")?.getTypeAtLocation(at);
 
     if (valueType === undefined) {
         return { kind: "from" };

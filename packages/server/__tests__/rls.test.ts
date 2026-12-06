@@ -97,7 +97,7 @@ interface FakeDatabase {
             hasMore: boolean;
             rows: ReadonlyArray<{ doc: Record<string, unknown>; key: { partitionKey: string; rowId: string; sortValues: ReadonlyArray<unknown> } }>;
         }>;
-        replace: (table: string, id: string, document: Record<string, unknown>) => Promise<void>;
+        replace: (table: string, id: string, document: Record<string, unknown>, options?: { verify?: CapturedCall["verify"] }) => Promise<void>;
         restore: (table: string, id: string) => Promise<void>;
         /** Enable per-test to model a `.softDelete()` table: table → marker column. */
         softDeleteFields?: ReadonlyMap<string, string>;
@@ -243,8 +243,8 @@ const createFakeDatabase = (rows: (Record<string, unknown> & { _id: string; tabl
 
                 return { continueCursor: null, isDone: true, page: rowsOfTable(tableName) };
             },
-            async replace(_table, id, document) {
-                calls.push({ args: document, method: "replace", tableOrId: id });
+            async replace(_table, id, document, writeOptions) {
+                calls.push({ args: document, method: "replace", tableOrId: id, verify: writeOptions?.verify });
             },
         },
     };
@@ -1267,6 +1267,59 @@ describe("rls — write path", () => {
         });
 
         expect(database.calls.some((call) => call.method === "replace")).toBe(false);
+    });
+
+    it("hands the store a replace verdict for the columns it fills in after the gate", async () => {
+        expect.assertions(3);
+
+        const policy = definePolicy<TestContext>({
+            on: "update",
+            table: "documents",
+            when: ({ row }) => row?.["visibility"] !== "public",
+        });
+        const database = createFakeDatabase([{ _id: "d1", ownerId: "u1", table: "documents", visibility: "private" }]);
+
+        // The document leaves `visibility` out, so the gate sees no value; a schema default the store fills in
+        // afterwards is only visible to the verdict the store takes on the row it writes.
+        await lunora.mutation
+            .use(rlsForTest<TestContext>([policy]))
+            .mutation(async ({ ctx }) => ctx.db.replace("documents", "d1", { ownerId: "u1", title: "x" }))
+            .handler(makeContext(database, "u1"), {});
+
+        const call = database.calls.find((entry) => entry.method === "replace");
+
+        expect(call?.args).toStrictEqual({ ownerId: "u1", title: "x" });
+        expect(call?.verify?.({ visibility: "private" }, { ownerId: "u1", title: "x", visibility: "public" })).toBe(false);
+        expect(call?.verify?.({ visibility: "private" }, { ownerId: "u1", title: "x", visibility: "private" })).toBe(true);
+    });
+
+    it("keeps the caller's replace verdict alongside the policy's", async () => {
+        expect.assertions(3);
+
+        const policy = definePolicy<TestContext>({
+            on: "update",
+            table: "documents",
+            when: ({ row }) => row?.["visibility"] !== "public",
+        });
+        const database = createFakeDatabase([{ _id: "d1", ownerId: "u1", table: "documents", visibility: "private" }]);
+
+        await lunora.mutation
+            .use(rlsForTest<TestContext>([policy]))
+            .mutation(async ({ ctx }) =>
+                ctx.db.replace(
+                    "documents",
+                    "d1",
+                    { ownerId: "u1", title: "x" },
+                    { verify: (_previous: Record<string, unknown>, next: Record<string, unknown>) => next["title"] === "x" },
+                ),
+            )
+            .handler(makeContext(database, "u1"), {});
+
+        const call = database.calls.find((entry) => entry.method === "replace");
+
+        expect(call?.verify?.({}, { title: "y", visibility: "private" })).toBe(false);
+        expect(call?.verify?.({}, { title: "x", visibility: "public" })).toBe(false);
+        expect(call?.verify?.({}, { title: "x", visibility: "private" })).toBe(true);
     });
 
     it("boolean update policy allows a patch that keeps the row inside the policy", async () => {

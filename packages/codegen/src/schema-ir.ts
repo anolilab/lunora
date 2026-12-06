@@ -1,4 +1,4 @@
-import type { JsonSchema, SchemaNodeReader } from "@lunora/values";
+import type { JsonSchema, SchemaNodeReader, SchemaSide } from "@lunora/values";
 import { acceptsAbsent, jsonSchemaFromNode, objectSchemaFromNodes } from "@lunora/values";
 
 import type { ValidatorIR } from "./ir";
@@ -70,12 +70,14 @@ const literalConst = (literalValue: string | undefined): JsonSchema => {
  * and the IR carries no runtime metadata, so `.check()`/`.meta()` constraint
  * fragments are always absent (`constraints` → `undefined`). A `literal`'s `const`
  * is parsed from the verbatim source text the IR records (see {@link literalConst}),
- * not a live value. Plugging this reader into the shared {@link jsonSchemaFromNode}
- * core keeps the dialect (Draft 2020-12 / OpenAPI 3.1) identical to
+ * not a live value. Whether a `v.from(...)` takes its field absent is what the
+ * checker saw in the schema's declared input/output types. Plugging this reader
+ * into the shared {@link jsonSchemaFromNode} core keeps the dialect (Draft 2020-12 / OpenAPI 3.1) identical to
  * `@lunora/values`' `toJsonSchema` by construction.
  */
 const irReader: SchemaNodeReader<ValidatorIR> = {
     constraints: () => undefined,
+    fromAcceptsAbsent: (validator, side) => (side === "input" ? validator.inputAcceptsUndefined : validator.acceptsUndefined) === true,
     inner: (validator) => validator.inner,
     isNullable: (validator) => validator.column?.notNull === false,
     keyChild: (validator) => validator.keyType,
@@ -97,19 +99,21 @@ const irReader: SchemaNodeReader<ValidatorIR> = {
  * IR-backed {@link irReader}, so the kind→schema mapping is the *same* algorithm
  * `@lunora/values`' `toJsonSchema` runs — codegen never instantiates the runtime
  * `v.*` objects, it only holds the reflected IR. Shared by the OpenAPI and
- * OpenRPC emitters so both surfaces speak one JSON Schema dialect.
+ * OpenRPC emitters so both surfaces speak one JSON Schema dialect. `side` is
+ * `input` for what a caller sends and `output` for what a response carries.
  */
-const validatorIrToJsonSchema = (validator: ValidatorIR): JsonSchema => jsonSchemaFromNode(validator, irReader);
+const validatorIrToJsonSchema = (validator: ValidatorIR, side: SchemaSide): JsonSchema => jsonSchemaFromNode(validator, irReader, side);
 
 /** Build `{ type: "object", properties, required }` from an IR shape (mirrors `@lunora/values`' object mapping). */
-const objectSchema = (shape: Record<string, ValidatorIR>): JsonSchema => objectSchemaFromNodes(shape, irReader);
+const objectSchema = (shape: Record<string, ValidatorIR>, side: SchemaSide): JsonSchema => objectSchemaFromNodes(shape, irReader, side);
 
 /**
  * {@link irReader}, with one narrowing the api emitter needs and JSON Schema does
  * not: an expression the AST→IR step could NOT resolve to a concrete validator is
  * recorded as `{ kind: "any", sourceText: "<expression>" }`, and that is not a
  * `v.any()` — the validator it stands for may well be required. Reporting it as
- * `from` (the kind for a foreign validator whose acceptance is opaque) keeps it
+ * `from` (the kind for a foreign validator; with no checker-read acceptance on
+ * the node, {@link irReader} answers "required" on both sides) keeps it
  * out of the absent-tolerant set, so an unreadable validator emits a REQUIRED
  * key instead of letting callers omit an argument the runtime then rejects.
  * `compile-validator` declines the same nodes on the same grounds.
@@ -135,9 +139,12 @@ const emitOptionalityReader: SchemaNodeReader<ValidatorIR> = {
  * parses an absent `data` happily and `Infer` types it optional — so a handler's
  * own `args` did not typecheck against the `_generated/api.ts` reference for a
  * procedure declaring the identical validator (issue #688).
+ *
+ * `side` matters only under a `v.from(...)` whose schema defaults: a caller may
+ * omit it (`input`), a reader always gets it back (`output`).
  * @returns `true` when an absent value parses.
  */
-const acceptsAbsentIr = (validator: ValidatorIR): boolean => acceptsAbsent(validator, emitOptionalityReader);
+const acceptsAbsentIr = (validator: ValidatorIR, side: SchemaSide): boolean => acceptsAbsent(validator, emitOptionalityReader, side);
 
 /**
  * The machine-readable `LunoraError` codes Lunora emits on the RPC + REST

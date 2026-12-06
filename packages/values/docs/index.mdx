@@ -114,10 +114,12 @@ idempotent.
 </Callout>
 
 <Callout type="warn">
-    `v.from(...)` works both as `query`/`mutation`/`action` args and as a `defineTable` column; the Standard Schema runs on every write. A column is stored by
-    the value's runtime type — a scalar verbatim (typed plain text on a `.global()` table), an object or array JSON-encoded — so a stored string that itself
-    looks like JSON is ambiguous on read. `@lunora/seed` cannot invent a conforming value, so it refuses to seed such a column. The wrapped `validate` must be
-    synchronous; an async result throws.
+    `v.from(...)` works both as `query`/`mutation`/`action` args and as a `defineTable` column; the Standard Schema runs on every write. A write supplies what
+    the schema accepts and the row stores what it returns. An insert or replace that leaves the column out stores the schema's answer to `undefined`, so a
+    `.default()` in the schema fills it and the generated insert type makes that key optional; a patch leaves it as stored. A column is stored by the value's
+    runtime type — a scalar verbatim (typed plain text on a `.global()` table), an object or array JSON-encoded — so a stored string that itself looks like JSON
+    is ambiguous on read. `@lunora/seed` cannot invent a conforming value, so it refuses to seed such a column. The wrapped `validate` must be synchronous; an
+    async result throws.
 </Callout>
 
 ## Column modifiers
@@ -186,25 +188,26 @@ you also need the runtime check.
 
 ## Other exports
 
-| Export                                             | Kind      | Purpose                                                                                                       |
-| -------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------- |
-| `Validator<T>`                                     | interface | The object every `v.*` factory returns. Implements `parse`, `safeParse`, `check`, and `meta`.                 |
-| `ValidatorMap`                                     | type      | `Record<string, Validator>`, the shape of a procedure's args or a table's columns.                            |
-| `ValidationPath`                                   | type      | `ReadonlyArray<number \| string>`, the path type carried by `ValidationError.path`.                           |
-| `ColumnValidator<TSelect, TInsert>`                | interface | A validator inside `defineTable`. Carries the column modifiers listed above.                                  |
-| `CheckOptions`                                     | interface | Options for `.check()`: `message` (failure text) and `schema` (a JSON Schema fragment).                       |
-| `MetaOptions`                                      | interface | Options for `.meta()`: `description` and `schema`.                                                            |
-| `ParseOptions`                                     | interface | Options for `parse()` and `safeParse()`: `rejectUnknownKeys`.                                                 |
-| `ServerDefaultContext`                             | interface | The argument to `.serverDefault()`. Its `auth` field holds `userId` and `identity`.                           |
-| `GeoPoint`                                         | interface | The value of `v.geoPoint()`: `{ lat: number; lng: number }`.                                                  |
-| `InferSelect<T>` / `InferInsert<T>`                | type      | The read and write types of a column or validator.                                                            |
-| `InferStandardInput<S>` / `InferStandardOutput<S>` | type      | The input and output types of a Standard Schema, as used by `v.from()`.                                       |
-| `JsonSchema` / `JsonSchemaFragment`                | interface | A JSON Schema node and a partial node merged into one by `.check()` or `.meta()`.                             |
-| `formatPath(path)`                                 | function  | Renders a `ValidationPath` as text, such as `users[0].email`, or `<root>` when empty.                         |
-| `describeValue(value, options?)`                   | function  | Summarises a value for an error message. Pass `{ literal: false }` to return only the type.                   |
-| `cyrb53(text, seed?)`                              | function  | A 53-bit string hash. `@lunora/do` and `@lunora/seed` use it for stable ids and seeded data.                  |
-| `containsSensitive(validator)`                     | function  | Returns `true` when a validator, or one it wraps, is marked with `v.sensitive()`.                             |
-| `acceptsAbsent(node, reader)`                      | function  | The predicate behind [Which keys are optional](#which-keys-are-optional), for a custom schema representation. |
+| Export                                             | Kind      | Purpose                                                                                                                                                     |
+| -------------------------------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Validator<T, I>`                                  | interface | The object every `v.*` factory returns, with `parse`, `safeParse`, `check` and `meta`. `T` is the output, `I` the input; only `v.from()` makes them differ. |
+| `ValidatorMap`                                     | type      | `Record<string, Validator>`, the shape of a procedure's args or a table's columns.                                                                          |
+| `ValidationPath`                                   | type      | `ReadonlyArray<number \| string>`, the path type carried by `ValidationError.path`.                                                                         |
+| `ColumnValidator<TSelect, TInsert, TInput>`        | interface | A validator inside `defineTable`. Carries the column modifiers listed above.                                                                                |
+| `CheckOptions`                                     | interface | Options for `.check()`: `message` (failure text) and `schema` (a JSON Schema fragment).                                                                     |
+| `MetaOptions`                                      | interface | Options for `.meta()`: `description` and `schema`.                                                                                                          |
+| `ParseOptions`                                     | interface | Options for `parse()` and `safeParse()`: `rejectUnknownKeys`.                                                                                               |
+| `ServerDefaultContext`                             | interface | The argument to `.serverDefault()`. Its `auth` field holds `userId` and `identity`.                                                                         |
+| `GeoPoint`                                         | interface | The value of `v.geoPoint()`: `{ lat: number; lng: number }`.                                                                                                |
+| `InferSelect<T>` / `InferInsert<T>`                | type      | The read and write types of a column or validator.                                                                                                          |
+| `InferInput<T>` / `InferValidatorMapInput<A>`      | type      | What a caller passes: the input side of a validator or an args map. `Infer` and `InferValidatorMap` give what a handler receives.                           |
+| `InferStandardInput<S>` / `InferStandardOutput<S>` | type      | The input and output types of a Standard Schema, as used by `v.from()`.                                                                                     |
+| `JsonSchema` / `JsonSchemaFragment`                | interface | A JSON Schema node and a partial node merged into one by `.check()` or `.meta()`.                                                                           |
+| `formatPath(path)`                                 | function  | Renders a `ValidationPath` as text, such as `users[0].email`, or `<root>` when empty.                                                                       |
+| `describeValue(value, options?)`                   | function  | Summarises a value for an error message. Pass `{ literal: false }` to return only the type.                                                                 |
+| `cyrb53(text, seed?)`                              | function  | A 53-bit string hash. `@lunora/do` and `@lunora/seed` use it for stable ids and seeded data.                                                                |
+| `containsSensitive(validator)`                     | function  | Returns `true` when a validator, or one it wraps, is marked with `v.sensitive()`.                                                                           |
+| `acceptsAbsent(node, reader, side)`                | function  | The predicate behind [Which keys are optional](#which-keys-are-optional), for a custom schema representation. `side` is `"input"` or `"output"`.            |
 
 ## `Infer<T>`
 
@@ -237,12 +240,16 @@ to SQL types.
 
 ## JSON Schema
 
-`toJsonSchema(validator)` converts one validator to a JSON Schema node (Draft
-2020-12 / OpenAPI 3.1). `argsToJsonSchema(argsMap)` converts a function's arg map
+`toJsonSchema(validator, side)` converts one validator to a JSON Schema node (Draft
+2020-12 / OpenAPI 3.1), describing what a caller sends (`"input"`) or what a
+handler receives (`"output"`). `argsToJsonSchema(argsMap)` converts a function's arg map
 to a single object schema; `required` lists every arg that does **not** accept an
 absent field (see [Which keys are optional](#which-keys-are-optional)).
-`acceptsAbsent(node, reader)` is that predicate, exported so a build-time consumer
-holding its own validator representation can answer the question the same way.
+`acceptsAbsent(node, reader, side)` is that predicate, exported so a build-time consumer
+holding its own validator representation can answer the question the same way. Its
+`SchemaNodeReader` must implement `fromAcceptsAbsent(node, side)`: the predicate cannot see
+inside a `v.from` schema, so the reader answers for it, and a defaulting schema answers
+differently per side.
 
 ```ts
 import { argsToJsonSchema, v } from "@lunora/values";

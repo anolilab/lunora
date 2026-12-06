@@ -7,7 +7,7 @@
  * `WorkflowInstance` / `WorkflowStep` / `WorkflowEvent` declarations.
  */
 
-import type { InferValidatorMap, Validator, ValidatorMap } from "@lunora/values";
+import type { InferValidatorMap, InferValidatorMapInput, Validator, ValidatorMap } from "@lunora/values";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 
 import type { ArgsOf, FunctionReference } from "../../../shared/function-reference";
@@ -300,6 +300,9 @@ export type StepArgsValidator = ValidatorMap;
 /** Infer the args object type from a {@link StepArgsValidator} (optional validators → optional keys). Alias of `@lunora/values`' shared {@link InferValidatorMap}. */
 export type InferStepArgs<A extends StepArgsValidator> = InferValidatorMap<A>;
 
+/** What `ctx.runStep` accepts for a step's args — the input side of {@link InferStepArgs}; the handler sees the parsed output. */
+export type InferStepArgsInput<A extends StepArgsValidator> = InferValidatorMapInput<A>;
+
 /**
  * The context a {@link StepDefinition} handler receives as its first argument
  * (the validated args are the second). Bundles the native per-attempt info
@@ -410,7 +413,7 @@ export interface RunStepOptions {
  */
 export type WorkflowRunStepFunction = <A extends StepArgsValidator, Result>(
     step: StepDefinition<A, Result>,
-    args: InferStepArgs<A>,
+    args: InferStepArgsInput<A>,
     options?: RunStepOptions,
 ) => Promise<Result>;
 

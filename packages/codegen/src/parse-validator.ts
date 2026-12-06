@@ -6,11 +6,23 @@ import { diagnosticAt } from "./diagnostics";
 import { staticPropertyName } from "./discover/property-name";
 import type { ColumnMetaIR, ValidatorIR } from "./ir";
 
+/** One side of a wrapped Standard Schema's declared `~standard.types`. */
+interface StandardSchemaSide {
+    /**
+     * `undefined extends` the type: `Infer` makes such a key optional and the
+     * parser accepts the field absent. Known even when `text` is not, because an
+     * unrenderable type still decides optionality.
+     */
+    acceptsUndefined: boolean;
+    /** The type as TS source valid inside `_generated/`; `undefined` when it cannot be rendered safely. */
+    text: string | undefined;
+}
+
 /**
- * Resolves a `v.from(...)` argument expression to the wrapped Standard Schema's
- * inferred type, rendered as TS source valid inside `_generated/`.
+ * Resolves a `v.from(...)` argument expression to one side of the wrapped
+ * Standard Schema's inferred type; `undefined` when the schema declares none.
  */
-type StandardTypeResolver = (node: Node) => string | undefined;
+type StandardTypeResolver = (node: Node, side: "input" | "output") => StandardSchemaSide | undefined;
 
 /**
  * Registered by the codegen run, because recovering the type needs the type
@@ -527,9 +539,27 @@ const renderLiteralSource = (node: Node | undefined): string => {
  * the emitted type is `unknown` exactly as before.
  */
 const parseFrom = (schemaArgument: Node | undefined): ValidatorIR => {
-    const tsType = schemaArgument && standardTypeResolver ? standardTypeResolver(schemaArgument) : undefined;
+    if (!schemaArgument || !standardTypeResolver) {
+        return { kind: "from" };
+    }
 
-    return tsType === undefined ? { kind: "from" } : { kind: "from", tsType };
+    const output = standardTypeResolver(schemaArgument, "output");
+    const input = standardTypeResolver(schemaArgument, "input");
+    const node: ValidatorIR = {
+        ...(output?.acceptsUndefined ? { acceptsUndefined: true } : {}),
+        ...(input?.acceptsUndefined ? { inputAcceptsUndefined: true } : {}),
+        kind: "from",
+    };
+
+    // Each side falls back to `unknown` on its own: a transform's output says nothing about what it accepts.
+    const outputText = output?.text ?? "unknown";
+    const inputText = input?.text ?? "unknown";
+
+    return {
+        ...node,
+        ...(outputText === "unknown" ? {} : { tsType: outputText }),
+        ...(inputText === outputText ? {} : { inputTsType: inputText }),
+    };
 };
 
 /**
@@ -701,4 +731,4 @@ export {
     setStandardTypeResolver,
     validatorContainsSensitive,
 };
-export type { StandardTypeResolver };
+export type { StandardSchemaSide, StandardTypeResolver };

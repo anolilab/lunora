@@ -1185,10 +1185,13 @@ const VERSION = "0.0.0";
 
 ```ts
 interface ValidatorIR {
+    acceptsUndefined?: true;
     bucket?: string;
     column?: ColumnMetaIR;
     hasRefinement?: boolean;
     inner?: ValidatorIR;
+    inputAcceptsUndefined?: true;
+    inputTsType?: string;
     keyType?: ValidatorIR;
     kind: string;
     literalValue?: string;
@@ -1894,7 +1897,7 @@ const tsconfigFingerprint: (tsconfigPath: string) => string;
 ### `validatorIrToJsonSchema` (const)
 
 ```ts
-const validatorIrToJsonSchema: (validator: ValidatorIR) => JsonSchema;
+const validatorIrToJsonSchema: (validator: ValidatorIR, side: SchemaSide) => JsonSchema;
 ```
 
 ## `@lunora/codegen/sdk`

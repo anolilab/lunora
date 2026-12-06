@@ -110,6 +110,7 @@ import { bindRelationWrites, describeSchemaRelationWrites } from "./relation-wri
 import {
     applyInsertDefaults,
     applyOnDelete,
+    applySchemaDefaults,
     CASCADE_MAX_ROWS,
     fanOutScalarCounts,
     relationHooks,
@@ -253,20 +254,19 @@ const assertBatchRowIds = (
     definition: TableDefinitionLike | undefined,
     documents: ReadonlyArray<Record<string, unknown>>,
     allowExplicitId: boolean | undefined,
-    auth: Parameters<typeof applyInsertDefaults>[2],
+    auth: ServerDefaultContextLike["auth"],
 ): void => {
     if (allowExplicitId !== true) {
         return;
     }
 
     // A supplied `_id` survives column defaults, except that a server default on the `_id` column always overwrites it.
-    // Only then does the stored id differ from the supplied one, so only then are the defaults applied here (and the
-    // defaults are not invoked twice for every row of an ordinary trusted import).
-    const overridesId = definition !== undefined && "serverDefault" in (definition.shape["_id"]?._meta?.column ?? {});
+    // Only that factory runs here: the other defaults, and the schemas a default is asked of, run once, in the row builder.
+    const idServerDefault = definition?.shape["_id"]?._meta?.column?.serverDefault;
 
     for (const document of documents) {
         // The id each row is stored under: the value the single-row insert checks.
-        const id = overridesId ? applyInsertDefaults(definition, document, auth)["_id"] : document["_id"];
+        const id = idServerDefault === undefined ? document["_id"] : idServerDefault({ auth });
 
         if (typeof id === "string") {
             assertStorableRowId(id);
@@ -5719,7 +5719,17 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // the caller wrote is stored as its parsed output; an update hook's value
             // is already that output, and so is a trusted replay's document.
             const trusted = replaceOptions?.allowExplicitId === true;
-            const replaced = runRowValidators(tableDefinition, replacement, { previous: () => previous, supplied: document, table: tableName, trusted });
+            // `replace` takes an insert document, so a column it leaves out takes its schema's default as on insert,
+            // except on a trusted replay, which restores a stored row as it was.
+            const replaced = runRowValidators(tableDefinition, trusted ? replacement : applySchemaDefaults(tableDefinition, replacement), {
+                previous: () => previous,
+                supplied: document,
+                table: tableName,
+                trusted,
+            });
+
+            // As for patch: the verdict is taken on what lands, a schema default and an update hook's value included.
+            assertPatchAllowed(replaceOptions, previous, replaced);
 
             if (hasMatchingTrigger(tableName, "before", "update")) {
                 await fireTriggers("before", "update", { doc: { ...replaced }, id, op: "update", previous, table: tableName });

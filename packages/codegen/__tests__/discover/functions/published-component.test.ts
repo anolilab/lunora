@@ -189,6 +189,31 @@ export const { save } = functions;
         });
     });
 
+    it("types a published argument by what the caller sends, not what the handler receives", () => {
+        expect.assertions(1);
+
+        mkdirSync(join(workdir, "node_modules/defaulting-component"), { recursive: true });
+        writeFileSync(join(workdir, "node_modules/defaulting-component/package.json"), JSON.stringify({ name: "defaulting-component", types: "index.d.ts" }));
+        // A `v.from(...)` over a schema with a default: the handler always sees `draft`, the caller may leave it out.
+        writeFileSync(
+            join(workdir, "node_modules/defaulting-component/index.d.ts"),
+            `import type { RegisteredMutation } from "@lunora/server";
+import type { Validator } from "@lunora/values";
+export declare const functions: {
+    save: RegisteredMutation<{ post: Validator<{ draft: boolean }, { draft?: boolean }> }, void>;
+};
+`,
+        );
+
+        const [save] = discover({
+            "defaulting.ts": `import { functions } from "defaulting-component";
+export const { save } = functions;
+`,
+        });
+
+        expect(save?.args).toStrictEqual({ post: { kind: "object", shape: { draft: { inner: { kind: "boolean" }, kind: "optional" } } } });
+    });
+
     it("discovers a published stream with its chunk type", () => {
         expect.assertions(1);
 
@@ -348,7 +373,7 @@ export declare const functions: { unlock: RegisteredMutation<{ key: Validator<"s
 
         const [unlock] = discover({ "unlock.ts": `import { functions } from "key-component";\nexport const { unlock } = functions;\n` });
         // `v.sensitive` cannot be seen in a type, so the value could be the secret it guards.
-        const schema = JSON.stringify(validatorIrToJsonSchema(unlock?.args["key"] ?? { kind: "unknown" }));
+        const schema = JSON.stringify(validatorIrToJsonSchema(unlock?.args["key"] ?? { kind: "unknown" }, "input"));
 
         expect(schema).not.toContain("sk_live_secret");
         expect(schema).toContain('"type":"string"');

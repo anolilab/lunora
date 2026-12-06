@@ -4546,7 +4546,8 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
                                 // Either order, and `v.literal(null)` spells the null member too.
                                 score: { kind: "union", members: [{ kind: "number" }, { kind: "null" }] },
                                 shown: { kind: "union", members: [{ kind: "literal", literalValue: "null" }, { kind: "boolean" }] },
-                                // `v.union(v.optional(v.number()), v.null())`: the scalar sits inside an optional member.
+                                // `v.union(v.optional(v.number()), v.null())`: the scalar sits inside an optional member,
+                                // which also lets an insert omit the field, as `InsertShape` does.
                                 rating: { kind: "union", members: [{ inner: { kind: "number" }, kind: "optional" }, { kind: "null" }] },
                                 // The wrapper may be the field's own too; the field stays insert-optional.
                                 maybe: {
@@ -4570,7 +4571,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
 
             expect(columns.get("score")).toMatchObject({ nullable: true, type: "number" });
             expect(columns.get("shown")).toMatchObject({ nullable: true, type: "boolean" });
-            expect(columns.get("rating")).toMatchObject({ nullable: true, optional: false, type: "number" });
+            expect(columns.get("rating")).toMatchObject({ nullable: true, optional: true, type: "number" });
             expect(columns.get("maybe")).toMatchObject({ nullable: true, optional: true, type: "timestamp" });
             expect(columns.get("label")).toMatchObject({ type: "union" });
             expect(columns.get("label")).not.toHaveProperty("nullable");

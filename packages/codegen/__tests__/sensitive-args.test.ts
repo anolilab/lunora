@@ -86,8 +86,8 @@ describe("v.sensitive in the build-time IR", () => {
     it("writes the arg write-only in the JSON Schema, and only that arg", () => {
         expect.assertions(2);
 
-        expect(validatorIrToJsonSchema(sensitiveString)).toStrictEqual({ format: "password", type: "string", writeOnly: true });
-        expect(validatorIrToJsonSchema({ kind: "string" })).toStrictEqual({ type: "string" });
+        expect(validatorIrToJsonSchema(sensitiveString, "input")).toStrictEqual({ format: "password", type: "string", writeOnly: true });
+        expect(validatorIrToJsonSchema({ kind: "string" }, "input")).toStrictEqual({ type: "string" });
     });
 });
 

@@ -258,6 +258,21 @@ const literalToType = (value: string | undefined): string => {
 };
 
 /**
+ * Which side of a `v.from(...)` schema to render: `output` is what a handler
+ * receives and a row holds, `input` is what a caller may send. They differ only
+ * under a schema default or transform, and only `v.from` records both.
+ */
+type TypeSide = "input" | "output";
+
+/**
+ * A `v.from(...)`'s type, recovered from the wrapped Standard Schema by
+ * `resolveStandardSchemaType`; `unknown` when it could not be rendered safely.
+ * Deliberately NOT in `SCALAR_TYPE_BY_KIND` — that map short-circuits before
+ * {@link kindToType}'s switch, which silently made the recovered type unreachable.
+ */
+const fromType = (validator: ValidatorIR, side: TypeSide): string => (side === "input" ? validator.inputTsType : undefined) ?? validator.tsType ?? "unknown";
+
+/**
  * Map a {@link ValidatorIR} to its TS type.
  *
  * `.nullable()` is recorded on the column meta rather than as a kind, and it
@@ -265,12 +280,12 @@ const literalToType = (value: string | undefined): string => {
  * type rendered from the IR — `Doc_*`, `Insert_*`, procedure args, drizzle
  * `$type<…>` — widens here, or `doc.note.length` typechecks against a `null`.
  */
-const validatorToType = (validator: ValidatorIR): string =>
+const validatorToType = (validator: ValidatorIR, side: TypeSide): string =>
     // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: kindToType re-enters validatorToType for nested validators
-    validator.column?.notNull === false ? `${kindToType(validator)} | null` : kindToType(validator);
+    validator.column?.notNull === false ? `${kindToType(validator, side)} | null` : kindToType(validator, side);
 
 /** The TS type of a {@link ValidatorIR}'s kind, before {@link validatorToType}'s `.nullable()` widening. */
-const kindToType = (validator: ValidatorIR): string => {
+const kindToType = (validator: ValidatorIR, side: TypeSide): string => {
     const scalar = SCALAR_TYPE_BY_KIND[validator.kind];
 
     if (scalar !== undefined) {
@@ -279,15 +294,10 @@ const kindToType = (validator: ValidatorIR): string => {
 
     switch (validator.kind) {
         case "array": {
-            return `Array<${validator.inner ? validatorToType(validator.inner) : "unknown"}>`;
+            return `Array<${validator.inner ? validatorToType(validator.inner, side) : "unknown"}>`;
         }
         case "from": {
-            // Recovered from the wrapped Standard Schema's `~standard.types.output`
-            // by `resolveStandardSchemaType`; `unknown` when it could not be
-            // rendered safely. Deliberately NOT in
-            // `SCALAR_TYPE_BY_KIND` — that map short-circuits before this switch,
-            // which silently made the recovered type unreachable.
-            return validator.tsType ?? "unknown";
+            return fromType(validator, side);
         }
         case "id": {
             const tableName = validator.tableName ?? "_unknown_";
@@ -311,22 +321,22 @@ const kindToType = (validator: ValidatorIR): string => {
             // carried into `ctx.db.patch` — a partial update that is not partial.
             const fields = Object.entries(validator.shape)
                 // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: renderShapeEntry re-enters validatorToType for the property's type
-                .map(([key, child]) => renderShapeEntry(key, child))
+                .map(([key, child]) => renderShapeEntry(key, child, side))
                 .join("; ");
 
             return `{ ${fields} }`;
         }
         case "optional": {
-            return `${validator.inner ? validatorToType(validator.inner) : "unknown"} | undefined`;
+            return `${validator.inner ? validatorToType(validator.inner, side) : "unknown"} | undefined`;
         }
         case "record": {
-            const key = validator.keyType ? validatorToType(validator.keyType) : "string";
-            const value = validator.valueType ? validatorToType(validator.valueType) : "unknown";
+            const key = validator.keyType ? validatorToType(validator.keyType, side) : "string";
+            const value = validator.valueType ? validatorToType(validator.valueType, side) : "unknown";
 
             return `Record<${key}, ${value}>`;
         }
         case "union": {
-            return validator.members && validator.members.length > 0 ? validator.members.map((member) => validatorToType(member)).join(" | ") : "never";
+            return validator.members && validator.members.length > 0 ? validator.members.map((member) => validatorToType(member, side)).join(" | ") : "never";
         }
         default: {
             return "unknown";
@@ -352,25 +362,31 @@ const kindToType = (validator: ValidatorIR): string => {
  * branch survives only because it additionally STRIPS the `| undefined` the
  * wrapper adds.
  */
-const renderShapeEntry = (key: string, validator: ValidatorIR): string => {
+const renderShapeEntry = (key: string, validator: ValidatorIR, side: TypeSide): string => {
     const propertyKey = renderPropertyKey(key);
 
     if (validator.kind === "optional") {
         // Emit `key?: Inner` rather than `key?: Inner | undefined`.
-        const inner = validator.inner ? validatorToType(validator.inner) : "unknown";
+        const inner = validator.inner ? validatorToType(validator.inner, side) : "unknown";
 
         return `${propertyKey}?: ${inner}`;
     }
 
-    // `v.any()`, and a `v.union(...)` with an `any`/optional member: the type
-    // already admits `undefined`, so it is rendered verbatim under an optional key.
-    if (acceptsAbsentIr(validator)) {
-        return `${propertyKey}?: ${validatorToType(validator)}`;
+    // `v.any()`, a `v.union(...)` with an `any`/optional member, and a `v.from(...)`
+    // whose schema admits `undefined` on this side: the type already admits it, so
+    // it is rendered verbatim under an optional key.
+    if (acceptsAbsentIr(validator, side)) {
+        return `${propertyKey}?: ${validatorToType(validator, side)}`;
     }
 
-    return `${propertyKey}: ${validatorToType(validator)}`;
+    return `${propertyKey}: ${validatorToType(validator, side)}`;
 };
 
+/**
+ * The args object a CALLER passes — `api.*` references, the `ctx.run*` caller,
+ * HTTP route params — so a `v.from(...)` renders its schema input, not the
+ * output the handler sees.
+ */
 const renderArgsType = (args: Record<string, ValidatorIR>): string => {
     const entries = Object.entries(args);
 
@@ -378,23 +394,27 @@ const renderArgsType = (args: Record<string, ValidatorIR>): string => {
         return "{}";
     }
 
-    return `{ ${entries.map(([key, validator]) => renderShapeEntry(key, validator)).join("; ")} }`;
+    return `{ ${entries.map(([key, validator]) => renderShapeEntry(key, validator, "input")).join("; ")} }`;
 };
 
 /**
- * A field is optional on **insert** when it is `v.optional(...)` or declares a
- * `.default()`/`.$defaultFn()` (codegen records the latter as `column.hasDefault`).
+ * A field is optional on **insert** when the store takes it absent: the parser
+ * accepts it absent on the caller's side ({@link acceptsAbsentIr} — `v.optional`,
+ * `v.any()`, a union with such a member, a `v.from(...)` whose schema defaults,
+ * which the store fills), or it declares a `.default()`/`.$defaultFn()`
+ * (`column.hasDefault`). The `Insert_` type and the Studio's insert form both
+ * read it, so they cannot disagree.
  */
-const isOptionalOnInsert = (validator: ValidatorIR): boolean => validator.kind === "optional" || Boolean(validator.column?.hasDefault);
+const isOptionalOnInsert = (validator: ValidatorIR): boolean => Boolean(validator.column?.hasDefault) || acceptsAbsentIr(validator, "input");
 
 /** The wrapped validator of a `v.optional(...)`, or the validator itself. */
 const unwrapOptional = (validator: ValidatorIR): ValidatorIR => (validator.kind === "optional" && validator.inner ? validator.inner : validator);
 
 /**
  * Render an `Insert_<table>` interface: the document shape as accepted by
- * `ctx.db.<table>.insert(...)`. System fields (`_id`, `_creationTime`) are
- * always optional (minted by the runtime); user fields follow
- * {@link isOptionalOnInsert}.
+ * `ctx.db.<table>.insert(...)`, typed by what a `v.from` schema accepts, since
+ * the store parses it. System fields (`_id`, `_creationTime`) are always optional
+ * (minted by the runtime); user fields follow {@link isOptionalOnInsert}.
  */
 const renderInsertInterface = (table: TableIR): string => {
     assertIdentifier(table.name, "table name");
@@ -402,7 +422,7 @@ const renderInsertInterface = (table: TableIR): string => {
     const fields = Object.entries(table.shape)
         .map(([fieldName, validator]) => {
             const inner = unwrapOptional(validator);
-            const type = validatorToType(inner);
+            const type = validatorToType(inner, "input");
             const propertyKey = renderPropertyKey(fieldName);
 
             return isOptionalOnInsert(validator) ? `    ${propertyKey}?: ${type};` : `    ${propertyKey}: ${type};`;

@@ -59,6 +59,7 @@ import {
     aggregateTableName,
     applyInsertDefaults,
     applyOnDelete,
+    applySchemaDefaults,
     applySelect,
     assertFlatPredicate,
     assertNoExplicitUndefined,
@@ -5653,12 +5654,20 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             // field still has to satisfy its `.check()` predicate. A `v.from` column
             // the caller wrote is stored as its parsed output; an update hook's value
             // is already that output, and so is a trusted replay's document.
-            const replaced = runRowValidators(definition, replacement, {
+            // `replace` takes an insert document, so a column it leaves out takes its schema's default as on insert,
+            // except on a trusted replay, which restores a stored row as it was.
+            const trusted = replaceOptions?.allowExplicitId === true;
+            const replaced = runRowValidators(definition, trusted ? replacement : applySchemaDefaults(definition, replacement), {
                 previous: () => previous ?? decodeRow(definition, snapshot) ?? undefined,
                 supplied: document,
                 table: tableName,
-                trusted: replaceOptions?.allowExplicitId === true,
+                trusted,
             });
+
+            // As for patch: the verdict is taken on what lands, a schema default and an update hook's value included.
+            if (replaceOptions?.verify !== undefined) {
+                assertPatchAllowed(replaceOptions, previous ?? decodeRow(definition, snapshot) ?? {}, replaced);
+            }
 
             assertStorableStrings(dialect.name, replaced);
 

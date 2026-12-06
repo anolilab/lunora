@@ -45,6 +45,44 @@ const centi = {
     },
 };
 
+/** A schema with its own default: `undefined` in, `"draft"` out. */
+const status = {
+    "~standard": {
+        validate: (value: unknown) => {
+            if (value === undefined) {
+                return { value: "draft" };
+            }
+
+            return typeof value === "string" ? { value } : { issues: [{ message: "expected a status" }] };
+        },
+        vendor: "test",
+        version: 1 as const,
+    },
+};
+
+/** How often a schema was asked for its default; each write that leaves its column out asks once. */
+const defaultCalls = { count: 0 };
+
+/**
+ * A default that is not a valid input to its own schema (`1`, a number, where the schema accepts a
+ * string), so re-parsing a filled value would fail the write instead of passing silently.
+ */
+const counted = {
+    "~standard": {
+        validate: (value: unknown) => {
+            if (value === undefined) {
+                defaultCalls.count += 1;
+
+                return { value: 1 };
+            }
+
+            return typeof value === "string" ? { value: value.length } : { issues: [{ message: "expected a string" }] };
+        },
+        vendor: "test",
+        version: 1 as const,
+    },
+};
+
 const reversedBytes = {
     "~standard": {
         validate: (value: unknown) =>
@@ -59,6 +97,17 @@ const reversedBytes = {
 const schema = {
     tables: {
         plain: { indexes: [], shape: { label: v.string() } },
+        posts: { indexes: [], shape: { label: v.string(), score: v.from(numericString), status: v.from(status) } },
+        // A schema default reached through a union is filled; under `v.optional` the column is left out.
+        drafts: {
+            indexes: [],
+            shape: {
+                count: v.from(counted),
+                kind: v.union(v.from(status), v.number()),
+                label: v.string(),
+                note: v.optional(v.from(status)),
+            },
+        },
         nested: {
             indexes: [],
             shape: {
@@ -613,6 +662,114 @@ describe("a patch verifier sees the row that will be stored", () => {
             code: "FORBIDDEN",
         });
         await expect(stored("items", id, "score")).resolves.toBe(42);
+    });
+});
+
+describe("ctx.db fills a v.from column the write left out from its schema's default", () => {
+    beforeEach(() => {
+        harness = createSqliteExec();
+        runShardMigrations(harness.sql, schema);
+        writer = createShardContextDatabase({ clock: () => 1_700_000_000_000, schema, sql: harness.sql });
+    });
+
+    afterEach(() => {
+        harness.close();
+    });
+
+    it("insert fills an absent and an explicitly undefined column", async () => {
+        expect.assertions(2);
+
+        const absent = await writer.insert("posts", { label: "a", score: "1" });
+        const undefinedValue = await writer.insert("posts", { label: "b", score: "1", status: undefined });
+
+        await expect(stored("posts", absent, "status")).resolves.toBe("draft");
+        await expect(stored("posts", undefinedValue, "status")).resolves.toBe("draft");
+    });
+
+    it("replace fills a column the new document leaves out", async () => {
+        expect.assertions(1);
+
+        const id = await writer.insert("posts", { label: "a", score: "1", status: "live" });
+
+        await writer.replace("posts", id, { label: "a", score: "1" });
+
+        await expect(stored("posts", id, "status")).resolves.toBe("draft");
+    });
+
+    it("a trusted replace restores the document as given, without filling the default", async () => {
+        expect.assertions(1);
+
+        const id = await writer.insert("posts", { label: "a", score: "1", status: "live" });
+
+        await writer.replace("posts", id, { label: "a", score: 1 }, { allowExplicitId: true });
+
+        await expect(read("posts", id)).resolves.toStrictEqual(expect.not.objectContaining({ status: expect.anything() }));
+    });
+
+    it("insertManyUnsafe fills it too", async () => {
+        expect.assertions(1);
+
+        const [id] = await writer.insertManyUnsafe!("posts", [{ label: "a", score: "1" }]);
+
+        await expect(stored("posts", id!, "status")).resolves.toBe("draft");
+    });
+
+    it("leaves a column absent when its schema rejects undefined, as for any required column", async () => {
+        expect.assertions(1);
+
+        const id = await writer.insert("posts", { label: "a" });
+
+        await expect(read("posts", id)).resolves.toStrictEqual(expect.not.objectContaining({ score: expect.anything() }));
+    });
+
+    it("a trusted insert fills it as it applies a .default(); a patch does not", async () => {
+        expect.assertions(2);
+
+        const id = await writer.insert("posts", { _id: "p1", label: "a", score: 1 }, { allowExplicitId: true });
+
+        await expect(stored("posts", id, "status")).resolves.toBe("draft");
+
+        const other = await writer.insert("posts", { label: "a", score: "1", status: "live" });
+
+        await writer.patch("posts", other, { label: "b" });
+
+        await expect(stored("posts", other, "status")).resolves.toBe("live");
+    });
+
+    it("fills a union column through its v.from member and leaves a v.optional one absent", async () => {
+        expect.assertions(3);
+
+        const id = await writer.insert("drafts", { count: "abc", label: "a" });
+
+        await expect(read("drafts", id)).resolves.toMatchObject({ count: 3, kind: "draft" });
+        await expect(read("drafts", id)).resolves.toStrictEqual(expect.not.objectContaining({ note: expect.anything() }));
+
+        await writer.replace("drafts", id, { count: "abc", kind: 2, label: "a", note: "x" });
+        await writer.replace("drafts", id, { count: "abc", label: "a" });
+
+        await expect(read("drafts", id)).resolves.toMatchObject({ kind: "draft" });
+    });
+
+    it("asks the schema once per filled row and stores its answer unparsed", async () => {
+        expect.assertions(4);
+
+        defaultCalls.count = 0;
+        const id = await writer.insert("drafts", { kind: 1, label: "a" });
+
+        await expect(stored("drafts", id, "count")).resolves.toBe(1);
+
+        await writer.insertManyUnsafe!("drafts", [
+            { kind: 1, label: "b" },
+            { kind: 1, label: "c" },
+        ]);
+        await writer.insertManyUnsafe!("drafts", [{ _id: "d1", kind: 1, label: "d" }], { allowExplicitId: true });
+
+        await expect(stored("drafts", "d1", "count")).resolves.toBe(1);
+
+        await writer.replace("drafts", id, { kind: 1, label: "e" });
+
+        await expect(stored("drafts", id, "count")).resolves.toBe(1);
+        expect(defaultCalls.count).toBe(5);
     });
 });
 

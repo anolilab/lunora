@@ -92,6 +92,30 @@ describe("createRunStep", () => {
         expect(calls[0]?.name).toBe("greet");
     });
 
+    it("takes the args schema's input and hands the body its output", async () => {
+        expect.assertions(1);
+
+        // Defaults `draft`: the caller may omit it, the body always gets it.
+        const draftSchema = {
+            "~standard": {
+                types: undefined as unknown as { input: { draft?: boolean; title: string }; output: { draft: boolean; title: string } },
+                validate: (value: unknown) => {
+                    return { value: { draft: false, ...(value as { draft?: boolean; title: string }) } };
+                },
+                vendor: "test",
+                version: 1 as const,
+            },
+        };
+        const { runStep } = make();
+        const publish = defineStep("publish", {
+            args: { post: v.object({ body: v.from(draftSchema) }) },
+            handler: async (_ctx, { post }) => post.body.draft,
+        });
+
+        // Compiles only because `runStep` takes the input: `draft` is omitted.
+        await expect(runStep(publish, { post: { body: { title: "hi" } } })).resolves.toBe(false);
+    });
+
     it("rejects invalid args with a field-prefixed ValidationError before the body runs", async () => {
         expect.assertions(3);
 

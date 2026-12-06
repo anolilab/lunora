@@ -778,6 +778,7 @@ interface DatabaseWriterLike {
     relationWrites?: RelationWriteMap;
     replace: (table: string, id: string, document: Record<string, unknown>, options?: {
         allowExplicitId?: boolean;
+        verify?: PatchVerifier;
     }) => Promise<void>;
     restore?: (table: string, id: string) => Promise<void>;
     softDeleteFields?: ReadonlyMap<string, string>;
@@ -3917,6 +3918,12 @@ const applyInsertDefaults: (definition: TableDefinitionLike, document: Record<st
 
 ```ts
 const applyOnDelete: (options: ApplyOnDeleteOptions) => Promise<void>;
+```
+
+### `applySchemaDefaults` (const)
+
+```ts
+const applySchemaDefaults: (definition: TableDefinitionLike, document: Record<string, unknown>) => Record<string, unknown>;
 ```
 
 ### `applySelect` (const)

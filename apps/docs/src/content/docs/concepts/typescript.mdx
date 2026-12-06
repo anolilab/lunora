@@ -123,7 +123,10 @@ export const search = query.input({ filters: v.from(z.object({ tags: z.array(z.s
 ```
 
 Codegen recovers the wrapped schema's type from `~standard.types.output`, so
-`args.filters` above is typed from the Zod schema rather than `unknown`. A shared
+`args.filters` above is typed from the Zod schema rather than `unknown`. Callers
+see `~standard.types.input` instead: when a schema fills a default or transforms
+a value, `useQuery`, `ctx.runQuery` and the test harness accept what the schema
+accepts, while the handler still receives what it produces. A shared
 `const` resolves the same way: a validator hoisted into a named `const` and
 reused across several `.output()` calls resolves the same as one written inline,
 so a table's public shape can live in one place.

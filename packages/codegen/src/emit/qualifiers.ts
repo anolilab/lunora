@@ -298,7 +298,7 @@ const referenceReturnType = (definition: FunctionIR): string =>
     // A hoisted `.output(sharedValidator)` parses as `{ kind: "any" }`, and
     // preferring THAT would replace a precise inferred type with `unknown` —
     // `declaredOutputWins` owns that rule, shared with discovery.
-    declaredOutputWins(definition) ? validatorToType(definition.output) : definition.returnType;
+    declaredOutputWins(definition) ? validatorToType(definition.output, "output") : definition.returnType;
 
 export {
     rebaseRelativeQualifiers,

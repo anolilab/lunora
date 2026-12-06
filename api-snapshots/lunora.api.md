@@ -333,6 +333,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `InferArgsInput` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `InferEnv` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -6007,6 +6011,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `InferArgsInput` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `InferEnv` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -8721,6 +8729,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `InferArgsInput` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `KeyedRelationDefinition` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -9259,6 +9271,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 
 Re-exported from `@lunora/values` — signature tracked at its source.
 
+### `InferInput` (type)
+
+Re-exported from `@lunora/values` — signature tracked at its source.
+
 ### `InferInsert` (type)
 
 Re-exported from `@lunora/values` — signature tracked at its source.
@@ -9276,6 +9292,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 Re-exported from `@lunora/values` — signature tracked at its source.
 
 ### `InferValidatorMap` (type)
+
+Re-exported from `@lunora/values` — signature tracked at its source.
+
+### `InferValidatorMapInput` (type)
 
 Re-exported from `@lunora/values` — signature tracked at its source.
 
@@ -9308,6 +9328,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 Re-exported from `@lunora/values` — signature tracked at its source.
 
 ### `SchemaNodeReader` (interface)
+
+Re-exported from `@lunora/values` — signature tracked at its source.
+
+### `SchemaSide` (type)
 
 Re-exported from `@lunora/values` — signature tracked at its source.
 
