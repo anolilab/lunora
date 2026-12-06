@@ -11,7 +11,7 @@ import { createNotify } from "../src/notify";
 import { attachResilience, destinationKeysOf } from "../src/providers";
 import { memorySubscriptionStore } from "../src/subscriptions/memory-store";
 import type { LunoraNotify } from "../src/types";
-import type { WebhookConfig } from "../src/webhook";
+import type { LunoraWebhookPayload, WebhookConfig } from "../src/webhook";
 import { verifyWebhookSignature, webhookBreakerKey, webhookProvider } from "../src/webhook";
 
 interface Call {
@@ -748,6 +748,25 @@ describe("chat and webhook destinations", () => {
             const [first, second] = await Promise.all([notify.send(message), notify.send(message)]);
 
             expect([first?.[0]?.reason, second?.[0]?.reason].toSorted((a, b) => String(a).localeCompare(String(b)))).toStrictEqual(["gone", "rejected"]);
+        });
+
+        it("sends a payload whose fields come from a prototype getter", async () => {
+            expect.hasAssertions();
+
+            stubFetch();
+
+            const prototype = {
+                get url(): string {
+                    return "https://proto.example.com/x";
+                },
+            };
+            const target = (): LunoraWebhookPayload => Object.create(prototype, { body: { enumerable: true, value: { a: 1 } } });
+
+            const notify = makeNotify({ webhook: {} });
+
+            await expect(notify.webhook(target())).resolves.toMatchObject({ successful: true });
+            await expect(notify.send({ webhook: target() })).resolves.toMatchObject([{ successful: true }]);
+            expect(calls.map((call) => call.url)).toStrictEqual(["https://proto.example.com/x", "https://proto.example.com/x"]);
         });
 
         it("carries the reason on the receipts of a multi-channel send too", async () => {

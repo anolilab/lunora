@@ -771,9 +771,13 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
 
     /**
      * A copy of `payload` that belongs to one send. The failure reason is recorded against the object the engine
-     * is handed, so two sends of the same caller object would otherwise write to and read from one slot.
+     * is handed, so two sends of the same caller object would otherwise write to and read from one slot. The copy
+     * keeps the prototype and the property descriptors, so a payload that gets a field from a getter still has it.
      */
-    const ownedBy = (payload: unknown): unknown => (typeof payload === "object" && payload !== null ? { ...payload } : payload);
+    const ownedBy = (payload: unknown): unknown =>
+        typeof payload === "object" && payload !== null
+            ? Object.create(Object.getPrototypeOf(payload) as object | null, Object.getOwnPropertyDescriptors(payload))
+            : payload;
 
     /** The receipt with the reason its payload's failure was recorded under, when there is one. */
     const withReason = (receipt: Receipt, payload: unknown): DeliveryReceipt => {
