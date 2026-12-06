@@ -3462,7 +3462,7 @@ interface WorkflowCreateOptions<Params = Record<string, unknown>> {
 ```ts
 interface WorkflowEventDefinition<Payload = unknown> {
     readonly isLunoraWorkflowEvent: true;
-    readonly payload: Validator<Payload, unknown>;
+    readonly payload: Validator<Payload>;
     readonly type: string;
 }
 ```

@@ -1,11 +1,11 @@
 /**
- * Compile-time only (included by `tsc --noEmit`): every public slot that takes a
- * validator for a value of a known type accepts a transforming `v.from(...)`
- * schema, and infers that type from what the schema produces, not from what it
- * accepts. The fixtures accept a different type than they produce, so a slot
- * that still pins the input to the output rejects them.
+ * Compile-time only (included by `tsc --noEmit`): a slot that parses a caller's
+ * value once accepts a transforming `v.from(...)` schema and infers the type it
+ * produces, not the one it accepts. A workflow event's payload is parsed again on
+ * receive, so its schema must accept its own output and a transforming one is
+ * rejected.
  */
-import type { WorkflowEventDefinition, WorkflowHandle } from "../src/index";
+import type { WorkflowEventDefinition } from "../src/index";
 import { defineListArgs, defineLiveStream, v } from "../src/index";
 
 type Assert<T extends true> = T;
@@ -32,16 +32,11 @@ declare const looseString: {
     };
 };
 
-declare const workflow: WorkflowHandle;
-
 const check = (): unknown[] => {
     const stream = defineLiveStream({ id: "rooms", topics: { room: { key: { roomId: v.from(looseString) }, payload: v.string() } } });
 
+    // @ts-expect-error -- the payload is parsed again on receive, so the schema must accept its own output
     const event: WorkflowEventDefinition<number> = { isLunoraWorkflowEvent: true, payload: v.from(numericString), type: "approved" };
-    const sent = workflow.sendEvent("instance-1", event, 1);
-
-    // @ts-expect-error -- the payload is what the event's schema produces
-    const sentInput = workflow.sendEvent("instance-1", event, "1");
 
     interface Post {
         score: number;
@@ -52,7 +47,7 @@ const check = (): unknown[] => {
     type ScoreWhere = NonNullable<NonNullable<Parameters<typeof list.toQueryArgs>[0]["where"]>["score"]>;
     const whereTakesTheOutput: Assert<Equal<Extract<ScoreWhere, number | string>, number>> = true;
 
-    return [stream, sent, sentInput, list, whereTakesTheOutput];
+    return [stream, event, list, whereTakesTheOutput];
 };
 
 export default check;

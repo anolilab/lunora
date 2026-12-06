@@ -121,7 +121,7 @@ interface StepConfig<A extends StepArgsValidator, Result> {
     args: A;
     config?: WorkflowStepConfigLike;
     handler: StepHandler<A, Result>;
-    returns?: Validator<Result, unknown>;
+    returns?: Validator<Result>;
     rollback?: StepRollbackHandler<A, Result>;
     rollbackConfig?: WorkflowStepConfigLike;
 }
@@ -136,7 +136,7 @@ interface StepDefinition<A extends StepArgsValidator = StepArgsValidator, Result
     readonly handler: StepHandler<A, Result>;
     readonly isLunoraStep: true;
     readonly name: string;
-    readonly returns?: Validator<Result, unknown>;
+    readonly returns?: Validator<Result>;
     readonly rollback?: StepRollbackHandler<A, Result>;
     readonly rollbackConfig?: WorkflowStepConfigLike;
 }
@@ -330,7 +330,7 @@ type WorkflowDelayFunctionLike = (input: {
 ```ts
 interface WorkflowEventDefinition<Payload = unknown> {
     readonly isLunoraWorkflowEvent: true;
-    readonly payload: Validator<Payload, unknown>;
+    readonly payload: Validator<Payload>;
     readonly type: string;
 }
 ```
@@ -775,7 +775,7 @@ const defineWorkflow: <Params = Record<string, unknown>, Output = unknown, Param
 ### `defineWorkflowEvent` (const)
 
 ```ts
-const defineWorkflowEvent: <Payload>(type: string, payload: Validator<Payload, unknown>) => WorkflowEventDefinition<Payload>;
+const defineWorkflowEvent: <Payload>(type: string, payload: Validator<Payload>) => WorkflowEventDefinition<Payload>;
 ```
 
 ### `isDuplicateInstanceError` (const)
