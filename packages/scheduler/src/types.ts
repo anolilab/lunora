@@ -59,13 +59,20 @@ export type CronTarget = SchedulableReference | WorkflowReference;
  * `params` schema transforms its input — while a generated reference carries them
  * as `__params`. Keyed on the property's presence, because every object type
  * satisfies an optional `__paramsInput` match.
+ *
+ * Narrowed to object types: codegen reads a cron's args only from an object
+ * literal and deploys anything else as `{}`, so a schema that also accepts a
+ * primitive must not let one compile. An untyped reference's `unknown` is left
+ * as is.
  */
 export type CronTargetArgs<T extends CronTarget> = T extends WorkflowReference
-    ? "__paramsInput" extends keyof T
-        ? Exclude<T["__paramsInput" & keyof T], undefined>
-        : T extends WorkflowReference<infer Params>
-          ? Params
-          : never
+    ? (
+          "__paramsInput" extends keyof T ? Exclude<T["__paramsInput" & keyof T], undefined> : T extends WorkflowReference<infer Params> ? Params : never
+      ) extends infer Args
+        ? unknown extends Args
+            ? Args
+            : Extract<Args, object>
+        : never
     : Record<string, unknown>;
 
 /**

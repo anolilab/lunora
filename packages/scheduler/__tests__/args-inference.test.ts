@@ -104,6 +104,19 @@ describe("workflow targets", () => {
         expect([scheduled, cron, missing]).toHaveLength(3);
     });
 
+    it("rejects a primitive the schema accepts, since a cron's args must be an object literal", () => {
+        expect.assertions(1);
+
+        type Definition = WorkflowReference<{ orderId: string }> & { readonly __paramsInput?: string | { orderId: string } };
+
+        const accepted: CronTargetArgs<Definition> = { orderId: "1" };
+
+        // @ts-expect-error -- codegen would deploy this as `{}`
+        const primitive: CronTargetArgs<Definition> = "1";
+
+        expect([accepted, primitive]).toHaveLength(2);
+    });
+
     it("keeps reading a generated reference's params from __params", () => {
         expect.assertions(1);
 
