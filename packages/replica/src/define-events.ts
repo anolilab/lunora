@@ -100,17 +100,34 @@ const survivesJson = (value: unknown, ancestors: ReadonlySet<unknown> = new Set(
         return Number.isFinite(value);
     }
 
-    if (ancestors.has(value)) {
+    if (ancestors.has(value) || !(Array.isArray(value) || isPlainObject(value))) {
+        return false;
+    }
+
+    // Descriptors, not values: reading a getter would run it, and the log would store whatever it returned that time.
+    const descriptors: Record<string, PropertyDescriptor> = Object.getOwnPropertyDescriptors(value);
+    const toJson = descriptors["toJSON"];
+
+    // `JSON.stringify` calls a `toJSON` it finds, enumerable or not, and stores its result instead.
+    if (toJson !== undefined && (!("value" in toJson) || typeof toJson.value === "function")) {
         return false;
     }
 
     const path = new Set(ancestors).add(value);
 
     if (Array.isArray(value)) {
-        return value.every((item) => survivesJson(item, path));
+        // JSON writes a hole as `null` and drops a named property, so the array must hold exactly its indices.
+        return (
+            Object.keys(value).length === value.length &&
+            Array.from({ length: value.length }, (_, index) => descriptors[index]).every(
+                (descriptor) => descriptor !== undefined && "value" in descriptor && survivesJson(descriptor.value, path),
+            )
+        );
     }
 
-    return isPlainObject(value) && Object.values(value).every((item) => item === undefined || survivesJson(item, path));
+    return Object.values(descriptors).every(
+        (descriptor) => !descriptor.enumerable || ("value" in descriptor && (descriptor.value === undefined || survivesJson(descriptor.value, path))),
+    );
 };
 
 /** A synchronous result is `{ value }` or `{ issues }`; only a callable `then` makes it a promise. */
@@ -123,8 +140,8 @@ const isThenable = <T extends object>(result: T | PromiseLike<T>): result is Pro
  * validator cannot be awaited here; it is refused rather than skipped, because skipping would let
  * an invalid payload into the log.
  */
-const validatePayload = (type: string, schema: StandardSchemaV1, payload: unknown): unknown => {
-    const result = schema["~standard"].validate(payload);
+const validatePayload = (type: string, validate: StandardSchemaV1.Props["validate"], payload: unknown): unknown => {
+    const result = validate(payload);
 
     if (isThenable(result)) {
         // Nothing awaits it, so a rejection would surface as an unhandled one.
@@ -165,9 +182,17 @@ const validatePayload = (type: string, schema: StandardSchemaV1, payload: unknow
  * identity, because a plain descriptor or bare function only types the payload.
  */
 const payloadParserOf = (type: string, schema: unknown): ((payload: unknown) => unknown) => {
-    const validate = (schema as Partial<StandardSchemaV1> | null | undefined)?.["~standard"]?.validate;
+    const standard = (schema as Partial<StandardSchemaV1> | null | undefined)?.["~standard"];
+    const validate = standard?.validate;
 
-    return typeof validate === "function" ? (payload) => validatePayload(type, schema as StandardSchemaV1, payload) : (payload) => payload;
+    if (typeof validate !== "function") {
+        return (payload) => payload;
+    }
+
+    // Read once: the validator that was checked is the one every payload runs through.
+    const bound = validate.bind(standard);
+
+    return (payload) => validatePayload(type, bound, payload);
 };
 
 // ── Factory result type ──────────────────────────────────────────────────

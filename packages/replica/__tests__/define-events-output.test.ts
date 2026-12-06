@@ -78,6 +78,10 @@ describe("defineEvents schema output", () => {
         ["undefined", undefined],
         ["a non-finite number", Number.NaN],
         ["an undefined array item", [undefined]],
+        // eslint-disable-next-line unicorn/no-new-array -- the hole is the case under test
+        ["a sparse array", new Array<number>(1)],
+        ["an array with a named property", Object.assign([1], { extra: 2 })],
+        ["an array with its own toJSON", Object.assign([1], { toJSON: () => 1n })],
     ])("refuses a schema output that is %s, because the JSON log would not replay it", (_label, output) => {
         expect.assertions(1);
 
@@ -94,6 +98,33 @@ describe("defineEvents schema output", () => {
         cycle.self = cycle;
 
         expect(() => defineEvents({ chat: { odd: outputting(cycle) } }).chat.odd({})).toThrow(/not JSON-safe/u);
+    });
+
+    it("refuses an output with a getter without invoking it", () => {
+        expect.assertions(2);
+
+        let reads = 0;
+        const output = {
+            get value() {
+                reads += 1;
+
+                return 1;
+            },
+        };
+
+        expect(() => defineEvents({ chat: { odd: outputting(output) } }).chat.odd({})).toThrow(/not JSON-safe/u);
+        expect(reads).toBe(0);
+    });
+
+    it("validates with the schema's validator as it was when the events were defined", () => {
+        expect.assertions(1);
+
+        const schema = outputting({ from: "defined" });
+        const events = defineEvents({ chat: { fine: schema } });
+
+        schema["~standard"].validate = () => ({ value: { from: "swapped" } });
+
+        expect(events.chat.fine({}).payload).toStrictEqual({ from: "defined" });
     });
 
     it("keeps a JSON-safe output, including a repeated reference and a dropped undefined property", () => {
