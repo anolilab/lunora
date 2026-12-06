@@ -92,7 +92,9 @@ const useFlag = <T extends FlagValue>(key: string, defaultValue: T, options: Fla
         // object each render) is honoured without re-subscribing.
         const schema: FlagSchema<T> = {
             "~standard": {
-                validate: (input) => latestSchema.current?.["~standard"].validate(input) ?? { value: input as T },
+                // Only a missing schema passes the value through: a schema that returns nothing is a malformed
+                // result, which the check refuses as it does on every other reader.
+                validate: (input) => (latestSchema.current === undefined ? { value: input as T } : latestSchema.current["~standard"].validate(input)),
             },
         };
 

@@ -296,6 +296,38 @@ describe("useFlag with a schema", () => {
 
         vi.restoreAllMocks();
     });
+
+    it("renders the default, not the pushed value, when the schema returns nothing", async () => {
+        expect.hasAssertions();
+
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        const mock = createMockClient();
+        const silent = { "~standard": { validate: () => undefined } } as unknown as FlagSchema<{ columns: number; wide: boolean }>;
+        const LayoutView = (): ReactElement => {
+            const layout = useFlag("layout", { columns: 1, wide: false }, { schema: silent });
+
+            return <div data-testid="flag">{JSON.stringify(layout)}</div>;
+        };
+
+        render(
+            <LunoraProvider client={mock.asClient}>
+                <LayoutView />
+            </LunoraProvider>,
+        );
+
+        await waitFor(() => {
+            expect(mock.subscribe).toHaveBeenCalledTimes(1);
+        });
+
+        await act(async () => {
+            mock.emit(FLAGS_REF, { columns: 3, wide: true });
+        });
+
+        expect(screen.getByTestId("flag").textContent).toBe('{"columns":1,"wide":false}');
+
+        vi.restoreAllMocks();
+    });
 });
 
 describe("useFlag schema changes", () => {

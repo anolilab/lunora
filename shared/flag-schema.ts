@@ -28,7 +28,9 @@ type FlagSchemaVerdict<Output> = { message: string; ok: false } | { ok: true; va
 const toVerdict = <Output extends FlagValue>(result: FlagSchemaResult<Output>): FlagSchemaVerdict<Output> => {
     // `validate` is third-party code, so what it resolves to is not trusted to have the declared
     // shape: an async one in particular is only checked by the compiler, never at runtime.
-    if (typeof result !== "object" || result === null || (result.issues === undefined && !("value" in result))) {
+    // A flag never resolves to `undefined`, so a `{ value: undefined }` result is malformed too: passed on, it would
+    // reach the caller in place of their default.
+    if (typeof result !== "object" || result === null || (result.issues === undefined && result.value === undefined)) {
         return { message: "the schema returned something that is not a Standard Schema result", ok: false };
     }
 

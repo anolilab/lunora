@@ -167,6 +167,7 @@ describe("object flag schema", () => {
         ["null", null],
         ["a string", "ok"],
         ["an object with neither issues nor value", {}],
+        ["a value of undefined", { value: undefined }],
         ["issues that are not a list", { issues: "nope" }],
     ])("resolves the default, never throws, when an async schema resolves %s", async (_label, result) => {
         expect.assertions(2);
