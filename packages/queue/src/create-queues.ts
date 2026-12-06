@@ -6,7 +6,17 @@
 import { LunoraError } from "@lunora/errors";
 
 import { hasRequeueKey, REQUEUED_KEY } from "./requeue-envelope";
-import type { LunoraQueuesOptions, MessageSendRequestLike, QueueBindingLike, QueueProducer, Queues, QueueSendBatchOptions, QueueSendOptions } from "./types";
+import type {
+    LunoraQueuesOptions,
+    MessageSendRequestLike,
+    QueueBindingLike,
+    QueueProducer,
+    Queues,
+    QueueSchemaLoader,
+    QueueSendBatchOptions,
+    QueueSendOptions,
+} from "./types";
+import { assertBatchBodies, assertBody } from "./validate-body";
 
 /**
  * Cloudflare Queues ceiling on one `sendBatch`: 100 messages. The byte caps
@@ -88,17 +98,33 @@ const prepareBatch = (messages: Iterable<MessageSendRequestLike>, options: Queue
 };
 
 /** Wrap a single Cloudflare `Queue` binding in the {@link QueueProducer} surface. */
-const producerFor = (binding: QueueBindingLike): QueueProducer => {
+const producerFor = (binding: QueueBindingLike, loadSchema: QueueSchemaLoader | undefined): QueueProducer => {
     return {
         // Both are `async`, so a guard's `throw` surfaces as a rejection (never a
         // synchronous throw), matching a real producer's async surface.
+        //
+        // The binding gets the body as given, not the schema's output: the consumer
+        // validates again, and a transforming schema would reject its own output.
         send: async (body: unknown, options?: QueueSendOptions): Promise<void> => {
             assertSendable(body, options, "send");
+
+            const schema = await loadSchema?.();
+
+            if (schema !== undefined) {
+                await assertBody(schema, body, "send");
+            }
 
             await binding.send(body, options);
         },
         sendBatch: async (messages: Iterable<MessageSendRequestLike>, options?: QueueSendBatchOptions): Promise<void> => {
-            await binding.sendBatch(prepareBatch(messages, options, "sendBatch"), options);
+            const batch = prepareBatch(messages, options, "sendBatch");
+            const schema = await loadSchema?.();
+
+            if (schema !== undefined) {
+                await assertBatchBodies(schema, batch, "sendBatch");
+            }
+
+            await binding.sendBatch(batch, options);
         },
     };
 };
@@ -153,7 +179,7 @@ const createQueues = <Name extends string>(options: LunoraQueuesOptions<Name>): 
     const producers: Record<string, QueueProducer> = {};
 
     for (const [exportName, binding] of Object.entries(bindings)) {
-        producers[exportName] = producerFor(binding);
+        producers[exportName] = producerFor(binding, options.schemas?.[exportName as Name]);
     }
 
     return namedLookup<Name, QueueProducer>(producers, "queue", (reject) => {

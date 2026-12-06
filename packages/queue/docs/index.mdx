@@ -61,6 +61,32 @@ The handler runs inside a Lunora context: call any query/mutation/action with `m
 
 Note the loop does **not** wrap `message.run(...)` in a `try`/`catch`. Letting the failure propagate is what the consumer needs to isolate a poison message — see below.
 
+## Validate message bodies
+
+A message body is typed by a generic only, and TypeScript does not check what arrives. A body sent from the Cloudflare dashboard or REST API, or enqueued by an older deploy, reaches the handler as is. Pass a [Standard Schema](https://standardschema.dev) (zod, valibot, arktype, `v.from(...)`) as `schema` and the body is checked on both ends:
+
+```ts
+import { defineQueue } from "@lunora/queue";
+import { z } from "zod";
+
+export const emailQueue = defineQueue({
+    schema: z.object({ to: z.string().email() }),
+    handler: async (_ctx, batch) => {
+        for (const message of batch.messages) {
+            await message.run(api.email.send, { to: message.body.to });
+        }
+    },
+});
+```
+
+- **On send**, `ctx.queues.emailQueue.send` and `sendBatch` validate before anything is enqueued, so a bad body fails the caller's request with `VALIDATION_ERROR`. A batch is checked in full first and names the failing message index. The body goes onto the queue as you gave it, not as the schema transformed it.
+- **On receive**, each body is validated before the handler runs, after a re-enqueued copy is unwrapped. The handler gets the schema's **output**, so a transforming schema works. The producer is typed from the schema's **input**.
+- **A body that fails on receive is acked, logged, and kept from the handler.** A retry cannot fix it, and Cloudflare Queues has no call that dead-letters one message, so it is dropped the way a poison message is (see below): it never reaches the dead-letter queue. The log line carries the issue paths and messages, never the body, and the Studio **Queues** log records it with outcome `error`. The rest of the batch is delivered. When every message in a batch fails, the handler is not called.
+- A schema whose `validate` throws is a defect in the schema, not a verdict on the body. That message is retried and logged.
+- Async `validate` is supported on both ends.
+
+A topic takes the schema (`defineTopic({ schema })`): `publish` and `publishBatch` check it, and every subscription checks it again before its handler. Without a `schema`, validate `message.body` yourself, as before.
+
 ## Poison messages
 
 `message.run(...)` is `ctx.run(...)` pinned to that one message, and the pin is what keeps one bad message from taking its whole batch down.

@@ -142,6 +142,7 @@ const queueFromConfig = (argument: ObjectLiteralExpression, exportName: string, 
         line: declarationLineOf(argument),
         mode: "push",
         name: queueNameOverride(argument, exportName) ?? queueDefaultName(exportName),
+        ...(findObjectProperty(argument, "schema") === undefined ? {} : { hasSchema: true as const }),
         ...(topic === undefined ? {} : { topic }),
         ...(handlerSite === undefined ? {} : { handlerSite }),
         tuning: {},
@@ -321,8 +322,13 @@ const queuesFromSources = (sources: ReadonlyArray<SourceFile>, lunoraDirectory: 
     }
 
     const topics = topicEntries.map((entry): TopicIR => {
+        const config = entry.call.getArguments()[0];
+
         return {
             exportName: entry.exportName,
+            ...(config !== undefined && Node.isObjectLiteralExpression(config) && findObjectProperty(config, "schema") !== undefined
+                ? { hasSchema: true as const }
+                : {}),
             filePath: lunoraRelativePath(lunoraDirectory, entry.call.getSourceFile().getFilePath()),
             line: declarationLineOf(entry.call),
         };

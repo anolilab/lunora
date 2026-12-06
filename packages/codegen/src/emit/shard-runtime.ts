@@ -459,6 +459,24 @@ ${specEntries}
 };
 
 /**
+ * The `loadSchema` spec field for a queue or topic that declares a `schema`: a
+ * dynamic import, so the shard's static graph does not pull in `lunora/queues.ts`
+ * (which imports `_generated/api`). Empty
+ * when no schema is declared, which keeps a schema-free app's shard unchanged.
+ */
+const schemaLoaderField = (entry: { exportName: string; filePath: string; hasSchema?: true }): string => {
+    if (entry.hasSchema !== true) {
+        return "";
+    }
+
+    if (!IMPORT_PATH_RE.test(entry.filePath)) {
+        throw new LunoraError("INTERNAL", `@lunora/codegen: refusing to emit import for unsafe queue file path: ${JSON.stringify(entry.filePath)}`);
+    }
+
+    return `, loadSchema: () => import("../${entry.filePath}.js").then((module) => module.${entry.exportName}.schema)`;
+};
+
+/**
  * The `ctx.queues` producer fragments, mirroring {@link emitWorkflowFragments}.
  * Every queue passed here (push or pull) gets a producer binding, so all of them
  * land in `LUNORA_QUEUES` and are resolved off `env` by `createQueueContext`. The
@@ -478,7 +496,10 @@ const emitQueueFragments = (queues: ReadonlyArray<QueueIR>): { build: string; co
     }
 
     const specEntries = queues
-        .map((queue) => `    { binding: "${queue.bindingName}", exportName: "${queue.exportName}", name: ${JSON.stringify(queue.name)} },`)
+        .map(
+            (queue) =>
+                `    { binding: "${queue.bindingName}", exportName: "${queue.exportName}"${schemaLoaderField(queue)}, name: ${JSON.stringify(queue.name)} },`,
+        )
         .join("\n");
 
     return {
@@ -517,7 +538,7 @@ const emitTopicFragments = (
                 .map((queue) => `{ binding: "${queue.bindingName}", exportName: "${queue.exportName}" }`)
                 .join(", ");
 
-            return `    { exportName: "${topic.exportName}", subscriptions: [${subscriptions}] },`;
+            return `    { exportName: "${topic.exportName}"${schemaLoaderField(topic)}, subscriptions: [${subscriptions}] },`;
         })
         .join("\n");
 

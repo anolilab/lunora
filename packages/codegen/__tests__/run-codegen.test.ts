@@ -5305,6 +5305,32 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             expect(shard).toContain('{ binding: "QUEUE_EMAIL", exportName: "emailQueue", name: "email-queue" }');
         });
 
+        it("loads a declared queue or topic schema lazily for the producer, and emits nothing for one without", () => {
+            expect.assertions(4);
+
+            const queues = [
+                {
+                    bindingName: "QUEUE_TYPED",
+                    exportName: "typed",
+                    filePath: "queues",
+                    hasSchema: true as const,
+                    mode: "push" as const,
+                    name: "typed",
+                    tuning: {},
+                },
+                { bindingName: "QUEUE_PLAIN", exportName: "plain", filePath: "queues", mode: "push" as const, name: "plain", tuning: {} },
+                { bindingName: "QUEUE_SUB", exportName: "sub", filePath: "queues", mode: "push" as const, name: "sub", topic: "signups", tuning: {} },
+            ];
+            const topics = [{ exportName: "signups", filePath: "queues", hasSchema: true as const }];
+            const shard = emitShard({ queues, schema: { tables: [], vectorIndexes: [] }, topics });
+
+            // A dynamic import: `lunora/queues.ts` imports `_generated/api`, so a static one would join the shard's graph.
+            expect(shard).toContain('loadSchema: () => import("../queues.js").then((module) => module.typed.schema)');
+            expect(shard).toContain('loadSchema: () => import("../queues.js").then((module) => module.signups.schema)');
+            expect(shard).not.toContain("module.plain.schema");
+            expect(shard).not.toContain("module.sub.schema");
+        });
+
         it("wires ctx.topics to each subscription's binding and keeps subscriptions off ctx.queues", () => {
             expect.assertions(9);
 

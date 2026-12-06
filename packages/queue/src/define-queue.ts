@@ -5,7 +5,22 @@
  * queue name from the exact same logic the runtime uses (mirrors
  * `defineWorkflow` / `defineContainer`).
  */
+import type { StandardSchemaV1 } from "@standard-schema/spec";
+
 import type { QueueConfig, QueueDefinition } from "./types";
+
+/**
+ * Refuse a `schema` that is not a Standard Schema v1 object. Shared by queues and
+ * topics: a malformed one would otherwise surface on the first send, or worse on
+ * the first delivery, as a `TypeError` that names neither the option nor the queue.
+ */
+const assertStandardSchema = (schema: unknown, where: string): void => {
+    const props = (schema as { "~standard"?: { validate?: unknown; version?: unknown } } | undefined)?.["~standard"];
+
+    if (props?.version !== 1 || typeof props.validate !== "function") {
+        throw new TypeError(`${where}: \`schema\` must be a Standard Schema v1 object (zod, valibot, arktype, v.from(...))`);
+    }
+};
 
 /**
  * The wrangler producer binding name for a queue export: `emailQueue` →
@@ -46,6 +61,12 @@ const queueDefaultName = (exportName: string): string => exportName.replaceAll(/
  *
  * Enqueue from a mutation or action: `await ctx.queues.emailQueue.send({ to })`.
  *
+ * Pass a Standard Schema as `schema` to have the body checked, and typed, from it:
+ * `send` validates before enqueueing, and the consumer validates again before the
+ * handler, so a message from the Cloudflare dashboard or an older deploy cannot
+ * reach it malformed. A body that fails on receive is acked and logged, never
+ * retried.
+ *
  * `message.run(...)` is `ctx.run(...)` pinned to that message — prefer it inside
  * the batch loop. A deterministic failure (400/403/404/422) from a pinned call
  * is attributed to its message: that one is acked and the rest are retried,
@@ -56,11 +77,15 @@ const queueDefaultName = (exportName: string): string => exportName.replaceAll(/
  * Lunora functions over the admin-authenticated dispatch endpoint (the same
  * trusted path the scheduler and workflows use), so those calls run with the
  * system identity — **end-user RLS is not applied**. Treat a queue handler as
- * trusted server code: validate `message.body` (it may be attacker-influenced if
- * anything user-facing can enqueue) before acting on it, and don't forward an
- * unchecked body straight into a privileged mutation.
+ * trusted server code: declare a `schema` (or validate `message.body` yourself),
+ * since the body may be attacker-influenced if anything user-facing can enqueue,
+ * and don't forward an unchecked body straight into a privileged mutation.
  */
-const defineQueue = <Body = unknown>(config: QueueConfig<Body>): QueueDefinition<Body> => {
+function defineQueue<Body = unknown>(config: QueueConfig<Body> & { schema?: never }): QueueDefinition<Body>;
+function defineQueue<Schema extends StandardSchemaV1>(
+    config: QueueConfig<StandardSchemaV1.InferInput<Schema>, StandardSchemaV1.InferOutput<Schema>> & { schema: Schema },
+): QueueDefinition<StandardSchemaV1.InferInput<Schema>, StandardSchemaV1.InferOutput<Schema>>;
+function defineQueue(config: QueueConfig<unknown, unknown>): QueueDefinition<unknown, unknown> {
     const mode = config.mode ?? "push";
 
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- guards untrusted JS callers despite the typed union
@@ -76,11 +101,15 @@ const defineQueue = <Body = unknown>(config: QueueConfig<Body>): QueueDefinition
         throw new TypeError("defineQueue: `name` must be a non-empty string when provided");
     }
 
+    if (config.schema !== undefined) {
+        assertStandardSchema(config.schema, "defineQueue");
+    }
+
     return { ...config, isLunoraQueue: true, mode };
-};
+}
 
 /** True when a value is a `defineQueue` result (the runtime brand check). */
 const isQueueDefinition = (value: unknown): value is QueueDefinition =>
     typeof value === "object" && value !== null && (value as { isLunoraQueue?: unknown }).isLunoraQueue === true;
 
-export { defineQueue, isQueueDefinition, queueBindingName, queueDefaultName };
+export { assertStandardSchema, defineQueue, isQueueDefinition, queueBindingName, queueDefaultName };

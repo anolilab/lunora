@@ -52,6 +52,30 @@ describe("discover/queues", () => {
         ]);
     });
 
+    it("flags a queue and a topic that declare a schema, and only those", () => {
+        expect.assertions(2);
+
+        writeQueues(`
+            import { defineQueue, defineTopic } from "@lunora/queue";
+
+            export const typed = defineQueue({ handler: async () => {}, schema });
+            export const plain = defineQueue({ handler: async () => {} });
+            export const signups = defineTopic({ schema });
+            export const orders = defineTopic();
+        `);
+
+        const { queues, topics } = discoverQueueDeclarations(newProject(), workdir);
+
+        expect(queues.map((queue) => [queue.exportName, queue.hasSchema])).toEqual([
+            ["plain", undefined],
+            ["typed", true],
+        ]);
+        expect(topics.map((topic) => [topic.exportName, topic.hasSchema])).toEqual([
+            ["orders", undefined],
+            ["signups", true],
+        ]);
+    });
+
     it("honors an explicit non-empty name override", () => {
         expect.assertions(1);
 
