@@ -6,7 +6,7 @@
  */
 import type { Container } from "@cloudflare/containers";
 
-import { DEFAULT_EXEC_MAX_OUTPUT_BYTES } from "../exec";
+import { DEFAULT_EXEC_MAX_OUTPUT_BYTES, execOptionProblem } from "../exec";
 
 /** The runtime's `ctx.container.exec`. */
 type ContainerExec = NonNullable<ConstructorParameters<typeof Container>[0]["container"]>["exec"];
@@ -157,16 +157,30 @@ const collect = async (exec: ContainerExec, body: ExecRequestBody, startEnv: Rea
  * the client surfaces as a failure to run.
  */
 const runNativeExec = async (exec: ContainerExec, request: Request, startEnv: Readonly<Record<string, string>>, label: string): Promise<Response> => {
-    let body: ExecRequestBody;
+    let parsed: unknown;
 
     try {
-        body = await request.json();
+        parsed = await request.json();
     } catch {
         return new Response(`container "${label}": exec body must be JSON`, { status: 400 });
     }
 
+    // `null` and arrays are valid JSON, but not a request: reading `.command` off
+    // `null` would throw instead of answering.
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return new Response(`container "${label}": exec body must be a JSON object`, { status: 400 });
+    }
+
+    const body = parsed as ExecRequestBody;
+
     if (typeof body.command !== "string" || body.command.length === 0) {
         return new Response(`container "${label}": exec requires a non-empty \`command\``, { status: 400 });
+    }
+
+    const problem = execOptionProblem(body);
+
+    if (problem !== undefined) {
+        return new Response(`container "${label}": exec ${problem}`, { status: 400 });
     }
 
     return collect(exec, body, startEnv, label);

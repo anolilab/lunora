@@ -526,6 +526,26 @@ describe("containerHandle.exec", () => {
         expect(requests).toHaveLength(0);
     });
 
+    it.each([
+        ["args as a string", { args: "ls" }, /`args` must be an array of strings/u],
+        ["args holding a non-string", { args: ["a", 1] }, /`args` must be an array of strings/u],
+        ["a non-string cwd", { cwd: 5 }, /`cwd` must be a string/u],
+        ["an env with a number value", { env: { A: 1 } }, /`env` must be an object of string values/u],
+        ["a negative timeoutMs", { timeoutMs: -1 }, /`timeoutMs` must be a finite positive number/u],
+        ["a NaN timeoutMs", { timeoutMs: Number.NaN }, /`timeoutMs` must be a finite positive number/u],
+        ["an infinite timeoutMs", { timeoutMs: Number.POSITIVE_INFINITY }, /`timeoutMs` must be a finite positive number/u],
+        ["a string timeoutMs", { timeoutMs: "5" }, /`timeoutMs` must be a finite positive number/u],
+        ["a zero maxOutputBytes", { maxOutputBytes: 0 }, /`maxOutputBytes` must be a positive whole number/u],
+    ])("rejects %s before any request is made", async (_name, options, message) => {
+        expect.assertions(2);
+
+        const { namespace, requests } = execNamespace(() => jsonResponse({ code: 0 }));
+        const containers = createContainerContext({ CONTAINER_RUNNER: namespace }, SPEC);
+
+        await expect(containers.runner!.get("s").exec("ls", options as never)).rejects.toThrow(message);
+        expect(requests).toHaveLength(0);
+    });
+
     it("does not re-run a pooled command when the container throws mid-response", async () => {
         expect.assertions(3);
 

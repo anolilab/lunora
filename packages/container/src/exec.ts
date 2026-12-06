@@ -198,6 +198,45 @@ const redactEnvValues = (text: string, environment: Readonly<Record<string, stri
 };
 
 /**
+ * The first rule the exec options (or a runner's request body) break, as a
+ * message naming the field, or `undefined` when they are well formed. One pure
+ * check shared by `execViaFetch` (which throws) and the native runner (which
+ * answers 400), so the two sides cannot disagree about what a valid call is.
+ * Takes `unknown` fields: the native side feeds it parsed JSON, and an
+ * unchecked `args: "ls"` would spread into characters, an `env` number would
+ * reach the runtime as one, and a `NaN` deadline fires immediately or never.
+ */
+const execOptionProblem = (options: { args?: unknown; cwd?: unknown; env?: unknown; maxOutputBytes?: unknown; timeoutMs?: unknown }): string | undefined => {
+    const { args, cwd, env, maxOutputBytes, timeoutMs } = options;
+
+    if (args !== undefined && (!Array.isArray(args) || args.some((argument) => typeof argument !== "string"))) {
+        return "`args` must be an array of strings";
+    }
+
+    if (cwd !== undefined && typeof cwd !== "string") {
+        return "`cwd` must be a string";
+    }
+
+    if (env !== undefined && (env === null || typeof env !== "object" || Array.isArray(env) || Object.values(env).some((value) => typeof value !== "string"))) {
+        return "`env` must be an object of string values";
+    }
+
+    // A cap that isn't a whole positive number isn't a cap: `NaN` — the shape of
+    // `Number(env.EXEC_LIMIT)` on a typo — makes every comparison false, so the
+    // reader buffers the whole body, which is the isolate-terminating outcome
+    // the cap exists to prevent; a negative one overflows on the first byte.
+    if (maxOutputBytes !== undefined && (!Number.isSafeInteger(maxOutputBytes) || (maxOutputBytes as number) <= 0)) {
+        return `\`maxOutputBytes\` must be a positive whole number of bytes, got ${JSON.stringify(maxOutputBytes)}`;
+    }
+
+    if (timeoutMs !== undefined && (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0)) {
+        return `\`timeoutMs\` must be a finite positive number of milliseconds, got ${JSON.stringify(timeoutMs)}`;
+    }
+
+    return undefined;
+};
+
+/**
  * Narrow an unknown parsed body to {@link ContainerExecResult}. `stdout`/`stderr`
  * default to `""` when absent — a command that wrote nothing to a stream is
  * normal, and a runner is entitled to omit the empty string. `code` has no
@@ -244,17 +283,14 @@ const execViaFetch =
             throw new LunoraError("BAD_REQUEST", `${label}: exec requires a non-empty \`command\``);
         }
 
-        const limit = options.maxOutputBytes ?? DEFAULT_EXEC_MAX_OUTPUT_BYTES;
+        // Checked before the command runs, not after it has already had effects.
+        const problem = execOptionProblem(options);
 
-        // Checked before the command runs, not after. A cap that isn't a whole
-        // positive number isn't a cap: `NaN` — the shape of
-        // `Number(env.EXEC_LIMIT)` on a typo — makes every comparison false, so
-        // the reader buffers the whole body, which is the isolate-terminating
-        // outcome the cap exists to prevent; a negative one overflows on the
-        // first byte instead.
-        if (!Number.isSafeInteger(limit) || limit <= 0) {
-            throw new LunoraError("BAD_REQUEST", `${label}: exec \`maxOutputBytes\` must be a positive whole number of bytes, got ${String(limit)}`);
+        if (problem !== undefined) {
+            throw new LunoraError("BAD_REQUEST", `${label}: exec ${problem}`);
         }
+
+        const limit = options.maxOutputBytes ?? DEFAULT_EXEC_MAX_OUTPUT_BYTES;
 
         const deadline = execDeadline(options.signal, options.timeoutMs);
 
@@ -333,4 +369,4 @@ const execViaFetch =
     };
 
 export type { ContainerExecOptions, ContainerExecResult };
-export { CONTAINER_EXEC_HEADER, CONTAINER_EXEC_PATH, DEFAULT_EXEC_MAX_OUTPUT_BYTES, execViaFetch, pathMatchesAnyDecoding };
+export { CONTAINER_EXEC_HEADER, CONTAINER_EXEC_PATH, DEFAULT_EXEC_MAX_OUTPUT_BYTES, execOptionProblem, execViaFetch, pathMatchesAnyDecoding };
