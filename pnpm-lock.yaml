@@ -5392,6 +5392,9 @@ importers:
       '@sqlite.org/sqlite-wasm':
         specifier: '*'
         version: 3.41.2
+      '@standard-schema/spec':
+        specifier: catalog:types
+        version: 1.1.0
       better-sqlite3:
         specifier: '*'
         version: 13.2.0

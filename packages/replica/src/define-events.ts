@@ -19,14 +19,17 @@
  * });
  *
  * // Factory
- * const entry = events.chat.messageSent({ channelId: "c1", text: "hello", author: "alice" });
- * //    ^ { type: "chat.messageSent", payload: { channelId, text, author }, timestamp: number }
+ * const entry = events.chat.messageSent({ channelId: "c1", text: "hello" });
+ * //    ^ { type: "chat.messageSent", payload: { channelId, text }, timestamp: number }
+ * // The payload stored is the schema's parsed output, so keys it does not declare are dropped.
  *
  * // Type-only introspection
  * type AllEvents = typeof events._types;
- * //    ^ { "chat.messageSent": { channelId: string; text: string; author: string }; ... }
+ * //    ^ { "chat.messageSent": { channelId: string; text: string }; ... }
  * ```
  */
+
+import type { StandardSchemaV1 } from "@standard-schema/spec";
 
 import type { InputEvent } from "./seq";
 
@@ -44,11 +47,11 @@ type QualifiedType<Ns extends string, Name extends string> = `${Ns}.${Name}`;
  * `Record` branch and resolve to the validator instance itself rather than its
  * validated `{ … }` output. A bare factory function or plain descriptor object
  * is still supported as a fallback. A Standard Schema without `__type` (zod, valibot, …) declares its
- * output on `~standard.types.output`.
+ * output on `~standard.types`.
  */
 type PayloadOf<T> = T extends { readonly __type: infer P }
     ? P
-    : T extends { readonly "~standard": { readonly types?: { readonly output: infer P } } }
+    : T extends StandardSchemaV1<unknown, infer P>
       ? P
       : T extends (payload: infer P) => unknown
         ? P
@@ -62,12 +65,10 @@ type PayloadOf<T> = T extends { readonly __type: infer P }
  * Anything without that declaration (a bare function, a descriptor, a validator that omits `types`)
  * takes the same type it stores.
  */
-type InputOf<T> = T extends { readonly "~standard": { readonly types?: infer Types } }
-    ? [NonNullable<Types>] extends [never]
+type InputOf<T> = T extends StandardSchemaV1
+    ? [NonNullable<T["~standard"]["types"]>] extends [never]
         ? PayloadOf<T>
-        : NonNullable<Types> extends { readonly input: infer I }
-          ? I
-          : PayloadOf<T>
+        : StandardSchemaV1.InferInput<T>
     : PayloadOf<T>;
 
 type UnionToIntersection<U> = (U extends unknown ? (k: U) => void : never) extends (k: infer I) => void ? I : never;
@@ -83,32 +84,6 @@ type EventTypeMap<TDefinition extends Record<string, Record<string, unknown>>> =
     }[keyof TDefinition & string]
 >;
 
-/** The synchronous slice of Standard Schema v1 that a `@lunora/values` validator (or zod, valibot, …) exposes. */
-interface StandardIssue {
-    readonly message: string;
-    readonly path?: ReadonlyArray<unknown>;
-}
-
-type StandardValidate = (value: unknown) => { readonly issues?: ReadonlyArray<StandardIssue>; readonly value?: unknown } | PromiseLike<unknown>;
-
-/**
- * The payload check a schema carries, or `undefined` for a plain descriptor or bare
- * function (those only type the payload; there is nothing to run). Matched by the Standard
- * Schema `~standard` hook so this package takes no dependency on any one validator library.
- */
-const standardValidateOf = (schema: unknown): StandardValidate | undefined => {
-    if ((typeof schema !== "object" && typeof schema !== "function") || schema === null) {
-        return undefined;
-    }
-
-    const validate = (schema as { "~standard"?: { validate?: unknown } })["~standard"]?.validate;
-
-    return typeof validate === "function" ? (validate as StandardValidate) : undefined;
-};
-
-/** A Standard Schema path segment is a bare key or a `{ key }` object. */
-const pathKey = (segment: unknown): string => (typeof segment === "object" && segment !== null && "key" in segment ? String(segment.key) : String(segment));
-
 /**
  * Return the schema's output for `payload`, or throw when it does not satisfy the schema. The output,
  * not the input, is what the log stores: a defaulting or transforming schema would otherwise append
@@ -116,10 +91,10 @@ const pathKey = (segment: unknown): string => (typeof segment === "object" && se
  * validator cannot be awaited here; it is refused rather than skipped, because skipping would let
  * an invalid payload into the log.
  */
-const validatePayload = (type: string, validate: StandardValidate, payload: unknown): unknown => {
-    const result = validate(payload);
+const validatePayload = (type: string, schema: StandardSchemaV1, payload: unknown): unknown => {
+    const result = schema["~standard"].validate(payload);
 
-    if (typeof (result as PromiseLike<unknown>).then === "function") {
+    if ("then" in result) {
         // Nothing awaits it, so a rejection would surface as an unhandled one.
         Promise.resolve(result).catch(() => undefined);
 
@@ -127,10 +102,10 @@ const validatePayload = (type: string, validate: StandardValidate, payload: unkn
     }
 
     // Standard Schema: only a missing `issues` is success, so an empty array is still a failure.
-    const { issues, value } = result as { issues?: ReadonlyArray<StandardIssue>; value?: unknown };
+    const { issues } = result;
 
     if (!issues) {
-        return value;
+        return result.value;
     }
 
     const detail =
@@ -139,12 +114,22 @@ const validatePayload = (type: string, validate: StandardValidate, payload: unkn
             : issues
                   .map((issue) =>
                       issue.path !== undefined && issue.path.length > 0
-                          ? `${issue.path.map((segment) => pathKey(segment)).join(".")}: ${issue.message}`
+                          ? `${issue.path.map((segment) => String(typeof segment === "object" ? segment.key : segment)).join(".")}: ${issue.message}`
                           : issue.message,
                   )
                   .join("; ");
 
     throw new Error(`Invalid payload for event "${type}": ${detail}`);
+};
+
+/**
+ * The payload parser for one event: the schema's own check when it is a Standard Schema, else the
+ * identity, because a plain descriptor or bare function only types the payload.
+ */
+const payloadParserOf = (type: string, schema: unknown): ((payload: unknown) => unknown) => {
+    const validate = (schema as Partial<StandardSchemaV1> | null | undefined)?.["~standard"]?.validate;
+
+    return typeof validate === "function" ? (payload) => validatePayload(type, schema as StandardSchemaV1, payload) : (payload) => payload;
 };
 
 // ── Factory result type ──────────────────────────────────────────────────
@@ -230,19 +215,15 @@ export const defineEvents = <TDefinition extends Record<string, Record<string, u
             // Store the type mapping for _types
             typeMap[qualifiedType] = undefined;
 
-            const validate = standardValidateOf(events[name]);
+            // The only place the declared schema is in scope: the log (and the DO behind it) stores
+            // whatever type string and payload it is handed. Parsing here keeps a payload that breaks
+            // its declaration out of the log, where every later reducer would read it typed as the
+            // declared shape, and stores the schema's output rather than the caller's input.
+            const parse = payloadParserOf(qualifiedType, events[name]);
 
             const factory = Object.assign(
                 (payload: unknown): InputEvent => {
-                    // The only place the declared schema is in scope: the log (and the DO behind it)
-                    // stores whatever type string and payload it is handed. Checking here keeps a
-                    // payload that breaks its declaration out of the log, where every later reducer
-                    // would read it typed as the declared shape.
-                    return {
-                        type: qualifiedType,
-                        payload: validate === undefined ? payload : validatePayload(qualifiedType, validate, payload),
-                        timestamp: Date.now(),
-                    };
+                    return { type: qualifiedType, payload: parse(payload), timestamp: Date.now() };
                 },
                 { type: qualifiedType },
             );
