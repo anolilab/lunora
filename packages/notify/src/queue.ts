@@ -255,12 +255,13 @@ const filterProblemOf = (filter: unknown): string | undefined => {
 
     const { after, kind, userId } = filter;
 
-    if (
-        (after !== undefined && typeof after !== "string") ||
-        (kind !== undefined && typeof kind !== "string") ||
-        (userId !== undefined && userId !== null && typeof userId !== "string")
-    ) {
-        return "`filter.after`, `filter.kind` and `filter.userId` must be strings";
+    if ((after !== undefined && typeof after !== "string") || (userId !== undefined && userId !== null && typeof userId !== "string")) {
+        return "`filter.after` and `filter.userId` must be strings";
+    }
+
+    // Any other kind matches no stored subscription, so the broadcast would finish having sent nothing.
+    if (kind !== undefined && kind !== "fcm" && kind !== "web-push") {
+        return '`filter.kind` must be "fcm" or "web-push"';
     }
 
     return undefined;

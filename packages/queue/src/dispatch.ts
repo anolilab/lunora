@@ -387,8 +387,9 @@ const wrapBatch = (
  * can never pass is acked and logged (the same terminal drop as an attributed
  * dispatch failure), not retried into an exhausted budget that takes its batch
  * mates' retries with it. A validator that THREW is a defect in the schema, not a
- * verdict on the body, so that message is retried instead. The log carries the
- * issue paths and messages, never the body.
+ * verdict on the body, so that message is retried instead. The log carries only
+ * the issue count (or that `validate` threw): a validator's messages and paths can
+ * quote the body.
  */
 const settleRejected = (
     message: MessageLike,

@@ -282,6 +282,7 @@ describe("queue-backed fan-out", () => {
             ["a NaN filter.limit", { filter: { limit: Number.NaN }, payload: { body: "hi" }, type: "lunora.push.broadcast" }],
             ["a non-string filter.userId", { filter: { userId: 7 }, payload: { body: "hi" }, type: "lunora.push.broadcast" }],
             ["a non-string filter.after", { filter: { after: 1 }, payload: { body: "hi" }, type: "lunora.push.broadcast" }],
+            ["an unknown filter.kind", { filter: { kind: "apns" }, payload: { body: "hi" }, type: "lunora.push.broadcast" }],
             ["retryIds holding a non-string", { payload: { body: "hi" }, retryIds: ["a", 2], type: "lunora.push.broadcast" }],
         ];
 
