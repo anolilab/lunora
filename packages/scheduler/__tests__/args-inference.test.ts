@@ -119,6 +119,31 @@ describe("workflow targets", () => {
         expect([accepted, primitive, oneShot]).toHaveLength(3);
     });
 
+    it("keeps an array out of a cron's args, which codegen would deploy as {}", () => {
+        expect.assertions(1);
+
+        type Definition = WorkflowReference<string[]> & { readonly __paramsInput?: string[] | { tags: string[] } };
+
+        const accepted: CronTargetArgs<Definition> = { tags: ["a"] };
+
+        // @ts-expect-error -- an array is not an object literal
+        const array: CronTargetArgs<Definition> = ["a"];
+
+        expect([accepted, array]).toHaveLength(2);
+    });
+
+    it("schedules a generated reference whose params admit null", () => {
+        expect.assertions(1);
+
+        const typeChecks = (): void => {
+            const nullable = { className: "DigestWorkflow", isLunoraWorkflow: true, name: "digest" } as WorkflowReference<{ region: string } | null>;
+
+            scheduler.runAfter(1000, nullable, { region: "eu" }).catch(() => undefined);
+        };
+
+        expect(typeChecks).toBeTypeOf("function");
+    });
+
     it("keeps reading a generated reference's params from __params", () => {
         expect.assertions(1);
 

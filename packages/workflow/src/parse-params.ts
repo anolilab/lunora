@@ -46,15 +46,24 @@ const parseWorkflowParams = async <Output>(schema: StandardSchemaV1<unknown, Out
     }
 
     // A third-party validator is a trust boundary too. A success must carry `value` and a
-    // failure an array of issues with a `message`; anything else would hand the handler
-    // `undefined` as validated params or crash while the issues are formatted.
+    // failure an array of issues with a `message` (and an array `path`, if any); anything
+    // else would hand the handler `undefined` as validated params or crash while the
+    // issues are formatted.
     const shape = result as unknown;
     const isObject = typeof shape === "object" && shape !== null;
     const issues = isObject ? (shape as { issues?: unknown }).issues : undefined;
     const isSuccess = isObject && issues === undefined && "value" in shape;
     const isFailure =
         Array.isArray(issues) &&
-        issues.every((issue: unknown) => typeof issue === "object" && issue !== null && typeof (issue as { message?: unknown }).message === "string");
+        issues.every((issue: unknown) => {
+            if (typeof issue !== "object" || issue === null) {
+                return false;
+            }
+
+            const { message, path } = issue as { message?: unknown; path?: unknown };
+
+            return typeof message === "string" && (path === undefined || Array.isArray(path));
+        });
 
     if (!isSuccess && !isFailure) {
         throw new LunoraError("VALIDATION_ERROR", `${prefix}: the schema returned a malformed result`);
