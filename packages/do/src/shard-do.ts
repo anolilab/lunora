@@ -1,5 +1,5 @@
 import type { ErrorBody } from "@lunora/errors";
-import { isLunoraError, LunoraError, toErrorBody } from "@lunora/errors";
+import { isLunoraError, LunoraError, resolveDocumentationUrl, toErrorBody } from "@lunora/errors";
 import type {
     AppendRequestLogEntry,
     ContextFetch,
@@ -626,6 +626,16 @@ const pendingAttachment = (authenticated: boolean, now: number): { authenticated
     authenticated ? {} : { authenticated: false, pendingSince: now };
 
 /**
+ * A hand-built `{ code, message }` frame error plus the code's reference link. These codes never pass
+ * through `toErrorBody`, so they resolve their own; `resolveDocumentationUrl` gives an internal code none.
+ */
+const withDocumentationUrl = <E extends { code: string; message: string }>(error: E): E & { docsUrl?: string } => {
+    const documentationUrl = resolveDocumentationUrl(error);
+
+    return documentationUrl === undefined ? error : { ...error, docsUrl: documentationUrl };
+};
+
+/**
  * Close a socket that failed the credential gate: an `UNAUTHENTICATED` error
  * frame, then `4003`. The close is server-initiated, so the runtime runs no
  * `webSocketClose`; the caller drops the socket's live-socket entry first
@@ -635,7 +645,7 @@ const refuseUnauthenticatedSocket = (ws: ShardSocketLike): void => {
     try {
         ws.send(
             JSON.stringify({
-                error: { code: "UNAUTHENTICATED", message: "session token required in the connect frame" },
+                error: withDocumentationUrl({ code: "UNAUTHENTICATED", message: "session token required in the connect frame" }),
                 type: "error",
             }),
         );
@@ -645,13 +655,17 @@ const refuseUnauthenticatedSocket = (ws: ShardSocketLike): void => {
     }
 };
 
-/** The client-visible `why`/`hint` of a non-redacted error body (a redacted body carries neither), for an error frame. */
-type ErrorBodyDetail = Pick<ErrorBody, "hint" | "why">;
+/**
+ * The client-visible `why`/`hint`/`docsUrl` of a non-redacted error body, for an error frame. A redacted
+ * body carries none of them, since `toErrorBody` already applied the redaction rule.
+ */
+type ErrorBodyDetail = Pick<ErrorBody, "docsUrl" | "hint" | "why">;
 
-const errorBodyDetail = ({ hint, why }: ErrorBodyDetail): ErrorBodyDetail => {
+const errorBodyDetail = ({ docsUrl, hint, why }: ErrorBodyDetail): ErrorBodyDetail => {
     return {
         ...(why === undefined ? {} : { why }),
         ...(hint === undefined ? {} : { hint }),
+        ...(docsUrl === undefined ? {} : { docsUrl }),
     };
 };
 
@@ -1707,7 +1721,7 @@ const streamFrames = (
         chunk: (data, seq, generation) =>
             trySendFrame(ws, JSON.stringify(seq === undefined ? { data, id, type: "chunk" } : { data, generation, id, seq, type: "chunk" })),
         complete: () => trySendFrame(ws, JSON.stringify({ id, type: "complete" })),
-        fail: (failure) => trySendFrame(ws, JSON.stringify({ error: failure, id, type: "error" })),
+        fail: (failure) => trySendFrame(ws, JSON.stringify({ error: withDocumentationUrl(failure), id, type: "error" })),
     };
 };
 
@@ -9506,7 +9520,7 @@ abstract class ShardDO {
                 ws,
                 JSON.stringify({
                     code: "BAD_SUBSCRIPTION_ARGS",
-                    error: { code: "BAD_SUBSCRIPTION_ARGS", message: "subscription args failed wire decoding" },
+                    error: withDocumentationUrl({ code: "BAD_SUBSCRIPTION_ARGS", message: "subscription args failed wire decoding" }),
                     id: envelope.id,
                     type: "error",
                 }),
@@ -9557,7 +9571,7 @@ abstract class ShardDO {
                 },
             }[status];
 
-            this.sendFrame(ws, JSON.stringify({ code, error: { code, message: errorMessage }, id: envelope.id, type: "error" }), "control");
+            this.sendSubscriptionError(ws, envelope.id, code, errorMessage);
 
             return;
         }
@@ -9648,7 +9662,7 @@ abstract class ShardDO {
             this.sendFrame(
                 ws,
                 JSON.stringify({
-                    error: { code: "BAD_SUBSCRIPTION_ARGS", message: "stream args failed wire decoding" },
+                    error: withDocumentationUrl({ code: "BAD_SUBSCRIPTION_ARGS", message: "stream args failed wire decoding" }),
                     id: envelope.id,
                     type: "error",
                 }),
@@ -14061,7 +14075,7 @@ abstract class ShardDO {
             this.sendFrame(
                 ws,
                 JSON.stringify({
-                    error: { code: "STREAM_ID_IN_USE", message: `stream id ${JSON.stringify(id)} is already live on this socket` },
+                    error: withDocumentationUrl({ code: "STREAM_ID_IN_USE", message: `stream id ${JSON.stringify(id)} is already live on this socket` }),
                     id,
                     type: "error",
                 }),
@@ -14079,7 +14093,10 @@ abstract class ShardDO {
             this.sendFrame(
                 ws,
                 JSON.stringify({
-                    error: { code: "TOO_MANY_STREAMS", message: `stream cap of ${String(ShardDO.MAX_STREAMS_PER_SOCKET)} reached on this socket` },
+                    error: withDocumentationUrl({
+                        code: "TOO_MANY_STREAMS",
+                        message: `stream cap of ${String(ShardDO.MAX_STREAMS_PER_SOCKET)} reached on this socket`,
+                    }),
                     id,
                     type: "error",
                 }),
@@ -14128,7 +14145,10 @@ abstract class ShardDO {
         const iterable = this.executeStream(functionPath, args, socketIdentity(attachment));
 
         if (!iterable) {
-            trySendFrame(ws, JSON.stringify({ error: { code: "NOT_FOUND", message: `stream not registered: ${functionPath}` }, id, type: "error" }));
+            trySendFrame(
+                ws,
+                JSON.stringify({ error: withDocumentationUrl({ code: "NOT_FOUND", message: `stream not registered: ${functionPath}` }), id, type: "error" }),
+            );
 
             return false;
         }
@@ -15209,18 +15229,23 @@ abstract class ShardDO {
     }
 
     /** Send a structured `error` frame for a failed `subscribe`/`shape_subscribe`, swallowing a send on an already-closed socket. */
-    private sendSubscriptionError(
-        ws: ShardSocketLike,
-        subId: string,
-        code: string,
-        message: string,
-        detail: ErrorBodyDetail = {},
-        retryAfterMs?: number,
-    ): void {
+    private sendSubscriptionError(ws: ShardSocketLike, subId: string, code: string, message: string, detail?: ErrorBodyDetail, retryAfterMs?: number): void {
         const retry = retryAfterMs === undefined ? {} : { retryAfterMs };
+        // A refusal this DO raises by code alone never passed through `toErrorBody`, so it resolves its own
+        // link; a body passed as `detail` keeps exactly what `toErrorBody` decided, redaction included.
+        const documentationUrl = detail === undefined ? resolveDocumentationUrl({ code }) : detail.docsUrl;
 
         try {
-            this.sendFrame(ws, JSON.stringify({ code, error: { code, message, ...errorBodyDetail(detail), ...retry }, id: subId, type: "error" }), "control");
+            this.sendFrame(
+                ws,
+                JSON.stringify({
+                    code,
+                    error: { code, message, ...errorBodyDetail({ ...detail, docsUrl: documentationUrl }), ...retry },
+                    id: subId,
+                    type: "error",
+                }),
+                "control",
+            );
         } catch {
             /* socket may already be closed; never throw out of webSocketMessage */
         }
@@ -18798,7 +18823,7 @@ abstract class ShardDO {
 
             this.sendFrame(
                 ws,
-                JSON.stringify({ code: "TOO_MANY_WHISPER_TOPICS", error: { code: "TOO_MANY_WHISPER_TOPICS", message }, type: "error" }),
+                JSON.stringify({ code: "TOO_MANY_WHISPER_TOPICS", error: withDocumentationUrl({ code: "TOO_MANY_WHISPER_TOPICS", message }), type: "error" }),
                 "control",
             );
 
@@ -18912,7 +18937,11 @@ abstract class ShardDO {
         for (const ws of sockets) {
             for (const topic of this.readAttachment(ws).whispers ?? []) {
                 const message = DELIVERY_MODE_UNSUPPORTED;
-                this.sendFrame(ws, JSON.stringify({ type: "error", code: "NOT_IMPLEMENTED", error: { code: "NOT_IMPLEMENTED", message }, topic }), "control");
+                this.sendFrame(
+                    ws,
+                    JSON.stringify({ type: "error", code: "NOT_IMPLEMENTED", error: withDocumentationUrl({ code: "NOT_IMPLEMENTED", message }), topic }),
+                    "control",
+                );
                 if (this.setWhisperMembership(ws, topic, false)) {
                     this.whisperVerdicts.get(ws)?.delete(`subscribe:${topic}`);
                     this.whisperVerdicts.get(ws)?.delete(`send:${topic}`);

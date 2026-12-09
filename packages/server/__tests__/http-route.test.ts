@@ -28,7 +28,7 @@ describe("httpRoute error response", () => {
 
         // This envelope is `{ code, error, why }`: the client-visible explanation reaches the caller.
         expect(response.status).toBe(409);
-        expect(JSON.parse(text)).toStrictEqual({ code: "CONFLICT", error: "stale", why: "row moved" });
+        expect(JSON.parse(text)).toStrictEqual({ code: "CONFLICT", docsUrl: "https://lunora.sh/docs/errors#conflict", error: "stale", why: "row moved" });
         expect(text).not.toContain(SENTINEL);
         expect(JSON.stringify([...response.headers])).not.toContain(SENTINEL);
     });
@@ -311,7 +311,11 @@ describe("httpRoute error redaction", () => {
         const response = await dispatch(route, "GET", "/api/bad", new Request("https://x/api/bad"));
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toEqual({ code: "BAD_REQUEST", error: "user-facing reason" });
+        await expect(response.json()).resolves.toEqual({
+            code: "BAD_REQUEST",
+            docsUrl: "https://lunora.sh/docs/errors#bad_request",
+            error: "user-facing reason",
+        });
     });
 });
 
@@ -577,7 +581,7 @@ describe("httpRoute error mapping is structural, not instanceof", () => {
 
         expect(response.status).toBe(404);
         expect(response.headers.get("content-type")).toContain("application/json");
-        await expect(response.json()).resolves.toEqual({ code: "NOT_FOUND", error: "no such todo" });
+        await expect(response.json()).resolves.toEqual({ code: "NOT_FOUND", docsUrl: "https://lunora.sh/docs/errors#not_found", error: "no such todo" });
     });
 
     it("maps a foreign subclass of LunoraError the same way", async () => {
@@ -592,7 +596,7 @@ describe("httpRoute error mapping is structural, not instanceof", () => {
         const response = await dispatch(route, "GET", "/api/forbidden", new Request("https://x/api/forbidden"));
 
         expect(response.status).toBe(403);
-        await expect(response.json()).resolves.toEqual({ code: "FORBIDDEN", error: "not your document" });
+        await expect(response.json()).resolves.toEqual({ code: "FORBIDDEN", docsUrl: "https://lunora.sh/docs/errors#forbidden", error: "not your document" });
     });
 });
 

@@ -44,6 +44,8 @@ export interface SubscriptionError {
      * so narrowing it to `LunoraErrorCode` would be a lie a newer server tells.
      */
     code?: LunoraErrorCodeInput;
+    /** Link to the code's section of the error reference, when the frame carried one. */
+    docsUrl?: string;
     /** The actionable fix text (Markdown), when the frame carried one. */
     hint?: string | string[];
     message: string;

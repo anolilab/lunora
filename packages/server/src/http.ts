@@ -218,6 +218,7 @@ const errorResponse = (error: unknown): Response => {
             {
                 code: body.code,
                 ...(body.data === undefined ? {} : { data: body.data }),
+                ...(body.docsUrl === undefined ? {} : { docsUrl: body.docsUrl }),
                 error: body.message,
                 ...(body.why === undefined ? {} : { why: body.why }),
             },
@@ -1031,6 +1032,7 @@ const buildStreamHandler =
                                 sseFrame(
                                     {
                                         code: body.code,
+                                        docsUrl: body.docsUrl,
                                         hint: body.hint,
                                         message: body.message,
                                         why: body.why,

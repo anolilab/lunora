@@ -91,8 +91,8 @@ describe("httpRoute stream() terminal", () => {
         ]);
     });
 
-    it("carries the resolved hint on a non-redacted event:error frame and none on a redacted one", async () => {
-        expect.assertions(2);
+    it("carries the resolved hint and docsUrl on a non-redacted event:error frame and neither on a redacted one", async () => {
+        expect.assertions(4);
 
         const conflict = httpRoute.get("/api/hint").stream(async function* conflictGen() {
             yield { status: "pending" };
@@ -109,7 +109,9 @@ describe("httpRoute stream() terminal", () => {
         const internalFrame = internalEvents.find((event) => event.event === "error");
 
         expect((conflictFrame?.data as { hint?: unknown }).hint).toStrictEqual(resolveHint({ code: "CONFLICT" }));
+        expect((conflictFrame?.data as { docsUrl?: unknown }).docsUrl).toBe("https://lunora.sh/docs/errors#conflict");
         expect(internalFrame?.data).not.toHaveProperty("hint");
+        expect(internalFrame?.data).not.toHaveProperty("docsUrl");
     });
 
     it("carries a thrown LunoraError's why on its event:error frame", async () => {

@@ -224,6 +224,26 @@ describe("httpStream", () => {
         expect((error as Error & { why?: string }).why).toBe("row moved");
     });
 
+    it("keeps the server's docsUrl on an `event: error` frame and on a non-2xx error envelope", async () => {
+        expect.assertions(2);
+
+        const frame = fetchReturning([`event: error\ndata: {"code":"CONFLICT","message":"stale","docsUrl":"https://lunora.sh/docs/errors#conflict"}\n\n`]);
+        const frameError = await collect(httpStream(tokensRef, {}, { fetch: frame.fetchImpl })).catch(
+            (error_: unknown) => error_ as Error & { docsUrl?: string },
+        );
+
+        expect((frameError as Error & { docsUrl?: string }).docsUrl).toBe("https://lunora.sh/docs/errors#conflict");
+
+        const status = fetchReturning([JSON.stringify({ code: "CONFLICT", docsUrl: "https://lunora.sh/docs/errors#conflict", error: "stale" })], {
+            status: 409,
+        });
+        const statusError = await collect(httpStream(tokensRef, {}, { fetch: status.fetchImpl })).catch(
+            (error_: unknown) => error_ as Error & { docsUrl?: string },
+        );
+
+        expect((statusError as Error & { docsUrl?: string }).docsUrl).toBe("https://lunora.sh/docs/errors#conflict");
+    });
+
     it("keeps HTTP_STREAM_STATUS as the code, and the server's message and why, for a non-2xx error envelope", async () => {
         expect.assertions(3);
 

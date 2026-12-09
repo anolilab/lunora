@@ -1195,6 +1195,7 @@ describe("shardDO subscription re-execution", () => {
             code: "BAD_REQUEST",
             error: {
                 code: "BAD_REQUEST",
+                docsUrl: "https://lunora.sh/docs/errors#bad_request",
                 message: 'paid (`.x402`) function "cursors:listCursors" cannot be subscribed; call it individually over /_lunora/rpc',
             },
             id: "sub-1",
@@ -1242,6 +1243,7 @@ describe("shardDO subscription re-execution", () => {
             code: "BAD_REQUEST",
             error: {
                 code: "BAD_REQUEST",
+                docsUrl: "https://lunora.sh/docs/errors#bad_request",
                 message: 'paid (`.x402`) function "cursors:listCursors" cannot be subscribed; call it individually over /_lunora/rpc',
             },
             id: "sub-1",
@@ -1255,6 +1257,7 @@ describe("shardDO subscription re-execution", () => {
         code: "BAD_REQUEST",
         error: {
             code: "BAD_REQUEST",
+            docsUrl: "https://lunora.sh/docs/errors#bad_request",
             message:
                 'query "cursors:listCursors" runs per-dispatch middleware (rate limit, Turnstile), so it cannot be subscribed to; call it as a one-off query, or move the check to a mutation',
         },
@@ -1595,6 +1598,7 @@ describe("shardDO subscription re-execution", () => {
             code: "TOO_MANY_SUBSCRIPTIONS",
             error: {
                 code: "TOO_MANY_SUBSCRIPTIONS",
+                docsUrl: "https://lunora.sh/docs/errors#too_many_subscriptions",
                 message: `subscription cap of ${String(SUBSCRIPTION_CAP)} reached on this socket (live queries and shapes share it); unsubscribe an idle one, or open a second socket`,
             },
             id: "sub-1",
@@ -1651,6 +1655,7 @@ describe("shardDO subscription re-execution", () => {
             code: "TOO_MANY_SUBSCRIPTIONS",
             error: {
                 code: "TOO_MANY_SUBSCRIPTIONS",
+                docsUrl: "https://lunora.sh/docs/errors#too_many_subscriptions",
                 message: `subscription cap of ${String(SUBSCRIPTION_CAP)} reached on this socket (live queries and shapes share it); unsubscribe an idle one, or open a second socket`,
             },
             id: `sub-${String(SUBSCRIPTION_CAP)}`,
@@ -1680,6 +1685,7 @@ describe("shardDO subscription re-execution", () => {
             code: "SUBSCRIPTION_PERSIST_FAILED",
             error: {
                 code: "SUBSCRIPTION_PERSIST_FAILED",
+                docsUrl: "https://lunora.sh/docs/errors#subscription_persist_failed",
                 message:
                     `failed to persist the socket attachment, which must stay under the ${String(ATTACHMENT_LIMIT_BYTES)}-byte hibernation limit ` +
                     `(live queries and shapes share it); shrink the subscription's arguments, unsubscribe an idle one, or open a second socket`,
@@ -2077,7 +2083,11 @@ describe("shardDO wire-typed subscription args (decode-at-entry)", () => {
 
         expect(JSON.parse(ws.sent[0]!)).toEqual({
             code: "BAD_SUBSCRIPTION_ARGS",
-            error: { code: "BAD_SUBSCRIPTION_ARGS", message: "subscription args failed wire decoding" },
+            error: {
+                code: "BAD_SUBSCRIPTION_ARGS",
+                docsUrl: "https://lunora.sh/docs/errors#bad_subscription_args",
+                message: "subscription args failed wire decoding",
+            },
             id: "sub-1",
             type: "error",
         });
