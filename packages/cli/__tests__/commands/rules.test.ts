@@ -110,7 +110,7 @@ describe("lunora rules", () => {
         runRulesInstall({ cwd: workdir, logger });
 
         expect(readFileSync(routerFile, "utf8")).toBe("OLD ROUTER, hand-edited");
-        expect(messages.some((message) => message.includes("predates the managed block") && message.includes("--overwrite"))).toBe(true);
+        expect(messages.some((message) => message.includes("predates the managed block") && message.includes("delete the file"))).toBe(true);
     });
 
     it("check reports installed status", () => {

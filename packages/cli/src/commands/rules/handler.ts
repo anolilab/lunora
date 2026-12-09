@@ -104,7 +104,7 @@ const copySkill = (source: string, destination: string, overwrite: boolean, warn
 
             if (merged === undefined) {
                 warnings.push(
-                    `${to} predates the managed block, so it was left as it is and may route to fewer skills than this release has; re-run with --overwrite to replace it, then put any notes of your own below the "END lunora-managed" line.`,
+                    `${to} predates the managed block, so it was left as it is and may route to fewer skills than this release has; to replace only it, copy any notes of your own, delete the file and run "lunora rules install" again, then put the notes below the "END lunora-managed" line (--overwrite would also replace every other skill file you edited).`,
                 );
             } else if (merged !== existing) {
                 writeFileSync(to, merged);
