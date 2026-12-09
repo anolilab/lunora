@@ -411,7 +411,8 @@ interface TableDefinition<Shape extends Record<string, Validator> = Record<strin
      * its own bookkeeping (`lock_leases`, `actionCache_entries`). The component
      * writes it from the caller's `ctx.db` and registers no client-facing function
      * or shape over it, so the advisor does not count it as an RLS gap when it is
-     * `.public()`. Only this package's components can set it.
+     * `.public()`. Set by this package's internal extension helper, which the
+     * package entry does not export.
      */
     isComponentInternal?: boolean;
 

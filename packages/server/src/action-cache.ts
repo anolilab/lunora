@@ -279,8 +279,7 @@ const actionCacheExtension = defineInternalSchemaExtension(ACTION_CACHE_KEY, {
             // guards, and the rows carry no owner column a policy could scope to.
             // Opting out exposes nothing to clients: they reach a table only through
             // the functions (and shapes) the app registers, and the only function
-            // shipped here is the internal `purgeExpired`. The internal extension marks
-            // the table so the advisor does not count it as the app's RLS gap.
+            // shipped here is the internal `purgeExpired`.
             .public(),
     },
 }) as unknown as SchemaExtension<{ [ACTION_CACHE_BARE_TABLE]: ReturnType<typeof defineTable> }, typeof ACTION_CACHE_KEY>;

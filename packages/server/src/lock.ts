@@ -115,8 +115,7 @@ const lockExtension = defineInternalSchemaExtension(LOCK_KEY, {
             // guards: without the opt-out every `run` on such a schema fails before
             // `work`. Opting out exposes nothing to clients, who reach a table only
             // through the functions (and shapes) the app itself registers, and none
-            // ships here — the rows are lock keys and expiry times. The internal
-            // extension marks the table so the advisor does not count it as the app's RLS gap.
+            // ships here — the rows are lock keys and expiry times.
             .public(),
     },
 }) as unknown as SchemaExtension<{ [LOCK_BARE_TABLE]: ReturnType<typeof defineTable> }, typeof LOCK_KEY>;
