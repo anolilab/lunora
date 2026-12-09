@@ -12,7 +12,8 @@
  * `.use(rls(...))` steps ANDs them, so its caller explains each step and denies
  * when any step denies.
  */
-import { computeReadBaseWhere, evaluateWrite, evaluateWritePolicy, indexRolePermissions, matchesWhere, readIdentityRoles, resolveCan } from "./middleware";
+import type { AuthLike } from "./middleware";
+import { buildPolicyAuth, computeReadBaseWhere, evaluateWrite, evaluateWritePolicy, indexRolePermissions, matchesWhere } from "./middleware";
 import { isDeny } from "./predicates";
 import type { Policy, PolicyContext, PolicyDecision, PolicyOperation, Role, WhereInput } from "./types";
 import { containsRelationPredicate } from "./where-match";
@@ -78,7 +79,7 @@ interface AccessExplanation {
     readonly decision: "allow" | "deny" | "filter";
     /** Indices of the policies that refused. */
     readonly denied: ReadonlyArray<number>;
-    /** Every policy for this table and operation, in declaration order. */
+    /** The policies for this table and operation a request evaluates, in order; it stops where the request stops. */
     readonly evaluated: ReadonlyArray<PolicyEvaluation>;
     /** The effective read `baseWhere`, set when `decision` is `filter`. */
     readonly filter?: WhereInput;
@@ -100,6 +101,10 @@ const explainReadPolicy = (decision: PolicyDecision, row: Record<string, unknown
 
     if (decision === false) {
         return { reason: "returned false", verdict: "deny" };
+    }
+
+    if (isDeny(decision)) {
+        return { reason: "returned deny(), which matches no row", verdict: "deny" };
     }
 
     if (containsRelationPredicate(decision)) {
@@ -125,8 +130,12 @@ const explainWritePolicy = <Context>(
     const passed = evaluateWritePolicy(policy, context, nextRow);
     const withCheck = nextRow === undefined ? "" : " and the post-image (WITH CHECK)";
 
-    if (passed === undefined || decision === undefined) {
+    if (passed === undefined) {
         return { decision, reason: "returned undefined: the policy does not apply to this write", verdict: "abstain" };
+    }
+
+    if (decision === undefined) {
+        return { decision, reason: "returned undefined on the row, but the post-image fails WITH CHECK", verdict: "deny" };
     }
 
     if (decision === false) {
@@ -164,7 +173,17 @@ const decideRead = <Context>(
     }
 
     if (isDeny(baseWhere)) {
-        return { decision: "deny", reason: "no read policy granted access: each returned false or undefined, and the table fails closed" };
+        return { decision: "deny", reason: "no read policy granted access, so the table fails closed" };
+    }
+
+    if (row !== undefined && containsRelationPredicate(baseWhere)) {
+        // Read policies OR, so a column-only branch that matches grants the row
+        // whatever the relation branches resolve to; only the store can say no.
+        const branches = Object.keys(baseWhere).length === 1 && Array.isArray(baseWhere.OR) ? baseWhere.OR : [baseWhere];
+
+        if (branches.some((branch) => !containsRelationPredicate(branch) && matchesWhere(row, branch))) {
+            return { decision: "allow", reason: "the row matches a read policy" };
+        }
     }
 
     if (row === undefined || containsRelationPredicate(baseWhere)) {
@@ -188,7 +207,9 @@ const decideWrite = <Context>(
     }
 
     if (evaluateWrite(policies, operation, context, nextRow)) {
-        return { decision: "allow", reason: `every applicable "${operation}" policy allowed` };
+        const preImageOnly = operation === "update" && nextRow === undefined ? " (pre-image only: pass nextRow to check the patched row)" : "";
+
+        return { decision: "allow", reason: `every applicable "${operation}" policy allowed${preImageOnly}` };
     }
 
     const first = evaluated.find((evaluation) => evaluation.verdict === "deny");
@@ -200,6 +221,47 @@ const decideWrite = <Context>(
     return { decision: "deny", reason: `policy #${String(first.index)} denied: ${first.reason}` };
 };
 
+type Applicable<Context> = ReadonlyArray<{ index: number; policy: Policy<Context> }>;
+
+const traceRead = <Context>(applicable: Applicable<Context>, context: PolicyContext<Context>, row: Record<string, unknown> | undefined): PolicyEvaluation[] => {
+    const evaluated: PolicyEvaluation[] = [];
+
+    for (const { index, policy } of applicable) {
+        const decision = policy.when(context);
+
+        evaluated.push({ decision, index, ...explainReadPolicy(decision, row) });
+
+        // The request stops at the first unrestricted grant; so does the trace.
+        if (decision === true) {
+            break;
+        }
+    }
+
+    return evaluated;
+};
+
+const traceWrite = <Context>(
+    applicable: Applicable<Context>,
+    context: PolicyContext<Context>,
+    nextRow: Record<string, unknown> | undefined,
+): PolicyEvaluation[] => {
+    const evaluated: PolicyEvaluation[] = [];
+
+    // The request stops at the first denial, so a later policy that would throw
+    // (a relation predicate) is never reached; neither is it here.
+    for (const { index, policy } of applicable) {
+        const evaluation = { index, ...explainWritePolicy(policy, context, nextRow) };
+
+        evaluated.push(evaluation);
+
+        if (evaluation.verdict === "deny") {
+            break;
+        }
+    }
+
+    return evaluated;
+};
+
 /**
  * Explain an RLS decision: which policies applied to `(table, operation)`, what
  * each decided, and the final verdict with its reason. Pure and synchronous —
@@ -208,17 +270,16 @@ const decideWrite = <Context>(
  */
 const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): AccessExplanation => {
     const { operation, policies, table } = input;
-    // eslint-disable-next-line unicorn/no-null -- PolicyContext.auth.identity is a public `… | null` type, mirroring the middleware
-    const claims = input.identity?.identity ?? null;
-    const roles = readIdentityRoles(claims);
+    // Roles an upstream middleware put on the procedure context reach a request's
+    // policies too, so they reach the explanation the same way.
+    const upstream = (input.ctx as { auth?: AuthLike } | undefined)?.auth;
     const baseContext: PolicyContext<Context> = {
-        auth: {
-            can: resolveCan(roles, indexRolePermissions(input.roles)),
-            identity: claims,
-            roles,
-            // eslint-disable-next-line unicorn/no-null -- PolicyContext.auth.userId is a public `null | string` type, mirroring the middleware
-            userId: input.identity?.userId ?? null,
-        },
+        auth: buildPolicyAuth(
+            // eslint-disable-next-line unicorn/no-null -- PolicyContext.auth.identity is a public `… | null` type, mirroring the middleware
+            input.identity?.identity ?? null,
+            { roles: upstream?.roles, userId: input.identity?.userId },
+            indexRolePermissions(input.roles),
+        ),
         ctx: (input.ctx ?? {}) as Context,
     };
     const tablePolicies = policies.filter((policy) => policy.table === table);
@@ -239,11 +300,7 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
     let outcome: Pick<AccessExplanation, "decision" | "filter" | "reason">;
 
     if (operation === "read") {
-        evaluated = applicable.map(({ index, policy }) => {
-            const decision = policy.when(baseContext);
-
-            return { decision, index, ...explainReadPolicy(decision, input.row) };
-        });
+        evaluated = traceRead(applicable, baseContext, input.row);
         outcome =
             applicable.length === 0
                 ? { decision: "allow", reason: `table "${table}" has no read policy, so reads are unrestricted` }
@@ -252,9 +309,7 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
         const context = { ...baseContext, row: input.row };
         const nextRow = operation === "update" ? input.nextRow : undefined;
 
-        evaluated = applicable.map(({ index, policy }) => {
-            return { index, ...explainWritePolicy(policy, context, nextRow) };
-        });
+        evaluated = traceWrite(applicable, context, nextRow);
         outcome = decideWrite(tablePolicies, operation, context, nextRow, evaluated);
     }
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { definePermission, definePolicies, definePolicy, defineRole } from "../src/rls/define";
 import { explainAccess } from "../src/rls/explain";
+import { deny } from "../src/rls/predicates";
 
 const ownerRead = definePolicy({
     on: "read",
@@ -164,7 +165,96 @@ describe("explainAccess", () => {
         const explain = (ownerId: string) =>
             explainAccess({ identity: { userId: "ada" }, operation: "insert", policies: definePolicies([abstain, owner]), row: { ownerId }, table: "docs" });
 
-        expect(explain("ada").matched).toStrictEqual([1]);
+        expect(explain("ada")).toMatchObject({ allowed: true, matched: [1] });
         expect(explain("linus").allowed).toBe(false);
+    });
+
+    it("stops the trace at the first denying write policy, as the request does", () => {
+        expect.assertions(2);
+
+        const explanation = explainAccess({
+            operation: "delete",
+            policies: definePolicies([
+                definePolicy({ on: "delete", table: "docs", when: () => false }),
+                // A relation predicate throws once evaluated; the request never reaches it.
+                definePolicy({
+                    on: "delete",
+                    table: "docs",
+                    when: () => {
+                        return { members: { some: { userId: "u1" } } };
+                    },
+                }),
+            ]),
+            row: { ownerId: "ada" },
+            table: "docs",
+        });
+
+        expect(explanation.allowed).toBe(false);
+        expect(explanation.evaluated.map((evaluation) => evaluation.index)).toStrictEqual([0]);
+    });
+
+    it("unions the roles an upstream middleware put on ctx.auth", () => {
+        expect.assertions(1);
+
+        const explanation = explainAccess({
+            ctx: { auth: { roles: ["admin"] } },
+            identity: { userId: "ada" },
+            operation: "delete",
+            policies: definePolicies([adminDelete]),
+            roles: [defineRole("admin", { permissions: [deletePermission] })],
+            row: { ownerId: "linus" },
+            table: "docs",
+        });
+
+        expect(explanation.allowed).toBe(true);
+    });
+
+    it("grants a row a column-only read policy matches beside a relation policy", () => {
+        expect.assertions(1);
+
+        const explanation = explainAccess({
+            identity: { userId: "ada" },
+            operation: "read",
+            policies: definePolicies([
+                ownerRead,
+                definePolicy({
+                    on: "read",
+                    table: "docs",
+                    when: () => {
+                        return { team: { is: { open: true } } };
+                    },
+                }),
+            ]),
+            row: { ownerId: "ada" },
+            table: "docs",
+        });
+
+        expect(explanation.decision).toBe("allow");
+    });
+
+    it("attributes a read denial to a policy that returned deny()", () => {
+        expect.assertions(1);
+
+        const explanation = explainAccess({
+            operation: "read",
+            policies: definePolicies([definePolicy({ on: "read", table: "docs", when: () => deny() })]),
+            table: "docs",
+        });
+
+        expect(explanation.evaluated).toStrictEqual([{ decision: { OR: [] }, index: 0, reason: "returned deny(), which matches no row", verdict: "deny" }]);
+    });
+
+    it("notes an update explained without a post-image is pre-image only", () => {
+        expect.assertions(1);
+
+        const explanation = explainAccess({
+            identity: { userId: "ada" },
+            operation: "update",
+            policies: definePolicies([ownerUpdate]),
+            row: { ownerId: "ada" },
+            table: "docs",
+        });
+
+        expect(explanation.reason).toMatch(/pre-image only/);
     });
 });

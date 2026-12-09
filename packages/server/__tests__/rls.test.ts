@@ -1201,6 +1201,22 @@ describe("rls — write path", () => {
         expect(operatorCall?.verify?.({ balance: 3 }, { balance: "x" })).toBe(false);
     });
 
+    it("lets a policy that opts out of the old row still refuse the patched row", async () => {
+        expect.assertions(2);
+
+        const allowUpdates = definePolicy<TestContext>({ on: "update", table: "accounts", when: () => true });
+        const noArchiving = definePolicy<TestContext>({ on: "update", table: "accounts", when: ({ row }) => (row?.["archived"] === true ? false : undefined) });
+        const database = createFakeDatabase([{ _id: "a1", archived: false, table: "accounts" }]);
+        const run = async (patch: Record<string, unknown>) =>
+            lunora.mutation
+                .use(rlsForTest<TestContext>([allowUpdates, noArchiving]))
+                .mutation(async ({ ctx }) => ctx.db.patch("accounts", "a1", patch))
+                .handler(makeContext(database, "u1"), {});
+
+        await expect(run({ archived: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await expect(run({ title: "x" })).resolves.toBeUndefined();
+    });
+
     it("keeps a caller's own post-image check next to the policy's, on a table with and without a policy", async () => {
         expect.assertions(4);
 

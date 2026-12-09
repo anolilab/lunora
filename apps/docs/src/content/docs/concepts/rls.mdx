@@ -318,18 +318,27 @@ result.denied; // indices of the policies that refused
 
 Policies have no names, so `index` is the policy's position in the list you
 passed. The final decision comes from the same code the middleware runs, so it
-cannot disagree with a real request. A few cases to know:
+cannot disagree with a real request. `evaluated` stops where a request stops:
+after the first denying write policy, or the first read policy that returns
+`true`. Roles come from the identity's `roles` claim plus any
+`ctx.auth.roles` an upstream middleware set, so pass that context as `ctx`.
+A few cases to know:
 
 - A `read` without a `row` returns `decision: "filter"` and the effective
   `filter` predicate the caller's reads are narrowed by. A read that uses a
   relation predicate also returns `filter`, because only the store can resolve
-  it.
-- A table no policy names is allowed: `rls()` does not guard it. A table that
+  it, unless a read policy without one already matches the row.
+- A table no policy names is allowed: this `rls()` step does not guard it. On a
+  schema with `.rls("required")` the schema guard still refuses such a table, and
+  a read of a table with no read policy. A table that
   has policies but none for the write operation is denied (default-deny), and
   `evaluated` is empty.
 - A policy that returns `undefined` shows as `abstain` and does not count
   toward the decision. A write whose policies all return `undefined` is denied,
-  the same as a write with no policy (default-deny).
+  the same as a write with no policy (default-deny). On an `update`, such a
+  policy still denies a `nextRow` it would refuse.
+- An `update` explained without `nextRow` checks the current row only; the
+  reason says so.
 - The explanation covers one `rls()` step. A procedure that stacks several
   `.use(rls(...))` steps needs every step to allow, so explain each one.
 

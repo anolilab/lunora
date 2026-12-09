@@ -727,9 +727,11 @@ const evaluateWritePolicy = <Context>(policy: Policy<Context>, context: PolicyCo
     const decision = policy.when(context);
 
     // An opted-out policy has no verdict, so it can neither allow the write nor
-    // satisfy the op's default-DENY on its own.
+    // satisfy the op's default-DENY on its own. It still vetoes an update whose
+    // post-image it refuses: opting out of the old row is no licence to let a
+    // patch move the row into a state the policy denies.
     if (decision === undefined) {
-        return undefined;
+        return nextRow === undefined || satisfiesPostImage(policy, context, nextRow) ? undefined : false;
     }
 
     if (decision === true) {
@@ -2290,17 +2292,14 @@ const readIdentityRoles = (identity: Record<string, unknown> | null | undefined)
  * verbatim by the rls, mask and storage-rules middlewares so the three resolve
  * identity and grants identically.
  */
-const resolvePolicyAuth = async (
-    auth: AuthLike,
-    rolePermissions: ReadonlyMap<string, ReadonlySet<string>>,
-): Promise<{
-    can: (permission: Permission | string) => boolean;
-    identity: Record<string, unknown> | null;
-    roles: ReadonlyArray<string>;
-    userId: null | string;
-}> => {
-    // eslint-disable-next-line unicorn/no-null -- the public auth contexts carry `null` for the anonymous/no-resolver case
-    const identity = (await auth.getIdentity?.()) ?? null;
+type PolicyAuth = PolicyContext["auth"] & { readonly identity: Record<string, unknown> | null };
+
+/**
+ * The synchronous half of {@link resolvePolicyAuth}: build the `auth` view from
+ * identity claims that are already resolved. `explainAccess` calls it directly
+ * so an explanation unions upstream roles exactly as a request does.
+ */
+const buildPolicyAuth = (identity: Record<string, unknown> | null, auth: AuthLike, rolePermissions: ReadonlyMap<string, ReadonlySet<string>>): PolicyAuth => {
     // Union, not either/or — see `AuthLike`. A Set dedups while preserving
     // first-seen order.
     const roles: ReadonlyArray<string> = [...new Set<string>([...readIdentityRoles(identity), ...(auth.roles ?? [])])];
@@ -2313,6 +2312,10 @@ const resolvePolicyAuth = async (
         userId: auth.userId ?? null,
     };
 };
+
+const resolvePolicyAuth = async (auth: AuthLike, rolePermissions: ReadonlyMap<string, ReadonlySet<string>>): Promise<PolicyAuth> =>
+    // eslint-disable-next-line unicorn/no-null -- the public auth contexts carry `null` for the anonymous/no-resolver case
+    buildPolicyAuth((await auth.getIdentity?.()) ?? null, auth, rolePermissions);
 
 const rls = <Context extends RlsContextIn = RlsContextIn>(
     policies: ReadonlyArray<Policy<Context>>,
@@ -2389,7 +2392,7 @@ export type { RlsContextIn, RlsDatabase };
  * package root does not re-export them.
  * @internal
  */
-export { computeReadBaseWhere, evaluateWrite, evaluateWritePolicy, indexRolePermissions, readIdentityRoles, resolveCan, resolvePolicyAuth };
+export { buildPolicyAuth, computeReadBaseWhere, evaluateWrite, evaluateWritePolicy, indexRolePermissions, readIdentityRoles, resolveCan, resolvePolicyAuth };
 export type { AuthLike };
 
 // `matchesWhere` moved to `./where-match` (the declared JS twin of the SQL
