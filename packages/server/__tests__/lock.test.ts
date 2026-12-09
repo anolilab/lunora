@@ -307,6 +307,50 @@ describe(defineLock, () => {
         await expect(context.leases()).resolves.toHaveLength(0);
     });
 
+    it("answers ran: false when dropping its own expired lease fails", async () => {
+        expect.assertions(2);
+
+        const context = createActionContext();
+        const stalled: LockContext = {
+            db: {
+                delete: async () => {
+                    throw new Error("storage unavailable");
+                },
+                insert: async (table, document) => {
+                    const id = await context.db.insert(table, document);
+
+                    vi.setSystemTime(Date.now() + 2000);
+
+                    return id;
+                },
+                query: (table) => context.db.query(table),
+            },
+        };
+        const work = vi.fn<() => Promise<string>>(async () => "late");
+
+        await expect(lock.run(stalled, "reindex", work, { ttlMs: 1000 })).resolves.toStrictEqual({ ran: false });
+        expect(work).not.toHaveBeenCalled();
+    });
+
+    it("reaps expired leases of other keys on release, and leaves live ones", async () => {
+        expect.assertions(1);
+
+        const context = createActionContext();
+        const live = hold(context, "live");
+
+        await live.entered;
+        // Crashed holders of one-off keys nobody will take again.
+        await context.db.insert(LOCK_TABLE, { expiresAt: Date.now() - 1, key: "import:ada" });
+        await context.db.insert(LOCK_TABLE, { expiresAt: Date.now() - 1, key: "import:bob" });
+
+        await lock.run(context, "reindex", async () => "done");
+
+        await expect(context.leases()).resolves.toMatchObject([{ key: "live" }]);
+
+        live.release();
+        await live.result;
+    });
+
     it("refuses an empty key and a TTL that would expire on arrival", async () => {
         expect.assertions(3);
 

@@ -55,6 +55,8 @@ interface LockIndexRange {
 /** The slice of a `ctx.db` table query the lock uses. */
 interface LockQuery {
     first: () => Promise<Record<string, unknown> | null>;
+    order: (direction: "asc" | "desc") => LockQuery;
+    take: (limit: number) => Promise<Record<string, unknown>[]>;
     withIndex: (indexName: string, range?: (q: LockIndexRange) => LockIndexRange) => LockQuery;
 }
 
@@ -104,6 +106,8 @@ const lockExtension = defineSchemaExtension(LOCK_KEY, {
             // UNIQUE is the lock: the insert that acquires a key fails for every
             // caller but one, decided by the storage engine rather than by a read.
             .index("byKey", ["key"], { unique: true })
+            // Drives the reap of expired leases whose key is never taken again.
+            .index("byExpiresAt", ["expiresAt"])
             // `run` writes through the caller's own `ctx.db`, which `.rls("required")`
             // guards: without the opt-out every `run` on such a schema fails before
             // `work`. Opting out exposes nothing to clients, who reach a table only
@@ -127,6 +131,24 @@ const deleteLease = async (context: LockContext, id: LeaseId): Promise<void> => 
             throw error;
         }
     }
+};
+
+/**
+ * Leases each release inspects for reaping. Small for the same reason as the
+ * action cache's: it rides every `run`, so it must stay O(1).
+ */
+const REAP_BATCH = 8;
+
+/**
+ * Delete up to {@link REAP_BATCH} expired leases of ANY key. A crashed holder's
+ * row is otherwise replaced only when its key is taken again, so one-off keys
+ * (`import:${userId}`) would stay forever. A live lease is never touched.
+ */
+const reapExpired = async (context: LockContext): Promise<void> => {
+    const now = Date.now();
+    const oldest = await context.db.query(LOCK_TABLE).withIndex("byExpiresAt").order("asc").take(REAP_BATCH);
+
+    await Promise.all(oldest.filter((row) => (row["expiresAt"] as number) <= now).map(async (row) => deleteLease(context, row["_id"] as LeaseId)));
 };
 
 /** Insert a lease, or `undefined` when the unique index says another row holds `key`. */
@@ -181,7 +203,9 @@ const acquire = async (context: LockContext, key: string, ttlMs: number): Promis
     // A write that stalled past `ttlMs` (or a slow insert trigger) leaves a lease
     // another caller may already have taken over, so this one must not start.
     if (lease.expiresAt <= Date.now()) {
-        await deleteLease(context, lease.id);
+        // Best effort: `work` never started, so the answer is `ran: false` whatever
+        // this delete does, and a row it leaves behind has already expired.
+        await deleteLease(context, lease.id).catch(() => undefined);
 
         return undefined;
     }
@@ -192,8 +216,9 @@ const acquire = async (context: LockContext, key: string, ttlMs: number): Promis
 /**
  * Build a lock {@link ComponentWithExtension}: the `lock_leases` schema extension and the
  * `run` helper. Merge `lock.extension` into the schema; there are no functions
- * to re-export, because every lease is deleted by the call that took it and a
- * crashed holder's row is replaced by the next caller for that key.
+ * to re-export, because every lease is deleted by the call that took it, and a
+ * crashed holder's row is replaced by the next caller for that key or reaped
+ * by a later release.
  * @returns the component bundling the extension and `run`.
  */
 const defineLock = (): LockComponent => {
@@ -223,6 +248,7 @@ const defineLock = (): LockComponent => {
             // needs, and its side effects already happened. A lease whose release
             // failed expires on its own after `ttlMs`.
             await context.db.delete(LOCK_TABLE, lease).catch(() => undefined);
+            await reapExpired(context).catch(() => undefined);
         }
     };
 

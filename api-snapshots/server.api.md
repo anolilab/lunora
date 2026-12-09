@@ -7124,6 +7124,8 @@ interface LockIndexRange {
 ```ts
 interface LockQuery {
     first: () => Promise<Record<string, unknown> | null>;
+    order: (direction: "asc" | "desc") => LockQuery;
+    take: (limit: number) => Promise<Record<string, unknown>[]>;
     withIndex: (indexName: string, range?: (q: LockIndexRange) => LockIndexRange) => LockQuery;
 }
 ```
