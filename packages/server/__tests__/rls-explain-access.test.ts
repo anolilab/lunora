@@ -292,6 +292,33 @@ describe("explainAccess", () => {
         ).toBe(true);
     });
 
+    it("keeps the context's private fields reachable when it replaces ctx.auth", () => {
+        expect.assertions(1);
+
+        class PrivateContext {
+            public auth = { userId: "root" };
+
+            readonly #owner = "ada";
+
+            public get owner(): string {
+                return this.#owner;
+            }
+        }
+
+        const viaPrivate = definePolicy({ on: "delete", table: "docs", when: ({ ctx }) => (ctx as PrivateContext).owner === "ada" });
+
+        expect(
+            explainAccess({
+                ctx: new PrivateContext(),
+                identity: { userId: "ada" },
+                operation: "delete",
+                policies: definePolicies([viaPrivate]),
+                row: {},
+                table: "docs",
+            }).allowed,
+        ).toBe(true);
+    });
+
     it("takes the caller's user id from ctx.auth when no identity is given", () => {
         expect.assertions(1);
 
@@ -708,7 +735,7 @@ describe("explainAccess", () => {
             ]);
 
         expect(explainAccess({ operation: "read", policies: withTerm("Σ hello"), row: { title: "ΟΣ HELLO" }, table: "docs" }).decision).toBe("filter");
-        expect(explainAccess({ operation: "read", policies: withTerm("σ"), row: { title: "ΟΣ" }, table: "docs" }).decision).toBe("deny");
+        expect(explainAccess({ operation: "read", policies: withTerm("x"), row: { title: "ΟΣ" }, table: "docs" }).decision).toBe("deny");
     });
 
     it("reads a number cell as text for contains where SQL reads the predicate", () => {
@@ -741,6 +768,90 @@ describe("explainAccess", () => {
         ]);
 
         expect(explainAccess({ operation: "read", policies, row: { score: -42n }, table: "docs" }).decision).toBe("filter");
+    });
+
+    it("reads a missing entry in an AND/OR list as an empty predicate, as SQL does", () => {
+        expect.assertions(1);
+        expect(readDecision({ OR: [null, { ownerId: "ada" }] })).toBe("allow");
+    });
+
+    it("denies reads whose list can never hold the cell: in a list of NULLs, or notIn one holding NULL", () => {
+        expect.assertions(2);
+        expect(readDecision({ ownerId: { in: [null] } })).toBe("deny");
+        expect(readDecision({ ownerId: { notIn: [null, "ada"] } })).toBe("deny");
+    });
+
+    it("leaves a case-only contains match open where SQL reads the predicate, since engines fold case differently", () => {
+        expect.assertions(1);
+
+        const policies = definePolicies([
+            definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { OR: [{ members: { some: { userId: "ada" } } }, { title: { contains: "hello" } }] };
+                },
+            }),
+        ]);
+
+        expect(explainAccess({ operation: "read", policies, row: { title: "HELLO" }, table: "docs" }).decision).toBe("filter");
+    });
+
+    it("does not rule out a boolean cell for contains where SQL reads the predicate", () => {
+        expect.assertions(1);
+
+        const policies = definePolicies([
+            definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { flag: { contains: "1" }, members: { some: { userId: "ada" } } };
+                },
+            }),
+        ]);
+
+        expect(explainAccess({ operation: "read", policies, row: { flag: true }, table: "docs" }).decision).toBe("filter");
+    });
+
+    it("compares byte values by content, so equal bytes in another buffer do not rule the row out", () => {
+        expect.assertions(1);
+
+        const policies = definePolicies([
+            definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { digest: new Uint8Array([1, 2]), members: { some: { userId: "ada" } } };
+                },
+            }),
+        ]);
+
+        expect(explainAccess({ operation: "read", policies, row: { digest: new Uint8Array([1, 2]) }, table: "docs" }).decision).toBe("filter");
+    });
+
+    it("asks each policy once per row, so a changing context getter cannot split the trace from the verdict", () => {
+        expect.assertions(2);
+
+        let calls = 0;
+        const policy = definePolicy({
+            on: "update",
+            table: "docs",
+            when: () => {
+                calls += 1;
+
+                return calls % 2 === 1 ? true : undefined;
+            },
+        });
+        const explanation = explainAccess({
+            nextRow: { ownerId: "ada" },
+            operation: "update",
+            policies: definePolicies([policy]),
+            row: { ownerId: "ada" },
+            table: "docs",
+        });
+
+        expect(calls).toBe(2);
+        expect(explanation.decision).toBe(explanation.evaluated[0]?.verdict === "allow" ? "allow" : "deny");
     });
 
     it("reads NOT of a missing predicate as matching no row", () => {

@@ -212,6 +212,15 @@ const operandList = (field: string, operator: "in" | "notIn", value: unknown): R
  * unconditionally — the write admitted a row every read of the same policy then
  * hid.
  */
+/** Equality as SQL sees it: byte values compare by content, everything else by identity. */
+const sameValue = (left: unknown, right: unknown): boolean => {
+    if (left instanceof Uint8Array && right instanceof Uint8Array) {
+        return left.length === right.length && left.every((byte, index) => byte === right[index]);
+    }
+
+    return left === right;
+};
+
 const matchesInList = (documentValue: unknown, list: ReadonlyArray<unknown>): Ternary => {
     if (list.length === 0) {
         return FALSE;
@@ -221,7 +230,7 @@ const matchesInList = (documentValue: unknown, list: ReadonlyArray<unknown>): Te
         return UNKNOWN;
     }
 
-    if (list.includes(documentValue)) {
+    if (list.some((item) => sameValue(item, documentValue))) {
         return TRUE;
     }
 
@@ -255,13 +264,15 @@ const matchesMembershipOperators = (field: string, documentValue: unknown, opera
 
         // `instr(lower(col), lower(?)) > 0` is UNKNOWN on a NULL cell like every
         // other comparison — `instr` propagates the NULL and `NULL > 0` is UNKNOWN.
-        // With `foldCase` the verdict stands for SQL, whose lower() folds ASCII letters only. SQL
-        // searches a number cell in a text form of its own storage, so that match is left open.
+        // With `foldCase` the verdict stands for the SQL read, whose case folding depends on the
+        // engine (SQLite folds ASCII only) and which searches a non-text cell in a stored text form
+        // of its own. Only an exact hit or a miss under every folding is certain there.
         const isText = typeof documentValue === "string" && typeof needle === "string";
-        const numberCell = foldCase && (typeof documentValue === "number" || typeof documentValue === "bigint");
-        const found = isText && (foldCase ? foldAscii(documentValue).includes(foldAscii(needle)) : documentValue.includes(needle));
+        const exact = isText && documentValue.includes(needle);
+        const foldedHit = isText && (documentValue.toLowerCase().includes(needle.toLowerCase()) || foldAscii(documentValue).includes(foldAscii(needle)));
+        const uncertain = foldCase && (isText ? !exact && foldedHit : !isSqlNull(documentValue));
 
-        result = isSqlNull(documentValue) || numberCell ? kleeneAnd(result, UNKNOWN) : kleeneAnd(result, ternaryOf(found));
+        result = isSqlNull(documentValue) || uncertain ? kleeneAnd(result, UNKNOWN) : kleeneAnd(result, ternaryOf(exact));
     }
 
     if ("isNull" in operators) {
@@ -291,7 +302,7 @@ const compareNullable = (documentValue: unknown, operand: unknown, equal: boolea
         return UNKNOWN;
     }
 
-    return ternaryOf(equal === (documentValue === operand));
+    return ternaryOf(equal === sameValue(documentValue, operand));
 };
 
 /** Evaluate the equality comparators (`eq`/`ne`) of an operator bag. */
@@ -366,7 +377,8 @@ const matchesCombinator = (
     let result: Ternary = key === "AND" ? TRUE : FALSE;
 
     for (const branch of value) {
-        const branchResult = recurse(document, branch as WhereInput);
+        // A missing entry is an empty predicate, as the SQL compiler reads it.
+        const branchResult = recurse(document, (branch ?? {}) as WhereInput);
 
         result = key === "AND" ? kleeneAnd(result, branchResult) : kleeneOr(result, branchResult);
     }

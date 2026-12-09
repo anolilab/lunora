@@ -117,11 +117,20 @@ const constantOperators = (value: unknown): boolean | undefined => {
 
     return allOf(
         Object.entries(value).map(([operator, operand]) => {
-            if (Array.isArray(operand) && operand.length === 0 && (operator === "in" || operator === "notIn")) {
+            if (!Array.isArray(operand) || (operator !== "in" && operator !== "notIn")) {
+                return undefined;
+            }
+
+            if (operand.length === 0) {
                 return operator === "notIn";
             }
 
-            return undefined;
+            // No cell is IN a list of NULLs, and no cell is NOT IN a list holding one: SQL reads both as unknown.
+            const nulls = operand.filter((item) => item === null).length;
+
+            const neverTrue = operator === "in" ? nulls === operand.length : nulls > 0;
+
+            return neverTrue ? false : undefined;
         }),
     );
 };
@@ -135,7 +144,7 @@ const constantOperators = (value: unknown): boolean | undefined => {
 const readersDisagree = (where: WhereInput): boolean =>
     Object.entries(where).some(([key, value]) => {
         if (key === "AND" || key === "OR") {
-            return Array.isArray(value) ? value.some((branch) => readersDisagree(branch as WhereInput)) : key === "AND";
+            return Array.isArray(value) ? value.some((branch) => readersDisagree((branch ?? {}) as WhereInput)) : key === "AND";
         }
 
         if (key !== "NOT") {
@@ -162,7 +171,7 @@ const constantWhere = (where: WhereInput): boolean | undefined =>
                     return key === "OR" ? false : undefined;
                 }
 
-                const branches = value.map((branch) => constantWhere(branch as WhereInput));
+                const branches = value.map((branch) => constantWhere((branch ?? {}) as WhereInput));
 
                 return key === "AND" ? allOf(branches) : anyOf(branches);
             }
@@ -418,15 +427,42 @@ const traceWrite = <Context>(
 };
 
 /**
- * `ctx` with `auth` replaced; its other properties are copied as descriptors onto an object with
- * the same prototype, so no getter runs before a policy reads it and one that does still finds
- * the context's inherited members.
+ * `ctx` seen with `auth` replaced. A view over the original rather than a copy: no getter runs
+ * before a policy reads it, and getters and methods run against the original instance, so its
+ * prototype and private fields still work.
  */
 const withAuth = (context: object, auth: AuthLike): object =>
-    Object.create(Object.getPrototypeOf(context) as object | null, {
-        ...Object.getOwnPropertyDescriptors(context),
-        auth: { configurable: true, enumerable: true, value: auth, writable: true },
-    }) as object;
+    new Proxy(context, {
+        get: (target, property) => {
+            if (property === "auth") {
+                return auth;
+            }
+
+            const value: unknown = Reflect.get(target, property, target);
+
+            return typeof value === "function" ? (value as (...arguments_: unknown[]) => unknown).bind(target) : value;
+        },
+    });
+
+/**
+ * One `when` call per row: the explanation asks each policy about the same row more than once (the
+ * trace, then the verdict), and a context getter that changes between reads must not make the two
+ * disagree.
+ */
+const withMemoizedWhen = <Context>(policy: Policy<Context>): Policy<Context> => {
+    const decisions = new Map<unknown, PolicyDecision>();
+
+    return {
+        ...policy,
+        when: (context) => {
+            if (!decisions.has(context.row)) {
+                decisions.set(context.row, policy.when(context));
+            }
+
+            return decisions.get(context.row);
+        },
+    };
+};
 
 /**
  * Explain an RLS decision: which policies applied to `(table, operation)`, what
@@ -435,7 +471,8 @@ const withAuth = (context: object, auth: AuthLike): object =>
  * store, so any transport can call it.
  */
 const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): AccessExplanation => {
-    const { operation, policies, table } = input;
+    const { operation, table } = input;
+    const policies = input.policies.map((policy) => withMemoizedWhen(policy));
     // The roles and user id an upstream middleware put on the procedure context
     // reach a request's policies too, so they reach the explanation the same way.
     // An identity passed explicitly, null included, is the caller being asked

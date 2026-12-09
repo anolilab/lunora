@@ -1202,7 +1202,7 @@ describe("rls — write path", () => {
     });
 
     it("lets a policy that opts out of the old row still refuse the patched row", async () => {
-        expect.assertions(2);
+        expect.assertions(4);
 
         const allowUpdates = definePolicy<TestContext>({ on: "update", table: "accounts", when: () => true });
         const noArchiving = definePolicy<TestContext>({ on: "update", table: "accounts", when: ({ row }) => (row?.["archived"] === true ? false : undefined) });
@@ -1215,6 +1215,12 @@ describe("rls — write path", () => {
 
         await expect(run({ archived: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
         await expect(run({ title: "x" })).resolves.toBeUndefined();
+
+        // The store re-checks the row it reads, which can differ from the one the gate saw.
+        const verify = database.calls.find((call) => call.method === "patch")?.verify;
+
+        expect(verify?.({ archived: false }, { archived: true })).toBe(false);
+        expect(verify?.({ archived: false }, { archived: false, title: "x" })).toBe(true);
     });
 
     it("keeps a caller's own post-image check next to the policy's, on a table with and without a policy", async () => {
