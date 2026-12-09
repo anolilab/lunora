@@ -147,15 +147,16 @@ export const lock = defineLock();
 export const schema = defineSchema({ ... }).extend(lock.extension);
 ```
 
-The following action rebuilds the search index unless another rebuild is
-already running:
+The following internal action rebuilds the search index unless another rebuild
+is already running. It is internal so that only your own server code (a cron, a
+scheduled job, another function) can start a rebuild, not any client:
 
 ```ts title="lunora/search.ts"
-import { action } from "@/lunora/_generated/server";
+import { internalAction } from "@/lunora/_generated/server";
 
 import { lock } from "./lock";
 
-export const rebuildIndex = action.action(async ({ ctx }) => {
+export const rebuildIndex = internalAction.action(async ({ ctx }) => {
     const result = await lock.run(ctx, "search:rebuild", async () => rebuildEverything(ctx), { ttlMs: 10 * 60 * 1000 });
 
     return result.ran ? { rebuilt: result.value } : { skipped: true };
@@ -166,7 +167,8 @@ export const rebuildIndex = action.action(async ({ ctx }) => {
 
 - When no one holds `key`, it runs `work` and resolves `{ ran: true, value }`.
 - When another caller holds `key`, it resolves `{ ran: false }` at once and does not call `work`.
-- The lease is released when `work` settles. If `work` throws, the lease is released and the error propagates.
+- The lease is released when `work` settles. If `work` throws, the lease is released and the error propagates. A release that fails
+  does not change the result: the lease expires after `ttlMs`.
 - `ttlMs` (default `60000`, one minute) bounds how long a crashed holder blocks the key. After it, the next caller takes the lease over.
   A holder that outlives its TTL cannot release its successor's lease, because each release deletes its own lease row by id.
 
@@ -177,7 +179,8 @@ target that runs `ctx.db`, with no extra binding.
 <Callout type="warn">
     Set `ttlMs` above the longest `work` you expect. Once a lease expires, a second caller can take it over while the first is still running. The lease table is
     shard-local, so two actions contend only on the same shard. With the default single shard that is the whole app. In a sharded app, run the guarded action on
-    one fixed shard. On an `.rls("required")` schema, give `lock_leases` a policy that denies client access.
+    one fixed shard. `run` reads and writes `lock_leases` through the `ctx.db` you pass, so on an `.rls("required")` schema that writer needs a policy allowing
+    the insert, read and delete `run` makes on `lock_leases`. A policy that denies all access blocks the lock itself.
 </Callout>
 
 To stop a cron from overlapping itself, you do not need a lock: the scheduler
