@@ -249,6 +249,23 @@ describe("explainAccess", () => {
         ).toBe(true);
     });
 
+    it("does not hand ctx.auth's roles to a different or anonymous caller", () => {
+        expect.assertions(3);
+
+        const base = {
+            ctx: { auth: { roles: ["admin"], userId: "root" } },
+            operation: "delete" as const,
+            policies: definePolicies([adminDelete]),
+            roles: [defineRole("admin", { permissions: [deletePermission] })],
+            row: { ownerId: "linus" },
+            table: "docs",
+        };
+
+        expect(explainAccess({ ...base, identity: null }).allowed).toBe(false);
+        expect(explainAccess({ ...base, identity: { userId: "ada" } }).allowed).toBe(false);
+        expect(explainAccess({ ...base, identity: { userId: "root" } }).allowed).toBe(true);
+    });
+
     it("denies a row a column condition rules out beside a relation predicate", () => {
         expect.assertions(1);
 

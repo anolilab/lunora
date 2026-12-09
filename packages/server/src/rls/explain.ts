@@ -295,13 +295,17 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
     const { operation, policies, table } = input;
     // The roles and user id an upstream middleware put on the procedure context
     // reach a request's policies too, so they reach the explanation the same way.
-    // An identity passed explicitly, null included, is the caller being asked about.
+    // An identity passed explicitly, null included, is the caller being asked
+    // about, and ctx.auth's roles belong to it only when it is ctx.auth's caller.
     const upstream = (input.ctx as { auth?: AuthLike } | undefined)?.auth;
+    const { identity } = input;
+    const isUpstreamCaller =
+        identity === undefined || (identity !== null && (upstream?.userId === undefined || upstream.userId === null || upstream.userId === identity.userId));
     const baseContext: PolicyContext<Context> = {
         auth: buildPolicyAuth(
             // eslint-disable-next-line unicorn/no-null -- PolicyContext.auth.identity is a public `… | null` type, mirroring the middleware
-            input.identity?.identity ?? null,
-            { roles: upstream?.roles, userId: input.identity === undefined ? upstream?.userId : input.identity?.userId },
+            identity?.identity ?? null,
+            { roles: isUpstreamCaller ? upstream?.roles : undefined, userId: identity === undefined ? upstream?.userId : identity?.userId },
             indexRolePermissions(input.roles),
         ),
         ctx: (input.ctx ?? {}) as Context,
