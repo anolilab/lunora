@@ -48,6 +48,9 @@ issue. It never files anything without the user's explicit yes.
 
 ## Step 2: Collect versions
 
+The commands below are POSIX shell; on Windows run this workflow in Git Bash or
+WSL, not PowerShell.
+
 Run these in the user's project with its own package manager (`pnpm exec`,
 `npm exec`, `yarn`), because that is where the bug happened. Do not use a bare
 `npx lunora`: outside the project it fetches an unrelated npm package.
@@ -68,6 +71,9 @@ lockfile), not from `package.json` ranges or `catalog:` references. For the OS, 
 manager and its version.
 
 ## Step 3: Build the repro in a temp directory
+
+The repro uses pnpm. If the user has no pnpm, ask them to install it, or build
+the repro with their package manager as described below.
 
 ```bash
 repro_dir=$(mktemp -d) && cd "$repro_dir" &&
