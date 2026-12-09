@@ -108,6 +108,42 @@ const anyOf = (results: ReadonlyArray<boolean | undefined>): boolean | undefined
     return results.includes(undefined) ? undefined : false;
 };
 
+/** An operator bag's `in: []` matches no row and its `notIn: []` every row; any other operator depends on the row. */
+const constantOperators = (value: unknown): boolean | undefined => {
+    if (typeof value !== "object" || value === null || Array.isArray(value) || !("in" in value || "notIn" in value)) {
+        return undefined;
+    }
+
+    return allOf(
+        Object.entries(value).map(([operator, operand]) => {
+            if (Array.isArray(operand) && operand.length === 0 && (operator === "in" || operator === "notIn")) {
+                return operator === "notIn";
+            }
+
+            return undefined;
+        }),
+    );
+};
+
+/**
+ * Drops each `AND` whose value is not a list, as the SQL compiler does (it constrains nothing),
+ * so the row matcher, which reads such a group as matching nothing, judges reads as the store does.
+ */
+const asReadWhere = (where: WhereInput): WhereInput =>
+    Object.fromEntries(
+        Object.entries(where).flatMap(([key, value]): [string, unknown][] => {
+            if (key === "AND") {
+                return Array.isArray(value) ? [[key, value.map((branch) => asReadWhere(branch as WhereInput))]] : [];
+            }
+
+            if (key === "OR") {
+                return [[key, Array.isArray(value) ? value.map((branch) => asReadWhere(branch as WhereInput)) : value]];
+            }
+
+            return key === "NOT" && typeof value === "object" && value !== null ? [[key, asReadWhere(value as WhereInput)]] : [[key, value]];
+        }),
+    );
+
 /**
  * `true` when `where` matches every row and `false` when it matches none, whatever the row
  * holds: `{}`, `deny()` and the `AND`/`OR`/`NOT` combinations of them. `undefined` as soon
@@ -119,8 +155,9 @@ const constantWhere = (where: WhereInput): boolean | undefined =>
             const value = where[key];
 
             if (key === "AND" || key === "OR") {
+                // As the SQL compiler reads a group that is not a list: an AND constrains nothing, an OR matches nothing.
                 if (!Array.isArray(value)) {
-                    return undefined;
+                    return key === "AND";
                 }
 
                 const branches = value.map((branch) => constantWhere(branch as WhereInput));
@@ -134,7 +171,7 @@ const constantWhere = (where: WhereInput): boolean | undefined =>
                 return inner === undefined ? undefined : !inner;
             }
 
-            return undefined;
+            return constantOperators(value);
         }),
     );
 
@@ -168,7 +205,7 @@ const explainReadPolicy = (decision: PolicyDecision, row: Record<string, unknown
     }
 
     if (containsRelationPredicate(decision)) {
-        return row !== undefined && provesWhere(row, decision)
+        return row !== undefined && provesWhere(row, asReadWhere(decision))
             ? { reason: "row matches the predicate whatever its relation predicates resolve to", verdict: "allow" }
             : { reason: "relation predicate: resolved by the store, not against a single row", verdict: "filter" };
     }
@@ -177,7 +214,7 @@ const explainReadPolicy = (decision: PolicyDecision, row: Record<string, unknown
         return { reason: "predicate narrows reads to matching rows", verdict: "filter" };
     }
 
-    return matchesWhere(row, decision)
+    return matchesWhere(row, asReadWhere(decision))
         ? { reason: "row matches the predicate", verdict: "allow" }
         : { reason: "row does not match the predicate", verdict: "deny" };
 };
@@ -247,11 +284,11 @@ const decideRead = <Context>(
 
     // A column branch that matches grants the row whatever the relation
     // branches beside it resolve to; only the store can resolve those.
-    if (row !== undefined && containsRelationPredicate(baseWhere) && provesWhere(row, baseWhere)) {
+    if (row !== undefined && containsRelationPredicate(baseWhere) && provesWhere(row, asReadWhere(baseWhere))) {
         return { decision: "allow", reason: "the row matches a read policy" };
     }
 
-    if (row !== undefined && containsRelationPredicate(baseWhere) && refutesWhere(row, baseWhere)) {
+    if (row !== undefined && containsRelationPredicate(baseWhere) && refutesWhere(row, asReadWhere(baseWhere))) {
         return { decision: "deny", reason: "the row fails a column condition no relation can make up for, so it is filtered out" };
     }
 
@@ -259,7 +296,7 @@ const decideRead = <Context>(
         return { decision: "filter", filter: baseWhere, reason: "reads are narrowed to rows matching the read policies (any one may match)" };
     }
 
-    return matchesWhere(row, baseWhere)
+    return matchesWhere(row, asReadWhere(baseWhere))
         ? { decision: "allow", reason: "the row matches a read policy" }
         : { decision: "deny", reason: "the row matches no read policy, so it is filtered out" };
 };
@@ -360,19 +397,21 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
     const upstream = (input.ctx as { auth?: AuthLike } | undefined)?.auth;
     const { identity } = input;
     const isUpstreamCaller = identity === undefined || (identity !== null && (upstream?.userId === undefined || upstream.userId === identity.userId));
+    const policyAuth = buildPolicyAuth(
+        // eslint-disable-next-line unicorn/no-null -- PolicyContext.auth.identity is a public `… | null` type, mirroring the middleware
+        identity?.identity ?? null,
+        { roles: isUpstreamCaller ? upstream?.roles : undefined, userId: identity === undefined ? upstream?.userId : identity?.userId },
+        indexRolePermissions(input.roles),
+    );
     const selectedAuth: AuthLike = {
         // eslint-disable-next-line unicorn/no-null -- AuthLike's identity and userId are `… | null`, as on a request
         getIdentity: () => Promise.resolve(identity?.identity ?? null),
+        roles: policyAuth.roles,
         // eslint-disable-next-line unicorn/no-null -- the anonymous caller's userId is null, as on a request
         userId: identity?.userId ?? null,
     };
     const baseContext: PolicyContext<Context> = {
-        auth: buildPolicyAuth(
-            // eslint-disable-next-line unicorn/no-null -- PolicyContext.auth.identity is a public `… | null` type, mirroring the middleware
-            identity?.identity ?? null,
-            { roles: isUpstreamCaller ? upstream?.roles : undefined, userId: identity === undefined ? upstream?.userId : identity?.userId },
-            indexRolePermissions(input.roles),
-        ),
+        auth: policyAuth,
         // A caller other than ctx.auth's gets an auth of its own, so a policy reading ctx.auth sees the
         // selected caller rather than the original one's credentials.
         ctx: (isUpstreamCaller || upstream === undefined ? (input.ctx ?? {}) : { ...input.ctx, auth: selectedAuth }) as Context,

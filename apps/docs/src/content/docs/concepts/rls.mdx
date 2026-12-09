@@ -329,8 +329,10 @@ after the first denying write policy, or the first read policy that returns
 `ctx.auth.roles` an upstream middleware set, so pass that context as `ctx`.
 A few cases to know:
 
-- A `read` without a `row` returns `decision: "filter"` and the effective
-  `filter` predicate the caller's reads are narrowed by. A read that uses a
+- A `read` without a `row` returns `allow` or `deny` when the read policies
+  admit every row or none (`true`, `allowAll()`, `deny()`, `in: []`), and
+  otherwise `decision: "filter"` with the effective `filter` predicate the
+  caller's reads are narrowed by; `filter` is set only for that decision. A read that uses a
   relation predicate also returns `filter`, because only the store can resolve
   it, unless a read policy without one already matches the row.
 - A table no policy names is allowed: this `rls()` step does not guard it. On a
