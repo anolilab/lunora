@@ -126,14 +126,17 @@ const constantOperators = (value: unknown): boolean | undefined => {
     );
 };
 
-/** An `AND` or `OR` anywhere in `where` whose value is not a list. */
-const hasListlessGroup = (where: WhereInput): boolean =>
+/**
+ * An `AND` anywhere in `where` whose value is not a list: the SQL read drops it and the
+ * query() wrapper matches nothing for it. A list-less `OR` matches nothing in both.
+ */
+const hasListlessAnd = (where: WhereInput): boolean =>
     Object.entries(where).some(([key, value]) => {
         if (key === "AND" || key === "OR") {
-            return !Array.isArray(value) || value.some((branch) => hasListlessGroup(branch as WhereInput));
+            return Array.isArray(value) ? value.some((branch) => hasListlessAnd(branch as WhereInput)) : key === "AND";
         }
 
-        return key === "NOT" && typeof value === "object" && value !== null && hasListlessGroup(value as WhereInput);
+        return key === "NOT" && typeof value === "object" && value !== null && hasListlessAnd(value as WhereInput);
     });
 
 /**
@@ -148,7 +151,7 @@ const constantWhere = (where: WhereInput): boolean | undefined =>
 
             if (key === "AND" || key === "OR") {
                 if (!Array.isArray(value)) {
-                    return undefined;
+                    return key === "OR" ? false : undefined;
                 }
 
                 const branches = value.map((branch) => constantWhere(branch as WhereInput));
@@ -206,8 +209,8 @@ const explainReadPolicy = (decision: PolicyDecision, row: Record<string, unknown
         return constant;
     }
 
-    if (hasListlessGroup(decision)) {
-        return { reason: "an AND/OR that is not a list: the SQL read and the query() wrapper read it differently", verdict: "filter" };
+    if (hasListlessAnd(decision)) {
+        return { reason: "an AND that is not a list: the SQL read and the query() wrapper read it differently", verdict: "filter" };
     }
 
     if (containsRelationPredicate(decision)) {
@@ -289,8 +292,8 @@ const decideRead = <Context>(
     }
 
     // The SQL read drops such a group and the query() wrapper matches nothing for it, so no single verdict holds.
-    if (hasListlessGroup(baseWhere)) {
-        return { decision: "filter", filter: baseWhere, reason: "an AND/OR that is not a list is read differently by the SQL read and the query() wrapper" };
+    if (hasListlessAnd(baseWhere)) {
+        return { decision: "filter", filter: baseWhere, reason: "an AND that is not a list is read differently by the SQL read and the query() wrapper" };
     }
 
     // A column branch that matches grants the row whatever the relation
@@ -414,12 +417,11 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
         { roles: isUpstreamCaller ? upstream?.roles : undefined, userId: identity === undefined ? upstream?.userId : identity?.userId },
         indexRolePermissions(input.roles),
     );
+    // Claim-derived roles stay on the policy auth; ctx.auth carries roles only an upstream
+    // middleware sets, and none did for this caller, so it has none, as on a request.
     const selectedAuth: AuthLike = {
         // eslint-disable-next-line unicorn/no-null -- AuthLike's identity and userId are `… | null`, as on a request
         getIdentity: () => Promise.resolve(identity?.identity ?? null),
-        // Claim-derived roles live on the policy auth; ctx.auth carries only roles an upstream
-        // middleware set, and none was set for this caller.
-        roles: [],
         // eslint-disable-next-line unicorn/no-null -- the anonymous caller's userId is null, as on a request
         userId: identity?.userId ?? null,
     };

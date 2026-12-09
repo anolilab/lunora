@@ -29,6 +29,13 @@ const ownerUpdate = definePolicy({
 const deletePermission = definePermission("docs:delete");
 const adminDelete = definePolicy({ on: "delete", table: "docs", when: ({ auth }) => auth.can(deletePermission) });
 
+const readDecision = (where: Record<string, unknown>) =>
+    explainAccess({
+        operation: "read",
+        policies: definePolicies([definePolicy({ on: "read", table: "docs", when: () => where as { ownerId: string } })]),
+        table: "docs",
+    }).decision;
+
 describe("explainAccess", () => {
     it("names the read policy that reveals a row and the one that does not", () => {
         expect.assertions(1);
@@ -494,22 +501,22 @@ describe("explainAccess", () => {
     });
 
     it("keeps claim roles off an overridden caller's ctx.auth, where only upstream roles go", () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const viaCtx = definePolicies([
-            definePolicy<{ auth: { roles: ReadonlyArray<string> } }>({ on: "delete", table: "docs", when: ({ ctx }) => ctx.auth.roles.includes("admin") }),
+            definePolicy<{ auth: { roles?: ReadonlyArray<string> } }>({
+                on: "delete",
+                table: "docs",
+                when: ({ auth, ctx }) => !(ctx.auth.roles ?? auth.roles).includes("suspended"),
+            }),
         ]);
         const viaAuth = definePolicies([definePolicy({ on: "delete", table: "docs", when: ({ auth }) => auth.roles.includes("admin") })]);
-        const base = {
-            ctx: { auth: { roles: ["admin"], userId: "root" } },
-            identity: { identity: { roles: ["admin"] }, userId: "ada" },
-            operation: "delete" as const,
-            row: { ownerId: "linus" },
-            table: "docs",
-        };
+        const base = { ctx: { auth: { roles: ["admin"], userId: "root" } }, operation: "delete" as const, row: { ownerId: "linus" }, table: "docs" };
+        const suspended = { identity: { roles: ["admin", "suspended"] }, userId: "ada" };
 
-        expect(explainAccess({ ...base, policies: viaCtx }).allowed).toBe(false);
-        expect(explainAccess({ ...base, policies: viaAuth }).allowed).toBe(true);
+        expect(explainAccess({ ...base, identity: { identity: { roles: ["admin"] }, userId: "ada" }, policies: viaCtx }).allowed).toBe(true);
+        expect(explainAccess({ ...base, identity: suspended, policies: viaCtx }).allowed).toBe(false);
+        expect(explainAccess({ ...base, identity: { identity: { roles: ["admin"] }, userId: "ada" }, policies: viaAuth }).allowed).toBe(true);
     });
 
     it("gives no verdict for an AND that is not a list, which the two read paths read differently", () => {
@@ -531,16 +538,16 @@ describe("explainAccess", () => {
     it("judges in: [] and notIn: [] without a row", () => {
         expect.assertions(3);
 
-        const readWith = (where: Record<string, unknown>) =>
-            explainAccess({
-                operation: "read",
-                policies: definePolicies([definePolicy({ on: "read", table: "docs", when: () => where as { ownerId: string } })]),
-                table: "docs",
-            }).decision;
+        expect(readDecision({ ownerId: { in: [] } })).toBe("deny");
+        expect(readDecision({ ownerId: { notIn: [] } })).toBe("allow");
+        expect(readDecision({ NOT: { ownerId: { in: [] } } })).toBe("allow");
+    });
 
-        expect(readWith({ ownerId: { in: [] } })).toBe("deny");
-        expect(readWith({ ownerId: { notIn: [] } })).toBe("allow");
-        expect(readWith({ NOT: { ownerId: { in: [] } } })).toBe("allow");
+    it("reads a list-less OR as matching nothing, as both read paths do", () => {
+        expect.assertions(2);
+
+        expect(readDecision({ OR: undefined })).toBe("deny");
+        expect(readDecision({ NOT: { OR: undefined } })).toBe("allow");
     });
 
     it("reads an object with a non-operator key beside in: [] as an equality literal", () => {
