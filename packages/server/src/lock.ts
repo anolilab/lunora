@@ -47,9 +47,12 @@ const LOCK_BARE_TABLE = "leases";
 /** The merged table name. The helpers read and write it directly so they always agree with the merged schema. */
 const LOCK_TABLE: "lock_leases" = `${LOCK_KEY}_${LOCK_BARE_TABLE}`;
 
-/** The slice of an index-range builder the lock uses; the real `ctx.db` query builder is assignable. */
+/** The index-range builder, in full: `withIndex`'s callback parameter is contravariant, so a narrower slice would reject the real `ctx.db`. */
 interface LockIndexRange {
     eq: (field: string, value: unknown) => LockIndexRange;
+    gt: (field: string, value: unknown) => LockIndexRange;
+    gte: (field: string, value: unknown) => LockIndexRange;
+    lt: (field: string, value: unknown) => LockIndexRange;
     lte: (field: string, value: unknown) => LockIndexRange;
 }
 

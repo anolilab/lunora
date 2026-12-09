@@ -7116,6 +7116,9 @@ type LoadedRelations<DM, REL extends Record<keyof DM, object>, T extends keyof D
 ```ts
 interface LockIndexRange {
     eq: (field: string, value: unknown) => LockIndexRange;
+    gt: (field: string, value: unknown) => LockIndexRange;
+    gte: (field: string, value: unknown) => LockIndexRange;
+    lt: (field: string, value: unknown) => LockIndexRange;
     lte: (field: string, value: unknown) => LockIndexRange;
 }
 ```

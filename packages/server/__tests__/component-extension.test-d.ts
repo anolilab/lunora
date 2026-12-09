@@ -1,4 +1,4 @@
-import type { Component } from "../src/index";
+import type { ActionCtx, Component } from "../src/index";
 import {
     defineActionCache,
     defineComponent,
@@ -21,12 +21,17 @@ import {
 
 // Everything sits in a function body so nothing here reaches the module's
 // declaration output (`--isolatedDeclarations`).
-const check = (): void => {
+const check = (ctx: ActionCtx): void => {
     const base = defineSchema({ notes: defineTable({ body: v.string() }) });
 
     base.extend(defineActionCache().extension);
     base.extend(defineDocumentHistory().extension);
     base.extend(defineLock().extension);
+
+    // The documented call from an action, `lock.run(ctx, …)`, type-checks without a cast.
+    defineLock()
+        .run(ctx, "reindex", async () => "done")
+        .catch(() => undefined);
     base.extend(definePresence().extension);
 
     const tagging = defineComponent("tagging", {
