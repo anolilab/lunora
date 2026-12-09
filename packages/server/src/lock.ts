@@ -115,12 +115,28 @@ const lockExtension = defineSchemaExtension(LOCK_KEY, {
 
 type LeaseId = Id<typeof LOCK_TABLE>;
 
-/** Insert a lease, or `undefined` when the unique index says another row holds `key`. */
-const insertLease = async (context: LockContext, key: string, ttlMs: number): Promise<LeaseId | undefined> => {
+/** The guarded write's "row already changed or gone", which several lock paths expect under contention. */
+const isConflict = (error: unknown): boolean => isLunoraError(error) && error.code === "CONFLICT";
+
+/** Delete a lease row by id, treating "already gone" as done. */
+const deleteLease = async (context: LockContext, id: LeaseId): Promise<void> => {
     try {
-        return (await context.db.insert(LOCK_TABLE, { expiresAt: Date.now() + ttlMs, key })) as LeaseId;
+        await context.db.delete(LOCK_TABLE, id);
     } catch (error: unknown) {
-        if (isLunoraError(error) && error.code === "CONFLICT") {
+        if (!isConflict(error)) {
+            throw error;
+        }
+    }
+};
+
+/** Insert a lease, or `undefined` when the unique index says another row holds `key`. */
+const insertLease = async (context: LockContext, key: string, ttlMs: number): Promise<{ expiresAt: number; id: LeaseId } | undefined> => {
+    const expiresAt = Date.now() + ttlMs;
+
+    try {
+        return { expiresAt, id: (await context.db.insert(LOCK_TABLE, { expiresAt, key })) as LeaseId };
+    } catch (error: unknown) {
+        if (isConflict(error)) {
             return undefined;
         }
 
@@ -137,12 +153,9 @@ const insertLease = async (context: LockContext, key: string, ttlMs: number): Pr
  * replaced) row and cannot free the lease its successor now holds.
  */
 const acquire = async (context: LockContext, key: string, ttlMs: number): Promise<LeaseId | undefined> => {
-    const lease = await insertLease(context, key, ttlMs);
-
-    if (lease !== undefined) {
-        return lease;
-    }
-
+    // Read before inserting so the common busy answer is not a failed write: the
+    // database telemetry counts every rejected insert as an error. The read decides
+    // nothing on its own; the unique index on the insert below still does.
     const holder = await context.db
         .query(LOCK_TABLE)
         .withIndex("byKey", (q) => q.eq("key", key))
@@ -153,21 +166,27 @@ const acquire = async (context: LockContext, key: string, ttlMs: number): Promis
     }
 
     // An expired holder crashed or overran its TTL. Several callers can get here
-    // at once and each deletes that same stale row by id. The delete is guarded,
-    // so every caller but the first finds the row gone and gets CONFLICT; that only
-    // means the row is already removed, and the unique index on the insert below
-    // still lets exactly one of them through.
+    // at once and each deletes that same stale row by id; every one but the first
+    // finds it gone, and the unique index still lets exactly one insert through.
     if (holder) {
-        try {
-            await context.db.delete(LOCK_TABLE, holder["_id"] as LeaseId);
-        } catch (error: unknown) {
-            if (!isLunoraError(error) || error.code !== "CONFLICT") {
-                throw error;
-            }
-        }
+        await deleteLease(context, holder["_id"] as LeaseId);
     }
 
-    return insertLease(context, key, ttlMs);
+    const lease = await insertLease(context, key, ttlMs);
+
+    if (lease === undefined) {
+        return undefined;
+    }
+
+    // A write that stalled past `ttlMs` (or a slow insert trigger) leaves a lease
+    // another caller may already have taken over, so this one must not start.
+    if (lease.expiresAt <= Date.now()) {
+        await deleteLease(context, lease.id);
+
+        return undefined;
+    }
+
+    return lease.id;
 };
 
 /**

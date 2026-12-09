@@ -144,7 +144,7 @@ export const lock = defineLock();
 
 ```ts title="lunora/schema.ts"
 // Merges in as `lock_leases`.
-export const schema = defineSchema({ ... }).extend(lock.extension);
+export default defineSchema({ ... }).extend(lock.extension);
 ```
 
 The following internal action rebuilds the search index unless another rebuild

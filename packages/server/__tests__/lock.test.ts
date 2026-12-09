@@ -259,6 +259,54 @@ describe(defineLock, () => {
         await expect(context.leases()).resolves.toHaveLength(0);
     });
 
+    it("answers a busy key without attempting an insert", async () => {
+        expect.assertions(2);
+
+        const context = createActionContext();
+        const holder = hold(context, "reindex");
+
+        await holder.entered;
+
+        // A rejected insert is counted as a database error by the telemetry
+        // wrapper, so an ordinary busy answer must not come from one.
+        const insert = vi.fn<LockContext["db"]["insert"]>(async (table, document) => context.db.insert(table, document));
+        const watched: LockContext = {
+            db: { delete: async (table, id) => context.db.delete(table, id), insert, query: (table) => context.db.query(table) },
+        };
+
+        await expect(lock.run(watched, "reindex", async () => "second")).resolves.toStrictEqual({ ran: false });
+        expect(insert).not.toHaveBeenCalled();
+
+        holder.release();
+        await holder.result;
+    });
+
+    it("does not start work when its lease expired while the insert was in flight", async () => {
+        expect.assertions(3);
+
+        const context = createActionContext();
+        // The write lands, but only after the lease's TTL has passed: another
+        // caller may already own the key.
+        const stalled: LockContext = {
+            db: {
+                delete: async (table, id) => context.db.delete(table, id),
+                insert: async (table, document) => {
+                    const id = await context.db.insert(table, document);
+
+                    vi.setSystemTime(Date.now() + 2000);
+
+                    return id;
+                },
+                query: (table) => context.db.query(table),
+            },
+        };
+        const work = vi.fn<() => Promise<string>>(async () => "late");
+
+        await expect(lock.run(stalled, "reindex", work, { ttlMs: 1000 })).resolves.toStrictEqual({ ran: false });
+        expect(work).not.toHaveBeenCalled();
+        await expect(context.leases()).resolves.toHaveLength(0);
+    });
+
     it("refuses an empty key and a TTL that would expire on arrival", async () => {
         expect.assertions(3);
 
