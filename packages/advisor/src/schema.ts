@@ -46,7 +46,8 @@ export interface AdvisorTable {
      * (`lock_leases`, `actionCache_entries`): the component writes it from the
      * caller's `ctx.db` and exposes it through no function or shape. Read by
      * `allow_unauthenticated_shard_access_enabled`, which does not count such a
-     * table's `.public()` as the app's RLS gap. Absent for every app table.
+     * table's `.public()` as the app's RLS gap unless an app shape replicates it.
+     * Absent for every app table.
      */
     componentInternal?: boolean;
 

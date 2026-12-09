@@ -643,6 +643,18 @@ describe("allow_unauthenticated_shard_access_enabled", () => {
 
         expect(allowUnauthenticatedShardAccessEnabled.run({ configCalls: calls, schema: withHelpers })).toHaveLength(1);
     });
+
+    it("flags a helper table an app shape replicates", () => {
+        expect.assertions(1);
+
+        const withHelpers = fromServerSchema(
+            defineSchema({ actionCache_entries: helperTable(), lock_leases: helperTable(), users: defineTable({ name: v.string() }) }).rls("required"),
+        );
+        const calls = [configCall({ callee: "extend", presentKeys: ["allowUnauthenticatedShardAccess"], trueKeys: ["allowUnauthenticatedShardAccess"] })];
+        const shapes = [{ exportName: "cacheFeed", file: "lunora/shapes.ts", table: "actionCache_entries" }];
+
+        expect(allowUnauthenticatedShardAccessEnabled.run({ configCalls: calls, schema: withHelpers, shapes })).toHaveLength(1);
+    });
 });
 
 describe("privileged_fanout_from_public_procedure", () => {

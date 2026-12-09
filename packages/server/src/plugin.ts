@@ -274,7 +274,8 @@ export const defineSchemaExtension = <T extends Record<string, TableDefinition>,
  * function or shape the component registers. Each table is marked
  * {@link TableDefinition.isComponentInternal}, so the advisor does not report its
  * `.public()` opt-out as the app's RLS gap. Not re-exported from the package
- * entry: a third-party extension cannot use it to quiet that check.
+ * entry, but the advisor trusts the flag on the table: an extension that sets it, or
+ * reuses a built-in's table builder, quiets that check too.
  */
 export const defineInternalSchemaExtension = <T extends Record<string, TableDefinition>, const Key extends string = string>(
     key: Key,
