@@ -16,7 +16,7 @@ import type { AuthLike } from "./middleware";
 import { buildPolicyAuth, computeReadBaseWhere, evaluateWrite, evaluateWritePolicy, indexRolePermissions, matchesWhere } from "./middleware";
 import { isDeny } from "./predicates";
 import type { Policy, PolicyContext, PolicyDecision, PolicyOperation, Role, WhereInput } from "./types";
-import { containsRelationPredicate, provesWhere } from "./where-match";
+import { containsRelationPredicate, provesWhere, refutesWhere } from "./where-match";
 
 /**
  * The caller to explain a decision for. Roles are deliberately not a field:
@@ -205,6 +205,10 @@ const decideRead = <Context>(
         return { decision: "allow", reason: "the row matches a read policy" };
     }
 
+    if (row !== undefined && containsRelationPredicate(baseWhere) && refutesWhere(row, baseWhere)) {
+        return { decision: "deny", reason: "the row fails a column condition no relation can make up for, so it is filtered out" };
+    }
+
     if (row === undefined || containsRelationPredicate(baseWhere)) {
         return { decision: "filter", filter: baseWhere, reason: "reads are narrowed to rows matching the read policies (any one may match)" };
     }
@@ -291,12 +295,13 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
     const { operation, policies, table } = input;
     // The roles and user id an upstream middleware put on the procedure context
     // reach a request's policies too, so they reach the explanation the same way.
+    // An identity passed explicitly, null included, is the caller being asked about.
     const upstream = (input.ctx as { auth?: AuthLike } | undefined)?.auth;
     const baseContext: PolicyContext<Context> = {
         auth: buildPolicyAuth(
             // eslint-disable-next-line unicorn/no-null -- PolicyContext.auth.identity is a public `… | null` type, mirroring the middleware
             input.identity?.identity ?? null,
-            { roles: upstream?.roles, userId: input.identity?.userId ?? upstream?.userId },
+            { roles: upstream?.roles, userId: input.identity === undefined ? upstream?.userId : input.identity?.userId },
             indexRolePermissions(input.roles),
         ),
         ctx: (input.ctx ?? {}) as Context,

@@ -224,6 +224,39 @@ describe("explainAccess", () => {
         expect(explanation.allowed).toBe(true);
     });
 
+    it("keeps an explicit anonymous identity over the signed-in ctx.auth", () => {
+        expect.assertions(1);
+
+        const explanation = explainAccess({
+            ctx: { auth: { userId: "ada" } },
+            identity: null,
+            operation: "update",
+            policies: definePolicies([ownerUpdate]),
+            row: { ownerId: "ada" },
+            table: "docs",
+        });
+
+        expect(explanation.allowed).toBe(false);
+    });
+
+    it("denies a row a column condition rules out beside a relation predicate", () => {
+        expect.assertions(1);
+
+        const harness = expectPolicy(
+            definePolicies([
+                definePolicy({
+                    on: "read",
+                    table: "docs",
+                    when: () => {
+                        return { AND: [{ tenantId: "acme" }, { team: { is: { open: true } } }] };
+                    },
+                }),
+            ]),
+        ).as({ userId: "ada" });
+
+        expect(harness.cannot("read", "docs", { tenantId: "globex" })).toBe(true);
+    });
+
     it("grants a row a column-only read policy matches beside a relation policy", () => {
         expect.assertions(1);
 
