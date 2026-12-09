@@ -84,7 +84,7 @@ describe("lunora rules", () => {
         const bundled = readFileSync(join(resolveBundledSkillsDirectory() ?? "", "lunora", "SKILL.md"), "utf8");
 
         mkdirSync(routerDirectory, { recursive: true });
-        writeFileSync(routerFile, `STALE ROUTER from an older release\n${MANAGED_END_MARKER}\n\nMy team's note: always run lunora verify.\n`, "utf8");
+        writeFileSync(routerFile, `STALE ROUTER from an older release\n${MANAGED_END_MARKER} -->\n\nMy team's note: always run lunora verify.\n`, "utf8");
 
         const { logger } = captureLogger();
         const result = runRulesInstall({ cwd: workdir, logger });
@@ -110,6 +110,20 @@ describe("lunora rules", () => {
 
         expect(merged).not.toContain("STALE ROUTER");
         expect(merged.endsWith("\nMy note.\n")).toBe(true);
+    });
+
+    it("install leaves a router alone whose marker appears only in prose or a code fence", () => {
+        expect.assertions(1);
+
+        const routerFile = join(workdir, ".agents", "skills", "lunora", "SKILL.md");
+        const legacy = `OLD ROUTER, notes mention <!-- END lunora-managed in passing\n\`\`\`md\n<!-- END lunora-managed: example -->\n\`\`\`\nMore notes.\n`;
+
+        mkdirSync(join(workdir, ".agents", "skills", "lunora"), { recursive: true });
+        writeFileSync(routerFile, legacy, "utf8");
+
+        runRulesInstall({ cwd: workdir, logger: captureLogger().logger });
+
+        expect(readFileSync(routerFile, "utf8")).toBe(legacy);
     });
 
     it("install skips a directory sitting where the router file goes and installs the rest", () => {

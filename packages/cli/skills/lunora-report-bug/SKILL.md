@@ -30,8 +30,9 @@ issue. It never files anything without the user's explicit yes.
 - Look up the error code with the MCP `lunora_explain_error` tool or at
   https://lunora.sh/docs/errors. A documented error with a fix is usually a
   usage problem, not a bug.
-- Run `lunora verify` in the user's project. A type error it reports is not a
-  runtime bug.
+- Run `lunora verify` in the directory that holds the Lunora app (in a
+  workspace, its package, not the repository root). A type error it reports is
+  not a runtime bug.
 - Search for an existing issue. The query leaves the machine, so build it only
   from the published error code and generic product words (`shardBy`,
   `useQuery`, `migrate`), never from the project's messages, names or paths.
@@ -120,8 +121,8 @@ Follow the fields of the repo's bug template
 
 ### Minimal reproduction
 
-`pnpm dlx --package "@lunora/cli@<version>" lunora init lunora-repro --yes`,
-set <packages> to <versions> in `package.json` and <overrides> under
+In an empty directory, `pnpm dlx --package "@lunora/cli@<version>" lunora init lunora-repro --yes`,
+`cd lunora-repro`, set <packages> to <versions> in `package.json` and <overrides> under
 `overrides:` in `pnpm-workspace.yaml`, `pnpm install`, then:
 
 ```ts

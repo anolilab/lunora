@@ -58,17 +58,28 @@ const listBundledSkills = (skillsDirectory: string): string[] =>
  */
 const MANAGED_END_MARKER = "<!-- END lunora-managed";
 
-/** Index just past the line holding {@link MANAGED_END_MARKER}, or `undefined` without one. */
+/**
+ * Index just past the line that is the {@link MANAGED_END_MARKER} comment: a whole line, opened by the
+ * marker and closed by `-->`, outside a fenced code block. A mention in prose or an example is not it.
+ * `undefined` without one.
+ */
 const managedPartEnd = (text: string): number | undefined => {
-    const marker = text.indexOf(MANAGED_END_MARKER);
+    let offset = 0;
+    let fenced = false;
 
-    if (marker === -1) {
-        return undefined;
+    for (const line of text.split("\n")) {
+        const trimmed = line.trim();
+
+        if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+            fenced = !fenced;
+        } else if (!fenced && trimmed.startsWith(MANAGED_END_MARKER) && trimmed.endsWith("-->")) {
+            return Math.min(offset + line.length, text.length);
+        }
+
+        offset += line.length + 1;
     }
 
-    const lineEnd = text.indexOf("\n", marker);
-
-    return lineEnd === -1 ? text.length : lineEnd;
+    return undefined;
 };
 
 /**
@@ -93,7 +104,7 @@ const mergeManagedFile = (bundled: string, existing: string): string | undefined
 const refreshManagedFile = (from: string, to: string, warnings: string[]): boolean => {
     const bundled = readFileSync(from, "utf8");
 
-    if (!bundled.includes(MANAGED_END_MARKER)) {
+    if (managedPartEnd(bundled) === undefined) {
         return false;
     }
 

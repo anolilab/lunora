@@ -96,8 +96,10 @@ that this app relies on; those need a decision, not a translation.
 
 Propose slices that each end in a working, verifiable state. A typical order:
 
-1. Scaffold: `lunora init --here` (see `lunora-quickstart`), schema only,
-   `lunora codegen` green.
+1. Scaffold: `lunora init --here` (see `lunora-quickstart`), then the schema,
+   `lunora codegen` green. Name in the plan what `init --here` adds besides
+   the schema: the Vite or framework config it patches, the sample function it
+   writes into an empty `lunora/` directory, and the dependencies it installs.
 2. Auth (`lunora-setup-auth`), so identity exists before any protected
    function does.
 3. One feature: its queries and mutations together with the access rules that
@@ -187,9 +189,10 @@ before rows can land; the guide says which.
 `--verify` counts rows, not references. Read the import's storage warnings
 (ambiguous or unmigrated file references) and show them to the user: each names
 a column that may still point at an old file ID. If `--verify` fails or a
-warning needs a mapping fix, clear the local state with the user's OK (`lunora reset`), fix the
-mapping and redo the import on the empty local database, before anyone removes
-the old backend.
+warning needs a mapping fix, empty the rehearsal's database with the user's OK,
+fix the mapping and redo the import, before anyone removes the old backend.
+`lunora reset` clears only the default dev server's local state; for a
+`--target node` dev server or a sandbox database, ask the user for a fresh one.
 
 ## Checklist
 
