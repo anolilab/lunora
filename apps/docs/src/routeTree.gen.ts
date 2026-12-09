@@ -22,6 +22,7 @@ import { Route as LlmsDottxtRouteImport } from './routes/llms[.]txt'
 import { Route as McpRouteImport } from './routes/mcp'
 import { Route as PressRouteImport } from './routes/press'
 import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as RoadmapRouteImport } from './routes/roadmap'
 import { Route as SponsorsRouteImport } from './routes/sponsors'
 import { Route as StartRouteImport } from './routes/start'
 import { Route as StudioRouteImport } from './routes/studio'
@@ -104,6 +105,11 @@ const PressRoute = PressRouteImport.update({
 const PrivacyRoute = PrivacyRouteImport.update({
   id: '/privacy',
   path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RoadmapRoute = RoadmapRouteImport.update({
+  id: '/roadmap',
+  path: '/roadmap',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SponsorsRoute = SponsorsRouteImport.update({
@@ -211,6 +217,7 @@ export interface FileRoutesByFullPath {
   '/mcp': typeof McpRoute
   '/press': typeof PressRoute
   '/privacy': typeof PrivacyRoute
+  '/roadmap': typeof RoadmapRoute
   '/sponsors': typeof SponsorsRoute
   '/start': typeof StartRoute
   '/studio': typeof StudioRoute
@@ -244,6 +251,7 @@ export interface FileRoutesByTo {
   '/mcp': typeof McpRoute
   '/press': typeof PressRoute
   '/privacy': typeof PrivacyRoute
+  '/roadmap': typeof RoadmapRoute
   '/sponsors': typeof SponsorsRoute
   '/start': typeof StartRoute
   '/studio': typeof StudioRoute
@@ -278,6 +286,7 @@ export interface FileRoutesById {
   '/mcp': typeof McpRoute
   '/press': typeof PressRoute
   '/privacy': typeof PrivacyRoute
+  '/roadmap': typeof RoadmapRoute
   '/sponsors': typeof SponsorsRoute
   '/start': typeof StartRoute
   '/studio': typeof StudioRoute
@@ -313,6 +322,7 @@ export interface FileRouteTypes {
     | '/mcp'
     | '/press'
     | '/privacy'
+    | '/roadmap'
     | '/sponsors'
     | '/start'
     | '/studio'
@@ -346,6 +356,7 @@ export interface FileRouteTypes {
     | '/mcp'
     | '/press'
     | '/privacy'
+    | '/roadmap'
     | '/sponsors'
     | '/start'
     | '/studio'
@@ -379,6 +390,7 @@ export interface FileRouteTypes {
     | '/mcp'
     | '/press'
     | '/privacy'
+    | '/roadmap'
     | '/sponsors'
     | '/start'
     | '/studio'
@@ -413,6 +425,7 @@ export interface RootRouteChildren {
   McpRoute: typeof McpRoute
   PressRoute: typeof PressRoute
   PrivacyRoute: typeof PrivacyRoute
+  RoadmapRoute: typeof RoadmapRoute
   SponsorsRoute: typeof SponsorsRoute
   StartRoute: typeof StartRoute
   StudioRoute: typeof StudioRoute
@@ -524,6 +537,13 @@ declare module '@tanstack/react-router' {
       path: '/privacy'
       fullPath: '/privacy'
       preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/roadmap': {
+      id: '/roadmap'
+      path: '/roadmap'
+      fullPath: '/roadmap'
+      preLoaderRoute: typeof RoadmapRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sponsors': {
@@ -669,6 +689,7 @@ const rootRouteChildren: RootRouteChildren = {
   McpRoute: McpRoute,
   PressRoute: PressRoute,
   PrivacyRoute: PrivacyRoute,
+  RoadmapRoute: RoadmapRoute,
   SponsorsRoute: SponsorsRoute,
   StartRoute: StartRoute,
   StudioRoute: StudioRoute,
