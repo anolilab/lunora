@@ -846,6 +846,7 @@ interface DurableStreamAttach {
 
 ```ts
 interface DurableStreamRun {
+    docsUrl?: string;
     error?: string;
     errorCode?: string;
     lastSeq: number;
@@ -880,6 +881,7 @@ interface DurableStreamSink {
     readonly complete: () => void;
     readonly fail: (failure: {
         code: string;
+        docsUrl?: string;
         message: string;
     }) => void;
 }
@@ -1723,6 +1725,7 @@ class OwnerRelay extends RelayLink {
     onFlush(changed: Set<string>, frameCursor: number): Promise<void>;
     seedRelayShape(): Promise<"ok" | undefined | {
         code: string;
+        docsUrl?: string;
         message: string;
     }>;
     announce(): Promise<boolean>;
@@ -2472,6 +2475,7 @@ class RelayMember extends RelayLink {
     onFlush(): Promise<void>;
     seedRelayShape(ws: ShardSocketLike, subId: string, shape: ShapeSubscriptionQuery, identity: SubscriptionIdentity): Promise<"ok" | {
         code: string;
+        docsUrl?: string;
         message: string;
     }>;
     announce(): Promise<boolean>;
@@ -2545,6 +2549,7 @@ interface RelayShapeSeed {
     epoch?: string;
     error?: {
         code: string;
+        docsUrl?: string;
         message: string;
     };
     frames?: string[];
@@ -4567,6 +4572,7 @@ const findStorageReferences: (sql: SqlExec, storageColumns: Record<string, strin
 ```ts
 const finishStreamRun: (sql: SqlExec, runKey: string, status: "complete" | "error", lastSeq: number, failure?: {
     code: string;
+    docsUrl?: string;
     message: string;
 }) => void;
 ```
@@ -6304,6 +6310,7 @@ abstract class RelayLink {
     abstract onFlush(changed: Set<string>, frameCursor: number): Promise<void>;
     abstract seedRelayShape(ws: ShardSocketLike, subId: string, shape: ShapeSubscriptionQuery, identity: SubscriptionIdentity): Promise<"ok" | undefined | {
         code: string;
+        docsUrl?: string;
         message: string;
     }>;
     abstract announce(): Promise<boolean>;

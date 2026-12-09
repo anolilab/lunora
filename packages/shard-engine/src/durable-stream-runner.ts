@@ -14,6 +14,7 @@
  * 24-hour TTL — stale answers for everyone, and a failed run re-served as the
  * same error with no way to retry.
  */
+import type { ErrorBody } from "@lunora/errors";
 import { LunoraError, toErrorBody } from "@lunora/errors";
 import { encodeWire } from "@lunora/wire";
 
@@ -62,7 +63,7 @@ interface DurableStreamSink {
     /** The run finished successfully. */
     readonly complete: () => void;
     /** The run failed — the message is already redacted. */
-    readonly fail: (failure: { code: string; message: string }) => void;
+    readonly fail: (failure: { code: string; docsUrl?: string; message: string }) => void;
 }
 
 /** What an attach should do about the run row it found — see {@link decideDurableAttach}. */
@@ -154,6 +155,19 @@ interface DurableStreamAttach {
  * to prevent. A dead producer of the caller's own run replays the persisted
  * tail first.
  */
+const failureOf = (body: ErrorBody): { code: string; docsUrl?: string; message: string } => {
+    return { code: body.code, ...(body.docsUrl === undefined ? {} : { docsUrl: body.docsUrl }), message: body.message };
+};
+
+/** The terminal error a failed run recorded, replayed with the same fields the live failure sent. */
+const storedFailure = (run: DurableStreamRun): { code: string; docsUrl?: string; message: string } => {
+    return {
+        code: run.errorCode ?? "INTERNAL_SERVER_ERROR",
+        ...(run.docsUrl === undefined ? {} : { docsUrl: run.docsUrl }),
+        message: run.error ?? "stream failed",
+    };
+};
+
 const failInterrupted = (mismatched: boolean, sink: DurableStreamSink, replay: () => boolean): void => {
     if (mismatched || replay()) {
         sink.fail({
@@ -207,7 +221,7 @@ class DurableStreamRunner {
                 console.error("[@lunora/shard-engine] durable stream attach failed:", error);
             }
 
-            request.sink.fail({ code: body.code, message: body.message });
+            request.sink.fail(failureOf(body));
         } finally {
             // Sweep on EVERY attach, not only on the branch that claims a new
             // run: joining a live run, replaying a terminal transcript and
@@ -260,7 +274,7 @@ class DurableStreamRunner {
         if (decision === "replay-terminal") {
             if (replay()) {
                 if (run?.status === "error") {
-                    sink.fail({ code: run.errorCode ?? "INTERNAL_SERVER_ERROR", message: run.error ?? "stream failed" });
+                    sink.fail(storedFailure(run));
                 } else {
                     sink.complete();
                 }
@@ -375,10 +389,13 @@ class DurableStreamRunner {
                 console.error("[@lunora/shard-engine] unhandled durable stream error:", error);
             }
 
-            finishStreamRun(sql, runKey, "error", seq, { code: body.code, message: body.message });
+            // Persisted with the link so a replay of the terminal error carries what the live failure did.
+            const failure = failureOf(body);
+
+            finishStreamRun(sql, runKey, "error", seq, failure);
 
             for (const sink of state.sinks) {
-                sink.fail({ code: body.code, message: body.message });
+                sink.fail(failure);
             }
         } finally {
             this.runs.delete(runKey);

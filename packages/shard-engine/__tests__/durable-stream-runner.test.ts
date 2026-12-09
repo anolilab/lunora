@@ -1,3 +1,4 @@
+import { LunoraError } from "@lunora/errors";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DurableStreamRun } from "../src/durable-stream";
@@ -164,7 +165,7 @@ describe("durableStreamRunner.attach", () => {
 
     interface SinkEvent {
         data?: unknown;
-        failure?: { code: string; message: string };
+        failure?: { code: string; docsUrl?: string; message: string };
         generation?: number;
         seq?: number;
         type: "chunk" | "complete" | "fail";
@@ -505,6 +506,28 @@ describe("durableStreamRunner.attach", () => {
         ).toStrictEqual([{ data: " quick", seq: 2 }]);
         expect(resumed.events.at(-1)?.type).toBe("complete");
         expect(starts).toBe(1);
+    });
+
+    it("replays a failed run's custom docsUrl to a later attach, as the live failure carried it", async () => {
+        expect.assertions(2);
+
+        const runner = new DurableStreamRunner({ sql: () => harness.sql });
+        const live = recordingSink();
+
+        const failing = async function* (): AsyncGenerator<string> {
+            yield "partial";
+            throw new LunoraError("CONFLICT", "lost a race", { docsUrl: "https://example.test/conflict" });
+        };
+
+        await runner.attach({ iterator: () => failing(), runKey: "run-a", sinceChunk: 0, sink: live.sink });
+
+        const generation = chunksOf(live.events)[0]?.generation;
+        const replayed = recordingSink();
+
+        await runner.attach({ generation, iterator: () => failing(), runKey: "run-a", sinceChunk: 1, sink: replayed.sink });
+
+        expect(live.events.at(-1)?.failure?.docsUrl).toBe("https://example.test/conflict");
+        expect(replayed.events.at(-1)?.failure).toStrictEqual({ code: "CONFLICT", docsUrl: "https://example.test/conflict", message: "lost a race" });
     });
 
     it("reclaims a finished run for a fresh attach and stamps the new run with a NEW generation", async () => {

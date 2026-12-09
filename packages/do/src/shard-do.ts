@@ -1709,7 +1709,7 @@ const streamFrames = (
     ack: () => void;
     chunk: (data: unknown, seq?: number, generation?: number) => boolean;
     complete: () => boolean;
-    fail: (failure: { code: string; message: string }) => boolean;
+    fail: (failure: { code: string; docsUrl?: string; message: string }) => boolean;
 } => {
     return {
         ack: () => {
