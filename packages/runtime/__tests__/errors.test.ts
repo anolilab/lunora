@@ -19,7 +19,7 @@ describe("lunoraError", () => {
         const response = error.toResponse();
 
         expect(response.status).toBe(403);
-        await expect(response.json()).resolves.toEqual({ error: { code: "FORBIDDEN", message: "nope" } });
+        await expect(response.json()).resolves.toEqual({ error: { code: "FORBIDDEN", docsUrl: "https://lunora.sh/docs/errors#forbidden", message: "nope" } });
     });
 
     it("keeps why on the response and the operator internal context off it", async () => {
@@ -41,7 +41,9 @@ describe("lunoraError", () => {
         const response = toErrorResponse(error);
 
         expect(response.status).toBe(404);
-        await expect(response.json()).resolves.toEqual({ error: { code: "NOT_FOUND", message: "missing" } });
+        await expect(response.json()).resolves.toEqual({
+            error: { code: "NOT_FOUND", docsUrl: "https://lunora.sh/docs/errors#not_found", message: "missing" },
+        });
     });
 
     it("toErrorResponse wraps generic errors as INTERNAL 500 with a sanitized message", async () => {
@@ -102,7 +104,11 @@ describe("lunoraError", () => {
 
         expect(response.status).toBe(422);
         await expect(response.json()).resolves.toEqual({
-            error: { code: "COUNT_RLS_UNSUPPORTED", message: "count() is not supported in an RLS-restricted context" },
+            error: {
+                code: "COUNT_RLS_UNSUPPORTED",
+                docsUrl: "https://lunora.sh/docs/errors#count_rls_unsupported",
+                message: "count() is not supported in an RLS-restricted context",
+            },
         });
     });
 });

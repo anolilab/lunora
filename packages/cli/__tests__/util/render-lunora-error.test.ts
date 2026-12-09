@@ -24,6 +24,12 @@ describe("renderLunoraError", () => {
         expect(out.indexOf("Why: row moved")).toBeLessThan(out.indexOf("optimistic concurrency conflict"));
     });
 
+    it("links a catalog code to its section of the error reference", () => {
+        expect.hasAssertions();
+
+        expect(renderLunoraError(new LunoraError("CONFLICT", "boom"))).toContain("Docs: https://lunora.sh/docs/errors#conflict");
+    });
+
     it("tags the failure with a reason", () => {
         expect.hasAssertions();
 

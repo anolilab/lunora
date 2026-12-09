@@ -7,6 +7,7 @@
  * instead of being re-derived (and drifting) per edge.
  */
 import { isInternalCode } from "./catalog";
+import { resolveDocumentationUrl } from "./documentation-url";
 import { isLunoraError } from "./guards";
 import type { ErrorHint } from "./hints";
 import { resolveHint } from "./hints";
@@ -45,7 +46,7 @@ export interface ToErrorBodyResult {
 /**
  * Turn a thrown value into an {@link ErrorBody} + status, applying the redaction
  * invariant. A `LunoraError` with a non-internal code is echoed with its
- * `message`, resolved `hint`, `docsUrl`, and (when `encodeData` is given) its
+ * `message`, resolved `hint`, resolved `docsUrl`, and (when `encodeData` is given) its
  * `data`. An internal-coded `LunoraError` keeps its `code`/`status` but its
  * message is replaced with `redactedMessage`. Anything else becomes a generic
  * `fallbackCode`/500. When `redacted` is `true`, log the raw error server-side.
@@ -70,8 +71,10 @@ export const toErrorBody = (error: unknown, options: ToErrorBodyOptions = {}): T
             body.hint = hint;
         }
 
-        if (error.docsUrl !== undefined) {
-            body.docsUrl = error.docsUrl;
+        const documentationUrl = resolveDocumentationUrl(error);
+
+        if (documentationUrl !== undefined) {
+            body.docsUrl = documentationUrl;
         }
 
         if (typeof error.why === "string") {
