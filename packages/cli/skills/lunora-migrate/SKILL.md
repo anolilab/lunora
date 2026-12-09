@@ -99,7 +99,8 @@ Propose slices that each end in a working, verifiable state. A typical order:
 1. Scaffold: `lunora init --here` (see `lunora-quickstart`), then the schema,
    `lunora codegen` green. Name in the plan what `init --here` adds besides
    the schema: the Vite config it patches (for SvelteKit, Nuxt and Astro it
-   leaves the config alone and prints server-entry wiring to do by hand), the sample function it
+   leaves the config alone, and the framework's Lunora integration and server
+   entry are wired by hand, as `lunora-quickstart` describes), the sample function it
    writes into an empty `lunora/` directory, and the packages it prints. It
    does not install them: run the install command it prints before `codegen`.
 2. Auth (`lunora-setup-auth`), so identity exists before any protected

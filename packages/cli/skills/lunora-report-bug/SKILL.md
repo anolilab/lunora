@@ -48,8 +48,9 @@ issue. It never files anything without the user's explicit yes.
 
 ## Step 2: Collect versions
 
-The commands below are POSIX shell; on Windows run this workflow in Git Bash or
-WSL, not PowerShell.
+The commands below are bash (`pipefail`, `env -u`); run them in bash, not
+`sh` or PowerShell. On Windows use Git Bash with the Windows Node the app runs
+on: WSL runs Linux Node, which misses a Windows-only bug.
 
 Run these in the user's project with its own package manager (`pnpm exec`,
 `npm exec`, `yarn`), because that is where the bug happened. Do not use a bare
