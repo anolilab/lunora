@@ -126,18 +126,21 @@ describe("lunora rules", () => {
         expect(readFileSync(routerFile, "utf8")).toBe(legacy);
     });
 
-    it("install does not take a longer comment name for the marker", () => {
-        expect.assertions(1);
+    it("install does not take a longer comment name, or a marker line with more after it, for the marker", () => {
+        expect.assertions(2);
 
         const routerFile = join(workdir, ".agents", "skills", "lunora", "SKILL.md");
-        const legacy = "OLD ROUTER\n<!-- END lunora-managed-by-team -->\nTeam notes.\n";
+        const longerName = "OLD ROUTER\n<!-- END lunora-managed-by-team -->\nTeam notes.\n";
+        const noteAfterMarker = "OLD ROUTER\n<!-- END lunora-managed --> my note <!-- keep -->\nTeam notes.\n";
 
         mkdirSync(join(workdir, ".agents", "skills", "lunora"), { recursive: true });
-        writeFileSync(routerFile, legacy, "utf8");
 
-        runRulesInstall({ cwd: workdir, logger: captureLogger().logger });
+        for (const legacy of [longerName, noteAfterMarker]) {
+            writeFileSync(routerFile, legacy, "utf8");
+            runRulesInstall({ cwd: workdir, logger: captureLogger().logger });
 
-        expect(readFileSync(routerFile, "utf8")).toBe(legacy);
+            expect(readFileSync(routerFile, "utf8")).toBe(legacy);
+        }
     });
 
     it("install leaves a router alone whose marker appears only in an indented example or inside a longer fence", () => {
