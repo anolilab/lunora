@@ -79,14 +79,9 @@ const IN_FLIGHT: RoadmapGroup = {
             title: "Privacy package",
         },
         {
-            description: "Ask questions about your data and functions from inside Studio. Streaming answers are still to come.",
-            status: "in-progress",
+            description: "Ask questions about your data and functions from inside Studio, with the answer streamed in as the model writes it.",
+            status: "done",
             title: "Studio assistant",
-        },
-        {
-            description: "Handle offline writes that conflict when they replay, beyond what a mutation handler can already decide.",
-            status: "in-progress",
-            title: "Offline conflict resolution",
         },
         {
             description:
@@ -121,6 +116,12 @@ const NEXT: RoadmapGroup = {
                 "Writes across shards are not atomic today. A design spike decides between a saga-style primitive and a documented, lint-enforced boundary.",
             status: "planned",
             title: "Cross-shard write guarantees",
+        },
+        {
+            description:
+                "A mutation handler already resolves a conflicting offline write when it replays, and a replay the handler rejects is final. A client-side recovery hook comes only if an app needs a merge the handler cannot express.",
+            status: "planned",
+            title: "Offline conflict recovery",
         },
         {
             description: "Swap the queue backend behind the same typed producer and consumer API.",
