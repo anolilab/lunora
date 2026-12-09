@@ -36,6 +36,23 @@ const readDecision = (where: Record<string, unknown>) =>
         table: "docs",
     }).decision;
 
+/** The read verdict for `row` under one policy that admits a related member OR `where`. */
+const relationOrDecision = (where: Record<string, unknown>, row: Record<string, unknown>) =>
+    explainAccess({
+        operation: "read",
+        policies: definePolicies([
+            definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { OR: [{ members: { some: { userId: "ada" } } }, where] };
+                },
+            }),
+        ]),
+        row,
+        table: "docs",
+    }).decision;
+
 describe("explainAccess", () => {
     it("names the read policy that reveals a row and the one that does not", () => {
         expect.assertions(1);
@@ -268,24 +285,8 @@ describe("explainAccess", () => {
     it("leaves a boolean column range and an object equality to the read", () => {
         expect.assertions(2);
 
-        const read = (where: Record<string, unknown>, row: Record<string, unknown>) =>
-            explainAccess({
-                operation: "read",
-                policies: definePolicies([
-                    definePolicy({
-                        on: "read",
-                        table: "docs",
-                        when: () => {
-                            return { OR: [{ members: { some: { userId: "ada" } } }, where] };
-                        },
-                    }),
-                ]),
-                row,
-                table: "docs",
-            }).decision;
-
-        expect(read({ NOT: { active: { gt: false } } }, { active: true })).toBe("filter");
-        expect(read({ NOT: { tags: ["a"] } }, { tags: ["a"] })).toBe("filter");
+        expect(relationOrDecision({ NOT: { active: { gt: false } } }, { active: true })).toBe("filter");
+        expect(relationOrDecision({ NOT: { tags: ["a"] } }, { tags: ["a"] })).toBe("filter");
     });
 
     it("puts the selected caller's user id on a ctx.auth that carried only roles", () => {
@@ -1002,7 +1003,7 @@ describe("explainAccess", () => {
     });
 
     it("compares byte values by content, so equal bytes in another buffer do not rule the row out", () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         const policies = definePolicies([
             definePolicy({
@@ -1015,6 +1016,15 @@ describe("explainAccess", () => {
         ]);
 
         expect(explainAccess({ operation: "read", policies, row: { digest: new Uint8Array([1, 2]) }, table: "docs" }).decision).toBe("filter");
+        expect(explainAccess({ operation: "read", policies, row: { digest: new Uint8Array([1, 3]) }, table: "docs" }).decision).toBe("deny");
+    });
+
+    it("leaves text ranges UTF-8 and UTF-16 order differently, and bigints against text, to the read", () => {
+        expect.assertions(2);
+
+        // "\u{1F600}" sorts after "\uFFFD" in SQLite's UTF-8 order and before it in JS.
+        expect(relationOrDecision({ NOT: { title: { gt: "\uFFFD" } } }, { title: "\u{1F600}" })).toBe("filter");
+        expect(relationOrDecision({ NOT: { score: "42" } }, { score: 42n })).toBe("filter");
     });
 
     it("asks each policy once per row, so a changing context getter cannot split the trace from the verdict", () => {

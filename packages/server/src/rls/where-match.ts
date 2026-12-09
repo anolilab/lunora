@@ -137,6 +137,37 @@ const ORDERED_COMPARATORS: Record<string, (left: unknown, right: unknown) => boo
  * (`rangeOperandType`, shared with the compiler), so `"30" > 5` is FALSE, a boolean operand compares booleans, and an
  * operand that is none of number, string or boolean (a bigint, an object) matches nothing.
  */
+
+/**
+ * SQLite orders text by UTF-8 bytes, which is code point order; JS orders UTF-16 code units. The two
+ * disagree when a character above U+FFFF meets one between U+E000 and U+FFFF.
+ */
+const ordersTextDifferentlyInSql = (left: string, right: string): boolean => {
+    const rightPoints: number[] = [];
+
+    for (const character of right) {
+        rightPoints.push(character.codePointAt(0) ?? 0);
+    }
+
+    let index = 0;
+    let byCodePoint: number | undefined;
+
+    for (const character of left) {
+        const difference = (character.codePointAt(0) ?? 0) - (rightPoints[index] ?? -1);
+
+        if (index >= rightPoints.length || difference !== 0) {
+            byCodePoint = Math.sign(difference);
+            break;
+        }
+
+        index += 1;
+    }
+
+    byCodePoint ??= index < rightPoints.length ? -1 : 0;
+
+    return byCodePoint !== (left < right ? -1 : Number(left > right));
+};
+
 /** A column range orders a boolean as 0 or 1 in SQL, which this matcher refuses to coerce. */
 const ordersBooleanInSql = (documentValue: unknown, operand: unknown): boolean =>
     !isSqlNull(documentValue) && (typeof operand === "boolean" || typeof documentValue === "boolean");
@@ -154,6 +185,10 @@ const compareOrdered = (field: string, operator: "gt" | "gte" | "lt" | "lte", do
     }
 
     if (isSqlNull(documentValue)) {
+        return UNKNOWN;
+    }
+
+    if (sqlRead && typeof documentValue === "string" && typeof operand === "string" && ordersTextDifferentlyInSql(documentValue, operand)) {
         return UNKNOWN;
     }
 
@@ -252,15 +287,21 @@ const sameValue = (field: string, left: unknown, right: unknown, same: (left: un
     return same(left, right);
 };
 
+/** A bigint or byte value, which the store projects to text a string column value can equal. */
+const storedAsText = (value: unknown): boolean => typeof value === "bigint" || bytesOf(value) !== undefined;
+
 /**
  * Pairs SQL may find equal where strict equality does not: a boolean is stored and bound as 0 or 1,
- * and two distinct objects compare by their stored JSON. A read proof (`sqlRead`) cannot decide
+ * two distinct objects compare by their stored JSON, and a bigint or byte value by the text the store
+ * projects it to. A read proof (`sqlRead`) cannot decide
  * such a pair; the write gate keeps strict equality.
  */
 const sqlConflates = (left: unknown, right: unknown): boolean =>
     (typeof left === "boolean" && typeof right === "number" && Number(left) === right) ||
     (typeof left === "number" && typeof right === "boolean" && left === Number(right)) ||
-    (typeof left === "object" && left !== null && typeof right === "object" && right !== null && left !== right && bytesOf(left) === undefined);
+    (typeof left === "object" && left !== null && typeof right === "object" && right !== null && left !== right && bytesOf(left) === undefined) ||
+    (typeof left === "string" && storedAsText(right)) ||
+    (typeof right === "string" && storedAsText(left));
 
 const matchesInList = (field: string, documentValue: unknown, list: ReadonlyArray<unknown>, sqlRead: boolean): Ternary => {
     if (list.length === 0) {
@@ -288,6 +329,10 @@ const ASCII_UPPER = /[A-Z]/gu;
 /** SQLite's `lower()`: only ASCII letters fold, so `Σ` stays as it is. */
 const foldAscii = (text: string): string => text.replaceAll(ASCII_UPPER, (letter) => letter.toLowerCase());
 
+/** A hit under JS's Unicode lowercasing or SQLite's ASCII-only one. */
+const includesFolded = (text: string, needle: string): boolean =>
+    text.toLowerCase().includes(needle.toLowerCase()) || foldAscii(text).includes(foldAscii(needle));
+
 const matchesMembershipOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>, foldCase: boolean): Ternary => {
     let result: Ternary = TRUE;
 
@@ -311,8 +356,7 @@ const matchesMembershipOperators = (field: string, documentValue: unknown, opera
         // of its own. Only an exact hit or a miss under every folding is certain there.
         const isText = typeof documentValue === "string" && typeof needle === "string";
         const exact = isText && documentValue.includes(needle);
-        const foldedHit = isText && (documentValue.toLowerCase().includes(needle.toLowerCase()) || foldAscii(documentValue).includes(foldAscii(needle)));
-        const uncertain = foldCase && (isText ? !exact && foldedHit : !isSqlNull(documentValue));
+        const uncertain = foldCase && (isText ? !exact && includesFolded(documentValue, needle) : !isSqlNull(documentValue));
 
         result = isSqlNull(documentValue) || uncertain ? kleeneAnd(result, UNKNOWN) : kleeneAnd(result, ternaryOf(exact));
     }

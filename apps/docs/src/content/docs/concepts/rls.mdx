@@ -327,6 +327,8 @@ cannot disagree with a real request. `evaluated` stops where a request stops:
 after the first denying write policy, or the first read policy that returns
 `true`. Roles come from the identity's `roles` claim plus any
 `ctx.auth.roles` an upstream middleware set, so pass that context as `ctx`.
+Without `identity` the explanation is for the caller `ctx.auth` names; pass
+`identity: null` for the anonymous caller.
 A few cases to know:
 
 - A `read` without a `row` returns `allow` or `deny` when the read policies

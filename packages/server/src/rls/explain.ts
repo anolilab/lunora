@@ -37,7 +37,7 @@ interface AccessIdentity {
 interface ExplainAccessInput<Context = unknown> {
     /** The procedure context policies read via `ctx`; defaults to `{}`. */
     ctx?: Context;
-    /** `null`/omitted explains the anonymous caller. */
+    /** `null` explains the anonymous caller; omitted, the caller `ctx.auth` names (anonymous without one). */
     identity?: AccessIdentity | null;
     /** Post-image of an `update`, checked as WITH CHECK. Ignored for other operations. */
     nextRow?: Record<string, unknown>;
