@@ -60,7 +60,8 @@ pnpm exec wrangler --version
 node --version
 ```
 
-Run them in the workspace package where the bug happens (each one, if it spans
+If the `pnpm ls` line fails or prints nothing, stop and find out why before
+going on: the repro pins come from it. Run them in the workspace package where the bug happens (each one, if it spans
 several). Take versions from what is installed (`pnpm ls`, `npm ls`, the
 lockfile), not from `package.json` ranges or `catalog:` references. For the OS, use
 `uname -srm` on macOS and Linux, or `ver` on Windows. Note the package
@@ -100,9 +101,9 @@ Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
 1. Add the smallest `lunora/schema.ts` table and the one function that shows
    the bug.
 2. `lunora codegen`, then `lunora dev --background` with `VITE_LUNORA_URL`
-   unset (`env -u VITE_LUNORA_URL pnpm exec lunora dev --background`): the
-   generated client prefers it over the page's origin, so an exported deployed
-   URL would send the browser's calls there. It returns once the server is
+   unset (`env -u VITE_LUNORA_URL pnpm exec lunora dev --background`) and no
+   `.env*` file in the repro setting it: the generated client prefers it over
+   the page's origin, so a deployed URL would send the browser's calls there. It returns once the server is
    ready and prints the URL; use that URL, not a default port, which another
    server may hold.
 3. Trigger it the shortest way: `lunora run <module>:<fn> --url <that URL>
@@ -149,7 +150,7 @@ manager used there; for the usual pnpm repro:> In an empty directory,
 
 ```bash
 pnpm exec lunora codegen
-pnpm exec lunora dev --background
+env -u VITE_LUNORA_URL pnpm exec lunora dev --background
 pnpm exec lunora run <module>:<fn> --url <dev URL> --args '{…}'
 ```
 
