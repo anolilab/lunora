@@ -15,7 +15,7 @@
  * same error with no way to retry.
  */
 import type { ErrorBody } from "@lunora/errors";
-import { LunoraError, toErrorBody } from "@lunora/errors";
+import { LunoraError, resolveDocumentationUrl, toErrorBody } from "@lunora/errors";
 import { encodeWire } from "@lunora/wire";
 
 import type { SqlExec } from "./ctx-db";
@@ -152,13 +152,15 @@ const failureOf = (body: ErrorBody): { code: string; docsUrl?: string; message: 
     return { code: body.code, ...(body.docsUrl === undefined ? {} : { docsUrl: body.docsUrl }), message: body.message };
 };
 
-/** The terminal error a failed run recorded, replayed with the same fields the live failure sent. */
+/**
+ * The terminal error a failed run recorded, replayed with the same fields the live failure sent. A
+ * row written before `docs_url` existed has no link stored, so it gets the code's default one.
+ */
 const storedFailure = (run: DurableStreamRun): { code: string; docsUrl?: string; message: string } => {
-    return {
-        code: run.errorCode ?? "INTERNAL_SERVER_ERROR",
-        ...(run.docsUrl === undefined ? {} : { docsUrl: run.docsUrl }),
-        message: run.error ?? "stream failed",
-    };
+    const code = run.errorCode ?? "INTERNAL_SERVER_ERROR";
+    const documentationUrl = resolveDocumentationUrl({ code, docsUrl: run.docsUrl });
+
+    return { code, ...(documentationUrl === undefined ? {} : { docsUrl: documentationUrl }), message: run.error ?? "stream failed" };
 };
 
 /**

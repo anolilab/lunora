@@ -67,7 +67,8 @@ node --version
 ```
 
 If the `pnpm ls` line fails or prints nothing, stop and find out why before
-going on: the repro pins come from it. Run them in the workspace package where the bug happens (each one, if it spans
+going on: the repro pins come from it. The exception is a bug in the install
+itself, which the end of step 3 covers. Run them in the workspace package where the bug happens (each one, if it spans
 several). Take versions from what is installed (`pnpm ls`, `npm ls`, the
 lockfile), not from `package.json` ranges or `catalog:` references. For the OS, use
 `uname -srm` on macOS and Linux, or `cmd.exe //c ver` in Git Bash on Windows. Note the package
@@ -118,7 +119,10 @@ with `npm exec --package @lunora/cli@<version> -- lunora init …` or
 `yarn install`, and run the CLI below with `npm exec -- lunora …` (without the `--`, npm
 takes flags such as `--url` for itself) or `yarn lunora …`.
 npm reads pins from `overrides` and Yarn from `resolutions` in `package.json`.
-Name that manager, its version and the pins in the issue.
+Name that manager, its version and the pins in the issue. When the install
+itself fails, add no pin the user's setup did not have: retype the
+`package.json` constraints that matter (scrubbed), and the failing install
+command and its output are the repro.
 
 Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
 
@@ -132,6 +136,11 @@ Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
    server may hold. An Rsbuild template (`rspack-react`, `tanstack-start-react-rspack`)
    writes no record for `--background` to wait on: run `pnpm dev` as a background
    task instead, take the URL from its output, and stop that task when done.
+   If `--background` reports a timeout instead of a URL, read `lunora dev status`
+   and `lunora dev logs`, and trigger nothing until a URL is reported. For the
+   `expo` template, start the app with `EXPO_PUBLIC_LUNORA_URL` set to that URL,
+   on a host address the simulator or device can reach, and check that its
+   calls arrive there.
 3. Trigger it the shortest way: `lunora run <module>:<fn> --url <that URL>
 --args '{…}'` for a query, mutation or action, that URL in a browser for a
    client bug. `lunora run` refuses a `.stream()` procedure before its handler
@@ -147,7 +156,8 @@ Record the exact commands and the output you got. If it does not reproduce,
 compare versions and setup with the user's project one difference at a time;
 report what you found rather than filing.
 
-Stop the server with `lunora dev stop` in the repro directory when you are done.
+Stop the server with `lunora dev stop` in the repro directory when you are
+done, and also when you give up, even if the start returned no URL.
 
 ## Step 4: Draft the issue
 
