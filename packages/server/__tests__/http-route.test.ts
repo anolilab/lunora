@@ -112,7 +112,11 @@ describe("httpRoute searchParams", () => {
         const response = await dispatch(route, "GET", "/api/items", new Request("https://x/api/items?limit=abc"));
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toMatchObject({ code: "BAD_REQUEST", error: expect.stringContaining("searchParams.limit") });
+        await expect(response.json()).resolves.toMatchObject({
+            code: "BAD_REQUEST",
+            docsUrl: "https://lunora.sh/docs/errors#bad_request",
+            error: expect.stringContaining("searchParams.limit"),
+        });
     });
 
     it("an empty-but-present numeric param fails with a 400 (not coerced to 0)", async () => {
@@ -128,7 +132,11 @@ describe("httpRoute searchParams", () => {
         const response = await dispatch(route, "GET", "/api/items", new Request("https://x/api/items?limit="));
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toMatchObject({ code: "BAD_REQUEST", error: expect.stringContaining("searchParams.limit") });
+        await expect(response.json()).resolves.toMatchObject({
+            code: "BAD_REQUEST",
+            docsUrl: "https://lunora.sh/docs/errors#bad_request",
+            error: expect.stringContaining("searchParams.limit"),
+        });
     });
 
     it("a missing required param fails with a 400", async () => {
@@ -173,7 +181,11 @@ describe("httpRoute params", () => {
         const response = await dispatch(route, "GET", "/api/users/:id", new Request("https://x/api/users/not-a-number"));
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toMatchObject({ code: "BAD_REQUEST", error: expect.stringContaining("params.id") });
+        await expect(response.json()).resolves.toMatchObject({
+            code: "BAD_REQUEST",
+            docsUrl: "https://lunora.sh/docs/errors#bad_request",
+            error: expect.stringContaining("params.id"),
+        });
     });
 });
 

@@ -1,4 +1,4 @@
-import { isLunoraError, LunoraError, toErrorBody } from "@lunora/errors";
+import { isLunoraError, LunoraError, resolveDocumentationUrl, toErrorBody } from "@lunora/errors";
 import type { Infer, Validator, ValidatorKind } from "@lunora/values";
 import { ValidationError } from "@lunora/values";
 import { encodeWire } from "@lunora/wire";
@@ -184,7 +184,7 @@ type LunoraRouteHandler = (c: Context<LunoraHttpEnv>) => Promise<Response>;
 /** Map a thrown error to its HTTP response, re-throwing anything unrecognised. */
 const errorResponse = (error: unknown): Response => {
     if (error instanceof ValidationError) {
-        return Response.json({ code: "BAD_REQUEST", error: error.message }, { status: 400 });
+        return Response.json({ code: "BAD_REQUEST", docsUrl: resolveDocumentationUrl({ code: "BAD_REQUEST" }), error: error.message }, { status: 400 });
     }
 
     // Structural, NOT `instanceof`: the errors that actually reach a route
