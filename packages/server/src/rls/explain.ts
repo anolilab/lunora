@@ -299,8 +299,7 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
     // about, and ctx.auth's roles belong to it only when it is ctx.auth's caller.
     const upstream = (input.ctx as { auth?: AuthLike } | undefined)?.auth;
     const { identity } = input;
-    const isUpstreamCaller =
-        identity === undefined || (identity !== null && (upstream?.userId === undefined || upstream.userId === null || upstream.userId === identity.userId));
+    const isUpstreamCaller = identity === undefined || (identity !== null && (upstream?.userId === undefined || upstream.userId === identity.userId));
     const baseContext: PolicyContext<Context> = {
         auth: buildPolicyAuth(
             // eslint-disable-next-line unicorn/no-null -- PolicyContext.auth.identity is a public `… | null` type, mirroring the middleware

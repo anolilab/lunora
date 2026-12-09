@@ -102,7 +102,7 @@ describe("explainAccess", () => {
     });
 
     it("reports default-deny for a write op the table declares no policy for", () => {
-        expect.assertions(2);
+        expect.assertions(4);
 
         const explanation = explainAccess({
             identity: { userId: "ada" },
@@ -112,6 +112,8 @@ describe("explainAccess", () => {
             table: "docs",
         });
 
+        expect(explanation.decision).toBe("deny");
+        expect(explanation.allowed).toBe(false);
         expect(explanation.evaluated).toStrictEqual([]);
         expect(explanation.reason).toBe('default-deny: the table has RLS policies but none for "insert"');
     });
@@ -264,6 +266,22 @@ describe("explainAccess", () => {
         expect(explainAccess({ ...base, identity: null }).allowed).toBe(false);
         expect(explainAccess({ ...base, identity: { userId: "ada" } }).allowed).toBe(false);
         expect(explainAccess({ ...base, identity: { userId: "root" } }).allowed).toBe(true);
+    });
+
+    it("does not hand an anonymous ctx.auth's roles to a named caller", () => {
+        expect.assertions(1);
+
+        const explanation = explainAccess({
+            ctx: { auth: { roles: ["admin"], userId: null } },
+            identity: { userId: "ada" },
+            operation: "delete",
+            policies: definePolicies([adminDelete]),
+            roles: [defineRole("admin", { permissions: [deletePermission] })],
+            row: { ownerId: "linus" },
+            table: "docs",
+        });
+
+        expect(explanation.allowed).toBe(false);
     });
 
     it("denies a row a column condition rules out beside a relation predicate", () => {
