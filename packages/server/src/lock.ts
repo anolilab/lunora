@@ -30,7 +30,7 @@ import { isLunoraError, LunoraError } from "@lunora/errors";
 import type { Id } from "@lunora/values";
 import { v } from "@lunora/values";
 
-import type { Component, SchemaExtension } from "./plugin";
+import type { ComponentWithExtension, SchemaExtension } from "./plugin";
 import { defineComponent, defineSchemaExtension } from "./plugin";
 import { defineTable } from "./schema";
 
@@ -84,10 +84,7 @@ interface LockRunOptions {
 /** What {@link LockComponent.run} resolves: `work`'s value when it ran, `{ ran: false }` when another caller held the key. */
 type LockRunResult<T> = { ran: false } | { ran: true; value: T };
 
-type LockComponent = Component<{ [LOCK_BARE_TABLE]: ReturnType<typeof defineTable> }> & {
-    /** Always present, unlike a bare {@link Component}'s, so `defineSchema(...).extend(lock.extension)` type-checks. */
-    readonly extension: SchemaExtension<{ [LOCK_BARE_TABLE]: ReturnType<typeof defineTable> }, typeof LOCK_KEY>;
-
+type LockComponent = ComponentWithExtension<{ [LOCK_BARE_TABLE]: ReturnType<typeof defineTable> }, typeof LOCK_KEY> & {
     /**
      * Run `work` while holding `key`, or resolve `{ ran: false }` at once when
      * another caller holds it. The lease is released when `work` settles, and
@@ -160,7 +157,7 @@ const acquire = async (context: LockContext, key: string, ttlMs: number): Promis
 };
 
 /**
- * Build a lock {@link Component}: the `lock_leases` schema extension and the
+ * Build a lock {@link ComponentWithExtension}: the `lock_leases` schema extension and the
  * `run` helper. Merge `lock.extension` into the schema; there are no functions
  * to re-export, because every lease is deleted by the call that took it and a
  * crashed holder's row is replaced by the next caller for that key.
@@ -203,7 +200,7 @@ const defineLock = (): LockComponent => {
         return { ran: true, value };
     };
 
-    const component = defineComponent(LOCK_KEY, { extension: lockExtension }) as LockComponent;
+    const component = defineComponent(LOCK_KEY, { extension: lockExtension });
 
     return { ...component, run };
 };

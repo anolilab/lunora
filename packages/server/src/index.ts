@@ -106,7 +106,16 @@ export type { MutatorDefinition, RegisteredMutator } from "./mutators";
 export { defineMutator } from "./mutators";
 export type { PlatformAdminCheck } from "./platform-admin";
 export { platformAdmin } from "./platform-admin";
-export type { Component, ComponentFunctions, DefineComponentOptions, DefinePluginOptions, Plugin, PrefixedTables, SchemaExtension } from "./plugin";
+export type {
+    Component,
+    ComponentFunctions,
+    ComponentWithExtension,
+    DefineComponentOptions,
+    DefinePluginOptions,
+    Plugin,
+    PrefixedTables,
+    SchemaExtension,
+} from "./plugin";
 export { composePluginMiddleware, defineComponent, definePlugin, defineSchemaExtension, installPlugins, mergeSchemaExtension } from "./plugin";
 export type { DefinePresenceOptions, PresenceComponent, PresenceFunctions, PresenceMember } from "./presence";
 export { definePresence, PRESENCE_DEFAULT_TTL_MS, PRESENCE_TABLE, presenceExtension } from "./presence";

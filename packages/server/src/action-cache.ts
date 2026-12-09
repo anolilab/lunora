@@ -65,7 +65,7 @@ import { v } from "@lunora/values";
 import { encodeWire, parseWire, stableWireKey } from "@lunora/wire";
 
 import { initLunora } from "./builder/index";
-import type { Component, SchemaExtension } from "./plugin";
+import type { Component, ComponentWithExtension, SchemaExtension } from "./plugin";
 import { defineComponent, defineSchemaExtension } from "./plugin";
 import { defineTable } from "./schema";
 import type { RegisteredInternalMutation } from "./types";
@@ -250,7 +250,7 @@ type ActionCacheComponent = {
      * and `bigint` / `Date` / bytes arguments key distinctly rather than colliding.
      */
     wrap: <T>(context: ActionCacheContext, name: string, args: unknown, compute: () => Promise<T>) => Promise<T>;
-} & Component<{ [ACTION_CACHE_BARE_TABLE]: ReturnType<typeof defineTable> }>;
+} & ComponentWithExtension<{ [ACTION_CACHE_BARE_TABLE]: ReturnType<typeof defineTable> }, typeof ACTION_CACHE_KEY>;
 
 /**
  * The action-cache schema extension: one `entries` table, auto-namespaced to

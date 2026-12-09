@@ -57,9 +57,9 @@ type ActionCacheComponent = {
         deleted: number;
     }>;
     wrap: <T>(context: ActionCacheContext, name: string, args: unknown, compute: () => Promise<T>) => Promise<T>;
-} & Component<{
+} & ComponentWithExtension<{
     [ACTION_CACHE_BARE_TABLE]: ReturnType<typeof defineTable>;
-}>;
+}, typeof ACTION_CACHE_KEY>;
 ```
 
 ### `ActionCacheContext` (interface)
@@ -208,6 +208,14 @@ interface Component<TExtension extends Record<string, TableDefinition> = Record<
 
 ```ts
 type ComponentFunctions = Readonly<Record<string, RegisteredFunction<any, any, FunctionKind>>>;
+```
+
+### `ComponentWithExtension` (type)
+
+```ts
+type ComponentWithExtension<TExtension extends Record<string, TableDefinition>, Key extends string = string, TContextIn = unknown, TContextOut = TContextIn, F extends ComponentFunctions = ComponentFunctions> = Component<TExtension, TContextIn, TContextOut, F> & {
+    readonly extension: SchemaExtension<TExtension, Key>;
+};
 ```
 
 ### `CreateOptions` (type)
@@ -471,9 +479,9 @@ interface DefineWebSocketOptions<Message extends Validator> {
 type DocumentHistoryComponent = {
     functions: DocumentHistoryFunctions;
     record: (t: TriggerBuilder) => Record<string, TriggerDefinition>;
-} & Component<{
+} & ComponentWithExtension<{
     [DOCUMENT_HISTORY_BARE_TABLE]: ReturnType<typeof defineTable>;
-}>;
+}, typeof DOCUMENT_HISTORY_KEY>;
 ```
 
 ### `DocumentHistoryEntry` (interface)
@@ -1284,12 +1292,9 @@ type LiveTopics = Readonly<Record<string, LiveTopicDeclaration>>;
 ### `LockComponent` (type)
 
 ```ts
-type LockComponent = Component<{
+type LockComponent = ComponentWithExtension<{
     [LOCK_BARE_TABLE]: ReturnType<typeof defineTable>;
-}> & {
-    readonly extension: SchemaExtension<{
-        [LOCK_BARE_TABLE]: ReturnType<typeof defineTable>;
-    }, typeof LOCK_KEY>;
+}, typeof LOCK_KEY> & {
     run: <T>(context: LockContext, key: string, work: () => Promise<T>, options?: LockRunOptions) => Promise<LockRunResult<T>>;
 };
 ```
@@ -1862,12 +1867,9 @@ type PrefixedTables<X extends Record<string, TableDefinition>, Key extends strin
 ### `PresenceComponent` (type)
 
 ```ts
-type PresenceComponent = Component<{
+type PresenceComponent = ComponentWithExtension<{
     [PRESENCE_BARE_TABLE]: ReturnType<typeof defineTable>;
-}> & {
-    readonly extension: SchemaExtension<{
-        [PRESENCE_BARE_TABLE]: ReturnType<typeof defineTable>;
-    }, typeof PRESENCE_KEY>;
+}, typeof PRESENCE_KEY> & {
     functions: PresenceFunctions;
 };
 ```
@@ -3753,7 +3755,7 @@ const defineAggregateIndex: (name: string, options: AggregateIndexOptions) => Ag
 ### `defineComponent` (const)
 
 ```ts
-const defineComponent: <TExtension extends Record<string, TableDefinition>, TContextIn = unknown, TContextOut = TContextIn, F extends ComponentFunctions = ComponentFunctions>(key: string, options: DefineComponentOptions<TExtension, TContextIn, TContextOut, F>) => Component<TExtension, TContextIn, TContextOut, F>;
+const defineComponent: DefineComponentFunction;
 ```
 
 ### `defineDocumentHistory` (const)
@@ -6835,6 +6837,17 @@ interface DatabaseWriterLike {
 ```ts
 interface DeferredScheduleContext {
     scheduler?: unknown;
+}
+```
+
+### `DefineComponentFunction` (interface)
+
+```ts
+interface DefineComponentFunction {
+    <TExtension extends Record<string, TableDefinition>, TContextIn = unknown, TContextOut = TContextIn, F extends ComponentFunctions = ComponentFunctions, const Key extends string = string>(key: Key, options: DefineComponentOptions<TExtension, TContextIn, TContextOut, F> & {
+        extension: SchemaExtension<TExtension, Key>;
+    }): ComponentWithExtension<TExtension, Key, TContextIn, TContextOut, F>;
+    <TExtension extends Record<string, TableDefinition>, TContextIn = unknown, TContextOut = TContextIn, F extends ComponentFunctions = ComponentFunctions>(key: string, options: DefineComponentOptions<TExtension, TContextIn, TContextOut, F>): Component<TExtension, TContextIn, TContextOut, F>;
 }
 ```
 

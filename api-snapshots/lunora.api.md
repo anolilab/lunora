@@ -81,6 +81,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `ComponentWithExtension` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `CreateOptions` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -5808,6 +5812,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `ComponentFunctions` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ComponentWithExtension` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
