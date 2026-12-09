@@ -12,6 +12,8 @@
  * `.use(rls(...))` steps ANDs them, so its caller explains each step and denies
  * when any step denies.
  */
+import { isPlainObject } from "@lunora/wire";
+
 import type { AuthLike } from "./middleware";
 import { buildPolicyAuth, computeReadBaseWhere, evaluateWrite, evaluateWritePolicy, indexRolePermissions, matchesWhere } from "./middleware";
 import { isDeny } from "./predicates";
@@ -462,6 +464,22 @@ const withMemoizedWhen = <Context>(policy: Policy<Context>): Policy<Context> => 
 };
 
 /**
+ * A deep copy of a policy decision that reads arrays and plain objects through their own keys, so a
+ * predicate wrapped in a Proxy, which `structuredClone` refuses, still copies.
+ */
+const copyDecision = (value: unknown): unknown => {
+    if (Array.isArray(value)) {
+        return value.map((item: unknown) => copyDecision(item));
+    }
+
+    if (isPlainObject(value)) {
+        return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, copyDecision(item)]));
+    }
+
+    return typeof value === "object" && value !== null ? structuredClone(value) : value;
+};
+
+/**
  * Explain an RLS decision: which policies applied to `(table, operation)`, what
  * each decided, and the final verdict with its reason. Pure and synchronous —
  * it calls each policy's `when` (policies are pure by contract) and touches no
@@ -475,7 +493,9 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
     // An identity passed explicitly, null included, is the caller being asked
     // about, and ctx.auth's roles belong to it only when it is ctx.auth's caller.
     const upstream = (input.ctx as { auth?: AuthLike } | undefined)?.auth;
-    const { identity } = input;
+    // A request drops an identity whose user id is empty to the anonymous caller, claims and all.
+    // eslint-disable-next-line unicorn/no-null -- null is the explicit anonymous caller
+    const identity = input.identity?.userId === "" ? null : input.identity;
     const isUpstreamCaller = identity === undefined || (identity !== null && (upstream?.userId === undefined || upstream.userId === identity.userId));
     const policyAuth = buildPolicyAuth(
         // eslint-disable-next-line unicorn/no-null -- PolicyContext.auth.identity is a public `… | null` type, mirroring the middleware
@@ -535,11 +555,11 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
         allowed: outcome.decision === "allow",
         denied: evaluated.filter((evaluation) => evaluation.verdict === "deny").map((evaluation) => evaluation.index),
         evaluated: evaluated.map((evaluation) => {
-            return { ...evaluation, decision: structuredClone(evaluation.decision) };
+            return { ...evaluation, decision: copyDecision(evaluation.decision) as PolicyDecision };
         }),
         matched: evaluated.filter((evaluation) => evaluation.verdict === "allow").map((evaluation) => evaluation.index),
         ...outcome,
-        ...(outcome.filter === undefined ? {} : { filter: structuredClone(outcome.filter) }),
+        ...(outcome.filter === undefined ? {} : { filter: copyDecision(outcome.filter) as WhereInput }),
     };
 };
 

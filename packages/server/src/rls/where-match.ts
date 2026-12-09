@@ -137,7 +137,33 @@ const ORDERED_COMPARATORS: Record<string, (left: unknown, right: unknown) => boo
  * (`rangeOperandType`, shared with the compiler), so `"30" > 5` is FALSE, a boolean operand compares booleans, and an
  * operand that is none of number, string or boolean (a bigint, an object) matches nothing.
  */
-const matchesOrderedOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>): Ternary => {
+/** A column range orders a boolean as 0 or 1 in SQL, which this matcher refuses to coerce. */
+const ordersBooleanInSql = (documentValue: unknown, operand: unknown): boolean =>
+    !isSqlNull(documentValue) && (typeof operand === "boolean" || typeof documentValue === "boolean");
+
+/** One range comparison of `matchesOrderedOperators`, its operand already checked as defined. */
+const compareOrdered = (field: string, operator: "gt" | "gte" | "lt" | "lte", documentValue: unknown, operand: unknown, sqlRead: boolean): Ternary => {
+    const onPath = isFieldPath(field);
+
+    if (sqlRead && !onPath && ordersBooleanInSql(documentValue, operand)) {
+        return UNKNOWN;
+    }
+
+    if (onPath ? rangeOperandType(operand) === undefined : !isOrderable(operand)) {
+        return FALSE;
+    }
+
+    if (isSqlNull(documentValue)) {
+        return UNKNOWN;
+    }
+
+    const compare = ORDERED_COMPARATORS[operator] as (left: unknown, right: unknown) => boolean;
+    const comparable = onPath ? typeof documentValue === typeof operand : isOrderable(documentValue);
+
+    return ternaryOf(comparable && compare(documentValue, operand));
+};
+
+const matchesOrderedOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>, sqlRead: boolean): Ternary => {
     let result: Ternary = TRUE;
 
     for (const operator of ["gt", "gte", "lt", "lte"] as const) {
@@ -149,18 +175,7 @@ const matchesOrderedOperators = (field: string, documentValue: unknown, operator
 
         assertOperandDefined(field, operator, operand);
 
-        const onPath = isFieldPath(field);
-
-        if (onPath ? rangeOperandType(operand) === undefined : !isOrderable(operand)) {
-            result = kleeneAnd(result, FALSE);
-        } else if (isSqlNull(documentValue)) {
-            result = kleeneAnd(result, UNKNOWN);
-        } else {
-            const compare = ORDERED_COMPARATORS[operator] as (left: unknown, right: unknown) => boolean;
-            const comparable = onPath ? typeof documentValue === typeof operand : isOrderable(documentValue);
-
-            result = kleeneAnd(result, ternaryOf(comparable && compare(documentValue, operand)));
-        }
+        result = kleeneAnd(result, compareOrdered(field, operator, documentValue, operand, sqlRead));
     }
 
     return result;
@@ -238,12 +253,14 @@ const sameValue = (field: string, left: unknown, right: unknown, same: (left: un
 };
 
 /**
- * SQL stores and binds a boolean as 0 or 1, so a boolean equals the matching number there and not
- * here. A read proof (`sqlRead`) cannot decide such a pair; the write gate keeps strict equality.
+ * Pairs SQL may find equal where strict equality does not: a boolean is stored and bound as 0 or 1,
+ * and two distinct objects compare by their stored JSON. A read proof (`sqlRead`) cannot decide
+ * such a pair; the write gate keeps strict equality.
  */
 const sqlConflates = (left: unknown, right: unknown): boolean =>
     (typeof left === "boolean" && typeof right === "number" && Number(left) === right) ||
-    (typeof left === "number" && typeof right === "boolean" && left === Number(right));
+    (typeof left === "number" && typeof right === "boolean" && left === Number(right)) ||
+    (typeof left === "object" && left !== null && typeof right === "object" && right !== null && left !== right && bytesOf(left) === undefined);
 
 const matchesInList = (field: string, documentValue: unknown, list: ReadonlyArray<unknown>, sqlRead: boolean): Ternary => {
     if (list.length === 0) {
@@ -379,7 +396,7 @@ const matchesEqualityOperators = (field: string, documentValue: unknown, operato
 const matchesOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>, foldCase = false): Ternary =>
     kleeneAnd(
         matchesEqualityOperators(field, documentValue, operators, foldCase),
-        kleeneAnd(matchesMembershipOperators(field, documentValue, operators, foldCase), matchesOrderedOperators(field, documentValue, operators)),
+        kleeneAnd(matchesMembershipOperators(field, documentValue, operators, foldCase), matchesOrderedOperators(field, documentValue, operators, foldCase)),
     );
 
 /**
@@ -449,7 +466,8 @@ const containsRelationPredicate = (where: WhereInput): boolean =>
  * With `relationsUnknown`, a relation predicate (which only the store can
  * resolve) evaluates to UNKNOWN, so a TRUE result holds however the relations
  * resolve. Such a predicate is read by SQL alone, so `contains` is then read
- * case-insensitively, and a boolean compared with 0 or 1 is UNKNOWN, as SQL reads them.
+ * case-insensitively, and a pair only SQL's storage can compare (a boolean against 0 or 1 or in
+ * a column range, two distinct objects) is UNKNOWN.
  */
 const evaluateWhere = (document: Record<string, unknown>, where: WhereInput, relationsUnknown = false): Ternary => {
     let result: Ternary = TRUE;

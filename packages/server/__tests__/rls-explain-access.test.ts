@@ -219,6 +219,75 @@ describe("explainAccess", () => {
         expect(explanation.allowed).toBe(true);
     });
 
+    it("keeps the claim roles beside the roles ctx.auth carries for the same caller", () => {
+        expect.assertions(3);
+
+        const both = definePolicy({ on: "delete", table: "docs", when: ({ auth }) => ["admin", "editor"].every((role) => auth.roles.includes(role)) });
+        const allowed = (upstreamRoles: string[], claimRoles: string[]): boolean =>
+            explainAccess({
+                ctx: { auth: { roles: upstreamRoles, userId: "ada" } },
+                identity: { identity: { roles: claimRoles }, userId: "ada" },
+                operation: "delete",
+                policies: definePolicies([both]),
+                row: {},
+                table: "docs",
+            }).allowed;
+
+        expect(allowed(["admin"], ["editor"])).toBe(true);
+        expect(allowed(["admin"], [])).toBe(false);
+        expect(allowed([], ["editor"])).toBe(false);
+    });
+
+    it("treats an empty user id as the anonymous caller, claims and all", () => {
+        expect.assertions(1);
+
+        const signedIn = definePolicy({ on: "delete", table: "docs", when: ({ auth }) => auth.userId !== null || auth.roles.includes("admin") });
+
+        expect(
+            explainAccess({
+                identity: { identity: { roles: ["admin"] }, userId: "" },
+                operation: "delete",
+                policies: definePolicies([signedIn]),
+                row: {},
+                table: "docs",
+            }).allowed,
+        ).toBe(false);
+    });
+
+    it("copies a proxied predicate a later true policy discards", () => {
+        expect.assertions(1);
+
+        const proxied = definePolicy({ on: "read", table: "docs", when: () => new Proxy({ ownerId: "ada" }, {}) });
+        const open = definePolicy({ on: "read", table: "docs", when: () => true });
+
+        expect(explainAccess({ operation: "read", policies: definePolicies([proxied, open]), row: { ownerId: "linus" }, table: "docs" }).decision).toBe(
+            "allow",
+        );
+    });
+
+    it("leaves a boolean column range and an object equality to the read", () => {
+        expect.assertions(2);
+
+        const read = (where: Record<string, unknown>, row: Record<string, unknown>) =>
+            explainAccess({
+                operation: "read",
+                policies: definePolicies([
+                    definePolicy({
+                        on: "read",
+                        table: "docs",
+                        when: () => {
+                            return { OR: [{ members: { some: { userId: "ada" } } }, where] };
+                        },
+                    }),
+                ]),
+                row,
+                table: "docs",
+            }).decision;
+
+        expect(read({ NOT: { active: { gt: false } } }, { active: true })).toBe("filter");
+        expect(read({ NOT: { tags: ["a"] } }, { tags: ["a"] })).toBe("filter");
+    });
+
     it("puts the selected caller's user id on a ctx.auth that carried only roles", () => {
         expect.assertions(1);
 
@@ -970,7 +1039,7 @@ describe("explainAccess", () => {
         });
 
         expect(calls).toBe(2);
-        expect(explanation.decision).toBe(explanation.evaluated[0]?.verdict === "allow" ? "allow" : "deny");
+        expect([explanation.decision, explanation.evaluated[0]?.verdict]).toStrictEqual(["allow", "allow"]);
     });
 
     it("reads NOT of a missing predicate as matching no row", () => {
