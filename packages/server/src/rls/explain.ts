@@ -167,6 +167,18 @@ const explainWritePolicy = <Context>(
         : { decision, reason: "the row does not match the predicate", verdict: "deny" };
 };
 
+/** `{}`, or combinators that reduce to it whatever the row holds: `{ OR: [{}, …] }`, `{ AND: [{}] }`. */
+const matchesEveryRow = (where: WhereInput): boolean =>
+    Object.keys(where).every((key) => {
+        const value = where[key];
+
+        if (key === "OR") {
+            return Array.isArray(value) && value.some((branch) => matchesEveryRow(branch as WhereInput));
+        }
+
+        return key === "AND" && Array.isArray(value) && value.every((branch) => matchesEveryRow(branch as WhereInput));
+    });
+
 const decideRead = <Context>(
     policies: ReadonlyArray<Policy<Context>>,
     context: PolicyContext<Context>,
@@ -182,8 +194,8 @@ const decideRead = <Context>(
         return { decision: "deny", reason: "no read policy granted access, so the table fails closed" };
     }
 
-    // The middleware adds no predicate for an empty filter (`allowAll()`).
-    if (Object.keys(baseWhere).length === 0) {
+    // An `allowAll()` policy, alone or ORed beside others, lets every row through.
+    if (matchesEveryRow(baseWhere)) {
         return { decision: "allow", reason: "the read policies impose no restriction" };
     }
 

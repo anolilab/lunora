@@ -293,4 +293,17 @@ describe("explainAccess", () => {
 
         expect(explanation).toMatchObject({ allowed: true, decision: "allow" });
     });
+
+    it("reports reads as unrestricted when an allowAll() policy sits beside a narrowing one", () => {
+        expect.assertions(1);
+
+        const explanation = explainAccess({
+            identity: { userId: "ada" },
+            operation: "read",
+            policies: definePolicies([ownerRead, definePolicy({ on: "read", table: "docs", when: () => allowAll() })]),
+            table: "docs",
+        });
+
+        expect(explanation).toMatchObject({ allowed: true, decision: "allow" });
+    });
 });
