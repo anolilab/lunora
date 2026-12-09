@@ -469,4 +469,4 @@ const provesWhere = (document: Record<string, unknown>, where: WhereInput): bool
 /** The mirror of {@link provesWhere}: the column branches alone rule the row out, whatever the relations resolve to. */
 const refutesWhere = (document: Record<string, unknown>, where: WhereInput): boolean => evaluateWhere(document, where, true) === FALSE;
 
-export { containsRelationPredicate, matchesWhere, provesWhere, refutesWhere };
+export { containsRelationPredicate, isOperatorBag, matchesWhere, provesWhere, refutesWhere };

@@ -16,7 +16,7 @@ import type { AuthLike } from "./middleware";
 import { buildPolicyAuth, computeReadBaseWhere, evaluateWrite, evaluateWritePolicy, indexRolePermissions, matchesWhere } from "./middleware";
 import { isDeny } from "./predicates";
 import type { Policy, PolicyContext, PolicyDecision, PolicyOperation, Role, WhereInput } from "./types";
-import { containsRelationPredicate, provesWhere, refutesWhere } from "./where-match";
+import { containsRelationPredicate, isOperatorBag, provesWhere, refutesWhere } from "./where-match";
 
 /**
  * The caller to explain a decision for. Roles are deliberately not a field:
@@ -110,7 +110,8 @@ const anyOf = (results: ReadonlyArray<boolean | undefined>): boolean | undefined
 
 /** An operator bag's `in: []` matches no row and its `notIn: []` every row; any other operator depends on the row. */
 const constantOperators = (value: unknown): boolean | undefined => {
-    if (typeof value !== "object" || value === null || Array.isArray(value) || !("in" in value || "notIn" in value)) {
+    // Only a bag of operators, as the SQL compiler reads one: an object with any other key is an equality literal.
+    if (!isOperatorBag(value) || !("in" in value || "notIn" in value)) {
         return undefined;
     }
 
@@ -125,24 +126,15 @@ const constantOperators = (value: unknown): boolean | undefined => {
     );
 };
 
-/**
- * Drops each `AND` whose value is not a list, as the SQL compiler does (it constrains nothing),
- * so the row matcher, which reads such a group as matching nothing, judges reads as the store does.
- */
-const asReadWhere = (where: WhereInput): WhereInput =>
-    Object.fromEntries(
-        Object.entries(where).flatMap(([key, value]): [string, unknown][] => {
-            if (key === "AND") {
-                return Array.isArray(value) ? [[key, value.map((branch) => asReadWhere(branch as WhereInput))]] : [];
-            }
+/** An `AND` or `OR` anywhere in `where` whose value is not a list. */
+const hasListlessGroup = (where: WhereInput): boolean =>
+    Object.entries(where).some(([key, value]) => {
+        if (key === "AND" || key === "OR") {
+            return !Array.isArray(value) || value.some((branch) => hasListlessGroup(branch as WhereInput));
+        }
 
-            if (key === "OR") {
-                return [[key, Array.isArray(value) ? value.map((branch) => asReadWhere(branch as WhereInput)) : value]];
-            }
-
-            return key === "NOT" && typeof value === "object" && value !== null ? [[key, asReadWhere(value as WhereInput)]] : [[key, value]];
-        }),
-    );
+        return key === "NOT" && typeof value === "object" && value !== null && hasListlessGroup(value as WhereInput);
+    });
 
 /**
  * `true` when `where` matches every row and `false` when it matches none, whatever the row
@@ -155,9 +147,8 @@ const constantWhere = (where: WhereInput): boolean | undefined =>
             const value = where[key];
 
             if (key === "AND" || key === "OR") {
-                // As the SQL compiler reads a group that is not a list: an AND constrains nothing, an OR matches nothing.
                 if (!Array.isArray(value)) {
-                    return key === "AND";
+                    return undefined;
                 }
 
                 const branches = value.map((branch) => constantWhere(branch as WhereInput));
@@ -175,19 +166,8 @@ const constantWhere = (where: WhereInput): boolean | undefined =>
         }),
     );
 
-const explainReadPolicy = (decision: PolicyDecision, row: Record<string, unknown> | undefined): Pick<PolicyEvaluation, "reason" | "verdict"> => {
-    if (decision === undefined) {
-        return { reason: "returned undefined (abstained)", verdict: "abstain" };
-    }
-
-    if (decision === true) {
-        return { reason: "returned true: reads are unrestricted", verdict: "allow" };
-    }
-
-    if (decision === false) {
-        return { reason: "returned false", verdict: "deny" };
-    }
-
+/** The verdict of a read predicate that matches every row or none, whatever the row holds. */
+const explainConstantRead = (decision: WhereInput): Pick<PolicyEvaluation, "reason" | "verdict"> | undefined => {
     const constant = constantWhere(decision);
 
     if (constant === false) {
@@ -204,8 +184,34 @@ const explainReadPolicy = (decision: PolicyDecision, row: Record<string, unknown
         };
     }
 
+    return undefined;
+};
+
+const explainReadPolicy = (decision: PolicyDecision, row: Record<string, unknown> | undefined): Pick<PolicyEvaluation, "reason" | "verdict"> => {
+    if (decision === undefined) {
+        return { reason: "returned undefined (abstained)", verdict: "abstain" };
+    }
+
+    if (decision === true) {
+        return { reason: "returned true: reads are unrestricted", verdict: "allow" };
+    }
+
+    if (decision === false) {
+        return { reason: "returned false", verdict: "deny" };
+    }
+
+    const constant = explainConstantRead(decision);
+
+    if (constant !== undefined) {
+        return constant;
+    }
+
+    if (hasListlessGroup(decision)) {
+        return { reason: "an AND/OR that is not a list: the SQL read and the query() wrapper read it differently", verdict: "filter" };
+    }
+
     if (containsRelationPredicate(decision)) {
-        return row !== undefined && provesWhere(row, asReadWhere(decision))
+        return row !== undefined && provesWhere(row, decision)
             ? { reason: "row matches the predicate whatever its relation predicates resolve to", verdict: "allow" }
             : { reason: "relation predicate: resolved by the store, not against a single row", verdict: "filter" };
     }
@@ -214,7 +220,7 @@ const explainReadPolicy = (decision: PolicyDecision, row: Record<string, unknown
         return { reason: "predicate narrows reads to matching rows", verdict: "filter" };
     }
 
-    return matchesWhere(row, asReadWhere(decision))
+    return matchesWhere(row, decision)
         ? { reason: "row matches the predicate", verdict: "allow" }
         : { reason: "row does not match the predicate", verdict: "deny" };
 };
@@ -282,13 +288,18 @@ const decideRead = <Context>(
         return { decision: "allow", reason: "the read policies impose no restriction" };
     }
 
+    // The SQL read drops such a group and the query() wrapper matches nothing for it, so no single verdict holds.
+    if (hasListlessGroup(baseWhere)) {
+        return { decision: "filter", filter: baseWhere, reason: "an AND/OR that is not a list is read differently by the SQL read and the query() wrapper" };
+    }
+
     // A column branch that matches grants the row whatever the relation
     // branches beside it resolve to; only the store can resolve those.
-    if (row !== undefined && containsRelationPredicate(baseWhere) && provesWhere(row, asReadWhere(baseWhere))) {
+    if (row !== undefined && containsRelationPredicate(baseWhere) && provesWhere(row, baseWhere)) {
         return { decision: "allow", reason: "the row matches a read policy" };
     }
 
-    if (row !== undefined && containsRelationPredicate(baseWhere) && refutesWhere(row, asReadWhere(baseWhere))) {
+    if (row !== undefined && containsRelationPredicate(baseWhere) && refutesWhere(row, baseWhere)) {
         return { decision: "deny", reason: "the row fails a column condition no relation can make up for, so it is filtered out" };
     }
 
@@ -296,7 +307,7 @@ const decideRead = <Context>(
         return { decision: "filter", filter: baseWhere, reason: "reads are narrowed to rows matching the read policies (any one may match)" };
     }
 
-    return matchesWhere(row, asReadWhere(baseWhere))
+    return matchesWhere(row, baseWhere)
         ? { decision: "allow", reason: "the row matches a read policy" }
         : { decision: "deny", reason: "the row matches no read policy, so it is filtered out" };
 };
@@ -406,7 +417,9 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
     const selectedAuth: AuthLike = {
         // eslint-disable-next-line unicorn/no-null -- AuthLike's identity and userId are `… | null`, as on a request
         getIdentity: () => Promise.resolve(identity?.identity ?? null),
-        roles: policyAuth.roles,
+        // Claim-derived roles live on the policy auth; ctx.auth carries only roles an upstream
+        // middleware set, and none was set for this caller.
+        roles: [],
         // eslint-disable-next-line unicorn/no-null -- the anonymous caller's userId is null, as on a request
         userId: identity?.userId ?? null,
     };
