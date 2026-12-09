@@ -128,10 +128,14 @@ For the slice the user approved:
    is unfamiliar, look it up with the MCP `lunora_explain_error` tool or at
    https://lunora.sh/docs/errors.
 4. Where it helps, exercise the slice against the local server. Start it with
-   `lunora dev --background`, which returns once the server is ready and
-   prints its URL, then run
+   `lunora dev --background --local`, which returns once the server is ready
+   and prints its URL; `--local` keeps bindings local even when the config
+   asks for remote ones. If it reports reusing a server that was already
+   running, ask the user whether that one is local before calling it. Then run
    `lunora run <module>:<fn> --url <that URL> --args '{…}'`. For a protected
    function, check that a call without the right identity is refused too.
+   Before running an action, read which outbound services it calls and which
+   keys the dev worker loads; use sandbox keys or stubs, never live ones.
 5. Summarise what changed, what still points at the old backend, and offer a
    commit for the slice. Commit only when the user agrees.
 
@@ -140,11 +144,17 @@ Then return to the plan and ask before starting the next slice.
 ## Step 5: Move the data
 
 Once the schema has settled, follow the guide's import section. `lunora import`
-auto-detects a Convex export and reads Supabase CSV or Firestore JSON with
-`--from supabase|firebase`. Against the local server's URL, run it twice:
+auto-detects a Convex export; a Supabase CSV or Firestore JSON dump needs
+`--from supabase` or `--from firebase` on both commands below. Add
+`--with-storage` when the app has stored files (a Convex export made with file
+storage, or `storageColumns` in the mapping): `--verify` refuses those without
+it. If the app is leaving Firebase or Supabase Auth, put the user export in the
+dump and name it in the mapping's `auth` block before the first real run;
+`require-empty` refuses a second run once the tables hold rows. Against the
+local server's URL, run it twice:
 
-1. `lunora import <dump> --url <dev URL> --dry-run` to see what it would write.
-2. `lunora import <dump> --url <dev URL> --mode require-empty --verify`, which
+1. `lunora import <dump> --url <dev URL> [flags] --dry-run` to see what it would write.
+2. `lunora import <dump> --url <dev URL> [flags] --mode require-empty --verify`, which
    imports once and checks row parity in the same run. `--verify` is a flag of
    the import, not a separate read-only check, so do not run the import again
    to verify it.
@@ -155,6 +165,11 @@ If a table is not empty, ask the user how to reconcile it rather than picking
 `upsert` or `replace` yourself. A `.global()` table needs its schema step
 before rows can land; the guide says which.
 
+`--verify` counts rows, not references. Read the import's storage warnings
+(ambiguous or unmigrated file references) and show them to the user: each names
+a column that may still point at an old file ID. Fix its mapping and redo the
+import on an empty local database before anyone removes the old backend.
+
 ## Checklist
 
 - [ ] Source stack detected; the matching guide read.
@@ -163,5 +178,6 @@ before rows can land; the guide says which.
 - [ ] Working on a new branch; the user's uncommitted work was left alone.
 - [ ] Every ported function carries its source access rules.
 - [ ] Every finished slice passes `lunora verify`.
-- [ ] Data imported locally with `--verify`; production import only on the user's say-so.
+- [ ] Data imported locally with `--verify`; storage warnings resolved; production import only
+      on the user's say-so.
 - [ ] Old backend removed only when the user asked.

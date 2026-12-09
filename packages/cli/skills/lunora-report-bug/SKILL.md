@@ -52,7 +52,7 @@ Run these in the user's project with its own package manager (`pnpm exec`,
 
 ```bash
 pnpm exec lunora --version            # the @lunora/cli version
-pnpm ls --depth 0 | grep "@lunora/"   # the installed @lunora/* versions
+pnpm ls --depth 0 | grep -E "@lunora/|lunorash"   # installed @lunora/* and lunorash versions
 pnpm exec wrangler --version
 node --version
 ```
@@ -70,14 +70,15 @@ repro_dir=$(mktemp -d) && cd "$repro_dir" &&
   cd lunora-repro
 ```
 
-The `&&` chain stops at the first failure; check that the shell ended up in
+If `lunora init` itself is the bug, its command and output are the repro:
+skip to step 4. Otherwise the `&&` chain stops at the first failure; check that the shell ended up in
 `lunora-repro` under the temp directory before going on, because a failed `cd`
 leaves it in the user's project. Pick the `-t <template>` that matches their framework only
 when the bug involves the client; otherwise the default template is fine.
 
 `init --yes` skips installing, and the template takes whatever the release
-channel currently resolves. So before installing, set the `@lunora/*` packages
-in the repro's `package.json` that matter to the bug to the exact versions from
+channel currently resolves. So before installing, set `lunorash` and the
+`@lunora/*` packages in the repro's `package.json` that matter to the bug to the exact versions from
 step 2, then install (`pnpm install`) and confirm with `pnpm ls` that those
 versions resolved. A repro on other versions proves nothing about the user's.
 
@@ -92,6 +93,9 @@ Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
 --args '{…}'` for a server bug, that URL in a browser for a client bug.
 4. Remove anything the bug survives without (an index, a field, a provider, a
    registry item) and rerun. Stop when every remaining line is needed.
+
+If `lunora codegen` (or another command before the server starts) is what
+fails, stop there: that command and its output are the repro.
 
 Record the exact commands and the output you got. If it does not reproduce,
 compare versions and setup with the user's project one difference at a time;
@@ -150,11 +154,20 @@ pnpm exec lunora run <module>:<fn> --url <dev URL> --args '{…}'
 ### Environment info
 
 - @lunora/cli: <version>
+- lunorash: <version, if installed>
 - @lunora/*: <the relevant installed packages and versions>
 - Wrangler: <version>
 - Node: <version>
 - OS: <name and version>
 - Package manager: <name and version>
+
+### Pre-Checks
+
+- [ ] Follows the Code of Conduct.
+- [ ] Read the Contributing Guidelines.
+- [ ] Searched for an existing issue reporting the same bug.
+- [ ] A Lunora issue, not a Cloudflare Workers, Wrangler or other upstream problem.
+- [ ] A concrete bug, not a question.
 ````
 
 Title: the symptom in one line, with the error code if there is one, e.g.
@@ -164,7 +177,9 @@ affected package if you know it.
 ## Step 5: Show it and wait
 
 Show the title and the full body to the user, and point out anything you
-scrubbed in case they want it back. Ask whether to file it. Only after a clear
+scrubbed in case they want it back. `gh issue create` bypasses the form that
+enforces the Pre-Checks, so ask the user to confirm each one and tick only
+those they confirm; file only when all are ticked. Ask whether to file it. Only after a clear
 yes:
 
 ```bash
@@ -184,6 +199,6 @@ to file it themselves. Report the issue URL `gh` prints.
 - [ ] Checked the error reference and existing issues first.
 - [ ] Versions collected from the user's project.
 - [ ] Repro built from scratch in a temp dir; nothing copied from the project.
-- [ ] Repro runs and shows the bug; every line in it is needed.
+- [ ] Repro shows the bug (a failing `init` or `codegen` counts); every line in it is needed.
 - [ ] Draft scrubbed of secrets, ids, URLs and local paths.
-- [ ] User saw the full text and said yes before `gh issue create`.
+- [ ] User confirmed every Pre-Check, saw the full text and said yes before `gh issue create`.
