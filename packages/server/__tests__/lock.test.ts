@@ -351,6 +351,46 @@ describe(defineLock, () => {
         await live.result;
     });
 
+    it("waits for every reap delete before returning, even when one fails", async () => {
+        expect.assertions(2);
+
+        const context = createActionContext();
+        const failing = await context.db.insert(LOCK_TABLE, { expiresAt: Date.now() - 2, key: "import:ada" });
+
+        const slow = await context.db.insert(LOCK_TABLE, { expiresAt: Date.now() - 1, key: "import:bob" });
+        const gate = deferred();
+        let slowDeleteDone = false;
+        const flaky: LockContext = {
+            db: {
+                ...context.db,
+                delete: async (table, id) => {
+                    if (id === failing) {
+                        // The sibling delete finishes only on a later macrotask, so a
+                        // reap that stops at the first rejection returns before it.
+                        setTimeout(gate.resolve, 0);
+
+                        throw new Error("storage unavailable");
+                    }
+
+                    if (id === slow) {
+                        await gate.promise;
+                    }
+
+                    await context.db.delete(table, id);
+
+                    if (id === slow) {
+                        slowDeleteDone = true;
+                    }
+                },
+                insert: async (table, value) => context.db.insert(table, value),
+                query: (table) => context.db.query(table),
+            },
+        };
+
+        await expect(lock.run(flaky, "reindex", async () => "done")).resolves.toStrictEqual({ ran: true, value: "done" });
+        expect(slowDeleteDone).toBe(true);
+    });
+
     it("refuses an empty key and a TTL that would expire on arrival", async () => {
         expect.assertions(3);
 

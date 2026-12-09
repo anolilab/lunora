@@ -148,7 +148,14 @@ const reapExpired = async (context: LockContext): Promise<void> => {
     const now = Date.now();
     const oldest = await context.db.query(LOCK_TABLE).withIndex("byExpiresAt").order("asc").take(REAP_BATCH);
 
-    await Promise.all(oldest.filter((row) => (row["expiresAt"] as number) <= now).map(async (row) => deleteLease(context, row["_id"] as LeaseId)));
+    const expired = oldest.filter((row) => (row["expiresAt"] as number) <= now);
+    // allSettled, not all: `run` must not return while a sibling delete is still in flight.
+    const results = await Promise.allSettled(expired.map(async (row) => deleteLease(context, row["_id"] as LeaseId)));
+    const failure = results.find((result) => result.status === "rejected");
+
+    if (failure) {
+        throw failure.reason;
+    }
 };
 
 /** Insert a lease, or `undefined` when the unique index says another row holds `key`. */
