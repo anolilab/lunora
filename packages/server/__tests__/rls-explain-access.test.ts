@@ -550,6 +550,64 @@ describe("explainAccess", () => {
         expect(readDecision({ NOT: { OR: undefined } })).toBe("allow");
     });
 
+    it("gives no verdict for a field compared with {}, which the two read paths read differently", () => {
+        expect.assertions(1);
+
+        const policies = definePolicies([
+            definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { metadata: {} };
+                },
+            }),
+        ]);
+
+        expect(explainAccess({ operation: "read", policies, row: { metadata: { kind: "private" } }, table: "docs" }).decision).toBe("filter");
+    });
+
+    it("reads NOT of a missing predicate as matching no row", () => {
+        expect.assertions(1);
+        expect(readDecision({ NOT: undefined })).toBe("deny");
+    });
+
+    it("keeps an explicit refusal before a later true in denied", () => {
+        expect.assertions(2);
+
+        const explanation = explainAccess({
+            operation: "read",
+            policies: definePolicies([
+                definePolicy({ on: "read", table: "docs", when: () => false }),
+                definePolicy({ on: "read", table: "docs", when: () => true }),
+            ]),
+            table: "docs",
+        });
+
+        expect(explanation.decision).toBe("allow");
+        expect(explanation.denied).toStrictEqual([0]);
+    });
+
+    it("denies an update whose only policy abstains on the row, even when it allows the post-image", () => {
+        expect.assertions(1);
+
+        const explanation = explainAccess({
+            identity: { userId: "ada" },
+            nextRow: { ownerId: "ada", published: true },
+            operation: "update",
+            policies: definePolicies([
+                definePolicy({
+                    on: "update",
+                    table: "docs",
+                    when: ({ row }) => ((row as { published?: boolean } | undefined)?.published === true ? true : undefined),
+                }),
+            ]),
+            row: { ownerId: "ada", published: false },
+            table: "docs",
+        });
+
+        expect(explanation.allowed).toBe(false);
+    });
+
     it("reads an object with a non-operator key beside in: [] as an equality literal", () => {
         expect.assertions(1);
 

@@ -127,17 +127,25 @@ const constantOperators = (value: unknown): boolean | undefined => {
 };
 
 /**
- * An `AND` anywhere in `where` whose value is not a list: the SQL read drops it and the
- * query() wrapper matches nothing for it. A list-less `OR` matches nothing in both.
+ * Where the SQL read and the query() wrapper read `where` differently, so no single row verdict
+ * holds: an `AND` that is not a list (SQL drops it, the wrapper matches nothing), and a field
+ * compared with `{}` (SQL compares it as a value, the wrapper as an empty bag of operators).
+ * A list-less `OR` matches nothing in both.
  */
-const hasListlessAnd = (where: WhereInput): boolean =>
+const readersDisagree = (where: WhereInput): boolean =>
     Object.entries(where).some(([key, value]) => {
         if (key === "AND" || key === "OR") {
-            return Array.isArray(value) ? value.some((branch) => hasListlessAnd(branch as WhereInput)) : key === "AND";
+            return Array.isArray(value) ? value.some((branch) => readersDisagree(branch as WhereInput)) : key === "AND";
         }
 
-        return key === "NOT" && typeof value === "object" && value !== null && hasListlessAnd(value as WhereInput);
+        if (key !== "NOT") {
+            return typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 0;
+        }
+
+        return typeof value === "object" && value !== null && readersDisagree(value as WhereInput);
     });
+
+const negate = (value: boolean | undefined): boolean | undefined => (value === undefined ? undefined : !value);
 
 /**
  * `true` when `where` matches every row and `false` when it matches none, whatever the row
@@ -159,10 +167,13 @@ const constantWhere = (where: WhereInput): boolean | undefined =>
                 return key === "AND" ? allOf(branches) : anyOf(branches);
             }
 
-            if (key === "NOT" && typeof value === "object" && value !== null) {
-                const inner = constantWhere(value as WhereInput);
+            if (key === "NOT") {
+                // Both readers negate a missing operand as `{}`, which matches every row.
+                if (value === undefined || value === null) {
+                    return false;
+                }
 
-                return inner === undefined ? undefined : !inner;
+                return typeof value === "object" ? negate(constantWhere(value as WhereInput)) : undefined;
             }
 
             return constantOperators(value);
@@ -209,8 +220,11 @@ const explainReadPolicy = (decision: PolicyDecision, row: Record<string, unknown
         return constant;
     }
 
-    if (hasListlessAnd(decision)) {
-        return { reason: "an AND that is not a list: the SQL read and the query() wrapper read it differently", verdict: "filter" };
+    if (readersDisagree(decision)) {
+        return {
+            reason: "the SQL read and the query() wrapper read this predicate differently (a list-less AND, or a field compared with {})",
+            verdict: "filter",
+        };
     }
 
     if (containsRelationPredicate(decision)) {
@@ -292,8 +306,12 @@ const decideRead = <Context>(
     }
 
     // The SQL read drops such a group and the query() wrapper matches nothing for it, so no single verdict holds.
-    if (hasListlessAnd(baseWhere)) {
-        return { decision: "filter", filter: baseWhere, reason: "an AND that is not a list is read differently by the SQL read and the query() wrapper" };
+    if (readersDisagree(baseWhere)) {
+        return {
+            decision: "filter",
+            filter: baseWhere,
+            reason: "the SQL read and the query() wrapper read these predicates differently (a list-less AND, or a field compared with {})",
+        };
     }
 
     // A column branch that matches grants the row whatever the relation
@@ -363,7 +381,7 @@ const traceRead = <Context>(applicable: Applicable<Context>, context: PolicyCont
     // neither does the trace: matching one could throw where the request would not.
     if (grant?.decision === true) {
         return decisions.map(({ decision, index }) =>
-            index === grant.index
+            index === grant.index || typeof decision !== "object"
                 ? { decision, index, ...explainReadPolicy(decision, row) }
                 : { decision, index, reason: `not applied: policy #${String(grant.index)} returned true, so reads are unrestricted`, verdict: "abstain" },
         );
