@@ -512,7 +512,7 @@ const assertBatchLimit = (count: number, limit: number | undefined, op: string):
  * the KNOWN DIVERGENCE note in `./shape-read-base`.
  *
  * What is deliberately absent is the same field on the TEST harness: see
- * `TestIdentity` in `./testing`. A middleware setting `ctx.auth.roles` is a real
+ * `AccessIdentity` in `./explain`. A middleware setting `ctx.auth.roles` is a real
  * request-path producer; a test setting it directly is a world with no producer
  * at all, which is how role-gated policies passed their tests while evaluating
  * against an empty list in production.
@@ -2377,7 +2377,7 @@ export type { RlsContextIn, RlsDatabase };
  * package root does not re-export them.
  * @internal
  */
-export { computeReadBaseWhere, evaluateWrite, indexRolePermissions, readIdentityRoles, resolveCan, resolvePolicyAuth };
+export { computeReadBaseWhere, evaluateWrite, evaluateWritePolicy, indexRolePermissions, readIdentityRoles, resolveCan, resolvePolicyAuth };
 export type { AuthLike };
 
 // `matchesWhere` moved to `./where-match` (the declared JS twin of the SQL

@@ -17,6 +17,14 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `AccessExplanation` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `AccessIdentity` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `ActionBuilder` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -210,6 +218,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `EnvShape` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ExplainAccessInput` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -674,6 +686,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `PolicyDecisionOf` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `PolicyEvaluation` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -1538,6 +1554,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `documentHistoryExtension` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `explainAccess` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -5711,6 +5731,14 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `AccessExplanation` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `AccessIdentity` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `ActionBuilder` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -5904,6 +5932,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `EnvShape` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ExplainAccessInput` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -6368,6 +6400,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `PolicyDecisionOf` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `PolicyEvaluation` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -7232,6 +7268,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `documentHistoryExtension` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `explainAccess` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -8636,10 +8676,6 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `PolicyAssertion` (interface)
-
-Re-exported from `@lunora/server` — signature tracked at its source.
-
-### `TestIdentity` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 

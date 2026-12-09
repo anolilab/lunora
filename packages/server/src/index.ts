@@ -114,12 +114,16 @@ export { protectPublic } from "./protect-public";
 export type { ReactorHandler, ReactorOutcome, ReactorSelect, RegisteredReactor } from "./reactors";
 export { onQueryChange } from "./reactors";
 export type {
+    AccessExplanation,
+    AccessIdentity,
     DefinePolicyInput,
+    ExplainAccessInput,
     Permission,
     Policy,
     PolicyContext,
     PolicyDecision,
     PolicyDecisionOf,
+    PolicyEvaluation,
     PolicyOperation,
     RlsContextIn,
     RlsOptions,
@@ -141,6 +145,7 @@ export {
     definePolicy,
     defineRole,
     deny,
+    explainAccess,
     isDeny,
     rls,
     toWhereInput,

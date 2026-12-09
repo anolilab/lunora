@@ -289,6 +289,53 @@ a participating table with no policy for the op. Pass the `roles` registry via
 back any `ctx`-reading policy. For an `update` WITH CHECK, pass the post-image as
 the fourth argument: `can("update", "docs", oldRow, nextRow)`.
 
+### Explaining a decision
+
+When a policy set does something you did not expect, `explainAccess` says why.
+Give it the same policies and role registry you pass to `rls()`, a caller, a
+table, an operation and, optionally, a row. It returns the final decision, its
+reason, and what each policy for that table and operation decided:
+
+```ts
+import { explainAccess } from "lunorash/server";
+
+const result = explainAccess({
+    policies,
+    roles, // the `rls(policies, { roles })` registry, if any
+    identity: { userId: "ada" },
+    table: "docs",
+    operation: "update",
+    row: { ownerId: "ada" },
+    nextRow: { ownerId: "linus" },
+});
+
+result.decision; // "deny"
+result.reason; // "policy #1 denied: the post-image does not match the predicate (WITH CHECK)"
+result.evaluated; // [{ index, decision, verdict: "allow" | "deny" | "abstain" | "filter", reason }, …]
+result.matched; // indices of the policies that granted
+result.denied; // indices of the policies that refused
+```
+
+Policies have no names, so `index` is the policy's position in the list you
+passed. The final decision comes from the same code the middleware runs, so it
+cannot disagree with a real request. A few cases to know:
+
+- A `read` without a `row` returns `decision: "filter"` and the effective
+  `filter` predicate the caller's reads are narrowed by. A read that uses a
+  relation predicate also returns `filter`, because only the store can resolve
+  it.
+- A table no policy names is allowed: `rls()` does not guard it. A table that
+  has policies but none for the write operation is denied (default-deny), and
+  `evaluated` is empty.
+- A write policy that returns `undefined` shows as `abstain`, but it still
+  counts as a declared policy for that operation, so it does not trigger
+  default-deny.
+- The explanation covers one `rls()` step. A procedure that stacks several
+  `.use(rls(...))` steps needs every step to allow, so explain each one.
+
+`expectPolicy`'s `can(...)` is `explainAccess(...).allowed`, so a test and
+an explanation always give the same answer.
+
 ## See also
 
 - [Data masking](/docs/concepts/masking): column-level redaction, the read-path
