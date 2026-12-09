@@ -73,7 +73,7 @@ const managedPartEnd = (text: string): number | undefined => {
         if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
             fenced = !fenced;
         } else if (!fenced && trimmed.startsWith(MANAGED_END_MARKER) && trimmed.endsWith("-->")) {
-            return Math.min(offset + line.length, text.length);
+            return offset + line.length;
         }
 
         offset += line.length + 1;
