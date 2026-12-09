@@ -216,6 +216,10 @@ const explainReadPolicy = (decision: PolicyDecision, row: Record<string, unknown
         return { reason: "returned false", verdict: "deny" };
     }
 
+    // Both readers check every operand before any branch decides, so a malformed one is refused
+    // here too, even beside a branch that already settles the verdict.
+    provesWhere({}, decision);
+
     const constant = explainConstantRead(decision);
 
     if (constant !== undefined) {
@@ -440,9 +444,11 @@ const withAuth = (context: object, auth: AuthLike): object =>
 const withMemoizedWhen = <Context>(policy: Policy<Context>): Policy<Context> => {
     const decisions = new Map<unknown, PolicyDecision>();
 
-    // The policy stays the prototype, so `table`, `on` and anything else it carries, own or
-    // inherited, read through unchanged.
+    // The policy stays the prototype, so anything else it carries reads through; `table` and `on`
+    // are read on the policy itself, so a getter backed by a private field still works.
     return Object.create(policy, {
+        on: { get: () => policy.on },
+        table: { get: () => policy.table },
         when: {
             value: (context: PolicyContext<Context>) => {
                 if (!decisions.has(context.row)) {

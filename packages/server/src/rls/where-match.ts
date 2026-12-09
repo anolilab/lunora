@@ -221,19 +221,31 @@ const bytesOf = (value: unknown): Uint8Array | undefined => {
     return ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : undefined;
 };
 
-/** Equality as SQL sees it for byte values (by content); `same` decides everything else. */
-const sameValue = (left: unknown, right: unknown, same: (left: unknown, right: unknown) => boolean): boolean => {
+/**
+ * Equality as SQL sees it for a byte column (by content); `same` decides everything else. A byte
+ * value at a dotted path is not compared by content: SQL reads it out of the column's stored JSON,
+ * where it no longer equals the bound bytes, so content equality would admit a row no read returns.
+ */
+const sameValue = (field: string, left: unknown, right: unknown, same: (left: unknown, right: unknown) => boolean): boolean => {
     const leftBytes = bytesOf(left);
     const rightBytes = bytesOf(right);
 
-    if (leftBytes !== undefined && rightBytes !== undefined) {
+    if (leftBytes !== undefined && rightBytes !== undefined && !field.includes(".")) {
         return leftBytes.length === rightBytes.length && leftBytes.every((byte, index) => byte === rightBytes[index]);
     }
 
     return same(left, right);
 };
 
-const matchesInList = (documentValue: unknown, list: ReadonlyArray<unknown>): Ternary => {
+/**
+ * SQL stores and binds a boolean as 0 or 1, so a boolean equals the matching number there and not
+ * here. A read proof (`sqlRead`) cannot decide such a pair; the write gate keeps strict equality.
+ */
+const sqlConflates = (left: unknown, right: unknown): boolean =>
+    (typeof left === "boolean" && typeof right === "number" && Number(left) === right) ||
+    (typeof left === "number" && typeof right === "boolean" && left === Number(right));
+
+const matchesInList = (field: string, documentValue: unknown, list: ReadonlyArray<unknown>, sqlRead: boolean): Ternary => {
     if (list.length === 0) {
         return FALSE;
     }
@@ -243,11 +255,11 @@ const matchesInList = (documentValue: unknown, list: ReadonlyArray<unknown>): Te
     }
 
     // `includes` semantics for the rest: NaN matches NaN, as the list check always did.
-    if (list.some((item) => sameValue(item, documentValue, (left, right) => [left].includes(right)))) {
+    if (list.some((item) => sameValue(field, item, documentValue, (left, right) => [left].includes(right)))) {
         return TRUE;
     }
 
-    return list.some((item) => isSqlNull(item)) ? UNKNOWN : FALSE;
+    return list.some((item) => isSqlNull(item) || (sqlRead && sqlConflates(item, documentValue))) ? UNKNOWN : FALSE;
 };
 
 /**
@@ -263,11 +275,11 @@ const matchesMembershipOperators = (field: string, documentValue: unknown, opera
     let result: Ternary = TRUE;
 
     if ("in" in operators) {
-        result = kleeneAnd(result, matchesInList(documentValue, operandList(field, "in", operators["in"])));
+        result = kleeneAnd(result, matchesInList(field, documentValue, operandList(field, "in", operators["in"]), foldCase));
     }
 
     if ("notIn" in operators) {
-        result = kleeneAnd(result, kleeneNot(matchesInList(documentValue, operandList(field, "notIn", operators["notIn"]))));
+        result = kleeneAnd(result, kleeneNot(matchesInList(field, documentValue, operandList(field, "notIn", operators["notIn"]), foldCase)));
     }
 
     if ("contains" in operators) {
@@ -306,7 +318,7 @@ const matchesMembershipOperators = (field: string, documentValue: unknown, opera
  * Against any other operand a NULL cell is UNKNOWN: excluded at the top of a
  * `WHERE`, and still excluded under a `NOT`.
  */
-const compareNullable = (documentValue: unknown, operand: unknown, equal: boolean): Ternary => {
+const compareNullable = (field: string, documentValue: unknown, operand: unknown, equal: boolean, sqlRead: boolean): Ternary => {
     if (operand === null) {
         return ternaryOf(equal === isSqlNull(documentValue));
     }
@@ -315,23 +327,27 @@ const compareNullable = (documentValue: unknown, operand: unknown, equal: boolea
         return UNKNOWN;
     }
 
-    return ternaryOf(equal === sameValue(documentValue, operand, (left, right) => left === right));
+    if (sqlRead && sqlConflates(documentValue, operand)) {
+        return UNKNOWN;
+    }
+
+    return ternaryOf(equal === sameValue(field, documentValue, operand, (left, right) => left === right));
 };
 
 /** Evaluate the equality comparators (`eq`/`ne`) of an operator bag. */
-const matchesEqualityOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>): Ternary => {
+const matchesEqualityOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>, sqlRead: boolean): Ternary => {
     let result: Ternary = TRUE;
 
     if ("eq" in operators) {
         assertOperandDefined(field, "eq", operators["eq"]);
 
-        result = kleeneAnd(result, compareNullable(documentValue, operators["eq"], true));
+        result = kleeneAnd(result, compareNullable(field, documentValue, operators["eq"], true, sqlRead));
     }
 
     if ("ne" in operators) {
         assertOperandDefined(field, "ne", operators["ne"]);
 
-        result = kleeneAnd(result, compareNullable(documentValue, operators["ne"], false));
+        result = kleeneAnd(result, compareNullable(field, documentValue, operators["ne"], false, sqlRead));
     }
 
     return result;
@@ -362,7 +378,7 @@ const matchesEqualityOperators = (field: string, documentValue: unknown, operato
  */
 const matchesOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>, foldCase = false): Ternary =>
     kleeneAnd(
-        matchesEqualityOperators(field, documentValue, operators),
+        matchesEqualityOperators(field, documentValue, operators, foldCase),
         kleeneAnd(matchesMembershipOperators(field, documentValue, operators, foldCase), matchesOrderedOperators(field, documentValue, operators)),
     );
 
@@ -433,7 +449,7 @@ const containsRelationPredicate = (where: WhereInput): boolean =>
  * With `relationsUnknown`, a relation predicate (which only the store can
  * resolve) evaluates to UNKNOWN, so a TRUE result holds however the relations
  * resolve. Such a predicate is read by SQL alone, so `contains` is then read
- * case-insensitively, as SQL reads it.
+ * case-insensitively, and a boolean compared with 0 or 1 is UNKNOWN, as SQL reads them.
  */
 const evaluateWhere = (document: Record<string, unknown>, where: WhereInput, relationsUnknown = false): Ternary => {
     let result: Ternary = TRUE;
@@ -470,7 +486,7 @@ const evaluateWhere = (document: Record<string, unknown>, where: WhereInput, rel
         // reads both exactly that way.
         assertOperandDefined(key, "eq", value);
 
-        result = kleeneAnd(result, compareNullable(documentValue, value, true));
+        result = kleeneAnd(result, compareNullable(key, documentValue, value, true, relationsUnknown));
     }
 
     return result;

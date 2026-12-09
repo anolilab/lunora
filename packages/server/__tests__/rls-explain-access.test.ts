@@ -329,6 +329,70 @@ describe("explainAccess", () => {
         ).toBe(false);
     });
 
+    it("reads table and on through a policy's private-field getters", () => {
+        expect.assertions(1);
+
+        class OwnerDelete {
+            readonly #on = "delete" as const;
+
+            readonly #table = "docs";
+
+            public get on(): "delete" {
+                return this.#on;
+            }
+
+            public get table(): string {
+                return this.#table;
+            }
+
+            public when(): boolean {
+                return this.#table === "docs";
+            }
+        }
+
+        const policy = new OwnerDelete() as unknown as typeof adminDelete;
+
+        expect(explainAccess({ operation: "delete", policies: definePolicies([policy]), row: {}, table: "docs" }).allowed).toBe(true);
+    });
+
+    it("refuses a malformed operand beside a branch that matches every row", () => {
+        expect.assertions(1);
+        expect(() => readDecision({ OR: [{ ownerId: { notIn: [] } }, { role: { in: "admin" } }] })).toThrow(/expects an array/u);
+    });
+
+    it("does not prove a boolean cell against 0 or 1, which SQL stores as the same value", () => {
+        expect.assertions(1);
+
+        const policies = definePolicies([
+            definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { OR: [{ members: { some: { userId: "ada" } } }, { NOT: { "metadata.flag": 1 } }] };
+                },
+            }),
+        ]);
+
+        expect(explainAccess({ operation: "read", policies, row: { metadata: { flag: true } }, table: "docs" }).decision).toBe("filter");
+    });
+
+    it("does not compare a byte value at a dotted path by content", () => {
+        expect.assertions(1);
+
+        const policy = definePolicy({
+            on: "delete",
+            table: "docs",
+            when: () => {
+                return { "meta.digest": new Uint8Array([1, 2]) };
+            },
+        });
+
+        expect(
+            explainAccess({ operation: "delete", policies: definePolicies([policy]), row: { meta: { digest: new Uint8Array([1, 2]) } }, table: "docs" })
+                .allowed,
+        ).toBe(false);
+    });
+
     it("keeps a policy whose table and operation are inherited", () => {
         expect.assertions(1);
 
