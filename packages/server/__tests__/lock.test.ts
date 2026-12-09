@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createInProcessRuntime, resolveInProcessIdentity } from "../src/in-process";
 import type { LockContext, LockRunResult } from "../src/lock";
 import { defineLock, LOCK_TABLE } from "../src/lock";
+import { defineSchemaExtension } from "../src/plugin";
 import { defineSchema, defineTable } from "../src/schema";
 
 const lock = defineLock();
@@ -436,5 +437,20 @@ describe(defineLock, () => {
         await expect(lock.run(context, "", work)).rejects.toMatchObject({ code: "BAD_REQUEST" });
         await expect(lock.run(context, "reindex", work, { ttlMs: 0 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
         await expect(lock.run(context, "reindex", work, { ttlMs: Number.NaN })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    });
+});
+
+describe("defineLock — advisor marker", () => {
+    it("marks lock_leases as component-internal and leaves app and public-API extension tables unmarked", () => {
+        expect.assertions(3);
+
+        const appExtension = defineSchemaExtension("app", { tables: { rows: defineTable({ body: v.string() }).public() } });
+        const schema = defineSchema({ notes: defineTable({ body: v.string() }) })
+            .extend(lock.extension)
+            .extend(appExtension);
+
+        expect(schema.tables[LOCK_TABLE]?.isComponentInternal).toBe(true);
+        expect(schema.tables["notes"]?.isComponentInternal).toBeUndefined();
+        expect(schema.tables["app_rows"]?.isComponentInternal).toBeUndefined();
     });
 });

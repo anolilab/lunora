@@ -66,7 +66,7 @@ import { encodeWire, parseWire, stableWireKey } from "@lunora/wire";
 
 import { initLunora } from "./builder/index";
 import type { Component, ComponentWithExtension, SchemaExtension } from "./plugin";
-import { defineComponent, defineSchemaExtension } from "./plugin";
+import { defineComponent, defineInternalSchemaExtension } from "./plugin";
 import { defineTable } from "./schema";
 import type { RegisteredInternalMutation } from "./types";
 
@@ -258,7 +258,7 @@ type ActionCacheComponent = {
  */
 // Explicit type on this exported const (isolatedDeclarations can't infer it from
 // the generic call), matching `presenceExtension`.
-const actionCacheExtension = defineSchemaExtension(ACTION_CACHE_KEY, {
+const actionCacheExtension = defineInternalSchemaExtension(ACTION_CACHE_KEY, {
     tables: {
         [ACTION_CACHE_BARE_TABLE]: defineTable({
             expiresAt: v.number(),
@@ -279,7 +279,8 @@ const actionCacheExtension = defineSchemaExtension(ACTION_CACHE_KEY, {
             // guards, and the rows carry no owner column a policy could scope to.
             // Opting out exposes nothing to clients: they reach a table only through
             // the functions (and shapes) the app registers, and the only function
-            // shipped here is the internal `purgeExpired`.
+            // shipped here is the internal `purgeExpired`. The internal extension marks
+            // the table so the advisor does not count it as the app's RLS gap.
             .public(),
     },
 }) as unknown as SchemaExtension<{ [ACTION_CACHE_BARE_TABLE]: ReturnType<typeof defineTable> }, typeof ACTION_CACHE_KEY>;

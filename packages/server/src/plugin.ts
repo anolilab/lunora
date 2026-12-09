@@ -269,6 +269,25 @@ export const defineSchemaExtension = <T extends Record<string, TableDefinition>,
 };
 
 /**
+ * Same as {@link defineSchemaExtension}, for a built-in component whose tables hold only
+ * its own bookkeeping, written from the caller's `ctx.db` and exposed through no
+ * function or shape the component registers. Each table is marked
+ * {@link TableDefinition.isComponentInternal}, so the advisor does not report its
+ * `.public()` opt-out as the app's RLS gap. Not re-exported from the package
+ * entry: a third-party extension cannot use it to quiet that check.
+ */
+export const defineInternalSchemaExtension = <T extends Record<string, TableDefinition>, const Key extends string = string>(
+    key: Key,
+    options: { tables: T },
+): SchemaExtension<T, Key> => {
+    for (const table of Object.values(options.tables)) {
+        table.isComponentInternal = true;
+    }
+
+    return defineSchemaExtension(key, options);
+};
+
+/**
  * A plugin packages an optional schema extension and optional middleware.
  * Both are independently usable: an app can install only the schema (e.g.
  * for plugins that ship background workers but no per-request behavior)

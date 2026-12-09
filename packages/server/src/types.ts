@@ -407,6 +407,15 @@ interface TableDefinition<Shape extends Record<string, Validator> = Record<strin
     indexes: ReadonlyArray<IndexDefinition>;
 
     /**
+     * `true` on a table a built-in component's schema extension contributes for
+     * its own bookkeeping (`lock_leases`, `actionCache_entries`). The component
+     * writes it from the caller's `ctx.db` and registers no client-facing function
+     * or shape over it, so the advisor does not count it as an RLS gap when it is
+     * `.public()`. Only this package's components can set it.
+     */
+    isComponentInternal?: boolean;
+
+    /**
      * `true` when `.externallyManaged()` was called — the table's rows are
      * written outside Lunora's discoverable insert path (an adapter, a
      * migration, or framework middleware), e.g. `@lunora/auth`'s better-auth

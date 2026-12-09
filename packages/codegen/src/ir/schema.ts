@@ -287,6 +287,13 @@ export interface TableIR {
     commitOrdered?: boolean;
 
     /**
+     * `true` on a bookkeeping table a built-in `@lunora/server` component contributes
+     * (`lock_leases`, `actionCache_entries`), read from the runtime extension. The
+     * advisor does not count such a table's `.public()` as the app's RLS gap.
+     */
+    componentInternal?: true;
+
+    /**
      * `true` when that extension was resolved from a package in `node_modules`
      * rather than from source under `lunora/` (a registry copy-in). Decides
      * whether the component's module owns a `lunora/<key>/` folder.

@@ -184,7 +184,9 @@ target that runs `ctx.db`, with no extra binding.
 
 The `lock_leases` table is `.public()`: it is exempt from `.rls("required")`, so `run` works through the action's own `ctx.db` with no policy. The
 opt-out exposes nothing to clients, who reach a table only through the functions and shapes you register. The lock ships no functions, and its rows hold
-only lock keys and expiry times.
+only lock keys and expiry times. The advisor's `allow_unauthenticated_shard_access_enabled` check does not count it as an RLS gap.
+Do not mask `lock_leases.expiresAt`: a caller that cannot read a holder's expiry treats the lease as live, so the key stays busy until an
+unmasked caller takes it over.
 
 To stop a cron from overlapping itself, you do not need a lock: the scheduler
 already holds a lease per cron run (see [Scheduling](/docs/concepts/scheduling)).

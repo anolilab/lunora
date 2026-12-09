@@ -617,6 +617,32 @@ describe("allow_unauthenticated_shard_access_enabled", () => {
         expect.assertions(1);
         expect(allowUnauthenticatedShardAccessEnabled.run({ schema: schema() })).toHaveLength(0);
     });
+
+    // What `defineLock` and `defineActionCache` contribute: a `.public()` bookkeeping
+    // table their internal schema extension marks `isComponentInternal`.
+    const helperTable = () => Object.assign(defineTable({ expiresAt: v.number(), key: v.string() }).public(), { isComponentInternal: true });
+
+    it('ignores the .public() helper tables of the lock and action cache on an .rls("required") schema', () => {
+        expect.assertions(1);
+
+        const withHelpers = fromServerSchema(
+            defineSchema({ actionCache_entries: helperTable(), lock_leases: helperTable(), users: defineTable({ name: v.string() }) }).rls("required"),
+        );
+        const calls = [configCall({ callee: "extend", presentKeys: ["allowUnauthenticatedShardAccess"], trueKeys: ["allowUnauthenticatedShardAccess"] })];
+
+        expect(allowUnauthenticatedShardAccessEnabled.run({ configCalls: calls, schema: withHelpers })).toHaveLength(0);
+    });
+
+    it("still flags the app's own .public() table next to the helper tables", () => {
+        expect.assertions(1);
+
+        const withHelpers = fromServerSchema(
+            defineSchema({ actionCache_entries: helperTable(), lock_leases: helperTable(), users: defineTable({ name: v.string() }).public() }).rls("required"),
+        );
+        const calls = [configCall({ callee: "extend", presentKeys: ["allowUnauthenticatedShardAccess"], trueKeys: ["allowUnauthenticatedShardAccess"] })];
+
+        expect(allowUnauthenticatedShardAccessEnabled.run({ configCalls: calls, schema: withHelpers })).toHaveLength(1);
+    });
 });
 
 describe("privileged_fanout_from_public_procedure", () => {

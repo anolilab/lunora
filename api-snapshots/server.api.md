@@ -3010,6 +3010,7 @@ interface TableDefinition<Shape extends Record<string, Validator> = Record<strin
     externalSource?: ExternalSourceDefinition;
     geoIndexes: ReadonlyArray<GeoIndexDefinition>;
     indexes: ReadonlyArray<IndexDefinition>;
+    isComponentInternal?: boolean;
     isExternallyManaged?: boolean;
     isPublic?: boolean;
     memoryMode?: boolean;

@@ -31,7 +31,7 @@ import type { Id } from "@lunora/values";
 import { v } from "@lunora/values";
 
 import type { ComponentWithExtension, SchemaExtension } from "./plugin";
-import { defineComponent, defineSchemaExtension } from "./plugin";
+import { defineComponent, defineInternalSchemaExtension } from "./plugin";
 import { defineTable } from "./schema";
 
 /**
@@ -100,7 +100,7 @@ type LockComponent = ComponentWithExtension<{ [LOCK_BARE_TABLE]: ReturnType<type
 
 // Explicit type on this exported const (isolatedDeclarations can't infer it from
 // the generic call), matching `actionCacheExtension`.
-const lockExtension = defineSchemaExtension(LOCK_KEY, {
+const lockExtension = defineInternalSchemaExtension(LOCK_KEY, {
     tables: {
         [LOCK_BARE_TABLE]: defineTable({
             expiresAt: v.number(),
@@ -115,7 +115,8 @@ const lockExtension = defineSchemaExtension(LOCK_KEY, {
             // guards: without the opt-out every `run` on such a schema fails before
             // `work`. Opting out exposes nothing to clients, who reach a table only
             // through the functions (and shapes) the app itself registers, and none
-            // ships here — the rows are lock keys and expiry times.
+            // ships here — the rows are lock keys and expiry times. The internal
+            // extension marks the table so the advisor does not count it as the app's RLS gap.
             .public(),
     },
 }) as unknown as SchemaExtension<{ [LOCK_BARE_TABLE]: ReturnType<typeof defineTable> }, typeof LOCK_KEY>;

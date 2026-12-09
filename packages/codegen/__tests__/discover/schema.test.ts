@@ -1560,6 +1560,15 @@ describe("discoverSchema", () => {
         expect(table.indexes).toEqual([{ fields: ["title"], name: "by_title" }]);
     });
 
+    it("runtimeTableToIR carries a built-in component's internal marker, and only when set", () => {
+        expect.assertions(2);
+
+        const internal = Object.assign(defineTable({ key: v.string() }).public(), { isComponentInternal: true });
+
+        expect(runtimeTableToIR(internal, "leases").componentInternal).toBe(true);
+        expect(runtimeTableToIR(defineTable({ key: v.string() }).public(), "rows")).not.toHaveProperty("componentInternal");
+    });
+
     it("skips (without throwing) a package export that is not a SchemaExtension", () => {
         expect.assertions(1);
 

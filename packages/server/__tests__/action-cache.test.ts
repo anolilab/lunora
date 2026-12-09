@@ -541,3 +541,13 @@ describe('defineActionCache — under .rls("required")', () => {
         expect(compute).toHaveBeenCalledTimes(1);
     });
 });
+
+describe("defineActionCache — advisor marker", () => {
+    it("marks actionCache_entries as component-internal", () => {
+        expect.assertions(1);
+
+        const schema = defineSchema({ notes: defineTable({ body: v.string() }) }).extend(defineActionCache().extension);
+
+        expect(schema.tables[ACTION_CACHE_TABLE]?.isComponentInternal).toBe(true);
+    });
+});

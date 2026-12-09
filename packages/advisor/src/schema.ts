@@ -42,6 +42,15 @@ export interface AdvisorTable {
     commitOrdered?: boolean;
 
     /**
+     * `true` on a bookkeeping table a built-in `@lunora/server` component contributes
+     * (`lock_leases`, `actionCache_entries`): the component writes it from the
+     * caller's `ctx.db` and exposes it through no function or shape. Read by
+     * `allow_unauthenticated_shard_access_enabled`, which does not count such a
+     * table's `.public()` as the app's RLS gap. Absent for every app table.
+     */
+    componentInternal?: boolean;
+
+    /**
      * `true` when the table is written outside Lunora's discoverable insert path
      * — declared via `.externallyManaged()` (e.g. `@lunora/auth`'s better-auth
      * tables, `@lunora/ratelimit`'s store). Insert-path lints
@@ -255,6 +264,7 @@ export const fromServerSchema = (schema: Schema): AdvisorSchema => {
                     : undefined,
                 columnKinds,
                 commitOrdered: table.commitOrderedMode,
+                ...(table.isComponentInternal === true ? { componentInternal: true } : {}),
                 fields: Object.keys(table.shape),
                 indexes,
                 isPublic: table.isPublic ?? false,
