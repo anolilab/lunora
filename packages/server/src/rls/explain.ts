@@ -312,7 +312,7 @@ const traceRead = <Context>(applicable: Applicable<Context>, context: PolicyCont
     // neither does the trace: matching one could throw where the request would not.
     if (grant?.decision === true) {
         return decisions.map(({ decision, index }) =>
-            decision === true || index === grant.index
+            index === grant.index
                 ? { decision, index, ...explainReadPolicy(decision, row) }
                 : { decision, index, reason: `not applied: policy #${String(grant.index)} returned true, so reads are unrestricted`, verdict: "abstain" },
         );
