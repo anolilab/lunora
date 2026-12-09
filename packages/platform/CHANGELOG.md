@@ -1,3 +1,7 @@
+## @lunora/platform [1.0.0-alpha.87](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.86...@lunora/platform@1.0.0-alpha.87) (2026-12-09)
+
+- feat(server)!: add defineLock for non-blocking action locks (#1868)
+
 ## @lunora/platform [1.0.0-alpha.86](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.85...@lunora/platform@1.0.0-alpha.86) (2026-12-09)
 
 - feat(docs): markdown docs pages, a public roadmap, and 404s for unknown pages (#1870)

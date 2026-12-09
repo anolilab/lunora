@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.467](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.466...@lunora/codegen@1.0.0-alpha.467) (2026-12-09)
+
+- feat(server)!: add defineLock for non-blocking action locks (#1868)
+
 ## @lunora/codegen [1.0.0-alpha.466](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.465...@lunora/codegen@1.0.0-alpha.466) (2026-12-06)
 
 - fix(server): judge write policies on the row the store writes (#1865)

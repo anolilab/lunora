@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.297](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.296...@lunora/server@1.0.0-alpha.297) (2026-12-09)
+
+- feat(server)!: add defineLock for non-blocking action locks (#1868)
+
 ## @lunora/server [1.0.0-alpha.296](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.295...@lunora/server@1.0.0-alpha.296) (2026-12-06)
 
 - fix(server): judge write policies on the row the store writes (#1865)
