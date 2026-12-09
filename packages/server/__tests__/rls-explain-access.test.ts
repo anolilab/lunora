@@ -441,16 +441,21 @@ describe("explainAccess", () => {
         expect(explanation.evaluated.map((evaluation) => evaluation.verdict)).toStrictEqual(["abstain", "allow"]);
     });
 
-    it("hides ctx.auth from a caller other than ctx.auth's", () => {
-        expect.assertions(2);
+    it("gives a caller other than ctx.auth's an auth of its own on ctx", () => {
+        expect.assertions(3);
 
         const policies = definePolicies([
-            definePolicy<{ auth?: { userId?: string } }>({ on: "delete", table: "docs", when: ({ ctx }) => ctx.auth?.userId === "root" }),
+            definePolicy<{ auth: { userId: null | string } }>({
+                on: "delete",
+                table: "docs",
+                when: ({ ctx }) => ctx.auth.userId === "root" || ctx.auth.userId === "ada",
+            }),
         ]);
         const base = { ctx: { auth: { userId: "root" } }, operation: "delete" as const, policies, row: { ownerId: "linus" }, table: "docs" };
 
-        expect(explainAccess({ ...base, identity: { userId: "ada" } }).allowed).toBe(false);
+        expect(explainAccess({ ...base, identity: { userId: "linus" } }).allowed).toBe(false);
         expect(explainAccess({ ...base, identity: null }).allowed).toBe(false);
+        expect(explainAccess({ ...base, identity: { userId: "ada" } }).allowed).toBe(true);
     });
 
     it("returns copies of the predicates, so editing an explanation changes no later request", () => {

@@ -360,6 +360,12 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
     const upstream = (input.ctx as { auth?: AuthLike } | undefined)?.auth;
     const { identity } = input;
     const isUpstreamCaller = identity === undefined || (identity !== null && (upstream?.userId === undefined || upstream.userId === identity.userId));
+    const selectedAuth: AuthLike = {
+        // eslint-disable-next-line unicorn/no-null -- AuthLike's identity and userId are `… | null`, as on a request
+        getIdentity: () => Promise.resolve(identity?.identity ?? null),
+        // eslint-disable-next-line unicorn/no-null -- the anonymous caller's userId is null, as on a request
+        userId: identity?.userId ?? null,
+    };
     const baseContext: PolicyContext<Context> = {
         auth: buildPolicyAuth(
             // eslint-disable-next-line unicorn/no-null -- PolicyContext.auth.identity is a public `… | null` type, mirroring the middleware
@@ -367,8 +373,9 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
             { roles: isUpstreamCaller ? upstream?.roles : undefined, userId: identity === undefined ? upstream?.userId : identity?.userId },
             indexRolePermissions(input.roles),
         ),
-        // A caller other than ctx.auth's would otherwise reach the original caller's credentials through ctx.
-        ctx: (isUpstreamCaller || upstream === undefined ? (input.ctx ?? {}) : { ...input.ctx, auth: undefined }) as Context,
+        // A caller other than ctx.auth's gets an auth of its own, so a policy reading ctx.auth sees the
+        // selected caller rather than the original one's credentials.
+        ctx: (isUpstreamCaller || upstream === undefined ? (input.ctx ?? {}) : { ...input.ctx, auth: selectedAuth }) as Context,
     };
     const tablePolicies = policies.filter((policy) => policy.table === table);
 
