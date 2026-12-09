@@ -127,15 +127,16 @@ For the slice the user approved:
 3. Fix every error `lunora verify` reports before going on. If an error code
    is unfamiliar, look it up with the MCP `lunora_explain_error` tool or at
    https://lunora.sh/docs/errors.
-4. Where it helps, exercise the slice against the local server. Start it with
-   `lunora dev --background --local`, which returns once the server is ready
-   and prints its URL. Before calling anything, list every place the dev
-   worker can reach real data and confirm each one is local or sandbox:
+4. Where it helps, exercise the slice against the local server. Before
+   starting it (dev runs codegen hooks such as `postcodegen` first), list every
+   place the project can reach real data and confirm each one is local or
+   sandbox:
    `remote` in `lunora.config` and `LUNORA_REMOTE` (a Vite dev server ignores
    `--local`), any binding marked `remote: true` in the Wrangler config,
    Hyperdrive or other database connection strings, and storage URLs and
    signing keys. If any of them names a live resource, or you cannot tell,
-   stop and ask the user. If it reports reusing a server that was already
+   stop and ask the user. Then start it with `lunora dev --background --local`,
+   which returns once the server is ready and prints its URL. If it reports reusing a server that was already
    running, ask the user whether that one is local before calling it. Then run
    `lunora run <module>:<fn> --url <that URL> --args '{…}'`. For a protected
    function, check that a call without the right identity is refused too.
@@ -156,9 +157,10 @@ storage, or `storageColumns` in the mapping): `--verify` refuses those without
 it. If the app is leaving Firebase or Supabase Auth, put the user export in the
 dump and name it in the mapping's `auth` block before the first real run;
 `require-empty` refuses a second run once the tables hold rows. Against the
-local server's URL, run it twice, after the step 4 check that nothing the
-dev worker reaches is live: `require-empty` checks the tables, not where they
-are, and large files upload to whatever signed URL the worker returns.
+local server's URL, run it twice, repeating the step 4 check just before the
+real import (a reload can pick up changed bindings): `require-empty` checks
+the tables, not where they are, and large files upload to whatever signed URL
+the worker returns.
 
 1. `lunora import <dump> --url <dev URL> [flags] --dry-run` to see what it would write.
 2. `lunora import <dump> --url <dev URL> [flags] --mode require-empty --verify`, which
