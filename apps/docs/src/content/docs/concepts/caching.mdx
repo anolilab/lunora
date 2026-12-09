@@ -226,8 +226,8 @@ See [`@lunora/server`](/docs/packages/server) for the full surface.
     **No single-flight.** Two callers that miss at the same instant both run `compute`; the unique index on the key means one result is stored rather than two
     rows appearing, but the work was done twice. Preventing that needs a lock held across an arbitrarily long external call, whose own failure mode — a crashed
     holder wedging the key — is worse than a cold start being paid twice. If you genuinely need the stampede guard, wrap the `wrap` call in
-    [`defineLock`](/docs/concepts/actions#running-one-at-a-time)'s `run`: the losing callers get `{ ran: false }` at once instead of computing, and a crashed
-    holder's lease expires after its `ttlMs`.
+    [`defineLock`](/docs/concepts/actions#running-one-at-a-time)'s `run`: the losing callers get `{ ran: false }` at once instead of computing, so they skip
+    the cache lookup too and get no value even when one is already stored; read the cache first if they need it. A crashed holder's lease expires after its `ttlMs`.
 </Callout>
 
 <Callout type="info">

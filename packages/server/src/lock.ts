@@ -50,12 +50,12 @@ const LOCK_TABLE: "lock_leases" = `${LOCK_KEY}_${LOCK_BARE_TABLE}`;
 /** The slice of an index-range builder the lock uses; the real `ctx.db` query builder is assignable. */
 interface LockIndexRange {
     eq: (field: string, value: unknown) => LockIndexRange;
+    lte: (field: string, value: unknown) => LockIndexRange;
 }
 
 /** The slice of a `ctx.db` table query the lock uses. */
 interface LockQuery {
     first: () => Promise<Record<string, unknown> | null>;
-    order: (direction: "asc" | "desc") => LockQuery;
     take: (limit: number) => Promise<Record<string, unknown>[]>;
     withIndex: (indexName: string, range?: (q: LockIndexRange) => LockIndexRange) => LockQuery;
 }
@@ -146,9 +146,12 @@ const REAP_BATCH = 8;
  */
 const reapExpired = async (context: LockContext): Promise<void> => {
     const now = Date.now();
-    const oldest = await context.db.query(LOCK_TABLE).withIndex("byExpiresAt").order("asc").take(REAP_BATCH);
+    // The range keeps live leases out of the read: every row read counts against the caller's budget.
+    const expired = await context.db
+        .query(LOCK_TABLE)
+        .withIndex("byExpiresAt", (q) => q.lte("expiresAt", now))
+        .take(REAP_BATCH);
 
-    const expired = oldest.filter((row) => (row["expiresAt"] as number) <= now);
     // allSettled, not all: `run` must not return while a sibling delete is still in flight.
     const results = await Promise.allSettled(expired.map(async (row) => deleteLease(context, row["_id"] as LeaseId)));
     const failure = results.find((result) => result.status === "rejected");

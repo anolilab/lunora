@@ -468,7 +468,7 @@ that miss at the same instant both run `fn`; the unique index on the key means o
 result is stored rather than two rows appearing. Preventing the duplicate work
 needs a lock held across an arbitrarily long external call, whose own failure mode
 — a crashed holder wedging the key — is worse than a cold start being paid twice.
-When you need it anyway, wrap the call in [`defineLock`](#definelock)'s `run`.
+When you need it anyway, wrap the call in [`defineLock`](#definelock)'s `run`. A caller that loses the lock gets `{ ran: false }` without reading the cache, even when a value is stored.
 
 A result over `maxValueBytes` (512 KB by default) is returned to the caller but
 not stored, so a large answer costs a cache miss rather than a failed action.

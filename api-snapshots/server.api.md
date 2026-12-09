@@ -7116,6 +7116,7 @@ type LoadedRelations<DM, REL extends Record<keyof DM, object>, T extends keyof D
 ```ts
 interface LockIndexRange {
     eq: (field: string, value: unknown) => LockIndexRange;
+    lte: (field: string, value: unknown) => LockIndexRange;
 }
 ```
 
@@ -7124,7 +7125,6 @@ interface LockIndexRange {
 ```ts
 interface LockQuery {
     first: () => Promise<Record<string, unknown> | null>;
-    order: (direction: "asc" | "desc") => LockQuery;
     take: (limit: number) => Promise<Record<string, unknown>[]>;
     withIndex: (indexName: string, range?: (q: LockIndexRange) => LockIndexRange) => LockQuery;
 }
