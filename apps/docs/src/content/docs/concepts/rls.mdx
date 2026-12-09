@@ -333,8 +333,10 @@ A few cases to know:
   admit every row or none (`true`, `allowAll()`, `deny()`, `in: []`), and
   otherwise `decision: "filter"` with the effective `filter` predicate the
   caller's reads are narrowed by; `filter` is set only for that decision. A read that uses a
-  relation predicate also returns `filter`, because only the store can resolve
-  it, unless a read policy without one already matches the row.
+  relation predicate also returns `filter`, because only the SQL read
+  (`findMany` and friends) resolves it, unless the row's own columns already
+  decide it. The `query()` wrapper checks the predicate against the row alone, so
+  it drops a row that only a related record admits.
 - A table no policy names is allowed: this `rls()` step does not guard it. On a
   schema with `.rls("required")` the schema guard still refuses such a table, and
   a read of a table with no read policy. A table that

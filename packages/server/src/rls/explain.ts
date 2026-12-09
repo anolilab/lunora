@@ -417,6 +417,10 @@ const traceWrite = <Context>(
     return evaluated;
 };
 
+/** `ctx` with `auth` replaced; its other properties are copied as descriptors, so no getter runs before a policy reads it. */
+const withAuth = (context: object, auth: AuthLike): object =>
+    Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(context), auth: { configurable: true, enumerable: true, value: auth, writable: true } });
+
 /**
  * Explain an RLS decision: which policies applied to `(table, operation)`, what
  * each decided, and the final verdict with its reason. Pure and synchronous —
@@ -446,13 +450,12 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
         // eslint-disable-next-line unicorn/no-null -- the anonymous caller's userId is null, as on a request
         userId: identity?.userId ?? null,
     };
+    const callerAuth: AuthLike = isUpstreamCaller ? { ...upstream, ...selectedAuth } : selectedAuth;
     const baseContext: PolicyContext<Context> = {
         auth: policyAuth,
         // A policy reading ctx.auth sees the selected caller: a different caller gets an auth of
         // its own, and ctx.auth's own caller keeps its roles under the selected user id and claims.
-        ctx: (upstream === undefined || identity === undefined
-            ? (input.ctx ?? {})
-            : { ...input.ctx, auth: isUpstreamCaller ? { ...upstream, ...selectedAuth } : selectedAuth }) as Context,
+        ctx: (upstream === undefined || identity === undefined ? (input.ctx ?? {}) : withAuth(input.ctx as object, callerAuth)) as Context,
     };
     const tablePolicies = policies.filter((policy) => policy.table === table);
 

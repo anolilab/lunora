@@ -236,6 +236,31 @@ describe("explainAccess", () => {
         ).toBe(true);
     });
 
+    it("leaves the other ctx getters unread when it replaces ctx.auth", () => {
+        expect.assertions(1);
+
+        let read = false;
+        const ctx = {
+            auth: { userId: "root" },
+            get payments(): never {
+                read = true;
+
+                throw new Error("payments not configured");
+            },
+        };
+
+        explainAccess({
+            ctx,
+            identity: { userId: "ada" },
+            operation: "delete",
+            policies: definePolicies([adminDelete]),
+            row: { ownerId: "linus" },
+            table: "docs",
+        });
+
+        expect(read).toBe(false);
+    });
+
     it("takes the caller's user id from ctx.auth when no identity is given", () => {
         expect.assertions(1);
 
@@ -635,6 +660,40 @@ describe("explainAccess", () => {
         ]);
 
         expect(explainAccess({ operation: "read", policies, row: { title: "HELLO" }, table: "docs" }).decision).toBe("filter");
+    });
+
+    it("folds only ASCII letters for contains where SQL reads the predicate, as SQLite's lower() does", () => {
+        expect.assertions(2);
+
+        const withTerm = (term: string) =>
+            definePolicies([
+                definePolicy({
+                    on: "read",
+                    table: "docs",
+                    when: () => {
+                        return { members: { some: { userId: "ada" } }, title: { contains: term } };
+                    },
+                }),
+            ]);
+
+        expect(explainAccess({ operation: "read", policies: withTerm("Σ hello"), row: { title: "ΟΣ HELLO" }, table: "docs" }).decision).toBe("filter");
+        expect(explainAccess({ operation: "read", policies: withTerm("σ"), row: { title: "ΟΣ" }, table: "docs" }).decision).toBe("deny");
+    });
+
+    it("reads a number cell as text for contains where SQL reads the predicate", () => {
+        expect.assertions(1);
+
+        const policies = definePolicies([
+            definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { members: { some: { userId: "ada" } }, score: { contains: "42" } };
+                },
+            }),
+        ]);
+
+        expect(explainAccess({ operation: "read", policies, row: { score: 42 }, table: "docs" }).decision).toBe("filter");
     });
 
     it("reads NOT of a missing predicate as matching no row", () => {

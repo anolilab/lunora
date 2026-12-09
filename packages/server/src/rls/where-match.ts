@@ -232,6 +232,11 @@ const matchesInList = (documentValue: unknown, list: ReadonlyArray<unknown>): Te
  * Evaluate the membership + text comparators (`in`/`notIn`/`contains`/`isNull`)
  * of an operator bag.
  */
+const ASCII_UPPER = /[A-Z]/gu;
+
+/** SQLite's `lower()`: only ASCII letters fold, so `Σ` stays as it is. */
+const foldAscii = (text: string): string => text.replaceAll(ASCII_UPPER, (letter) => letter.toLowerCase());
+
 const matchesMembershipOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>, foldCase: boolean): Ternary => {
     let result: Ternary = TRUE;
 
@@ -250,12 +255,13 @@ const matchesMembershipOperators = (field: string, documentValue: unknown, opera
 
         // `instr(lower(col), lower(?)) > 0` is UNKNOWN on a NULL cell like every
         // other comparison — `instr` propagates the NULL and `NULL > 0` is UNKNOWN.
-        const isText = typeof documentValue === "string" && typeof needle === "string";
-        // With `foldCase` the verdict stands for SQL, which folds case (ASCII only, so a miss that
-        // differs in case alone is left open rather than guessed).
-        const caseOnlyMiss = foldCase && isText && !documentValue.includes(needle) && documentValue.toLowerCase().includes(needle.toLowerCase());
+        // With `foldCase` the verdict stands for SQL, whose lower() folds ASCII letters only and
+        // reads a number cell as its text.
+        const cell = foldCase && (typeof documentValue === "number" || typeof documentValue === "bigint") ? String(documentValue) : documentValue;
+        const isText = typeof cell === "string" && typeof needle === "string";
+        const found = isText && (foldCase ? foldAscii(cell).includes(foldAscii(needle)) : cell.includes(needle));
 
-        result = isSqlNull(documentValue) || caseOnlyMiss ? kleeneAnd(result, UNKNOWN) : kleeneAnd(result, ternaryOf(isText && documentValue.includes(needle)));
+        result = isSqlNull(documentValue) ? kleeneAnd(result, UNKNOWN) : kleeneAnd(result, ternaryOf(found));
     }
 
     if ("isNull" in operators) {
