@@ -55,10 +55,12 @@ Scaffolded projects gitignore `lunora/_generated/`; never hand-edit it.
   `.global()` dataset onto it: `lunora-setup-hyperdrive-global`
 - Building a reusable capability (registry item or `@lunora/*` package):
   `lunora-create-package`
-- Schema/data migrations: `lunora-migration-helper`
+- Schema/data migrations inside a Lunora app: `lunora-migration-helper`
+- Porting an app from Convex, Firebase or Supabase to Lunora: `lunora-migrate`
 - Deploying (wrangler, bindings, secrets, the drift gate): `lunora-deploy`
 - Slow queries, scans, write conflicts: `lunora-performance-audit`
 - Launch readiness, surprise Cloudflare bills, public routes reaching paid products: `lunora-cloudflare-audit`
+- A suspected Lunora bug to report upstream (repro app + issue draft): `lunora-report-bug`
 
 ### Reviewing existing `lunora/` code
 
