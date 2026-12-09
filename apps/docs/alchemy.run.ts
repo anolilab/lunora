@@ -64,7 +64,7 @@ export default Stack(
 
         // `vite build` with alchemy's Cloudflare plugin injected (vite.config.ts stands its own
         // one down). The package pages, error reference and OG images are generated before the
-        // deploy by `pnpm run prebuild`, which the workflow runs. The binding names match
+        // deploy by `pnpm run generate:content`, which the workflow runs. The binding names match
         // src/declarations.d.ts, which __tests__/worker-bindings.test.ts checks.
         const site = yield* Website.Vite("Website", {
             name: production ? "lunora-docs" : `lunora-docs-${stage}`,
