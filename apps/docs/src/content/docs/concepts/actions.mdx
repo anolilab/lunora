@@ -132,8 +132,9 @@ fires at an absolute time. Both return a job id you can later `ctx.scheduler.can
 ## Running one at a time
 
 Two overlapping runs of a rebuild, an import or a paid API sweep waste money or
-corrupt state outside the database. Mutations never need this, because the
-shard already runs them one after another. For an action, `defineLock` from
+corrupt state outside the database. A mutation's transaction never needs this,
+because the shard runs mutation transactions one after another; work a mutation
+schedules to run after its commit is outside that order. For an action, `defineLock` from
 `@lunora/server` adds a lease table and a `run` helper.
 
 ```ts title="lunora/lock.ts"
