@@ -16,7 +16,7 @@ import type { AuthLike } from "./middleware";
 import { buildPolicyAuth, computeReadBaseWhere, evaluateWrite, evaluateWritePolicy, indexRolePermissions, matchesWhere } from "./middleware";
 import { isDeny } from "./predicates";
 import type { Policy, PolicyContext, PolicyDecision, PolicyOperation, Role, WhereInput } from "./types";
-import { containsRelationPredicate } from "./where-match";
+import { containsRelationPredicate, provesWhere } from "./where-match";
 
 /**
  * The caller to explain a decision for. Roles are deliberately not a field:
@@ -107,8 +107,14 @@ const explainReadPolicy = (decision: PolicyDecision, row: Record<string, unknown
         return { reason: "returned deny(), which matches no row", verdict: "deny" };
     }
 
+    if (Object.keys(decision).length === 0) {
+        return { reason: "returned allowAll(): reads are unrestricted", verdict: "allow" };
+    }
+
     if (containsRelationPredicate(decision)) {
-        return { reason: "relation predicate: resolved by the store, not against a single row", verdict: "filter" };
+        return row !== undefined && provesWhere(row, decision)
+            ? { reason: "row matches the predicate whatever its relation predicates resolve to", verdict: "allow" }
+            : { reason: "relation predicate: resolved by the store, not against a single row", verdict: "filter" };
     }
 
     if (row === undefined) {
@@ -176,14 +182,15 @@ const decideRead = <Context>(
         return { decision: "deny", reason: "no read policy granted access, so the table fails closed" };
     }
 
-    if (row !== undefined && containsRelationPredicate(baseWhere)) {
-        // Read policies OR, so a column-only branch that matches grants the row
-        // whatever the relation branches resolve to; only the store can say no.
-        const branches = Object.keys(baseWhere).length === 1 && Array.isArray(baseWhere.OR) ? baseWhere.OR : [baseWhere];
+    // The middleware adds no predicate for an empty filter (`allowAll()`).
+    if (Object.keys(baseWhere).length === 0) {
+        return { decision: "allow", reason: "the read policies impose no restriction" };
+    }
 
-        if (branches.some((branch) => !containsRelationPredicate(branch) && matchesWhere(row, branch))) {
-            return { decision: "allow", reason: "the row matches a read policy" };
-        }
+    // A column branch that matches grants the row whatever the relation
+    // branches beside it resolve to; only the store can resolve those.
+    if (row !== undefined && containsRelationPredicate(baseWhere) && provesWhere(row, baseWhere)) {
+        return { decision: "allow", reason: "the row matches a read policy" };
     }
 
     if (row === undefined || containsRelationPredicate(baseWhere)) {

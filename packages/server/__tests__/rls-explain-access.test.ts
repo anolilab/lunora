@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { definePermission, definePolicies, definePolicy, defineRole } from "../src/rls/define";
 import { explainAccess } from "../src/rls/explain";
-import { deny } from "../src/rls/predicates";
+import { allowAll, deny } from "../src/rls/predicates";
+import { expectPolicy } from "../src/rls/testing";
 
 const ownerRead = definePolicy({
     on: "read",
@@ -256,5 +257,40 @@ describe("explainAccess", () => {
         });
 
         expect(explanation.reason).toMatch(/pre-image only/);
+    });
+
+    it("grants a row a nested column branch proves beside a relation branch", () => {
+        expect.assertions(2);
+
+        const nested = definePolicy({
+            on: "read",
+            table: "docs",
+            when: ({ auth }) => {
+                return { OR: [{ ownerId: auth.userId }, { team: { is: { open: true } } }] };
+            },
+        });
+        const policies = definePolicies([nested, publishedRead]);
+        const explanation = explainAccess({
+            identity: { userId: "ada" },
+            operation: "read",
+            policies,
+            row: { ownerId: "ada", published: false },
+            table: "docs",
+        });
+
+        expect(explanation).toMatchObject({ decision: "allow", matched: [0] });
+        expect(expectPolicy(policies).as({ userId: "ada" }).cannot("read", "docs", { ownerId: "ada", published: false })).toBe(false);
+    });
+
+    it("reports an allowAll() read policy as unrestricted, not as a filter", () => {
+        expect.assertions(1);
+
+        const explanation = explainAccess({
+            operation: "read",
+            policies: definePolicies([definePolicy({ on: "read", table: "docs", when: () => allowAll() })]),
+            table: "docs",
+        });
+
+        expect(explanation).toMatchObject({ allowed: true, decision: "allow" });
     });
 });

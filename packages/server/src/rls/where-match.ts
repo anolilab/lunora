@@ -396,15 +396,28 @@ const containsRelationPredicate = (where: WhereInput): boolean =>
 /**
  * Evaluate one `WhereInput` node to a {@link Ternary}. Every key is a clause and
  * the clauses are ANDed, which is what the compiler's `compileNode` does.
+ *
+ * With `relationsUnknown`, a relation predicate (which only the store can
+ * resolve) evaluates to UNKNOWN, so a TRUE result holds however the relations
+ * resolve.
  */
-const evaluateWhere = (document: Record<string, unknown>, where: WhereInput): Ternary => {
+const evaluateWhere = (document: Record<string, unknown>, where: WhereInput, relationsUnknown = false): Ternary => {
     let result: Ternary = TRUE;
 
     for (const key of Object.keys(where)) {
         const value = where[key];
 
         if (isCombinatorKey(key)) {
-            result = kleeneAnd(result, matchesCombinator(document, key, value, evaluateWhere));
+            result = kleeneAnd(
+                result,
+                matchesCombinator(document, key, value, (branchDocument, branch) => evaluateWhere(branchDocument, branch, relationsUnknown)),
+            );
+
+            continue;
+        }
+
+        if (relationsUnknown && isRelationPredicate(value)) {
+            result = kleeneAnd(result, UNKNOWN);
 
             continue;
         }
@@ -446,4 +459,11 @@ const evaluateWhere = (document: Record<string, unknown>, where: WhereInput): Te
  */
 const matchesWhere = (document: Record<string, unknown>, where: WhereInput): boolean => evaluateWhere(document, where) === TRUE;
 
-export { containsRelationPredicate, matchesWhere };
+/**
+ * `true` when `document` matches `where` whatever its relation predicates
+ * resolve to. Lets a read explanation grant a row a column branch already
+ * proves, without resolving the relation branches beside it.
+ */
+const provesWhere = (document: Record<string, unknown>, where: WhereInput): boolean => evaluateWhere(document, where, true) === TRUE;
+
+export { containsRelationPredicate, matchesWhere, provesWhere };

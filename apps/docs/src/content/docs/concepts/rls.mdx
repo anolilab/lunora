@@ -38,6 +38,9 @@ uses the return value to decide access:
 | `false`        | The table matches **zero** rows.                                           | The operation throws `FORBIDDEN`.                                             |
 | `undefined`    | This policy opts out (useful when branching on roles).                     | Opts out; when every policy for the op opts out, the write is denied.         |
 
+An `update` policy that opts out of the current row is still run on the patched
+row, and denies the update if it refuses that row.
+
 The `on` operations are `read` (covers `get` / `findFirst` / `findMany` /
 `query` / `count`), `insert`, `update`, and `delete`. A `WhereInput` predicate
 uses the same operator set as the query compiler:
