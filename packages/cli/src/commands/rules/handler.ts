@@ -58,6 +58,9 @@ const listBundledSkills = (skillsDirectory: string): string[] =>
  */
 const MANAGED_END_MARKER = "<!-- END lunora-managed";
 
+/** The marker as a whole word: a longer name such as `END lunora-managed-by-team` is another comment. */
+const MANAGED_END_LINE = /^<!-- END lunora-managed(?:[\s:]|-->)/u;
+
 /** A Markdown fence opener or closer: up to three spaces, then three or more backticks or tildes. */
 const FENCE_DELIMITER = /^ {0,3}(`{3,}|~{3,})/u;
 
@@ -84,7 +87,7 @@ const managedPartEnd = (text: string): number | undefined => {
             line.trim() === delimiter
         ) {
             fence = undefined;
-        } else if (fence === undefined && line.startsWith(MANAGED_END_MARKER) && line.trimEnd().endsWith("-->")) {
+        } else if (fence === undefined && MANAGED_END_LINE.test(line) && line.trimEnd().endsWith("-->")) {
             return offset + line.length;
         }
 

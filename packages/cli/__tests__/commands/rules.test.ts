@@ -126,6 +126,20 @@ describe("lunora rules", () => {
         expect(readFileSync(routerFile, "utf8")).toBe(legacy);
     });
 
+    it("install does not take a longer comment name for the marker", () => {
+        expect.assertions(1);
+
+        const routerFile = join(workdir, ".agents", "skills", "lunora", "SKILL.md");
+        const legacy = "OLD ROUTER\n<!-- END lunora-managed-by-team -->\nTeam notes.\n";
+
+        mkdirSync(join(workdir, ".agents", "skills", "lunora"), { recursive: true });
+        writeFileSync(routerFile, legacy, "utf8");
+
+        runRulesInstall({ cwd: workdir, logger: captureLogger().logger });
+
+        expect(readFileSync(routerFile, "utf8")).toBe(legacy);
+    });
+
     it("install leaves a router alone whose marker appears only in an indented example or inside a longer fence", () => {
         expect.assertions(2);
 
