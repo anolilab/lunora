@@ -92,9 +92,37 @@ describe("lunora rules", () => {
 
         expect(result.installed).toContain("lunora");
         expect(merged).not.toContain("STALE ROUTER");
-        expect(merged).toBe(
-            `${bundled.slice(0, bundled.indexOf(MANAGED_END_MARKER) + MANAGED_END_MARKER.length)}\n\nMy team's note: always run lunora verify.\n`,
-        );
+        expect(merged).toBe(`${bundled.slice(0, bundled.indexOf("\n", bundled.indexOf(MANAGED_END_MARKER)))}\n\nMy team's note: always run lunora verify.\n`);
+    });
+
+    it("install still refreshes a router whose marker line was worded differently", () => {
+        expect.assertions(2);
+
+        const routerDirectory = join(workdir, ".agents", "skills", "lunora");
+        const routerFile = join(routerDirectory, "SKILL.md");
+
+        mkdirSync(routerDirectory, { recursive: true });
+        writeFileSync(routerFile, "STALE ROUTER\n<!-- END lunora-managed: an older wording of this line -->\nMy note.\n", "utf8");
+
+        runRulesInstall({ cwd: workdir, logger: captureLogger().logger });
+
+        const merged = readFileSync(routerFile, "utf8");
+
+        expect(merged).not.toContain("STALE ROUTER");
+        expect(merged.endsWith("\nMy note.\n")).toBe(true);
+    });
+
+    it("install skips a directory sitting where the router file goes and installs the rest", () => {
+        expect.assertions(3);
+
+        mkdirSync(join(workdir, ".agents", "skills", "lunora", "SKILL.md"), { recursive: true });
+
+        const { logger, messages } = captureLogger();
+        const result = runRulesInstall({ cwd: workdir, logger });
+
+        expect(result.code).toBe(0);
+        expect(existsSync(join(workdir, ".agents", "skills", "lunora-deploy", "SKILL.md"))).toBe(true);
+        expect(messages.some((message) => message.includes("is not a file"))).toBe(true);
     });
 
     it("install leaves a router without the marker alone and says how to refresh it", () => {

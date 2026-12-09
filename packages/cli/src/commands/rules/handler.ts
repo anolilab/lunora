@@ -51,31 +51,82 @@ const listBundledSkills = (skillsDirectory: string): string[] =>
     });
 
 /**
- * Closes the Lunora-managed part of a bundled file. A file that carries it (the router) is refreshed on
- * every install, keeping whatever the user wrote below the line: the router names every other skill, so
- * a copy frozen at its first install never routes to the skills added since.
+ * Starts the line that closes the Lunora-managed part of a bundled file. A file that carries it (the
+ * router) is refreshed on every install, keeping whatever the user wrote below that line: the router
+ * names every other skill, so a copy frozen at its first install never routes to the skills added since.
+ * Only this prefix is matched, so rewording the rest of the line does not strand installed routers.
  */
-const MANAGED_END_MARKER = "<!-- END lunora-managed: `lunora rules install` rewrites everything above this line. Put your own notes below it. -->";
+const MANAGED_END_MARKER = "<!-- END lunora-managed";
 
-/**
- * The bundled managed part plus the user's text after the marker in `existing`; `undefined` when
- * `existing` has no marker, so there is no telling Lunora's lines from the user's.
- */
-const mergeManagedFile = (bundled: string, existing: string): string | undefined => {
-    const bundledEnd = bundled.indexOf(MANAGED_END_MARKER);
-    const existingEnd = existing.indexOf(MANAGED_END_MARKER);
+/** Index just past the line holding {@link MANAGED_END_MARKER}, or `undefined` without one. */
+const managedPartEnd = (text: string): number | undefined => {
+    const marker = text.indexOf(MANAGED_END_MARKER);
 
-    if (existingEnd === -1) {
+    if (marker === -1) {
         return undefined;
     }
 
-    return bundled.slice(0, bundledEnd + MANAGED_END_MARKER.length) + existing.slice(existingEnd + MANAGED_END_MARKER.length);
+    const lineEnd = text.indexOf("\n", marker);
+
+    return lineEnd === -1 ? text.length : lineEnd;
+};
+
+/**
+ * The bundled managed part plus the user's text after the marker line in `existing`; `undefined` when
+ * `existing` has no marker, so there is no telling Lunora's lines from the user's.
+ */
+const mergeManagedFile = (bundled: string, existing: string): string | undefined => {
+    const existingEnd = managedPartEnd(existing);
+
+    if (existingEnd === undefined) {
+        return undefined;
+    }
+
+    return bundled.slice(0, managedPartEnd(bundled) ?? bundled.length) + existing.slice(existingEnd);
+};
+
+/**
+ * Refresh the managed part of an existing `to` from `from`, returning whether it was rewritten. Only
+ * a bundled file that carries {@link MANAGED_END_MARKER} is touched; an existing one without the
+ * marker, or something other than a file at its path, is reported in `warnings` and left as it is.
+ */
+const refreshManagedFile = (from: string, to: string, warnings: string[]): boolean => {
+    const bundled = readFileSync(from, "utf8");
+
+    if (!bundled.includes(MANAGED_END_MARKER)) {
+        return false;
+    }
+
+    if (!statSync(to).isFile()) {
+        warnings.push(`${to} is not a file, so it was left as it is.`);
+
+        return false;
+    }
+
+    const existing = readFileSync(to, "utf8");
+    const merged = mergeManagedFile(bundled, existing);
+
+    if (merged === undefined) {
+        warnings.push(
+            `${to} predates the managed block, so it was left as it is and may route to fewer skills than this release has; to replace only it, copy any notes of your own, delete the file and run the same "lunora rules install" command again (with the same --dir, if you gave one), then put the notes below the "END lunora-managed" line (--overwrite would also replace every other skill file you edited).`,
+        );
+
+        return false;
+    }
+
+    if (merged === existing) {
+        return false;
+    }
+
+    writeFileSync(to, merged);
+
+    return true;
 };
 
 /**
  * Recursively copy a skill directory's files into the destination, returning whether any file was
  * written. An existing file is kept unless `overwrite` is set, except for the managed part of a file
- * that carries {@link MANAGED_END_MARKER}; one without the marker is reported in `warnings`.
+ * that carries {@link MANAGED_END_MARKER} (see {@link refreshManagedFile}).
  */
 const copySkill = (source: string, destination: string, overwrite: boolean, warnings: string[]): boolean => {
     mkdirSync(destination, { recursive: true });
@@ -93,23 +144,7 @@ const copySkill = (source: string, destination: string, overwrite: boolean, warn
         }
 
         if (existsSync(to) && !overwrite) {
-            const bundled = readFileSync(from, "utf8");
-
-            if (!bundled.includes(MANAGED_END_MARKER)) {
-                continue;
-            }
-
-            const existing = readFileSync(to, "utf8");
-            const merged = mergeManagedFile(bundled, existing);
-
-            if (merged === undefined) {
-                warnings.push(
-                    `${to} predates the managed block, so it was left as it is and may route to fewer skills than this release has; to replace only it, copy any notes of your own, delete the file and run "lunora rules install" again, then put the notes below the "END lunora-managed" line (--overwrite would also replace every other skill file you edited).`,
-                );
-            } else if (merged !== existing) {
-                writeFileSync(to, merged);
-                wrote = true;
-            }
+            wrote = refreshManagedFile(from, to, warnings) || wrote;
 
             continue;
         }
@@ -207,7 +242,9 @@ const runRulesInstall = (options: RunRulesOptions): RunRulesResult => {
     }
 
     if (skipped.length > 0) {
-        options.logger.info(`Skipped ${String(skipped.length)} existing skill(s) (re-run with --overwrite to replace): ${skipped.join(", ")}.`);
+        options.logger.info(
+            `Kept ${String(skipped.length)} existing skill(s) as they are: ${skipped.join(", ")}. --overwrite replaces every file of every skill, edited or not.`,
+        );
     }
 
     for (const warning of warnings) {

@@ -42,13 +42,12 @@ The shipped set is a **router skill** (`lunora`) plus focused skills it delegate
 to: quickstart, functions, realtime, auth setup, package authoring, migrations,
 deploy, and performance auditing. The router's presence is what marks the rule
 set as installed, because every other skill is reachable through it.
-A plain `lunora rules install` keeps the other skills' files as they are, but
-rewrites the router above its `END lunora-managed` line so it routes to skills a
-newer release added; your own notes for it go below that line.
-
-`install` leaves files you have edited alone, so local customisation survives a
-reinstall unless you pass `--overwrite`. `lunora dev`, the Vite plugin, and the
-Studio all nudge you when the rules are missing.
+A plain `lunora rules install` keeps every other skill's existing files as they
+are. The router is the exception: install rewrites it above its `END lunora-managed`
+line so it routes to skills a newer release added, and keeps only what you wrote
+below that line. A router from before that line existed is left alone with a
+warning. `--overwrite` replaces every file of every skill. `lunora dev`, the Vite
+plugin, and the Studio all nudge you when the rules are missing.
 
 ## Agent mode
 
