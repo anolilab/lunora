@@ -129,8 +129,11 @@ For the slice the user approved:
    https://lunora.sh/docs/errors.
 4. Where it helps, exercise the slice against the local server. Start it with
    `lunora dev --background --local`, which returns once the server is ready
-   and prints its URL; `--local` keeps bindings local even when the config
-   asks for remote ones. If it reports reusing a server that was already
+   and prints its URL. `--local` keeps bindings local only on the CLI dev
+   server: in a Vite project the dev server ignores it and still uses remote
+   bindings when `lunora.config` sets `remote: true` or `LUNORA_REMOTE` is
+   set. Check both first; if either is on, stop and ask the user before
+   calling anything. If it reports reusing a server that was already
    running, ask the user whether that one is local before calling it. Then run
    `lunora run <module>:<fn> --url <that URL> --args '{…}'`. For a protected
    function, check that a call without the right identity is refused too.
