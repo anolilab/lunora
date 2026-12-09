@@ -417,9 +417,16 @@ const traceWrite = <Context>(
     return evaluated;
 };
 
-/** `ctx` with `auth` replaced; its other properties are copied as descriptors, so no getter runs before a policy reads it. */
+/**
+ * `ctx` with `auth` replaced; its other properties are copied as descriptors onto an object with
+ * the same prototype, so no getter runs before a policy reads it and one that does still finds
+ * the context's inherited members.
+ */
 const withAuth = (context: object, auth: AuthLike): object =>
-    Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(context), auth: { configurable: true, enumerable: true, value: auth, writable: true } });
+    Object.create(Object.getPrototypeOf(context) as object | null, {
+        ...Object.getOwnPropertyDescriptors(context),
+        auth: { configurable: true, enumerable: true, value: auth, writable: true },
+    }) as object;
 
 /**
  * Explain an RLS decision: which policies applied to `(table, operation)`, what

@@ -261,6 +261,37 @@ describe("explainAccess", () => {
         expect(read).toBe(false);
     });
 
+    it("keeps the ctx prototype, so a getter can call an inherited helper", () => {
+        expect.assertions(1);
+
+        class AppContext {
+            public auth = { userId: "root" };
+
+            public get owner(): string {
+                return this.resolveOwner();
+            }
+
+            private readonly ownerId = "ada";
+
+            public resolveOwner(): string {
+                return this.ownerId;
+            }
+        }
+
+        const viaGetter = definePolicy({ on: "delete", table: "docs", when: ({ ctx }) => (ctx as AppContext).owner === "ada" });
+
+        expect(
+            explainAccess({
+                ctx: new AppContext(),
+                identity: { userId: "ada" },
+                operation: "delete",
+                policies: definePolicies([viaGetter]),
+                row: {},
+                table: "docs",
+            }).allowed,
+        ).toBe(true);
+    });
+
     it("takes the caller's user id from ctx.auth when no identity is given", () => {
         expect.assertions(1);
 
@@ -694,6 +725,22 @@ describe("explainAccess", () => {
         ]);
 
         expect(explainAccess({ operation: "read", policies, row: { score: 42 }, table: "docs" }).decision).toBe("filter");
+    });
+
+    it("does not prove a contains match on a bigint cell, whose stored text SQL searches", () => {
+        expect.assertions(1);
+
+        const policies = definePolicies([
+            definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { OR: [{ members: { some: { userId: "ada" } } }, { score: { contains: "-42" } }] };
+                },
+            }),
+        ]);
+
+        expect(explainAccess({ operation: "read", policies, row: { score: -42n }, table: "docs" }).decision).toBe("filter");
     });
 
     it("reads NOT of a missing predicate as matching no row", () => {

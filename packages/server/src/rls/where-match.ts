@@ -255,13 +255,13 @@ const matchesMembershipOperators = (field: string, documentValue: unknown, opera
 
         // `instr(lower(col), lower(?)) > 0` is UNKNOWN on a NULL cell like every
         // other comparison — `instr` propagates the NULL and `NULL > 0` is UNKNOWN.
-        // With `foldCase` the verdict stands for SQL, whose lower() folds ASCII letters only and
-        // reads a number cell as its text.
-        const cell = foldCase && (typeof documentValue === "number" || typeof documentValue === "bigint") ? String(documentValue) : documentValue;
-        const isText = typeof cell === "string" && typeof needle === "string";
-        const found = isText && (foldCase ? foldAscii(cell).includes(foldAscii(needle)) : cell.includes(needle));
+        // With `foldCase` the verdict stands for SQL, whose lower() folds ASCII letters only. SQL
+        // searches a number cell in a text form of its own storage, so that match is left open.
+        const isText = typeof documentValue === "string" && typeof needle === "string";
+        const numberCell = foldCase && (typeof documentValue === "number" || typeof documentValue === "bigint");
+        const found = isText && (foldCase ? foldAscii(documentValue).includes(foldAscii(needle)) : documentValue.includes(needle));
 
-        result = isSqlNull(documentValue) ? kleeneAnd(result, UNKNOWN) : kleeneAnd(result, ternaryOf(found));
+        result = isSqlNull(documentValue) || numberCell ? kleeneAnd(result, UNKNOWN) : kleeneAnd(result, ternaryOf(found));
     }
 
     if ("isNull" in operators) {
