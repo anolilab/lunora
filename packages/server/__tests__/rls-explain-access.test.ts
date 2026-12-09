@@ -417,4 +417,74 @@ describe("explainAccess", () => {
 
         expect(explanation).toMatchObject({ allowed: true, decision: "allow" });
     });
+
+    it("does not match the row against a predicate a later policy's true makes irrelevant", () => {
+        expect.assertions(2);
+
+        const explanation = explainAccess({
+            operation: "read",
+            policies: definePolicies([
+                definePolicy({
+                    on: "read",
+                    table: "docs",
+                    when: () => {
+                        return { score: { gt: undefined } };
+                    },
+                }),
+                definePolicy({ on: "read", table: "docs", when: () => true }),
+            ]),
+            row: { score: 1 },
+            table: "docs",
+        });
+
+        expect(explanation.decision).toBe("allow");
+        expect(explanation.evaluated.map((evaluation) => evaluation.verdict)).toStrictEqual(["abstain", "allow"]);
+    });
+
+    it("hides ctx.auth from a caller other than ctx.auth's", () => {
+        expect.assertions(2);
+
+        const policies = definePolicies([
+            definePolicy<{ auth?: { userId?: string } }>({ on: "delete", table: "docs", when: ({ ctx }) => ctx.auth?.userId === "root" }),
+        ]);
+        const base = { ctx: { auth: { userId: "root" } }, operation: "delete" as const, policies, row: { ownerId: "linus" }, table: "docs" };
+
+        expect(explainAccess({ ...base, identity: { userId: "ada" } }).allowed).toBe(false);
+        expect(explainAccess({ ...base, identity: null }).allowed).toBe(false);
+    });
+
+    it("returns copies of the predicates, so editing an explanation changes no later request", () => {
+        expect.assertions(2);
+
+        const shared = { ownerId: { in: ["ada"] } };
+        const policies = definePolicies([definePolicy({ on: "read", table: "docs", when: () => shared })]);
+        const first = explainAccess({ operation: "read", policies, table: "docs" });
+
+        (first.filter as { ownerId: { in: string[] } }).ownerId.in.push("linus");
+        (first.evaluated[0]?.decision as { ownerId: { in: string[] } }).ownerId.in.push("linus");
+
+        expect(shared.ownerId.in).toStrictEqual(["ada"]);
+        expect(explainAccess({ operation: "read", policies, row: { ownerId: "linus" }, table: "docs" }).allowed).toBe(false);
+    });
+
+    it("judges read rules that match every row or none without a row", () => {
+        expect.assertions(2);
+
+        const always = definePolicies([
+            definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { NOT: deny() };
+                },
+            }),
+        ]);
+        const never = definePolicies([
+            definePolicy({ on: "read", table: "docs", when: () => deny() }),
+            definePolicy({ on: "read", table: "docs", when: () => deny() }),
+        ]);
+
+        expect(explainAccess({ operation: "read", policies: always, table: "docs" }).decision).toBe("allow");
+        expect(explainAccess({ operation: "read", policies: never, table: "docs" }).decision).toBe("deny");
+    });
 });

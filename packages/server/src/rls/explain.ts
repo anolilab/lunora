@@ -90,6 +90,54 @@ interface AccessExplanation {
 
 type WriteOperation = Exclude<PolicyOperation, "read">;
 
+/** Kleene AND over constant verdicts: `false` wins, then `undefined` (depends on the row). */
+const allOf = (results: ReadonlyArray<boolean | undefined>): boolean | undefined => {
+    if (results.includes(false)) {
+        return false;
+    }
+
+    return results.includes(undefined) ? undefined : true;
+};
+
+/** Kleene OR over constant verdicts: `true` wins, then `undefined` (depends on the row). */
+const anyOf = (results: ReadonlyArray<boolean | undefined>): boolean | undefined => {
+    if (results.includes(true)) {
+        return true;
+    }
+
+    return results.includes(undefined) ? undefined : false;
+};
+
+/**
+ * `true` when `where` matches every row and `false` when it matches none, whatever the row
+ * holds: `{}`, `deny()` and the `AND`/`OR`/`NOT` combinations of them. `undefined` as soon
+ * as a column or relation condition is involved, since only a row (or the store) decides those.
+ */
+const constantWhere = (where: WhereInput): boolean | undefined =>
+    allOf(
+        Object.keys(where).map((key) => {
+            const value = where[key];
+
+            if (key === "AND" || key === "OR") {
+                if (!Array.isArray(value)) {
+                    return undefined;
+                }
+
+                const branches = value.map((branch) => constantWhere(branch as WhereInput));
+
+                return key === "AND" ? allOf(branches) : anyOf(branches);
+            }
+
+            if (key === "NOT" && typeof value === "object" && value !== null) {
+                const inner = constantWhere(value as WhereInput);
+
+                return inner === undefined ? undefined : !inner;
+            }
+
+            return undefined;
+        }),
+    );
+
 const explainReadPolicy = (decision: PolicyDecision, row: Record<string, unknown> | undefined): Pick<PolicyEvaluation, "reason" | "verdict"> => {
     if (decision === undefined) {
         return { reason: "returned undefined (abstained)", verdict: "abstain" };
@@ -103,12 +151,20 @@ const explainReadPolicy = (decision: PolicyDecision, row: Record<string, unknown
         return { reason: "returned false", verdict: "deny" };
     }
 
-    if (isDeny(decision)) {
-        return { reason: "returned deny(), which matches no row", verdict: "deny" };
+    const constant = constantWhere(decision);
+
+    if (constant === false) {
+        return { reason: isDeny(decision) ? "returned deny(), which matches no row" : "returned a predicate that matches no row", verdict: "deny" };
     }
 
-    if (Object.keys(decision).length === 0) {
-        return { reason: "returned allowAll(): reads are unrestricted", verdict: "allow" };
+    if (constant === true) {
+        return {
+            reason:
+                Object.keys(decision).length === 0
+                    ? "returned allowAll(): reads are unrestricted"
+                    : "returned a predicate that matches every row: reads are unrestricted",
+            verdict: "allow",
+        };
     }
 
     if (containsRelationPredicate(decision)) {
@@ -167,18 +223,6 @@ const explainWritePolicy = <Context>(
         : { decision, reason: "the row does not match the predicate", verdict: "deny" };
 };
 
-/** `{}`, or combinators that reduce to it whatever the row holds: `{ OR: [{}, …] }`, `{ AND: [{}] }`. */
-const matchesEveryRow = (where: WhereInput): boolean =>
-    Object.keys(where).every((key) => {
-        const value = where[key];
-
-        if (key === "OR") {
-            return Array.isArray(value) && value.some((branch) => matchesEveryRow(branch as WhereInput));
-        }
-
-        return key === "AND" && Array.isArray(value) && value.every((branch) => matchesEveryRow(branch as WhereInput));
-    });
-
 const decideRead = <Context>(
     policies: ReadonlyArray<Policy<Context>>,
     context: PolicyContext<Context>,
@@ -190,12 +234,14 @@ const decideRead = <Context>(
         return { decision: "allow", reason: "a read policy returned true, so reads are unrestricted" };
     }
 
-    if (isDeny(baseWhere)) {
-        return { decision: "deny", reason: "no read policy granted access, so the table fails closed" };
+    const constant = constantWhere(baseWhere);
+
+    if (constant === false) {
+        return { decision: "deny", reason: "no read policy admits any row, so the table fails closed" };
     }
 
     // An `allowAll()` policy, alone or ORed beside others, lets every row through.
-    if (matchesEveryRow(baseWhere)) {
+    if (constant === true) {
         return { decision: "allow", reason: "the read policies impose no restriction" };
     }
 
@@ -247,20 +293,34 @@ const decideWrite = <Context>(
 type Applicable<Context> = ReadonlyArray<{ index: number; policy: Policy<Context> }>;
 
 const traceRead = <Context>(applicable: Applicable<Context>, context: PolicyContext<Context>, row: Record<string, unknown> | undefined): PolicyEvaluation[] => {
-    const evaluated: PolicyEvaluation[] = [];
+    const decisions: { decision: PolicyDecision; index: number }[] = [];
 
+    // The request stops at the first unrestricted grant; so does the trace.
     for (const { index, policy } of applicable) {
         const decision = policy.when(context);
 
-        evaluated.push({ decision, index, ...explainReadPolicy(decision, row) });
+        decisions.push({ decision, index });
 
-        // The request stops at the first unrestricted grant; so does the trace.
         if (decision === true) {
             break;
         }
     }
 
-    return evaluated;
+    const grant = decisions.at(-1);
+
+    // A request with an unrestricted grant never evaluates the predicates before it, so
+    // neither does the trace: matching one could throw where the request would not.
+    if (grant?.decision === true) {
+        return decisions.map(({ decision, index }) =>
+            decision === true || index === grant.index
+                ? { decision, index, ...explainReadPolicy(decision, row) }
+                : { decision, index, reason: `not applied: policy #${String(grant.index)} returned true, so reads are unrestricted`, verdict: "abstain" },
+        );
+    }
+
+    return decisions.map(({ decision, index }) => {
+        return { decision, index, ...explainReadPolicy(decision, row) };
+    });
 };
 
 const traceWrite = <Context>(
@@ -307,7 +367,8 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
             { roles: isUpstreamCaller ? upstream?.roles : undefined, userId: identity === undefined ? upstream?.userId : identity?.userId },
             indexRolePermissions(input.roles),
         ),
-        ctx: (input.ctx ?? {}) as Context,
+        // A caller other than ctx.auth's would otherwise reach the original caller's credentials through ctx.
+        ctx: (isUpstreamCaller || upstream === undefined ? (input.ctx ?? {}) : { ...input.ctx, auth: undefined }) as Context,
     };
     const tablePolicies = policies.filter((policy) => policy.table === table);
 
@@ -340,12 +401,17 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
         outcome = decideWrite(tablePolicies, operation, context, nextRow, evaluated);
     }
 
+    // Copies, not the policies' own objects: a `when` may return one shared predicate, and an
+    // edit to the explanation must not change what later requests read.
     return {
         allowed: outcome.decision === "allow",
         denied: evaluated.filter((evaluation) => evaluation.verdict === "deny").map((evaluation) => evaluation.index),
-        evaluated,
+        evaluated: evaluated.map((evaluation) => {
+            return { ...evaluation, decision: structuredClone(evaluation.decision) };
+        }),
         matched: evaluated.filter((evaluation) => evaluation.verdict === "allow").map((evaluation) => evaluation.index),
         ...outcome,
+        ...(outcome.filter === undefined ? {} : { filter: structuredClone(outcome.filter) }),
     };
 };
 
