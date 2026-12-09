@@ -348,7 +348,9 @@ A few cases to know:
   `.use(rls(...))` steps needs every step to allow, so explain each one.
 
 `expectPolicy`'s `can(...)` is `explainAccess(...).allowed`, so a test and
-an explanation always give the same answer.
+an explanation always give the same answer. When the answer depends on a
+relation predicate only the store resolves (`decision: "filter"`), `can` and
+`cannot` throw rather than guess; test that read against a store.
 
 ## See also
 

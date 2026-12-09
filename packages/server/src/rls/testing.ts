@@ -82,8 +82,8 @@ export interface PolicyAssertion {
 export const expectPolicy = <Context = unknown>(policies: ReadonlyArray<Policy<Context>>, options: ExpectPolicyOptions<Context> = {}): PolicyAssertion => {
     return {
         as: (identity) => {
-            const can = (op: PolicyOperation, table: string, row?: Record<string, unknown>, nextRow?: Record<string, unknown>): boolean =>
-                explainAccess({
+            const can = (op: PolicyOperation, table: string, row?: Record<string, unknown>, nextRow?: Record<string, unknown>): boolean => {
+                const explanation = explainAccess({
                     ctx: options.ctx,
                     identity,
                     nextRow,
@@ -95,7 +95,16 @@ export const expectPolicy = <Context = unknown>(policies: ReadonlyArray<Policy<C
                     // explain would report a filter instead of a yes/no.
                     row: op === "read" ? (row ?? {}) : row,
                     table,
-                }).allowed;
+                });
+
+                // A relation predicate is resolved by the store, so neither answer is
+                // known here; a yes/no would let a denial test pass on a visible row.
+                if (explanation.decision === "filter") {
+                    throw new Error(`expectPolicy cannot decide ${op} on "${table}": ${explanation.reason}; test it against a store`);
+                }
+
+                return explanation.allowed;
+            };
 
             return {
                 can,

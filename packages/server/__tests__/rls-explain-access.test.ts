@@ -210,6 +210,20 @@ describe("explainAccess", () => {
         expect(explanation.allowed).toBe(true);
     });
 
+    it("takes the caller's user id from ctx.auth when no identity is given", () => {
+        expect.assertions(1);
+
+        const explanation = explainAccess({
+            ctx: { auth: { userId: "ada" } },
+            operation: "update",
+            policies: definePolicies([ownerUpdate]),
+            row: { ownerId: "ada" },
+            table: "docs",
+        });
+
+        expect(explanation.allowed).toBe(true);
+    });
+
     it("grants a row a column-only read policy matches beside a relation policy", () => {
         expect.assertions(1);
 
@@ -231,6 +245,25 @@ describe("explainAccess", () => {
         });
 
         expect(explanation.decision).toBe("allow");
+    });
+
+    it("refuses to answer for a read only the store's relation lookup decides", () => {
+        expect.assertions(2);
+
+        const harness = expectPolicy(
+            definePolicies([
+                definePolicy({
+                    on: "read",
+                    table: "docs",
+                    when: () => {
+                        return { team: { is: { open: true } } };
+                    },
+                }),
+            ]),
+        ).as({ userId: "ada" });
+
+        expect(() => harness.cannot("read", "docs", { ownerId: "linus" })).toThrow(/test it against a store/);
+        expect(() => harness.can("read", "docs", { ownerId: "linus" })).toThrow(/test it against a store/);
     });
 
     it("attributes a read denial to a policy that returned deny()", () => {

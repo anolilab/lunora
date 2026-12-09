@@ -289,14 +289,14 @@ const traceWrite = <Context>(
  */
 const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): AccessExplanation => {
     const { operation, policies, table } = input;
-    // Roles an upstream middleware put on the procedure context reach a request's
-    // policies too, so they reach the explanation the same way.
+    // The roles and user id an upstream middleware put on the procedure context
+    // reach a request's policies too, so they reach the explanation the same way.
     const upstream = (input.ctx as { auth?: AuthLike } | undefined)?.auth;
     const baseContext: PolicyContext<Context> = {
         auth: buildPolicyAuth(
             // eslint-disable-next-line unicorn/no-null -- PolicyContext.auth.identity is a public `… | null` type, mirroring the middleware
             input.identity?.identity ?? null,
-            { roles: upstream?.roles, userId: input.identity?.userId },
+            { roles: upstream?.roles, userId: input.identity?.userId ?? upstream?.userId },
             indexRolePermissions(input.roles),
         ),
         ctx: (input.ctx ?? {}) as Context,
