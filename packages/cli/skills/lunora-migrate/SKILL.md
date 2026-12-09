@@ -170,8 +170,10 @@ local server's URL, run it twice, repeating the step 4 check just before each
 run (a reload can pick up changed bindings, and the dry run downloads target
 rows for its preview): `require-empty` checks the tables, not where they are,
 and large files upload to whatever signed URL the worker returns. Keep the
-local server quiet while it runs: no client open against it and no cron
-triggered, since a row written after the emptiness check is counted as
+local server free of other writers from the first run through `--verify`: no
+client open against it, no cron triggered, crons removed or paused on a
+`--target node` dev server (it fires them on schedule), and no queued job
+left to run, since a row written after the emptiness check is counted as
 imported.
 
 1. `lunora import <dump> --url <dev URL> [flags] --dry-run` to see what it would write.

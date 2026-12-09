@@ -53,7 +53,7 @@ Run these in the user's project with its own package manager (`pnpm exec`,
 
 ```bash
 pnpm exec lunora --version            # the @lunora/cli version
-pnpm ls --depth Infinity | grep -E "@lunora/|lunorash|wrangler" | sort -u   # installed @lunora/*, lunorash and wrangler versions, transitive ones included
+pnpm ls --depth Infinity | grep -E "@lunora/|lunorash|wrangler|@cloudflare/vite-plugin" | sort -u   # installed Lunora, Wrangler and Cloudflare Vite plugin versions, transitive ones included
 pnpm exec wrangler --version
 node --version
 ```
@@ -81,12 +81,17 @@ when the bug involves the client; otherwise the default template is fine.
 Launching `init` through pnpm makes it write the build-script allowlist pnpm
 needs; through `npx` it would not, and `pnpm install` would refuse the scaffold.
 `init --yes` skips installing, and the template takes whatever the release
-channel currently resolves. So before installing, set `lunorash`, `wrangler`
-and the `@lunora/*` packages in the repro's `package.json` to the exact
-versions from step 2, and pin the transitive ones (`@lunora/runtime` under
+channel currently resolves. So before installing, set `lunorash`, `wrangler`,
+`@cloudflare/vite-plugin` (the two only work in matching pairs) and the
+`@lunora/*` packages in the repro's `package.json` to the exact versions from
+step 2, and pin the transitive ones (`@lunora/runtime` under
 `lunorash`, for one) under `overrides:` in the repro's `pnpm-workspace.yaml`,
 where pnpm reads them. Then install (`pnpm install`) and confirm with
 `pnpm ls --depth Infinity` that those versions resolved. A repro on other versions proves nothing about the user's.
+If the bug may depend on the package manager (an install or resolution
+failure), build the repro with the user's manager and version instead: npm
+reads pins from `overrides` and Yarn from `resolutions` in `package.json`.
+Name that manager, its version and the pins in the issue.
 
 Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
 
