@@ -4,7 +4,7 @@
 # something that ends up inside them changes.
 #
 # `push`, not `pull_request`: a deploy publishes to a real Cloudflare account, so
-# it happens after review. A merge to `alpha` deploys the staging cell; the
+# it happens after review. A merge to `alpha` or `main` deploys the staging cell; the
 # production cell deploys only when a `cloud-v*` tag is pushed, so what serves
 # tenants is a commit somebody chose to release, not whatever last reached `main`.
 # Cut one with `git tag cloud-v<n> <commit> && git push origin cloud-v<n>`
@@ -13,7 +13,7 @@
 # Those ref rules are enforced by the environments' deployment-branch policies,
 # not by this file: a dispatched or pushed branch runs its OWN copy of the
 # workflow, which can drop any check below and still be handed the secrets.
-# `cloud-staging` must therefore be limited to the `alpha` branch, and
+# `cloud-staging` must therefore be limited to the `alpha` and `main` branches, and
 # `cloud-production` to `cloud-v*` tags (protect those with a tag ruleset).
 #
 # The path list is wider than `apps/cloud/**` on purpose. The control plane
@@ -25,7 +25,7 @@
 "on": # yamllint disable-line rule:truthy
     "push":
         # Path filters do not apply to tag pushes: a tag is the decision to release.
-        "branches": ["alpha"]
+        "branches": ["alpha", "main"]
         "tags": ["cloud-v*"]
         "paths":
             - ".github/workflows/deploy-cloud.yml"
@@ -128,8 +128,8 @@
                   # A dispatch runs the chosen ref with the staging secrets, so it must be the
                   # ref a push would deploy. A backstop that names the mistake: the
                   # environment's branch policy is the gate, as a branch can edit this check out.
-                  if [ "${name}" = "staging" ] && [ "${EVENT_NAME}" = "workflow_dispatch" ] && { [ "${REF_TYPE}" != "branch" ] || [ "${REF_NAME}" != "alpha" ]; }; then
-                      echo "::error::Staging deploys from alpha only. Pick alpha under 'Use workflow from'."
+                  if [ "${name}" = "staging" ] && [ "${EVENT_NAME}" = "workflow_dispatch" ] && { [ "${REF_TYPE}" != "branch" ] || { [ "${REF_NAME}" != "alpha" ] && [ "${REF_NAME}" != "main" ]; }; }; then
+                      echo "::error::Staging deploys from alpha or main only. Pick one of them under 'Use workflow from'."
                       exit 1
                   fi
 
@@ -168,9 +168,12 @@
             # validation, a codegen dry-run, the ERROR-advisory gate, the
             # schema-drift gate (a `.global()` table reshaped without a migration is
             # refused rather than discovered by the first write) and `tsc --noEmit`.
+            # The CLI by path, as the package's own scripts call it: pnpm links the `lunora`
+            # bin at install time, before `dist/bin.mjs` exists, so `pnpm exec lunora` finds
+            # no command here.
             - "name": "Verify the control plane"
               "working-directory": "apps/cloud"
-              "run": "pnpm exec lunora verify"
+              "run": "node node_modules/@lunora/cli/dist/bin.mjs verify"
 
             # `CLOUDFLARE_ENV` is how `@cloudflare/vite-plugin` picks a named
             # environment: it resolves `env.<name>` into the deploy config it emits
@@ -293,7 +296,7 @@
                       exit 0
                   fi
 
-                  pnpm exec lunora verify --health-url "${HEALTH_URL}" --no-typecheck
+                  node node_modules/@lunora/cli/dist/bin.mjs verify --health-url "${HEALTH_URL}" --no-typecheck
 
             # The secrets files hold plaintext values. Each one is removed as soon as
             # the deploy is over, whether it succeeded or not, instead of waiting for
