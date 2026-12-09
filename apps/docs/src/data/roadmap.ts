@@ -29,7 +29,7 @@ const STABLE_RELEASE: RoadmapGroup = {
         },
         {
             description:
-                "CI runs the Cloudflare runtime and end-to-end suites on every pull request that touches them and reruns all of them nightly, with coverage thresholds on the measured packages.",
+                "CI runs the Cloudflare runtime suites and most end-to-end suites on pull requests that touch them, reruns all of them nightly, and holds coverage thresholds on the measured packages.",
             status: "done",
             title: "Verify the Workers runtime in CI",
         },
@@ -41,7 +41,7 @@ const STABLE_RELEASE: RoadmapGroup = {
         },
         {
             description:
-                "Every stable package's public API is snapshotted, and CI fails on any API change the snapshot does not record, so each one is visible in review. The release train has been rehearsed.",
+                "Every stable package's exported API is snapshotted, and CI fails when an export changes without a snapshot update, so the change shows up in review. The release train has been rehearsed.",
             status: "done",
             title: "Guard the public API",
         },
@@ -102,7 +102,7 @@ const NEXT: RoadmapGroup = {
     description: "Planned or being designed. Some wait on demand from real apps before they start.",
     items: [
         {
-            description: "Use the local replica from every client adapter, not only React.",
+            description: "Build the local replica into the client adapters, starting with React, where a standalone hook exists today.",
             status: "planned",
             title: "Local replica in every client",
         },
@@ -119,7 +119,7 @@ const NEXT: RoadmapGroup = {
         },
         {
             description:
-                "A mutation handler already resolves a conflicting offline write when it replays, and a replay the handler rejects is final. A client-side recovery hook comes only if an app needs a merge the handler cannot express.",
+                "Today a queued offline write replays through its mutation handler, which resolves the conflict. If the handler rejects it, the write is dropped and the client reports it through onMutationSettled. A client-side recovery hook comes only if an app needs a merge the handler cannot express.",
             status: "planned",
             title: "Offline conflict recovery",
         },
