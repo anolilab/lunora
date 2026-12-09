@@ -1,3 +1,7 @@
+## @lunora/platform [1.0.0-alpha.86](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.85...@lunora/platform@1.0.0-alpha.86) (2026-12-09)
+
+- feat(docs): markdown docs pages, a public roadmap, and 404s for unknown pages (#1870)
+
 ## @lunora/platform [1.0.0-alpha.85](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.84...@lunora/platform@1.0.0-alpha.85) (2026-11-30)
 
 - fix(platform-node): let queries wait for an open mutation instead of failing with 503 (#1784)

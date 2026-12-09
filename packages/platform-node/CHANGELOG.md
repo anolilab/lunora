@@ -1,3 +1,7 @@
+## @lunora/platform-node [1.0.0-alpha.237](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.236...@lunora/platform-node@1.0.0-alpha.237) (2026-12-09)
+
+- feat(docs): markdown docs pages, a public roadmap, and 404s for unknown pages (#1870)
+
 ## @lunora/platform-node [1.0.0-alpha.236](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.235...@lunora/platform-node@1.0.0-alpha.236) (2026-12-06)
 
 - feat(workflow): reject bad workflow params before the run starts (#1854)
