@@ -23,13 +23,13 @@ const STABLE_RELEASE: RoadmapGroup = {
     items: [
         {
             description:
-                "Core packages ship as stable 1.0; younger packages stay experimental and outside the SemVer promise. Experimental APIs are tagged, and the tiers are published on the versioning page.",
+                "Core packages target stable 1.0, and adapters such as auth, storage and queues join them once they pass the same gates. Younger packages stay experimental and outside the SemVer promise. The tiers are provisional and published on the versioning page.",
             status: "in-progress",
             title: "Decide the stable surface",
         },
         {
             description:
-                "The Cloudflare runtime path runs on every merge, end-to-end tests run unconditionally, and coverage gates stop untested code from landing.",
+                "CI runs the Cloudflare runtime and end-to-end suites on every pull request that touches them and reruns all of them nightly, with coverage thresholds on the measured packages.",
             status: "done",
             title: "Verify the Workers runtime in CI",
         },
@@ -41,7 +41,7 @@ const STABLE_RELEASE: RoadmapGroup = {
         },
         {
             description:
-                "Every stable package's public API is snapshotted and checked in CI, so a breaking change cannot ship as a patch, and the release train has been rehearsed.",
+                "Every stable package's public API is snapshotted, and CI fails on any API change the snapshot does not record, so each one is visible in review. The release train has been rehearsed.",
             status: "done",
             title: "Guard the public API",
         },
@@ -68,7 +68,8 @@ const IN_FLIGHT: RoadmapGroup = {
             title: "Graduate experimental packages",
         },
         {
-            description: "OpenID Connect (OIDC) single sign-on and SCIM user provisioning have shipped; SAML sign-in is next.",
+            description:
+                "OpenID Connect (OIDC) single sign-on and SCIM user provisioning have shipped. SAML sign-in depends on it running on Workers and is not committed yet.",
             status: "in-progress",
             title: "Enterprise auth: SSO and SCIM",
         },
@@ -86,6 +87,12 @@ const IN_FLIGHT: RoadmapGroup = {
             description: "Handle offline writes that conflict when they replay, beyond what a mutation handler can already decide.",
             status: "in-progress",
             title: "Offline conflict resolution",
+        },
+        {
+            description:
+                "The saas template (lunora init -t saas) is usable today: organizations, projects, activity, and an admin area. Composing it from registry items continues.",
+            status: "in-progress",
+            title: "SaaS kit",
         },
         {
             description: "Managed deploys into your Cloudflare account or your own server, with spend guardrails and anomaly alerts.",
@@ -110,14 +117,10 @@ const NEXT: RoadmapGroup = {
             title: "Custom scalar types",
         },
         {
-            description: "A supported story for writes that span more than one shard.",
+            description:
+                "Writes across shards are not atomic today. A design spike decides between a saga-style primitive and a documented, lint-enforced boundary.",
             status: "planned",
-            title: "Cross-shard transactions",
-        },
-        {
-            description: "A SaaS starter composed from registry items: auth, organizations, billing, and an admin area.",
-            status: "planned",
-            title: "SaaS kit",
+            title: "Cross-shard write guarantees",
         },
         {
             description: "Swap the queue backend behind the same typed producer and consumer API.",
