@@ -274,7 +274,13 @@ const actionCacheExtension = defineSchemaExtension(ACTION_CACHE_KEY, {
             // Drives `invalidateAll`.
             .index("byName", ["name"])
             // Drives the opportunistic reap and `purgeExpired`, both oldest-first.
-            .index("byExpiresAt", ["expiresAt"]),
+            .index("byExpiresAt", ["expiresAt"])
+            // `wrap` writes through the caller's own `ctx.db`, which `.rls("required")`
+            // guards, and the rows carry no owner column a policy could scope to.
+            // Opting out exposes nothing to clients: they reach a table only through
+            // the functions (and shapes) the app registers, and the only function
+            // shipped here is the internal `purgeExpired`.
+            .public(),
     },
 }) as unknown as SchemaExtension<{ [ACTION_CACHE_BARE_TABLE]: ReturnType<typeof defineTable> }, typeof ACTION_CACHE_KEY>;
 

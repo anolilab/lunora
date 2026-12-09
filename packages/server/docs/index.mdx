@@ -473,10 +473,11 @@ When you need it anyway, wrap the call in [`defineLock`](#definelock)'s `run`.
 A result over `maxValueBytes` (512 KB by default) is returned to the caller but
 not stored, so a large answer costs a cache miss rather than a failed action.
 
-<Callout type="warn">
-    `wrap` reads and writes through the app's own `ctx.db`, so on an `.rls("required")` schema the merged `actionCache_entries` table needs a policy like any
-    other. Declare one that denies client access outright — entries are keyed by a digest and carry no ownership column, so there is nothing for a row policy to
-    scope to.
+<Callout type="info">
+    The merged `actionCache_entries` table is `.public()`: it is exempt from `.rls("required")`, so `wrap` works through the app's own `ctx.db` with no policy.
+    Entries are keyed by a digest and carry no owner column, so there is nothing for a row policy to scope to. The opt-out exposes nothing to clients, who reach
+    a table only through the functions and shapes you register, and the only function the cache ships is the internal `purgeExpired`. Do not return entries from
+    a public function of your own: a cached result is shared by every caller with the same arguments.
 </Callout>
 
 ## Subpaths
@@ -687,7 +688,8 @@ Creates a non-blocking mutual-exclusion lock for actions. Merge `lock.extension`
 **Default:** `ttlMs` 60000 (one minute)
 
 The lease is released when `work` settles, and a holder that crashed blocks the key
-for at most `ttlMs`. The table is shard-local, so the lock is per shard. Details in
+for at most `ttlMs`. The table is shard-local, so the lock is per shard, and `.public()`, so
+`run` works on an `.rls("required")` schema with no policy. Details in
 [Running one at a time](/docs/concepts/actions#running-one-at-a-time).
 
 #### `defineDocumentHistory`

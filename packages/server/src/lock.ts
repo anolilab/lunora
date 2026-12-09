@@ -103,7 +103,13 @@ const lockExtension = defineSchemaExtension(LOCK_KEY, {
         })
             // UNIQUE is the lock: the insert that acquires a key fails for every
             // caller but one, decided by the storage engine rather than by a read.
-            .index("byKey", ["key"], { unique: true }),
+            .index("byKey", ["key"], { unique: true })
+            // `run` writes through the caller's own `ctx.db`, which `.rls("required")`
+            // guards: without the opt-out every `run` on such a schema fails before
+            // `work`. Opting out exposes nothing to clients, who reach a table only
+            // through the functions (and shapes) the app itself registers, and none
+            // ships here — the rows are lock keys and expiry times.
+            .public(),
     },
 }) as unknown as SchemaExtension<{ [LOCK_BARE_TABLE]: ReturnType<typeof defineTable> }, typeof LOCK_KEY>;
 

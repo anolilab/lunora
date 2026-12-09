@@ -1,8 +1,14 @@
+import { DatabaseSync } from "node:sqlite";
+
 import { LunoraError } from "@lunora/errors";
+import type { SqlExec } from "@lunora/shard-engine";
+import { v } from "@lunora/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ActionCacheContext } from "../src/action-cache";
 import { ACTION_CACHE_TABLE, cacheKeyFor, defineActionCache } from "../src/action-cache";
+import { createInProcessRuntime, resolveInProcessIdentity } from "../src/in-process";
+import { defineSchema, defineTable } from "../src/schema";
 
 /**
  * Minimal in-memory `db` matching the slice the action cache uses:
@@ -505,5 +511,33 @@ describe("defineActionCache — concurrent writers", () => {
         vi.setSystemTime(1000);
 
         await expect(cache.wrap(contextFor(db), "embed", {}, async () => "computed")).rejects.toThrow("denied by policy");
+    });
+});
+
+describe('defineActionCache — under .rls("required")', () => {
+    it("stores and serves entries through the guarded writer with no policy on the cache table", async () => {
+        expect.assertions(2);
+
+        const database = new DatabaseSync(":memory:");
+        const sql: SqlExec = {
+            exec: <Row>(query: string, ...params: unknown[]) => {
+                const rows = database.prepare(query).all(...(params as never[])) as Row[];
+
+                return { one: () => rows[0] as Row, [Symbol.iterator]: () => rows[Symbol.iterator](), toArray: () => rows };
+            },
+        };
+        const cache = defineActionCache();
+        const schema = defineSchema({ notes: defineTable({ body: v.string() }) })
+            .extend(cache.extension)
+            .rls("required");
+        // The in-process writer applies the same secure-by-default guard production does.
+        const { database: db } = createInProcessRuntime(schema, { sql }).createWriters(resolveInProcessIdentity(null));
+        const context = { db } as unknown as ActionCacheContext;
+        const compute = vi.fn<() => Promise<string>>(async () => "summary");
+
+        await cache.wrap(context, "summary", { docId: "a" }, compute);
+
+        await expect(cache.wrap(context, "summary", { docId: "a" }, compute)).resolves.toBe("summary");
+        expect(compute).toHaveBeenCalledTimes(1);
     });
 });

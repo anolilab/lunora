@@ -179,9 +179,12 @@ target that runs `ctx.db`, with no extra binding.
 <Callout type="warn">
     Set `ttlMs` above the longest `work` you expect. Once a lease expires, a second caller can take it over while the first is still running. The lease table is
     shard-local, so two actions contend only on the same shard. With the default single shard that is the whole app. In a sharded app, run the guarded action on
-    one fixed shard. `run` reads and writes `lock_leases` through the `ctx.db` you pass, so on an `.rls("required")` schema that writer needs a policy allowing
-    the insert, read and delete `run` makes on `lock_leases`. A policy that denies all access blocks the lock itself.
+    one fixed shard.
 </Callout>
+
+The `lock_leases` table is `.public()`: it is exempt from `.rls("required")`, so `run` works through the action's own `ctx.db` with no policy. The
+opt-out exposes nothing to clients, who reach a table only through the functions and shapes you register. The lock ships no functions, and its rows hold
+only lock keys and expiry times.
 
 To stop a cron from overlapping itself, you do not need a lock: the scheduler
 already holds a lease per cron run (see [Scheduling](/docs/concepts/scheduling)).

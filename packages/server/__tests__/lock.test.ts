@@ -27,8 +27,10 @@ const nodeSqlExec = (): SqlExec => {
  * An action's `ctx.db` over real SQLite: every write autocommits, as an action's
  * does, so the unique index — not a transaction — is what has to decide.
  */
-const createActionContext = (): LockContext & { leases: () => Promise<unknown[]> } => {
-    const schema = defineSchema({ notes: defineTable({ body: v.string() }) }).extend(lock.extension);
+const createActionContext = (options: { rlsRequired?: boolean } = {}): LockContext & { leases: () => Promise<unknown[]> } => {
+    const base = defineSchema({ notes: defineTable({ body: v.string() }) }).extend(lock.extension);
+    // The in-process writer applies the same secure-by-default guard production does.
+    const schema = options.rlsRequired === true ? base.rls("required") : base;
     const runtime = createInProcessRuntime(schema, { sql: nodeSqlExec() });
     const { database } = runtime.createWriters(resolveInProcessIdentity(null));
 
@@ -236,6 +238,25 @@ describe(defineLock, () => {
 
         expect(work).toHaveBeenCalledTimes(1);
         expect(results.filter((result) => result.ran)).toHaveLength(1);
+    });
+
+    it("runs under a schema that requires RLS, with no policy on the lease table", async () => {
+        expect.assertions(4);
+
+        const context = createActionContext({ rlsRequired: true });
+
+        await expect(lock.run(context, "reindex", async () => "first")).resolves.toStrictEqual({ ran: true, value: "first" });
+
+        const holder = hold(context, "reindex");
+
+        await holder.entered;
+
+        await expect(lock.run(context, "reindex", async () => "second")).resolves.toStrictEqual({ ran: false });
+
+        holder.release();
+
+        await expect(holder.result).resolves.toStrictEqual({ ran: true, value: "reindex" });
+        await expect(context.leases()).resolves.toHaveLength(0);
     });
 
     it("refuses an empty key and a TTL that would expire on arrival", async () => {
