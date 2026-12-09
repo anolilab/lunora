@@ -80,22 +80,26 @@ The repro uses pnpm; if the user has none, ask them to install it
 built with theirs, as the end of this step describes.
 
 Pin the templates too: `init` fetches them from the release channel's branch
-(`alpha` for a pre-release CLI, `main` for a stable one), which moves. Take
+(`alpha`, `beta` or `next` for a pre-release CLI on that channel, `main` for a
+stable one), which moves. Take
 that branch's current commit with
 `git ls-remote https://github.com/anolilab/lunora refs/heads/<branch> | cut -f1`,
 pass it as `--ref <commit>`, and name it in the issue.
 
 ```bash
 repro_dir=$(mktemp -d) && cd "$repro_dir" &&
-  pnpm dlx --package "@lunora/cli@<cli version from step 2>" lunora init lunora-repro --yes --ref <template commit> &&
+  pnpm dlx --package "@lunora/cli@<cli version from step 2>" lunora init lunora-repro --yes -t standalone --ref <template commit> &&
   cd lunora-repro
 ```
 
 If `lunora init` itself is the bug, its command and output are the repro:
 skip to step 4. Otherwise the `&&` chain stops at the first failure; check that the shell ended up in
 `lunora-repro` under the temp directory before going on, because a failed `cd`
-leaves it in the user's project. Pick the `-t <template>` that matches their framework only
-when the bug involves the client; otherwise the default template is fine.
+leaves it in the user's project. Swap `standalone` for the template that matches their framework only when
+the bug involves the client. The React, Vue, Solid, Svelte and vanilla ones
+lay Lunora over a create-vite base that `init` fetches from `vitejs/vite` at
+its current commit, whatever `--ref` says: name the commit `init` logs for that
+base in the issue.
 
 Launching `init` through pnpm makes it write the build-script allowlist pnpm
 needs; through `npx` it would not, and `pnpm install` would refuse the scaffold.
@@ -111,7 +115,8 @@ If the bug may depend on the package manager (an install or resolution
 failure), build the repro with the user's manager and version instead: scaffold
 with `npm exec --package @lunora/cli@<version> -- lunora init …` or
 `yarn dlx -p @lunora/cli@<version> lunora init …`, install with `npm install` or
-`yarn install`, and run the CLI below with `npm exec lunora …` or `yarn lunora …`.
+`yarn install`, and run the CLI below with `npm exec -- lunora …` (without the `--`, npm
+takes flags such as `--url` for itself) or `yarn lunora …`.
 npm reads pins from `overrides` and Yarn from `resolutions` in `package.json`.
 Name that manager, its version and the pins in the issue.
 
@@ -124,9 +129,14 @@ Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
    `.env*` file in the repro setting it: the generated client prefers it over
    the page's origin, so a deployed URL would send the browser's calls there. It returns once the server is
    ready and prints the URL; use that URL, not a default port, which another
-   server may hold.
+   server may hold. An Rsbuild template (`rspack-react`, `tanstack-start-react-rspack`)
+   writes no record for `--background` to wait on: run `pnpm dev` as a background
+   task instead, take the URL from its output, and stop that task when done.
 3. Trigger it the shortest way: `lunora run <module>:<fn> --url <that URL>
---args '{…}'` for a server bug, that URL in a browser for a client bug.
+--args '{…}'` for a query, mutation or action, that URL in a browser for a
+   client bug. `lunora run` refuses a `.stream()` procedure before its handler
+   runs: open the stream from a few lines of client code, or request an HTTP
+   route directly with `curl`, and put that trigger in the issue.
 4. Remove anything the bug survives without (an index, a field, a provider, a
    registry item) and rerun. Stop when every remaining line is needed.
 
@@ -153,7 +163,7 @@ Follow the fields of the repo's bug template
 
 <the commands that reproduced it in step 3, in order and with the package
 manager used there; for the usual pnpm repro:> In an empty directory,
-`pnpm dlx --package "@lunora/cli@<version>" lunora init lunora-repro --yes --ref <template commit>`,
+`pnpm dlx --package "@lunora/cli@<version>" lunora init lunora-repro --yes -t <template> --ref <template commit>`,
 `cd lunora-repro`, set <packages> to <versions> in `package.json` and <overrides> under
 `overrides:` in `pnpm-workspace.yaml`, `pnpm install`, then:
 
