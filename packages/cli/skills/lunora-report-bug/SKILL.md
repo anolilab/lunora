@@ -32,10 +32,13 @@ issue. It never files anything without the user's explicit yes.
   usage problem, not a bug.
 - Run `lunora verify` in the user's project. A type error it reports is not a
   runtime bug.
-- Search for an existing issue:
+- Search for an existing issue. The query leaves the machine, so build it only
+  from the published error code and generic product words (`shardBy`,
+  `useQuery`, `migrate`), never from the project's messages, names or paths.
+  If no such query fits, skip the search.
 
     ```bash
-    gh issue list -R anolilab/lunora --state all --search "<error code or key words>"
+    gh issue list -R anolilab/lunora --state all --search 'CONFLICT shardBy'
     ```
 
     If one matches, show it to the user and offer a comment with the new
@@ -43,37 +46,50 @@ issue. It never files anything without the user's explicit yes.
 
 ## Step 2: Collect versions
 
-Run these in the user's project, because that is where the bug happened:
+Run these in the user's project with its own package manager (`pnpm exec`,
+`npm exec`, `yarn`), because that is where the bug happened. Do not use a bare
+`npx lunora`: outside the project it fetches an unrelated npm package.
 
 ```bash
-npx lunora --version        # the CLI version
-npx lunora info --format json   # the @lunora/* versions the project resolves
+pnpm exec lunora --version            # the @lunora/cli version
+pnpm ls --depth 0 | grep "@lunora/"   # the installed @lunora/* versions
+pnpm exec wrangler --version
 node --version
 ```
 
-For the OS, use `uname -srm` on macOS and Linux, or `ver` on Windows. Note
-the package manager and its version. From `lunora info` keep only package names
-and versions; drop the project name, paths and wrangler details.
+Take versions from what is installed (`pnpm ls`, `npm ls`, the lockfile), not
+from `package.json` ranges or `catalog:` references. For the OS, use
+`uname -srm` on macOS and Linux, or `ver` on Windows. Note the package
+manager and its version.
 
 ## Step 3: Build the repro in a temp directory
 
 ```bash
-cd "$(mktemp -d)"
-npx lunora@<version from step 2> init lunora-repro --yes
-cd lunora-repro
+repro_dir=$(mktemp -d) && cd "$repro_dir" &&
+  npx --yes --package "@lunora/cli@<cli version from step 2>" lunora init lunora-repro --yes &&
+  cd lunora-repro
 ```
 
-Pinning the version keeps the repro on the release the user runs. Pick the
-`-t <template>` that matches their framework only when the bug involves the
-client; otherwise the default template is fine.
+The `&&` chain stops at the first failure; check that the shell ended up in
+`lunora-repro` under the temp directory before going on, because a failed `cd`
+leaves it in the user's project. Pick the `-t <template>` that matches their framework only
+when the bug involves the client; otherwise the default template is fine.
 
-Then reduce:
+`init --yes` skips installing, and the template takes whatever the release
+channel currently resolves. So before installing, set the `@lunora/*` packages
+in the repro's `package.json` that matter to the bug to the exact versions from
+step 2, then install (`pnpm install`) and confirm with `pnpm ls` that those
+versions resolved. A repro on other versions proves nothing about the user's.
+
+Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
 
 1. Add the smallest `lunora/schema.ts` table and the one function that shows
    the bug.
-2. `lunora codegen`, then `lunora dev` in the background.
-3. Trigger it the shortest way: `lunora run <module>:<fn> --args '{…}'` for a
-   server bug, the scaffolded page for a client bug.
+2. `lunora codegen`, then `lunora dev --background`. It returns once the
+   server is ready and prints the URL; use that URL, not a default port, which
+   another server may hold.
+3. Trigger it the shortest way: `lunora run <module>:<fn> --url <that URL>
+--args '{…}'` for a server bug, that URL in a browser for a client bug.
 4. Remove anything the bug survives without (an index, a field, a provider, a
    registry item) and rerun. Stop when every remaining line is needed.
 
@@ -81,7 +97,7 @@ Record the exact commands and the output you got. If it does not reproduce,
 compare versions and setup with the user's project one difference at a time;
 report what you found rather than filing.
 
-Stop `lunora dev` by the PID you started it with when you are done.
+Stop the server with `lunora dev stop` in the repro directory when you are done.
 
 ## Step 4: Draft the issue
 
@@ -95,7 +111,8 @@ Follow the fields of the repo's bug template
 
 ### Minimal reproduction
 
-`npx lunora@<version> init lunora-repro --yes`, then:
+`npx --yes --package "@lunora/cli@<version>" lunora init lunora-repro --yes`,
+set <packages> to <versions> in `package.json`, `pnpm install`, then:
 
 ```ts
 // lunora/schema.ts
@@ -108,7 +125,9 @@ Follow the fields of the repo's bug template
 ```
 
 ```bash
-lunora run <module>:<fn> --args '{…}'
+pnpm exec lunora codegen
+pnpm exec lunora dev --background
+pnpm exec lunora run <module>:<fn> --url <dev URL> --args '{…}'
 ```
 
 ### Actual output
@@ -119,10 +138,20 @@ lunora run <module>:<fn> --args '{…}'
 
 <what should happen>
 
-### Environment
+### Affected package(s)
 
-- lunora: <version>
-- @lunora/*: <the relevant packages and versions>
+<e.g. @lunora/runtime, or Unsure>
+
+### Where does the bug occur?
+
+<Cloudflare Workers (production) | Wrangler dev (local) | Miniflare / workerd
+(vitest pool) | Vite dev server | Build / codegen step | CLI command>
+
+### Environment info
+
+- @lunora/cli: <version>
+- @lunora/*: <the relevant installed packages and versions>
+- Wrangler: <version>
 - Node: <version>
 - OS: <name and version>
 - Package manager: <name and version>
@@ -139,11 +168,14 @@ scrubbed in case they want it back. Ask whether to file it. Only after a clear
 yes:
 
 ```bash
-gh issue create -R anolilab/lunora --title "<title>" --body-file <path to the drafted body>
+gh issue create -R anolilab/lunora --label "c: bug" --label "s: pending triage" \
+  --title '<title>' --body-file '<path to the drafted body>'
 ```
 
-Write the body to a file rather than passing it with `--body`: shell quoting
-mangles backticks and `$` in code blocks. If `gh` is not logged in, give the
+The labels are the ones the web form applies. Write the body to a file rather
+than passing it with `--body`, and single-quote the title and path (escape an
+`'` in them as `'\''`): inside double quotes the shell still expands
+backticks and `$`, which error messages often contain. If `gh` is not logged in, give the
 user the text and the URL `https://github.com/anolilab/lunora/issues/new?template=bug_report.yml`
 to file it themselves. Report the issue URL `gh` prints.
 

@@ -27,17 +27,24 @@ re-keying a table in an app that is already on Lunora is
 
 ## Rules for the whole run
 
-- **Work on a new branch.** Check `git status` first. With uncommitted changes,
-  stop and ask the user to commit or set them aside; do not stash for them. Then
-  `git switch -c lunora-migration` (or a name the user picks).
-- **Ask before changing code.** Steps 1 to 3 only read. Nothing is written
-  until the user has approved the plan.
+- **Ask before changing anything.** Steps 1 to 3 only read, on whatever branch
+  the user is on. Nothing is written, and no branch is created, until the user
+  has approved the plan.
+- **Then work on a new branch.** After approval, check `git status`. With
+  uncommitted changes, stop and ask the user to commit or set them aside; do not
+  stash for them. Then `git switch -c lunora-migration` (or a name the user
+  picks) before the first edit.
 - **One slice at a time.** Each slice ends green (`lunora verify`) before the
   next one starts. A half-ported app that compiles beats a fully-ported one
   that does not.
 - **Keep the old backend running.** Delete the source code (`convex/`, Firebase
   Functions, Supabase migrations) only in the last slice, and only when the user
   asks. Until then, both stacks live side by side.
+- **Talk to the local dev server only.** Every `lunora run` and `lunora import`
+  gets an explicit `--url` naming the server `lunora dev` started: without it,
+  a checkout linked to a deployment can resolve to that deployment. Do not start
+  `lunora dev` with `--remote` or `LUNORA_REMOTE=1` for this work; those proxy
+  D1, KV and R2 to the deployed resources.
 - **Data moves last, and locally first.** `lunora import` against production
   needs `--prod --url … --yes`. Those flags are the user's decision, never
   yours.
@@ -88,16 +95,17 @@ Propose slices that each end in a working, verifiable state. A typical order:
 
 1. Scaffold: `lunora init --here` (see `lunora-quickstart`), schema only,
    `lunora codegen` green.
-2. Read paths for one feature: its queries plus the client screen that shows
-   them.
-3. Write paths for the same feature: its mutations.
-4. Access rules for what is ported so far (RLS, `ctx.auth` checks).
-5. Auth (`lunora-setup-auth`).
-6. Storage (`lunora-setup-storage`).
-7. Scheduled work (`lunora-setup-scheduler`).
-8. Remaining features, one per slice.
-9. Data import, local first.
-10. Remove the old backend, when the user asks.
+2. Auth (`lunora-setup-auth`), so identity exists before any protected
+   function does.
+3. One feature: its queries and mutations together with the access rules that
+   guarded them on the source (RLS, Firestore rules, handler checks), then the
+   client screen. A function the source protected is never callable without
+   its check, even in an intermediate slice.
+4. Storage (`lunora-setup-storage`).
+5. Scheduled work (`lunora-setup-scheduler`).
+6. Remaining features, one per slice, each with its access rules.
+7. Data import, local first.
+8. Remove the old backend, when the user asks.
 
 Size slices to the app: a feature with two queries and a mutation is one slice;
 a feature with twenty is several. Show the plan and **wait for the user's
@@ -119,8 +127,11 @@ For the slice the user approved:
 3. Fix every error `lunora verify` reports before going on. If an error code
    is unfamiliar, look it up with the MCP `lunora_explain_error` tool or at
    https://lunora.sh/docs/errors.
-4. Where it helps, exercise the slice against `lunora dev` with
-   `lunora run <module>:<fn> --args '{…}'`.
+4. Where it helps, exercise the slice against the local server. Start it with
+   `lunora dev --background`, which returns once the server is ready and
+   prints its URL, then run
+   `lunora run <module>:<fn> --url <that URL> --args '{…}'`. For a protected
+   function, check that a call without the right identity is refused too.
 5. Summarise what changed, what still points at the old backend, and offer a
    commit for the slice. Commit only when the user agrees.
 
@@ -130,16 +141,27 @@ Then return to the plan and ask before starting the next slice.
 
 Once the schema has settled, follow the guide's import section. `lunora import`
 auto-detects a Convex export and reads Supabase CSV or Firestore JSON with
-`--from supabase|firebase`. Run with `--dry-run` first, import into
-`lunora dev`, then `--verify` for row parity. A `.global()` table needs its
-schema step before rows can land; the guide says which.
+`--from supabase|firebase`. Against the local server's URL, run it twice:
+
+1. `lunora import <dump> --url <dev URL> --dry-run` to see what it would write.
+2. `lunora import <dump> --url <dev URL> --mode require-empty --verify`, which
+   imports once and checks row parity in the same run. `--verify` is a flag of
+   the import, not a separate read-only check, so do not run the import again
+   to verify it.
+
+`require-empty` refuses a target that already holds rows; the default
+`append` skips existing ids, so a retry would count stale rows as imported.
+If a table is not empty, ask the user how to reconcile it rather than picking
+`upsert` or `replace` yourself. A `.global()` table needs its schema step
+before rows can land; the guide says which.
 
 ## Checklist
 
-- [ ] Working on a new branch; the user's uncommitted work was left alone.
 - [ ] Source stack detected; the matching guide read.
 - [ ] Inventory shown; caveats flagged.
-- [ ] Staged plan approved by the user before any code changed.
+- [ ] Staged plan approved by the user before any branch or code changed.
+- [ ] Working on a new branch; the user's uncommitted work was left alone.
+- [ ] Every ported function carries its source access rules.
 - [ ] Every finished slice passes `lunora verify`.
 - [ ] Data imported locally with `--verify`; production import only on the user's say-so.
 - [ ] Old backend removed only when the user asked.
