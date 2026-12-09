@@ -15,19 +15,24 @@
 # so a change under `packages/**` is a change to the deployed bytes.
 #
 # GitHub Environments (create them before the first run):
-#   docs-production   secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, ALCHEMY_PASSWORD,
-#                     ALCHEMY_STATE_TOKEN, TURNSTILE_SECRET_KEY, VITE_TURNSTILE_SITE_KEY
-#                     (the pair of a Turnstile widget for the production hostname)
+#   docs-production   secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, TURNSTILE_SECRET_KEY,
+#                     VITE_TURNSTILE_SITE_KEY (the pair of a Turnstile widget for the
+#                     production hostname)
 #                     variables: VITE_PUBLIC_POSTHOG_HOST, VITE_PUBLIC_POSTHOG_PROJECT_TOKEN,
 #                     DOCS_CUSTOM_DOMAIN (set to the hostname only when the DNS cutover
 #                     should happen; leave it unset to serve on workers.dev)
-#   docs-preview      secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, ALCHEMY_PASSWORD,
-#                     ALCHEMY_STATE_TOKEN. The Turnstile pair is Cloudflare's documented
+#   docs-preview      secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID. The Turnstile pair
+#                     is Cloudflare's documented
 #                     always-passing test pair, set below; the real keys are bound to the
 #                     production hostname and never reach a preview.
 #
-# The token scopes: Workers Scripts:Edit, Workers KV Storage:Edit, Workers Rate Limiting,
-# and Zone:Workers Routes:Edit plus DNS:Edit on the zone for the custom domain. Use a
+# The token scopes: Workers Scripts:Edit, Workers KV Storage:Edit, Account Secrets Store:Edit
+# (alchemy's state store keeps its token and key there), and Zone:Workers Routes:Edit plus
+# DNS:Edit on the zone for the custom domain.
+#
+# alchemy keeps its state in the Worker `lunora-docs-state` of each account. Under CI it refuses
+# to create a missing store, so create it once per account with `pnpm exec alchemy state
+# bootstrap` in apps/docs, with that account's CLOUDFLARE_ACCOUNT_ID and a token. Use a
 # SEPARATE Cloudflare account for `docs-preview`. A preview deploys the pull request's
 # code with that token, so with the production account's token a pull request could
 # reach the production Worker and its waitlist KV.
@@ -141,7 +146,13 @@
             - "name": "Build packages"
               "run": "pnpm run build:packages:prod"
 
-            # The deploy builds the site itself (`build` in alchemy.run.ts), so the
+            # The package pages, error reference, stats and OG images the site is built from.
+            # The deploy runs `vite build` itself, which does not generate them.
+            - "name": "Generate the site content"
+              "working-directory": "apps/docs"
+              "run": "pnpm run generate:content"
+
+            # The deploy builds the site itself (`vite build` from alchemy.run.ts), so the
             # Turnstile site key is in this step's environment too.
             - "name": "Deploy the Worker via Alchemy"
               "id": "alchemy"
@@ -150,8 +161,6 @@
                   "CI": "true"
                   "CLOUDFLARE_API_TOKEN": "${{ secrets.CLOUDFLARE_API_TOKEN }}"
                   "CLOUDFLARE_ACCOUNT_ID": "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}"
-                  "ALCHEMY_PASSWORD": "${{ secrets.ALCHEMY_PASSWORD }}"
-                  "ALCHEMY_STATE_TOKEN": "${{ secrets.ALCHEMY_STATE_TOKEN }}"
                   "STAGE": "${{ inputs.stage || 'prod' }}"
                   # Cloudflare's documented always-passing pair. A preview runs the pull
                   # request's code, so it gets no real key.
@@ -162,13 +171,18 @@
                   # silently off. Public values, so variables rather than secrets.
                   "VITE_PUBLIC_POSTHOG_HOST": "${{ vars.VITE_PUBLIC_POSTHOG_HOST }}"
                   "VITE_PUBLIC_POSTHOG_PROJECT_TOKEN": "${{ vars.VITE_PUBLIC_POSTHOG_PROJECT_TOKEN }}"
-              # `--adopt` takes over a `lunora-docs` Worker created outside alchemy, which
-              # the first run needs; later runs find it in the state and ignore the flag.
+              # The stack's outputs are printed last, as `{ url: '…' }`: the workflow reads the
+              # address from there.
               "run": |
-                  pnpm exec alchemy deploy --stage "$STAGE" --adopt
+                  set -euo pipefail
 
-            # A deploy that "succeeds" is not a working site: prerendering runs in workerd
-            # and leaves a route out silently when it breaks there. So call the new
+                  pnpm exec alchemy deploy --stage "${STAGE}" --yes | tee "${RUNNER_TEMP}/alchemy-deploy.log"
+
+                  url="$(sed -n "s/.*url: '\(https:[^']*\)'.*/\1/p" "${RUNNER_TEMP}/alchemy-deploy.log" | tail -n 1)"
+                  echo "website-url=${url}" >> "$GITHUB_OUTPUT"
+
+            # A deploy that "succeeds" is not a working site: prerendering runs during the
+            # build and leaves a route out silently when it breaks there. So call the new
             # deployment: a page, a docs page, the search API, the sitemap and a redirect.
             - "name": "Smoke test the deployment"
               "env":
@@ -203,7 +217,7 @@
 
                   failed=0
                   check "/" '^200$' || failed=1
-                  check "/docs" '^200$' || failed=1
+                  check "/docs/" '^200$' || failed=1
                   check "/api/search?query=lunora" '^200$' || failed=1
                   check "/sitemap.xml" '^200$' || failed=1
                   check "/chat" '^302$' || failed=1

@@ -288,10 +288,10 @@ overrides:
   decode-uri-component@<=0.5.0: ^0.5.1
   follow-redirects@>=1.16.0 <1.16.1: ^1.16.1
   follow-redirects@>=1.16.0 <=1.16.1: ^1.16.2
-  # GHSA-3g3m-2fjr-6pw4 is patched only in glob 14.0.2, so the 10.x / 13.x copies that alchemy
-  # (`glob: ^10.0.0`, docs deploy) and js-beautify (`^13.0.6`, via @vue/test-utils) bring in move
-  # up a major. glob 10, 13 and 14 export the same API (glob, globSync, globIterate, Glob,
-  # hasMagic, escape, …). Drop when alchemy and js-beautify ship a glob 14 range.
+  # GHSA-3g3m-2fjr-6pw4 is patched only in glob 14.0.2, so the 13.x copy that js-beautify
+  # (`^13.0.6`, via @vue/test-utils) brings in moves up a major. glob 13 and 14 export the same
+  # API (glob, globSync, globIterate, Glob, hasMagic, escape, …). Drop when js-beautify ships a
+  # glob 14 range.
   glob@>=9.0.0 <=14.0.1: ^14.0.2
   ip-address@<=10.7.3: ^10.7.4
   launch-editor@<=2.14.1: ^2.14.2
@@ -507,8 +507,12 @@ catalogs:
     # silently disabling `no-unsafe-*` on exactly the two globals most likely to be
     # absent at runtime. The patch drops both declarations so @types/node wins.
     "@cloudflare/workers-types": 5.20261129.1
-    # Deploys the docs Worker from apps/docs/alchemy.run.ts, the same tool `lunora deploy` targets.
-    alchemy: 0.94.0
+    # Deploys the docs Worker from apps/docs/alchemy.run.ts. alchemy 2 is a beta built on Effect;
+    # alchemy, @alchemy.run/cloudflare and effect move together (alchemy peers on effect ~4.2).
+    "@alchemy.run/cloudflare": 2.0.0-beta.88
+    "@effect/platform-node": 4.2.1
+    alchemy: 2.0.0-beta.88
+    effect: 4.2.1
     # >= 4.131.0 for the containers `durable_object` scheduling policy and its
     # `images` map, >= 4.142.0 for Workflows declared in `exports` (and run on
     # `ctx.exports` locally), >= 4.145.0 for the Analytics SQL `analytics` binding

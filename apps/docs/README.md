@@ -19,8 +19,10 @@ pnpm --filter "@lunora/docs" run serve     # preview the production build
 
 ## Deploying
 
-The site runs as a Cloudflare Worker, deployed by `alchemy.run.ts`, which builds
-the site and deploys the Worker with its bindings. Two workflows run it:
+The site runs as a Cloudflare Worker, deployed by `alchemy.run.ts` (alchemy 2), which
+runs `vite build` with alchemy's Cloudflare plugin and deploys the Worker with its
+bindings. The generated content is not part of that build: run `pnpm run
+generate:content` first (the `deploy` script and the workflows do). Two workflows run it:
 
 - `deploy-docs.yml` deploys stage `prod` on a merge to `alpha`.
 - `preview-docs.yml` deploys stage `pr-<number>` for a same-repository pull request
@@ -33,14 +35,14 @@ the site and deploys the Worker with its bindings. Two workflows run it:
 By hand, `pnpm --filter "@lunora/docs" run deploy` deploys `prod`. The script pins
 the stage: without it alchemy derives the stage from `$USER`, so every person or CI
 runner deploying would create a Worker of its own. State is kept in the Cloudflare
-account, so a hand deploy and CI see the same resources. The script reads these from
+account, in the Worker `lunora-docs-state`, so a hand deploy and CI see the same
+resources. `pnpm exec alchemy state bootstrap` creates that store once per account;
+under CI alchemy refuses to create it. The script reads these from
 the environment:
 
 | Variable                                        | What it is                                                                                                                    |
 | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | The account to deploy to.                                                                                                     |
-| `ALCHEMY_PASSWORD`                              | Encrypts secrets in alchemy's state.                                                                                          |
-| `ALCHEMY_STATE_TOKEN`                           | Signs access to the state store in the account. Use one value for every deploy to that account.                               |
 | `VITE_TURNSTILE_SITE_KEY`                       | Public Turnstile site key, built into the waitlist form. The deploy refuses to run without it.                                |
 | `TURNSTILE_SECRET_KEY`                          | Turnstile secret, bound to the Worker; `/api/waitlist` sends it to `siteverify`.                                              |
 | `DOCS_CUSTOM_DOMAIN`                            | Optional, `prod` only. Binds this hostname to the Worker, which is the DNS cutover; unset, the Worker answers on workers.dev. |
@@ -48,7 +50,7 @@ the environment:
 Create both Turnstile keys in the Cloudflare dashboard (Turnstile, add a widget
 for `lunora.sh`). Never commit real keys. The workflows read these as secrets of
 the `docs-production` GitHub environment; `docs-preview` holds the account
-credentials and state tokens only, and should point at a different Cloudflare
+credentials only, and should point at a different Cloudflare
 account, because a preview runs the pull request's code with them.
 
 Locally, `pnpm run build` and then `wrangler dev -c dist/server/wrangler.json`

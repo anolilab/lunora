@@ -97,46 +97,42 @@
                   "run-npm-audit": "false"
                   "run-signatures-audit": "false"
 
-            # A destroy reads the stage's state and deletes what it lists: it builds
-            # nothing and the deploy-only checks in alchemy.run.ts stand down. The
-            # secret is read at module load either way, so it is bound to the test
-            # value a preview deployed with.
+            # A destroy reads the stage's state and deletes what it lists; it builds nothing.
+            # alchemy.run.ts reads the Turnstile keys either way, so they are the test pair a
+            # preview deployed with.
             - "name": "Destroy the stage"
               "working-directory": "apps/docs"
               "env":
                   "CI": "true"
                   "CLOUDFLARE_API_TOKEN": "${{ secrets.CLOUDFLARE_API_TOKEN }}"
                   "CLOUDFLARE_ACCOUNT_ID": "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}"
-                  "ALCHEMY_PASSWORD": "${{ secrets.ALCHEMY_PASSWORD }}"
-                  "ALCHEMY_STATE_TOKEN": "${{ secrets.ALCHEMY_STATE_TOKEN }}"
                   "TURNSTILE_SECRET_KEY": "1x0000000000000000000000000000000AA"
+                  "VITE_TURNSTILE_SITE_KEY": "1x00000000000000000000AA"
               "run": |
-                  pnpm exec alchemy destroy --stage "$STAGE"
+                  pnpm exec alchemy destroy --stage "${STAGE}" --yes
 
-            # `alchemy destroy` exits 0 even when the deletion failed (it catches the error
-            # and calls process.exit(0)), so the exit status proves nothing. Ask the state
-            # store what is left: a failure here keeps the "destroyed" comment from being
-            # posted, and unlabelling and relabelling or reopening retries the deletion.
+            # Ask the state store what is left rather than trusting the exit status alone: a
+            # failure here keeps the "destroyed" comment from being posted, and unlabelling and
+            # relabelling or reopening retries the deletion. A destroyed stage leaves no
+            # directory under the stack.
             - "name": "Check that the stage is empty"
               "working-directory": "apps/docs"
               "env":
                   "CI": "true"
                   "CLOUDFLARE_API_TOKEN": "${{ secrets.CLOUDFLARE_API_TOKEN }}"
                   "CLOUDFLARE_ACCOUNT_ID": "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}"
-                  "ALCHEMY_PASSWORD": "${{ secrets.ALCHEMY_PASSWORD }}"
-                  "ALCHEMY_STATE_TOKEN": "${{ secrets.ALCHEMY_STATE_TOKEN }}"
                   "TURNSTILE_SECRET_KEY": "1x0000000000000000000000000000000AA"
+                  "VITE_TURNSTILE_SITE_KEY": "1x00000000000000000000AA"
               "run": |
                   set -euo pipefail
 
                   # Its own command, so a failed listing fails the step. Only the grep may
                   # find nothing, which is the success case.
-                  listing="$(pnpm exec alchemy state list --stage "${STAGE}")"
-                  remaining="$(grep -F "/${STAGE}/" <<< "${listing}" || true)"
+                  listing="$(pnpm exec alchemy state list lunora-docs)"
 
-                  if [ -n "${remaining}" ]; then
-                      echo "::error::The destroy left resources in stage ${STAGE}:"
-                      echo "${remaining}"
+                  if grep -qxF "${STAGE}/" <<< "${listing}"; then
+                      echo "::error::The destroy left state in stage ${STAGE}:"
+                      pnpm exec alchemy state list --recursive "lunora-docs/${STAGE}"
                       exit 1
                   fi
 

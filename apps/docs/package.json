@@ -6,7 +6,7 @@
     "license": "Apache-2.0",
     "type": "module",
     "scripts": {
-        "build": "node scripts/generate-packages.js && node scripts/copy-package-docs.js && node --experimental-strip-types scripts/generate-error-reference.js && node scripts/check-doc-imports.mjs && node scripts/fetch-stats.js && node --experimental-strip-types scripts/generate-og-images.mjs && vite build",
+        "build": "pnpm run generate:content && vite build",
         "codegen": "fumadocs-mdx",
         "copy-docs": "node scripts/copy-package-docs.js",
         "dev": "node scripts/generate-packages.js && node scripts/copy-package-docs.js && node --experimental-strip-types scripts/generate-error-reference.js && node --experimental-strip-types scripts/generate-og-images.mjs && vite dev",
@@ -18,8 +18,9 @@
         "lint:secrets": "secretlint **/*",
         "lint:types": "fumadocs-mdx && tsrs --project tsconfig.json --noEmit",
         "serve": "vite preview",
-        "deploy": "alchemy deploy --stage prod",
+        "deploy": "pnpm run generate:content && alchemy deploy --stage prod",
         "start": "pnpm run build && wrangler dev -c dist/server/wrangler.json",
+        "generate:content": "node scripts/generate-packages.js && node scripts/copy-package-docs.js && node --experimental-strip-types scripts/generate-error-reference.js && node scripts/check-doc-imports.mjs && node scripts/fetch-stats.js && node --experimental-strip-types scripts/generate-og-images.mjs",
         "fallow:audit": "fallow audit",
         "fallow:dead-code": "fallow dead-code",
         "fallow:health": "fallow health --score",
@@ -27,8 +28,10 @@
         "test:coverage": "vitest run --coverage"
     },
     "dependencies": {
+        "@alchemy.run/cloudflare": "catalog:cloudflare",
         "@babel/core": "catalog:web",
         "@c15t/react": "catalog:web",
+        "@effect/platform-node": "catalog:cloudflare",
         "@fuma-comment/react": "catalog:web",
         "@icons-pack/react-simple-icons": "catalog:web",
         "@lunora/client": "workspace:*",
@@ -62,6 +65,7 @@
         "clsx": "catalog:web",
         "cmdk": "catalog:web",
         "date-fns": "catalog:web",
+        "effect": "catalog:cloudflare",
         "embla-carousel-react": "catalog:web",
         "fast-glob": "catalog:web",
         "fumadocs-core": "catalog:web",
