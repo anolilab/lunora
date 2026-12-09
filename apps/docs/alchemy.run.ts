@@ -43,9 +43,10 @@ export default Stack(
 
         // The waitlist form's Turnstile site key. `vite build` reads it and would otherwise fall
         // back to Cloudflare's always-passing test key, so a deploy without it fails here rather
-        // than shipping a form the real secret rejects. A destroy loads this file too, which is
+        // than shipping a form the real secret rejects. Empty counts as missing: GitHub Actions
+        // passes an unset secret as "". A destroy loads this file too, which is
         // why preview-docs-cleanup.yml sets the test key.
-        yield* Config.String("VITE_TURNSTILE_SITE_KEY").pipe(Effect.orDie);
+        yield* Config.NonEmptyString("VITE_TURNSTILE_SITE_KEY").pipe(Effect.orDie);
 
         // Only prod keeps its namespace: destroying the stage never deletes the stored
         // sign-ups, and a namespace with this title, if one exists, is taken over. Any other
