@@ -219,6 +219,23 @@ describe("explainAccess", () => {
         expect(explanation.allowed).toBe(true);
     });
 
+    it("puts the selected caller's user id on a ctx.auth that carried only roles", () => {
+        expect.assertions(1);
+
+        const viaCtx = definePolicy({ on: "delete", table: "docs", when: ({ ctx }) => (ctx as { auth: { userId?: string } }).auth.userId === "ada" });
+
+        expect(
+            explainAccess({
+                ctx: { auth: { roles: ["admin"] } },
+                identity: { userId: "ada" },
+                operation: "delete",
+                policies: definePolicies([viaCtx]),
+                row: {},
+                table: "docs",
+            }).allowed,
+        ).toBe(true);
+    });
+
     it("takes the caller's user id from ctx.auth when no identity is given", () => {
         expect.assertions(1);
 
@@ -564,6 +581,60 @@ describe("explainAccess", () => {
         ]);
 
         expect(explainAccess({ operation: "read", policies, row: { metadata: { kind: "private" } }, table: "docs" }).decision).toBe("filter");
+    });
+
+    it("denies a row without the field a policy compares with an empty byte value", () => {
+        expect.assertions(1);
+
+        const policies = definePolicies([
+            definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { digest: new Uint8Array() };
+                },
+            }),
+        ]);
+
+        expect(explainAccess({ operation: "read", policies, row: { ownerId: "ada" }, table: "docs" }).decision).toBe("deny");
+    });
+
+    it("attributes a denial to a relation policy whose column condition rules the row out", () => {
+        expect.assertions(2);
+
+        const explanation = explainAccess({
+            operation: "read",
+            policies: definePolicies([
+                definePolicy({
+                    on: "read",
+                    table: "docs",
+                    when: () => {
+                        return { members: { some: { userId: "ada" } }, tenantId: "t1" };
+                    },
+                }),
+            ]),
+            row: { tenantId: "t2" },
+            table: "docs",
+        });
+
+        expect(explanation.decision).toBe("deny");
+        expect(explanation.denied).toStrictEqual([0]);
+    });
+
+    it("does not rule out a row whose text differs from a contains term only in case, since SQL folds case", () => {
+        expect.assertions(1);
+
+        const policies = definePolicies([
+            definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { members: { some: { userId: "ada" } }, title: { contains: "hello" } };
+                },
+            }),
+        ]);
+
+        expect(explainAccess({ operation: "read", policies, row: { title: "HELLO" }, table: "docs" }).decision).toBe("filter");
     });
 
     it("reads NOT of a missing predicate as matching no row", () => {

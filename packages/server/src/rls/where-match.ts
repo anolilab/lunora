@@ -232,7 +232,7 @@ const matchesInList = (documentValue: unknown, list: ReadonlyArray<unknown>): Te
  * Evaluate the membership + text comparators (`in`/`notIn`/`contains`/`isNull`)
  * of an operator bag.
  */
-const matchesMembershipOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>): Ternary => {
+const matchesMembershipOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>, foldCase: boolean): Ternary => {
     let result: Ternary = TRUE;
 
     if ("in" in operators) {
@@ -250,9 +250,12 @@ const matchesMembershipOperators = (field: string, documentValue: unknown, opera
 
         // `instr(lower(col), lower(?)) > 0` is UNKNOWN on a NULL cell like every
         // other comparison — `instr` propagates the NULL and `NULL > 0` is UNKNOWN.
-        result = isSqlNull(documentValue)
-            ? kleeneAnd(result, UNKNOWN)
-            : kleeneAnd(result, ternaryOf(typeof documentValue === "string" && typeof needle === "string" && documentValue.includes(needle)));
+        const isText = typeof documentValue === "string" && typeof needle === "string";
+        // With `foldCase` the verdict stands for SQL, which folds case (ASCII only, so a miss that
+        // differs in case alone is left open rather than guessed).
+        const caseOnlyMiss = foldCase && isText && !documentValue.includes(needle) && documentValue.toLowerCase().includes(needle.toLowerCase());
+
+        result = isSqlNull(documentValue) || caseOnlyMiss ? kleeneAnd(result, UNKNOWN) : kleeneAnd(result, ternaryOf(isText && documentValue.includes(needle)));
     }
 
     if ("isNull" in operators) {
@@ -327,10 +330,10 @@ const matchesEqualityOperators = (field: string, documentValue: unknown, operato
  * - a malformed group (`{ AND: "junk" }`) is FALSE here and a vacuous TRUE in
  * the compiler, which drops the branch. Deliberately fail-closed.
  */
-const matchesOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>): Ternary =>
+const matchesOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>, foldCase = false): Ternary =>
     kleeneAnd(
         matchesEqualityOperators(field, documentValue, operators),
-        kleeneAnd(matchesMembershipOperators(field, documentValue, operators), matchesOrderedOperators(field, documentValue, operators)),
+        kleeneAnd(matchesMembershipOperators(field, documentValue, operators, foldCase), matchesOrderedOperators(field, documentValue, operators)),
     );
 
 /**
@@ -399,7 +402,8 @@ const containsRelationPredicate = (where: WhereInput): boolean =>
  *
  * With `relationsUnknown`, a relation predicate (which only the store can
  * resolve) evaluates to UNKNOWN, so a TRUE result holds however the relations
- * resolve.
+ * resolve. Such a predicate is read by SQL alone, so `contains` is then read
+ * case-insensitively, as SQL reads it.
  */
 const evaluateWhere = (document: Record<string, unknown>, where: WhereInput, relationsUnknown = false): Ternary => {
     let result: Ternary = TRUE;
@@ -426,7 +430,7 @@ const evaluateWhere = (document: Record<string, unknown>, where: WhereInput, rel
         const documentValue = readFieldPath(document, key);
 
         if (isOperatorBag(value)) {
-            result = kleeneAnd(result, matchesOperators(key, documentValue, value));
+            result = kleeneAnd(result, matchesOperators(key, documentValue, value, relationsUnknown));
 
             continue;
         }

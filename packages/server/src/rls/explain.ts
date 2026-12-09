@@ -139,7 +139,7 @@ const readersDisagree = (where: WhereInput): boolean =>
         }
 
         if (key !== "NOT") {
-            return typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 0;
+            return isOperatorBag(value) && Object.keys(value).length === 0;
         }
 
         return typeof value === "object" && value !== null && readersDisagree(value as WhereInput);
@@ -228,8 +228,12 @@ const explainReadPolicy = (decision: PolicyDecision, row: Record<string, unknown
     }
 
     if (containsRelationPredicate(decision)) {
-        return row !== undefined && provesWhere(row, decision)
-            ? { reason: "row matches the predicate whatever its relation predicates resolve to", verdict: "allow" }
+        if (row !== undefined && provesWhere(row, decision)) {
+            return { reason: "row matches the predicate whatever its relation predicates resolve to", verdict: "allow" };
+        }
+
+        return row !== undefined && refutesWhere(row, decision)
+            ? { reason: "row fails a column condition no relation can make up for", verdict: "deny" }
             : { reason: "relation predicate: resolved by the store, not against a single row", verdict: "filter" };
     }
 
@@ -305,7 +309,6 @@ const decideRead = <Context>(
         return { decision: "allow", reason: "the read policies impose no restriction" };
     }
 
-    // The SQL read drops such a group and the query() wrapper matches nothing for it, so no single verdict holds.
     if (readersDisagree(baseWhere)) {
         return {
             decision: "filter",
@@ -445,9 +448,11 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
     };
     const baseContext: PolicyContext<Context> = {
         auth: policyAuth,
-        // A caller other than ctx.auth's gets an auth of its own, so a policy reading ctx.auth sees the
-        // selected caller rather than the original one's credentials.
-        ctx: (isUpstreamCaller || upstream === undefined ? (input.ctx ?? {}) : { ...input.ctx, auth: selectedAuth }) as Context,
+        // A policy reading ctx.auth sees the selected caller: a different caller gets an auth of
+        // its own, and ctx.auth's own caller keeps its roles under the selected user id and claims.
+        ctx: (upstream === undefined || identity === undefined
+            ? (input.ctx ?? {})
+            : { ...input.ctx, auth: isUpstreamCaller ? { ...upstream, ...selectedAuth } : selectedAuth }) as Context,
     };
     const tablePolicies = policies.filter((policy) => policy.table === table);
 

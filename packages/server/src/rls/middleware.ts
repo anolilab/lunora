@@ -683,8 +683,9 @@ const computeReadBaseWhere = <Context>(policies: ReadonlyArray<Policy<Context>>,
 };
 
 /**
- * WITH-CHECK pass for a single policy whose USING (pre-image) decision already
- * passed with `true`: re-run `policy.when` with the post-image row substituted for
+ * WITH-CHECK pass for a single policy whose USING (pre-image) decision passed
+ * with `true`, or abstained (`undefined`), where a refused post-image still
+ * vetoes the update: re-run `policy.when` with the post-image row substituted for
  * `context.row` and report whether the resulting row still qualifies. This
  * lifts the post-image guard the `WhereInput` branch already performs to the
  * boolean / relation-decision cases, where the pre-image verdict says nothing
