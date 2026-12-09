@@ -52,13 +52,14 @@ Run these in the user's project with its own package manager (`pnpm exec`,
 
 ```bash
 pnpm exec lunora --version            # the @lunora/cli version
-pnpm ls --depth Infinity | grep -E "@lunora/|lunorash" | sort -u   # every installed @lunora/* and lunorash version, transitive ones included
+pnpm ls --depth Infinity | grep -E "@lunora/|lunorash|wrangler" | sort -u   # installed @lunora/*, lunorash and wrangler versions, transitive ones included
 pnpm exec wrangler --version
 node --version
 ```
 
-Take versions from what is installed (`pnpm ls`, `npm ls`, the lockfile), not
-from `package.json` ranges or `catalog:` references. For the OS, use
+Run them in the workspace package where the bug happens (each one, if it spans
+several). Take versions from what is installed (`pnpm ls`, `npm ls`, the
+lockfile), not from `package.json` ranges or `catalog:` references. For the OS, use
 `uname -srm` on macOS and Linux, or `ver` on Windows. Note the package
 manager and its version.
 
@@ -79,10 +80,11 @@ when the bug involves the client; otherwise the default template is fine.
 Launching `init` through pnpm makes it write the build-script allowlist pnpm
 needs; through `npx` it would not, and `pnpm install` would refuse the scaffold.
 `init --yes` skips installing, and the template takes whatever the release
-channel currently resolves. So before installing, set `lunorash` and the
-`@lunora/*` packages in the repro's `package.json` to the exact versions from
-step 2, and pin the transitive ones (`@lunora/runtime` under `lunorash`, for
-one) under `pnpm.overrides`. Then install (`pnpm install`) and confirm with
+channel currently resolves. So before installing, set `lunorash`, `wrangler`
+and the `@lunora/*` packages in the repro's `package.json` to the exact
+versions from step 2, and pin the transitive ones (`@lunora/runtime` under
+`lunorash`, for one) under `overrides:` in the repro's `pnpm-workspace.yaml`,
+where pnpm reads them. Then install (`pnpm install`) and confirm with
 `pnpm ls --depth Infinity` that those versions resolved. A repro on other versions proves nothing about the user's.
 
 Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
@@ -119,7 +121,8 @@ Follow the fields of the repo's bug template
 ### Minimal reproduction
 
 `pnpm dlx --package "@lunora/cli@<version>" lunora init lunora-repro --yes`,
-set <packages> to <versions> in `package.json`, `pnpm install`, then:
+set <packages> to <versions> in `package.json` and <overrides> under
+`overrides:` in `pnpm-workspace.yaml`, `pnpm install`, then:
 
 ```ts
 // lunora/schema.ts

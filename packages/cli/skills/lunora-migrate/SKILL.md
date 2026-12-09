@@ -46,10 +46,11 @@ re-keying a table in an app that is already on Lunora is
   `lunora dev` with `--remote` or `LUNORA_REMOTE=1` for this work; those proxy
   D1, KV and R2 to the deployed resources.
 - **Data moves last, and locally first.** Run `lunora import` only against
-  the local server. The CLI asks for `--yes` before a bulk write to whatever
-  remote URL it resolves, with or without `--prod`, and a linked checkout can
-  resolve to a deployment, so leaving those flags off is no safety check. An
-  import into production is the user's to run, never yours.
+  the local server, with `--url` naming it. Given a remote `--url`, the CLI
+  writes there once `--yes` is passed, with or without `--prod`, so leaving
+  `--prod` off is no safety check; `--prod` alone resolves the linked
+  production deployment. An import into production is the user's to run, never
+  yours.
 
 ## Step 1: Detect the source stack
 
@@ -136,9 +137,11 @@ For the slice the user approved:
    `remote` in `lunora.config` and `LUNORA_REMOTE` (a Vite dev server ignores
    `--local`), any binding marked `remote: true` in the Wrangler config,
    Hyperdrive or other database connection strings, storage URLs and signing
-   keys, and the scheduled jobs (crons) with the keys they call out with, since
-   dev arms declared crons as it starts. If any of them names a live resource,
-   or you cannot tell,
+   keys, and the scheduled jobs (crons) with the keys they call out with: a
+   `--target node` dev server arms declared crons as it starts, while the
+   default dev server runs one only when it is triggered, so on the default
+   target check a cron's keys before you trigger it. If any of them names a live
+   resource, or you cannot tell,
    stop and ask the user. Then start it with `lunora dev --background --local`,
    which returns once the server is ready and prints its URL. If it reports reusing a server that was already
    running, ask the user whether that one is local before calling it. Then run
@@ -164,7 +167,10 @@ dump and name it in the mapping's `auth` block before the first real run;
 local server's URL, run it twice, repeating the step 4 check just before each
 run (a reload can pick up changed bindings, and the dry run downloads target
 rows for its preview): `require-empty` checks the tables, not where they are,
-and large files upload to whatever signed URL the worker returns.
+and large files upload to whatever signed URL the worker returns. Keep the
+local server quiet while it runs: no client open against it and no cron
+triggered, since a row written after the emptiness check is counted as
+imported.
 
 1. `lunora import <dump> --url <dev URL> [flags] --dry-run` to see what it would write.
 2. `lunora import <dump> --url <dev URL> [flags] --mode require-empty --verify`, which
@@ -180,8 +186,10 @@ before rows can land; the guide says which.
 
 `--verify` counts rows, not references. Read the import's storage warnings
 (ambiguous or unmigrated file references) and show them to the user: each names
-a column that may still point at an old file ID. Fix its mapping and redo the
-import on an empty local database before anyone removes the old backend.
+a column that may still point at an old file ID. If `--verify` fails or a
+warning needs a mapping fix, clear the local state with the user's OK (`lunora reset`), fix the
+mapping and redo the import on the empty local database, before anyone removes
+the old backend.
 
 ## Checklist
 
