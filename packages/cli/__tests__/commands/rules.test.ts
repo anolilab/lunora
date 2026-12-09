@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { LUNORA_SKILL_NAMES } from "@lunora/config";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { listBundledSkills, resolveBundledSkillsDirectory, runRulesCheck, runRulesInstall } from "../../src/commands/rules/handler";
+import { listBundledSkills, MANAGED_END_MARKER, resolveBundledSkillsDirectory, runRulesCheck, runRulesInstall } from "../../src/commands/rules/handler";
 import type { Logger } from "../../src/util/logger";
 
 const captureLogger = (): { logger: Logger; messages: string[] } => {
@@ -74,6 +74,43 @@ describe("lunora rules", () => {
         const overwritten = runRulesInstall({ cwd: workdir, logger, overwrite: true });
 
         expect(overwritten.installed).toContain("lunora");
+    });
+
+    it("install refreshes a stale router's managed part and keeps the user's notes below the marker", () => {
+        expect.assertions(3);
+
+        const routerDirectory = join(workdir, ".agents", "skills", "lunora");
+        const routerFile = join(routerDirectory, "SKILL.md");
+        const bundled = readFileSync(join(resolveBundledSkillsDirectory() ?? "", "lunora", "SKILL.md"), "utf8");
+
+        mkdirSync(routerDirectory, { recursive: true });
+        writeFileSync(routerFile, `STALE ROUTER from an older release\n${MANAGED_END_MARKER}\n\nMy team's note: always run lunora verify.\n`, "utf8");
+
+        const { logger } = captureLogger();
+        const result = runRulesInstall({ cwd: workdir, logger });
+        const merged = readFileSync(routerFile, "utf8");
+
+        expect(result.installed).toContain("lunora");
+        expect(merged).not.toContain("STALE ROUTER");
+        expect(merged).toBe(
+            `${bundled.slice(0, bundled.indexOf(MANAGED_END_MARKER) + MANAGED_END_MARKER.length)}\n\nMy team's note: always run lunora verify.\n`,
+        );
+    });
+
+    it("install leaves a router without the marker alone and says how to refresh it", () => {
+        expect.assertions(2);
+
+        const routerFile = join(workdir, ".agents", "skills", "lunora", "SKILL.md");
+
+        mkdirSync(join(workdir, ".agents", "skills", "lunora"), { recursive: true });
+        writeFileSync(routerFile, "OLD ROUTER, hand-edited", "utf8");
+
+        const { logger, messages } = captureLogger();
+
+        runRulesInstall({ cwd: workdir, logger });
+
+        expect(readFileSync(routerFile, "utf8")).toBe("OLD ROUTER, hand-edited");
+        expect(messages.some((message) => message.includes("predates the managed block") && message.includes("--overwrite"))).toBe(true);
     });
 
     it("check reports installed status", () => {

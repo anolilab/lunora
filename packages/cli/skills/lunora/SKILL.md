@@ -176,3 +176,5 @@ identical `functionPath`, `args` and `shardKey` plus `confirmed: true` and the
 digest. Any edit needs a fresh proposal, and an expired digest is refused. The
 digest proves the write that runs is the one proposed; it does not prove a human
 saw it, so enabling writes means trusting the client to ask.
+
+<!-- END lunora-managed: `lunora rules install` rewrites everything above this line. Put your own notes below it. -->

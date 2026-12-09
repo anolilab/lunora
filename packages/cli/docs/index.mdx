@@ -2182,6 +2182,12 @@ lunora rules check                # report which skills are present
 lunora rules check --strict       # exit non-zero when missing (CI gate)
 ```
 
+The router skill (`lunora`) is the exception to "skips files that exist": it
+ends in an `END lunora-managed` line, and every install rewrites the file above
+that line, so the router keeps naming the skills a newer release adds. Put your
+own notes for it below the line. A router installed before the line existed is
+left alone with a warning; replace it once with `--overwrite`.
+
 ### `lunora mcp`
 
 Connects AI editors to Lunora over the

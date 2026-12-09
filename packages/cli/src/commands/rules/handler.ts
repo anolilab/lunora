@@ -50,8 +50,34 @@ const listBundledSkills = (skillsDirectory: string): string[] =>
         return statSync(directory).isDirectory() && existsSync(join(directory, "SKILL.md"));
     });
 
-/** Recursively copy a skill directory's files into the destination, returning whether any file was written. */
-const copySkill = (source: string, destination: string, overwrite: boolean): boolean => {
+/**
+ * Closes the Lunora-managed part of a bundled file. A file that carries it (the router) is refreshed on
+ * every install, keeping whatever the user wrote below the line: the router names every other skill, so
+ * a copy frozen at its first install never routes to the skills added since.
+ */
+const MANAGED_END_MARKER = "<!-- END lunora-managed: `lunora rules install` rewrites everything above this line. Put your own notes below it. -->";
+
+/**
+ * The bundled managed part plus the user's text after the marker in `existing`; `undefined` when
+ * `existing` has no marker, so there is no telling Lunora's lines from the user's.
+ */
+const mergeManagedFile = (bundled: string, existing: string): string | undefined => {
+    const bundledEnd = bundled.indexOf(MANAGED_END_MARKER);
+    const existingEnd = existing.indexOf(MANAGED_END_MARKER);
+
+    if (existingEnd === -1) {
+        return undefined;
+    }
+
+    return bundled.slice(0, bundledEnd + MANAGED_END_MARKER.length) + existing.slice(existingEnd + MANAGED_END_MARKER.length);
+};
+
+/**
+ * Recursively copy a skill directory's files into the destination, returning whether any file was
+ * written. An existing file is kept unless `overwrite` is set, except for the managed part of a file
+ * that carries {@link MANAGED_END_MARKER}; one without the marker is reported in `warnings`.
+ */
+const copySkill = (source: string, destination: string, overwrite: boolean, warnings: string[]): boolean => {
     mkdirSync(destination, { recursive: true });
 
     let wrote = false;
@@ -61,12 +87,30 @@ const copySkill = (source: string, destination: string, overwrite: boolean): boo
         const to = join(destination, entry);
 
         if (statSync(from).isDirectory()) {
-            wrote = copySkill(from, to, overwrite) || wrote;
+            wrote = copySkill(from, to, overwrite, warnings) || wrote;
 
             continue;
         }
 
         if (existsSync(to) && !overwrite) {
+            const bundled = readFileSync(from, "utf8");
+
+            if (!bundled.includes(MANAGED_END_MARKER)) {
+                continue;
+            }
+
+            const existing = readFileSync(to, "utf8");
+            const merged = mergeManagedFile(bundled, existing);
+
+            if (merged === undefined) {
+                warnings.push(
+                    `${to} predates the managed block, so it was left as it is and may route to fewer skills than this release has; re-run with --overwrite to replace it, then put any notes of your own below the "END lunora-managed" line.`,
+                );
+            } else if (merged !== existing) {
+                writeFileSync(to, merged);
+                wrote = true;
+            }
+
             continue;
         }
 
@@ -140,10 +184,11 @@ const runRulesInstall = (options: RunRulesOptions): RunRulesResult => {
 
     const installed: string[] = [];
     const skipped: string[] = [];
+    const warnings: string[] = [];
 
     for (const name of listBundledSkills(skillsDirectory)) {
         const destination = join(cwd, AGENT_RULES_DIR, name);
-        const wrote = copySkill(join(skillsDirectory, name), destination, overwrite);
+        const wrote = copySkill(join(skillsDirectory, name), destination, overwrite, warnings);
 
         if (wrote) {
             installed.push(name);
@@ -163,6 +208,10 @@ const runRulesInstall = (options: RunRulesOptions): RunRulesResult => {
 
     if (skipped.length > 0) {
         options.logger.info(`Skipped ${String(skipped.length)} existing skill(s) (re-run with --overwrite to replace): ${skipped.join(", ")}.`);
+    }
+
+    for (const warning of warnings) {
+        options.logger.warn(warning);
     }
 
     options.logger.info("Your AI coding agent will pick these up automatically. Start with the `lunora` skill.");
@@ -211,5 +260,5 @@ const execute: CommandHandler<RulesOptions> = defineHandler<RulesOptions>(({ arg
     return { code: EXIT_CODE.USAGE };
 });
 
-export { execute, listBundledSkills, resolveBundledSkillsDirectory, runRulesCheck, runRulesInstall };
+export { execute, listBundledSkills, MANAGED_END_MARKER, resolveBundledSkillsDirectory, runRulesCheck, runRulesInstall };
 export type { RunRulesOptions, RunRulesResult };
