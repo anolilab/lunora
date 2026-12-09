@@ -157,10 +157,10 @@ storage, or `storageColumns` in the mapping): `--verify` refuses those without
 it. If the app is leaving Firebase or Supabase Auth, put the user export in the
 dump and name it in the mapping's `auth` block before the first real run;
 `require-empty` refuses a second run once the tables hold rows. Against the
-local server's URL, run it twice, repeating the step 4 check just before the
-real import (a reload can pick up changed bindings): `require-empty` checks
-the tables, not where they are, and large files upload to whatever signed URL
-the worker returns.
+local server's URL, run it twice, repeating the step 4 check just before each
+run (a reload can pick up changed bindings, and the dry run downloads target
+rows for its preview): `require-empty` checks the tables, not where they are,
+and large files upload to whatever signed URL the worker returns.
 
 1. `lunora import <dump> --url <dev URL> [flags] --dry-run` to see what it would write.
 2. `lunora import <dump> --url <dev URL> [flags] --mode require-empty --verify`, which
