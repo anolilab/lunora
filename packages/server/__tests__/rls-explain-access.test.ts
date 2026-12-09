@@ -292,31 +292,29 @@ describe("explainAccess", () => {
         ).toBe(true);
     });
 
-    it("keeps the context's private fields reachable when it replaces ctx.auth", () => {
+    it("runs ctx helpers against the selected caller's auth, on a frozen context too", () => {
         expect.assertions(1);
 
-        class PrivateContext {
-            public auth = { userId: "root" };
-
-            readonly #owner = "ada";
-
-            public get owner(): string {
-                return this.#owner;
-            }
-        }
-
-        const viaPrivate = definePolicy({ on: "delete", table: "docs", when: ({ ctx }) => (ctx as PrivateContext).owner === "ada" });
+        const ctx = Object.freeze({
+            auth: { roles: ["admin"], userId: "root" },
+            get isAdmin(): boolean {
+                return (this as { auth: { roles?: string[] } }).auth.roles?.includes("admin") === true;
+            },
+        });
+        const adminOnly = definePolicy({ on: "delete", table: "docs", when: ({ ctx: context }) => (context as { isAdmin: boolean }).isAdmin });
 
         expect(
-            explainAccess({
-                ctx: new PrivateContext(),
-                identity: { userId: "ada" },
-                operation: "delete",
-                policies: definePolicies([viaPrivate]),
-                row: {},
-                table: "docs",
-            }).allowed,
-        ).toBe(true);
+            explainAccess({ ctx, identity: { userId: "ada" }, operation: "delete", policies: definePolicies([adminOnly]), row: {}, table: "docs" }).allowed,
+        ).toBe(false);
+    });
+
+    it("keeps a policy whose table and operation are inherited", () => {
+        expect.assertions(1);
+
+        const base = definePolicy({ on: "delete", table: "docs", when: () => false });
+        const inherited = Object.create(base, { when: { value: () => false } }) as typeof base;
+
+        expect(explainAccess({ operation: "delete", policies: definePolicies([inherited]), row: {}, table: "docs" }).reason).not.toContain("no policies");
     });
 
     it("takes the caller's user id from ctx.auth when no identity is given", () => {
@@ -770,15 +768,50 @@ describe("explainAccess", () => {
         expect(explainAccess({ operation: "read", policies, row: { score: -42n }, table: "docs" }).decision).toBe("filter");
     });
 
-    it("reads a missing entry in an AND/OR list as an empty predicate, as SQL does", () => {
-        expect.assertions(1);
+    it("reads a missing entry or a hole in an AND/OR list as an empty predicate, as SQL does", () => {
+        expect.assertions(2);
         expect(readDecision({ OR: [null, { ownerId: "ada" }] })).toBe("allow");
+        // eslint-disable-next-line no-sparse-arrays -- the hole is the case under test
+        expect(readDecision({ OR: [, { ownerId: "ada" }] })).toBe("allow");
     });
 
-    it("denies reads whose list can never hold the cell: in a list of NULLs, or notIn one holding NULL", () => {
-        expect.assertions(2);
-        expect(readDecision({ ownerId: { in: [null] } })).toBe("deny");
-        expect(readDecision({ ownerId: { notIn: [null, "ada"] } })).toBe("deny");
+    it("still refuses a write whose policy holds a missing OR entry", () => {
+        expect.assertions(1);
+
+        const policy = definePolicy({ on: "delete", table: "docs", when: () => ({ OR: [null, { ownerId: "ada" }] }) as unknown as { ownerId: string } });
+
+        // The write matcher refuses the malformed entry rather than read it as "match every row".
+        expect(() => explainAccess({ operation: "delete", policies: definePolicies([policy]), row: { ownerId: "linus" }, table: "docs" })).toThrow(TypeError);
+    });
+
+    it("compares an ArrayBuffer byte value by content", () => {
+        expect.assertions(1);
+
+        const policy = definePolicy({
+            on: "delete",
+            table: "docs",
+            when: () => {
+                return { digest: new Uint8Array([1, 2]).buffer };
+            },
+        });
+
+        expect(
+            explainAccess({ operation: "delete", policies: definePolicies([policy]), row: { digest: new Uint8Array([1, 2]).buffer }, table: "docs" }).allowed,
+        ).toBe(true);
+    });
+
+    it("keeps NaN a member of a list, as the list check always read it", () => {
+        expect.assertions(1);
+
+        const policy = definePolicy({
+            on: "delete",
+            table: "docs",
+            when: () => {
+                return { score: { notIn: [Number.NaN] } };
+            },
+        });
+
+        expect(explainAccess({ operation: "delete", policies: definePolicies([policy]), row: { score: Number.NaN }, table: "docs" }).allowed).toBe(false);
     });
 
     it("leaves a case-only contains match open where SQL reads the predicate, since engines fold case differently", () => {

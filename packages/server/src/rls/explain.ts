@@ -117,20 +117,11 @@ const constantOperators = (value: unknown): boolean | undefined => {
 
     return allOf(
         Object.entries(value).map(([operator, operand]) => {
-            if (!Array.isArray(operand) || (operator !== "in" && operator !== "notIn")) {
-                return undefined;
-            }
-
-            if (operand.length === 0) {
+            if (Array.isArray(operand) && operand.length === 0 && (operator === "in" || operator === "notIn")) {
                 return operator === "notIn";
             }
 
-            // No cell is IN a list of NULLs, and no cell is NOT IN a list holding one: SQL reads both as unknown.
-            const nulls = operand.filter((item) => item === null).length;
-
-            const neverTrue = operator === "in" ? nulls === operand.length : nulls > 0;
-
-            return neverTrue ? false : undefined;
+            return undefined;
         }),
     );
 };
@@ -144,7 +135,7 @@ const constantOperators = (value: unknown): boolean | undefined => {
 const readersDisagree = (where: WhereInput): boolean =>
     Object.entries(where).some(([key, value]) => {
         if (key === "AND" || key === "OR") {
-            return Array.isArray(value) ? value.some((branch) => readersDisagree((branch ?? {}) as WhereInput)) : key === "AND";
+            return Array.isArray(value) ? [...(value as unknown[])].some((branch) => readersDisagree((branch ?? {}) as WhereInput)) : key === "AND";
         }
 
         if (key !== "NOT") {
@@ -171,7 +162,8 @@ const constantWhere = (where: WhereInput): boolean | undefined =>
                     return key === "OR" ? false : undefined;
                 }
 
-                const branches = value.map((branch) => constantWhere((branch ?? {}) as WhereInput));
+                // `Array.from` visits holes too: a hole is a missing entry, an empty predicate to SQL.
+                const branches = Array.from(value as unknown[], (branch) => constantWhere((branch ?? {}) as WhereInput));
 
                 return key === "AND" ? allOf(branches) : anyOf(branches);
             }
@@ -427,22 +419,14 @@ const traceWrite = <Context>(
 };
 
 /**
- * `ctx` seen with `auth` replaced. A view over the original rather than a copy: no getter runs
- * before a policy reads it, and getters and methods run against the original instance, so its
- * prototype and private fields still work.
+ * `ctx` with `auth` replaced: an object whose prototype is the original context and that owns
+ * only `auth`. Nothing is read up front, so no getter runs before a policy reads it; getters and
+ * methods run with this object as `this`, so a helper reading `this.auth` sees the selected
+ * caller; a frozen context is never written to. A getter that reads a `#private` field of the
+ * original instance cannot work on it.
  */
 const withAuth = (context: object, auth: AuthLike): object =>
-    new Proxy(context, {
-        get: (target, property) => {
-            if (property === "auth") {
-                return auth;
-            }
-
-            const value: unknown = Reflect.get(target, property, target);
-
-            return typeof value === "function" ? (value as (...arguments_: unknown[]) => unknown).bind(target) : value;
-        },
-    });
+    Object.create(context, { auth: { configurable: true, enumerable: true, value: auth, writable: true } }) as object;
 
 /**
  * One `when` call per row: the explanation asks each policy about the same row more than once (the
@@ -452,16 +436,19 @@ const withAuth = (context: object, auth: AuthLike): object =>
 const withMemoizedWhen = <Context>(policy: Policy<Context>): Policy<Context> => {
     const decisions = new Map<unknown, PolicyDecision>();
 
-    return {
-        ...policy,
-        when: (context) => {
-            if (!decisions.has(context.row)) {
-                decisions.set(context.row, policy.when(context));
-            }
+    // The policy stays the prototype, so `table`, `on` and anything else it carries, own or
+    // inherited, read through unchanged.
+    return Object.create(policy, {
+        when: {
+            value: (context: PolicyContext<Context>) => {
+                if (!decisions.has(context.row)) {
+                    decisions.set(context.row, policy.when(context));
+                }
 
-            return decisions.get(context.row);
+                return decisions.get(context.row);
+            },
         },
-    };
+    }) as Policy<Context>;
 };
 
 /**

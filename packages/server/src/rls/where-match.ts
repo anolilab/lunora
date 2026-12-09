@@ -212,13 +212,25 @@ const operandList = (field: string, operator: "in" | "notIn", value: unknown): R
  * unconditionally — the write admitted a row every read of the same policy then
  * hid.
  */
-/** Equality as SQL sees it: byte values compare by content, everything else by identity. */
-const sameValue = (left: unknown, right: unknown): boolean => {
-    if (left instanceof Uint8Array && right instanceof Uint8Array) {
-        return left.length === right.length && left.every((byte, index) => byte === right[index]);
+/** The bytes of a byte value (an `ArrayBuffer` or a view of one), or `undefined` for anything else. */
+const bytesOf = (value: unknown): Uint8Array | undefined => {
+    if (value instanceof ArrayBuffer) {
+        return new Uint8Array(value);
     }
 
-    return left === right;
+    return ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : undefined;
+};
+
+/** Equality as SQL sees it for byte values (by content); `same` decides everything else. */
+const sameValue = (left: unknown, right: unknown, same: (left: unknown, right: unknown) => boolean): boolean => {
+    const leftBytes = bytesOf(left);
+    const rightBytes = bytesOf(right);
+
+    if (leftBytes !== undefined && rightBytes !== undefined) {
+        return leftBytes.length === rightBytes.length && leftBytes.every((byte, index) => byte === rightBytes[index]);
+    }
+
+    return same(left, right);
 };
 
 const matchesInList = (documentValue: unknown, list: ReadonlyArray<unknown>): Ternary => {
@@ -230,7 +242,8 @@ const matchesInList = (documentValue: unknown, list: ReadonlyArray<unknown>): Te
         return UNKNOWN;
     }
 
-    if (list.some((item) => sameValue(item, documentValue))) {
+    // `includes` semantics for the rest: NaN matches NaN, as the list check always did.
+    if (list.some((item) => sameValue(item, documentValue, (left, right) => [left].includes(right)))) {
         return TRUE;
     }
 
@@ -302,7 +315,7 @@ const compareNullable = (documentValue: unknown, operand: unknown, equal: boolea
         return UNKNOWN;
     }
 
-    return ternaryOf(equal === sameValue(documentValue, operand));
+    return ternaryOf(equal === sameValue(documentValue, operand, (left, right) => left === right));
 };
 
 /** Evaluate the equality comparators (`eq`/`ne`) of an operator bag. */
@@ -377,8 +390,7 @@ const matchesCombinator = (
     let result: Ternary = key === "AND" ? TRUE : FALSE;
 
     for (const branch of value) {
-        // A missing entry is an empty predicate, as the SQL compiler reads it.
-        const branchResult = recurse(document, (branch ?? {}) as WhereInput);
+        const branchResult = recurse(document, branch as WhereInput);
 
         result = key === "AND" ? kleeneAnd(result, branchResult) : kleeneOr(result, branchResult);
     }
