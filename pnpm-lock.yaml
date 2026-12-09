@@ -1191,7 +1191,7 @@ overrides:
   vite@>=8.3.0 <=8.3.2: ^8.3.3
   zod@<4.6.6: ^4.6.6
 
-packageExtensionsChecksum: sha256-EChhAQXD/a53igqWJYuXGGZ5U8gMFGk0wOiVhLZA3W4=
+packageExtensionsChecksum: sha256-IXR3fvH82Kn/K5W7utNw7u0nh8qKX5SwjnshU8QcrBM=
 
 patchedDependencies:
   '@cloudflare/containers@0.3.7': 8ca3df4c873451e338a4f41b8af65d2929f6d860099ee284102689c15da9752a
@@ -37132,6 +37132,7 @@ snapshots:
       picocolors: 1.1.1
       proper-lockfile: 4.1.2
       signal-exit: 4.1.0
+      undici: 7.30.2
       unenv: 2.0.0-rc.21
       wrangler: 4.169.1(@cloudflare/workers-types@5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd))(@types/node@26.6.11)(vitest@5.1.2)
       ws: 8.23.1

@@ -1393,6 +1393,13 @@ minimumReleaseAgeExclude:
 # studio-server parses files for its editable-sequence-props codemod. Give recast
 # its own Babel 7 parser so the whole 7-era list is accepted at once.
 packageExtensions:
+  # alchemy's safeFetch does `import("undici")` without declaring it and passes that Agent to the
+  # global fetch. Undeclared, it gets the hoisted undici 8, whose Agent the built-in fetch of Node 22
+  # and 24 rejects ("invalid onRequestStart method"), so every docs deploy fails on its first
+  # Cloudflare call. undici 7 works with both. Drop when alchemy declares undici itself.
+  alchemy@0.94.0:
+    dependencies:
+      undici: "^7.30.2"
   recast@0.23.11:
     dependencies:
       "@babel/parser": "^7.24.1"
