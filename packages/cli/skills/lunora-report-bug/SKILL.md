@@ -121,8 +121,11 @@ takes flags such as `--url` for itself) or `yarn lunora …`.
 npm reads pins from `overrides` and Yarn from `resolutions` in `package.json`.
 Name that manager, its version and the pins in the issue. When the install
 itself fails, add no pin the user's setup did not have: retype the
-`package.json` constraints that matter (scrubbed), and the failing install
-command and its output are the repro.
+`package.json` constraints that matter (scrubbed) and the workspace settings
+the install reads (`pnpm-workspace.yaml` catalogs and build allowlist,
+`.npmrc`), replacing the ones `init` generated, so the scaffold's own settings
+do not mask the failure. The failing install command and its output are the
+repro.
 
 Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
 
@@ -137,10 +140,12 @@ Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
    writes no record for `--background` to wait on: run `pnpm dev` as a background
    task instead, take the URL from its output, and stop that task when done.
    If `--background` reports a timeout instead of a URL, read `lunora dev status`
-   and `lunora dev logs`, and trigger nothing until a URL is reported. For the
-   `expo` template, start the app with `EXPO_PUBLIC_LUNORA_URL` set to that URL,
-   on a host address the simulator or device can reach, and check that its
-   calls arrive there.
+   and `lunora dev logs`, and trigger nothing until the server is reported
+   ready, not still starting, and its own log shows the URL. For the `expo`
+   template, use a simulator or emulator, which reaches the worker on loopback
+   (`10.0.2.2` from the Android emulator): start the app with
+   `EXPO_PUBLIC_LUNORA_URL` set to that address, and check that its calls
+   arrive there. A physical device cannot reach a worker listening on loopback.
 3. Trigger it the shortest way: `lunora run <module>:<fn> --url <that URL>
 --args '{…}'` for a query, mutation or action, that URL in a browser for a
    client bug. `lunora run` refuses a `.stream()` procedure before its handler
@@ -157,7 +162,8 @@ compare versions and setup with the user's project one difference at a time;
 report what you found rather than filing.
 
 Stop the server with `lunora dev stop` in the repro directory when you are
-done, and also when you give up, even if the start returned no URL.
+done, and also when you give up, even if the start returned no URL. Stop any
+process you started beside it too (an Expo or Rsbuild dev server).
 
 ## Step 4: Draft the issue
 
