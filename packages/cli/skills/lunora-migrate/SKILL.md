@@ -183,7 +183,9 @@ client open against it, no cron triggered, crons removed or paused on a
 left to run, since a row written after the emptiness check is counted as
 imported.
 
-1. `lunora import <dump> --url <dev URL> [flags] --dry-run` to see what it would write.
+1. `lunora import <dump> --url <dev URL> [flags] --mode require-empty --dry-run` to see
+   what it would write, with the same refusal the real run applies. The blob and
+   row-parity checks of `--verify` run only in the real import.
 2. `lunora import <dump> --url <dev URL> [flags] --mode require-empty --verify`, which
    imports once and checks row parity in the same run. `--verify` is a flag of
    the import, not a separate read-only check, so do not run the import again

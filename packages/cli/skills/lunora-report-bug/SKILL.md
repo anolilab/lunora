@@ -52,7 +52,9 @@ The commands below are bash (`pipefail`, `env -u`); run them in bash, not
 `sh` or PowerShell. On Windows use Git Bash with the Windows Node the app runs
 on: WSL runs Linux Node, which misses a Windows-only bug.
 
-Run these in the user's project with its own package manager (`pnpm exec`,
+Run `lunora --version` in the package that installs `@lunora/cli` (in a
+monorepo often the backend package, not the app where the bug shows) and the
+rest in the user's project, each with its own package manager (`pnpm exec`,
 `npm exec`, `yarn`), because that is where the bug happened. Do not use a bare
 `npx lunora`: outside the project it fetches an unrelated npm package.
 
@@ -68,17 +70,24 @@ If the `pnpm ls` line fails or prints nothing, stop and find out why before
 going on: the repro pins come from it. Run them in the workspace package where the bug happens (each one, if it spans
 several). Take versions from what is installed (`pnpm ls`, `npm ls`, the
 lockfile), not from `package.json` ranges or `catalog:` references. For the OS, use
-`uname -srm` on macOS and Linux, or `ver` on Windows. Note the package
+`uname -srm` on macOS and Linux, or `cmd.exe //c ver` in Git Bash on Windows. Note the package
 manager and its version.
 
 ## Step 3: Build the repro in a temp directory
 
-The repro uses pnpm. If the user has no pnpm, ask them to install it, or build
-the repro with their package manager as described below.
+The repro uses pnpm; if the user has none, ask them to install it
+(`corepack enable pnpm`). Only a bug that depends on the package manager is
+built with theirs, as the end of this step describes.
+
+Pin the templates too: `init` fetches them from the release channel's branch
+(`alpha` for a pre-release CLI, `main` for a stable one), which moves. Take
+that branch's current commit with
+`git ls-remote https://github.com/anolilab/lunora refs/heads/<branch> | cut -f1`,
+pass it as `--ref <commit>`, and name it in the issue.
 
 ```bash
 repro_dir=$(mktemp -d) && cd "$repro_dir" &&
-  pnpm dlx --package "@lunora/cli@<cli version from step 2>" lunora init lunora-repro --yes &&
+  pnpm dlx --package "@lunora/cli@<cli version from step 2>" lunora init lunora-repro --yes --ref <template commit> &&
   cd lunora-repro
 ```
 
@@ -90,7 +99,7 @@ when the bug involves the client; otherwise the default template is fine.
 
 Launching `init` through pnpm makes it write the build-script allowlist pnpm
 needs; through `npx` it would not, and `pnpm install` would refuse the scaffold.
-`init --yes` skips installing, and the template takes whatever the release
+`init --yes` skips installing, and the packages take whatever the release
 channel currently resolves. So before installing, set `lunorash`, `wrangler`,
 `@cloudflare/vite-plugin` (the two only work in matching pairs) and the
 `@lunora/*` packages in the repro's `package.json` to the exact versions from
@@ -99,8 +108,11 @@ step 2, and pin the transitive ones (`@lunora/runtime` under
 where pnpm reads them. Then install (`pnpm install`) and confirm with
 `pnpm ls --depth Infinity` that those versions resolved. A repro on other versions proves nothing about the user's.
 If the bug may depend on the package manager (an install or resolution
-failure), build the repro with the user's manager and version instead: npm
-reads pins from `overrides` and Yarn from `resolutions` in `package.json`.
+failure), build the repro with the user's manager and version instead: scaffold
+with `npm exec --package @lunora/cli@<version> -- lunora init …` or
+`yarn dlx -p @lunora/cli@<version> lunora init …`, install with `npm install` or
+`yarn install`, and run the CLI below with `npm exec lunora …` or `yarn lunora …`.
+npm reads pins from `overrides` and Yarn from `resolutions` in `package.json`.
 Name that manager, its version and the pins in the issue.
 
 Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
@@ -141,7 +153,7 @@ Follow the fields of the repo's bug template
 
 <the commands that reproduced it in step 3, in order and with the package
 manager used there; for the usual pnpm repro:> In an empty directory,
-`pnpm dlx --package "@lunora/cli@<version>" lunora init lunora-repro --yes`,
+`pnpm dlx --package "@lunora/cli@<version>" lunora init lunora-repro --yes --ref <template commit>`,
 `cd lunora-repro`, set <packages> to <versions> in `package.json` and <overrides> under
 `overrides:` in `pnpm-workspace.yaml`, `pnpm install`, then:
 
