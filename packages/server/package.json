@@ -85,7 +85,7 @@
         "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/errors": ">=1.0.0-alpha.77 <2.0.0-0",
+        "@lunora/errors": ">=1.0.0-alpha.99 <2.0.0-0",
         "@lunora/scheduler": "^1.0.0-alpha.177",
         "@lunora/shard-engine": "^1.0.0-alpha.222",
         "@lunora/values": "^1.0.0-alpha.99",
