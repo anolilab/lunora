@@ -147,6 +147,65 @@ describe(defineLock, () => {
         await expect(context.leases()).resolves.toHaveLength(0);
     });
 
+    it("lets exactly one of many callers take over the same expired lease, and answers the rest ran: false", async () => {
+        expect.assertions(3);
+
+        const context = createActionContext();
+        const stale = hold(context, "reindex", 1000);
+
+        await stale.entered;
+        vi.setSystemTime(1_000_000 + 1001);
+
+        const gate = deferred();
+        const callers = 10;
+        const work = vi.fn<() => Promise<string>>(async () => {
+            await gate.promise;
+
+            return "successor";
+        });
+        const settled: LockRunResult<string>[] = [];
+        // Every contender reads the same expired row and deletes it by id; the
+        // losers' deletes find it gone, which must not reject them.
+        const runs = Array.from({ length: callers }, async () =>
+            lock.run(context, "reindex", work).then((result) => {
+                settled.push(result);
+
+                if (settled.length === callers - 1) {
+                    gate.resolve();
+                }
+
+                return result;
+            }),
+        );
+
+        const results = await Promise.all(runs);
+
+        stale.release();
+
+        expect(work).toHaveBeenCalledTimes(1);
+        expect(results.filter((result) => result.ran)).toHaveLength(1);
+        await expect(stale.result).resolves.toStrictEqual({ ran: true, value: "reindex" });
+    });
+
+    it("returns work's value when the release after it fails", async () => {
+        expect.assertions(1);
+
+        const context = createActionContext();
+        // The work's side effects have happened; losing its value to a failed
+        // release would send the caller down a retry of work already done.
+        const failingRelease: LockContext = {
+            db: {
+                delete: async () => {
+                    throw new Error("storage unavailable");
+                },
+                insert: async (table, document) => context.db.insert(table, document),
+                query: (table) => context.db.query(table),
+            },
+        };
+
+        await expect(lock.run(failingRelease, "reindex", async () => "done")).resolves.toStrictEqual({ ran: true, value: "done" });
+    });
+
     it("lets exactly one of many simultaneous callers run", async () => {
         expect.assertions(2);
 

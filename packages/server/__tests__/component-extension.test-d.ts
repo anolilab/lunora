@@ -36,7 +36,8 @@ const check = (): void => {
     base.extend(tagging.extension);
 
     // Without an extension there is nothing to install, and the type says so.
-    const stateless: Component = defineComponent("stateless", {});
+    // Not annotated: the check is on what `defineComponent` infers, not on the base interface.
+    const stateless = defineComponent("stateless", {});
 
     // @ts-expect-error -- `extension` is optional when none was passed
     base.extend(stateless.extension);

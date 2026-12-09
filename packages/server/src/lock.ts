@@ -147,10 +147,18 @@ const acquire = async (context: LockContext, key: string, ttlMs: number): Promis
     }
 
     // An expired holder crashed or overran its TTL. Several callers can get here
-    // at once: each deletes that same stale row (a no-op after the first), and the
-    // unique index again lets exactly one of their inserts through.
+    // at once and each deletes that same stale row by id. The delete is guarded,
+    // so every caller but the first finds the row gone and gets CONFLICT; that only
+    // means the row is already removed, and the unique index on the insert below
+    // still lets exactly one of them through.
     if (holder) {
-        await context.db.delete(LOCK_TABLE, holder["_id"] as LeaseId);
+        try {
+            await context.db.delete(LOCK_TABLE, holder["_id"] as LeaseId);
+        } catch (error: unknown) {
+            if (!isLunoraError(error) || error.code !== "CONFLICT") {
+                throw error;
+            }
+        }
     }
 
     return insertLease(context, key, ttlMs);
@@ -183,21 +191,14 @@ const defineLock = (): LockComponent => {
             return { ran: false };
         }
 
-        let value: T;
-
         try {
-            value = await work();
-        } catch (error: unknown) {
-            // `work`'s failure is what the caller needs to see. A release that also
-            // fails leaves a lease that expires on its own, so it must not mask it.
+            return { ran: true, value: await work() };
+        } finally {
+            // Best effort on both paths: `work`'s value or error is what the caller
+            // needs, and its side effects already happened. A lease whose release
+            // failed expires on its own after `ttlMs`.
             await context.db.delete(LOCK_TABLE, lease).catch(() => undefined);
-
-            throw error;
         }
-
-        await context.db.delete(LOCK_TABLE, lease);
-
-        return { ran: true, value };
     };
 
     const component = defineComponent(LOCK_KEY, { extension: lockExtension });
