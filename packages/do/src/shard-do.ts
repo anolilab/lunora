@@ -15287,8 +15287,10 @@ abstract class ShardDO {
         // through to the owner-served path (unchanged).
         const relayed = await this.relay?.seedRelayShape(ws, subId, shape, identity);
 
+        // The relay's own refusals (owner unreachable, socket lapsed) are bare `{ code, message }`;
+        // an owner-resolved body already carries its link, which `withDocumentationUrl` keeps.
         if (relayed !== undefined) {
-            return relayed;
+            return relayed === "ok" ? relayed : withDocumentationUrl(relayed);
         }
 
         let resolved: ResolvedShape | undefined;
@@ -15308,7 +15310,7 @@ abstract class ShardDO {
         }
 
         if (!resolved) {
-            return { code: "SHAPE_NOT_FOUND", message: `shape "${shape.name}" not found or not permitted` };
+            return withDocumentationUrl({ code: "SHAPE_NOT_FOUND", message: `shape "${shape.name}" not found or not permitted` });
         }
 
         // A shard-local shape is replicated FROM the changelog: `pokeShapeSubscribers`
@@ -15322,10 +15324,10 @@ abstract class ShardDO {
         // Refused at subscribe time instead, naming the switch. `.global()` shapes
         // are driven by the poll loop rather than this log and are unaffected.
         if (!resolved.global && !this.cdcMeta.cdcEnabled()) {
-            return {
+            return withDocumentationUrl({
                 code: "SHAPE_REQUIRES_CDC",
                 message: `shape "${shape.name}" replicates from the changelog, which this app has not enabled — call .cdc() on defineApp()`,
-            };
+            });
         }
 
         // Everything past resolution — the global D1 read, the op-log diff/seed
@@ -15857,10 +15859,10 @@ abstract class ShardDO {
         // the over-cap as a structured error so the caller errors the subscribe
         // instead of acking "ok" without ever delivering data.
         if (!this.withinGlobalShapeBound(rows.length, `shape:seed:${subId}`, resolved.table)) {
-            return {
+            return withDocumentationUrl({
                 code: "SHAPE_GLOBAL_TOO_LARGE",
                 message: `global shape membership for "${resolved.table}" exceeds the ${String(ShardDO.GLOBAL_SHAPE_MAX_ROWS)}-row cap; narrow it with a shape predicate or an RLS read policy`,
-            };
+            });
         }
 
         // Seeding is a diff against an empty baseline — every surviving row an insert.

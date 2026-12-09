@@ -249,7 +249,7 @@ interface RelayShapeUnsubscribe {
 interface RelayShapeSeed {
     cursor?: number;
     epoch?: string;
-    error?: { code: string; message: string };
+    error?: { code: string; docsUrl?: string; message: string };
     frames?: string[];
 }
 
