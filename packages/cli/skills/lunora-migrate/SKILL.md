@@ -151,7 +151,9 @@ For the slice the user approved:
    which returns once the server is ready and prints its URL. An Rsbuild app
    writes no record for `--background` to wait on; start its dev script as a
    background task instead, take the URL from its output, and stop the task
-   when done. Read the script and the Rsbuild config first: the checks above
+   when done. Stop a server this run started with `lunora dev stop` from the
+   app directory once the rehearsal ends, the user stops, or a step fails;
+   leave a server it reused running. Read the Rsbuild script and config first: the checks above
    cover the worker the `/_lunora` proxy forwards to, and a remote or
    unknown target, or `worker: false` with a worker started elsewhere, is a
    stop-and-ask. If it reports reusing a server that was already

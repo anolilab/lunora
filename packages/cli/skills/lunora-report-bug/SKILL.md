@@ -32,7 +32,9 @@ issue. It never files anything without the user's explicit yes.
   usage problem, not a bug.
 - Run `lunora verify` in the directory that holds the Lunora app (in a
   workspace, its package, not the repository root). A type error it reports is
-  not a runtime bug.
+  not a runtime bug. It and the version commands in step 2 run the project's
+  own tooling (its `tsc`, its package manager), so run them only in a checkout
+  the user trusts; otherwise read the files and ask.
 - Search for an existing issue. The query leaves the machine, so build it only
   from the published error code and generic product words (`shardBy`,
   `useQuery`, `migrate`), never from the project's messages, names or paths.
@@ -146,6 +148,9 @@ Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
    (`10.0.2.2` from the Android emulator): start the app with
    `EXPO_PUBLIC_LUNORA_URL` set to that address, and check that its calls
    arrive there. A physical device cannot reach a worker listening on loopback.
+   For a bug in connecting or reconnecting, match the app's socket auth too: a
+   bearer header, or a ticket provider (`setWsTicket`) with a local ticket
+   endpoint and test identities.
 3. Trigger it the shortest way: `lunora run <module>:<fn> --url <that URL>
 --args '{…}'` for a query, mutation or action, that URL in a browser for a
    client bug. `lunora run` refuses a `.stream()` procedure before its handler
