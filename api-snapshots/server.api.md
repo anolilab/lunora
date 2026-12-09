@@ -1062,6 +1062,18 @@ interface InternalQueryBuilder<Context, Args extends ArgsValidator, Output = und
 
 Re-exported from `@lunora/scheduler` — signature tracked at its source.
 
+### `LOCK_DEFAULT_TTL_MS` (const)
+
+```ts
+const DEFAULT_LOCK_TTL_MS: number;
+```
+
+### `LOCK_TABLE` (const)
+
+```ts
+const LOCK_TABLE: "lock_leases";
+```
+
 ### `LifecycleEvent` (interface)
 
 ```ts
@@ -1267,6 +1279,56 @@ interface LiveTopicRef<Payload = unknown> {
 
 ```ts
 type LiveTopics = Readonly<Record<string, LiveTopicDeclaration>>;
+```
+
+### `LockComponent` (type)
+
+```ts
+type LockComponent = Component<{
+    [LOCK_BARE_TABLE]: ReturnType<typeof defineTable>;
+}> & {
+    readonly extension: SchemaExtension<{
+        [LOCK_BARE_TABLE]: ReturnType<typeof defineTable>;
+    }, typeof LOCK_KEY>;
+    run: <T>(context: LockContext, key: string, work: () => Promise<T>, options?: LockRunOptions) => Promise<LockRunResult<T>>;
+};
+```
+
+### `LockContext` (interface)
+
+```ts
+interface LockContext {
+    db: LockDatabase;
+}
+```
+
+### `LockDatabase` (interface)
+
+```ts
+interface LockDatabase {
+    delete: <T extends string>(table: T, id: Id<T>) => Promise<void>;
+    insert: (table: string, document: Record<string, unknown>) => Promise<unknown>;
+    query: (table: string) => LockQuery;
+}
+```
+
+### `LockRunOptions` (interface)
+
+```ts
+interface LockRunOptions {
+    ttlMs?: number;
+}
+```
+
+### `LockRunResult` (type)
+
+```ts
+type LockRunResult<T> = {
+    ran: false;
+} | {
+    ran: true;
+    value: T;
+};
 ```
 
 ### `LogFields` (type)
@@ -3734,6 +3796,12 @@ const defineListArgs: <TDocument>() => <F extends ListFilterShape<TDocument>, O 
 const defineLiveStream: <const Topics extends LiveTopics>(config: LiveStreamConfig<Topics>) => LiveStream<Topics>;
 ```
 
+### `defineLock` (const)
+
+```ts
+const defineLock: () => LockComponent;
+```
+
 ### `defineMigration` (const)
 
 ```ts
@@ -3943,6 +4011,14 @@ const lastEventId: (request: Request) => string | undefined;
 
 ```ts
 const liveStreamRouter: (mounts: ReadonlyArray<LiveStreamMount>, fallback?: LiveRouterFallback) => LiveRouterApp;
+```
+
+### `lockExtension` (const)
+
+```ts
+const lockExtension: SchemaExtension<{
+    [LOCK_BARE_TABLE]: ReturnType<typeof defineTable>;
+}, typeof LOCK_KEY>;
 ```
 
 ### `mask` (const)
@@ -6956,6 +7032,12 @@ interface KeyedRelationWriteInfoLike extends RelationWriteBaseLike {
 }
 ```
 
+### `LOCK_KEY` (const)
+
+```ts
+const LOCK_KEY = "lock";
+```
+
 ### `Link` (interface)
 
 ```ts
@@ -7014,6 +7096,23 @@ type LoadedCount<W> = W extends {
 type LoadedRelations<DM, REL extends Record<keyof DM, object>, T extends keyof DM, W> = {
     [K in keyof W as K extends keyof REL[T] ? (W[K] extends false | undefined ? never : K) : never]: K extends keyof REL[T] ? LoadRelation<DM, REL, REL[T][K], W[K]> : never;
 };
+```
+
+### `LockIndexRange` (interface)
+
+```ts
+interface LockIndexRange {
+    eq: (field: string, value: unknown) => LockIndexRange;
+}
+```
+
+### `LockQuery` (interface)
+
+```ts
+interface LockQuery {
+    first: () => Promise<Record<string, unknown> | null>;
+    withIndex: (indexName: string, range?: (q: LockIndexRange) => LockIndexRange) => LockQuery;
+}
 ```
 
 ### `MaskContextIn` (interface)

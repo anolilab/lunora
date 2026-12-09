@@ -85,7 +85,10 @@
  * `ctx.random` and `ctx.newId` have no key for the same reason: each draws from
  * JavaScript on every target, with no host primitive to rate. Nor does
  * `ctx.shardKey`: it reads the key the shard host already routes by, which every
- * target has by construction.
+ * target has by construction. Nor do `defineActionCache` and `defineLock` from
+ * `@lunora/server`: each is a schema extension plus helpers over `ctx.db`, and the
+ * lock's exclusion is a unique index, which every `ctx.db` backend enforces in
+ * the insert itself, so a target serves them at its `localSql` level.
  *
  * The rest are advisory only because nobody wired them, and they are the ones
  * to watch: an app DOES declare the feature, codegen CAN see the declaration,

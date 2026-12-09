@@ -369,6 +369,14 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/scheduler` — signature tracked at its source.
 
+### `LOCK_DEFAULT_TTL_MS` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LOCK_TABLE` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `LifecycleEvent` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -462,6 +470,26 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `LiveTopics` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockComponent` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockContext` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockDatabase` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockRunOptions` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockRunResult` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -1457,6 +1485,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `defineLock` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `defineMigration` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -1590,6 +1622,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `liveStreamRouter` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `lockExtension` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -6063,6 +6099,14 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/scheduler` — signature tracked at its source.
 
+### `LOCK_DEFAULT_TTL_MS` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LOCK_TABLE` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `LifecycleEvent` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -6156,6 +6200,26 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `LiveTopics` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockComponent` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockContext` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockDatabase` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockRunOptions` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockRunResult` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -7151,6 +7215,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `defineLock` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `defineMigration` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -7284,6 +7352,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `liveStreamRouter` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `lockExtension` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 

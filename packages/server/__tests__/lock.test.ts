@@ -1,0 +1,192 @@
+import { DatabaseSync } from "node:sqlite";
+
+import type { SqlExec } from "@lunora/shard-engine";
+import { v } from "@lunora/values";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createInProcessRuntime, resolveInProcessIdentity } from "../src/in-process";
+import type { LockContext, LockRunResult } from "../src/lock";
+import { defineLock, LOCK_TABLE } from "../src/lock";
+import { defineSchema, defineTable } from "../src/schema";
+
+const lock = defineLock();
+
+const nodeSqlExec = (): SqlExec => {
+    const database = new DatabaseSync(":memory:");
+
+    return {
+        exec: <Row>(query: string, ...params: unknown[]) => {
+            const rows = database.prepare(query).all(...(params as never[])) as Row[];
+
+            return { one: () => rows[0] as Row, [Symbol.iterator]: () => rows[Symbol.iterator](), toArray: () => rows };
+        },
+    };
+};
+
+/**
+ * An action's `ctx.db` over real SQLite: every write autocommits, as an action's
+ * does, so the unique index — not a transaction — is what has to decide.
+ */
+const createActionContext = (): LockContext & { leases: () => Promise<unknown[]> } => {
+    const schema = defineSchema({ notes: defineTable({ body: v.string() }) }).extend(lock.extension);
+    const runtime = createInProcessRuntime(schema, { sql: nodeSqlExec() });
+    const { database } = runtime.createWriters(resolveInProcessIdentity(null));
+
+    return {
+        db: database as unknown as LockContext["db"],
+        leases: async () => database.query(LOCK_TABLE).collect(),
+    };
+};
+
+/** A promise the test settles by hand, so a holder stays inside `work` until the test says otherwise. */
+const deferred = <T = void>() => {
+    let settle!: (value: T) => void;
+    const promise = new Promise<T>((resolve) => {
+        settle = resolve;
+    });
+
+    return { promise, resolve: settle };
+};
+
+/** Start a `run` whose `work` parks until released, resolving `entered` once it holds the lease. */
+const hold = (context: LockContext, key: string, ttlMs?: number) => {
+    const entered = deferred();
+    const release = deferred();
+    const result = lock.run(
+        context,
+        key,
+        async () => {
+            entered.resolve();
+            await release.promise;
+
+            return key;
+        },
+        ttlMs === undefined ? {} : { ttlMs },
+    );
+
+    return { entered: entered.promise, release: release.resolve, result };
+};
+
+describe(defineLock, () => {
+    beforeEach(() => {
+        vi.useFakeTimers({ now: 1_000_000, toFake: ["Date"] });
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("runs work, returns its value, and deletes the lease once work resolves", async () => {
+        expect.assertions(2);
+
+        const context = createActionContext();
+
+        await expect(lock.run(context, "reindex", async () => 42)).resolves.toStrictEqual({ ran: true, value: 42 });
+        await expect(context.leases()).resolves.toHaveLength(0);
+    });
+
+    it("answers a second caller with ran: false at once while the key is held, without calling its work", async () => {
+        expect.assertions(5);
+
+        const context = createActionContext();
+        const first = hold(context, "reindex");
+
+        await first.entered;
+
+        const second = vi.fn<() => Promise<string>>(async () => "second");
+
+        await expect(lock.run(context, "reindex", second)).resolves.toStrictEqual({ ran: false });
+        expect(second).not.toHaveBeenCalled();
+        // Another key is a different lock.
+        await expect(lock.run(context, "import", async () => "other")).resolves.toStrictEqual({ ran: true, value: "other" });
+
+        first.release();
+
+        await expect(first.result).resolves.toStrictEqual({ ran: true, value: "reindex" });
+        await expect(lock.run(context, "reindex", async () => "third")).resolves.toStrictEqual({ ran: true, value: "third" });
+    });
+
+    it("releases the lease when work throws and rethrows work's error", async () => {
+        expect.assertions(2);
+
+        const context = createActionContext();
+
+        await expect(
+            lock.run(context, "reindex", async () => {
+                throw new Error("boom");
+            }),
+        ).rejects.toThrow("boom");
+        await expect(lock.run(context, "reindex", async () => "after")).resolves.toStrictEqual({ ran: true, value: "after" });
+    });
+
+    it("lets a caller take over an expired lease, and the stale holder's release cannot free it", async () => {
+        expect.assertions(4);
+
+        const context = createActionContext();
+        const stale = hold(context, "reindex", 1000);
+
+        await stale.entered;
+        // The holder overran its TTL (or crashed): the key must not stay wedged.
+        vi.setSystemTime(1_000_000 + 1001);
+
+        const successor = hold(context, "reindex", 1000);
+
+        await successor.entered;
+
+        // The stale holder finishes and releases. It must delete its own lease
+        // only — releasing by key would hand the lock to a third caller while
+        // the successor is still running.
+        stale.release();
+
+        await expect(stale.result).resolves.toStrictEqual({ ran: true, value: "reindex" });
+        await expect(lock.run(context, "reindex", async () => "third")).resolves.toStrictEqual({ ran: false });
+
+        successor.release();
+
+        await expect(successor.result).resolves.toStrictEqual({ ran: true, value: "reindex" });
+        await expect(context.leases()).resolves.toHaveLength(0);
+    });
+
+    it("lets exactly one of many simultaneous callers run", async () => {
+        expect.assertions(2);
+
+        const context = createActionContext();
+        const gate = deferred();
+        const callers = 10;
+        const work = vi.fn<() => Promise<string>>(async () => {
+            await gate.promise;
+
+            return "winner";
+        });
+        const settled: LockRunResult<string>[] = [];
+        const runs = Array.from({ length: callers }, async () =>
+            lock.run(context, "reindex", work).then((result) => {
+                settled.push(result);
+
+                // Every loser has answered while the winner still holds the
+                // lease; only now may the winner finish.
+                if (settled.length === callers - 1) {
+                    gate.resolve();
+                }
+
+                return result;
+            }),
+        );
+
+        const results = await Promise.all(runs);
+
+        expect(work).toHaveBeenCalledTimes(1);
+        expect(results.filter((result) => result.ran)).toHaveLength(1);
+    });
+
+    it("refuses an empty key and a TTL that would expire on arrival", async () => {
+        expect.assertions(3);
+
+        const context = createActionContext();
+        const work = async () => 1;
+
+        await expect(lock.run(context, "", work)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        await expect(lock.run(context, "reindex", work, { ttlMs: 0 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        await expect(lock.run(context, "reindex", work, { ttlMs: Number.NaN })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    });
+});

@@ -1,0 +1,212 @@
+/**
+ * Mutual exclusion for actions — `lock.run(ctx, key, work)` runs `work` only when no
+ * other caller holds `key`, and never waits for it.
+ *
+ * A mutation needs none of this: the shard already serializes mutations. The
+ * gap is the work a mutation cannot do — an action that rebuilds an index,
+ * imports a feed or calls a paid API, where two overlapping runs waste money or
+ * corrupt something outside the database. The scheduler's cron leases only stop
+ * a cron overlapping ITSELF, and a workpool's `maxConcurrency` queues the second
+ * caller rather than telling it the work is already in hand.
+ *
+ * # Why a unique index and not a mutation
+ *
+ * The lease is one row in `lock_leases`, written through the action's own
+ * `ctx.db`. An action's writes are not transactional, so a read-then-write
+ * acquire could let two callers both see "free". Instead, acquiring IS the
+ * insert: the UNIQUE index on `key` makes the storage engine pick exactly one
+ * winner, on every target that has `ctx.db`, with no read in between. That is
+ * also why no host contract or capability rating is involved — the lock is as
+ * portable as the unique index it stands on.
+ *
+ * # Scope
+ *
+ * The table is shard-local, so the lock is per shard: two actions contend only
+ * when they run on the same shard. With the default single shard that is the
+ * whole app; a sharded app routes the guarded action to one shard on purpose.
+ */
+
+import { isLunoraError, LunoraError } from "@lunora/errors";
+import type { Id } from "@lunora/values";
+import { v } from "@lunora/values";
+
+import type { Component, SchemaExtension } from "./plugin";
+import { defineComponent, defineSchemaExtension } from "./plugin";
+import { defineTable } from "./schema";
+
+/**
+ * Default lease lifetime: one minute. Long enough for an ordinary external
+ * call, short enough that a crashed holder blocks the key only briefly. Work
+ * that runs longer must pass its own `ttlMs`.
+ */
+const DEFAULT_LOCK_TTL_MS: number = 60 * 1000;
+
+const LOCK_KEY = "lock";
+const LOCK_BARE_TABLE = "leases";
+
+/** The merged table name. The helpers read and write it directly so they always agree with the merged schema. */
+const LOCK_TABLE: "lock_leases" = `${LOCK_KEY}_${LOCK_BARE_TABLE}`;
+
+/** The slice of an index-range builder the lock uses; the real `ctx.db` query builder is assignable. */
+interface LockIndexRange {
+    eq: (field: string, value: unknown) => LockIndexRange;
+}
+
+/** The slice of a `ctx.db` table query the lock uses. */
+interface LockQuery {
+    first: () => Promise<Record<string, unknown> | null>;
+    withIndex: (indexName: string, range?: (q: LockIndexRange) => LockIndexRange) => LockQuery;
+}
+
+/** The slice of the writer the lock needs. Pass the action's `ctx.db` directly. */
+interface LockDatabase {
+    delete: <T extends string>(table: T, id: Id<T>) => Promise<void>;
+    insert: (table: string, document: Record<string, unknown>) => Promise<unknown>;
+    query: (table: string) => LockQuery;
+}
+
+/** The slice of a function context the lock needs — just its writer. */
+interface LockContext {
+    db: LockDatabase;
+}
+
+/** Options for one {@link LockComponent.run}. */
+interface LockRunOptions {
+    /**
+     * How long (ms) the lease holds before another caller may take it over.
+     * Bounds how long a crashed holder blocks the key, and must exceed the
+     * longest `work` you expect: past it a second caller can run alongside.
+     * Defaults to one minute.
+     */
+    ttlMs?: number;
+}
+
+/** What {@link LockComponent.run} resolves: `work`'s value when it ran, `{ ran: false }` when another caller held the key. */
+type LockRunResult<T> = { ran: false } | { ran: true; value: T };
+
+type LockComponent = Component<{ [LOCK_BARE_TABLE]: ReturnType<typeof defineTable> }> & {
+    /** Always present, unlike a bare {@link Component}'s, so `defineSchema(...).extend(lock.extension)` type-checks. */
+    readonly extension: SchemaExtension<{ [LOCK_BARE_TABLE]: ReturnType<typeof defineTable> }, typeof LOCK_KEY>;
+
+    /**
+     * Run `work` while holding `key`, or resolve `{ ran: false }` at once when
+     * another caller holds it. The lease is released when `work` settles, and
+     * `work`'s rejection propagates after the release.
+     */
+    run: <T>(context: LockContext, key: string, work: () => Promise<T>, options?: LockRunOptions) => Promise<LockRunResult<T>>;
+};
+
+// Explicit type on this exported const (isolatedDeclarations can't infer it from
+// the generic call), matching `actionCacheExtension`.
+const lockExtension = defineSchemaExtension(LOCK_KEY, {
+    tables: {
+        [LOCK_BARE_TABLE]: defineTable({
+            expiresAt: v.number(),
+            key: v.string(),
+        })
+            // UNIQUE is the lock: the insert that acquires a key fails for every
+            // caller but one, decided by the storage engine rather than by a read.
+            .index("byKey", ["key"], { unique: true }),
+    },
+}) as unknown as SchemaExtension<{ [LOCK_BARE_TABLE]: ReturnType<typeof defineTable> }, typeof LOCK_KEY>;
+
+type LeaseId = Id<typeof LOCK_TABLE>;
+
+/** Insert a lease, or `undefined` when the unique index says another row holds `key`. */
+const insertLease = async (context: LockContext, key: string, ttlMs: number): Promise<LeaseId | undefined> => {
+    try {
+        return (await context.db.insert(LOCK_TABLE, { expiresAt: Date.now() + ttlMs, key })) as LeaseId;
+    } catch (error: unknown) {
+        if (isLunoraError(error) && error.code === "CONFLICT") {
+            return undefined;
+        }
+
+        throw error;
+    }
+};
+
+/**
+ * Take `key`, returning the lease row's id, or `undefined` when a live lease
+ * holds it.
+ *
+ * The row id is the owner token. Release and takeover both delete BY ID, never
+ * by key, so a holder that outlived its TTL deletes only its own (already
+ * replaced) row and cannot free the lease its successor now holds.
+ */
+const acquire = async (context: LockContext, key: string, ttlMs: number): Promise<LeaseId | undefined> => {
+    const lease = await insertLease(context, key, ttlMs);
+
+    if (lease !== undefined) {
+        return lease;
+    }
+
+    const holder = await context.db
+        .query(LOCK_TABLE)
+        .withIndex("byKey", (q) => q.eq("key", key))
+        .first();
+
+    if (holder && (holder["expiresAt"] as number) > Date.now()) {
+        return undefined;
+    }
+
+    // An expired holder crashed or overran its TTL. Several callers can get here
+    // at once: each deletes that same stale row (a no-op after the first), and the
+    // unique index again lets exactly one of their inserts through.
+    if (holder) {
+        await context.db.delete(LOCK_TABLE, holder["_id"] as LeaseId);
+    }
+
+    return insertLease(context, key, ttlMs);
+};
+
+/**
+ * Build a lock {@link Component}: the `lock_leases` schema extension and the
+ * `run` helper. Merge `lock.extension` into the schema; there are no functions
+ * to re-export, because every lease is deleted by the call that took it and a
+ * crashed holder's row is replaced by the next caller for that key.
+ * @returns the component bundling the extension and `run`.
+ */
+const defineLock = (): LockComponent => {
+    const run = async <T>(context: LockContext, key: string, work: () => Promise<T>, options: LockRunOptions = {}): Promise<LockRunResult<T>> => {
+        if (typeof key !== "string" || key.length === 0) {
+            throw new LunoraError("BAD_REQUEST", "lock.run: key must be a non-empty string");
+        }
+
+        const ttlMs = options.ttlMs ?? DEFAULT_LOCK_TTL_MS;
+
+        // A NaN or non-positive TTL would write a lease that is expired on arrival,
+        // so the "lock" would admit every caller — refused rather than defaulted.
+        if (!Number.isFinite(ttlMs) || ttlMs <= 0) {
+            throw new LunoraError("BAD_REQUEST", `lock.run: ttlMs must be a positive finite number, received ${String(ttlMs)}`);
+        }
+
+        const lease = await acquire(context, key, ttlMs);
+
+        if (lease === undefined) {
+            return { ran: false };
+        }
+
+        let value: T;
+
+        try {
+            value = await work();
+        } catch (error: unknown) {
+            // `work`'s failure is what the caller needs to see. A release that also
+            // fails leaves a lease that expires on its own, so it must not mask it.
+            await context.db.delete(LOCK_TABLE, lease).catch(() => undefined);
+
+            throw error;
+        }
+
+        await context.db.delete(LOCK_TABLE, lease);
+
+        return { ran: true, value };
+    };
+
+    const component = defineComponent(LOCK_KEY, { extension: lockExtension }) as LockComponent;
+
+    return { ...component, run };
+};
+
+export type { LockComponent, LockContext, LockDatabase, LockRunOptions, LockRunResult };
+export { defineLock, DEFAULT_LOCK_TTL_MS as LOCK_DEFAULT_TTL_MS, LOCK_TABLE, lockExtension };

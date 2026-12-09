@@ -86,6 +86,8 @@ export type {
     LiveTopics,
 } from "./live-stream";
 export { defineLiveStream, liveStreamRouter } from "./live-stream";
+export type { LockComponent, LockContext, LockDatabase, LockRunOptions, LockRunResult } from "./lock";
+export { defineLock, LOCK_DEFAULT_TTL_MS, LOCK_TABLE, lockExtension } from "./lock";
 export type { MaskColumns, MaskContext, MaskFn, MaskOptions, MaskPolicies, MaskRegistry, MaskStrategy } from "./mask/index";
 export { buildMaskRegistry, mask } from "./mask/index";
 export type {

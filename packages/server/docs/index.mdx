@@ -468,6 +468,7 @@ that miss at the same instant both run `fn`; the unique index on the key means o
 result is stored rather than two rows appearing. Preventing the duplicate work
 needs a lock held across an arbitrarily long external call, whose own failure mode
 — a crashed holder wedging the key — is worse than a cold start being paid twice.
+When you need it anyway, wrap the call in [`defineLock`](#definelock)'s `run`.
 
 A result over `maxValueBytes` (512 KB by default) is returned to the caller but
 not stored, so a large answer costs a cache miss rather than a failed action.
@@ -673,6 +674,21 @@ shared by every caller and the key holds no identity, so a result that depends o
 
 `ttlMs` sets how long an entry is a hit. A result over `maxValueBytes` is returned to
 the caller but not stored.
+
+#### `defineLock`
+
+**Type:** `() => LockComponent`
+
+Creates a non-blocking mutual-exclusion lock for actions. Merge `lock.extension`
+(the `lock_leases` table) into the schema and call
+`lock.run(ctx, key, work, { ttlMs })`, which resolves `{ ran: true, value }`, or
+`{ ran: false }` at once when another caller holds `key`.
+
+**Default:** `ttlMs` 60000 (one minute)
+
+The lease is released when `work` settles, and a holder that crashed blocks the key
+for at most `ttlMs`. The table is shard-local, so the lock is per shard. Details in
+[Running one at a time](/docs/concepts/actions#running-one-at-a-time).
 
 #### `defineDocumentHistory`
 
