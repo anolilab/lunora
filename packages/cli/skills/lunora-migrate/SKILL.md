@@ -45,9 +45,11 @@ re-keying a table in an app that is already on Lunora is
   a checkout linked to a deployment can resolve to that deployment. Do not start
   `lunora dev` with `--remote` or `LUNORA_REMOTE=1` for this work; those proxy
   D1, KV and R2 to the deployed resources.
-- **Data moves last, and locally first.** `lunora import` against production
-  needs `--prod --url … --yes`. Those flags are the user's decision, never
-  yours.
+- **Data moves last, and locally first.** Run `lunora import` only against
+  the local server. The CLI asks for `--yes` before a bulk write to whatever
+  remote URL it resolves, with or without `--prod`, and a linked checkout can
+  resolve to a deployment, so leaving those flags off is no safety check. An
+  import into production is the user's to run, never yours.
 
 ## Step 1: Detect the source stack
 
@@ -133,8 +135,10 @@ For the slice the user approved:
    sandbox:
    `remote` in `lunora.config` and `LUNORA_REMOTE` (a Vite dev server ignores
    `--local`), any binding marked `remote: true` in the Wrangler config,
-   Hyperdrive or other database connection strings, and storage URLs and
-   signing keys. If any of them names a live resource, or you cannot tell,
+   Hyperdrive or other database connection strings, storage URLs and signing
+   keys, and the scheduled jobs (crons) with the keys they call out with, since
+   dev arms declared crons as it starts. If any of them names a live resource,
+   or you cannot tell,
    stop and ask the user. Then start it with `lunora dev --background --local`,
    which returns once the server is ready and prints its URL. If it reports reusing a server that was already
    running, ask the user whether that one is local before calling it. Then run

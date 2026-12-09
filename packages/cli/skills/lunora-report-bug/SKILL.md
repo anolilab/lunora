@@ -52,7 +52,7 @@ Run these in the user's project with its own package manager (`pnpm exec`,
 
 ```bash
 pnpm exec lunora --version            # the @lunora/cli version
-pnpm ls --depth 0 | grep -E "@lunora/|lunorash"   # installed @lunora/* and lunorash versions
+pnpm ls --depth Infinity | grep -E "@lunora/|lunorash" | sort -u   # every installed @lunora/* and lunorash version, transitive ones included
 pnpm exec wrangler --version
 node --version
 ```
@@ -66,7 +66,7 @@ manager and its version.
 
 ```bash
 repro_dir=$(mktemp -d) && cd "$repro_dir" &&
-  npx --yes --package "@lunora/cli@<cli version from step 2>" lunora init lunora-repro --yes &&
+  pnpm dlx --package "@lunora/cli@<cli version from step 2>" lunora init lunora-repro --yes &&
   cd lunora-repro
 ```
 
@@ -76,11 +76,14 @@ skip to step 4. Otherwise the `&&` chain stops at the first failure; check that 
 leaves it in the user's project. Pick the `-t <template>` that matches their framework only
 when the bug involves the client; otherwise the default template is fine.
 
+Launching `init` through pnpm makes it write the build-script allowlist pnpm
+needs; through `npx` it would not, and `pnpm install` would refuse the scaffold.
 `init --yes` skips installing, and the template takes whatever the release
 channel currently resolves. So before installing, set `lunorash` and the
-`@lunora/*` packages in the repro's `package.json` that matter to the bug to the exact versions from
-step 2, then install (`pnpm install`) and confirm with `pnpm ls` that those
-versions resolved. A repro on other versions proves nothing about the user's.
+`@lunora/*` packages in the repro's `package.json` to the exact versions from
+step 2, and pin the transitive ones (`@lunora/runtime` under `lunorash`, for
+one) under `pnpm.overrides`. Then install (`pnpm install`) and confirm with
+`pnpm ls --depth Infinity` that those versions resolved. A repro on other versions proves nothing about the user's.
 
 Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
 
@@ -115,7 +118,7 @@ Follow the fields of the repo's bug template
 
 ### Minimal reproduction
 
-`npx --yes --package "@lunora/cli@<version>" lunora init lunora-repro --yes`,
+`pnpm dlx --package "@lunora/cli@<version>" lunora init lunora-repro --yes`,
 set <packages> to <versions> in `package.json`, `pnpm install`, then:
 
 ```ts
@@ -168,6 +171,7 @@ pnpm exec lunora run <module>:<fn> --url <dev URL> --args '{…}'
 - [ ] Searched for an existing issue reporting the same bug.
 - [ ] A Lunora issue, not a Cloudflare Workers, Wrangler or other upstream problem.
 - [ ] A concrete bug, not a question.
+- [ ] The reproduction is a minimal example of the bug.
 ````
 
 Title: the symptom in one line, with the error code if there is one, e.g.
