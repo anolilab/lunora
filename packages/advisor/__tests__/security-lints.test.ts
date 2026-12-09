@@ -655,6 +655,37 @@ describe("allow_unauthenticated_shard_access_enabled", () => {
 
         expect(allowUnauthenticatedShardAccessEnabled.run({ configCalls: calls, schema: withHelpers, shapes })).toHaveLength(1);
     });
+
+    it("flags the helper tables when a shape's table could not be resolved", () => {
+        expect.assertions(1);
+
+        const withHelpers = fromServerSchema(defineSchema({ actionCache_entries: helperTable(), users: defineTable({ name: v.string() }) }).rls("required"));
+        const calls = [configCall({ callee: "extend", presentKeys: ["allowUnauthenticatedShardAccess"], trueKeys: ["allowUnauthenticatedShardAccess"] })];
+        const shapes = [{ exportName: "cacheFeed", file: "lunora/shapes.ts", table: undefined }];
+
+        expect(allowUnauthenticatedShardAccessEnabled.run({ configCalls: calls, schema: withHelpers, shapes })).toHaveLength(1);
+    });
+
+    it("flags a helper table a public query reads, but not one only an internal query reads", () => {
+        expect.assertions(2);
+
+        const withHelpers = fromServerSchema(defineSchema({ actionCache_entries: helperTable(), users: defineTable({ name: v.string() }) }).rls("required"));
+        const calls = [configCall({ callee: "extend", presentKeys: ["allowUnauthenticatedShardAccess"], trueKeys: ["allowUnauthenticatedShardAccess"] })];
+        const read = (visibility: "internal" | "public") => [
+            {
+                file: "cache",
+                hasFilter: false,
+                hasIndex: false,
+                line: 3,
+                scope: { kind: "export" as const, name: "peek" },
+                table: "actionCache_entries",
+                visibility,
+            },
+        ];
+
+        expect(allowUnauthenticatedShardAccessEnabled.run({ configCalls: calls, queries: read("public"), schema: withHelpers })).toHaveLength(1);
+        expect(allowUnauthenticatedShardAccessEnabled.run({ configCalls: calls, queries: read("internal"), schema: withHelpers })).toHaveLength(0);
+    });
 });
 
 describe("privileged_fanout_from_public_procedure", () => {

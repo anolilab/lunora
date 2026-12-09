@@ -52,11 +52,15 @@ const allowUnauthenticatedShardAccessEnabled: Lint = {
         }
 
         // A built-in component's bookkeeping table is `.public()` only so its helper can write
-        // through the caller's `ctx.db`; it is the app's gap only once an app shape replicates it.
-        const shapedTables = new Set(context.shapes?.map((shape) => shape.table));
+        // through the caller's `ctx.db`; it is the app's gap once an app shape or a non-internal
+        // query reads it. A target codegen could not resolve may be that table, so it counts too.
+        const appReads = (context.queries ?? []).filter((read) => read.visibility !== "internal");
+        const appExposes = (name: string): boolean =>
+            (context.shapes ?? []).some((shape) => shape.table === undefined || shape.table === name) ||
+            appReads.some((read) => read.table === "" || read.table === name);
         const hasRlsGap =
             context.schema.rlsMode !== "required" ||
-            context.schema.tables.some((table) => table.isPublic && (table.componentInternal !== true || shapedTables.has(table.name)));
+            context.schema.tables.some((table) => table.isPublic && (table.componentInternal !== true || appExposes(table.name)));
 
         if (!hasRlsGap) {
             return [];
