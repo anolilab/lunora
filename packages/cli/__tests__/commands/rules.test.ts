@@ -126,6 +126,26 @@ describe("lunora rules", () => {
         expect(readFileSync(routerFile, "utf8")).toBe(legacy);
     });
 
+    it("install leaves a router alone whose marker appears only in an indented example or inside a longer fence", () => {
+        expect.assertions(2);
+
+        const routerFile = join(workdir, ".agents", "skills", "lunora", "SKILL.md");
+        const indented = "OLD ROUTER\n\n    <!-- END lunora-managed: example -->\n\nMore notes.\n";
+        const longFence = "OLD ROUTER\n````md\n```\n<!-- END lunora-managed: example -->\n```\n````\nMore notes.\n";
+
+        mkdirSync(join(workdir, ".agents", "skills", "lunora"), { recursive: true });
+
+        writeFileSync(routerFile, indented, "utf8");
+        runRulesInstall({ cwd: workdir, logger: captureLogger().logger });
+
+        expect(readFileSync(routerFile, "utf8")).toBe(indented);
+
+        writeFileSync(routerFile, longFence, "utf8");
+        runRulesInstall({ cwd: workdir, logger: captureLogger().logger });
+
+        expect(readFileSync(routerFile, "utf8")).toBe(longFence);
+    });
+
     it("install skips a directory sitting where the router file goes and installs the rest", () => {
         expect.assertions(3);
 

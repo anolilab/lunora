@@ -58,21 +58,33 @@ const listBundledSkills = (skillsDirectory: string): string[] =>
  */
 const MANAGED_END_MARKER = "<!-- END lunora-managed";
 
+/** A Markdown fence opener or closer: up to three spaces, then three or more backticks or tildes. */
+const FENCE_DELIMITER = /^ {0,3}(`{3,}|~{3,})/u;
+
 /**
- * Index just past the line that is the {@link MANAGED_END_MARKER} comment: a whole line, opened by the
- * marker and closed by `-->`, outside a fenced code block. A mention in prose or an example is not it.
- * `undefined` without one.
+ * Index just past the line that is the {@link MANAGED_END_MARKER} comment: a whole, unindented line,
+ * opened by the marker and closed by `-->`, outside a fenced code block. A mention in prose, an
+ * indented example or a fenced one is not it. `undefined` without one.
  */
 const managedPartEnd = (text: string): number | undefined => {
     let offset = 0;
-    let fenced = false;
+    // The open fence's delimiter run (e.g. "````"); only a run of the same character, at least as long, closes it.
+    let fence: string | undefined;
 
     for (const line of text.split("\n")) {
-        const trimmed = line.trim();
+        const delimiter = FENCE_DELIMITER.exec(line)?.[1];
 
-        if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
-            fenced = !fenced;
-        } else if (!fenced && trimmed.startsWith(MANAGED_END_MARKER) && trimmed.endsWith("-->")) {
+        if (fence === undefined && delimiter !== undefined) {
+            fence = delimiter;
+        } else if (
+            fence !== undefined &&
+            delimiter !== undefined &&
+            delimiter[0] === fence[0] &&
+            delimiter.length >= fence.length &&
+            line.trim() === delimiter
+        ) {
+            fence = undefined;
+        } else if (fence === undefined && line.startsWith(MANAGED_END_MARKER) && line.trimEnd().endsWith("-->")) {
             return offset + line.length;
         }
 
