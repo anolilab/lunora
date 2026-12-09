@@ -651,7 +651,7 @@ describe("httpRoute QUERY", () => {
         const response = await dispatch(search, "QUERY", "/api/todos/search", new Request("https://x/api/todos/search", { body, headers, method: "QUERY" }));
 
         expect(response.status).toBe(status);
-        await expect(response.json()).resolves.toMatchObject({ code });
+        await expect(response.json()).resolves.toMatchObject({ code, docsUrl: `https://lunora.sh/docs/errors#${code.toLowerCase()}` });
         expect(response.headers.get("accept-query") ?? undefined).toBe(acceptQuery);
         expect(handler).not.toHaveBeenCalled();
     });
@@ -726,7 +726,7 @@ describe("httpRoute method assertion", () => {
 
         expect(response.status).toBe(405);
         expect(response.headers.get("allow")).toBe("POST");
-        await expect(response.json()).resolves.toMatchObject({ code: "METHOD_NOT_ALLOWED" });
+        await expect(response.json()).resolves.toMatchObject({ code: "METHOD_NOT_ALLOWED", docsUrl: "https://lunora.sh/docs/errors#method_not_allowed" });
     });
 
     it("accepts HEAD on a GET route (RFC 9110: HEAD is GET without a body)", async () => {

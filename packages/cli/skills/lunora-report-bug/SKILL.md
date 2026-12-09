@@ -43,7 +43,8 @@ issue. It never files anything without the user's explicit yes.
     ```
 
     If one matches, show it to the user and offer a comment with the new
-    details instead of a new issue.
+    details instead of a new issue. The comment is public too: show its exact
+    text and post it only after the user says yes to that text.
 
 ## Step 2: Collect versions
 
@@ -53,6 +54,7 @@ Run these in the user's project with its own package manager (`pnpm exec`,
 
 ```bash
 pnpm exec lunora --version            # the @lunora/cli version
+set -o pipefail                       # a failed listing fails the line instead of printing nothing
 pnpm ls --depth Infinity | grep -E "@lunora/|lunorash|wrangler|@cloudflare/vite-plugin" | sort -u   # installed Lunora, Wrangler and Cloudflare Vite plugin versions, transitive ones included
 pnpm exec wrangler --version
 node --version
@@ -97,9 +99,12 @@ Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
 
 1. Add the smallest `lunora/schema.ts` table and the one function that shows
    the bug.
-2. `lunora codegen`, then `lunora dev --background`. It returns once the
-   server is ready and prints the URL; use that URL, not a default port, which
-   another server may hold.
+2. `lunora codegen`, then `lunora dev --background` with `VITE_LUNORA_URL`
+   unset (`env -u VITE_LUNORA_URL pnpm exec lunora dev --background`): the
+   generated client prefers it over the page's origin, so an exported deployed
+   URL would send the browser's calls there. It returns once the server is
+   ready and prints the URL; use that URL, not a default port, which another
+   server may hold.
 3. Trigger it the shortest way: `lunora run <module>:<fn> --url <that URL>
 --args '{…}'` for a server bug, that URL in a browser for a client bug.
 4. Remove anything the bug survives without (an index, a field, a provider, a
@@ -126,7 +131,9 @@ Follow the fields of the repo's bug template
 
 ### Minimal reproduction
 
-In an empty directory, `pnpm dlx --package "@lunora/cli@<version>" lunora init lunora-repro --yes`,
+<the commands that reproduced it in step 3, in order and with the package
+manager used there; for the usual pnpm repro:> In an empty directory,
+`pnpm dlx --package "@lunora/cli@<version>" lunora init lunora-repro --yes`,
 `cd lunora-repro`, set <packages> to <versions> in `package.json` and <overrides> under
 `overrides:` in `pnpm-workspace.yaml`, `pnpm install`, then:
 

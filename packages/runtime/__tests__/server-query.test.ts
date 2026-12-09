@@ -445,3 +445,44 @@ describe("reserved-prefix parity — the fan-out-only relation read is refused o
         expect(shard.calls).toHaveLength(0);
     });
 });
+
+describe("an httpRoute's ctx.run* error", () => {
+    it("keeps the docsUrl the shard sent", async () => {
+        expect.assertions(2);
+
+        const namespace: ShardNamespaceLike = {
+            get: () => {
+                return {
+                    fetch: async () =>
+                        Response.json({ error: { code: "CONFLICT", docsUrl: "https://example.com/help/stale", message: "stale" } }, { status: 409 }),
+                };
+            },
+            idFromName: (name) => {
+                return { __name: name };
+            },
+        };
+        let thrown: unknown;
+
+        const worker = createWorker({
+            httpRouter: {
+                fetch: async (_request: Request, env: unknown) => {
+                    const ctx = (env as { __lunoraCtx: { runQuery: (reference: unknown, args: Record<string, unknown>) => Promise<unknown> } }).__lunoraCtx;
+
+                    try {
+                        await ctx.runQuery({ __lunoraRef: "notes:get" }, {});
+                    } catch (error: unknown) {
+                        thrown = error;
+                    }
+
+                    return new Response("ok");
+                },
+            },
+            shardDO: namespace,
+        });
+
+        await worker.fetch(new Request("https://app.example/webhook", { method: "POST" }), {}, fakeContext);
+
+        expect((thrown as { code?: string } | undefined)?.code).toBe("CONFLICT");
+        expect((thrown as { docsUrl?: string } | undefined)?.docsUrl).toBe("https://example.com/help/stale");
+    });
+});

@@ -99,7 +99,8 @@ Propose slices that each end in a working, verifiable state. A typical order:
 1. Scaffold: `lunora init --here` (see `lunora-quickstart`), then the schema,
    `lunora codegen` green. Name in the plan what `init --here` adds besides
    the schema: the Vite or framework config it patches, the sample function it
-   writes into an empty `lunora/` directory, and the dependencies it installs.
+   writes into an empty `lunora/` directory, and the packages it prints. It
+   does not install them: run the install command it prints before `codegen`.
 2. Auth (`lunora-setup-auth`), so identity exists before any protected
    function does.
 3. One feature: its queries and mutations together with the access rules that
@@ -149,6 +150,9 @@ For the slice the user approved:
    running, ask the user whether that one is local before calling it. Then run
    `lunora run <module>:<fn> --url <that URL> --args '{…}'`. For a protected
    function, check that a call without the right identity is refused too.
+   `--as` forges an identity through an admin call: it carries no session row,
+   so a handler that reads the caller's session can answer differently than for
+   that user in the app. Check such handlers through the app's own sign-in.
    Before running an action, read which outbound services it calls and which
    keys the dev worker loads; use sandbox keys or stubs, never live ones.
 5. Summarise what changed, what still points at the old backend, and offer a
