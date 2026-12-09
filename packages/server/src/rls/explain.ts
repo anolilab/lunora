@@ -162,8 +162,9 @@ const constantWhere = (where: WhereInput): boolean | undefined =>
                     return key === "OR" ? false : undefined;
                 }
 
-                // `Array.from` visits holes too: a hole is a missing entry, an empty predicate to SQL.
-                const branches = Array.from(value as unknown[], (branch) => constantWhere((branch ?? {}) as WhereInput));
+                // `Array.from` visits holes too, so a hole or a missing entry throws here as it
+                // does in the query() wrapper's matcher, which runs over every row read.
+                const branches = Array.from(value as unknown[], (branch) => constantWhere(branch as WhereInput));
 
                 return key === "AND" ? allOf(branches) : anyOf(branches);
             }
@@ -419,14 +420,17 @@ const traceWrite = <Context>(
 };
 
 /**
- * `ctx` with `auth` replaced: an object whose prototype is the original context and that owns
- * only `auth`. Nothing is read up front, so no getter runs before a policy reads it; getters and
- * methods run with this object as `this`, so a helper reading `this.auth` sees the selected
- * caller; a frozen context is never written to. A getter that reads a `#private` field of the
- * original instance cannot work on it.
+ * `ctx` with `auth` replaced: a new object with the original's prototype and own property
+ * descriptors, so a spread or `Object.keys` sees every field. Descriptors are copied, not
+ * values, so no getter runs before a policy reads it; getters and methods run with this object
+ * as `this`, so a helper reading `this.auth` sees the selected caller; a frozen context is never
+ * written to. A getter that reads a `#private` field of the original instance cannot work on it.
  */
 const withAuth = (context: object, auth: AuthLike): object =>
-    Object.create(context, { auth: { configurable: true, enumerable: true, value: auth, writable: true } }) as object;
+    Object.create(Object.getPrototypeOf(context) as object | null, {
+        ...Object.getOwnPropertyDescriptors(context),
+        auth: { configurable: true, enumerable: true, value: auth, writable: true },
+    }) as object;
 
 /**
  * One `when` call per row: the explanation asks each policy about the same row more than once (the

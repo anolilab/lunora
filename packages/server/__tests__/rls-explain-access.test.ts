@@ -308,6 +308,27 @@ describe("explainAccess", () => {
         ).toBe(false);
     });
 
+    it("keeps the other ctx fields visible to a policy that spreads ctx", () => {
+        expect.assertions(1);
+
+        const notSuspended = definePolicy({
+            on: "delete",
+            table: "docs",
+            when: ({ ctx: context }) => !({ ...(context as object) } as { suspended?: boolean }).suspended,
+        });
+
+        expect(
+            explainAccess({
+                ctx: { auth: { userId: "root" }, suspended: true },
+                identity: { userId: "ada" },
+                operation: "delete",
+                policies: definePolicies([notSuspended]),
+                row: {},
+                table: "docs",
+            }).allowed,
+        ).toBe(false);
+    });
+
     it("keeps a policy whose table and operation are inherited", () => {
         expect.assertions(1);
 
@@ -768,11 +789,12 @@ describe("explainAccess", () => {
         expect(explainAccess({ operation: "read", policies, row: { score: -42n }, table: "docs" }).decision).toBe("filter");
     });
 
-    it("reads a missing entry or a hole in an AND/OR list as an empty predicate, as SQL does", () => {
-        expect.assertions(2);
-        expect(readDecision({ OR: [null, { ownerId: "ada" }] })).toBe("allow");
+    it("refuses a missing entry or a hole in an AND/OR list, as the query() wrapper does", () => {
+        expect.assertions(3);
+        expect(() => readDecision({ OR: [null, { ownerId: "ada" }] })).toThrow(TypeError);
         // eslint-disable-next-line no-sparse-arrays -- the hole is the case under test
-        expect(readDecision({ OR: [, { ownerId: "ada" }] })).toBe("allow");
+        expect(() => readDecision({ OR: [, { ownerId: "ada" }] })).toThrow(TypeError);
+        expect(() => readDecision({ AND: [null, { ownerId: "ada" }] })).toThrow(TypeError);
     });
 
     it("still refuses a write whose policy holds a missing OR entry", () => {
