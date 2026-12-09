@@ -1,6 +1,7 @@
 import { createRouter as createTanStackRouter } from "@tanstack/react-router";
 
 import DefaultCatchBoundary from "@/components/default-catch-boundary";
+import { rewriteMarkdownUrl } from "@/lib/markdown-rewrite";
 import { NotFound } from "@/pages/not-found";
 
 import { routeTree } from "./routeTree.gen";
@@ -13,6 +14,7 @@ export const getRouter = () =>
         defaultPreload: "intent",
         defaultStaleTime: 0,
         defaultViewTransition: true,
+        rewrite: { input: ({ url }) => rewriteMarkdownUrl(url) },
         routeTree,
         scrollRestoration: true,
     });
