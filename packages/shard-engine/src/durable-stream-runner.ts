@@ -148,13 +148,6 @@ interface DurableStreamAttach {
     readonly ttlMs?: number;
 }
 
-/**
- * Settle an `"interrupted"` attach. On a generation mismatch the persisted
- * chunks belong to a DIFFERENT run than the prefix the caller holds, so they
- * are NOT replayed — delivering them is exactly the splice the decision exists
- * to prevent. A dead producer of the caller's own run replays the persisted
- * tail first.
- */
 const failureOf = (body: ErrorBody): { code: string; docsUrl?: string; message: string } => {
     return { code: body.code, ...(body.docsUrl === undefined ? {} : { docsUrl: body.docsUrl }), message: body.message };
 };
@@ -168,6 +161,13 @@ const storedFailure = (run: DurableStreamRun): { code: string; docsUrl?: string;
     };
 };
 
+/**
+ * Settle an `"interrupted"` attach. On a generation mismatch the persisted
+ * chunks belong to a DIFFERENT run than the prefix the caller holds, so they
+ * are NOT replayed — delivering them is exactly the splice the decision exists
+ * to prevent. A dead producer of the caller's own run replays the persisted
+ * tail first.
+ */
 const failInterrupted = (mismatched: boolean, sink: DurableStreamSink, replay: () => boolean): void => {
     if (mismatched || replay()) {
         sink.fail({
