@@ -225,15 +225,18 @@ See [`@lunora/server`](/docs/packages/server) for the full surface.
 <Callout type="info">
     **No single-flight.** Two callers that miss at the same instant both run `compute`; the unique index on the key means one result is stored rather than two
     rows appearing, but the work was done twice. Preventing that needs a lock held across an arbitrarily long external call, whose own failure mode — a crashed
-    holder wedging the key — is worse than a cold start being paid twice. If you genuinely need the stampede guard, take the lease yourself in a mutation: a
-    mutation runs to completion inside one Durable Object without interleaving, so exactly one caller can observe "no live lease" and take it, and the compute
-    stays in the action.
+    holder wedging the key — is worse than a cold start being paid twice. If you genuinely need the stampede guard, wrap the `wrap` call in
+    [`defineLock`](/docs/concepts/actions#running-one-at-a-time)'s `run`: the losing callers get `{ ran: false }` at once instead of computing, so they skip
+    the cache lookup too and get no value even when one is already stored. The cache has no lookup-only method, so this fits callers that can skip the
+    work entirely. A crashed holder's lease expires after its `ttlMs`.
 </Callout>
 
-<Callout type="warn">
-    `wrap` reads and writes through the app's own `ctx.db`, so on an `.rls("required")` schema the merged `actionCache_entries` table needs a policy like any
-    other. Declare one that denies client access outright — entries are keyed by a digest and carry no ownership column, so there is nothing for a row policy to
-    scope to.
+<Callout type="info">
+    The merged `actionCache_entries` table is `.public()`: it is exempt from `.rls("required")`, so `wrap` works through the app's own `ctx.db` with no policy.
+    Entries are keyed by a digest and carry no owner column, so there is nothing for a row policy to scope to. The opt-out exposes nothing to clients, who reach
+    a table only through the functions and shapes you register, and the only function the cache ships is the internal `purgeExpired`. Do not return entries from
+    a public function of your own: a cached result is shared by every caller with the same arguments. The advisor's `allow_unauthenticated_shard_access_enabled`
+    check does not count the table as an RLS gap.
 </Callout>
 
 ## Scaffolding cache-aware routes

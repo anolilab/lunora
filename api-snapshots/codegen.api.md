@@ -1114,6 +1114,7 @@ interface StorageRulesMetadataIR {
 interface TableIR {
     aggregateIndexed?: true;
     commitOrdered?: boolean;
+    componentInternal?: true;
     extensionFromPackage?: true;
     extensionKey?: string;
     externallyManaged?: boolean;

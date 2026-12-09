@@ -128,3 +128,66 @@ export const startDripCampaign = action.input({ userId: v.id("users") }).action(
 
 `runAfter(delayMs, ref, args)` fires after a delay; `runAt(timestampMs, ref, args)`
 fires at an absolute time. Both return a job id you can later `ctx.scheduler.cancel(id)`.
+
+## Running one at a time
+
+Two overlapping runs of a rebuild, an import or a paid API sweep waste money or
+corrupt state outside the database. A mutation's transaction never needs this,
+because the shard runs mutation transactions one after another; work a mutation
+schedules to run after its commit is outside that order. For an action, `defineLock` from
+`@lunora/server` adds a lease table and a `run` helper.
+
+```ts title="lunora/lock.ts"
+import { defineLock } from "@lunora/server";
+
+export const lock = defineLock();
+```
+
+```ts title="lunora/schema.ts"
+// Merges in as `lock_leases`.
+export default defineSchema({ ... }).extend(lock.extension);
+```
+
+The following internal action rebuilds the search index unless another rebuild
+is already running. It is internal so that only your own server code (a cron, a
+scheduled job, another function) can start a rebuild, not any client:
+
+```ts title="lunora/search.ts"
+import { internalAction } from "@/lunora/_generated/server";
+
+import { lock } from "./lock";
+
+export const rebuildIndex = internalAction.action(async ({ ctx }) => {
+    const result = await lock.run(ctx, "search:rebuild", async () => rebuildEverything(ctx), { ttlMs: 10 * 60 * 1000 });
+
+    return result.ran ? { rebuilt: result.value } : { skipped: true };
+});
+```
+
+`run(ctx, key, work, { ttlMs })` never waits:
+
+- When no one holds `key`, it runs `work` and resolves `{ ran: true, value }`.
+- When another caller holds `key`, it resolves `{ ran: false }` at once and does not call `work`.
+- The lease is released when `work` settles. If `work` throws, the lease is released and the error propagates. A release that fails
+  does not change the result: the lease expires after `ttlMs`.
+- `ttlMs` (default `60000`, one minute) bounds how long a crashed holder blocks the key. After it, the next caller takes the lease over.
+  A holder that outlives its TTL cannot release its successor's lease, because each release deletes its own lease row by id.
+
+The lock is the unique index on `key`: acquiring is one insert, and the storage
+engine lets exactly one concurrent insert through. It therefore works on every
+target that runs `ctx.db`, with no extra binding.
+
+<Callout type="warn">
+    Set `ttlMs` above the longest `work` you expect. Once a lease expires, a second caller can take it over while the first is still running. The lease table is
+    shard-local, so two actions contend only on the same shard. With the default single shard that is the whole app. In a sharded app, run the guarded action on
+    one fixed shard.
+</Callout>
+
+The `lock_leases` table is `.public()`: it is exempt from `.rls("required")`, so `run` works through the action's own `ctx.db` with no policy. The
+opt-out exposes nothing to clients, who reach a table only through the functions and shapes you register. The lock ships no functions, and its rows hold
+only lock keys and expiry times. The advisor's `allow_unauthenticated_shard_access_enabled` check does not count it as an RLS gap.
+Do not mask `lock_leases.expiresAt`: a caller that cannot read a holder's expiry treats the lease as live, so the key stays busy until an
+unmasked caller takes it over.
+
+To stop a cron from overlapping itself, you do not need a lock: the scheduler
+already holds a lease per cron run (see [Scheduling](/docs/concepts/scheduling)).

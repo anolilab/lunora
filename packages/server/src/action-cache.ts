@@ -65,8 +65,8 @@ import { v } from "@lunora/values";
 import { encodeWire, parseWire, stableWireKey } from "@lunora/wire";
 
 import { initLunora } from "./builder/index";
-import type { Component, SchemaExtension } from "./plugin";
-import { defineComponent, defineSchemaExtension } from "./plugin";
+import type { Component, ComponentWithExtension, SchemaExtension } from "./plugin";
+import { defineComponent, defineInternalSchemaExtension } from "./plugin";
 import { defineTable } from "./schema";
 import type { RegisteredInternalMutation } from "./types";
 
@@ -250,7 +250,7 @@ type ActionCacheComponent = {
      * and `bigint` / `Date` / bytes arguments key distinctly rather than colliding.
      */
     wrap: <T>(context: ActionCacheContext, name: string, args: unknown, compute: () => Promise<T>) => Promise<T>;
-} & Component<{ [ACTION_CACHE_BARE_TABLE]: ReturnType<typeof defineTable> }>;
+} & ComponentWithExtension<{ [ACTION_CACHE_BARE_TABLE]: ReturnType<typeof defineTable> }, typeof ACTION_CACHE_KEY>;
 
 /**
  * The action-cache schema extension: one `entries` table, auto-namespaced to
@@ -258,7 +258,7 @@ type ActionCacheComponent = {
  */
 // Explicit type on this exported const (isolatedDeclarations can't infer it from
 // the generic call), matching `presenceExtension`.
-const actionCacheExtension = defineSchemaExtension(ACTION_CACHE_KEY, {
+const actionCacheExtension = defineInternalSchemaExtension(ACTION_CACHE_KEY, {
     tables: {
         [ACTION_CACHE_BARE_TABLE]: defineTable({
             expiresAt: v.number(),
@@ -274,7 +274,13 @@ const actionCacheExtension = defineSchemaExtension(ACTION_CACHE_KEY, {
             // Drives `invalidateAll`.
             .index("byName", ["name"])
             // Drives the opportunistic reap and `purgeExpired`, both oldest-first.
-            .index("byExpiresAt", ["expiresAt"]),
+            .index("byExpiresAt", ["expiresAt"])
+            // `wrap` writes through the caller's own `ctx.db`, which `.rls("required")`
+            // guards, and the rows carry no owner column a policy could scope to.
+            // Opting out exposes nothing to clients: they reach a table only through
+            // the functions (and shapes) the app registers, and the only function
+            // shipped here is the internal `purgeExpired`.
+            .public(),
     },
 }) as unknown as SchemaExtension<{ [ACTION_CACHE_BARE_TABLE]: ReturnType<typeof defineTable> }, typeof ACTION_CACHE_KEY>;
 

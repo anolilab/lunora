@@ -92,7 +92,13 @@ export const DOC_TOPICS: ReadonlyArray<{
         title: "Run on your own server",
     },
     {
-        headings: ["When to use an action vs a mutation", "ActionCtx", "Calling queries and mutations from an action", "Scheduling follow-up work"],
+        headings: [
+            "When to use an action vs a mutation",
+            "ActionCtx",
+            "Calling queries and mutations from an action",
+            "Scheduling follow-up work",
+            "Running one at a time",
+        ],
         id: "concepts/actions",
         summary: "Non-deterministic functions for external APIs and side effects — the action builder and its ActionCtx.",
         title: "Actions",

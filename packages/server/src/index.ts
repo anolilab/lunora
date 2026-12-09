@@ -86,6 +86,8 @@ export type {
     LiveTopics,
 } from "./live-stream";
 export { defineLiveStream, liveStreamRouter } from "./live-stream";
+export type { LockComponent, LockContext, LockDatabase, LockRunOptions, LockRunResult } from "./lock";
+export { defineLock, LOCK_DEFAULT_TTL_MS, LOCK_TABLE, lockExtension } from "./lock";
 export type { MaskColumns, MaskContext, MaskFn, MaskOptions, MaskPolicies, MaskRegistry, MaskStrategy } from "./mask/index";
 export { buildMaskRegistry, mask } from "./mask/index";
 export type {
@@ -104,7 +106,16 @@ export type { MutatorDefinition, RegisteredMutator } from "./mutators";
 export { defineMutator } from "./mutators";
 export type { PlatformAdminCheck } from "./platform-admin";
 export { platformAdmin } from "./platform-admin";
-export type { Component, ComponentFunctions, DefineComponentOptions, DefinePluginOptions, Plugin, PrefixedTables, SchemaExtension } from "./plugin";
+export type {
+    Component,
+    ComponentFunctions,
+    ComponentWithExtension,
+    DefineComponentOptions,
+    DefinePluginOptions,
+    Plugin,
+    PrefixedTables,
+    SchemaExtension,
+} from "./plugin";
 export { composePluginMiddleware, defineComponent, definePlugin, defineSchemaExtension, installPlugins, mergeSchemaExtension } from "./plugin";
 export type { DefinePresenceOptions, PresenceComponent, PresenceFunctions, PresenceMember } from "./presence";
 export { definePresence, PRESENCE_DEFAULT_TTL_MS, PRESENCE_TABLE, presenceExtension } from "./presence";

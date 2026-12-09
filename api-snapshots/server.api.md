@@ -57,9 +57,9 @@ type ActionCacheComponent = {
         deleted: number;
     }>;
     wrap: <T>(context: ActionCacheContext, name: string, args: unknown, compute: () => Promise<T>) => Promise<T>;
-} & Component<{
+} & ComponentWithExtension<{
     [ACTION_CACHE_BARE_TABLE]: ReturnType<typeof defineTable>;
-}>;
+}, typeof ACTION_CACHE_KEY>;
 ```
 
 ### `ActionCacheContext` (interface)
@@ -208,6 +208,14 @@ interface Component<TExtension extends Record<string, TableDefinition> = Record<
 
 ```ts
 type ComponentFunctions = Readonly<Record<string, RegisteredFunction<any, any, FunctionKind>>>;
+```
+
+### `ComponentWithExtension` (type)
+
+```ts
+type ComponentWithExtension<TExtension extends Record<string, TableDefinition>, Key extends string = string, TContextIn = unknown, TContextOut = TContextIn, F extends ComponentFunctions = ComponentFunctions> = Component<TExtension, TContextIn, TContextOut, F> & {
+    readonly extension: SchemaExtension<TExtension, Key>;
+};
 ```
 
 ### `CreateOptions` (type)
@@ -471,9 +479,9 @@ interface DefineWebSocketOptions<Message extends Validator> {
 type DocumentHistoryComponent = {
     functions: DocumentHistoryFunctions;
     record: (t: TriggerBuilder) => Record<string, TriggerDefinition>;
-} & Component<{
+} & ComponentWithExtension<{
     [DOCUMENT_HISTORY_BARE_TABLE]: ReturnType<typeof defineTable>;
-}>;
+}, typeof DOCUMENT_HISTORY_KEY>;
 ```
 
 ### `DocumentHistoryEntry` (interface)
@@ -1062,6 +1070,18 @@ interface InternalQueryBuilder<Context, Args extends ArgsValidator, Output = und
 
 Re-exported from `@lunora/scheduler` — signature tracked at its source.
 
+### `LOCK_DEFAULT_TTL_MS` (const)
+
+```ts
+const DEFAULT_LOCK_TTL_MS: number;
+```
+
+### `LOCK_TABLE` (const)
+
+```ts
+const LOCK_TABLE: "lock_leases";
+```
+
 ### `LifecycleEvent` (interface)
 
 ```ts
@@ -1267,6 +1287,53 @@ interface LiveTopicRef<Payload = unknown> {
 
 ```ts
 type LiveTopics = Readonly<Record<string, LiveTopicDeclaration>>;
+```
+
+### `LockComponent` (type)
+
+```ts
+type LockComponent = ComponentWithExtension<{
+    [LOCK_BARE_TABLE]: ReturnType<typeof defineTable>;
+}, typeof LOCK_KEY> & {
+    run: <T>(context: LockContext, key: string, work: () => Promise<T>, options?: LockRunOptions) => Promise<LockRunResult<T>>;
+};
+```
+
+### `LockContext` (interface)
+
+```ts
+interface LockContext {
+    db: LockDatabase;
+}
+```
+
+### `LockDatabase` (interface)
+
+```ts
+interface LockDatabase {
+    delete: <T extends string>(table: T, id: Id<T>) => Promise<void>;
+    insert: (table: string, document: Record<string, unknown>) => Promise<unknown>;
+    query: (table: string) => LockQuery;
+}
+```
+
+### `LockRunOptions` (interface)
+
+```ts
+interface LockRunOptions {
+    ttlMs?: number;
+}
+```
+
+### `LockRunResult` (type)
+
+```ts
+type LockRunResult<T> = {
+    ran: false;
+} | {
+    ran: true;
+    value: T;
+};
 ```
 
 ### `LogFields` (type)
@@ -1800,12 +1867,9 @@ type PrefixedTables<X extends Record<string, TableDefinition>, Key extends strin
 ### `PresenceComponent` (type)
 
 ```ts
-type PresenceComponent = Component<{
+type PresenceComponent = ComponentWithExtension<{
     [PRESENCE_BARE_TABLE]: ReturnType<typeof defineTable>;
-}> & {
-    readonly extension: SchemaExtension<{
-        [PRESENCE_BARE_TABLE]: ReturnType<typeof defineTable>;
-    }, typeof PRESENCE_KEY>;
+}, typeof PRESENCE_KEY> & {
     functions: PresenceFunctions;
 };
 ```
@@ -2946,6 +3010,7 @@ interface TableDefinition<Shape extends Record<string, Validator> = Record<strin
     externalSource?: ExternalSourceDefinition;
     geoIndexes: ReadonlyArray<GeoIndexDefinition>;
     indexes: ReadonlyArray<IndexDefinition>;
+    isComponentInternal?: boolean;
     isExternallyManaged?: boolean;
     isPublic?: boolean;
     memoryMode?: boolean;
@@ -3691,7 +3756,7 @@ const defineAggregateIndex: (name: string, options: AggregateIndexOptions) => Ag
 ### `defineComponent` (const)
 
 ```ts
-const defineComponent: <TExtension extends Record<string, TableDefinition>, TContextIn = unknown, TContextOut = TContextIn, F extends ComponentFunctions = ComponentFunctions>(key: string, options: DefineComponentOptions<TExtension, TContextIn, TContextOut, F>) => Component<TExtension, TContextIn, TContextOut, F>;
+const defineComponent: DefineComponentFunction;
 ```
 
 ### `defineDocumentHistory` (const)
@@ -3732,6 +3797,12 @@ const defineListArgs: <TDocument>() => <F extends ListFilterShape<TDocument>, O 
 
 ```ts
 const defineLiveStream: <const Topics extends LiveTopics>(config: LiveStreamConfig<Topics>) => LiveStream<Topics>;
+```
+
+### `defineLock` (const)
+
+```ts
+const defineLock: () => LockComponent;
 ```
 
 ### `defineMigration` (const)
@@ -3943,6 +4014,14 @@ const lastEventId: (request: Request) => string | undefined;
 
 ```ts
 const liveStreamRouter: (mounts: ReadonlyArray<LiveStreamMount>, fallback?: LiveRouterFallback) => LiveRouterApp;
+```
+
+### `lockExtension` (const)
+
+```ts
+const lockExtension: SchemaExtension<{
+    [LOCK_BARE_TABLE]: ReturnType<typeof defineTable>;
+}, typeof LOCK_KEY>;
 ```
 
 ### `mask` (const)
@@ -6762,6 +6841,17 @@ interface DeferredScheduleContext {
 }
 ```
 
+### `DefineComponentFunction` (interface)
+
+```ts
+interface DefineComponentFunction {
+    <TExtension extends Record<string, TableDefinition>, TContextIn = unknown, TContextOut = TContextIn, F extends ComponentFunctions = ComponentFunctions, const Key extends string = string>(key: Key, options: DefineComponentOptions<TExtension, TContextIn, TContextOut, F> & {
+        extension: SchemaExtension<TExtension, Key>;
+    }): ComponentWithExtension<TExtension, Key, TContextIn, TContextOut, F>;
+    <TExtension extends Record<string, TableDefinition>, TContextIn = unknown, TContextOut = TContextIn, F extends ComponentFunctions = ComponentFunctions>(key: string, options: DefineComponentOptions<TExtension, TContextIn, TContextOut, F>): Component<TExtension, TContextIn, TContextOut, F>;
+}
+```
+
 ### `DefinePluginFunction` (interface)
 
 ```ts
@@ -6956,6 +7046,12 @@ interface KeyedRelationWriteInfoLike extends RelationWriteBaseLike {
 }
 ```
 
+### `LOCK_KEY` (const)
+
+```ts
+const LOCK_KEY = "lock";
+```
+
 ### `Link` (interface)
 
 ```ts
@@ -7014,6 +7110,28 @@ type LoadedCount<W> = W extends {
 type LoadedRelations<DM, REL extends Record<keyof DM, object>, T extends keyof DM, W> = {
     [K in keyof W as K extends keyof REL[T] ? (W[K] extends false | undefined ? never : K) : never]: K extends keyof REL[T] ? LoadRelation<DM, REL, REL[T][K], W[K]> : never;
 };
+```
+
+### `LockIndexRange` (interface)
+
+```ts
+interface LockIndexRange {
+    eq: (field: string, value: unknown) => LockIndexRange;
+    gt: (field: string, value: unknown) => LockIndexRange;
+    gte: (field: string, value: unknown) => LockIndexRange;
+    lt: (field: string, value: unknown) => LockIndexRange;
+    lte: (field: string, value: unknown) => LockIndexRange;
+}
+```
+
+### `LockQuery` (interface)
+
+```ts
+interface LockQuery {
+    first: () => Promise<Record<string, unknown> | null>;
+    take: (limit: number) => Promise<Record<string, unknown>[]>;
+    withIndex: (indexName: string, range?: (q: LockIndexRange) => LockIndexRange) => LockQuery;
+}
 ```
 
 ### `MaskContextIn` (interface)

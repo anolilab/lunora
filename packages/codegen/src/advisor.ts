@@ -151,6 +151,7 @@ const toAdvisorSchema = (schema: SchemaIR): AdvisorSchema => {
                     : undefined,
                 ...siteFieldsOf(table.site),
                 columnKinds: columnKindsOf(table),
+                ...(table.componentInternal ? { componentInternal: true } : {}),
                 fields: Object.keys(table.shape),
                 indexes: flattenIndexes(table),
                 isPublic: table.isPublic ?? false,

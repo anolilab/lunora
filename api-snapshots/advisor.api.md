@@ -883,6 +883,7 @@ interface AdvisorStorageUpload {
 interface AdvisorTable {
     columnKinds?: Record<string, string>;
     commitOrdered?: boolean;
+    componentInternal?: boolean;
     externallyManaged?: boolean;
     externalSource?: AdvisorExternalSource;
     fields: ReadonlyArray<string>;
