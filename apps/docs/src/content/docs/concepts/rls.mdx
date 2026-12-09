@@ -36,7 +36,7 @@ uses the return value to decide access:
 | `WhereInput`   | AND-merged into every query on the table; non-matching rows are invisible. | Evaluated against the candidate/pre-write row; a mismatch throws `FORBIDDEN`. |
 | `true`         | No predicate merged; unrestricted.                                         | The row is allowed.                                                           |
 | `false`        | The table matches **zero** rows.                                           | The operation throws `FORBIDDEN`.                                             |
-| `undefined`    | This policy opts out (useful when branching on roles).                     | This policy opts out.                                                         |
+| `undefined`    | This policy opts out (useful when branching on roles).                     | Opts out; when every policy for the op opts out, the write is denied.         |
 
 The `on` operations are `read` (covers `get` / `findFirst` / `findMany` /
 `query` / `count`), `insert`, `update`, and `delete`. A `WhereInput` predicate
@@ -327,9 +327,9 @@ cannot disagree with a real request. A few cases to know:
 - A table no policy names is allowed: `rls()` does not guard it. A table that
   has policies but none for the write operation is denied (default-deny), and
   `evaluated` is empty.
-- A write policy that returns `undefined` shows as `abstain`, but it still
-  counts as a declared policy for that operation, so it does not trigger
-  default-deny.
+- A policy that returns `undefined` shows as `abstain` and does not count
+  toward the decision. A write whose policies all return `undefined` is denied,
+  the same as a write with no policy (default-deny).
 - The explanation covers one `rls()` step. A procedure that stacks several
   `.use(rls(...))` steps needs every step to allow, so explain each one.
 

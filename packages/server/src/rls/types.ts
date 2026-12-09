@@ -44,7 +44,8 @@ export type PolicyOperation = "delete" | "insert" | "read" | "update";
  * predicate); on writes the operation throws `LunoraError("FORBIDDEN")`.
  *
  * Returning `undefined` opts this specific policy out (rare; useful when
- * branching on `ctx.auth.roles`).
+ * branching on `ctx.auth.roles`). It neither grants nor denies: a read or
+ * write whose policies all opt out is denied, as if none applied.
  */
 export type PolicyDecision = WhereInput | boolean | undefined;
 

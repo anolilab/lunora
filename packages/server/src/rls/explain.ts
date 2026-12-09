@@ -125,20 +125,18 @@ const explainWritePolicy = <Context>(
     const passed = evaluateWritePolicy(policy, context, nextRow);
     const withCheck = nextRow === undefined ? "" : " and the post-image (WITH CHECK)";
 
+    if (passed === undefined || decision === undefined) {
+        return { decision, reason: "returned undefined: the policy does not apply to this write", verdict: "abstain" };
+    }
+
     if (decision === false) {
         return { decision, reason: "returned false", verdict: "deny" };
     }
 
-    if (decision === undefined || decision === true) {
-        if (!passed) {
-            return { decision, reason: "the post-image fails WITH CHECK when the policy is re-run on it", verdict: "deny" };
-        }
-
-        // An abstaining write policy still counts as the op's policy, so it does
-        // not trigger default-DENY; say so rather than calling it neutral.
-        return decision === undefined
-            ? { decision, reason: "returned undefined: does not restrict, but counts as a declared policy", verdict: "abstain" }
-            : { decision, reason: `returned true${withCheck === "" ? "" : ", and the post-image passes WITH CHECK"}`, verdict: "allow" };
+    if (decision === true) {
+        return passed
+            ? { decision, reason: `returned true${withCheck === "" ? "" : ", and the post-image passes WITH CHECK"}`, verdict: "allow" }
+            : { decision, reason: "the post-image fails WITH CHECK when the policy is re-run on it", verdict: "deny" };
     }
 
     if (passed) {
@@ -190,12 +188,16 @@ const decideWrite = <Context>(
     }
 
     if (evaluateWrite(policies, operation, context, nextRow)) {
-        return { decision: "allow", reason: `every "${operation}" policy allowed or abstained` };
+        return { decision: "allow", reason: `every applicable "${operation}" policy allowed` };
     }
 
     const first = evaluated.find((evaluation) => evaluation.verdict === "deny");
 
-    return { decision: "deny", reason: `policy #${String(first?.index)} denied: ${first?.reason ?? "unknown"}` };
+    if (first === undefined) {
+        return { decision: "deny", reason: `default-deny: every "${operation}" policy returned undefined, so none applies` };
+    }
+
+    return { decision: "deny", reason: `policy #${String(first.index)} denied: ${first.reason}` };
 };
 
 /**

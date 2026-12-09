@@ -1468,6 +1468,19 @@ describe("rls — write path", () => {
         // …and the matching value must still be allowed (equality, not "deny all").
         await expect(insert({ createdAt: cutoff, title: "x" }).handler(makeContext(database, "u1"), {})).resolves.toBeDefined();
     });
+
+    it("denies an insert whose only policy returns undefined, as if none applied", async () => {
+        expect.assertions(1);
+
+        // `undefined` opts the policy out. Counting it as the op's declared
+        // policy let a role-branched policy (`isAdmin ? true : undefined`) admit
+        // every non-admin, the opposite of what the branch was written for.
+        const policy = definePolicy<TestContext>({ on: "insert", table: "documents", when: () => undefined });
+
+        await expect(insertWithPolicy(policy)({ title: "x" }).handler(makeContext(createFakeDatabase([]), "u1"), {})).rejects.toMatchObject({
+            code: "FORBIDDEN",
+        });
+    });
 });
 
 describe("rls — batch write path", () => {

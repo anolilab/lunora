@@ -684,7 +684,7 @@ const computeReadBaseWhere = <Context>(policies: ReadonlyArray<Policy<Context>>,
 
 /**
  * WITH-CHECK pass for a single policy whose USING (pre-image) decision already
- * passed: re-run `policy.when` with the post-image row substituted for
+ * passed with `true`: re-run `policy.when` with the post-image row substituted for
  * `context.row` and report whether the resulting row still qualifies. This
  * lifts the post-image guard the `WhereInput` branch already performs to the
  * boolean / relation-decision cases, where the pre-image verdict says nothing
@@ -719,17 +719,23 @@ const satisfiesPostImage = <Context>(policy: Policy<Context>, context: PolicyCon
 /**
  * Evaluate a single write policy's USING (pre-image) decision plus, when a
  * post-image is supplied, its WITH-CHECK. Returns `true` to allow this policy,
- * `false` to deny; throws on a relation predicate (unsupported in write
- * policies). Pulled out of {@link evaluateWrite}'s loop so each branch stays
+ * `false` to deny, `undefined` when the policy opts out of this write; throws
+ * on a relation predicate (unsupported in write policies). Pulled out of {@link evaluateWrite}'s loop so each branch stays
  * flat.
  */
-const evaluateWritePolicy = <Context>(policy: Policy<Context>, context: PolicyContext<Context>, nextRow?: Record<string, unknown>): boolean => {
+const evaluateWritePolicy = <Context>(policy: Policy<Context>, context: PolicyContext<Context>, nextRow?: Record<string, unknown>): boolean | undefined => {
     const decision = policy.when(context);
 
-    if (decision === undefined || decision === true) {
-        // USING passed (or opted out). For updates we still enforce the
+    // An opted-out policy has no verdict, so it can neither allow the write nor
+    // satisfy the op's default-DENY on its own.
+    if (decision === undefined) {
+        return undefined;
+    }
+
+    if (decision === true) {
+        // USING passed. For updates we still enforce the
         // WITH-CHECK post-image: a boolean policy (e.g. `row.ownerId ===
-        // userId`) reads the PRE-image, so an `undefined`/`true` here only says
+        // userId`) reads the PRE-image, so a `true` here only says
         // the old row qualified — it can't catch a patch that reassigns the
         // very column the policy depends on. Re-evaluate the same policy against
         // the post-image and deny if the resulting row no longer qualifies,
@@ -777,7 +783,9 @@ const evaluateWritePolicy = <Context>(policy: Policy<Context>, context: PolicyCo
  * (`eq`/`ne`/`in`/`notIn`/`lt`/`lte`/`gt`/`gte`/`isNull`/`contains` +
  * `AND`/`OR`/`NOT`). A predicate without a row to evaluate (defensive case —
  * the wrapper always passes one) denies.
- * - `undefined` → policy opts out; doesn't count as a decision.
+ * - `undefined` → policy opts out; doesn't count as a decision. When every
+ * policy for the op opts out, the op has no applicable policy and the
+ * default-DENY below applies.
  *
  * Default-DENY: once a table participates in RLS (has any policy attached) a
  * write op with NO matching write policy is denied. Read policies do NOT
@@ -808,22 +816,26 @@ const evaluateWrite = <Context>(
     context: PolicyContext<Context>,
     nextRow?: Record<string, unknown>,
 ): boolean => {
-    let sawWritePolicy = false;
+    let sawApplicablePolicy = false;
 
     for (const policy of policies) {
         if (policy.on !== op) {
             continue;
         }
 
-        sawWritePolicy = true;
+        const verdict = evaluateWritePolicy(policy, context, nextRow);
 
-        if (!evaluateWritePolicy(policy, context, nextRow)) {
+        if (verdict === false) {
             return false;
+        }
+
+        if (verdict === true) {
+            sawApplicablePolicy = true;
         }
     }
 
-    // Participating table, no matching write policy for this op → deny.
-    return sawWritePolicy;
+    // Participating table, no applicable write policy for this op → deny.
+    return sawApplicablePolicy;
 };
 
 /** The complete set of own keys a `CountArgs` options bag may carry. */

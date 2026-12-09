@@ -139,4 +139,32 @@ describe("explainAccess", () => {
         expect(explanation.allowed).toBe(true);
         expect(explanation.reason).toBe('table "comments" has no policies, so rls() does not guard it');
     });
+
+    it.each(["insert", "update", "delete"] as const)("denies %s when its only policy returns undefined (default-deny)", (operation) => {
+        expect.assertions(3);
+
+        const explanation = explainAccess({
+            identity: { userId: "ada" },
+            operation,
+            policies: definePolicies([definePolicy({ on: operation, table: "docs", when: () => undefined })]),
+            row: { ownerId: "ada" },
+            table: "docs",
+        });
+
+        expect(explanation.allowed).toBe(false);
+        expect(explanation.evaluated.map((evaluation) => evaluation.verdict)).toStrictEqual(["abstain"]);
+        expect(explanation.reason).toBe(`default-deny: every "${operation}" policy returned undefined, so none applies`);
+    });
+
+    it("lets an applicable write policy decide when a sibling returns undefined", () => {
+        expect.assertions(2);
+
+        const abstain = definePolicy({ on: "insert", table: "docs", when: () => undefined });
+        const owner = definePolicy({ on: "insert", table: "docs", when: ({ auth, row }) => row?.ownerId === auth.userId });
+        const explain = (ownerId: string) =>
+            explainAccess({ identity: { userId: "ada" }, operation: "insert", policies: definePolicies([abstain, owner]), row: { ownerId }, table: "docs" });
+
+        expect(explain("ada").matched).toStrictEqual([1]);
+        expect(explain("linus").allowed).toBe(false);
+    });
 });
