@@ -85,7 +85,9 @@ export const expectPolicy = <Context = unknown>(policies: ReadonlyArray<Policy<C
             const can = (op: PolicyOperation, table: string, row?: Record<string, unknown>, nextRow?: Record<string, unknown>): boolean => {
                 const explanation = explainAccess({
                     ctx: options.ctx,
-                    identity,
+                    // `.as()` with no identity is the anonymous caller, not ctx.auth's user.
+                    // eslint-disable-next-line unicorn/no-null -- explainAccess reads null as "anonymous" and undefined as "take ctx.auth"
+                    identity: identity ?? null,
                     nextRow,
                     operation: op,
                     policies,

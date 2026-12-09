@@ -720,8 +720,8 @@ const satisfiesPostImage = <Context>(policy: Policy<Context>, context: PolicyCon
  * Evaluate a single write policy's USING (pre-image) decision plus, when a
  * post-image is supplied, its WITH-CHECK. Returns `true` to allow this policy,
  * `false` to deny, `undefined` when the policy opts out of this write; throws
- * on a relation predicate (unsupported in write policies). Pulled out of {@link evaluateWrite}'s loop so each branch stays
- * flat.
+ * on a relation predicate (unsupported in write policies). Pulled out of
+ * {@link evaluateWrite}'s loop so each branch stays flat.
  */
 const evaluateWritePolicy = <Context>(policy: Policy<Context>, context: PolicyContext<Context>, nextRow?: Record<string, unknown>): boolean | undefined => {
     const decision = policy.when(context);

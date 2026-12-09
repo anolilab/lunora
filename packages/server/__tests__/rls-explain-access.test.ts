@@ -239,6 +239,16 @@ describe("explainAccess", () => {
         expect(explanation.allowed).toBe(false);
     });
 
+    it("treats expectPolicy's .as() with no identity as anonymous even with a signed-in ctx", () => {
+        expect.assertions(1);
+
+        expect(
+            expectPolicy(definePolicies([ownerUpdate]), { ctx: { auth: { userId: "ada" } } })
+                .as()
+                .cannot("update", "docs", { ownerId: "ada" }),
+        ).toBe(true);
+    });
+
     it("denies a row a column condition rules out beside a relation predicate", () => {
         expect.assertions(1);
 
