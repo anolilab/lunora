@@ -35,7 +35,7 @@ const createActionContext = (options: { rlsRequired?: boolean } = {}): LockConte
     const { database } = runtime.createWriters(resolveInProcessIdentity(null));
 
     return {
-        db: database as unknown as LockContext["db"],
+        db: database,
         leases: async () => database.query(LOCK_TABLE).collect(),
     };
 };
@@ -389,6 +389,42 @@ describe(defineLock, () => {
 
         await expect(lock.run(flaky, "reindex", async () => "done")).resolves.toStrictEqual({ ran: true, value: "done" });
         expect(slowDeleteDone).toBe(true);
+    });
+
+    it("treats a holder whose expiry it cannot read as live", async () => {
+        expect.assertions(2);
+
+        const context = createActionContext();
+
+        await context.db.insert(LOCK_TABLE, { expiresAt: Date.now() + 60_000, key: "reindex" });
+
+        // A masking rule that redacts `expiresAt` for this caller.
+        const masked: LockContext = {
+            db: {
+                ...context.db,
+                delete: async (table, id) => context.db.delete(table, id),
+                insert: async (table, value) => context.db.insert(table, value),
+                query: (table) => {
+                    const mask = (query: ReturnType<LockContext["db"]["query"]>): ReturnType<LockContext["db"]["query"]> => {
+                        return {
+                            ...query,
+                            first: async () => {
+                                const row = await query.first();
+
+                                return row === null ? row : { ...row, expiresAt: null };
+                            },
+                            withIndex: (name, range) => mask(query.withIndex(name, range)),
+                        };
+                    };
+
+                    return mask(context.db.query(table));
+                },
+            },
+        };
+        const work = vi.fn<() => Promise<string>>(async () => "done");
+
+        await expect(lock.run(masked, "reindex", work)).resolves.toStrictEqual({ ran: false });
+        expect(work).not.toHaveBeenCalled();
     });
 
     it("refuses an empty key and a TTL that would expire on arrival", async () => {

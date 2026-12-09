@@ -196,7 +196,11 @@ const acquire = async (context: LockContext, key: string, ttlMs: number): Promis
         .withIndex("byKey", (q) => q.eq("key", key))
         .first();
 
-    if (holder && (holder["expiresAt"] as number) > Date.now()) {
+    const holderExpiresAt = holder?.["expiresAt"];
+
+    // An expiry this caller cannot read (a masking rule redacted it) counts as
+    // live: treating it as expired would delete a running holder's lease.
+    if (holder && (typeof holderExpiresAt !== "number" || holderExpiresAt > Date.now())) {
         return undefined;
     }
 
