@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.298](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.297...@lunora/server@1.0.0-alpha.298) (2026-12-10)
+
+- feat(server)!: explain an rls decision with explainAccess (#1867)
+
 ## @lunora/server [1.0.0-alpha.297](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.296...@lunora/server@1.0.0-alpha.297) (2026-12-09)
 
 - feat(server)!: add defineLock for non-blocking action locks (#1868)
