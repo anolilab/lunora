@@ -122,6 +122,23 @@ describe("lunora rules", () => {
         expect(merged).toBe(`${bundled.slice(0, bundled.indexOf("\n", bundled.indexOf(MANAGED_END_MARKER)))}\n\nMy team's note: always run lunora verify.\n`);
     });
 
+    it("install leaves an up-to-date router with CRLF line endings untouched", () => {
+        expect.assertions(1);
+
+        const routerDirectory = join(workdir, ".agents", "skills", "lunora");
+        const routerFile = join(routerDirectory, "SKILL.md");
+        const bundled = readFileSync(join(resolveBundledSkillsDirectory() ?? "", "lunora", "SKILL.md"), "utf8");
+        const managed = bundled.slice(0, bundled.indexOf("\n", bundled.indexOf(MANAGED_END_MARKER)));
+        const crlf = `${managed}\n\nMy note.\n`.replaceAll("\n", "\r\n");
+
+        mkdirSync(routerDirectory, { recursive: true });
+        writeFileSync(routerFile, crlf, "utf8");
+
+        runRulesInstall({ cwd: workdir, logger: captureLogger().logger });
+
+        expect(readFileSync(routerFile, "utf8")).toBe(crlf);
+    });
+
     it("install still refreshes a router whose marker line was worded differently", () => {
         expect.assertions(2);
 

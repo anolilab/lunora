@@ -133,7 +133,8 @@ const rewriteManagedPart = (bundled: string, to: string, warnings: string[]): bo
         return false;
     }
 
-    if (merged === existing) {
+    // Compared without CR so a router checked out with CRLF endings is not rewritten on every install.
+    if (merged.replaceAll("\r\n", "\n") === existing.replaceAll("\r\n", "\n")) {
         return false;
     }
 

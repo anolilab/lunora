@@ -174,7 +174,13 @@ For the slice the user approved:
    cover the worker the `/_lunora` proxy forwards to, and a remote or
    unknown target, or `worker: false` with a worker started elsewhere, is a
    stop-and-ask. If it reports reusing a server that was already
-   running, ask the user whether that one is local before calling it. Then run
+   running, ask the user whether that one is local before calling it. Before
+   opening the app in a browser, check where its client sends calls: the
+   framework's URL variable (`VITE_LUNORA_URL`, `PUBLIC_LUNORA_URL`,
+   `NEXT_PUBLIC_LUNORA_URL`, `EXPO_PUBLIC_LUNORA_URL`) in the shell and the
+   `.env*` files wins over the page's origin, so a deployed URL there sends
+   the page's reads and writes to that deployment; unset it or stop and ask.
+   Then run
    `lunora run <module>:<fn> --url <that URL> --args '{…}'` (an apostrophe in
    a value is written `'\''` inside the single quotes), adding
    `--shard <key>` for a function on a `.shardBy` table: the worker does not
@@ -252,7 +258,9 @@ before rows can land; the guide says which.
 a column that may still point at an old file ID. If `--verify` fails or a
 warning needs a mapping fix, empty the rehearsal's database with the user's OK,
 fix the mapping and redo the import, before anyone removes the old backend.
-`lunora reset` clears only the default dev server's local state; for a
+`lunora reset` deletes the app's whole `.wrangler/state` (every local D1,
+KV, R2 and Durable Object), not only the imported rows: run it only when the
+user agrees to lose all of that, and never on a server this run reused. For a
 `--target node` dev server or a sandbox database, ask the user for a fresh one.
 
 ## Checklist

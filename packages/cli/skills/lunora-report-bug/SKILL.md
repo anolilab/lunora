@@ -152,8 +152,9 @@ Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
    the page's origin, so a deployed URL would send the browser's calls there. It returns once the server is
    ready and prints the URL; use that URL, not a default port, which another
    server may hold. An Rsbuild template (`rspack-react`, `tanstack-start-react-rspack`)
-   writes no record for `--background` to wait on: run `pnpm dev` as a background
-   task instead, take the URL from its output, and stop that task when done.
+   writes no record for `--background` to wait on: run
+   `env -u PUBLIC_LUNORA_URL pnpm dev` (no `.env*` file setting it either, for
+   the same reason) as a background task instead, take the URL from its output, and stop that task when done.
    If `--background` reports a timeout instead of a URL, read `lunora dev status`
    and `lunora dev logs`, and trigger nothing until the server is reported
    ready, not still starting, and its own log shows the URL. For the `expo`
