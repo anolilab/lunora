@@ -165,7 +165,10 @@ For the slice the user approved:
    target check a cron's keys before you trigger it. If any of them names a live
    resource, or you cannot tell,
    stop and ask the user. Then start it with `lunora dev --background --local`,
-   which returns once the server is ready and prints its URL. An Rsbuild app
+   which returns once the server is ready and prints its URL. When `dev` also starts a worker sidecar (`wrangler dev`, as in a Nuxt app), that
+   URL serves the frontend: take the sidecar's own URL from its `Ready on` line
+   in `lunora dev logs` for `lunora run`, `lunora import` and other direct worker
+   calls, and stop and ask if it prints none. An Rsbuild app
    writes no record for `--background` to wait on; start its dev script as a
    background task instead, take the URL from its output, and stop the task
    when done. Stop a server this run started with `lunora dev stop` from the

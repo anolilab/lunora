@@ -59,8 +59,10 @@ on: WSL runs Linux Node, which misses a Windows-only bug.
 Run `lunora --version` in the package that installs `@lunora/cli` (in a
 monorepo often the backend package, not the app where the bug shows) and the
 rest in the user's project, each with its own package manager (`pnpm exec`,
-`npm exec --`, `yarn`; without the `--`, `npm exec lunora --version` prints
-npm's own version), because that is where the bug happened. Do not use a bare
+`npm exec --no --`, `yarn`; without the `--`, `npm exec lunora --version` prints
+npm's own version, and without `--no` npm fetches a binary the project does not
+have instead of failing; a missing `lunora` takes the lockfile fallback below,
+a missing `wrangler` is recorded as not installed), because that is where the bug happened. Do not use a bare
 `npx lunora`: outside the project it fetches an unrelated npm package.
 
 ```bash
@@ -116,9 +118,11 @@ leaves it in the user's project. Swap `standalone` for the template that matches
 the bug involves the client. The React, Vue, Solid, Svelte and vanilla ones
 lay Lunora over a create-vite base that `init` fetches from `vitejs/vite` at
 its current commit, whatever `--ref` says, so rerunning `init` later builds
-a different base. For those, put the repro's `package.json` and every file
-you changed from the scaffold in the issue (scrubbed like the rest), and name
-the commit `init` logs for that base.
+a different base. For those, trim the repro to the files the bug needs, put
+that whole tree in the issue (scrubbed like the rest), and write the steps to
+start from it (create the files, install, run) rather than from `init`; name
+the commit `init` logged for the base only as provenance. Check the steps
+from a second empty directory before drafting.
 
 Launching `init` through pnpm makes it write the build-script allowlist pnpm
 needs; through `npx` it would not, and `pnpm install` would refuse the scaffold.
@@ -157,7 +161,10 @@ Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
    `.env*` file in the repro setting it: the generated client prefers it over
    the page's origin, so a deployed URL would send the browser's calls there. It returns once the server is
    ready and prints the URL; use that URL, not a default port, which another
-   server may hold. An Rsbuild template (`rspack-react`, `tanstack-start-react-rspack`)
+   server may hold. When `dev` also starts a worker sidecar (`wrangler dev`, as in a Nuxt app), that
+   URL serves the frontend: take the sidecar's own URL from its `Ready on` line
+   in `lunora dev logs` for `lunora run`, `lunora import` and other direct worker
+   calls, and stop and ask if it prints none. An Rsbuild template (`rspack-react`, `tanstack-start-react-rspack`)
    writes no record for `--background` to wait on: run
    `env -u PUBLIC_LUNORA_URL pnpm dev` (no `.env*` file setting it either, for
    the same reason) as a background task instead, take the URL from its output, and stop that task when done.
