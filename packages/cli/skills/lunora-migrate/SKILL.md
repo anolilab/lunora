@@ -190,7 +190,9 @@ only the app's buckets: if other apps share that project, ask the user before
 the real run. Files already moved are checkpointed in
 `lunora/.import-storage-<provider>.ndjson` and skipped on a retry, even if the
 source file changed since; emptying the database leaves that file, so if the
-source changed, ask the user before deleting it. The dry run reads no storage,
+source changed, ask the user before deleting it, and without their OK do not
+retry against the changed source: `--verify` counts rows and does not compare
+a checkpointed file with the source's current bytes. The dry run reads no storage,
 so a missing copy or key only shows
 in the real run. If the app is leaving Firebase or Supabase Auth, put the user export in the
 dump and name it in the mapping's `auth` block before the first real run;
