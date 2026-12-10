@@ -114,7 +114,7 @@ with `gh api --hostname github.com repos/anolilab/lunora/commits/<branch> --jq .
 ```bash
 repro_dir=$(mktemp -d) && cd "$repro_dir" &&
   pnpm dlx --package "@lunora/cli@<cli version from step 2>" lunora init lunora-repro --yes -t standalone --ref <template commit> &&
-  cd lunora-repro
+  cd ./lunora-repro
 ```
 
 If `lunora init` itself is the bug, rerun the user's own invocation instead
@@ -257,7 +257,7 @@ Follow the fields of the repo's bug template
 <the commands that reproduced it in step 3, in order and with the package
 manager used there; for the usual pnpm repro:> In an empty directory,
 `pnpm dlx --package "@lunora/cli@<version>" lunora init lunora-repro --yes -t <template> --ref <template commit>`,
-`cd lunora-repro`, set <packages> to <versions> in `package.json` and <overrides> under
+`cd ./lunora-repro` (stop if `init` or the `cd` fails), set <packages> to <versions> in `package.json` and <overrides> under
 `overrides:` in `pnpm-workspace.yaml`, `pnpm install`, then:
 
 ```ts

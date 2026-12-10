@@ -283,6 +283,18 @@ describe("lunora rules", () => {
         expect(runRulesCheck({ cwd: workdir, logger, strict: true }).code).toBe(0);
     });
 
+    it("check --strict fails when the router is present but a skill is missing", () => {
+        expect.assertions(2);
+
+        const { logger, messages } = captureLogger();
+
+        runRulesInstall({ cwd: workdir, logger });
+        rmSync(join(workdir, ".agents", "skills", "lunora-migrate"), { force: true, recursive: true });
+
+        expect(runRulesCheck({ cwd: workdir, logger, strict: true }).code).toBe(1);
+        expect(messages.some((message) => message.includes("Missing: lunora-migrate"))).toBe(true);
+    });
+
     it("resolveBundledSkillsDirectory walks up a dist layout to the package skills/", () => {
         expect.assertions(2);
 

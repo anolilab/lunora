@@ -1441,7 +1441,11 @@ describe("createWorker — RPC batch forward failure (Plan 118 toErrorBody migra
         const body = await res.json<{ results: { body: { error: { code: string; message: string } }; status: number }[] }>();
 
         expect(body.results).toHaveLength(1);
-        expect(body.results[0]).toStrictEqual({ body: { error: { code: "SHARD_UNAVAILABLE", message: "shard unavailable" } }, id: 0, status: 502 });
+        expect(body.results[0]).toStrictEqual({
+            body: { error: { code: "SHARD_UNAVAILABLE", docsUrl: "https://lunora.sh/docs/errors#shard_unavailable", message: "shard unavailable" } },
+            id: 0,
+            status: 502,
+        });
     });
 
     it("still surfaces a recognized LunoraError's real code + message on a shard-forward failure", async () => {

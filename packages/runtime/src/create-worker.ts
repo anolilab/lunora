@@ -6180,8 +6180,6 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
         // omitted id). Containing it to the entry's own slot keeps a single
         // unhealthy shard from discarding the results of the healthy shards that
         // rode the same batch — the demux contract is "every slot gets a body".
-        // A forwarded throw passes the link `toErrorBody` resolved, not a new one,
-        // so a redacted failure keeps whatever redaction left it.
         const slotError = (
             entry: BatchEntry,
             status: number,
@@ -6284,13 +6282,20 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
                     const durationMs = Date.now() - subStartedAt;
                     const { body: errorBody } = toErrorBody(error, { fallbackCode: "SHARD_UNAVAILABLE", redactedMessage: "shard unavailable" });
 
-                    failSubBatch(entries, 502, errorBody.code, errorBody.message, errorBody.docsUrl, (entry) => {
-                        return {
-                            ...buildErrorEvent(entry.functionPath, durationMs, error, { shardKey }),
-                            ...requestMeta,
-                            ...entryTraceFields(shardSpanId),
-                        };
-                    });
+                    failSubBatch(
+                        entries,
+                        502,
+                        errorBody.code,
+                        errorBody.message,
+                        errorBody.docsUrl ?? resolveDocumentationUrl({ code: errorBody.code }),
+                        (entry) => {
+                            return {
+                                ...buildErrorEvent(entry.functionPath, durationMs, error, { shardKey }),
+                                ...requestMeta,
+                                ...entryTraceFields(shardSpanId),
+                            };
+                        },
+                    );
 
                     return;
                 }

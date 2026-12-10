@@ -313,7 +313,8 @@ const runRulesCheck = (options: RunRulesOptions): RunRulesResult => {
             options.logger.info(`Missing: ${status.missing.join(", ")}. Run \`lunora rules install\` to add them.`);
         }
 
-        return { code: 0, installed: status.present, skipped: [] };
+        // Under `--strict` a partial set fails too: after a CLI upgrade the router is there but the new skills are not.
+        return { code: options.strict === true && status.missing.length > 0 ? 1 : 0, installed: status.present, skipped: [] };
     }
 
     options.logger.warn("Lunora agent rules are not installed. Run `lunora rules install` so your AI agent knows how to use Lunora.");
