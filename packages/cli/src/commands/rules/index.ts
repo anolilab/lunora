@@ -25,7 +25,11 @@ const rulesCommand: Command = {
     name: "rules",
     options: [
         { description: "Install/check root (default: the detected workspace root, not the current directory)", name: "dir", type: String },
-        { description: "install: overwrite skill files that already exist (default: skip them)", name: "overwrite", type: Boolean },
+        {
+            description: "install: overwrite skill files that already exist (default: skip them, but refresh the managed part of the router)",
+            name: "overwrite",
+            type: Boolean,
+        },
         { description: "check: exit non-zero when the rules are missing (for CI gating)", name: "strict", type: Boolean },
     ],
 };

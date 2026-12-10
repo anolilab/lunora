@@ -117,7 +117,9 @@ repro_dir=$(mktemp -d) && cd "$repro_dir" &&
   cd lunora-repro
 ```
 
-If `lunora init` itself is the bug, its command and output are the repro:
+If `lunora init` itself is the bug, rerun the user's own invocation instead
+(their flags, and their answers when the bug is in a prompt, run in an
+interactive terminal without `--yes`); its command and output are the repro:
 skip to step 4. Otherwise the `&&` chain stops at the first failure; check that the shell ended up in
 `lunora-repro` under the temp directory before going on, because a failed `cd`
 leaves it in the user's project. Swap `standalone` for the template that matches their framework only when
@@ -193,7 +195,10 @@ lunora dev --background`, and no binding marked `remote: true`) and no
    with `NEXT_PUBLIC_LUNORA_URL` set to the worker URL, let the worker accept
    its origin (`LUNORA_ALLOWED_ORIGINS=<next dev URL>` in the repro's
    `.dev.vars`, then restart the worker), open its URL for a client bug, and
-   stop it with the worker.
+   stop it with the worker. On the `node` target `lunora dev` serves only the
+   worker, so for a client bug start the template's frontend dev server the
+   same way, with its Lunora URL variable set to the worker URL, open the
+   frontend's URL, and stop both when done.
    For a bug in connecting or reconnecting, match the app's socket auth too: a
    bearer header, or a ticket provider (`setWsTicket`) with a local ticket
    endpoint and test identities.

@@ -59,8 +59,8 @@ re-keying a table in an app that is already on Lunora is
 - **Data moves last, and locally first.** Run `lunora import` only against
   the local server, with `--url` naming it. Given a remote `--url`, the CLI
   writes there once `--yes` is passed, with or without `--prod`, so leaving
-  `--prod` off is no safety check (`--prod` itself requires an explicit
-  `--url`). An import into production is the user's to run, never
+  `--prod` off is no safety check; `--prod` without `--url` writes to the
+  linked production deployment. An import into production is the user's to run, never
   yours.
 
 ## Step 1: Detect the source stack
