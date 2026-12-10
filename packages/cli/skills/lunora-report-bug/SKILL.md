@@ -59,7 +59,8 @@ on: WSL runs Linux Node, which misses a Windows-only bug.
 Run `lunora --version` in the package that installs `@lunora/cli` (in a
 monorepo often the backend package, not the app where the bug shows) and the
 rest in the user's project, each with its own package manager (`pnpm exec`,
-`npm exec`, `yarn`), because that is where the bug happened. Do not use a bare
+`npm exec --`, `yarn`; without the `--`, `npm exec lunora --version` prints
+npm's own version), because that is where the bug happened. Do not use a bare
 `npx lunora`: outside the project it fetches an unrelated npm package.
 
 ```bash
@@ -114,8 +115,10 @@ skip to step 4. Otherwise the `&&` chain stops at the first failure; check that 
 leaves it in the user's project. Swap `standalone` for the template that matches their framework only when
 the bug involves the client. The React, Vue, Solid, Svelte and vanilla ones
 lay Lunora over a create-vite base that `init` fetches from `vitejs/vite` at
-its current commit, whatever `--ref` says: name the commit `init` logs for that
-base in the issue.
+its current commit, whatever `--ref` says, so rerunning `init` later builds
+a different base. For those, put the repro's `package.json` and every file
+you changed from the scaffold in the issue (scrubbed like the rest), and name
+the commit `init` logs for that base.
 
 Launching `init` through pnpm makes it write the build-script allowlist pnpm
 needs; through `npx` it would not, and `pnpm install` would refuse the scaffold.
@@ -123,7 +126,10 @@ needs; through `npx` it would not, and `pnpm install` would refuse the scaffold.
 channel currently resolves. So before installing, set `lunorash`, `wrangler`,
 `@cloudflare/vite-plugin` (the two only work in matching pairs) and the
 `@lunora/*` packages in the repro's `package.json` to the exact versions from
-step 2, and pin the transitive ones (`@lunora/runtime` under
+step 2. A package the scaffold adds that the user's project does not have
+(Studio in `standalone`, for one) has no version there: remove it if the repro
+does not need it, else pin the version you tested and say in the issue that it
+is not from the user's project. Pin the transitive ones (`@lunora/runtime` under
 `lunorash`, for one) under `overrides:` in the repro's `pnpm-workspace.yaml`,
 where pnpm reads them. Then install (`pnpm install`) and confirm with
 `pnpm ls --depth Infinity` that those versions resolved. A repro on other versions proves nothing about the user's.
