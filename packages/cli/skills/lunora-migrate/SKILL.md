@@ -103,7 +103,9 @@ Propose slices that each end in a working, verifiable state. A typical order:
    entry are wired by hand, as `lunora-quickstart` describes), the sample function it
    writes into an empty `lunora/` directory, and the packages it prints. It
    does not install them. Run the install command it prints with scripts
-   disabled (add `--ignore-scripts`), before `codegen`: lifecycle scripts,
+   disabled, before `codegen`: `--ignore-scripts` for npm, pnpm and Yarn 1,
+   `--mode=skip-build` for Yarn 2 and later (`yarn --version` tells which); if
+   you cannot tell how this package manager skips them, ask the user. Lifecycle scripts,
    the project's and its dependencies', run with your shell's environment and
    credentials. If the app needs one of them to build, name the exact script
    and what it reaches, and run it only with the user's approval and without
