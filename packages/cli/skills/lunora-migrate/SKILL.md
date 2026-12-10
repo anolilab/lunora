@@ -174,7 +174,8 @@ For the slice the user approved:
    writes no record for `--background` to wait on; start its dev script as a
    background task instead, take the URL from its output, and stop the task
    when done. Stop a server this run started with `lunora dev stop` from the
-   app directory once the rehearsal ends, the user stops, or a step fails;
+   app directory (a project script that writes no dev record, such as one that
+   runs `wrangler dev` directly, runs as a background task: stop that task) once the rehearsal ends, the user stops, or a step fails;
    leave a server it reused running. Read the Rsbuild script and config first: the checks above
    cover the worker the `/_lunora` proxy forwards to, and a remote or
    unknown target, or `worker: false` with a worker started elsewhere, is a
