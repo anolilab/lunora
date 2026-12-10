@@ -174,6 +174,7 @@ const failInterrupted = (mismatched: boolean, sink: DurableStreamSink, replay: (
     if (mismatched || replay()) {
         sink.fail({
             code: "STREAM_INTERRUPTED",
+            docsUrl: resolveDocumentationUrl({ code: "STREAM_INTERRUPTED" }),
             message: mismatched
                 ? "the run this durable stream resumed from no longer exists; start a new run"
                 : "the producer for this durable stream did not survive; start a new run",

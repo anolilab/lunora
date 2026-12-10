@@ -623,7 +623,10 @@ describe("durableStreamRunner.attach", () => {
                 return { data: event.data, seq: event.seq };
             }),
         ).toStrictEqual([{ data: "way", seq: 2 }]);
-        expect(events.at(-1)).toStrictEqual({ failure: { code: "STREAM_INTERRUPTED", message: expect.any(String) as string }, type: "fail" });
+        expect(events.at(-1)).toStrictEqual({
+            failure: { code: "STREAM_INTERRUPTED", docsUrl: "https://lunora.sh/docs/errors#stream_interrupted", message: expect.any(String) as string },
+            type: "fail",
+        });
     });
 
     it("fails a mismatched-generation resume WITHOUT replaying the foreign run's chunks", async () => {
@@ -649,7 +652,12 @@ describe("durableStreamRunner.attach", () => {
 
         // No chunks — delivering the stored run's tail under the caller's old
         // watermark is the splice the generation gate exists to prevent.
-        expect(events).toStrictEqual([{ failure: { code: "STREAM_INTERRUPTED", message: expect.any(String) as string }, type: "fail" }]);
+        expect(events).toStrictEqual([
+            {
+                failure: { code: "STREAM_INTERRUPTED", docsUrl: "https://lunora.sh/docs/errors#stream_interrupted", message: expect.any(String) as string },
+                type: "fail",
+            },
+        ]);
     });
 
     it("fails a resume whose transcript no longer exists without starting a new run", async () => {
@@ -667,7 +675,12 @@ describe("durableStreamRunner.attach", () => {
             sink,
         });
 
-        expect(events).toStrictEqual([{ failure: { code: "STREAM_INTERRUPTED", message: expect.any(String) as string }, type: "fail" }]);
+        expect(events).toStrictEqual([
+            {
+                failure: { code: "STREAM_INTERRUPTED", docsUrl: "https://lunora.sh/docs/errors#stream_interrupted", message: expect.any(String) as string },
+                type: "fail",
+            },
+        ]);
         expect(readStreamRun(harness.sql, "run-a")).toBeUndefined();
     });
 });

@@ -175,7 +175,10 @@ For the slice the user approved:
    unknown target, or `worker: false` with a worker started elsewhere, is a
    stop-and-ask. If it reports reusing a server that was already
    running, ask the user whether that one is local before calling it. Then run
-   `lunora run <module>:<fn> --url <that URL> --args '{…}'`. For a protected
+   `lunora run <module>:<fn> --url <that URL> --args '{…}'`, adding
+   `--shard <key>` for a function on a `.shardBy` table: the worker does not
+   take the key from `--args`, so without it the call hits the default shard.
+   For a protected
    function, check that a call without the right identity is refused too.
    `--as` forges an identity through an admin call: it carries no session row
    and skips the shard authorization gate, so a handler that reads the caller's
@@ -225,7 +228,10 @@ imported.
    including the `--verify` checks made before writing: a Convex export taken
    without `--include-file-storage` is refused under `--verify` even when the
    app has no files, so re-export with that flag. The blob upload and
-   row-parity checks of `--verify` run only in the real import.
+   row-parity checks of `--verify` run only in the real import, and so do the
+   rows of a `.global()` table whose importer cannot check without writing: the
+   dry run skips those, so a refusal there shows only in the real run, after
+   the other tables' rows are written.
 2. `lunora import <dump> --url <dev URL> [flags] --mode require-empty --verify`, which
    imports once and checks row parity in the same run. `--verify` is a flag of
    the import, not a separate read-only check, so do not run the import again
