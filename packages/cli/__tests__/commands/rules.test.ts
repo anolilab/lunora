@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -190,6 +190,24 @@ describe("lunora rules", () => {
 
         expect(readFileSync(routerFile, "utf8")).toBe("OLD ROUTER, hand-edited");
         expect(messages.some((message) => message.includes("predates the managed block") && message.includes("delete the file"))).toBe(true);
+    });
+
+    it("install warns about a stale router it cannot write and still installs the other skills", () => {
+        expect.assertions(3);
+
+        const routerFile = join(workdir, ".agents", "skills", "lunora", "SKILL.md");
+        const stale = `STALE ROUTER\n${MANAGED_END_MARKER} -->\n`;
+
+        mkdirSync(join(workdir, ".agents", "skills", "lunora"), { recursive: true });
+        writeFileSync(routerFile, stale, "utf8");
+        chmodSync(routerFile, 0o444);
+
+        const { logger, messages } = captureLogger();
+        const result = runRulesInstall({ cwd: workdir, logger });
+
+        expect(readFileSync(routerFile, "utf8")).toBe(stale);
+        expect(result.installed).toContain("lunora-migrate");
+        expect(messages.some((message) => message.includes(routerFile) && message.includes("could not be refreshed"))).toBe(true);
     });
 
     it("check reports installed status", () => {

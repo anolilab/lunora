@@ -147,7 +147,13 @@ const refreshManagedFile = (from: string, to: string, warnings: string[]): boole
         return false;
     }
 
-    writeFileSync(to, merged);
+    try {
+        writeFileSync(to, merged);
+    } catch (error) {
+        warnings.push(`${to} could not be refreshed (${error instanceof Error ? error.message : String(error)}), so it was left as it is.`);
+
+        return false;
+    }
 
     return true;
 };

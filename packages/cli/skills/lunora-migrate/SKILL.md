@@ -30,17 +30,21 @@ re-keying a table in an app that is already on Lunora is
 - **Ask before changing anything.** Steps 1 to 3 only read, on whatever branch
   the user is on. Nothing is written, and no branch is created, until the user
   has approved the plan.
+- **No live credentials near project tooling.** Switching branches (git
+  hooks), `lunora init`, installing, `lunora codegen`, `lunora verify` and
+  the dev server run code the checkout chooses (hooks, a pinned
+  package-manager binary and its plugins, lifecycle and codegen scripts, the
+  type checker), and no flag rules all of it out. That code reads your
+  environment and what is saved where tooling looks: registry tokens in
+  `~/.npmrc` or `~/.yarnrc.yml`, `.env` and `.dev.vars` files, a
+  `wrangler login`. With the plan's approval, and before the first of these
+  commands, have the user confirm that none of them holds live credentials
+  (production database URLs, cloud or registry tokens, service keys), or ask
+  them to run each such command and report its result.
 - **Then work on a new branch.** After approval, check `git status`. With
   uncommitted changes, stop and ask the user to commit or set them aside; do not
   stash for them. Then `git switch -c lunora-migration` (or a name the user
   picks) before the first edit.
-- **No live credentials near project tooling.** Installing, `lunora codegen`,
-  `lunora verify` and the dev server run code the checkout chooses (a pinned
-  package-manager binary and its plugins, lifecycle and codegen scripts, the
-  type checker) with your shell's environment, and no flag rules all of it
-  out. Before the first of them, have the user confirm that the environment
-  holds no live credentials (production database URLs, cloud tokens, service
-  keys), or ask them to run each such command and report its result.
 - **One slice at a time.** Each slice ends green (`lunora verify`) before the
   next one starts. A half-ported app that compiles beats a fully-ported one
   that does not.
@@ -55,8 +59,8 @@ re-keying a table in an app that is already on Lunora is
 - **Data moves last, and locally first.** Run `lunora import` only against
   the local server, with `--url` naming it. Given a remote `--url`, the CLI
   writes there once `--yes` is passed, with or without `--prod`, so leaving
-  `--prod` off is no safety check; `--prod` alone resolves the linked
-  production deployment. An import into production is the user's to run, never
+  `--prod` off is no safety check (`--prod` itself requires an explicit
+  `--url`). An import into production is the user's to run, never
   yours.
 
 ## Step 1: Detect the source stack

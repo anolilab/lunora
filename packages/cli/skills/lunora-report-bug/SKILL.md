@@ -72,11 +72,14 @@ If the `pnpm ls` line fails or prints nothing, stop and find out why before
 going on: the repro pins come from it. The exception is a bug in the install
 itself, which the end of step 3 covers: with no CLI installed, scaffold
 with the CLI version the lockfile records for that package if it has one,
-else the newest `@lunora/cli` the user's range allows (`npm view
-"@lunora/cli@<range>" version | tail -n 1`; a `catalog:` reference is
-resolved through `pnpm-workspace.yaml` first, and with no concrete version,
-stop and ask) and name that version
-in the issue, since it is what the failing install would have resolved. Run them in the workspace package where the bug happens (each one, if it spans
+else the newest `@lunora/cli` the user's range allows, and name that version
+in the issue, since it is what the failing install would have resolved.
+Read the range as data (a `catalog:` reference through `pnpm-workspace.yaml`)
+and check that it holds only version characters (letters, digits, spaces and
+`.-+^~<>=|*`) before passing it, single-quoted, to
+`npm view '@lunora/cli@<range>' version --json`; it prints one version or an
+array of them, so take the highest. If the range fails the check or matches
+no release, stop and ask. Run them in the workspace package where the bug happens (each one, if it spans
 several). Take versions from what is installed (`pnpm ls`, `npm ls`, the
 lockfile), not from `package.json` ranges or `catalog:` references. For the OS, use
 `uname -srm` on macOS and Linux, or `cmd.exe //c ver` in Git Bash on Windows. Note the package
