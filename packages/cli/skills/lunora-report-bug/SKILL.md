@@ -70,7 +70,10 @@ node --version
 
 If the `pnpm ls` line fails or prints nothing, stop and find out why before
 going on: the repro pins come from it. The exception is a bug in the install
-itself, which the end of step 3 covers. Run them in the workspace package where the bug happens (each one, if it spans
+itself, which the end of step 3 covers: with no CLI installed, scaffold
+with the newest `@lunora/cli` the user's `package.json` range allows
+(`npm view "@lunora/cli@<range>" version | tail -n 1`) and name that version
+in the issue, since it is what the failing install would have resolved. Run them in the workspace package where the bug happens (each one, if it spans
 several). Take versions from what is installed (`pnpm ls`, `npm ls`, the
 lockfile), not from `package.json` ranges or `catalog:` references. For the OS, use
 `uname -srm` on macOS and Linux, or `cmd.exe //c ver` in Git Bash on Windows. Note the package
@@ -146,7 +149,8 @@ Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
    ready, not still starting, and its own log shows the URL. For the `expo`
    template, use a simulator or emulator, which reaches the worker on loopback
    (`10.0.2.2` from the Android emulator): start the app with
-   `EXPO_PUBLIC_LUNORA_URL` set to that address, and check that its calls
+   `EXPO_PUBLIC_LUNORA_URL` set to the full worker URL on that host (for
+   example `http://10.0.2.2:<worker port>`), and check that its calls
    arrive there. A physical device cannot reach a worker listening on loopback.
    The `next` template serves its pages from a separate `next dev`: start it
    with `NEXT_PUBLIC_LUNORA_URL` set to the worker URL, let the worker accept
@@ -165,8 +169,16 @@ Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
    caller through an admin path that skips the shard gate, so a bug in that
    gate or in a real session needs a signed-in client instead. Name the auth
    and routing setup in the issue. A `'` inside the JSON ends the shell's
-   quoting: put the JSON in a variable with a quoted heredoc
-   (`args=$(cat <<'EOF' … EOF)`) and pass `--args "$args"`.
+   quoting: put the JSON in a variable with a quoted heredoc and pass
+   `--args "$args"`:
+
+    ```bash
+    args=$(cat <<'EOF'
+    {"title": "it's here"}
+    EOF
+    )
+    ```
+
 4. Remove anything the bug survives without (an index, a field, a provider, a
    registry item) and rerun. Stop when every remaining line is needed.
 

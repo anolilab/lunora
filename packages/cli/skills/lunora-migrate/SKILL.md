@@ -187,7 +187,11 @@ storage cp -r`); a Supabase one is read from the source project with
 `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in the environment, as the
 guide shows. The Supabase transfer copies every object in the source project, not
 only the app's buckets: if other apps share that project, ask the user before
-the real run. The dry run reads no storage, so a missing copy or key only shows
+the real run. Files already moved are checkpointed in
+`lunora/.import-storage-<provider>.ndjson` and skipped on a retry, even if the
+source file changed since; emptying the database leaves that file, so if the
+source changed, ask the user before deleting it. The dry run reads no storage,
+so a missing copy or key only shows
 in the real run. If the app is leaving Firebase or Supabase Auth, put the user export in the
 dump and name it in the mapping's `auth` block before the first real run;
 `require-empty` refuses a second run once the tables hold rows. Against the
