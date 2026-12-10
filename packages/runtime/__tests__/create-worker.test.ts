@@ -1441,7 +1441,7 @@ describe("createWorker — RPC batch forward failure (Plan 118 toErrorBody migra
         const body = await res.json<{ results: { body: { error: { code: string; message: string } }; status: number }[] }>();
 
         expect(body.results).toHaveLength(1);
-        expect(body.results[0]).toMatchObject({ body: { error: { code: "SHARD_UNAVAILABLE", message: "shard unavailable" } }, status: 502 });
+        expect(body.results[0]).toStrictEqual({ body: { error: { code: "SHARD_UNAVAILABLE", message: "shard unavailable" } }, id: 0, status: 502 });
     });
 
     it("still surfaces a recognized LunoraError's real code + message on a shard-forward failure", async () => {
@@ -1459,10 +1459,40 @@ describe("createWorker — RPC batch forward failure (Plan 118 toErrorBody migra
             fakeContext,
         );
 
-        const body = await res.json<{ results: { body: { error: { code: string; message: string } }; status: number }[] }>();
+        const body = await res.json<{ results: { body: { error: { code: string; docsUrl?: string; message: string } }; status: number }[] }>();
 
         expect(body.results).toHaveLength(1);
-        expect(body.results[0]).toMatchObject({ body: { error: { code: "CONFLICT", message: "cross-shard join guard tripped" } }, status: 502 });
+        expect(body.results[0]).toMatchObject({
+            body: { error: { code: "CONFLICT", docsUrl: "https://lunora.sh/docs/errors#conflict", message: "cross-shard join guard tripped" } },
+            status: 502,
+        });
+    });
+
+    it("links the reference from the slot of a shard that answered with non-JSON", async () => {
+        expect.assertions(1);
+
+        const worker = createWorker({
+            shardDO: {
+                get: () => {
+                    return { fetch: async (): Promise<Response> => new Response("<html>bad gateway</html>", { status: 502 }) };
+                },
+                idFromName: (name) => {
+                    return { __name: name };
+                },
+            },
+        });
+
+        const res = await worker.fetch(
+            new Request("https://app.example/_lunora/rpc-batch", {
+                body: JSON.stringify({ calls: [{ functionPath: "messages:list", id: 0 }] }),
+                method: "POST",
+            }),
+            {},
+            fakeContext,
+        );
+        const body = await res.json<{ results: { body: { error: { code: string; docsUrl?: string } } }[] }>();
+
+        expect(body.results[0]?.body.error).toMatchObject({ code: "SHARD_UNAVAILABLE", docsUrl: "https://lunora.sh/docs/errors#shard_unavailable" });
     });
 });
 

@@ -102,7 +102,13 @@ Propose slices that each end in a working, verifiable state. A typical order:
    leaves the config alone, and the framework's Lunora integration and server
    entry are wired by hand, as `lunora-quickstart` describes), the sample function it
    writes into an empty `lunora/` directory, and the packages it prints. It
-   does not install them: run the install command it prints before `codegen`.
+   does not install them. Before running the install command it prints, read
+   the lifecycle scripts the package manager will run (`preinstall`,
+   `install`, `postinstall`, `prepare` in the root and workspace
+   `package.json` files): they run with your shell's environment. If one can
+   reach a live resource, or you cannot tell where it goes, stop and ask the
+   user, or install with scripts disabled (`--ignore-scripts`) when the user
+   agrees. Then install, before `codegen`.
 2. Auth (`lunora-setup-auth`), so identity exists before any protected
    function does.
 3. One feature: its queries and mutations together with the access rules that
@@ -207,8 +213,11 @@ client open against it, no cron triggered, crons removed or paused on a
 left to run, since a row written after the emptiness check is counted as
 imported.
 
-1. `lunora import <dump> --url <dev URL> [flags] --mode require-empty --dry-run` to see
-   what it would write, with the same refusal the real run applies. The blob and
+1. `lunora import <dump> --url <dev URL> [flags] --mode require-empty --verify --dry-run`
+   to see what it would write, with the same refusals the real run applies,
+   including the `--verify` checks made before writing: a Convex export taken
+   without `--include-file-storage` is refused under `--verify` even when the
+   app has no files, so re-export with that flag. The blob upload and
    row-parity checks of `--verify` run only in the real import.
 2. `lunora import <dump> --url <dev URL> [flags] --mode require-empty --verify`, which
    imports once and checks row parity in the same run. `--verify` is a flag of

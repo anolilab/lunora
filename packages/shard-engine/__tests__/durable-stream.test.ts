@@ -110,7 +110,7 @@ describe("durable-stream store", () => {
     });
 
     it("adds the docs_url column to a runs table an earlier build created", () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         const legacy = createSqliteExec();
 
@@ -118,7 +118,21 @@ describe("durable-stream store", () => {
             legacy.sql.exec(
                 "CREATE TABLE __stream_runs (run_key TEXT PRIMARY KEY, status TEXT NOT NULL, last_seq INTEGER NOT NULL DEFAULT 0, error_code TEXT, error TEXT, started_at REAL NOT NULL, ttl_ms REAL NOT NULL)",
             );
+            legacy.sql.exec(
+                "INSERT INTO __stream_runs (run_key, status, last_seq, error_code, error, started_at, ttl_ms) VALUES ('run-old', 'error', 3, 'CONFLICT', 'lost a race', ?, ?)",
+                STARTED_AT,
+                TTL_MS,
+            );
             migrateDurableStreams(legacy.sql);
+
+            expect(readStreamRun(legacy.sql, "run-old")).toStrictEqual({
+                error: "lost a race",
+                errorCode: "CONFLICT",
+                lastSeq: 3,
+                startedAt: STARTED_AT,
+                status: "error",
+            });
+
             claimStreamRun(legacy.sql, "run-a", STARTED_AT, TTL_MS);
             finishStreamRun(legacy.sql, "run-a", "error", 0, { code: "CONFLICT", docsUrl: "https://example.test/conflict", message: "lost a race" });
 
