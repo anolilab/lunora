@@ -175,12 +175,15 @@ For the slice the user approved:
    unknown target, or `worker: false` with a worker started elsewhere, is a
    stop-and-ask. If it reports reusing a server that was already
    running, ask the user whether that one is local before calling it. Before
-   opening the app in a browser, check where its client sends calls: the
-   framework's URL variable (`VITE_LUNORA_URL`, `PUBLIC_LUNORA_URL`,
+   starting or reusing the app's frontend, check where its client sends calls:
+   the framework's URL variable (`VITE_LUNORA_URL`, `PUBLIC_LUNORA_URL`,
    `NEXT_PUBLIC_LUNORA_URL`, `EXPO_PUBLIC_LUNORA_URL`) in the shell and the
-   `.env*` files wins over the page's origin, so a deployed URL there sends
-   the page's reads and writes to that deployment; unset it or stop and ask.
-   Then run
+   `.env*` files wins over the page's origin and is read when the frontend
+   starts. If it names a deployment, set it to the local server's URL for this
+   run rather than unsetting it (an app may require it), and start or restart
+   the frontend so it reads the new value; a frontend already running with the
+   deployed URL keeps sending the page's reads and writes there. If you cannot
+   tell, stop and ask. Then run
    `lunora run <module>:<fn> --url <that URL> --args '{…}'` (an apostrophe in
    a value is written `'\''` inside the single quotes), adding
    `--shard <key>` for a function on a `.shardBy` table: the worker does not

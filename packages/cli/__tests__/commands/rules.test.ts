@@ -129,7 +129,7 @@ describe("lunora rules", () => {
         const routerFile = join(routerDirectory, "SKILL.md");
         const bundled = readFileSync(join(resolveBundledSkillsDirectory() ?? "", "lunora", "SKILL.md"), "utf8");
         const managed = bundled.slice(0, bundled.indexOf("\n", bundled.indexOf(MANAGED_END_MARKER)));
-        const crlf = `${managed}\n\nMy note.\n`.replaceAll("\n", "\r\n");
+        const crlf = `${managed}\n\nMy note.\n`.replaceAll("\r\n", "\n").replaceAll("\n", "\r\n");
 
         mkdirSync(routerDirectory, { recursive: true });
         writeFileSync(routerFile, crlf, "utf8");
