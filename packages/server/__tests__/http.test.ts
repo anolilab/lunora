@@ -104,7 +104,11 @@ describe("httpAction", () => {
         const response = await app.fetch(new Request("https://x/raw", { method: "POST" }), { __lunoraCtx: context });
 
         expect(response.status).toBe(429);
-        await expect(response.json()).resolves.toStrictEqual({ code: "TOO_MANY_REQUESTS", error: "slow down" });
+        await expect(response.json()).resolves.toStrictEqual({
+            code: "TOO_MANY_REQUESTS",
+            docsUrl: "https://lunora.sh/docs/errors#too_many_requests",
+            error: "slow down",
+        });
     });
 
     it("still lets anything that is not a LunoraError escape to the host", async () => {

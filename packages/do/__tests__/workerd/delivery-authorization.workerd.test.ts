@@ -167,8 +167,14 @@ describe("delivery authorization on native workerd", () => {
             await connectBarrier(peer);
 
             expect(frames.filter((frame) => frame.type === "error")).toEqual([
-                expect.objectContaining({ topic: "room:fixture", error: { code: "NOT_IMPLEMENTED", message: expect.any(String) } }),
-                expect.objectContaining({ topic: "presence", error: { code: "NOT_IMPLEMENTED", message: expect.any(String) } }),
+                expect.objectContaining({
+                    topic: "room:fixture",
+                    error: { code: "NOT_IMPLEMENTED", docsUrl: "https://lunora.sh/docs/errors#not_implemented", message: expect.any(String) },
+                }),
+                expect.objectContaining({
+                    topic: "presence",
+                    error: { code: "NOT_IMPLEMENTED", docsUrl: "https://lunora.sh/docs/errors#not_implemented", message: expect.any(String) },
+                }),
             ]);
             expect(frames.filter((frame) => frame.type === "whisper")).toEqual([]);
 
@@ -224,8 +230,14 @@ describe("delivery authorization on native workerd", () => {
             await rejected.promise;
 
             expect(received.filter((frame) => frame.type === "error")).toEqual([
-                expect.objectContaining({ id: "local", error: { code: "NOT_IMPLEMENTED", message: expect.any(String) } }),
-                expect.objectContaining({ id: "global", error: { code: "NOT_IMPLEMENTED", message: expect.any(String) } }),
+                expect.objectContaining({
+                    id: "local",
+                    error: { code: "NOT_IMPLEMENTED", docsUrl: "https://lunora.sh/docs/errors#not_implemented", message: expect.any(String) },
+                }),
+                expect.objectContaining({
+                    id: "global",
+                    error: { code: "NOT_IMPLEMENTED", docsUrl: "https://lunora.sh/docs/errors#not_implemented", message: expect.any(String) },
+                }),
             ]);
 
             const after = await stub.snapshot();

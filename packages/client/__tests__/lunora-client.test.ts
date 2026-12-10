@@ -1548,6 +1548,28 @@ describe("lunoraClient", () => {
             expect(errors[0]).toMatchObject({ code: "CONFLICT", why: "row moved" });
         });
 
+        it("keeps the server's docsUrl on a subscription error", () => {
+            expect.assertions(1);
+
+            const client = new LunoraClient({ url: "https://app.example", WebSocket: createMockWebSocket() });
+            const errors: { docsUrl?: string }[] = [];
+
+            client.subscribe(fnRef("messages:list"), {}, () => undefined, { onError: (error) => errors.push(error) });
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive({
+                error: { code: "CONFLICT", docsUrl: "https://lunora.sh/docs/errors#conflict", message: "stale" },
+                id: firstSub(socket).id,
+                type: "error",
+            });
+
+            expect(errors[0]?.docsUrl).toBe("https://lunora.sh/docs/errors#conflict");
+
+            client.close();
+        });
+
         it("keeps the server's hint on a subscription error", () => {
             expect.assertions(1);
 

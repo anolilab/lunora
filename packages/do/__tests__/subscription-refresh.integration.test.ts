@@ -933,7 +933,7 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
         // internal one — it is a deliberate, developer-facing refusal.
         expect(frames).toContainEqual({
             code: "UNAUTHORIZED",
-            error: { code: "UNAUTHORIZED", message: "sign in to watch this query" },
+            error: { code: "UNAUTHORIZED", docsUrl: "https://lunora.sh/docs/errors#unauthorized", message: "sign in to watch this query" },
             id: "sub-denied",
             type: "error",
         });

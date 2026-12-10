@@ -1356,6 +1356,7 @@ type SubscriptionCallback = (data: unknown) => void;
 ```ts
 interface SubscriptionError {
     code?: LunoraErrorCodeInput;
+    docsUrl?: string;
     hint?: string | string[];
     message: string;
     why?: string;

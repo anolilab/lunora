@@ -698,7 +698,13 @@ describe("shardDO streaming queries", () => {
 
         expect((errorFrame?.error as { code?: string })?.code).toBe("CONFLICT");
         // The explanation reaches the client; the operator-only `internal` must not.
-        expect(errorFrame?.error).toStrictEqual({ code: "CONFLICT", hint: resolveHint({ code: "CONFLICT" }), message: "stale", why: "row moved" });
+        expect(errorFrame?.error).toStrictEqual({
+            code: "CONFLICT",
+            docsUrl: "https://lunora.sh/docs/errors#conflict",
+            hint: resolveHint({ code: "CONFLICT" }),
+            message: "stale",
+            why: "row moved",
+        });
     });
 
     it("sends no hint on a redacted stream error frame", async () => {
@@ -818,6 +824,7 @@ describe("shardDO streaming queries", () => {
                 code: "BAD_REQUEST",
                 error: {
                     code: "BAD_REQUEST",
+                    docsUrl: "https://lunora.sh/docs/errors#bad_request",
                     message: 'paid (`.x402`) function "reports:generate" cannot be streamed; call it individually over /_lunora/rpc',
                 },
                 id: "s3",
@@ -943,7 +950,11 @@ describe("shardDO streaming queries", () => {
 
         expect(started).toBe(cap);
         expect(errors).toHaveLength(1);
-        expect(errors[0]?.error).toStrictEqual({ code: "TOO_MANY_STREAMS", message: `stream cap of ${String(cap)} reached on this socket` });
+        expect(errors[0]?.error).toStrictEqual({
+            code: "TOO_MANY_STREAMS",
+            docsUrl: "https://lunora.sh/docs/errors#too_many_streams",
+            message: `stream cap of ${String(cap)} reached on this socket`,
+        });
 
         await shard.driveClose(ws);
     });
@@ -981,7 +992,11 @@ describe("shardDO streaming queries", () => {
 
         expect(started).toBe(1);
         expect(errors).toHaveLength(cap + 3);
-        expect(errors[0]?.error).toStrictEqual({ code: "STREAM_ID_IN_USE", message: `stream id "same" is already live on this socket` });
+        expect(errors[0]?.error).toStrictEqual({
+            code: "STREAM_ID_IN_USE",
+            docsUrl: "https://lunora.sh/docs/errors#stream_id_in_use",
+            message: `stream id "same" is already live on this socket`,
+        });
 
         // The other half of the same bug: a second `set` under one id orphaned the
         // incumbent controller, so `unsubscribe` reached only the newest pump.

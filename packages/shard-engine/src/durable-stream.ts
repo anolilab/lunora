@@ -43,6 +43,8 @@ type DurableStreamStatus = "complete" | "error" | "running";
 
 /** A durable run's header row — everything but the chunks themselves. */
 interface DurableStreamRun {
+    /** The failure's documentation link as `toErrorBody` resolved it, custom ones included; only when `status === "error"`. */
+    docsUrl?: string;
     /** Redacted error message, present only when `status === "error"`. */
     error?: string;
     /** Error code, present only when `status === "error"`. */
@@ -75,10 +77,25 @@ const migrateDurableStreams = (sql: SqlExec): void => {
             last_seq INTEGER NOT NULL DEFAULT 0,
             error_code TEXT,
             error TEXT,
+            docs_url TEXT,
             started_at REAL NOT NULL,
             ttl_ms REAL NOT NULL
         )`,
     );
+
+    // A table created by an earlier build has no `docs_url`, and `CREATE TABLE IF NOT EXISTS` will not
+    // add it. Pragma-checked rather than blindly ALTERed: this runs on every cold start, and an ALTER
+    // that raises "duplicate column" each time is a failed statement per wake. Same shape as
+    // `ctx-db-search-state.ts`.
+    const columns = new Set(
+        runDrizzle<{ name: string }>(sql, dsql`PRAGMA table_info(${dsql.identifier(STREAM_RUNS_TABLE)})`)
+            .toArray()
+            .map((column) => column.name),
+    );
+
+    if (!columns.has("docs_url")) {
+        runDrizzle(sql, dsql`ALTER TABLE ${dsql.identifier(STREAM_RUNS_TABLE)} ADD COLUMN ${dsql.identifier("docs_url")} TEXT`);
+    }
 
     runDrizzle(
         sql,
@@ -93,9 +110,16 @@ const migrateDurableStreams = (sql: SqlExec): void => {
 
 /** Read a run header, or `undefined` when the run was never started (or was trimmed). */
 const readStreamRun = (sql: SqlExec, runKey: string): DurableStreamRun | undefined => {
-    const rows = runDrizzle<{ error: string | null; error_code: string | null; last_seq: number; started_at: number; status: string }>(
+    const rows = runDrizzle<{
+        docs_url: string | null;
+        error: string | null;
+        error_code: string | null;
+        last_seq: number;
+        started_at: number;
+        status: string;
+    }>(
         sql,
-        dsql`SELECT status, last_seq, error_code, error, started_at FROM ${dsql.identifier(STREAM_RUNS_TABLE)} WHERE run_key = ${runKey} LIMIT 1`,
+        dsql`SELECT status, last_seq, error_code, error, docs_url, started_at FROM ${dsql.identifier(STREAM_RUNS_TABLE)} WHERE run_key = ${runKey} LIMIT 1`,
     ).toArray();
 
     const row = rows[0];
@@ -105,6 +129,7 @@ const readStreamRun = (sql: SqlExec, runKey: string): DurableStreamRun | undefin
     }
 
     return {
+        ...(row.docs_url === null ? {} : { docsUrl: row.docs_url }),
         ...(row.error === null ? {} : { error: row.error }),
         ...(row.error_code === null ? {} : { errorCode: row.error_code }),
         lastSeq: row.last_seq,
@@ -198,8 +223,8 @@ const readStreamChunks = (sql: SqlExec, runKey: string, sinceSeq: number): Durab
         });
 
 /**
- * Mark a run finished. `errorCode`/`error` are written only for the `error`
- * status.
+ * Mark a run finished. `errorCode`/`error`/`docsUrl` are written only for the
+ * `error` status.
  *
  * A run whose row is already gone gets its chunks dropped instead. The
  * runner's sweep spares a run it is producing, but a {@link trimStreamRuns}
@@ -210,7 +235,13 @@ const readStreamChunks = (sql: SqlExec, runKey: string, sinceSeq: number): Durab
  * what keeps the next claim under that key from inheriting them through
  * `appendStreamChunk`'s `INSERT OR IGNORE`.
  */
-const finishStreamRun = (sql: SqlExec, runKey: string, status: "complete" | "error", lastSeq: number, failure?: { code: string; message: string }): void => {
+const finishStreamRun = (
+    sql: SqlExec,
+    runKey: string,
+    status: "complete" | "error",
+    lastSeq: number,
+    failure?: { code: string; docsUrl?: string; message: string },
+): void => {
     if (readStreamRun(sql, runKey) === undefined) {
         deleteStreamChunks(sql, runKey);
 
@@ -220,12 +251,13 @@ const finishStreamRun = (sql: SqlExec, runKey: string, status: "complete" | "err
     /* eslint-disable unicorn/no-null -- SQL NULL is the value being written: a run that completes must clear its error columns, and `undefined` is not bindable */
     const errorCode = failure?.code ?? null;
     const errorMessage = failure?.message ?? null;
+    const documentationUrl = failure?.docsUrl ?? null;
     /* eslint-enable unicorn/no-null */
 
     runDrizzle(
         sql,
         dsql`UPDATE ${dsql.identifier(STREAM_RUNS_TABLE)}
-             SET status = ${status}, last_seq = ${lastSeq}, error_code = ${errorCode}, error = ${errorMessage}
+             SET status = ${status}, last_seq = ${lastSeq}, error_code = ${errorCode}, error = ${errorMessage}, docs_url = ${documentationUrl}
              WHERE run_key = ${runKey}`,
     );
 };

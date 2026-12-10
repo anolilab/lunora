@@ -40,9 +40,13 @@ const toErrorResponse = (error: unknown): Response => {
  * is mapped to a generic 500 with code `INTERNAL`.
  */
 class LunoraError extends BaseLunoraError {
-    public constructor(message: string, options?: { cause?: unknown; code?: string; internal?: Record<string, unknown>; status?: number; why?: string }) {
+    public constructor(
+        message: string,
+        options?: { cause?: unknown; code?: string; docsUrl?: string; internal?: Record<string, unknown>; status?: number; why?: string },
+    ) {
         super(options?.code ?? "INTERNAL", message, {
             cause: options?.cause,
+            docsUrl: options?.docsUrl,
             internal: options?.internal,
             status: options?.status,
             why: options?.why,

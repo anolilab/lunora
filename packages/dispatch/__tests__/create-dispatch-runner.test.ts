@@ -79,6 +79,20 @@ describe("createDispatchRunner", () => {
         await expect(run(REF)).rejects.toThrow(/@lunora\/workflow: function dispatch failed \(500\): boom/);
     });
 
+    it("keeps the dispatch endpoint's docsUrl on the rebuilt error", async () => {
+        expect.assertions(1);
+
+        const fetchImpl = (async () =>
+            Response.json(
+                { error: { code: "BAD_REQUEST", docsUrl: "https://example.test/runbook", message: "missing `to`" } },
+                { status: 400 },
+            )) as unknown as typeof fetch;
+
+        await expect(createDispatchRunner({ env: ENV, fetchImpl, label: "@lunora/queue" })(REF)).rejects.toMatchObject({
+            docsUrl: "https://example.test/runbook",
+        });
+    });
+
     it("preserves the dispatch endpoint's structured code/status/data on a non-ok response", async () => {
         expect.assertions(4);
 

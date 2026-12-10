@@ -245,7 +245,12 @@ describe("delivery-authorized unchanged subscription settlement", () => {
         expect(cursor).toBeGreaterThan(0);
         expect(client.optimisticLayers).toHaveLength(1);
         expect(client.serverCursor).toBeUndefined();
-        expect(test.socket.frames).toEqual([expect.objectContaining({ type: "error", error: { code: "FORBIDDEN", message: "AccessDenied" } })]);
+        expect(test.socket.frames).toEqual([
+            expect.objectContaining({
+                type: "error",
+                error: { code: "FORBIDDEN", docsUrl: "https://lunora.sh/docs/errors#forbidden", message: "AccessDenied" },
+            }),
+        ]);
         expect(test.socket.attachment.subs).toEqual({});
         expect(shard.queryCalls).toBe(1);
     });

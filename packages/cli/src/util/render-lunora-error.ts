@@ -8,7 +8,7 @@
  * into a single terminal block — the failure line plus, when the error carries (or
  * its message matches) an actionable hint, that hint rendered underneath.
  */
-import { flattenHint, isLunoraError, resolveHint } from "@lunora/errors";
+import { flattenHint, isLunoraError, resolveDocumentationUrl, resolveHint } from "@lunora/errors";
 import { renderError, VisulimaError } from "@visulima/error";
 
 import { exitCodeForError } from "./exit-code";
@@ -42,6 +42,12 @@ export const renderLunoraError = (error: unknown, options: RenderLunoraErrorOpti
         }
 
         hintLines.push(`\`${error.code}\` — exits ${String(exitCodeForError(error))}. Run \`lunora docs exit-codes\` for the table.`);
+
+        const documentationUrl = resolveDocumentationUrl(error);
+
+        if (documentationUrl !== undefined) {
+            hintLines.push(`Docs: ${documentationUrl}`);
+        }
     }
 
     const block = [...why, ...hintLines];

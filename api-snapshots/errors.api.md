@@ -1101,6 +1101,12 @@ const ERROR_CATALOG: {
 const ERROR_HINTS: Readonly<Partial<Record<LunoraErrorCode, ErrorHint>>>;
 ```
 
+### `ERROR_REFERENCE_URL` (const)
+
+```ts
+const ERROR_REFERENCE_URL = "https://lunora.sh/docs/errors";
+```
+
 ### `ErrorBody` (interface)
 
 ```ts
@@ -1318,6 +1324,15 @@ const isLunoraError: (error: unknown) => error is LunoraErrorLike;
 
 ```ts
 const raise: (code: LunoraErrorCodeInput, message?: string, options?: LunoraErrorOptions) => never;
+```
+
+### `resolveDocumentationUrl` (const)
+
+```ts
+const resolveDocumentationUrl: (error: {
+    code?: string;
+    docsUrl?: unknown;
+}) => string | undefined;
 ```
 
 ### `resolveHint` (const)

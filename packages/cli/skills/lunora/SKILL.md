@@ -55,10 +55,12 @@ Scaffolded projects gitignore `lunora/_generated/`; never hand-edit it.
   `.global()` dataset onto it: `lunora-setup-hyperdrive-global`
 - Building a reusable capability (registry item or `@lunora/*` package):
   `lunora-create-package`
-- Schema/data migrations: `lunora-migration-helper`
+- Schema/data migrations inside a Lunora app: `lunora-migration-helper`
+- Porting an app from Convex, Firebase or Supabase to Lunora: `lunora-migrate`
 - Deploying (wrangler, bindings, secrets, the drift gate): `lunora-deploy`
 - Slow queries, scans, write conflicts: `lunora-performance-audit`
 - Launch readiness, surprise Cloudflare bills, public routes reaching paid products: `lunora-cloudflare-audit`
+- A suspected Lunora bug to report upstream (repro app + issue draft): `lunora-report-bug`
 
 ### Reviewing existing `lunora/` code
 
@@ -174,3 +176,5 @@ identical `functionPath`, `args` and `shardKey` plus `confirmed: true` and the
 digest. Any edit needs a fresh proposal, and an expired digest is refused. The
 digest proves the write that runs is the one proposed; it does not prove a human
 saw it, so enabling writes means trusting the client to ask.
+
+<!-- END lunora-managed: `lunora rules install` rewrites everything above this line. Put your own notes below it. -->

@@ -152,7 +152,14 @@ describe("delivery authorization", () => {
 
         await test.fence(woke);
 
-        expect(test.socket.frames).toEqual([{ type: "error", id: "view", code: "FORBIDDEN", error: { code: "FORBIDDEN", message: "AccessDenied" } }]);
+        expect(test.socket.frames).toEqual([
+            {
+                type: "error",
+                id: "view",
+                code: "FORBIDDEN",
+                error: { code: "FORBIDDEN", docsUrl: "https://lunora.sh/docs/errors#forbidden", message: "AccessDenied" },
+            },
+        ]);
         expect(test.socket.attachment.subs).toEqual({});
 
         await woke.webSocketMessage(test.socket as unknown as WebSocket, JSON.stringify({ type: "unsubscribe", id: "view" }));

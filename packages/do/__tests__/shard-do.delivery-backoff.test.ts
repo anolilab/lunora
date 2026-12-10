@@ -33,7 +33,14 @@ describe("delivery authorization with subscription backoff and result limits", (
 
         await test.write();
 
-        expect(test.socket.frames).toStrictEqual([{ type: "error", id: "view", code: "FORBIDDEN", error: { code: "FORBIDDEN", message: "AccessDenied" } }]);
+        expect(test.socket.frames).toStrictEqual([
+            {
+                type: "error",
+                id: "view",
+                code: "FORBIDDEN",
+                error: { code: "FORBIDDEN", docsUrl: "https://lunora.sh/docs/errors#forbidden", message: "AccessDenied" },
+            },
+        ]);
         expect(test.socket.attachment.subs).toStrictEqual({});
         // Only the failing query's execution is skipped by the backoff.
         expect(test.shard.queryCalls).toBe(runsInWindow);

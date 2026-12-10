@@ -1,4 +1,4 @@
-import { isLunoraError, toErrorBody } from "@lunora/errors";
+import { isLunoraError, resolveDocumentationUrl, toErrorBody } from "@lunora/errors";
 import type { HttpCacheLike, R2MultipartUploadLike } from "@lunora/platform";
 import { decodeWire, encodeArgsOrThrow, encodeWire } from "@lunora/wire";
 
@@ -5186,11 +5186,13 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
                     sinkContext,
                 );
 
-                const payload: { error?: { code?: string; message?: string }; result?: unknown } = await response.json();
+                const payload: { error?: { code?: string; docsUrl?: string; message?: string }; result?: unknown } = await response.json();
 
                 if (payload.error) {
+                    // The link rides along so a route that rethrows keeps the shard's custom one.
                     throw new LunoraError(payload.error.message ?? "shard RPC failed", {
                         code: payload.error.code ?? "INTERNAL",
+                        ...(typeof payload.error.docsUrl === "string" ? { docsUrl: payload.error.docsUrl } : {}),
                         status: response.status,
                     });
                 }
@@ -6178,8 +6180,14 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
         // omitted id). Containing it to the entry's own slot keeps a single
         // unhealthy shard from discarding the results of the healthy shards that
         // rode the same batch — the demux contract is "every slot gets a body".
-        const slotError = (entry: BatchEntry, status: number, code: string, message: string): { body: unknown; id: unknown; status: number } => {
-            return { body: { error: { code, message } }, id: entry.id, status };
+        const slotError = (
+            entry: BatchEntry,
+            status: number,
+            code: string,
+            message: string,
+            documentationUrl: string | undefined = resolveDocumentationUrl({ code }),
+        ): { body: unknown; id: unknown; status: number } => {
+            return { body: { error: { code, ...(documentationUrl === undefined ? {} : { docsUrl: documentationUrl }), message } }, id: entry.id, status };
         };
 
         // Fail a whole sub-batch to its own slots: emit one observability event per
@@ -6191,11 +6199,12 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
             status: number,
             code: string,
             message: string,
+            documentationUrl: string | undefined,
             eventFor: (entry: BatchEntry) => ObservabilityEvent,
         ): void => {
             for (const entry of entries) {
                 emitRpcEvent(observability, eventFor(entry), sinkContext, undefined, verdict);
-                results.push(slotError(entry, status, code, message));
+                results.push(slotError(entry, status, code, message, documentationUrl));
             }
         };
 
@@ -6273,13 +6282,20 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
                     const durationMs = Date.now() - subStartedAt;
                     const { body: errorBody } = toErrorBody(error, { fallbackCode: "SHARD_UNAVAILABLE", redactedMessage: "shard unavailable" });
 
-                    failSubBatch(entries, 502, errorBody.code, errorBody.message, (entry) => {
-                        return {
-                            ...buildErrorEvent(entry.functionPath, durationMs, error, { shardKey }),
-                            ...requestMeta,
-                            ...entryTraceFields(shardSpanId),
-                        };
-                    });
+                    failSubBatch(
+                        entries,
+                        502,
+                        errorBody.code,
+                        errorBody.message,
+                        errorBody.docsUrl ?? resolveDocumentationUrl({ code: errorBody.code }),
+                        (entry) => {
+                            return {
+                                ...buildErrorEvent(entry.functionPath, durationMs, error, { shardKey }),
+                                ...requestMeta,
+                                ...entryTraceFields(shardSpanId),
+                            };
+                        },
+                    );
 
                     return;
                 }
@@ -6303,7 +6319,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
                     // the client re-queues that code instead of settling the write.
                     const message = `shard batch returned a non-JSON response (${String(response.status)})`;
 
-                    failSubBatch(entries, response.status, "SHARD_UNAVAILABLE", message, (entry) => {
+                    failSubBatch(entries, response.status, "SHARD_UNAVAILABLE", message, undefined, (entry) => {
                         return {
                             durationMs,
                             error: { code: "SHARD_UNAVAILABLE", message, status: response.status },

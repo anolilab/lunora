@@ -37,9 +37,11 @@ const LUNORA_SKILL_NAMES: ReadonlyArray<string> = [
     "lunora-setup-storage",
     "lunora-create-package",
     "lunora-migration-helper",
+    "lunora-migrate",
     "lunora-deploy",
     "lunora-performance-audit",
     "lunora-cloudflare-audit",
+    "lunora-report-bug",
 ];
 
 /** The router skill whose presence marks the rule set as installed. */
