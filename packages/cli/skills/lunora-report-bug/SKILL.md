@@ -117,11 +117,16 @@ repro_dir=$(mktemp -d) && cd "$repro_dir" &&
   cd ./lunora-repro
 ```
 
+Run it in a shell that holds no live credentials: the downloaded CLI and the
+install scripts see that environment, so unset deploy and provider tokens such
+as `CLOUDFLARE_API_TOKEN` first.
+
 If `lunora init` itself is the bug, rerun the user's own invocation instead
 (their flags, and their answers when the bug is in a prompt, run in an
 interactive terminal without `--yes`), still inside a new temp directory and
 never in the user's checkout; for `--here`, first build a minimal stand-in
-project there. Its command and output are the repro:
+project there. Make a relative path in their flags (such as `--from`) absolute
+first, since the rerun resolves it against the temp directory. Its command and output are the repro:
 skip to step 4. Otherwise the `&&` chain stops at the first failure; check that the shell ended up in
 `lunora-repro` under the temp directory before going on, because a failed `cd`
 leaves it in the user's project. Swap `standalone` for the template that matches their framework only when
@@ -177,7 +182,8 @@ Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
    `--target` when it is not Cloudflare, named in the issue's steps; for
    `node`, pin `@lunora/platform-node` to the user's version and add its native
    `better-sqlite3` to `allowBuilds` in `pnpm-workspace.yaml` before installing,
-   or pnpm refuses the install) with `VITE_LUNORA_URL`
+   or pnpm refuses the install; `celld` needs the `celld` and `esbuild`
+   binaries on the host, so name both versions in the issue) with `VITE_LUNORA_URL`
    and `LUNORA_REMOTE` unset (`env -u VITE_LUNORA_URL -u LUNORA_REMOTE pnpm exec
 lunora dev --background`, and no binding marked `remote: true`) and no
    `.env*` file in the repro setting it: the generated client prefers it over

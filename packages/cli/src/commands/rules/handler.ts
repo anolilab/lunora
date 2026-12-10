@@ -18,7 +18,7 @@ interface RunRulesOptions {
     logger: Logger;
     /** Overwrite skill files that already exist in the project (default: skip them). */
     overwrite?: boolean;
-    /** `check` only: exit non-zero when the rules are missing, so CI can gate on it. */
+    /** `check` only: exit non-zero when any Lunora skill is missing, so CI can gate on it. */
     strict?: boolean;
 }
 

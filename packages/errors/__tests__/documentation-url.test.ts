@@ -20,6 +20,12 @@ describe(resolveDocumentationUrl, () => {
         expect(resolveDocumentationUrl({ code: "CONFLICT", docsUrl: "https://example.com/runbook" })).toBe("https://example.com/runbook");
     });
 
+    it("ignores a docsUrl that is not a string", () => {
+        expect.assertions(1);
+
+        expect(resolveDocumentationUrl({ code: "CONFLICT", docsUrl: { href: "https://example.com" } })).toBe("https://lunora.sh/docs/errors#conflict");
+    });
+
     it("gives no link for an internal or an uncatalogued code, which have no section", () => {
         expect.assertions(2);
 

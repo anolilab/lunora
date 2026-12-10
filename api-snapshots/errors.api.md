@@ -1331,7 +1331,7 @@ const raise: (code: LunoraErrorCodeInput, message?: string, options?: LunoraErro
 ```ts
 const resolveDocumentationUrl: (error: {
     code?: string;
-    docsUrl?: string;
+    docsUrl?: unknown;
 }) => string | undefined;
 ```
 

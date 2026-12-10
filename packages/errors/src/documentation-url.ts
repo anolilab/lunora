@@ -21,8 +21,9 @@ const ERROR_REFERENCE_URL = "https://lunora.sh/docs/errors";
  * anchor is the code lowercased: that is the github-slugger id Fumadocs gives a
  * `###` heading that holds the code in backticks, and `documentation-url.test.ts` checks it against the page.
  */
-const resolveDocumentationUrl = (error: { code?: string; docsUrl?: string }): string | undefined => {
-    if (error.docsUrl !== undefined) {
+const resolveDocumentationUrl = (error: { code?: string; docsUrl?: unknown }): string | undefined => {
+    // A JavaScript handler can throw any value in `docsUrl`; only a string fits the wire contract.
+    if (typeof error.docsUrl === "string") {
         return error.docsUrl;
     }
 
