@@ -126,7 +126,9 @@ If `lunora init` itself is the bug, rerun the user's own invocation instead
 interactive terminal without `--yes`), still inside a new temp directory and
 never in the user's checkout; for `--here`, first build a minimal stand-in
 project there. Make a relative path in their flags (such as `--from`) absolute
-first, since the rerun resolves it against the temp directory. Its command and output are the repro:
+first, since the rerun resolves it against the temp directory. A local
+`--from` template is not on the maintainer's machine, so put the smallest
+template that still fails in the issue as a scrubbed fixture. Its command and output are the repro:
 skip to step 4. Otherwise the `&&` chain stops at the first failure; check that the shell ended up in
 `lunora-repro` under the temp directory before going on, because a failed `cd`
 leaves it in the user's project. Swap `standalone` for the template that matches their framework only when

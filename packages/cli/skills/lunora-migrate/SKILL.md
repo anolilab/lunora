@@ -218,11 +218,14 @@ auto-detects a Convex export; a Supabase CSV or Firestore JSON dump needs
 `--with-storage` when the app has stored files (a Convex export made with file
 storage, or `storageColumns` in the mapping): `--verify` refuses those without
 it. A Firebase bucket needs `--storage-dir` with a local copy (`gcloud
-storage cp -r`). Give a Supabase one `--storage-dir` too, pointing at a download
-of only the app's buckets: without it the importer reads the source project
-with `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in the environment, a key
-with full read/write access, and copies every object in that project, not only
-the app's buckets. Take that route only with the user's OK. Files already moved are checkpointed in
+storage cp -r`). A Supabase one can come the same way, from a download of only
+the app's buckets: that keeps the service-role key out of the run, but a local
+copy stores every file without its content type, so browsers download images
+instead of showing them (a Firebase copy has the same limit). Otherwise the
+importer reads the source project with `SUPABASE_URL` and
+`SUPABASE_SERVICE_ROLE_KEY` in the environment, a key with full read/write
+access, and copies every object in that project, not only the app's buckets.
+Ask the user which route to take. Files already moved are checkpointed in
 `lunora/.import-storage-<provider>.ndjson` and skipped on a retry, even if the
 source file changed since; emptying the database leaves that file, so if the
 source changed, ask the user before deleting it, and without their OK do not
