@@ -132,8 +132,11 @@ const toDispatchError = (label: string, response: Response, rawBody: string, mes
         const errorBody = parsed?.error;
 
         if (typeof errorBody === "object" && errorBody !== null && typeof (errorBody as { code?: unknown }).code === "string") {
-            const { code, data, message } = errorBody as { code: string; data?: unknown; message?: unknown };
-            const error = markAsDispatchFailure(new LunoraError(code, typeof message === "string" ? message : undefined, { data, status }), messageId);
+            const { code, data, docsUrl, message } = errorBody as { code: string; data?: unknown; docsUrl?: unknown; message?: unknown };
+            const error = markAsDispatchFailure(
+                new LunoraError(code, typeof message === "string" ? message : undefined, { data, ...(typeof docsUrl === "string" ? { docsUrl } : {}), status }),
+                messageId,
+            );
 
             if (response.headers.get(DISPATCH_DECLINED_HEADER) === "1") {
                 Object.defineProperty(error, DISPATCH_DECLINE_BRAND, { value: true });

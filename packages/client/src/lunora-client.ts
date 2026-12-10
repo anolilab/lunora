@@ -703,6 +703,11 @@ const pumpStreamRpcBody = async (
     return { failure, terminal };
 };
 
+/** A failed poll slot's refusal for its subscribers, with the docs link the slot carried. */
+const slotRefusal = (error: Extract<BatchSlot, { ok: false }>["error"]): NonNullable<SubscriptionState["refusal"]> => {
+    return { code: error.code, ...(error.docsUrl === undefined ? {} : { docsUrl: error.docsUrl }), message: error.message };
+};
+
 /**
  * Lunora browser/edge client. Talks RPC over HTTP and real-time deltas over
  * a single multiplexed WebSocket.
@@ -5901,7 +5906,7 @@ class LunoraClient {
             if (!slot.ok) {
                 // A refusal answers the request: without this a denied query on a polling shard stays pending forever.
                 this.markQueryRejected(state, true);
-                state.refusal = { code: slot.error.code, message: slot.error.message };
+                state.refusal = slotRefusal(slot.error);
                 failSubscription(state, state.refusal);
 
                 continue;

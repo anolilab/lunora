@@ -128,11 +128,12 @@ For the slice the user approved:
 2. Regenerate and check:
 
     ```bash
-    lunora codegen
-    lunora verify
+    lunora codegen && lunora verify
     ```
 
-3. Fix every error `lunora verify` reports before going on. If an error code
+3. Fix every error either command reports before going on: `verify` checks
+   without writing, so it can pass against stale generated files after a
+   failed `codegen`. If an error code
    is unfamiliar, look it up with the MCP `lunora_explain_error` tool or at
    https://lunora.sh/docs/errors.
 4. Where it helps, exercise the slice against the local server. Before
