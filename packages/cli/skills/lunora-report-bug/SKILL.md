@@ -125,10 +125,13 @@ If `lunora init` itself is the bug, rerun the user's own invocation instead
 (their flags, and their answers when the bug is in a prompt, run in an
 interactive terminal without `--yes`), still inside a new temp directory and
 never in the user's checkout; for `--here`, first build a minimal stand-in
-project there. Make a relative path in their flags (such as `--from`) absolute
-first, since the rerun resolves it against the temp directory. A local
-`--from` template is not on the maintainer's machine, so put the smallest
-template that still fails in the issue as a scrubbed fixture. Its command and output are the repro:
+project there. For a local `--from` template, do not point the rerun at the user's
+template: init copies its scripts and package-manager settings and can run
+an install from them. Retype the smallest template that still fails into the
+temp directory first, read it, and pass that path; it goes in the issue as the
+fixture, since the maintainer does not have the original. Decline the install
+prompt unless the bug needs it. Make any other relative path in their flags
+absolute, since the rerun resolves it against the temp directory. Its command and output are the repro:
 skip to step 4. Otherwise the `&&` chain stops at the first failure; check that the shell ended up in
 `lunora-repro` under the temp directory before going on, because a failed `cd`
 leaves it in the user's project. Swap `standalone` for the template that matches their framework only when
