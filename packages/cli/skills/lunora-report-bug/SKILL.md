@@ -119,7 +119,9 @@ repro_dir=$(mktemp -d) && cd "$repro_dir" &&
 
 If `lunora init` itself is the bug, rerun the user's own invocation instead
 (their flags, and their answers when the bug is in a prompt, run in an
-interactive terminal without `--yes`); its command and output are the repro:
+interactive terminal without `--yes`), still inside a new temp directory and
+never in the user's checkout; for `--here`, first build a minimal stand-in
+project there. Its command and output are the repro:
 skip to step 4. Otherwise the `&&` chain stops at the first failure; check that the shell ended up in
 `lunora-repro` under the temp directory before going on, because a failed `cd`
 leaves it in the user's project. Swap `standalone` for the template that matches their framework only when
