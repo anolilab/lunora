@@ -148,8 +148,10 @@ is not from the user's project. Pin the transitive ones (`@lunora/runtime` under
 where pnpm reads them. Then install (`pnpm install`) and confirm with
 `pnpm ls --depth Infinity` that those versions resolved. For a bug that
 depends on how packages resolve (two copies of `@lunora/react`, say), matching
-versions is not enough: keep the workspace layout that produces it and check
-with `pnpm why` that the repro resolves the same instances. A repro on other versions proves nothing about the user's.
+versions is not enough: keep the workspace layout and the bundler settings
+(deduplication, aliases) that produce it, and check in the running repro which
+copy each side loads (for example by logging `import.meta.resolve` from the
+provider's and the hook's package), comparing with the user's app. A repro on other versions proves nothing about the user's.
 If the bug may depend on the package manager (an install or resolution
 failure), build the repro with the user's manager and version instead: scaffold
 with `npm exec --package @lunora/cli@<version> -- lunora init …`, `yarn dlx -p
