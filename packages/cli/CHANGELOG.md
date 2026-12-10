@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.529](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.528...@lunora/cli@1.0.0-alpha.529) (2026-12-10)
+
+- feat!: add migrate and report-bug skills, default error docsUrl (#1869)
+
 ## @lunora/cli [1.0.0-alpha.528](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.527...@lunora/cli@1.0.0-alpha.528) (2026-12-04)
 
 - fix(cli): add better-auth plugins at the app's own better-auth version (#1839)

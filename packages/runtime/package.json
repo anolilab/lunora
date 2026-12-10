@@ -1,6 +1,6 @@
 {
     "name": "@lunora/runtime",
-    "version": "1.0.0-alpha.311",
+    "version": "1.0.0-alpha.312",
     "description": "Lunora Worker runtime: the RPC router, shard resolver, and query coordinator",
     "keywords": [
         "cloudflare",
@@ -70,8 +70,8 @@
         "@cloudflare/vitest-plugin": "catalog:cloudflare",
         "@cloudflare/workers-types": "catalog:cloudflare",
         "@codspeed/vitest-plugin": "catalog:test",
-        "@lunora/do": "^1.0.0-alpha.308",
-        "@lunora/shard-engine": "^1.0.0-alpha.220",
+        "@lunora/do": "^1.0.0-alpha.310",
+        "@lunora/shard-engine": "^1.0.0-alpha.223",
         "@lunora/workflow": "^1.0.0-alpha.114",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",

@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.312](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.311...@lunora/runtime@1.0.0-alpha.312) (2026-12-10)
+
+- feat!: add migrate and report-bug skills, default error docsUrl (#1869)
+
 ## @lunora/runtime [1.0.0-alpha.311](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.310...@lunora/runtime@1.0.0-alpha.311) (2026-12-05)
 
 - fix: make silent failures loud across packages (#1846)

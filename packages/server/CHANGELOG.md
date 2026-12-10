@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.299](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.298...@lunora/server@1.0.0-alpha.299) (2026-12-10)
+
+- feat!: add migrate and report-bug skills, default error docsUrl (#1869)
+
 ## @lunora/server [1.0.0-alpha.298](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.297...@lunora/server@1.0.0-alpha.298) (2026-12-10)
 
 - feat(server)!: explain an rls decision with explainAccess (#1867)

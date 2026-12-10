@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.223](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.222...@lunora/shard-engine@1.0.0-alpha.223) (2026-12-10)
+
+- feat!: add migrate and report-bug skills, default error docsUrl (#1869)
+
 ## @lunora/shard-engine [1.0.0-alpha.222](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.221...@lunora/shard-engine@1.0.0-alpha.222) (2026-12-06)
 
 - fix(server): judge write policies on the row the store writes (#1865)

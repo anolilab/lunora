@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.99](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.98...@lunora/errors@1.0.0-alpha.99) (2026-12-10)
+
+- feat!: add migrate and report-bug skills, default error docsUrl (#1869)
+
 ## @lunora/errors [1.0.0-alpha.98](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.97...@lunora/errors@1.0.0-alpha.98) (2026-12-05)
 
 - fix(errors)!: use TOO_MANY_REQUESTS as the only 429 code (#1847)

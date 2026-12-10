@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.485](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.484...@lunora/config@1.0.0-alpha.485) (2026-12-10)
+
+- feat!: add migrate and report-bug skills, default error docsUrl (#1869)
+
 ## @lunora/config [1.0.0-alpha.484](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.483...@lunora/config@1.0.0-alpha.484) (2026-12-05)
 
 - fix: make names, errors and signatures consistent across packages (#1844)

@@ -1,3 +1,7 @@
+## lunorash [1.0.0-alpha.484](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.483...lunorash@1.0.0-alpha.484) (2026-12-10)
+
+- feat!: add migrate and report-bug skills, default error docsUrl (#1869)
+
 ## lunorash [1.0.0-alpha.483](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.482...lunorash@1.0.0-alpha.483) (2026-12-01)
 
 - Updated dependency @lunora/flags@1.0.0-alpha.105
