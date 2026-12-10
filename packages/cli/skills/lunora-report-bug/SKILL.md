@@ -90,9 +90,8 @@ the range fails the check or matches no release, stop and ask. Run them in the w
 several). Take versions from what is installed (`pnpm ls`, `npm ls`, the
 lockfile), not from `package.json` ranges or `catalog:` references. For the OS, use
 `uname -srm` on macOS and Linux, or `cmd.exe //c ver` in Git Bash on Windows. Note the package
-manager and its version, and the Lunora target: `node` when the failing command
-passes `--target node` or the project config sets `target: "node"`, else
-Cloudflare.
+manager and its version, and the Lunora target the failing command used: its
+`--target` flag, else the project config's `target`, else Cloudflare.
 
 ## Step 3: Build the repro in a temp directory
 
@@ -108,7 +107,7 @@ that branch's current commit with
 `git ls-remote https://github.com/anolilab/lunora refs/heads/<branch> | cut -f1`,
 pass it as `--ref <commit>`, and name it in the issue. Where the project's
 agent rules need approval for git commands, ask first, or read the same commit
-with `gh api repos/anolilab/lunora/commits/<branch> --jq .sha`.
+with `gh api --hostname github.com repos/anolilab/lunora/commits/<branch> --jq .sha`.
 
 ```bash
 repro_dir=$(mktemp -d) && cd "$repro_dir" &&
@@ -161,9 +160,11 @@ Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
 
 1. Add the smallest `lunora/schema.ts` table and the one function that shows
    the bug.
-2. `lunora codegen`, then `lunora dev --background` (both with `--target node`
-   for a Node-host bug, with `@lunora/platform-node` pinned to the user's
-   version and the target named in the issue's steps) with `VITE_LUNORA_URL`
+2. `lunora codegen`, then `lunora dev --background` (both with the user's
+   `--target` when it is not Cloudflare, named in the issue's steps; for
+   `node`, pin `@lunora/platform-node` to the user's version and add its native
+   `better-sqlite3` to `allowBuilds` in `pnpm-workspace.yaml` before installing,
+   or pnpm refuses the install) with `VITE_LUNORA_URL`
    unset (`env -u VITE_LUNORA_URL pnpm exec lunora dev --background`) and no
    `.env*` file in the repro setting it: the generated client prefers it over
    the page's origin, so a deployed URL would send the browser's calls there. It returns once the server is
