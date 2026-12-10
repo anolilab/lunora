@@ -141,6 +141,8 @@ For the slice the user approved:
    starting it (dev runs codegen hooks such as `postcodegen` first), list every
    place the project can reach real data and confirm each one is local or
    sandbox:
+   the `postcodegen` script and whatever it calls, which run with your shell's
+   environment before the worker starts,
    `remote` in `lunora.config` and `LUNORA_REMOTE` (a Vite dev server ignores
    `--local`), any binding marked `remote: true` in the Wrangler config,
    Hyperdrive or other database connection strings, storage URLs and signing

@@ -160,7 +160,13 @@ Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
 --args '{…}'` for a query, mutation or action, that URL in a browser for a
    client bug. `lunora run` refuses a `.stream()` procedure before its handler
    runs: open the stream from a few lines of client code, or request an HTTP
-   route directly with `curl`, and put that trigger in the issue.
+   route directly with `curl`, and put that trigger in the issue. For a
+   tenant-scoped function, pass `--shard <key>`; `--as` sets a synthetic
+   caller through an admin path that skips the shard gate, so a bug in that
+   gate or in a real session needs a signed-in client instead. Name the auth
+   and routing setup in the issue. A `'` inside the JSON ends the shell's
+   quoting: put the JSON in a variable with a quoted heredoc
+   (`args=$(cat <<'EOF' … EOF)`) and pass `--args "$args"`.
 4. Remove anything the bug survives without (an index, a field, a provider, a
    registry item) and rerun. Stop when every remaining line is needed.
 

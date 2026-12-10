@@ -72,7 +72,7 @@
         "@lunora/advisor": "^1.0.0-alpha.299",
         "@lunora/bindings": "^1.0.0-alpha.154",
         "@lunora/codegen": "^1.0.0-alpha.459",
-        "@lunora/config": "^1.0.0-alpha.483",
+        "@lunora/config": "^1.0.0-alpha.485",
         "@lunora/container": "^1.0.0-alpha.110",
         "@lunora/d1": "^1.0.0-alpha.246",
         "@lunora/errors": ">=1.0.0-alpha.99 <2.0.0-0",
