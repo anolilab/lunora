@@ -87,12 +87,10 @@ describe("createDispatchRunner", () => {
                 { error: { code: "BAD_REQUEST", docsUrl: "https://example.test/runbook", message: "missing `to`" } },
                 { status: 400 },
             )) as unknown as typeof fetch;
-        const error = (await createDispatchRunner({ env: ENV, fetchImpl, label: "@lunora/queue" })(REF).then(
-            () => undefined,
-            (error_: unknown) => error_,
-        )) as { docsUrl?: unknown };
 
-        expect(error.docsUrl).toBe("https://example.test/runbook");
+        await expect(createDispatchRunner({ env: ENV, fetchImpl, label: "@lunora/queue" })(REF)).rejects.toMatchObject({
+            docsUrl: "https://example.test/runbook",
+        });
     });
 
     it("preserves the dispatch endpoint's structured code/status/data on a non-ok response", async () => {

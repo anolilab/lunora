@@ -149,8 +149,10 @@ Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
    `EXPO_PUBLIC_LUNORA_URL` set to that address, and check that its calls
    arrive there. A physical device cannot reach a worker listening on loopback.
    The `next` template serves its pages from a separate `next dev`: start it
-   with `NEXT_PUBLIC_LUNORA_URL` set to the worker URL, open its URL for a
-   client bug, and stop it with the worker.
+   with `NEXT_PUBLIC_LUNORA_URL` set to the worker URL, let the worker accept
+   its origin (`LUNORA_ALLOWED_ORIGINS=<next dev URL>` in the repro's
+   `.dev.vars`, then restart the worker), open its URL for a client bug, and
+   stop it with the worker.
    For a bug in connecting or reconnecting, match the app's socket auth too: a
    bearer header, or a ticket provider (`setWsTicket`) with a local ticket
    endpoint and test identities.

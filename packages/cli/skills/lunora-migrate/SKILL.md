@@ -128,10 +128,11 @@ For the slice the user approved:
 2. Regenerate and check:
 
     ```bash
-    lunora codegen && lunora verify
+    lunora codegen --strict-advisories && lunora verify --strict-advisories
     ```
 
-3. Fix every error either command reports before going on: `verify` checks
+3. Fix every error either command reports before going on (with
+   `--strict-advisories` an ERROR advisory fails them here as it does in CI): `verify` checks
    without writing, so it can pass against stale generated files after a
    failed `codegen`. If an error code
    is unfamiliar, look it up with the MCP `lunora_explain_error` tool or at

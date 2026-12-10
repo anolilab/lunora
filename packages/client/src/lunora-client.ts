@@ -705,7 +705,7 @@ const pumpStreamRpcBody = async (
 
 /** A failed poll slot's refusal for its subscribers, with the docs link the slot carried. */
 const slotRefusal = (error: Extract<BatchSlot, { ok: false }>["error"]): NonNullable<SubscriptionState["refusal"]> => {
-    return { code: error.code, ...(error.docsUrl === undefined ? {} : { docsUrl: error.docsUrl }), message: error.message };
+    return { code: error.code, ...(typeof error.docsUrl === "string" ? { docsUrl: error.docsUrl } : {}), message: error.message };
 };
 
 /**
