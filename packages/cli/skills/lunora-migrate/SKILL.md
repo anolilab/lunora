@@ -102,15 +102,13 @@ Propose slices that each end in a working, verifiable state. A typical order:
    leaves the config alone, and the framework's Lunora integration and server
    entry are wired by hand, as `lunora-quickstart` describes), the sample function it
    writes into an empty `lunora/` directory, and the packages it prints. It
-   does not install them. Run the install command it prints with scripts
-   disabled, before `codegen`: `--ignore-scripts` for npm, pnpm and Yarn 1,
-   `--mode=skip-build` for Yarn 2 and later (`yarn --version` tells which); if
-   you cannot tell how this package manager skips them, ask the user. Lifecycle scripts,
-   the project's and its dependencies', run with your shell's environment and
-   credentials. If the app needs one of them to build, name the exact script
-   and what it reaches, and run it only with the user's approval and without
-   live credentials in the environment; if you cannot arrange that, ask the
-   user to run the install.
+   does not install them, and neither do you on your own: an install runs
+   code the checkout chooses (a pinned package-manager binary, plugins, and the
+   lifecycle scripts of the project and its dependencies, Git dependencies
+   included) with your shell's environment, and no flag rules all of it out.
+   Show the user the install command it prints and ask them to run it, or to
+   approve you running it in an environment without live credentials. Install
+   before `codegen`.
 2. Auth (`lunora-setup-auth`), so identity exists before any protected
    function does.
 3. One feature: its queries and mutations together with the access rules that
