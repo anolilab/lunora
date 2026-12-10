@@ -231,7 +231,10 @@ a checkpointed file with the source's current bytes. The dry run moves no blobs,
 but it does check the storage flags (a Firebase `--with-storage` without
 `--storage-dir` is refused) and reads a Convex export's storage metadata;
 an unreadable Firebase copy or missing Supabase keys show only in the real run. If the app is leaving Firebase or Supabase Auth, put the user export in the
-dump and name it in the mapping's `auth` block before the first real run;
+dump and name it in the mapping's `auth` block before the first real run
+(the dump is read in `--from`'s format, so this works only when the users
+come from the same provider as the data; for a mix such as Supabase data with
+Firebase Auth, ask the user how to move the users);
 `require-empty` refuses a second run once the tables hold rows. Against the
 local server's URL, run it twice, repeating the step 4 check just before each
 run (a reload can pick up changed bindings, and the dry run downloads target

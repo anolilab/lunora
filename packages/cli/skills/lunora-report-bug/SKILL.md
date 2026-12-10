@@ -73,7 +73,9 @@ pnpm exec wrangler --version
 node --version
 ```
 
-If the `pnpm ls` line fails or prints nothing, stop and find out why before
+The block is written for pnpm; in an npm, Yarn or Bun project use that
+manager's listing instead (`npm ls --all`, `yarn why <package>`,
+`bun pm ls --all`). If the listing fails or prints nothing, stop and find out why before
 going on: the repro pins come from it. The exception is a bug in the install
 itself, which the end of step 3 covers: with no CLI installed, scaffold
 with the CLI version the lockfile records for that package if it has one,
