@@ -6185,7 +6185,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
             status: number,
             code: string,
             message: string,
-            documentationUrl: string | undefined,
+            documentationUrl: string | undefined = resolveDocumentationUrl({ code }),
         ): { body: unknown; id: unknown; status: number } => {
             return { body: { error: { code, ...(documentationUrl === undefined ? {} : { docsUrl: documentationUrl }), message } }, id: entry.id, status };
         };
@@ -6319,7 +6319,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
                     // the client re-queues that code instead of settling the write.
                     const message = `shard batch returned a non-JSON response (${String(response.status)})`;
 
-                    failSubBatch(entries, response.status, "SHARD_UNAVAILABLE", message, resolveDocumentationUrl({ code: "SHARD_UNAVAILABLE" }), (entry) => {
+                    failSubBatch(entries, response.status, "SHARD_UNAVAILABLE", message, undefined, (entry) => {
                         return {
                             durationMs,
                             error: { code: "SHARD_UNAVAILABLE", message, status: response.status },
@@ -6346,15 +6346,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
                 // `SHARD_UNAVAILABLE` for the same reason as the non-JSON case above.
                 for (const entry of entries) {
                     if (!seenIds.has(entry.id)) {
-                        results.push(
-                            slotError(
-                                entry,
-                                response.status,
-                                "SHARD_UNAVAILABLE",
-                                `shard batch omitted result for call ${String(entry.id)}`,
-                                resolveDocumentationUrl({ code: "SHARD_UNAVAILABLE" }),
-                            ),
-                        );
+                        results.push(slotError(entry, response.status, "SHARD_UNAVAILABLE", `shard batch omitted result for call ${String(entry.id)}`));
                     }
                 }
             }),
