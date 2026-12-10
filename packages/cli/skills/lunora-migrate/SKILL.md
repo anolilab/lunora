@@ -34,6 +34,13 @@ re-keying a table in an app that is already on Lunora is
   uncommitted changes, stop and ask the user to commit or set them aside; do not
   stash for them. Then `git switch -c lunora-migration` (or a name the user
   picks) before the first edit.
+- **No live credentials near project tooling.** Installing, `lunora codegen`,
+  `lunora verify` and the dev server run code the checkout chooses (a pinned
+  package-manager binary and its plugins, lifecycle and codegen scripts, the
+  type checker) with your shell's environment, and no flag rules all of it
+  out. Before the first of them, have the user confirm that the environment
+  holds no live credentials (production database URLs, cloud tokens, service
+  keys), or ask them to run each such command and report its result.
 - **One slice at a time.** Each slice ends green (`lunora verify`) before the
   next one starts. A half-ported app that compiles beats a fully-ported one
   that does not.
@@ -102,13 +109,9 @@ Propose slices that each end in a working, verifiable state. A typical order:
    leaves the config alone, and the framework's Lunora integration and server
    entry are wired by hand, as `lunora-quickstart` describes), the sample function it
    writes into an empty `lunora/` directory, and the packages it prints. It
-   does not install them, and neither do you on your own: an install runs
-   code the checkout chooses (a pinned package-manager binary, plugins, and the
-   lifecycle scripts of the project and its dependencies, Git dependencies
-   included) with your shell's environment, and no flag rules all of it out.
-   Show the user the install command it prints and ask them to run it, or to
-   approve you running it in an environment without live credentials. Install
-   before `codegen`.
+   does not install them. Show the user the install command it prints; under
+   the credentials rule above, they run it, or you do once they have confirmed
+   the environment. Install before `codegen`.
 2. Auth (`lunora-setup-auth`), so identity exists before any protected
    function does.
 3. One feature: its queries and mutations together with the access rules that
