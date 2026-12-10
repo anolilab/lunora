@@ -143,11 +143,13 @@ where pnpm reads them. Then install (`pnpm install`) and confirm with
 `pnpm ls --depth Infinity` that those versions resolved. A repro on other versions proves nothing about the user's.
 If the bug may depend on the package manager (an install or resolution
 failure), build the repro with the user's manager and version instead: scaffold
-with `npm exec --package @lunora/cli@<version> -- lunora init …` or
-`yarn dlx -p @lunora/cli@<version> lunora init …`, install with `npm install` or
-`yarn install`, and run the CLI below with `npm exec -- lunora …` (without the `--`, npm
-takes flags such as `--url` for itself) or `yarn lunora …`.
-npm reads pins from `overrides` and Yarn from `resolutions` in `package.json`.
+with `npm exec --package @lunora/cli@<version> -- lunora init …`, `yarn dlx -p
+@lunora/cli@<version> lunora init …` (Yarn 2 and later; Yarn 1 has no `dlx`, so
+scaffold with the npm line and install with Yarn 1) or `bunx --package
+@lunora/cli@<version> lunora init …`, install with `npm install`, `yarn install` or
+`bun install`, and run the CLI below with `npm exec -- lunora …` (without the `--`, npm
+takes flags such as `--url` for itself), `yarn lunora …` or `bun lunora …`.
+npm and Bun read pins from `overrides` and Yarn from `resolutions` in `package.json`.
 Name that manager, its version and the pins in the issue. When the install
 itself fails, add no pin the user's setup did not have: retype the
 `package.json` constraints that matter (scrubbed) and the workspace settings
@@ -165,7 +167,8 @@ Then reduce, running the repro's own CLI (`pnpm exec lunora …`):
    `node`, pin `@lunora/platform-node` to the user's version and add its native
    `better-sqlite3` to `allowBuilds` in `pnpm-workspace.yaml` before installing,
    or pnpm refuses the install) with `VITE_LUNORA_URL`
-   unset (`env -u VITE_LUNORA_URL pnpm exec lunora dev --background`) and no
+   and `LUNORA_REMOTE` unset (`env -u VITE_LUNORA_URL -u LUNORA_REMOTE pnpm exec
+lunora dev --background`, and no binding marked `remote: true`) and no
    `.env*` file in the repro setting it: the generated client prefers it over
    the page's origin, so a deployed URL would send the browser's calls there. It returns once the server is
    ready and prints the URL; use that URL, not a default port, which another
@@ -255,7 +258,7 @@ manager used there; for the usual pnpm repro:> In an empty directory,
 
 ```bash
 pnpm exec lunora codegen
-env -u VITE_LUNORA_URL pnpm exec lunora dev --background
+env -u VITE_LUNORA_URL -u LUNORA_REMOTE pnpm exec lunora dev --background
 pnpm exec lunora run <module>:<fn> --url <dev URL> --args '{…}'
 ```
 

@@ -164,7 +164,9 @@ For the slice the user approved:
    default dev server runs one only when it is triggered, so on the default
    target check a cron's keys before you trigger it. If any of them names a live
    resource, or you cannot tell,
-   stop and ask the user. Then start it with `lunora dev --background --local`,
+   stop and ask the user. Then start it with the project's own backend dev script
+   when it has one that runs locally (it may set an inspector port or a longer
+   readiness wait the workspace needs), else `lunora dev --background --local`,
    which returns once the server is ready and prints its URL. When `dev` also starts a worker sidecar (`wrangler dev`, as in a Nuxt app), that
    URL serves the frontend: take the sidecar's own URL from its `Ready on` line
    in `lunora dev logs` for `lunora run`, `lunora import` and other direct worker
