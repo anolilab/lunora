@@ -224,9 +224,10 @@ the real run. Files already moved are checkpointed in
 source file changed since; emptying the database leaves that file, so if the
 source changed, ask the user before deleting it, and without their OK do not
 retry against the changed source: `--verify` counts rows and does not compare
-a checkpointed file with the source's current bytes. The dry run reads no storage,
-so a missing copy or key only shows
-in the real run. If the app is leaving Firebase or Supabase Auth, put the user export in the
+a checkpointed file with the source's current bytes. The dry run moves no blobs,
+but it does check the storage flags (a Firebase `--with-storage` without
+`--storage-dir` is refused) and reads a Convex export's storage metadata;
+an unreadable Firebase copy or missing Supabase keys show only in the real run. If the app is leaving Firebase or Supabase Auth, put the user export in the
 dump and name it in the mapping's `auth` block before the first real run;
 `require-empty` refuses a second run once the tables hold rows. Against the
 local server's URL, run it twice, repeating the step 4 check just before each
