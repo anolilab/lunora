@@ -1201,6 +1201,28 @@ describe("rls — write path", () => {
         expect(operatorCall?.verify?.({ balance: 3 }, { balance: "x" })).toBe(false);
     });
 
+    it("lets a policy that opts out of the old row still refuse the patched row", async () => {
+        expect.assertions(4);
+
+        const allowUpdates = definePolicy<TestContext>({ on: "update", table: "accounts", when: () => true });
+        const noArchiving = definePolicy<TestContext>({ on: "update", table: "accounts", when: ({ row }) => (row?.["archived"] === true ? false : undefined) });
+        const database = createFakeDatabase([{ _id: "a1", archived: false, table: "accounts" }]);
+        const run = async (patch: Record<string, unknown>) =>
+            lunora.mutation
+                .use(rlsForTest<TestContext>([allowUpdates, noArchiving]))
+                .mutation(async ({ ctx }) => ctx.db.patch("accounts", "a1", patch))
+                .handler(makeContext(database, "u1"), {});
+
+        await expect(run({ archived: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await expect(run({ title: "x" })).resolves.toBeUndefined();
+
+        // The store re-checks the row it reads, which can differ from the one the gate saw.
+        const verify = database.calls.find((call) => call.method === "patch")?.verify;
+
+        expect(verify?.({ archived: false }, { archived: true })).toBe(false);
+        expect(verify?.({ archived: false }, { archived: false, title: "x" })).toBe(true);
+    });
+
     it("keeps a caller's own post-image check next to the policy's, on a table with and without a policy", async () => {
         expect.assertions(4);
 
@@ -1467,6 +1489,19 @@ describe("rls — write path", () => {
         });
         // …and the matching value must still be allowed (equality, not "deny all").
         await expect(insert({ createdAt: cutoff, title: "x" }).handler(makeContext(database, "u1"), {})).resolves.toBeDefined();
+    });
+
+    it("denies an insert whose only policy returns undefined, as if none applied", async () => {
+        expect.assertions(1);
+
+        // `undefined` opts the policy out. Counting it as the op's declared
+        // policy let a role-branched policy (`isAdmin ? true : undefined`) admit
+        // every non-admin, the opposite of what the branch was written for.
+        const policy = definePolicy<TestContext>({ on: "insert", table: "documents", when: () => undefined });
+
+        await expect(insertWithPolicy(policy)({ title: "x" }).handler(makeContext(createFakeDatabase([]), "u1"), {})).rejects.toMatchObject({
+            code: "FORBIDDEN",
+        });
     });
 });
 

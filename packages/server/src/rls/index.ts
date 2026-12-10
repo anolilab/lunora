@@ -43,6 +43,8 @@
  * ```
  */
 export { createPolicyDsl, definePermission, definePolicies, definePolicy, defineRole } from "./define";
+export type { AccessExplanation, AccessIdentity, ExplainAccessInput, PolicyEvaluation } from "./explain";
+export { explainAccess } from "./explain";
 export type { RlsContextIn } from "./middleware";
 export { rls } from "./middleware";
 export { allowAll, deny, isDeny, toWhereInput } from "./predicates";

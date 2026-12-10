@@ -512,7 +512,7 @@ const assertBatchLimit = (count: number, limit: number | undefined, op: string):
  * the KNOWN DIVERGENCE note in `./shape-read-base`.
  *
  * What is deliberately absent is the same field on the TEST harness: see
- * `TestIdentity` in `./testing`. A middleware setting `ctx.auth.roles` is a real
+ * `AccessIdentity` in `./explain`. A middleware setting `ctx.auth.roles` is a real
  * request-path producer; a test setting it directly is a world with no producer
  * at all, which is how role-gated policies passed their tests while evaluating
  * against an empty list in production.
@@ -683,8 +683,9 @@ const computeReadBaseWhere = <Context>(policies: ReadonlyArray<Policy<Context>>,
 };
 
 /**
- * WITH-CHECK pass for a single policy whose USING (pre-image) decision already
- * passed: re-run `policy.when` with the post-image row substituted for
+ * WITH-CHECK pass for a single policy whose USING (pre-image) decision passed
+ * with `true`, or abstained (`undefined`), where a refused post-image still
+ * vetoes the update: re-run `policy.when` with the post-image row substituted for
  * `context.row` and report whether the resulting row still qualifies. This
  * lifts the post-image guard the `WhereInput` branch already performs to the
  * boolean / relation-decision cases, where the pre-image verdict says nothing
@@ -719,17 +720,25 @@ const satisfiesPostImage = <Context>(policy: Policy<Context>, context: PolicyCon
 /**
  * Evaluate a single write policy's USING (pre-image) decision plus, when a
  * post-image is supplied, its WITH-CHECK. Returns `true` to allow this policy,
- * `false` to deny; throws on a relation predicate (unsupported in write
- * policies). Pulled out of {@link evaluateWrite}'s loop so each branch stays
- * flat.
+ * `false` to deny, `undefined` when the policy opts out of this write; throws
+ * on a relation predicate (unsupported in write policies). Pulled out of
+ * {@link evaluateWrite}'s loop so each branch stays flat.
  */
-const evaluateWritePolicy = <Context>(policy: Policy<Context>, context: PolicyContext<Context>, nextRow?: Record<string, unknown>): boolean => {
+const evaluateWritePolicy = <Context>(policy: Policy<Context>, context: PolicyContext<Context>, nextRow?: Record<string, unknown>): boolean | undefined => {
     const decision = policy.when(context);
 
-    if (decision === undefined || decision === true) {
-        // USING passed (or opted out). For updates we still enforce the
+    // An opted-out policy has no verdict, so it can neither allow the write nor
+    // satisfy the op's default-DENY on its own. It still vetoes an update whose
+    // post-image it refuses: opting out of the old row is no licence to let a
+    // patch move the row into a state the policy denies.
+    if (decision === undefined) {
+        return nextRow === undefined || satisfiesPostImage(policy, context, nextRow) ? undefined : false;
+    }
+
+    if (decision === true) {
+        // USING passed. For updates we still enforce the
         // WITH-CHECK post-image: a boolean policy (e.g. `row.ownerId ===
-        // userId`) reads the PRE-image, so an `undefined`/`true` here only says
+        // userId`) reads the PRE-image, so a `true` here only says
         // the old row qualified — it can't catch a patch that reassigns the
         // very column the policy depends on. Re-evaluate the same policy against
         // the post-image and deny if the resulting row no longer qualifies,
@@ -777,7 +786,9 @@ const evaluateWritePolicy = <Context>(policy: Policy<Context>, context: PolicyCo
  * (`eq`/`ne`/`in`/`notIn`/`lt`/`lte`/`gt`/`gte`/`isNull`/`contains` +
  * `AND`/`OR`/`NOT`). A predicate without a row to evaluate (defensive case —
  * the wrapper always passes one) denies.
- * - `undefined` → policy opts out; doesn't count as a decision.
+ * - `undefined` → policy opts out; doesn't count as a decision. When every
+ * policy for the op opts out, the op has no applicable policy and the
+ * default-DENY below applies.
  *
  * Default-DENY: once a table participates in RLS (has any policy attached) a
  * write op with NO matching write policy is denied. Read policies do NOT
@@ -808,22 +819,26 @@ const evaluateWrite = <Context>(
     context: PolicyContext<Context>,
     nextRow?: Record<string, unknown>,
 ): boolean => {
-    let sawWritePolicy = false;
+    let sawApplicablePolicy = false;
 
     for (const policy of policies) {
         if (policy.on !== op) {
             continue;
         }
 
-        sawWritePolicy = true;
+        const verdict = evaluateWritePolicy(policy, context, nextRow);
 
-        if (!evaluateWritePolicy(policy, context, nextRow)) {
+        if (verdict === false) {
             return false;
+        }
+
+        if (verdict === true) {
+            sawApplicablePolicy = true;
         }
     }
 
-    // Participating table, no matching write policy for this op → deny.
-    return sawWritePolicy;
+    // Participating table, no applicable write policy for this op → deny.
+    return sawApplicablePolicy;
 };
 
 /** The complete set of own keys a `CountArgs` options bag may carry. */
@@ -2278,17 +2293,14 @@ const readIdentityRoles = (identity: Record<string, unknown> | null | undefined)
  * verbatim by the rls, mask and storage-rules middlewares so the three resolve
  * identity and grants identically.
  */
-const resolvePolicyAuth = async (
-    auth: AuthLike,
-    rolePermissions: ReadonlyMap<string, ReadonlySet<string>>,
-): Promise<{
-    can: (permission: Permission | string) => boolean;
-    identity: Record<string, unknown> | null;
-    roles: ReadonlyArray<string>;
-    userId: null | string;
-}> => {
-    // eslint-disable-next-line unicorn/no-null -- the public auth contexts carry `null` for the anonymous/no-resolver case
-    const identity = (await auth.getIdentity?.()) ?? null;
+type PolicyAuth = PolicyContext["auth"] & { readonly identity: Record<string, unknown> | null };
+
+/**
+ * The synchronous half of {@link resolvePolicyAuth}: build the `auth` view from
+ * identity claims that are already resolved. `explainAccess` calls it directly
+ * so an explanation unions upstream roles exactly as a request does.
+ */
+const buildPolicyAuth = (identity: Record<string, unknown> | null, auth: AuthLike, rolePermissions: ReadonlyMap<string, ReadonlySet<string>>): PolicyAuth => {
     // Union, not either/or — see `AuthLike`. A Set dedups while preserving
     // first-seen order.
     const roles: ReadonlyArray<string> = [...new Set<string>([...readIdentityRoles(identity), ...(auth.roles ?? [])])];
@@ -2301,6 +2313,10 @@ const resolvePolicyAuth = async (
         userId: auth.userId ?? null,
     };
 };
+
+const resolvePolicyAuth = async (auth: AuthLike, rolePermissions: ReadonlyMap<string, ReadonlySet<string>>): Promise<PolicyAuth> =>
+    // eslint-disable-next-line unicorn/no-null -- the public auth contexts carry `null` for the anonymous/no-resolver case
+    buildPolicyAuth((await auth.getIdentity?.()) ?? null, auth, rolePermissions);
 
 const rls = <Context extends RlsContextIn = RlsContextIn>(
     policies: ReadonlyArray<Policy<Context>>,
@@ -2377,7 +2393,7 @@ export type { RlsContextIn, RlsDatabase };
  * package root does not re-export them.
  * @internal
  */
-export { computeReadBaseWhere, evaluateWrite, indexRolePermissions, readIdentityRoles, resolveCan, resolvePolicyAuth };
+export { buildPolicyAuth, computeReadBaseWhere, evaluateWrite, evaluateWritePolicy, indexRolePermissions, readIdentityRoles, resolveCan, resolvePolicyAuth };
 export type { AuthLike };
 
 // `matchesWhere` moved to `./where-match` (the declared JS twin of the SQL

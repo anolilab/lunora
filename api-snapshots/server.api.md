@@ -21,6 +21,29 @@ const DEFAULT_ACTION_CACHE_TTL_MS: number;
 const ACTION_CACHE_TABLE: "actionCache_entries";
 ```
 
+### `AccessExplanation` (interface)
+
+```ts
+interface AccessExplanation {
+    readonly allowed: boolean;
+    readonly decision: "allow" | "deny" | "filter";
+    readonly denied: ReadonlyArray<number>;
+    readonly evaluated: ReadonlyArray<PolicyEvaluation>;
+    readonly filter?: WhereInput;
+    readonly matched: ReadonlyArray<number>;
+    readonly reason: string;
+}
+```
+
+### `AccessIdentity` (interface)
+
+```ts
+interface AccessIdentity {
+    identity?: Record<string, unknown> | null;
+    userId?: null | string;
+}
+```
+
 ### `ActionBuilder` (interface)
 
 ```ts
@@ -557,6 +580,21 @@ interface EnvKeyFailure {
 
 ```ts
 type EnvShape = Record<string, Validator>;
+```
+
+### `ExplainAccessInput` (interface)
+
+```ts
+interface ExplainAccessInput<Context = unknown> {
+    ctx?: Context;
+    identity?: AccessIdentity | null;
+    nextRow?: Record<string, unknown>;
+    operation: PolicyOperation;
+    policies: ReadonlyArray<Policy<Context>>;
+    roles?: ReadonlyArray<Role>;
+    row?: Record<string, unknown>;
+    table: string;
+}
 ```
 
 ### `ExposeConfig` (interface)
@@ -1837,6 +1875,17 @@ type PolicyDecision = WhereInput | boolean | undefined;
 
 ```ts
 type PolicyDecisionOf<DM, REL extends Record<keyof DM, object>, T extends keyof DM> = WhereOf<DM, REL, T> | boolean | undefined;
+```
+
+### `PolicyEvaluation` (interface)
+
+```ts
+interface PolicyEvaluation {
+    readonly decision: PolicyDecision;
+    readonly index: number;
+    readonly reason: string;
+    readonly verdict: "abstain" | "allow" | "deny" | "filter";
+}
 ```
 
 ### `PolicyMiddleware` (type)
@@ -3936,6 +3985,12 @@ const documentHistoryExtension: SchemaExtension<{
 }, typeof DOCUMENT_HISTORY_KEY>;
 ```
 
+### `explainAccess` (const)
+
+```ts
+const explainAccess: <Context = unknown>(input: ExplainAccessInput<Context>) => AccessExplanation;
+```
+
 ### `flushDeferredDeletes` (const)
 
 ```ts
@@ -5883,16 +5938,7 @@ interface ExpectPolicyOptions<Context = unknown> {
 
 ```ts
 interface PolicyAssertion {
-    as: (identity?: TestIdentity | null) => BoundPolicyAssertion;
-}
-```
-
-### `TestIdentity` (interface)
-
-```ts
-interface TestIdentity {
-    identity?: Record<string, unknown> | null;
-    userId?: null | string;
+    as: (identity?: AccessIdentity | null) => BoundPolicyAssertion;
 }
 ```
 

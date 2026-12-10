@@ -4,8 +4,8 @@
  * Policies are pure functions, so the cheapest way to test them is to evaluate
  * the *same* logic the `rls()` middleware runs — without a Worker, a Durable
  * Object, or a live socket. `expectPolicy(policies)` does exactly that: it
- * reuses the middleware's own {@link computeReadBaseWhere} / {@link evaluateWrite}
- * / {@link matchesWhere} primitives (re-exported from `./middleware`) so a green
+ * answers through {@link explainAccess}, whose verdict comes from the
+ * middleware's own evaluation primitives, so a green
  * test means the policy behaves identically in production, not merely in a
  * lookalike re-implementation.
  * @example
@@ -26,31 +26,9 @@
  * ada.cannot("insert", "docs", { ownerId: "x" }); // true  — denied
  * ```
  */
-import { computeReadBaseWhere, evaluateWrite, indexRolePermissions, matchesWhere, readIdentityRoles, resolveCan } from "./middleware";
-import type { Policy, PolicyContext, PolicyOperation, Role, WhereInput } from "./types";
-
-/**
- * The slice of a request identity a policy reads. Mirrors the
- * `PolicyContext.auth` shape the middleware builds at request time — every
- * field is optional and defaults the same way the middleware defaults it
- * (`userId`/`identity` → `null`, `roles` → the `roles` claim on `identity`).
- *
- * There is deliberately NO separate `roles` field: `auth.roles` is derived from
- * the identity claims by the same `readIdentityRoles` the middleware uses, so
- * the harness cannot set up a world the runtime is unable to produce. Give a
- * role-branched policy its roles the way production does —
- * `.as({ identity: { roles: ["admin"] }, userId: "u1" })`.
- */
-export interface TestIdentity {
-    /**
-     * Raw identity claims a policy may branch on (`auth.identity.email`, …).
-     * The `roles` claim (a `string[]` or a comma-separated string) is what
-     * populates `auth.roles` and backs `auth.can(...)`.
-     */
-    identity?: Record<string, unknown> | null;
-    /** The caller id (`auth.userId`); `null`/omitted is the anonymous caller. */
-    userId?: null | string;
-}
+import type { AccessIdentity } from "./explain";
+import { explainAccess } from "./explain";
+import type { Policy, PolicyOperation, Role } from "./types";
 
 /** Options for {@link expectPolicy}. */
 export interface ExpectPolicyOptions<Context = unknown> {
@@ -91,7 +69,7 @@ export interface BoundPolicyAssertion {
 /** A harness over a policy set; `.as(identity)` binds an identity to assert against. */
 export interface PolicyAssertion {
     /** Bind an identity (or `null`/omitted for the anonymous caller) and assert against it. */
-    as: (identity?: TestIdentity | null) => BoundPolicyAssertion;
+    as: (identity?: AccessIdentity | null) => BoundPolicyAssertion;
 }
 
 /**
@@ -102,57 +80,32 @@ export interface PolicyAssertion {
  * @param options role registry + procedure `ctx` (see {@link ExpectPolicyOptions}).
  */
 export const expectPolicy = <Context = unknown>(policies: ReadonlyArray<Policy<Context>>, options: ExpectPolicyOptions<Context> = {}): PolicyAssertion => {
-    const rolePermissions = indexRolePermissions(options.roles);
-    const context = (options.ctx ?? {}) as Context;
-
     return {
         as: (identity) => {
-            const auth = identity ?? {};
-            // eslint-disable-next-line unicorn/no-null -- PolicyContext.auth.identity is a public `… | null` type, mirroring the middleware
-            const claims = auth.identity ?? null;
-            // Roles come off the identity claims — the SAME single source the
-            // middleware reads at request time. A harness that could set them
-            // independently would green-light a policy branch production can
-            // never reach.
-            const roles = readIdentityRoles(claims);
-
-            const baseContext: PolicyContext<Context> = {
-                auth: {
-                    // The same role→permission resolution the middleware performs
-                    // once per request.
-                    can: resolveCan(roles, rolePermissions),
-                    identity: claims,
-                    roles,
-                    // eslint-disable-next-line unicorn/no-null -- PolicyContext.auth.userId is a public `null | string` type, mirroring the middleware
-                    userId: auth.userId ?? null,
-                },
-                ctx: context,
-            };
-
             const can = (op: PolicyOperation, table: string, row?: Record<string, unknown>, nextRow?: Record<string, unknown>): boolean => {
-                const tablePolicies = policies.filter((policy) => policy.table === table);
+                const explanation = explainAccess({
+                    ctx: options.ctx,
+                    // `.as()` with no identity is the anonymous caller, not ctx.auth's user.
+                    // eslint-disable-next-line unicorn/no-null -- explainAccess reads null as "anonymous" and undefined as "take ctx.auth"
+                    identity: identity ?? null,
+                    nextRow,
+                    operation: op,
+                    policies,
+                    roles: options.roles,
+                    // A read with no row asks "is an empty row visible?", which only
+                    // an unrestricted table answers yes to; without the default the
+                    // explain would report a filter instead of a yes/no.
+                    row: op === "read" ? (row ?? {}) : row,
+                    table,
+                });
 
-                // Unguarded table — the middleware never wraps it, so every op passes.
-                if (tablePolicies.length === 0) {
-                    return true;
+                // A relation predicate is resolved by the store, so neither answer is
+                // known here; a yes/no would let a denial test pass on a visible row.
+                if (explanation.decision === "filter") {
+                    throw new Error(`expectPolicy cannot decide ${op} on "${table}": ${explanation.reason}; test it against a store`);
                 }
 
-                if (op === "read") {
-                    // No read policy on a participating table → reads unrestricted
-                    // (mirrors `readBase`'s `restricts: false`).
-                    if (!tablePolicies.some((policy) => policy.on === "read")) {
-                        return true;
-                    }
-
-                    const baseWhere: undefined | WhereInput = computeReadBaseWhere(tablePolicies, baseContext);
-
-                    // `undefined` → unrestricted; the FALSE sentinel (`{ OR: [] }`)
-                    // and any real predicate both fall through to `matchesWhere`,
-                    // which a missing row can never satisfy.
-                    return baseWhere === undefined || matchesWhere(row ?? {}, baseWhere);
-                }
-
-                return evaluateWrite(tablePolicies, op, { ...baseContext, row }, nextRow);
+                return explanation.allowed;
             };
 
             return {

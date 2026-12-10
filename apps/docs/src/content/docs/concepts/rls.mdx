@@ -36,7 +36,12 @@ uses the return value to decide access:
 | `WhereInput`   | AND-merged into every query on the table; non-matching rows are invisible. | Evaluated against the candidate/pre-write row; a mismatch throws `FORBIDDEN`. |
 | `true`         | No predicate merged; unrestricted.                                         | The row is allowed.                                                           |
 | `false`        | The table matches **zero** rows.                                           | The operation throws `FORBIDDEN`.                                             |
-| `undefined`    | This policy opts out (useful when branching on roles).                     | This policy opts out.                                                         |
+| `undefined`    | This policy opts out (useful when branching on roles).                     | Opts out; when every policy for the op opts out, the write is denied.         |
+
+An `update` policy that opts out of the current row is still run on the patched
+row, and denies a `patch` or `replace` if it refuses that row. `restore()` is
+gated as an update too, but it has no patched row: only the current row is
+checked.
 
 The `on` operations are `read` (covers `get` / `findFirst` / `findMany` /
 `query` / `count`), `insert`, `update`, and `delete`. A `WhereInput` predicate
@@ -288,6 +293,70 @@ a participating table with no policy for the op. Pass the `roles` registry via
 `expectPolicy(policies, { roles })` to resolve `auth.can(...)`, and a `ctx` to
 back any `ctx`-reading policy. For an `update` WITH CHECK, pass the post-image as
 the fourth argument: `can("update", "docs", oldRow, nextRow)`.
+
+### Explaining a decision
+
+When a policy set does something you did not expect, `explainAccess` says why.
+Give it the same policies and role registry you pass to `rls()`, a caller, a
+table, an operation and, optionally, a row. It returns the final decision, its
+reason, and what each policy for that table and operation decided:
+
+```ts
+import { explainAccess } from "lunorash/server";
+
+const result = explainAccess({
+    policies,
+    roles, // the `rls(policies, { roles })` registry, if any
+    identity: { userId: "ada" },
+    table: "docs",
+    operation: "update",
+    row: { ownerId: "ada" },
+    nextRow: { ownerId: "linus" },
+});
+
+result.decision; // "deny"
+result.reason; // "policy #1 denied: the post-image does not match the predicate (WITH CHECK)"
+result.evaluated; // [{ index, decision, verdict: "allow" | "deny" | "abstain" | "filter", reason }, …]
+result.matched; // indices of the policies that granted
+result.denied; // indices of the policies that refused
+```
+
+Policies have no names, so `index` is the policy's position in the list you
+passed. The final decision comes from the same code the middleware runs, so it
+cannot disagree with a real request. `evaluated` stops where a request stops:
+after the first denying write policy, or the first read policy that returns
+`true`. Roles come from the identity's `roles` claim plus any
+`ctx.auth.roles` an upstream middleware set, so pass that context as `ctx`.
+Without `identity` the explanation is for the caller `ctx.auth` names; pass
+`identity: null` for the anonymous caller.
+A few cases to know:
+
+- A `read` without a `row` returns `allow` or `deny` when the read policies
+  admit every row or none (`true`, `allowAll()`, `deny()`, `in: []`), and
+  otherwise `decision: "filter"` with the effective `filter` predicate the
+  caller's reads are narrowed by; `filter` is set only for that decision. A read that uses a
+  relation predicate also returns `filter`, because only the SQL read
+  (`findMany` and friends) resolves it, unless the row's own columns already
+  decide it. The `query()` wrapper checks the predicate against the row alone, so
+  it drops a row that only a related record admits.
+- A table no policy names is allowed: this `rls()` step does not guard it. On a
+  schema with `.rls("required")` the schema guard still refuses such a table, and
+  a read of a table with no read policy. A table that
+  has policies but none for the write operation is denied (default-deny), and
+  `evaluated` is empty.
+- A policy that returns `undefined` shows as `abstain` and does not count
+  toward the decision. A write whose policies all return `undefined` is denied,
+  the same as a write with no policy (default-deny). On an `update`, such a
+  policy still denies a `nextRow` it would refuse.
+- An `update` explained without `nextRow` checks the current row only; the
+  reason says so.
+- The explanation covers one `rls()` step. A procedure that stacks several
+  `.use(rls(...))` steps needs every step to allow, so explain each one.
+
+`expectPolicy`'s `can(...)` is `explainAccess(...).allowed`, so a test and
+an explanation always give the same answer. When the answer depends on a
+relation predicate only the store resolves (`decision: "filter"`), `can` and
+`cannot` throw rather than guess; test that read against a store.
 
 ## See also
 
