@@ -106,7 +106,7 @@ describe("durable-stream store", () => {
 
         finishStreamRun(harness.sql, "run-a", "complete", 0);
 
-        expect(readStreamRun(harness.sql, "run-a")?.docsUrl).toBeUndefined();
+        expect(readStreamRun(harness.sql, "run-a")).toStrictEqual({ lastSeq: 0, startedAt: STARTED_AT, status: "complete" });
     });
 
     it("adds the docs_url column to a runs table an earlier build created", () => {

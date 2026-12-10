@@ -509,7 +509,7 @@ describe("durableStreamRunner.attach", () => {
     });
 
     it("replays a failed run's custom docsUrl to a later attach, as the live failure carried it", async () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const runner = new DurableStreamRunner({ sql: () => harness.sql });
         const live = recordingSink();
@@ -523,15 +523,17 @@ describe("durableStreamRunner.attach", () => {
 
         const generation = chunksOf(live.events)[0]?.generation;
         const replayed = recordingSink();
+        const resumeIterator = vi.fn<() => AsyncGenerator<string>>(() => failing());
 
-        await runner.attach({ generation, iterator: () => failing(), runKey: "run-a", sinceChunk: 1, sink: replayed.sink });
+        await runner.attach({ generation, iterator: resumeIterator, runKey: "run-a", sinceChunk: 1, sink: replayed.sink });
 
+        expect(resumeIterator).not.toHaveBeenCalled();
         expect(live.events.at(-1)?.failure?.docsUrl).toBe("https://example.test/conflict");
         expect(replayed.events.at(-1)?.failure).toStrictEqual({ code: "CONFLICT", docsUrl: "https://example.test/conflict", message: "lost a race" });
     });
 
     it("replays a failure recorded before docs_url existed with the code's default link", async () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         const runner = new DurableStreamRunner({ sql: () => harness.sql });
         const live = recordingSink();
@@ -545,15 +547,17 @@ describe("durableStreamRunner.attach", () => {
         harness.sql.exec("UPDATE __stream_runs SET docs_url = NULL");
 
         const replayed = recordingSink();
+        const resumeIterator = vi.fn<() => AsyncGenerator<string>>(() => failing());
 
         await runner.attach({
             generation: chunksOf(live.events)[0]?.generation,
-            iterator: () => failing(),
+            iterator: resumeIterator,
             runKey: "run-a",
             sinceChunk: 1,
             sink: replayed.sink,
         });
 
+        expect(resumeIterator).not.toHaveBeenCalled();
         expect(replayed.events.at(-1)?.failure).toStrictEqual({
             code: "CONFLICT",
             docsUrl: resolveDocumentationUrl({ code: "CONFLICT" }),

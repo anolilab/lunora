@@ -146,7 +146,10 @@ does not need it, else pin the version you tested and say in the issue that it
 is not from the user's project. Pin the transitive ones (`@lunora/runtime` under
 `lunorash`, for one) under `overrides:` in the repro's `pnpm-workspace.yaml`,
 where pnpm reads them. Then install (`pnpm install`) and confirm with
-`pnpm ls --depth Infinity` that those versions resolved. A repro on other versions proves nothing about the user's.
+`pnpm ls --depth Infinity` that those versions resolved. For a bug that
+depends on how packages resolve (two copies of `@lunora/react`, say), matching
+versions is not enough: keep the workspace layout that produces it and check
+with `pnpm why` that the repro resolves the same instances. A repro on other versions proves nothing about the user's.
 If the bug may depend on the package manager (an install or resolution
 failure), build the repro with the user's manager and version instead: scaffold
 with `npm exec --package @lunora/cli@<version> -- lunora init …`, `yarn dlx -p
