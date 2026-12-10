@@ -38,9 +38,9 @@ issue. It never files anything without the user's explicit yes.
 - Search for an existing issue. The query leaves the machine, so build it only
   from the published error code and generic product words (`shardBy`,
   `useQuery`, `migrate`), never from the project's messages, names or paths.
-  If no such query fits, skip the search, tell the user, and leave the
-  "Searched for an existing issue" box below for them to tick once they have
-  searched themselves; the draft can still be approved and filed without it.
+  If no such query fits, skip the search and ask the user to search the
+  issues themselves: the "Searched for an existing issue" box is ticked, and
+  the issue filed, only once they have.
 
     ```bash
     gh issue list -R anolilab/lunora --state all --search 'CONFLICT shardBy'

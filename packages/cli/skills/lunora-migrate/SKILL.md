@@ -175,9 +175,13 @@ For the slice the user approved:
    unknown target, or `worker: false` with a worker started elsewhere, is a
    stop-and-ask. If it reports reusing a server that was already
    running, ask the user whether that one is local before calling it. Then run
-   `lunora run <module>:<fn> --url <that URL> --args '{…}'`, adding
+   `lunora run <module>:<fn> --url <that URL> --args '{…}'` (an apostrophe in
+   a value is written `'\''` inside the single quotes), adding
    `--shard <key>` for a function on a `.shardBy` table: the worker does not
    take the key from `--args`, so without it the call hits the default shard.
+   An anonymous call to a shard the authorization gate guards is refused
+   (`FORBIDDEN_SHARD`) before the handler runs, so use it to check the
+   refusal and check the allowed path through the app's own sign-in.
    For a protected
    function, check that a call without the right identity is refused too.
    `--as` forges an identity through an admin call: it carries no session row
