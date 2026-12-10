@@ -77,9 +77,11 @@ in the issue, since it is what the failing install would have resolved.
 Read the range as data (a `catalog:` reference through `pnpm-workspace.yaml`)
 and check that it holds only version characters (letters, digits, spaces and
 `.-+^~<>=|*`) before passing it, single-quoted, to
-`npm view '@lunora/cli@<range>' version --json`; it prints one version or an
-array of them, so take the highest. If the range fails the check or matches
-no release, stop and ask. Run them in the workspace package where the bug happens (each one, if it spans
+`npm view '@lunora/cli@<range>' version --json`, run from a new empty temp
+directory so the checkout's `.npmrc` is not read. It prints one version or an
+array of them; take the one npm would install: the `latest` tag (`npm view
+@lunora/cli dist-tags.latest`) when the range allows it, else the highest. If
+the range fails the check or matches no release, stop and ask. Run them in the workspace package where the bug happens (each one, if it spans
 several). Take versions from what is installed (`pnpm ls`, `npm ls`, the
 lockfile), not from `package.json` ranges or `catalog:` references. For the OS, use
 `uname -srm` on macOS and Linux, or `cmd.exe //c ver` in Git Bash on Windows. Note the package

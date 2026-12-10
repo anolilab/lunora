@@ -114,18 +114,8 @@ const mergeManagedFile = (bundled: string, existing: string): string | undefined
     return bundled.slice(0, managedPartEnd(bundled) ?? bundled.length) + existing.slice(existingEnd);
 };
 
-/**
- * Refresh the managed part of an existing `to` from `from`, returning whether it was rewritten. Only
- * a bundled file that carries {@link MANAGED_END_MARKER} is touched; an existing one without the
- * marker, or something other than a file at its path, is reported in `warnings` and left as it is.
- */
-const refreshManagedFile = (from: string, to: string, warnings: string[]): boolean => {
-    const bundled = readFileSync(from, "utf8");
-
-    if (managedPartEnd(bundled) === undefined) {
-        return false;
-    }
-
+/** Merge `bundled`'s managed part into the file at `to`; filesystem errors propagate to {@link refreshManagedFile}. */
+const rewriteManagedPart = (bundled: string, to: string, warnings: string[]): boolean => {
     if (!statSync(to).isFile()) {
         warnings.push(`${to} is not a file, so it was left as it is.`);
 
@@ -147,15 +137,31 @@ const refreshManagedFile = (from: string, to: string, warnings: string[]): boole
         return false;
     }
 
+    writeFileSync(to, merged);
+
+    return true;
+};
+
+/**
+ * Refresh the managed part of an existing `to` from `from`, returning whether it was rewritten. Only
+ * a bundled file that carries {@link MANAGED_END_MARKER} is touched; an existing one without the
+ * marker, something other than a file at its path, or one that cannot be read or written is reported
+ * in `warnings` and left as it is, so one bad file does not stop the other skills from installing.
+ */
+const refreshManagedFile = (from: string, to: string, warnings: string[]): boolean => {
+    const bundled = readFileSync(from, "utf8");
+
+    if (managedPartEnd(bundled) === undefined) {
+        return false;
+    }
+
     try {
-        writeFileSync(to, merged);
+        return rewriteManagedPart(bundled, to, warnings);
     } catch (error) {
         warnings.push(`${to} could not be refreshed (${error instanceof Error ? error.message : String(error)}), so it was left as it is.`);
 
         return false;
     }
-
-    return true;
 };
 
 /**

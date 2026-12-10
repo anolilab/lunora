@@ -1,9 +1,9 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { LUNORA_SKILL_NAMES } from "@lunora/config";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { listBundledSkills, MANAGED_END_MARKER, resolveBundledSkillsDirectory, runRulesCheck, runRulesInstall } from "../../src/commands/rules/handler";
 import type { Logger } from "../../src/util/logger";
@@ -20,6 +20,31 @@ const captureLogger = (): { logger: Logger; messages: string[] } => {
     };
 };
 
+// Permission bits do not stop a root test runner, so a refused read or write is injected per path.
+const refused = vi.hoisted(() => {
+    return { reads: new Set<string>(), writes: new Set<string>() };
+});
+
+vi.mock(import("node:fs"), async (importOriginal) => {
+    const actual = await importOriginal();
+    const refuse = (path: unknown): never => {
+        throw Object.assign(new Error(`EACCES: permission denied, open '${String(path)}'`), { code: "EACCES" });
+    };
+
+    return {
+        ...actual,
+        readFileSync: ((...args: Parameters<typeof actual.readFileSync>) =>
+            refused.reads.has(String(args[0])) ? refuse(args[0]) : actual.readFileSync(...args)) as typeof actual.readFileSync,
+        writeFileSync: (...args: Parameters<typeof actual.writeFileSync>): void => {
+            if (refused.writes.has(String(args[0]))) {
+                refuse(args[0]);
+            }
+
+            actual.writeFileSync(...args);
+        },
+    };
+});
+
 let workdir: string;
 
 describe("lunora rules", () => {
@@ -28,6 +53,8 @@ describe("lunora rules", () => {
     });
 
     afterEach(() => {
+        refused.reads.clear();
+        refused.writes.clear();
         rmSync(workdir, { force: true, recursive: true });
     });
 
@@ -192,7 +219,7 @@ describe("lunora rules", () => {
         expect(messages.some((message) => message.includes("predates the managed block") && message.includes("delete the file"))).toBe(true);
     });
 
-    it("install warns about a stale router it cannot write and still installs the other skills", () => {
+    it.each(["reads", "writes"] as const)("install warns about a stale router whose %s fail and still installs the other skills", (refusedAccess) => {
         expect.assertions(3);
 
         const routerFile = join(workdir, ".agents", "skills", "lunora", "SKILL.md");
@@ -200,10 +227,12 @@ describe("lunora rules", () => {
 
         mkdirSync(join(workdir, ".agents", "skills", "lunora"), { recursive: true });
         writeFileSync(routerFile, stale, "utf8");
-        chmodSync(routerFile, 0o444);
+        refused[refusedAccess].add(routerFile);
 
         const { logger, messages } = captureLogger();
         const result = runRulesInstall({ cwd: workdir, logger });
+
+        refused[refusedAccess].clear();
 
         expect(readFileSync(routerFile, "utf8")).toBe(stale);
         expect(result.installed).toContain("lunora-migrate");

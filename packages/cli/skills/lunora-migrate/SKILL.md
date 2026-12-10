@@ -30,8 +30,8 @@ re-keying a table in an app that is already on Lunora is
 - **Ask before changing anything.** Steps 1 to 3 only read, on whatever branch
   the user is on. Nothing is written, and no branch is created, until the user
   has approved the plan.
-- **No live credentials near project tooling.** Switching branches (git
-  hooks), `lunora init`, installing, `lunora codegen`, `lunora verify` and
+- **No live credentials near project tooling.** Switching branches and
+  committing (git hooks), `lunora init`, installing, `lunora codegen`, `lunora verify` and
   the dev server run code the checkout chooses (hooks, a pinned
   package-manager binary and its plugins, lifecycle and codegen scripts, the
   type checker), and no flag rules all of it out. That code reads your
