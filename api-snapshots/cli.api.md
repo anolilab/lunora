@@ -311,6 +311,7 @@ interface ExportCommandOptions {
     fetchImpl?: StreamingFetchLike;
     format?: OutputFormat;
     logger: Logger;
+    missingUrlHint?: string;
     out?: string;
     prod?: boolean;
     tables?: string;
@@ -356,6 +357,7 @@ interface ImportCommandOptions {
     format?: OutputFormat;
     from?: ImportSourceName;
     logger: Logger;
+    missingUrlHint?: string;
     mode?: ImportMode;
     prod?: boolean;
     scan?: boolean;
