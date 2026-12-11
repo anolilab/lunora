@@ -2291,9 +2291,9 @@ class LunoraClient {
      * refusals the shard does report: `NOT_IMPLEMENTED` for a topic its delivery
      * mode cannot serve, also handed to a listener that joins the topic after it, and
      * `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper
-     * authorizations (one per distinct join or send of a topic, so joining and sending
-     * to one topic take two; a reconnect resets them), which every topic on that
-     * shard receives. Joins past the 64-topic
+     * authorizations (one per distinct topic joined and per distinct non-room topic
+     * sent to; a room send is authorized on each message and takes none; a reconnect
+     * resets them), which every topic on that shard receives. Joins past the 64-topic
      * membership limit are dropped without an error.
      *
      * Not available on a `crossTabSync` FOLLOWER tab — whisper frames are not

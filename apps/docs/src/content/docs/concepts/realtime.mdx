@@ -273,7 +273,8 @@ Pass `whisperSubscribe(topic, handler, { onError })`, or `onError` to
 
 Three ceilings worth knowing. The verdict is memoised per socket, action and
 topic, so revoking access does not evict a member already joined — they keep
-receiving until the socket closes or the Durable Object hibernates. That memo is
+receiving until the socket closes or the Durable Object hibernates. A room send is
+the exception: it runs the authorizer on every message and is not memoised. The memo is
 capped at **256 distinct topic/action pairs per socket**, because the authorizer
 is a query and a client naming a fresh topic on every frame would otherwise run
 one per name: past the cap the socket is refused with `TOO_MANY_WHISPER_TOPICS`
