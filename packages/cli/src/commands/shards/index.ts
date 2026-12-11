@@ -27,7 +27,7 @@ const shardsCommand: Command = {
         { description: "Comma-separated .shardBy() tables (default: all of them)", name: "tables", type: String },
         { description: "Report what would be pruned without changing the registry", name: "dry-run", type: Boolean },
         OUTPUT_FORMAT_OPTION,
-        { description: "Target production: the --url, else the Worker linked with `lunora link`", name: "prod", type: Boolean },
+        { description: "Target production: --url, else the production link from `lunora link` (unscoped or --env production)", name: "prod", type: Boolean },
         { description: "Worker URL (defaults to the running dev server)", name: "url", type: String },
         { description: "Admin bearer token (or LUNORA_ADMIN_TOKEN)", name: "token", type: String },
     ],

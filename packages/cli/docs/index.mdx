@@ -1204,7 +1204,9 @@ Once linked, `lunora run`, `lunora logs`, and `lunora deploy --migrate` resolve
 the worker from the link automatically. The bulk / destructive commands
 (`export`, `import`, `migrate`, `backup`, `seed`, `insights`) use the link only
 under `--prod`, so a production link never silently becomes the target of an
-unguarded write. The link carries only public identifiers, never secrets.
+unguarded write. Only an unscoped link or one made with `--env production`
+counts there; a link for another environment, such as `--env staging`, needs
+`--url`. The link carries only public identifiers, never secrets.
 
 ### Calling a function that requires a signed-in user
 
@@ -1724,7 +1726,8 @@ lunora insights --format json        # raw report
 lunora insights --prod --url https://app.example.com --token $LUNORA_ADMIN_TOKEN
 ```
 
-Targeting production takes `--url`, or the Worker linked with `lunora link`. See
+Targeting production takes `--url`, or `--prod` with a production link (see
+[`lunora link`](#lunora-link)). See
 [Sharding](/docs/concepts/sharding) for what to do about a write-conflict
 hot-spot, and [Performance](/docs/concepts/observability) for the latency side.
 
@@ -1969,8 +1972,9 @@ Seeding respects foreign keys: naming one table with `--table` also seeds the
 tables it references. A required foreign key with no row to point at fails the
 run with the column named; `--allow-orphans` gives it a dangling id instead.
 `--batch-size` (default 500) sets rows per HTTP request.
-Targeting a non-local worker needs `--prod` plus `--url` or a production link, and prompts
-unless you pass `--yes`; prefer `LUNORA_ADMIN_TOKEN` over `--token`, which is
+A non-local worker is chosen by `--url`, with or without `--prod`, or by `--prod`
+with a production link. Inserting into one prompts, and a run without a terminal
+must pass `--yes`; prefer `LUNORA_ADMIN_TOKEN` over `--token`, which is
 visible to other local processes through the process table. See
 [@lunora/seed](/docs/packages/seed) for using the same generator inside tests.
 

@@ -474,7 +474,7 @@ lunora migrate status backfill-read-by         # per-shard run-state
 | `--steps`             | Cap on batches processed this invocation (the runner's `maxBatches`). The run stays resumable.                    |
 | `--url`               | Worker URL (defaults to `http://localhost:8787`).                                                                 |
 | `--token`             | Admin bearer token. Falls back to `LUNORA_ADMIN_TOKEN`.                                                           |
-| `--prod`              | Target production: the `--url`, else the Worker linked with `lunora link`.                                        |
+| `--prod`              | Target production: `--url`, else the production link (unscoped or `--env production`).                            |
 | `--yes`               | Required alongside `--prod` for `up`/`down`, and for any `apply` against a non-local worker; confirms the target. |
 | `--allow-destructive` | `apply` only: confirms a file that drops, renames, truncates or replaces data. Separate from `--yes`.             |
 

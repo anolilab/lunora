@@ -43,6 +43,16 @@ const execute: CommandHandler<ImportOptions> = defineHandler<ImportOptions, Impo
         return { code: EXIT_CODE.USAGE, error };
     }
 
+    const url = resolveProductionWorkerUrl({ cwd, prod: options.prod === true, url: options.url });
+
+    if (options.prod === true && url === undefined) {
+        const error = "--prod needs --url or a project linked to production with `lunora link` (refusing to import to the implicit localhost worker)";
+
+        logger.error(error);
+
+        return { code: EXIT_CODE.USAGE, error };
+    }
+
     return runImportCommand({
         batchSize: options.batchSize,
         cwd,
@@ -57,7 +67,7 @@ const execute: CommandHandler<ImportOptions> = defineHandler<ImportOptions, Impo
         storageDir: options.storageDir,
         table: options.table,
         token: options.token,
-        url: resolveProductionWorkerUrl({ cwd, prod: options.prod === true, url: options.url }),
+        url,
         verify: options.verify === true,
         withStorage: options.withStorage === true,
         yes: options.yes === true,

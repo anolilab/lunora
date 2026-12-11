@@ -20,7 +20,7 @@ const exportCommand: Command = {
         { description: "Output file path (`-` for stdout, default)", name: "out", type: String },
         { description: "Comma-separated table allowlist", name: "tables", type: String },
         { ...OUTPUT_FORMAT_OPTION, description: "Output format: pretty (default) or json — json needs --out <file>, since stdout carries the NDJSON" },
-        { description: "Target production: the --url, else the Worker linked with `lunora link`", name: "prod", type: Boolean },
+        { description: "Target production: --url, else the production link from `lunora link` (unscoped or --env production)", name: "prod", type: Boolean },
         { description: "Worker URL (default http://localhost:8787)", name: "url", type: String },
         {
             description: "Admin bearer token (prefer LUNORA_ADMIN_TOKEN; --token is visible to other local processes via the process table)",

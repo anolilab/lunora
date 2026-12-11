@@ -26,7 +26,7 @@ const adminTokenCommand: Command = {
         { description: "For `create` — days until the token expires (default: never)", name: "expires-days", type: Number },
         { description: "For `create` — a scope the token gets, comma-separated: `migrations` runs additive SQL migrations", name: "scope", type: String },
         OUTPUT_FORMAT_OPTION,
-        { description: "Target production: the --url, else the Worker linked with `lunora link`", name: "prod", type: Boolean },
+        { description: "Target production: --url, else the production link from `lunora link` (unscoped or --env production)", name: "prod", type: Boolean },
         { description: "Worker URL (defaults to the running dev server)", name: "url", type: String },
         { description: "Root admin bearer token (or LUNORA_ADMIN_TOKEN); a named token cannot manage tokens", name: "token", type: String },
     ],

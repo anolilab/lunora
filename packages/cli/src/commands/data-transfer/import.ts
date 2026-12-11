@@ -187,7 +187,7 @@ interface ImportRequest {
  */
 const resolveImportRequest = async (options: ImportCommandOptions): Promise<ImportRequest | Refusal> => {
     if (options.prod && options.url === undefined) {
-        options.logger.error("--prod needs --url or a project linked to production with `lunora link` (refusing to import to the implicit localhost worker)");
+        options.logger.error("--prod needs a Worker url (refusing to import to the implicit localhost worker)");
 
         return { refused: EXIT_CODE.USAGE };
     }

@@ -304,7 +304,7 @@ interface ExportRequest {
  */
 const resolveExportRequest = (options: ExportCommandOptions): ExportRequest | Refusal => {
     if (options.prod && options.url === undefined) {
-        options.logger.error("--prod needs --url or a project linked to production with `lunora link` (refusing to export from the implicit localhost worker)");
+        options.logger.error("--prod needs a Worker url (refusing to export from the implicit localhost worker)");
 
         return { refused: EXIT_CODE.USAGE };
     }

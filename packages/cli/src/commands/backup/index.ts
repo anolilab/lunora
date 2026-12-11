@@ -43,7 +43,7 @@ const backupCommand: Command = {
         { description: "pitr: perform a restore instead of just reading the bookmark", name: "restore", type: Boolean },
         { description: "pitr --restore: restart the shard now so recovery applies immediately", name: "restart", type: Boolean },
         { description: "pitr: target shard key (default: root shard)", name: "shard", type: String },
-        { description: "Target production: the --url, else the Worker linked with `lunora link`", name: "prod", type: Boolean },
+        { description: "Target production: --url, else the production link from `lunora link` (unscoped or --env production)", name: "prod", type: Boolean },
         { description: "Confirm a destructive step without prompting: a production pitr --restore, or backup prune", name: "yes", type: Boolean },
         { description: "Worker URL (default http://localhost:8787)", name: "url", type: String },
         {
