@@ -1266,7 +1266,12 @@ class LunoraClient {
       final current = _send;
 
       if (current != null && emptied && generation != _attachGeneration) {
-        current(buildWhisperUnsubscribeFrame(topic));
+        try {
+          current(buildWhisperUnsubscribeFrame(topic));
+        } on Object {
+          // Secondary to the join's own failure, which is what the caller gets. Nothing else
+          // runs while this writes, so no listener can join the topic before it lands.
+        }
       } else if (current != null && registration != null && _whisperListeners.containsKey(topic) && _whisperJoined[topic] != _attachGeneration) {
         try {
           _writeWhisperJoin(topic, current, _attachGeneration, null);

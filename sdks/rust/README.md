@@ -83,7 +83,7 @@ ticket. A caller that still writes its own `connect` now opens the socket with t
 that line. `build_connect_frame` is the builder `attach_socket` uses; it stays public for the
 golden tests. `attach_socket` returns the socket's `SocketId`: a reader that passes it with each
 frame to `handle_socket_frame` keeps a whisper topic refusal read after the socket was replaced
-from reaching the topic's later listeners.
+from reaching any listener.
 
 `detach_socket(close_code, reason)` ends the channel. Pass the close frame's code and reason,
 or `None` for a close that sent no frame. It notifies the `on_token_expired` listeners on a

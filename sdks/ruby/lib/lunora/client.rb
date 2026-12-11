@@ -1501,7 +1501,7 @@ module Lunora
          !id.nil? && @whispers.key?(topic) && @whisper_joined[topic] != @attach_generation]
       end
       if current && leave
-        current.call(Lunora.build_whisper_unsubscribe_frame(topic))
+        leave_after_failed_join(topic, current, current_generation)
       elsif current && rejoin
         begin
           write_whisper_join(topic, current, current_generation, nil)
@@ -1512,6 +1512,29 @@ module Lunora
         end
       end
       raise e
+    end
+
+    # Leave +topic+ on the socket of attach +generation+ after a failed join emptied it.
+    # The leave is secondary to the join's own failure, which is what the caller gets, so
+    # its error is dropped. It is sent with the lock released, so another listener can join
+    # the topic on this socket before it lands and lose its membership to it: the topic is
+    # joined again then, so the last frame sent for it matches its listeners.
+    def leave_after_failed_join(topic, sender, generation)
+      begin
+        sender.call(Lunora.build_whisper_unsubscribe_frame(topic))
+      rescue StandardError
+        nil
+      end
+      rejoin = @mutex.synchronize { @whispers.key?(topic) && @attach_generation == generation && @send.equal?(sender) }
+      return unless rejoin
+
+      begin
+        write_whisper_join(topic, sender, generation, nil)
+      rescue StandardError
+        # Best effort, as the leave: a socket that refuses this send too is rejoined by
+        # the next attach.
+        nil
+      end
     end
 
     # A fresh copy of the refusal the attached socket gave +topic+, or nil. Runs with

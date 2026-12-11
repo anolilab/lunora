@@ -304,22 +304,20 @@ extension ConformanceTests {
         XCTAssertTrue(rejoinedErrors.isEmpty, "a refusal is forgotten once its topic is left")
     }
 
-    func testARefusalReadFromAReplacedSocketIsNotKept() throws {
-        let client = LunoraClient(url: "https://app.example")
-        var firstErrors: [String?] = []
-        var lateErrors: [String?] = []
-        let ignore: (Any) -> Void = { _ in }
+    func testARefusalReadFromAReplacedSocketReachesNobody() throws {
+        for code in ["NOT_IMPLEMENTED", "TOO_MANY_WHISPER_TOPICS"] {
+            let client = LunoraClient(url: "https://app.example")
+            var heard: [String?] = []
+            let ignore: (Any) -> Void = { _ in }
 
-        _ = client.whisperSubscribe("cursors", ignore) { firstErrors.append($0.code) }
-        let oldSocket = client.attachSocket { _ in }
-        client.attachSocket { _ in }
-        _ = oldSocket(
-            #"{"code":"NOT_IMPLEMENTED","error":{"code":"NOT_IMPLEMENTED","message":"unsupported"},"topic":"cursors","type":"error"}"#
-        )
-        _ = client.whisperSubscribe("cursors", ignore) { lateErrors.append($0.code) }
+            _ = client.whisperSubscribe("cursors", ignore) { heard.append($0.code) }
+            let oldSocket = client.attachSocket { _ in }
+            client.attachSocket { _ in }
+            _ = oldSocket(#"{"error":{"code":"\#(code)","message":"refused"},"topic":"cursors","type":"error"}"#)
+            _ = client.whisperSubscribe("cursors", ignore) { heard.append($0.code) }
 
-        XCTAssertEqual(firstErrors, ["NOT_IMPLEMENTED"])
-        XCTAssertTrue(lateErrors.isEmpty, "a replaced socket's refusal is not kept")
+            XCTAssertTrue(heard.isEmpty, "a replaced socket's \(code) reaches no listener, got \(heard)")
+        }
     }
 
     func testOnlyNotImplementedIsATopicVerdict() throws {

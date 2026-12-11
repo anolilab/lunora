@@ -93,8 +93,8 @@ socket calls `attach_socket(send, context=None)`, which sends `connect` (with th
 optional connection `context`) and then joins the whisper topics; it does not resend
 subscriptions, so call `resend_subscriptions()` after it when you need them. It returns
 that socket's frame handler: feed the socket's frames to it rather than to `handle_frame`,
-so a whisper topic refusal read after the socket was replaced is not kept for the topic's
-later listeners.
+so a whisper topic refusal read after the socket was replaced reaches no listener and is
+not kept.
 
 `resend_subscriptions()` sends at most three query subscriptions at once, as the
 reference client does, so a reconnect does not land every query on the shard in one

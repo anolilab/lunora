@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import traceback
 import unittest
 from functools import partial
 from urllib.parse import parse_qs, urlsplit
@@ -251,19 +252,19 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         self.assertEqual(failed_errors, [])
         self.assertEqual([error.code for error in joined_errors], ["NOT_IMPLEMENTED"])
 
-    def test_a_refusal_read_from_a_replaced_socket_is_not_kept(self):
-        client = _client()
-        first_errors: list = []
-        late_errors: list = []
-        client.whisper_subscribe("cursors", lambda _value: None, first_errors.append)
-        old_socket = client.attach_socket(lambda _frame: None)
-        client.attach_socket(lambda _frame: None)
+    def test_a_refusal_read_from_a_replaced_socket_reaches_nobody(self):
+        for code in ("NOT_IMPLEMENTED", "TOO_MANY_WHISPER_TOPICS"):
+            with self.subTest(code=code):
+                client = _client()
+                heard: list = []
+                client.whisper_subscribe("cursors", lambda _value: None, heard.append)
+                old_socket = client.attach_socket(lambda _frame: None)
+                client.attach_socket(lambda _frame: None)
 
-        old_socket({"code": "NOT_IMPLEMENTED", "error": {"code": "NOT_IMPLEMENTED", "message": "unsupported"}, "topic": "cursors", "type": "error"})
-        client.whisper_subscribe("cursors", lambda _value: None, late_errors.append)
+                old_socket({"error": {"code": code, "message": "refused"}, "topic": "cursors", "type": "error"})
+                client.whisper_subscribe("cursors", lambda _value: None, heard.append)
 
-        self.assertEqual([error.code for error in first_errors], ["NOT_IMPLEMENTED"])
-        self.assertEqual(late_errors, [])
+                self.assertEqual(heard, [])
 
     def test_only_not_implemented_is_a_topic_verdict(self):
         client = _client()
@@ -313,6 +314,53 @@ class TestSocketSessionBehaviour(unittest.TestCase):
 
         self.assertEqual([frame["type"] for frame in replacement], ["connect", "whisper_subscribe", "whisper_unsubscribe"])
         self.assertEqual(replacement[-1], {"topic": "cursors", "type": "whisper_unsubscribe"})
+
+    def test_a_failed_join_rejoins_a_topic_joined_again_before_its_leave_was_written(self):
+        client = _client()
+        replacement: list = []
+
+        def replacing(frame: dict) -> None:
+            # Another listener joins after the failed join rolled back and before its leave is written.
+            if frame["type"] == "whisper_unsubscribe" and not any(sent["type"] == "whisper_unsubscribe" for sent in replacement):
+                client.whisper_subscribe("cursors", lambda _value: None)
+            replacement.append(frame)
+
+        def failing(frame: dict) -> None:
+            if frame["type"] == "whisper_subscribe":
+                client.attach_socket(replacing)
+                raise OSError("socket closed")
+
+        client.attach_socket(failing)
+        with self.assertRaises(OSError):
+            client.whisper_subscribe("cursors", lambda _value: None)
+
+        self.assertEqual(
+            [frame["type"] for frame in replacement],
+            ["connect", "whisper_subscribe", "whisper_subscribe", "whisper_unsubscribe", "whisper_subscribe"],
+        )
+        self.assertEqual(replacement[-1], {"topic": "cursors", "type": "whisper_subscribe"})
+
+    def test_a_failed_leave_after_a_failed_join_raises_the_join_error(self):
+        client = _client()
+
+        def replacing(frame: dict) -> None:
+            if frame["type"] == "whisper_unsubscribe":
+                raise ValueError("leave failed")
+
+        def failing(frame: dict) -> None:
+            if frame["type"] == "whisper_subscribe":
+                client.attach_socket(replacing)
+                raise OSError("join failed")
+
+        client.attach_socket(failing)
+        try:
+            client.whisper_subscribe("cursors", lambda _value: None)
+        except OSError as raised:
+            # Its own traceback, down to the sender that raised it.
+            self.assertEqual(str(raised), "join failed")
+            self.assertEqual(traceback.extract_tb(raised.__traceback__)[-1].name, "failing")
+        else:
+            self.fail("the failed join must reach the caller")
 
     def test_a_failed_join_is_retried_for_a_listener_that_joined_while_it_was_written(self):
         client = _client()

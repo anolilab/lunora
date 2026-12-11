@@ -362,6 +362,63 @@ void caseFailedJoinLeavesTheTopicAReplacementRejoined() {
   equals(canonical(replacement.last), canonical(LunoraClient.buildWhisperUnsubscribeFrame('cursors')), 'the leave names the topic');
 }
 
+/// A join that throws after the sender attached a replacement socket whose leave
+/// throws too reaches the caller with its own error and stack: the leave is
+/// secondary.
+void caseFailedLeaveAfterAFailedJoinRethrowsTheJoinError() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+
+  client.attachSocket((frame) {
+    if (frame['type'] == 'whisper_subscribe') {
+      client.attachSocket((sent) {
+        if (sent['type'] == 'whisper_unsubscribe') {
+          throw ArgumentError('leave failed');
+        }
+      });
+
+      throw StateError('join failed');
+    }
+  });
+
+  Object? thrown;
+  StackTrace? stack;
+
+  try {
+    client.whisperSubscribe('cursors', (_) {});
+  } on Object catch (error, trace) {
+    thrown = error;
+    stack = trace;
+  }
+
+  check(thrown is StateError && thrown.message == 'join failed', 'the join error reaches the caller, got $thrown');
+  check('$stack'.contains('caseFailedLeaveAfterAFailedJoinRethrowsTheJoinError'), "it keeps the sender's stack");
+}
+
+/// A refusal read from a socket a later attach has replaced reaches no listener,
+/// for either whisper code, and is not kept for one that joins afterwards.
+void caseRefusalFromAReplacedSocketReachesNobody() {
+  for (final code in <String>['NOT_IMPLEMENTED', 'TOO_MANY_WHISPER_TOPICS']) {
+    final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+    final heard = <String?>[];
+
+    client.whisperSubscribe('cursors', (_) {}, onError: (error) => heard.add(error.code));
+
+    final oldSocket = client.attachSocket((_) {});
+
+    client.attachSocket((_) {});
+    oldSocket(
+      jsonEncode(<String, Object?>{
+        'error': <String, Object?>{'code': code, 'message': 'refused'},
+        'topic': 'cursors',
+        'type': 'error',
+      }),
+    );
+    client.whisperSubscribe('cursors', (_) {}, onError: (error) => heard.add(error.code));
+
+    check(heard.isEmpty, "a replaced socket's $code reaches no listener, got $heard");
+  }
+}
+
 /// A join that throws after a second listener joined the topic while it was
 /// written is sent again: that listener sent no join of its own.
 void caseFailedJoinIsRetriedForAListenerThatJoinedDuringIt() {

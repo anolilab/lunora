@@ -31,7 +31,9 @@ final class SocketSessionTest {
         failedJoinTakesItsRegistrationWithIt();
         joinThrowingACheckedExceptionTakesItsRegistrationWithIt();
         failedJoinLeavesTheTopicAReplacementRejoined();
-        refusalFromAReplacedSocketIsNotKept();
+        refusalFromAReplacedSocketReachesNobody();
+        refusalDeliveredDuringTheJoinWriteIsKept();
+        attachSocketKeepsItsVoidDescriptor();
         onlyNotImplementedIsATopicVerdict();
         topicCapRefusalReachesEveryTopicUntilItIsLeft();
         throwingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame();
@@ -596,29 +598,88 @@ final class SocketSessionTest {
     }
 
     /**
-     * A refusal read from a socket a later attach has replaced reaches the topic's listeners but is
-     * not kept for one that joins afterwards: the replacement answers for itself.
+     * A refusal read from a socket a later attach has replaced reaches no listener, for either
+     * whisper code, and is not kept for one that joins afterwards: the listeners registered by then
+     * belong to the replacement, which answers for itself.
      */
-    private static void refusalFromAReplacedSocketIsNotKept() {
+    private static void refusalFromAReplacedSocketReachesNobody() {
+        for (String code : List.of("NOT_IMPLEMENTED", "TOO_MANY_WHISPER_TOPICS")) {
+            Client client = new Client("https://app.example", null);
+            List<String> heard = new ArrayList<>();
+
+            client.clientId = "client-test";
+            client.whisperSubscribe("cursors", value -> {}, error -> heard.add(error.code()));
+            Client.FrameHandler oldSocket = client.attachSocketHandler(frame -> {}, null);
+            client.attachSocket(frame -> {}, null);
+            oldSocket.handle(
+                    "{\"error\":{\"code\":\""
+                            + code
+                            + "\",\"message\":\"refused\"},"
+                            + "\"topic\":\"cursors\",\"type\":\"error\"}");
+            client.whisperSubscribe("cursors", value -> {}, error -> heard.add(error.code()));
+
+            check(
+                    heard.isEmpty(),
+                    "a replaced socket's " + code + " must reach no listener, got " + heard);
+        }
+    }
+
+    /**
+     * {@code attachSocket} keeps the {@code void} descriptor callers compiled against: a return
+     * type is part of the JVM method descriptor, so changing it fails them with NoSuchMethodError.
+     * The per-socket handler has a method of its own.
+     */
+    private static void attachSocketKeepsItsVoidDescriptor() {
+        try {
+            check(
+                    Client.class
+                                    .getMethod("attachSocket", Client.FrameSender.class, Map.class)
+                                    .getReturnType()
+                            == void.class,
+                    "attachSocket must keep returning void");
+            check(
+                    Client.class
+                                    .getMethod(
+                                            "attachSocketHandler",
+                                            Client.FrameSender.class,
+                                            Map.class)
+                                    .getReturnType()
+                            == Client.FrameHandler.class,
+                    "attachSocketHandler must return the socket's FrameHandler");
+        } catch (NoSuchMethodException missing) {
+            throw new AssertionError("attach method missing: " + missing.getMessage(), missing);
+        }
+    }
+
+    /**
+     * A sender can hand the client the shard's answer to a join before the write returns. That
+     * refusal reaches the joining listener once and is kept for the topic's later listeners.
+     */
+    private static void refusalDeliveredDuringTheJoinWriteIsKept() {
         Client client = new Client("https://app.example", null);
         List<String> firstErrors = new ArrayList<>();
         List<String> lateErrors = new ArrayList<>();
 
         client.clientId = "client-test";
+        client.attachSocket(
+                frame -> {
+                    if ("whisper_subscribe".equals(frame.get("type"))) {
+                        client.handleFrame(
+                                "{\"code\":\"NOT_IMPLEMENTED\",\"error\":{\"code\":"
+                                        + "\"NOT_IMPLEMENTED\",\"message\":\"unsupported\"},"
+                                        + "\"topic\":\"cursors\",\"type\":\"error\"}");
+                    }
+                },
+                null);
         client.whisperSubscribe("cursors", value -> {}, error -> firstErrors.add(error.code()));
-        Client.FrameHandler oldSocket = client.attachSocket(frame -> {}, null);
-        client.attachSocket(frame -> {}, null);
-        oldSocket.handle(
-                "{\"code\":\"NOT_IMPLEMENTED\",\"error\":{\"code\":\"NOT_IMPLEMENTED\","
-                        + "\"message\":\"unsupported\"},\"topic\":\"cursors\",\"type\":\"error\"}");
         client.whisperSubscribe("cursors", value -> {}, error -> lateErrors.add(error.code()));
 
         check(
                 firstErrors.equals(List.of("NOT_IMPLEMENTED")),
-                "the joined listener must hear the refusal, got " + firstErrors);
+                "the joining listener must hear the refusal once, got " + firstErrors);
         check(
-                lateErrors.isEmpty(),
-                "a replaced socket's refusal must not be kept, got " + lateErrors);
+                lateErrors.equals(List.of("NOT_IMPLEMENTED")),
+                "a later listener must hear the refusal, got " + lateErrors);
     }
 
     /**

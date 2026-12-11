@@ -209,6 +209,8 @@ Future<void> main() async {
   await run(caseTopicRefusalReachesALaterListenerUntilTheTopicIsLeft);
   await run(caseFailedJoinTakesItsRegistrationWithIt);
   await run(caseFailedJoinLeavesTheTopicAReplacementRejoined);
+  await run(caseFailedLeaveAfterAFailedJoinRethrowsTheJoinError);
+  await run(caseRefusalFromAReplacedSocketReachesNobody);
   await run(caseFailedJoinIsRetriedForAListenerThatJoinedDuringIt);
   await run(caseOnlyNotImplementedIsATopicVerdict);
   await run(caseTopicCapRefusalReachesEveryTopicUntilItIsLeft);

@@ -360,23 +360,24 @@ pub fn the_topic_cap_refusal_reaches_every_topic_until_it_is_left() {
     assert!(typing.lock().expect("errors").is_empty(), "a left topic's on_error is gone");
 }
 
-/// A refusal read from a socket a later attach has replaced reaches the topic's listeners but is
-/// not kept for one that joins afterwards: the replacement answers for itself.
-pub fn a_refusal_read_from_a_replaced_socket_is_not_kept() {
-    let mut client = Client::new("https://app.example", None);
-    let sent = Arc::new(Mutex::new(Vec::new()));
-    let first = Arc::new(Mutex::new(Vec::new()));
-    let late = Arc::new(Mutex::new(Vec::new()));
-    let refusal = json!({ "code": "NOT_IMPLEMENTED", "error": { "code": "NOT_IMPLEMENTED", "message": "unsupported" }, "topic": "cursors", "type": "error" });
+/// A refusal read from a socket a later attach has replaced reaches no listener, for either
+/// whisper code, and is not kept for one that joins afterwards: the listeners registered by then
+/// belong to the replacement, which answers for itself.
+pub fn a_refusal_read_from_a_replaced_socket_reaches_nobody() {
+    for code in ["NOT_IMPLEMENTED", "TOO_MANY_WHISPER_TOPICS"] {
+        let mut client = Client::new("https://app.example", None);
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let refusal = json!({ "error": { "code": code, "message": "refused" }, "topic": "cursors", "type": "error" });
 
-    client.whisper_subscribe("cursors", Box::new(|_value: &WireValue| {}), recording_errors(&first));
-    let old_socket = client.attach_socket(recording_sender(&sent), None);
-    client.attach_socket(recording_sender(&sent), None);
-    client.handle_socket_frame(old_socket, &refusal.to_string()).expect("frame");
-    client.whisper_subscribe("cursors", Box::new(|_value: &WireValue| {}), recording_errors(&late));
+        client.whisper_subscribe("cursors", Box::new(|_value: &WireValue| {}), recording_errors(&heard));
+        let old_socket = client.attach_socket(recording_sender(&sent), None);
+        client.attach_socket(recording_sender(&sent), None);
+        client.handle_socket_frame(old_socket, &refusal.to_string()).expect("frame");
+        client.whisper_subscribe("cursors", Box::new(|_value: &WireValue| {}), recording_errors(&heard));
 
-    assert_eq!(*first.lock().expect("errors"), vec![Some("NOT_IMPLEMENTED".to_string())]);
-    assert!(late.lock().expect("errors").is_empty(), "a replaced socket's refusal is not kept");
+        assert!(heard.lock().expect("errors").is_empty(), "a replaced socket's {code} reaches no listener");
+    }
 }
 
 /// Only `NOT_IMPLEMENTED` is a verdict on the topic a frame names. The cap refusal reaches every

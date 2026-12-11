@@ -591,9 +591,9 @@ class LunoraClient:
         silently accumulating a queue that will never flush. Opt out with
         ``OfflineQueue(queue_before_first_connect=True)``.
 
-        Returns this socket's frame handler: :meth:`handle_frame`, except that a topic refusal
-        it reads once a later attach or a detach has replaced the socket is not kept for the
-        topic's later listeners. Feed this socket's frames through it.
+        Returns this socket's frame handler: :meth:`handle_frame`, except that a whisper topic
+        refusal it reads once a later attach or a detach has replaced the socket reaches no
+        listener and is not kept. Feed this socket's frames through it.
         """
 
         with self._lock:
@@ -772,7 +772,7 @@ class LunoraClient:
                 leave = emptied and current_generation != generation
                 rejoin = registration is not None and topic in self._whisper_listeners and self._whisper_joined.get(topic) != current_generation
             if current is not None and leave:
-                current(build_whisper_unsubscribe_frame(topic))
+                self._leave_after_failed_join(topic, current, current_generation)
             elif current is not None and rejoin:
                 # Best effort on the caller's thread: its own failure is what propagates, and a socket
                 # that refuses this write too is rejoined by the next attach.
@@ -782,6 +782,26 @@ class LunoraClient:
         with self._lock:
             if topic in self._whisper_listeners:
                 self._whisper_joined[topic] = generation
+
+    def _leave_after_failed_join(self, topic: str, sender: Callable[[dict], None], generation: int) -> None:
+        """Leave ``topic`` on the socket of attach ``generation`` after a failed join emptied it.
+
+        The leave is secondary to the join's own failure, which is what the caller sees, so its
+        error is logged and dropped. It is written with the lock released, so another listener can
+        join the topic on this socket before it lands and lose its membership to it: the topic is
+        joined again then, so the last frame written for it matches its listeners.
+        """
+
+        try:
+            sender(build_whisper_unsubscribe_frame(topic))
+        except Exception:
+            _log.debug("lunora: leaving whisper topic %r after its join failed raised", topic, exc_info=True)
+        with self._lock:
+            rejoin = topic in self._whisper_listeners and self._attach_generation == generation and self._send is sender
+        if rejoin:
+            # Best effort, as the leave: a socket that refuses this write too is rejoined by the next attach.
+            with contextlib.suppress(Exception):
+                self._write_whisper_join(topic, sender, generation, None)
 
     def _current_whisper_refusal(self, topic: str) -> Optional[SubscriptionError]:
         """A fresh copy of the refusal the attached socket gave ``topic``. Runs with the lock held."""
@@ -1779,13 +1799,16 @@ class LunoraClient:
     def _whisper_refused(self, topic: Any, code: Optional[str], message: str, generation: Optional[int]) -> list[ErrorCallback]:
         # Whisper frames carry no id. The socket's authorization cap reaches every topic, whether or
         # not the frame names one; NOT_IMPLEMENTED reaches the topic it names, and is kept for the
-        # listeners that join it later, unless a newer socket has replaced the one that said it.
-        # No other id-less error is a whisper verdict.
-        if code == "TOO_MANY_WHISPER_TOPICS":
+        # listeners that join it later. A frame from a socket a newer attach or a detach has replaced
+        # reaches nobody: the listeners registered now belong to the replacement. No other id-less
+        # error is a whisper verdict.
+        if generation is not None and generation != self._attach_generation:
+            refused = []
+        elif code == "TOO_MANY_WHISPER_TOPICS":
             refused = [entry for entries in self._whisper_listeners.values() for entry in entries]
         elif code == "NOT_IMPLEMENTED" and isinstance(topic, str):
             refused = self._whisper_listeners.get(topic, [])
-            if refused and generation in (None, self._attach_generation):
+            if refused:
                 self._whisper_refusals[topic] = (self._attach_generation, code, message)
         else:
             refused = []

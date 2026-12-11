@@ -780,11 +780,13 @@ class Client(
             val generation = attachGeneration
 
             if (join && socket != null) {
+                // The shard answers this join itself. Forgotten before the write, because a sender can hand the
+                // client that answer before it returns.
+                whisperRefusals.remove(topic)
+
                 try {
                     socket(buildWhisperSubscribeFrame(topic))
                     unjoinedTopics.remove(topic)
-                    // The shard answers this join itself.
-                    whisperRefusals.remove(topic)
                 } catch (failure: Throwable) {
                     rollBackWhisperJoin(topic, entry, generation)
 
@@ -792,7 +794,8 @@ class Client(
                 }
             }
 
-            whisperRefusals[topic]?.takeIf { it.first == attachGeneration }?.second
+            // A joining listener hears the shard's answer to its own join from the frame itself.
+            if (join) null else whisperRefusals[topic]?.takeIf { it.first == attachGeneration }?.second
         }
 
         if (refusal != null && onError != null) {
@@ -901,19 +904,22 @@ class Client(
     /**
      * The `onError` handlers an id-less error frame reaches. Whisper frames carry no id. The socket's
      * authorization cap reaches every topic, whether or not the frame names one; `NOT_IMPLEMENTED` reaches the
-     * topic it names, and is kept for the listeners that join it later, unless the frame came from a socket a
-     * newer attach or a detach has replaced ([readUnder] is the attach generation it was read under). No other
-     * id-less error is a whisper verdict. Caller holds [lock].
+     * topic it names, and is kept for the listeners that join it later. A frame from a socket a newer attach or a
+     * detach has replaced reaches nobody and is not kept: the listeners registered now belong to the replacement
+     * ([readUnder] is the attach generation a socket's frame was read under; null, for [handleFrame]'s, means the
+     * attached socket). No other id-less error is a whisper verdict. Caller holds [lock].
      */
-    private fun whisperRefused(topic: Any?, error: SubscriptionError, readUnder: Long): List<(SubscriptionError) -> Unit> {
+    private fun whisperRefused(topic: Any?, error: SubscriptionError, readUnder: Long?): List<(SubscriptionError) -> Unit> {
+        if (readUnder != null && readUnder != attachGeneration) return emptyList()
+
         val listeners = when {
             error.code == "TOO_MANY_WHISPER_TOPICS" -> whisperTopics.values.flatten()
             error.code == "NOT_IMPLEMENTED" && topic is String -> whisperTopics[topic].orEmpty()
             else -> emptyList()
         }
 
-        if (topic is String && error.code == "NOT_IMPLEMENTED" && listeners.isNotEmpty() && readUnder == attachGeneration) {
-            whisperRefusals[topic] = readUnder to error
+        if (topic is String && error.code == "NOT_IMPLEMENTED" && listeners.isNotEmpty()) {
+            whisperRefusals[topic] = attachGeneration to error
         }
 
         return listeners.mapNotNull { it.onError }
@@ -1569,14 +1575,17 @@ class Client(
         // Pumped once this frame is applied, whichever branch returns: a write the pump makes can replace
         // the socket, and a frame read before that must not land after the new socket's.
         try {
-            return dispatchFrame(frame, kind, id, pacedGeneration)
+            return dispatchFrame(frame, kind, id, generation)
         } finally {
             if (released && pacedSocket != null) pumpResubscribes(pacedSocket, pacedGeneration, null, raiseErrors = false)
         }
     }
 
-    /** Applies a frame [handleFrame] has accepted, and returns its type. */
-    private fun dispatchFrame(frame: Map<*, *>, kind: String, id: String, readUnder: Long): String? {
+    /**
+     * Applies a frame [handleFrame] has accepted, and returns its type. [readUnder] is the attach generation of the
+     * socket it was read from, or null for one taken as the attached socket's.
+     */
+    private fun dispatchFrame(frame: Map<*, *>, kind: String, id: String, readUnder: Long?): String? {
         // The server answered this subscription, so a retry it was waiting on is moot. A `data`,
         // `delta`, `resume` or `settled` cancels it only once applied, below: one that cannot be
         // applied answers nothing, and the retry's snapshot is what unfreezes the subscription.

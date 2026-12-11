@@ -1774,8 +1774,8 @@ fn the_topic_cap_refusal_reaches_every_topic_until_it_is_left() {
 }
 
 #[test]
-fn a_refusal_read_from_a_replaced_socket_is_not_kept() {
-    socket_cases::a_refusal_read_from_a_replaced_socket_is_not_kept();
+fn a_refusal_read_from_a_replaced_socket_reaches_nobody() {
+    socket_cases::a_refusal_read_from_a_replaced_socket_reaches_nobody();
 }
 
 #[test]

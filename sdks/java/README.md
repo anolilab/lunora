@@ -51,8 +51,9 @@ already refuses them (`HttpClient.Redirect.NEVER` is its default); keep it that 
 and do not set `followRedirects(...)` on the builder.
 
 `client.handleFrame(raw)` is what you call with each inbound WebSocket message, or the
-`FrameHandler` `attachSocket` returned for that socket, which also keeps a whisper topic
-refusal read after the socket was replaced from reaching the topic's later listeners;
+`FrameHandler` that `attachSocketHandler` (`attachSocket`, returning one) gave for that
+socket, which also keeps a whisper topic refusal read after the socket was replaced
+from reaching any listener;
 no frame makes it throw — one that is not JSON, not an object, or not shaped
 like any server frame is ignored, and a cursor that is not an integer never replaces
 the tracked one. `client.resendSubscriptions()` re-subscribes everything after a

@@ -2192,8 +2192,15 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 
 		var whisperRefused []ErrorHandler
 		if frame["id"] == nil {
-			// pacedGeneration is the attach generation this frame was read under, taken with its first lock.
-			whisperRefused = c.whisperRefusedLocked(frame["topic"], subscriptionError, pacedGeneration)
+			// pacedGeneration is the attach generation a socket's frame was read under, taken with its
+			// first lock; a re-attach since then makes it stale here. HandleFrame's frame is the attached
+			// socket's, whichever that is now.
+			readUnder := pacedGeneration
+			if !scoped {
+				readUnder = c.attachGeneration
+			}
+
+			whisperRefused = c.whisperRefusedLocked(frame["topic"], subscriptionError, readUnder)
 		}
 
 		c.mu.Unlock()
@@ -2294,11 +2301,16 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 
 // whisperRefusedLocked returns the onError handlers an id-less error frame reaches. Whisper frames carry
 // no id. The socket's authorization cap reaches every topic, whether or not the frame names one;
-// NOT_IMPLEMENTED reaches the topic it names, and is kept for the listeners that join it later, unless
-// the frame came from a socket a newer attach or a detach has replaced (readUnder is the attach
-// generation it was read under: the frame is decoded outside c.mu). No other id-less error is a
-// whisper verdict. Caller holds c.mu.
+// NOT_IMPLEMENTED reaches the topic it names, and is kept for the listeners that join it later. A frame
+// from a socket a newer attach or a detach has replaced reaches nobody and is not kept: the listeners
+// registered now belong to the replacement (readUnder is the attach generation the frame was read
+// under: the frame is decoded outside c.mu). No other id-less error is a whisper verdict. Caller
+// holds c.mu.
 func (c *Client) whisperRefusedLocked(topic any, refusal SubscriptionError, readUnder int) []ErrorHandler {
+	if readUnder != c.attachGeneration {
+		return nil
+	}
+
 	var listeners []whisperListener
 
 	if refusal.Code == "TOO_MANY_WHISPER_TOPICS" {
@@ -2308,7 +2320,7 @@ func (c *Client) whisperRefusedLocked(topic any, refusal SubscriptionError, read
 	} else if name, ok := topic.(string); ok && refusal.Code == "NOT_IMPLEMENTED" {
 		listeners = c.whispers[name]
 
-		if len(listeners) > 0 && readUnder == c.attachGeneration {
+		if len(listeners) > 0 {
 			if c.whisperRefusals == nil {
 				c.whisperRefusals = map[string]whisperRefusal{}
 			}

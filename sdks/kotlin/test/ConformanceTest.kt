@@ -771,29 +771,70 @@ private fun failedJoinLeavesTheTopicAReplacementRejoined() {
 }
 
 /**
- * A refusal decoded under one socket and routed once a re-attach has replaced it is not kept for the topic's later
- * listeners: the replacement answers for itself. The routing step is called directly, with the generation the frame
- * was read under, because the window between decoding and routing cannot be entered from outside.
+ * A refusal decoded under one socket and routed once a re-attach has replaced it reaches no onError, for either
+ * whisper code, and is not kept for the topic's later listeners: the listeners registered by then belong to the
+ * replacement. The routing step is called directly, with the generation the frame was read under, because the window
+ * between decoding and routing cannot be entered from outside.
  */
-private fun refusalReadBeforeAReattachIsNotKept() {
-    val client = Client("https://app.example")
-    val lateErrors = mutableListOf<String?>()
+private fun refusalReadBeforeAReattachReachesNobody() {
     val route = Client::class.java.getDeclaredMethod(
         "whisperRefused",
         Any::class.java,
         SubscriptionError::class.java,
-        Long::class.javaPrimitiveType,
+        Long::class.javaObjectType,
     )
 
     route.isAccessible = true
-    client.whisperSubscribe("cursors", onError = { }) { }
-    client.attachSocket { }
-    client.attachSocket { }
-    // Generation 1 is the first socket's; the second attach made it 2.
-    route.invoke(client, "cursors", SubscriptionError("NOT_IMPLEMENTED", "unsupported"), 1L)
+
+    for (code in listOf("NOT_IMPLEMENTED", "TOO_MANY_WHISPER_TOPICS")) {
+        val client = Client("https://app.example")
+        val heard = mutableListOf<String?>()
+
+        client.whisperSubscribe("cursors", onError = { heard.add(it.code) }) { }
+        client.attachSocket { }
+        client.attachSocket { }
+        // Generation 1 is the first socket's; the second attach made it 2.
+        val handlers = route.invoke(client, "cursors", SubscriptionError(code, "refused"), 1L) as List<*>
+
+        for (handler in handlers) {
+            @Suppress("UNCHECKED_CAST")
+            (handler as (SubscriptionError) -> Unit)(SubscriptionError(code, "refused"))
+        }
+
+        client.whisperSubscribe("cursors", onError = { heard.add(it.code) }) { }
+
+        check(heard.isEmpty(), "a replaced socket's $code must reach no listener, got $heard")
+    }
+}
+
+/**
+ * A sender can hand the client the shard's answer to a join before the write returns. That refusal is kept for the
+ * topic's later listeners like any other, not forgotten as the join completes.
+ */
+private fun refusalDeliveredDuringTheJoinWriteIsKept() {
+    val client = Client("https://app.example")
+    val firstErrors = mutableListOf<String?>()
+    val lateErrors = mutableListOf<String?>()
+
+    client.attachSocket { frame ->
+        if (frame["type"] == "whisper_subscribe") {
+            client.handleFrame(
+                Json.write(
+                    mapOf(
+                        "code" to "NOT_IMPLEMENTED",
+                        "error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"),
+                        "topic" to frame["topic"],
+                        "type" to "error",
+                    ),
+                ),
+            )
+        }
+    }
+    client.whisperSubscribe("cursors", onError = { firstErrors.add(it.code) }) { }
     client.whisperSubscribe("cursors", onError = { lateErrors.add(it.code) }) { }
 
-    check(lateErrors.isEmpty(), "a replaced socket's refusal must not be kept, got $lateErrors")
+    check(firstErrors == listOf("NOT_IMPLEMENTED"), "the joining listener must hear the refusal, got $firstErrors")
+    check(lateErrors == listOf("NOT_IMPLEMENTED"), "a later listener must hear the refusal, got $lateErrors")
 }
 
 /**
@@ -2054,7 +2095,8 @@ fun main() {
     topicRefusalReachesALaterListenerUntilTheTopicIsLeft()
     failedJoinTakesItsListenerWithIt()
     failedJoinLeavesTheTopicAReplacementRejoined()
-    refusalReadBeforeAReattachIsNotKept()
+    refusalReadBeforeAReattachReachesNobody()
+    refusalDeliveredDuringTheJoinWriteIsKept()
     onlyNotImplementedIsATopicVerdict()
     topicCapRefusalReachesEveryTopicUntilItIsLeft()
     throwingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame()

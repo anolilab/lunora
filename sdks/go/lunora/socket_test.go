@@ -577,6 +577,44 @@ func TestARefusalReadBeforeAReattachIsNotKept(t *testing.T) {
 	}
 }
 
+// TestARefusalReadBeforeAReattachReachesNobody pins that a refusal decoded under one socket and routed
+// once a re-attach has replaced it reaches no onError, for either whisper code: the listeners registered
+// by then belong to the replacement. The routing step is called directly, as above.
+func TestARefusalReadBeforeAReattachReachesNobody(t *testing.T) {
+	for _, code := range []string{"NOT_IMPLEMENTED", "TOO_MANY_WHISPER_TOPICS"} {
+		t.Run(code, func(t *testing.T) {
+			client := NewClient("https://app.example", nil)
+
+			var heard []string
+
+			onError := func(err SubscriptionError) { heard = append(heard, err.Code) }
+
+			client.WhisperSubscribe("cursors", func(any) {}, onError)
+			client.AttachSocket(func(map[string]any) error { return nil }, nil)
+
+			client.mu.Lock()
+			readUnder := client.attachGeneration
+			client.mu.Unlock()
+
+			client.AttachSocket(func(map[string]any) error { return nil }, nil)
+
+			client.mu.Lock()
+			handlers := client.whisperRefusedLocked("cursors", SubscriptionError{Code: code, Message: "refused"}, readUnder)
+			client.mu.Unlock()
+
+			for _, handler := range handlers {
+				handler(SubscriptionError{Code: code, Message: "refused"})
+			}
+
+			client.WhisperSubscribe("cursors", func(any) {}, onError)
+
+			if len(heard) != 0 {
+				t.Errorf("a replaced socket's %s reached a listener: %v", code, heard)
+			}
+		})
+	}
+}
+
 // TestOnlyNotImplementedIsATopicVerdict pins that the cap refusal reaches every topic even when the frame
 // names one, and is not kept, and that any other id-less code reaches no whisper onError.
 func TestOnlyNotImplementedIsATopicVerdict(t *testing.T) {

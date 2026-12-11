@@ -504,9 +504,9 @@ public final class LunoraClient {
     /// default, so a misconfigured endpoint surfaces on the first write instead of
     /// silently filling a queue that will never flush.
     ///
-    /// Returns this socket's frame handler: ``handleFrame(_:)``, except that a topic refusal
-    /// it reads once a later attach or a detach has replaced the socket is not kept for the
-    /// topic's later listeners. Feed this socket's frames through it.
+    /// Returns this socket's frame handler: ``handleFrame(_:)``, except that a whisper topic
+    /// refusal it reads once a later attach or a detach has replaced the socket reaches no
+    /// listener and is not kept. Feed this socket's frames through it.
     @discardableResult
     public func attachSocket(_ sender: @escaping LunoraFrameSender, context: [String: Any]? = nil) -> (String) -> String? {
         let attachment = withLock { () -> Int in
@@ -1489,17 +1489,20 @@ public final class LunoraClient {
     /// The `onError` handlers an id-less error frame reaches. Whisper frames carry no id. The
     /// socket's authorization cap reaches every topic, whether or not the frame names one;
     /// `NOT_IMPLEMENTED` reaches the topic it names, and is kept for the listeners that join it
-    /// later, unless the frame came from a socket a newer attach or a detach has replaced
-    /// (`readUnder` is the attachment it was read under). No other id-less error is a whisper
-    /// verdict. Caller holds the lock.
-    private func whisperRefusedLocked(topic: Any?, error: LunoraSubscriptionError, readUnder: Int) -> [(LunoraSubscriptionError) -> Void] {
+    /// later. A frame from a socket a newer attach or a detach has replaced reaches nobody and is
+    /// not kept: the listeners registered now belong to the replacement (`readUnder` is the
+    /// attachment it was read under, nil for the attached socket's). No other id-less error is a
+    /// whisper verdict. Caller holds the lock.
+    private func whisperRefusedLocked(topic: Any?, error: LunoraSubscriptionError, readUnder: Int?) -> [(LunoraSubscriptionError) -> Void] {
+        guard readUnder == nil || readUnder == socketAttachment else { return [] }
+
         if error.code == "TOO_MANY_WHISPER_TOPICS" {
             return whispers.values.flatMap { $0.compactMap { $0.onError } }
         }
 
         guard error.code == "NOT_IMPLEMENTED", let topic = topic as? String, let listeners = whispers[topic] else { return [] }
 
-        if readUnder == socketAttachment { whisperRefusals[topic] = (readUnder, error) }
+        whisperRefusals[topic] = (socketAttachment, error)
 
         return listeners.compactMap { $0.onError }
     }
@@ -1515,15 +1518,17 @@ public final class LunoraClient {
     /// does not decode goes to its own subscription's `onError` as
     /// `INVALID_FRAME`.
     ///
-    /// The frame is taken as the socket attached when it arrives. A socket's own reader
-    /// passes its frames to the handler ``attachSocket(_:context:)`` returned instead,
-    /// which knows the socket they came from.
+    /// The frame is taken as the attached socket's. A socket's own reader passes its frames
+    /// to the handler ``attachSocket(_:context:)`` returned instead, which knows the socket
+    /// they came from.
     @discardableResult
     public func handleFrame(_ raw: String) -> String? {
-        handleFrame(raw, readUnder: withLock { socketAttachment })
+        handleFrame(raw, readUnder: nil)
     }
 
-    private func handleFrame(_ raw: String, readUnder: Int) -> String? {
+    /// `readUnder` is the attachment of the socket the frame was read from, or nil for the
+    /// attached socket's.
+    private func handleFrame(_ raw: String, readUnder: Int?) -> String? {
         if raw == "lunora-ping" || raw == "lunora-pong" { return nil }
         guard let frame = try? LunoraJSON.parse(raw) as? [String: Any] else {
             // Non-JSON frames are ignored by the client parser, not fatal.
@@ -1533,7 +1538,7 @@ public final class LunoraClient {
         return dispatch(frame, readUnder: readUnder)
     }
 
-    private func dispatch(_ frame: [String: Any], readUnder: Int) -> String? {
+    private func dispatch(_ frame: [String: Any], readUnder: Int?) -> String? {
         let kind = frame["type"] as? String
         let id = frame["id"] as? String
 

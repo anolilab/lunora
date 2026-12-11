@@ -299,6 +299,65 @@ class TestSocketSession < Minitest::Test
     assert_equal Lunora.build_whisper_unsubscribe_frame("cursors"), replacement.last
   end
 
+  def test_a_refusal_read_from_a_replaced_socket_reaches_nobody
+    %w[NOT_IMPLEMENTED TOO_MANY_WHISPER_TOPICS].each do |code|
+      client = Lunora::Client.new("https://app.example")
+      heard = []
+      client.whisper_subscribe("cursors", on_error: ->(error) { heard << error.code }) { |_value| nil }
+      old_socket = client.attach_socket(->(_frame) {})
+      client.attach_socket(->(_frame) {})
+
+      old_socket.call(JSON.generate({ "error" => { "code" => code, "message" => "refused" }, "topic" => "cursors", "type" => "error" }))
+      client.whisper_subscribe("cursors", on_error: ->(error) { heard << error.code }) { |_value| nil }
+
+      assert_empty heard, "a replaced socket's #{code} must reach no listener"
+    end
+  end
+
+  def test_a_failed_join_rejoins_a_topic_joined_again_before_its_leave_was_sent
+    client = Lunora::Client.new("https://app.example")
+    replacement = []
+    replacing = lambda do |frame|
+      # Another listener joins after the failed join rolled back and before its leave is sent.
+      if frame["type"] == "whisper_unsubscribe" && replacement.none? { |sent| sent["type"] == "whisper_unsubscribe" }
+        client.whisper_subscribe("cursors") { |_value| nil }
+      end
+      replacement << frame
+    end
+    client.attach_socket(lambda do |frame|
+      next unless frame["type"] == "whisper_subscribe"
+
+      client.attach_socket(replacing)
+      raise IOError, "socket closed"
+    end)
+
+    assert_raises(IOError) { client.whisper_subscribe("cursors") { |_value| nil } }
+
+    assert_equal(%w[connect whisper_subscribe whisper_subscribe whisper_unsubscribe whisper_subscribe],
+                 replacement.map { |frame| frame["type"] })
+    assert_equal Lunora.build_whisper_subscribe_frame("cursors"), replacement.last
+  end
+
+  def test_a_failed_leave_after_a_failed_join_raises_the_join_error
+    client = Lunora::Client.new("https://app.example")
+    replacing = lambda do |frame|
+      raise ArgumentError, "leave failed" if frame["type"] == "whisper_unsubscribe"
+    end
+    join_line = nil
+    client.attach_socket(lambda do |frame|
+      next unless frame["type"] == "whisper_subscribe"
+
+      client.attach_socket(replacing)
+      join_line = __LINE__ + 1
+      raise IOError, "join failed"
+    end)
+
+    error = assert_raises(IOError) { client.whisper_subscribe("cursors") { |_value| nil } }
+
+    assert_equal "join failed", error.message
+    assert_includes error.backtrace.first, ":#{join_line}:"
+  end
+
   def test_a_failed_join_is_retried_for_a_listener_that_joined_while_it_was_sent
     client = Lunora::Client.new("https://app.example")
     written = []

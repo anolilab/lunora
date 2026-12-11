@@ -171,8 +171,8 @@ pub type TokenExpiredHandler = Box<dyn Fn() + Send>;
 pub struct ListenerId(u64);
 
 /// One [`Client::attach_socket`]. Frames read from that socket go to
-/// [`Client::handle_socket_frame`] with it, so a refusal read once a later attach or a
-/// detach has replaced the socket is not kept for the topic's later listeners.
+/// [`Client::handle_socket_frame`] with it, so a whisper refusal read once a later attach or
+/// a detach has replaced the socket reaches no listener and is not kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SocketId(u64);
 
@@ -892,12 +892,17 @@ impl Client {
     /// Hands a whisper refusal to the `on_error` of [`Client::whisper_subscribe`].
     /// Whisper frames carry no id. The socket's authorization cap reaches every topic,
     /// whether or not the frame names one; `NOT_IMPLEMENTED` reaches the topic it names, and
-    /// is kept for the listeners that join it later, unless the frame came from a socket a
-    /// newer attach or a detach has replaced (`read_under` is the attach generation it was
-    /// read under). No other id-less error is a whisper verdict.
+    /// is kept for the listeners that join it later. A frame from a socket a newer attach or a
+    /// detach has replaced reaches nobody and is not kept: the listeners registered now belong
+    /// to the replacement (`read_under` is the attach generation it was read under). No other
+    /// id-less error is a whisper verdict.
     fn fail_whispers(&mut self, topic: Option<&Value>, code: Option<&str>, error: &SubscriptionError, read_under: u64) {
+        if read_under != self.attach_generation {
+            return;
+        }
+
         if let (Some(Value::String(topic)), Some("NOT_IMPLEMENTED")) = (topic, code) {
-            if self.whispers.contains_key(topic) && read_under == self.attach_generation {
+            if self.whispers.contains_key(topic) {
                 self.whisper_refusals.insert(topic.clone(), (read_under, error.clone()));
             }
         }
@@ -1489,9 +1494,9 @@ impl Client {
         self.apply_frame(raw, self.attach_generation)
     }
 
-    /// [`Client::handle_frame`] for a frame read from `socket`: a topic refusal it reads
-    /// once a later attach or a detach has replaced that socket is not kept for the topic's
-    /// later listeners.
+    /// [`Client::handle_frame`] for a frame read from `socket`: a whisper topic refusal it
+    /// reads once a later attach or a detach has replaced that socket reaches no listener and
+    /// is not kept.
     pub fn handle_socket_frame(&mut self, socket: SocketId, raw: &str) -> Result<Option<String>, ClientError> {
         self.apply_frame(raw, socket.0)
     }
