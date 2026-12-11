@@ -76,10 +76,17 @@ interface AgentRulesStatus {
     readonly present: ReadonlyArray<string>;
 }
 
-/** Absolute path to a skill's `SKILL.md` under a project root. */
-/** Whether `<root>/.agents/skills/<name>/SKILL.md` is a file an agent can load: a directory at that path is not. */
-const hasSkillFile = (projectRoot: string, name: string): boolean =>
-    statSync(join(projectRoot, AGENT_RULES_DIR, name, "SKILL.md"), { throwIfNoEntry: false })?.isFile() === true;
+/**
+ * Whether `<root>/.agents/skills/<name>/SKILL.md` is a file an agent can load: a directory at that path is not.
+ * A path that cannot be read (a permission error, a symlink loop) counts as missing, so one bad entry does not stop the scan or the dev server that runs it.
+ */
+const hasSkillFile = (projectRoot: string, name: string): boolean => {
+    try {
+        return statSync(join(projectRoot, AGENT_RULES_DIR, name, "SKILL.md"), { throwIfNoEntry: false })?.isFile() === true;
+    } catch {
+        return false;
+    }
+};
 
 /**
  * Detect whether the Lunora agent skills are installed in `projectRoot` by

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -58,6 +58,24 @@ describe("detectAgentRules", () => {
 
         expect(status.installed).toBe(true);
         expect(status.present).toStrictEqual([...LUNORA_SKILL_NAMES]);
+    });
+
+    it("counts a skill whose path cannot be read as missing and keeps scanning", () => {
+        expect.assertions(3);
+
+        installSkill("lunora-quickstart");
+
+        const directory = join(workdir, AGENT_RULES_DIR, "lunora");
+
+        mkdirSync(directory, { recursive: true });
+        // A symlink to itself makes the lookup fail with ELOOP rather than report no entry.
+        symlinkSync(join(directory, "SKILL.md"), join(directory, "SKILL.md"));
+
+        const status = detectAgentRules(workdir);
+
+        expect(status.installed).toBe(false);
+        expect(status.missing).toContain("lunora");
+        expect(status.present).toContain("lunora-quickstart");
     });
 
     it("does not count a directory at a skill's SKILL.md path as installed", () => {

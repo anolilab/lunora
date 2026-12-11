@@ -8438,6 +8438,24 @@ abstract class ShardDO {
                 (envelope.type === "subscribe" && typeof envelope.query?.functionPath === "string")
             )
         ) {
+            const whisperTopic = (envelope as { topic?: unknown }).topic;
+
+            // Whisper frames carry no id, so the refusal names its topic instead: the client hands it
+            // to that topic's onError, as it does the refusal `rejectRetainedRooms` sends.
+            if ((envelope.type === "whisper" || envelope.type === "whisper_subscribe") && typeof whisperTopic === "string") {
+                this.sendFrame(
+                    ws,
+                    JSON.stringify({
+                        type: "error",
+                        code: "NOT_IMPLEMENTED",
+                        error: withDocumentationUrl({ code: "NOT_IMPLEMENTED", message: DELIVERY_MODE_UNSUPPORTED }),
+                        topic: whisperTopic,
+                    }),
+                    "control",
+                );
+                return;
+            }
+
             this.sendSubscriptionError(ws, (envelope as { id?: string }).id ?? "", "NOT_IMPLEMENTED", DELIVERY_MODE_UNSUPPORTED);
             return;
         }

@@ -555,6 +555,12 @@ const mintWithin = (provider: WsTokenProvider, ms: number): Promise<string | und
  * still outstanding, and `joined` is set once it reaches zero. `waiters` run when the topic is
  * joined, or on timeout.
  */
+/** One `whisperSubscribe` call's callbacks. */
+interface WhisperRegistration {
+    handler: (data: unknown, from?: string) => void;
+    onError: SubscriptionErrorCallback | undefined;
+}
+
 interface WhisperJoin {
     joined: boolean;
     pending: number;
@@ -1225,10 +1231,7 @@ class LunoraClient {
      * of callbacks. Membership doubles as the resubscribe set replayed on every
      * (re)connect so a topic survives a socket bounce.
      */
-    private readonly whisperHandlers = new Map<string, Map<string, Set<(data: unknown, from?: string) => void>>>();
-
-    /** The `onError` callbacks of `whisperSubscribe`, keyed like `whisperHandlers`. */
-    private readonly whisperErrorHandlers = new Map<string, Map<string, Set<SubscriptionErrorCallback>>>();
+    private readonly whisperHandlers = new Map<string, Map<string, Set<WhisperRegistration>>>();
 
     /**
      * Live-topic grants this client asked for over a WebSocket, keyed `connectionKey(shardKey)` →
@@ -2307,26 +2310,19 @@ class LunoraClient {
             this.whisperHandlers.set(key, byTopic);
         }
 
-        let handlers = byTopic.get(topic);
-        const first = handlers === undefined;
+        let registrations = byTopic.get(topic);
+        const first = registrations === undefined;
 
-        if (!handlers) {
-            handlers = new Set();
-            byTopic.set(topic, handlers);
+        if (!registrations) {
+            registrations = new Set();
+            byTopic.set(topic, registrations);
         }
 
-        handlers.add(handler);
+        // One record per call, so an unsubscribe removes only its own callbacks even when another
+        // call on the topic passed the same handler or onError.
+        const registration: WhisperRegistration = { handler, onError: options.onError };
 
-        const { onError } = options;
-
-        if (onError !== undefined) {
-            const errorsByTopic = this.whisperErrorHandlers.get(key) ?? new Map<string, Set<SubscriptionErrorCallback>>();
-            const errorCallbacks = errorsByTopic.get(topic) ?? new Set<SubscriptionErrorCallback>();
-
-            errorCallbacks.add(onError);
-            errorsByTopic.set(topic, errorCallbacks);
-            this.whisperErrorHandlers.set(key, errorsByTopic);
-        }
+        registrations.add(registration);
 
         this.ensureSocket(options.shardKey);
 
@@ -2342,17 +2338,9 @@ class LunoraClient {
 
         return () => {
             const stillByTopic = this.whisperHandlers.get(key);
-            const stillHandlers = stillByTopic?.get(topic);
+            const stillRegistrations = stillByTopic?.get(topic);
 
-            if (!stillHandlers?.delete(handler)) {
-                return;
-            }
-
-            if (onError !== undefined) {
-                this.forgetWhisperErrorHandler(key, topic, onError);
-            }
-
-            if (stillHandlers.size > 0) {
+            if (!stillRegistrations?.delete(registration) || stillRegistrations.size > 0) {
                 return;
             }
 
@@ -4193,7 +4181,6 @@ class LunoraClient {
         this.pendingChangeListeners.clear();
         this.syncStatusListeners.clear();
         this.whisperHandlers.clear();
-        this.whisperErrorHandlers.clear();
         this.liveSocketGrants.clear();
         // Room handles still open keep their held-send closures reachable through these; a closed client drops them.
         this.roomFlushes.clear();
@@ -7909,36 +7896,26 @@ class LunoraClient {
      * topic on the shard. Other id-less errors are not whisper verdicts and are left alone.
      */
     private failWhispers(message: ServerErrorMessage, errorCode: unknown, shardKey: string | undefined): void {
-        const byTopic = this.whisperErrorHandlers.get(connectionKey(shardKey));
+        const byTopic = this.whisperHandlers.get(connectionKey(shardKey));
 
         if (byTopic === undefined) {
             return;
         }
 
+        let registrations: WhisperRegistration[];
+
         if (typeof message.topic === "string") {
-            const callbacks = byTopic.get(message.topic);
-
-            if (callbacks !== undefined) {
-                fanSubscriptionError(callbacks, buildSubscriptionError(message));
-            }
+            registrations = [...(byTopic.get(message.topic) ?? [])];
         } else if (errorCode === "TOO_MANY_WHISPER_TOPICS") {
-            fanSubscriptionError(new Set([...byTopic.values()].flatMap((callbacks) => [...callbacks])), buildSubscriptionError(message));
-        }
-    }
-
-    private forgetWhisperErrorHandler(key: string, topic: string, onError: SubscriptionErrorCallback): void {
-        const errorsByTopic = this.whisperErrorHandlers.get(key);
-        const errorCallbacks = errorsByTopic?.get(topic);
-
-        errorCallbacks?.delete(onError);
-
-        if (errorCallbacks?.size === 0) {
-            errorsByTopic?.delete(topic);
+            registrations = [...byTopic.values()].flatMap((topicRegistrations) => [...topicRegistrations]);
+        } else {
+            return;
         }
 
-        if (errorsByTopic?.size === 0) {
-            this.whisperErrorHandlers.delete(key);
-        }
+        // A callback shared by several registrations is told once.
+        const callbacks = new Set(registrations.flatMap(({ onError }) => (onError === undefined ? [] : [onError])));
+
+        fanSubscriptionError(callbacks, buildSubscriptionError(message));
     }
 
     /** Count a query the server refused as answered, by the evidence {@link syncStatus} asks of it, emitting only on a change. */
@@ -8881,15 +8858,16 @@ class LunoraClient {
 
     /** Route an inbound whisper to the topic's handlers on the originating shard. */
     private dispatchWhisper(message: ServerWhisperMessage, shardKey?: string): void {
-        const handlers = this.whisperHandlers.get(connectionKey(shardKey))?.get(message.topic);
+        const registrations = this.whisperHandlers.get(connectionKey(shardKey))?.get(message.topic);
 
-        if (!handlers) {
+        if (!registrations) {
             return;
         }
 
         const data = decodeWire(message.data);
 
-        for (const handler of handlers) {
+        // A handler passed by several subscribe calls runs once per whisper.
+        for (const handler of new Set([...registrations].map((registration) => registration.handler))) {
             try {
                 handler(data, message.from);
             } catch {

@@ -5534,6 +5534,64 @@ describe("lunoraClient", () => {
             expect(typingErrors).not.toHaveBeenCalled();
         });
 
+        it("keeps a shared onError for the subscription still open and tells it once", () => {
+            expect.assertions(3);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const onError = vi.fn<SubscriptionErrorCallback>();
+            const cap = { code: "TOO_MANY_WHISPER_TOPICS", error: { code: "TOO_MANY_WHISPER_TOPICS", message: "cap reached" }, type: "error" };
+            const leaveFirst = client.whisperSubscribe("cursors", () => undefined, { onError });
+            const leaveSecond = client.whisperSubscribe("cursors", () => undefined, { onError });
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive(cap);
+
+            expect(onError).toHaveBeenCalledTimes(1);
+
+            leaveFirst();
+            socket.receive(cap);
+
+            expect(onError).toHaveBeenCalledTimes(2);
+
+            leaveSecond();
+            socket.receive(cap);
+
+            expect(onError).toHaveBeenCalledTimes(2);
+        });
+
+        it("keeps a subscription that shares its handler joined when the other leaves", () => {
+            expect.assertions(4);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const handler = vi.fn<(data: unknown) => void>();
+            const firstErrors = vi.fn<SubscriptionErrorCallback>();
+            const secondErrors = vi.fn<SubscriptionErrorCallback>();
+            const leaveFirst = client.whisperSubscribe("cursors", handler, { onError: firstErrors });
+
+            client.whisperSubscribe("cursors", handler, { onError: secondErrors });
+
+            const socket = latestSocket();
+
+            socket.open();
+            leaveFirst();
+            socket.receive({ data: 1, topic: "cursors", type: "whisper" });
+            socket.receive({ code: "TOO_MANY_WHISPER_TOPICS", error: { code: "TOO_MANY_WHISPER_TOPICS", message: "cap reached" }, type: "error" });
+
+            expect(wireFrames(socket)).not.toContainEqual({ topic: "cursors", type: "whisper_unsubscribe" });
+            expect(handler).toHaveBeenCalledTimes(1);
+            expect(firstErrors).not.toHaveBeenCalled();
+            expect(secondErrors).toHaveBeenCalledTimes(1);
+        });
+
         it("forgets the join state of each topic once it is left and acknowledged", () => {
             expect.assertions(2);
 
