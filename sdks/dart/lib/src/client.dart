@@ -1502,12 +1502,11 @@ class LunoraClient {
           _shapeRegistry.reportError(id, error);
         } else if (!frame.containsKey('id')) {
           for (final onError in _whisperRefused(frame['topic'], error.code)) {
-            // The cap refusal reaches every joined topic: one handler must not keep it
-            // from the rest, nor end frame handling.
             try {
               onError(error);
             } on Object {
-              // Deliberately not rethrown: see above.
+              // The cap refusal reaches every joined topic: one handler must not keep it
+              // from the rest, nor end frame handling.
             }
           }
         }
