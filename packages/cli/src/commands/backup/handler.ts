@@ -286,13 +286,34 @@ const runBackupList = async (options: BackupCommandOptions, destination: BackupD
     return { code: 0, entries: manifest };
 };
 
+const refuseRestoreWithoutTarget = (logger: BackupCommandOptions["logger"]): BackupCommandResult => {
+    logger.error("restore requires a backup id or file path. Usage: lunora backup restore <id|file>");
+
+    return { code: EXIT_CODE.USAGE };
+};
+
+/**
+ * An R2 bucket is reached through the Worker, so even a listing needs one; the hint goes in the result too.
+ * With --dir as well, the destination conflict is the error to report, and a restore with no backup named
+ * gets that answer first, as it does with --dir.
+ */
+const refuseUnreachableBucket = (options: BackupCommandOptions): BackupCommandResult | undefined => {
+    if (options.bucket === undefined || options.dir !== undefined) {
+        return undefined;
+    }
+
+    if (options.subcommand === "restore" && (options.target ?? "") === "") {
+        return refuseRestoreWithoutTarget(options.logger);
+    }
+
+    return refuseMissingWorker(options);
+};
+
 const runBackupRestore = async (options: BackupCommandOptions, destination: BackupDestination): Promise<BackupCommandResult> => {
     const { target } = options;
 
     if (target === undefined || target.length === 0) {
-        options.logger.error("restore requires a backup id or file path. Usage: lunora backup restore <id|file>");
-
-        return { code: EXIT_CODE.USAGE };
+        return refuseRestoreWithoutTarget(options.logger);
     }
 
     // Resolve the target: a manifest id maps to its recorded file; otherwise
@@ -777,14 +798,10 @@ const dispatchBackupSubcommand = async (options: BackupCommandOptions, cwd: stri
             return await runBackupPrune(options);
         }
 
-        // An R2 bucket is reached through the Worker, so even a listing needs one; the hint goes in the result too.
-        // With --dir as well, the destination conflict below is the error to report.
-        if (options.bucket !== undefined && options.dir === undefined) {
-            const refused = refuseMissingWorker(options);
+        const unreachable = refuseUnreachableBucket(options);
 
-            if (refused !== undefined) {
-                return refused;
-            }
+        if (unreachable !== undefined) {
+            return unreachable;
         }
 
         const destination = resolveDestination(options, cwd);

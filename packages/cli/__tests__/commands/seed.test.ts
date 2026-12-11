@@ -255,7 +255,7 @@ export default defineSchema({
     });
 
     it("refuses --prod with no Worker url only once rows would be inserted, naming --url and lunora link", async () => {
-        expect.assertions(4);
+        expect.assertions(5);
 
         writeSchema();
 
@@ -266,6 +266,7 @@ export default defineSchema({
         expect(result.code).toBe(EXIT_CODE.USAGE);
         expect(result.error).toContain("--prod needs --url or a project linked to production with `lunora link`");
         expect(result.data).toStrictEqual({ conflicts: 0, generated: dryRun.data?.generated, inserted: 0, tables: dryRun.data?.tables });
+        expect(result.ndjson).toBe(dryRun.ndjson);
     });
 
     it("rejects --reset against a remote or production target", async () => {

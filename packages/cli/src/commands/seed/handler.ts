@@ -208,7 +208,10 @@ const validateSeedTable = (options: SeedCommandOptions, ir: { tables: ReadonlyAr
  * Returns a failure {@link SeedCommandResult} when the seed must NOT proceed
  * (refused / aborted), or `undefined` when it is safe to continue.
  */
-const confirmRemoteSeedTarget = async (options: SeedCommandOptions, generated: number, tables: number): Promise<SeedCommandResult | undefined> => {
+const confirmRemoteSeedTarget = async (
+    options: SeedCommandOptions,
+    { generated, ndjson, tables }: { generated: number; ndjson: string; tables: number },
+): Promise<SeedCommandResult | undefined> => {
     // Checked after the dry run, which needs no Worker, and before the prompt names one. The rows were
     // generated, so the tally reports them with nothing inserted, as a refused import did.
     if (options.prod === true && options.url === undefined) {
@@ -216,7 +219,7 @@ const confirmRemoteSeedTarget = async (options: SeedCommandOptions, generated: n
 
         options.logger.error(message);
 
-        return { code: EXIT_CODE.USAGE, data: { conflicts: 0, generated, inserted: 0, tables }, error: message, ndjson: "" };
+        return { code: EXIT_CODE.USAGE, data: { conflicts: 0, generated, inserted: 0, tables }, error: message, ndjson };
     }
 
     const targetsRemote = targetsRemoteWorker({ prod: options.prod, url: options.url });
@@ -347,7 +350,7 @@ const runSeedCommand = async (options: SeedCommandOptions): Promise<SeedCommandR
         }
     }
 
-    const aborted = await confirmRemoteSeedTarget(options, generated, plan.length);
+    const aborted = await confirmRemoteSeedTarget(options, { generated, ndjson, tables: plan.length });
 
     if (aborted !== undefined) {
         return aborted;
