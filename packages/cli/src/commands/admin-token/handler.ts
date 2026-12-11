@@ -151,7 +151,7 @@ const inputRefusal = (options: AdminTokenCommandOptions, subcommand: (typeof SUB
     }
 
     if (options.prod && options.url === undefined) {
-        return failure(logger, "--prod requires an explicit --url", EXIT_CODE.USAGE);
+        return failure(logger, "--prod needs --url or a project linked to production with `lunora link`", EXIT_CODE.USAGE);
     }
 
     return undefined;

@@ -345,7 +345,7 @@ interface PitrRequest {
 /** Validate the guards and resolve the token / URL / fetch for a `pitr` call. Logs and returns `undefined` on any failure. */
 const resolvePitrRequest = (options: BackupCommandOptions): PitrRequest | Refusal => {
     if (options.prod && options.url === undefined) {
-        options.logger.error("--prod requires an explicit --url (refusing to target the implicit localhost worker)");
+        options.logger.error("--prod needs --url or a project linked to production with `lunora link` (refusing to target the implicit localhost worker)");
 
         return { refused: EXIT_CODE.USAGE };
     }
@@ -466,7 +466,7 @@ const resolveDestination = (options: BackupCommandOptions, cwd: string): BackupD
     }
 
     if (options.prod === true && options.url === undefined) {
-        options.logger.error("--prod requires an explicit --url (refusing to target the implicit localhost worker)");
+        options.logger.error("--prod needs --url or a project linked to production with `lunora link` (refusing to target the implicit localhost worker)");
 
         return { refused: EXIT_CODE.USAGE };
     }
@@ -523,7 +523,7 @@ const resolveBackupAdminRequest = (options: BackupCommandOptions): { baseUrl: st
     }
 
     if (options.prod === true && options.url === undefined) {
-        options.logger.error("--prod requires an explicit --url (refusing to target the implicit localhost worker)");
+        options.logger.error("--prod needs --url or a project linked to production with `lunora link` (refusing to target the implicit localhost worker)");
 
         return { refused: EXIT_CODE.USAGE };
     }

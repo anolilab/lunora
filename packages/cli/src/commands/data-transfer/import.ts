@@ -3,7 +3,7 @@
  * POST batches to `POST /_lunora/admin/import`.
  *
  * Authentication mirrors `vis migrate`: an admin bearer via `--token` or
- * `LUNORA_ADMIN_TOKEN`. `--prod` (with an explicit `--url`) is the guardrail
+ * `LUNORA_ADMIN_TOKEN`. `--prod` (with `--url` or a production link) is the guardrail
  * against accidentally targeting localhost in production scripts.
  */
 import { createReadStream } from "node:fs";
@@ -187,7 +187,7 @@ interface ImportRequest {
  */
 const resolveImportRequest = async (options: ImportCommandOptions): Promise<ImportRequest | Refusal> => {
     if (options.prod && options.url === undefined) {
-        options.logger.error("--prod requires an explicit --url (refusing to import to the implicit localhost worker)");
+        options.logger.error("--prod needs --url or a project linked to production with `lunora link` (refusing to import to the implicit localhost worker)");
 
         return { refused: EXIT_CODE.USAGE };
     }

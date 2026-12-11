@@ -661,7 +661,7 @@ const resolveMigrateDataRequest = (options: MigrateDataCommandOptions): MigrateD
     const cwd = options.cwd ?? process.cwd();
 
     if (options.prod && options.url === undefined) {
-        options.logger.error("--prod requires an explicit --url (refusing to migrate the implicit localhost worker)");
+        options.logger.error("--prod needs --url or a project linked to production with `lunora link` (refusing to migrate the implicit localhost worker)");
 
         return { refused: EXIT_CODE.USAGE };
     }

@@ -4,7 +4,7 @@ import { OUTPUT_FORMAT_OPTION } from "../../util/output-format";
 
 const TARGET_OPTIONS = [
     OUTPUT_FORMAT_OPTION,
-    { description: "Target production — requires an explicit --url", name: "prod", type: Boolean },
+    { description: "Target production: the --url, else the Worker linked with `lunora link`", name: "prod", type: Boolean },
     { description: "Worker URL (defaults to the running dev server)", name: "url", type: String },
     { description: "Admin bearer token (or LUNORA_ADMIN_TOKEN)", name: "token", type: String },
 ];

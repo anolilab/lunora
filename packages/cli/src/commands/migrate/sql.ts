@@ -370,7 +370,11 @@ const runMigrateSqlCommand = async (options: MigrateSqlCommandOptions): Promise<
     const recordOnly = baseline || baselineThrough !== undefined;
 
     if (options.prod && options.url === undefined) {
-        return refuse(options.logger, "--prod requires an explicit --url (refusing to migrate the implicit localhost worker)", EXIT_CODE.USAGE);
+        return refuse(
+            options.logger,
+            "--prod needs --url or a project linked to production with `lunora link` (refusing to migrate the implicit localhost worker)",
+            EXIT_CODE.USAGE,
+        );
     }
 
     const files = readSqlMigrationFiles(cwd);

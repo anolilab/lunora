@@ -63,7 +63,11 @@ const runPauseCommand = async (options: PauseCommandOptions): Promise<PauseComma
     const { logger } = options;
 
     if (options.prod && options.url === undefined) {
-        return failure(logger, `--prod requires an explicit --url (refusing to ${options.action} the implicit localhost worker)`, EXIT_CODE.USAGE);
+        return failure(
+            logger,
+            `--prod needs --url or a project linked to production with \`lunora link\` (refusing to ${options.action} the implicit localhost worker)`,
+            EXIT_CODE.USAGE,
+        );
     }
 
     const baseUrl = resolveAdminBaseUrl(options.url, logger, options.cwd);

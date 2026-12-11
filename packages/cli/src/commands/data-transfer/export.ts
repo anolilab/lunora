@@ -2,7 +2,7 @@
  * `lunora export` — stream the worker's NDJSON dump to stdout or a file.
  *
  * Authentication mirrors `vis migrate`: an admin bearer via `--token` or
- * `LUNORA_ADMIN_TOKEN`. `--prod` (with an explicit `--url`) is the guardrail
+ * `LUNORA_ADMIN_TOKEN`. `--prod` (with `--url` or a production link) is the guardrail
  * against accidentally targeting localhost in production scripts.
  */
 import { randomUUID } from "node:crypto";
@@ -304,7 +304,7 @@ interface ExportRequest {
  */
 const resolveExportRequest = (options: ExportCommandOptions): ExportRequest | Refusal => {
     if (options.prod && options.url === undefined) {
-        options.logger.error("--prod requires an explicit --url (refusing to export from the implicit localhost worker)");
+        options.logger.error("--prod needs --url or a project linked to production with `lunora link` (refusing to export from the implicit localhost worker)");
 
         return { refused: EXIT_CODE.USAGE };
     }

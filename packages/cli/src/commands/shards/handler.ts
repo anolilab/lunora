@@ -86,7 +86,11 @@ const runShardsCommand = async (options: ShardsCommandOptions): Promise<ShardsCo
     }
 
     if (options.prod && options.url === undefined) {
-        return shardsFailure(logger, "--prod requires an explicit --url (refusing to prune the implicit localhost worker)", EXIT_CODE.USAGE);
+        return shardsFailure(
+            logger,
+            "--prod needs --url or a project linked to production with `lunora link` (refusing to prune the implicit localhost worker)",
+            EXIT_CODE.USAGE,
+        );
     }
 
     const baseUrl = resolveAdminBaseUrl(options.url, logger, options.cwd);
