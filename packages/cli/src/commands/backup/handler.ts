@@ -757,6 +757,13 @@ const dispatchBackupSubcommand = async (options: BackupCommandOptions, cwd: stri
             return await runBackupPrune(options);
         }
 
+        // A local listing reads only the directory; create and restore always go through a Worker.
+        if (options.subcommand !== "list" && options.prod === true && options.url === undefined) {
+            options.logger.error("--prod needs --url or a project linked to production with `lunora link` (refusing to target the implicit localhost worker)");
+
+            return { code: EXIT_CODE.USAGE };
+        }
+
         const destination = resolveDestination(options, cwd);
 
         if (isRefusal(destination)) {

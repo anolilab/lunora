@@ -301,6 +301,16 @@ describe("lunora backup", () => {
         expect(importCalls[0]).toContain("onConflict=replace");
     });
 
+    it.each(["create", "restore"] as const)("%s --prod with no Worker url names --url and lunora link", async (subcommand) => {
+        expect.assertions(2);
+
+        const { logger, logs } = capturingLogger();
+        const result = await runBackupCommand({ cwd: workDir, logger, prod: true, subcommand, token: "t" });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(logs.join("\n")).toContain("--prod needs --url or a project linked to production with `lunora link`");
+    });
+
     it("restore refuses --prod without --yes (no import request)", async () => {
         expect.assertions(2);
 

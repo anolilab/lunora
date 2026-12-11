@@ -209,6 +209,15 @@ const validateSeedTable = (options: SeedCommandOptions, ir: { tables: ReadonlyAr
  * (refused / aborted), or `undefined` when it is safe to continue.
  */
 const confirmRemoteSeedTarget = async (options: SeedCommandOptions, generated: number): Promise<SeedCommandResult | undefined> => {
+    // Checked after the dry run, which needs no Worker, and before the prompt names one.
+    if (options.prod === true && options.url === undefined) {
+        const message = "--prod needs --url or a project linked to production with `lunora link` (refusing to seed the implicit localhost worker)";
+
+        options.logger.error(message);
+
+        return seedFailure(EXIT_CODE.USAGE, message);
+    }
+
     const targetsRemote = targetsRemoteWorker({ prod: options.prod, url: options.url });
 
     if (!targetsRemote || options.yes === true) {

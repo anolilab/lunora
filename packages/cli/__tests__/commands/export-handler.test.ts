@@ -1,7 +1,8 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ExportCommandOptions, ExportCommandResult } from "../../src/commands/data-transfer/export";
 
@@ -25,8 +26,8 @@ const { execute } = await import("../../src/commands/export/handler");
 
 type HandlerToolbox = Parameters<typeof execute>[0];
 
-/** A cwd with no `.lunora/project.json`, so the URL resolver finds no link. */
-const cwd = join(tmpdir(), "lunora-export-handler-test");
+/** A fresh cwd with no `.lunora/project.json`, so the URL resolver finds no link. */
+let cwd: string;
 
 const run = async (argument: string[], options: Record<string, unknown> = {}): Promise<ExportCommandOptions> => {
     await execute({ argument, options, process: { cwd, exit: () => {} } } as unknown as HandlerToolbox);
@@ -43,6 +44,11 @@ const run = async (argument: string[], options: Record<string, unknown> = {}): P
 describe("lunora export handler", () => {
     beforeEach(() => {
         runExportCommand.mockClear();
+        cwd = mkdtempSync(join(tmpdir(), "lunora-export-handler-"));
+    });
+
+    afterEach(() => {
+        rmSync(cwd, { force: true, recursive: true });
     });
 
     it("refuses --prod with no --url and no production link before calling the runner", async () => {
