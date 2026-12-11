@@ -312,6 +312,16 @@ describe("lunora backup", () => {
         expect(logs.join("\n")).toContain("--prod needs --url or a project linked to production with `lunora link`");
     });
 
+    it.each(["create", "list", "restore"] as const)("%s --bucket --prod with no Worker url returns the hint", async (subcommand) => {
+        expect.assertions(2);
+
+        const { logger } = capturingLogger();
+        const result = await runBackupCommand({ bucket: "default", cwd: workDir, logger, prod: true, subcommand, target: "any", token: "t" });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(result.error).toContain("--prod needs --url or a project linked to production with `lunora link`");
+    });
+
     it("restore --prod with no Worker url checks the snapshot first, then names --url and lunora link", async () => {
         expect.assertions(4);
 

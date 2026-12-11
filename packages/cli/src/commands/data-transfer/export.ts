@@ -31,7 +31,10 @@ interface ExportCommandOptions {
      * (or none) stdout already carries the NDJSON stream.
      */
     format?: OutputFormat;
+
     logger: Logger;
+    /** Logged when `prod` is set with no `url`. The CLI names `--url` and `lunora link`; other callers get the bare refusal. */
+    missingUrlHint?: string;
     /** Output file path; `undefined`/`-` streams to stdout. */
     out?: string;
     /** Guardrail: refuse to target localhost when set. */
@@ -304,7 +307,7 @@ interface ExportRequest {
  */
 const resolveExportRequest = (options: ExportCommandOptions): ExportRequest | Refusal => {
     if (options.prod && options.url === undefined) {
-        options.logger.error("--prod needs a Worker url (refusing to export from the implicit localhost worker)");
+        options.logger.error(options.missingUrlHint ?? "--prod needs a Worker url (refusing to export from the implicit localhost worker)");
 
         return { refused: EXIT_CODE.USAGE };
     }

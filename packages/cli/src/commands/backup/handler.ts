@@ -153,15 +153,7 @@ interface BackupCommandResult extends CommandResult<BackupCommandData> {
     restored?: number;
 }
 
-/**
- * Export every selected table and land the snapshot at `destination`. The
- * export itself is destination-blind — it always streams NDJSON to a local
- * path — so the only thing that varies is where `stage` puts that path and
- * what `commit` then does with it. The manifest entry is recorded LAST, after
- * the bytes are known to have landed, so the index never points at a snapshot
- * that is not there.
- */
-/** Refuse `--prod` with no Worker url. create and restore reach a Worker even for a local directory; a listing does not. */
+/** Refuse `--prod` with no Worker url. create and restore reach a Worker even for a local directory, and every verb does for a bucket. */
 const refuseMissingWorker = (options: BackupCommandOptions): BackupCommandResult | undefined => {
     if (options.prod !== true || options.url !== undefined) {
         return undefined;
@@ -174,6 +166,14 @@ const refuseMissingWorker = (options: BackupCommandOptions): BackupCommandResult
     return { code: EXIT_CODE.USAGE, error };
 };
 
+/**
+ * Export every selected table and land the snapshot at `destination`. The
+ * export itself is destination-blind — it always streams NDJSON to a local
+ * path — so the only thing that varies is where `stage` puts that path and
+ * what `commit` then does with it. The manifest entry is recorded LAST, after
+ * the bytes are known to have landed, so the index never points at a snapshot
+ * that is not there.
+ */
 const runBackupCreate = async (options: BackupCommandOptions, destination: BackupDestination): Promise<BackupCommandResult> => {
     const refused = refuseMissingWorker(options);
 
@@ -491,12 +491,6 @@ const resolveDestination = (options: BackupCommandOptions, cwd: string): BackupD
         return { refused: EXIT_CODE.USAGE };
     }
 
-    if (options.prod === true && options.url === undefined) {
-        options.logger.error("--prod needs --url or a project linked to production with `lunora link` (refusing to target the implicit localhost worker)");
-
-        return { refused: EXIT_CODE.USAGE };
-    }
-
     const baseUrl = resolveAdminBaseUrl(options.url, options.logger, options.cwd);
 
     if (baseUrl === undefined) {
@@ -781,6 +775,15 @@ const dispatchBackupSubcommand = async (options: BackupCommandOptions, cwd: stri
 
         if (options.subcommand === "prune") {
             return await runBackupPrune(options);
+        }
+
+        // An R2 bucket is reached through the Worker, so even a listing needs one; the hint goes in the result too.
+        if (options.bucket !== undefined) {
+            const refused = refuseMissingWorker(options);
+
+            if (refused !== undefined) {
+                return refused;
+            }
         }
 
         const destination = resolveDestination(options, cwd);

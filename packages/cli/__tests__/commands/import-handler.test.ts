@@ -36,19 +36,17 @@ describe("lunora import handler", () => {
         rmSync(cwd, { force: true, recursive: true });
     });
 
-    it("refuses --prod with no --url and no production link before calling the runner", async () => {
+    it("hands the runner the link hint for --prod with no --url and no production link", async () => {
         expect.assertions(1);
 
         await run({ prod: true });
 
-        expect(runImportCommand).not.toHaveBeenCalled();
-    });
-
-    it("lets --scan --prod through without a target, since a scan contacts no Worker", async () => {
-        expect.assertions(1);
-
-        await run({ prod: true, scan: true });
-
-        expect(runImportCommand).toHaveBeenCalledWith(expect.objectContaining({ prod: true, scan: true, url: undefined }));
+        expect(runImportCommand).toHaveBeenCalledWith(
+            expect.objectContaining({
+                missingUrlHint: expect.stringContaining("--prod needs --url or a project linked to production with `lunora link`"),
+                prod: true,
+                url: undefined,
+            }),
+        );
     });
 });

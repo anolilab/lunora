@@ -71,7 +71,10 @@ interface ImportCommandOptions {
      * anything else a user might point at.
      */
     from?: ImportSourceName;
+
     logger: Logger;
+    /** Logged when `prod` is set with no `url`. The CLI names `--url` and `lunora link`; other callers get the bare refusal. */
+    missingUrlHint?: string;
 
     /** How the rows the target already holds are treated. Defaults to `append`; see {@link ImportMode}. */
     mode?: ImportMode;
@@ -187,7 +190,7 @@ interface ImportRequest {
  */
 const resolveImportRequest = async (options: ImportCommandOptions): Promise<ImportRequest | Refusal> => {
     if (options.prod && options.url === undefined) {
-        options.logger.error("--prod needs a Worker url (refusing to import to the implicit localhost worker)");
+        options.logger.error(options.missingUrlHint ?? "--prod needs a Worker url (refusing to import to the implicit localhost worker)");
 
         return { refused: EXIT_CODE.USAGE };
     }

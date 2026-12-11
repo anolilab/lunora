@@ -51,18 +51,14 @@ describe("lunora export handler", () => {
         rmSync(cwd, { force: true, recursive: true });
     });
 
-    it("refuses --prod with no --url and no production link before calling the runner", async () => {
+    it("hands the runner the link hint for --prod with no --url and no production link", async () => {
         expect.assertions(1);
 
-        await execute({ argument: ["dump.ndjson"], options: { prod: true }, process: { cwd, exit: () => {} } } as unknown as HandlerToolbox);
-
-        expect(runExportCommand).not.toHaveBeenCalled();
-    });
-
-    it("leaves a JSON export with no file to the runner, whose usage error comes first", async () => {
-        expect.assertions(1);
-
-        await expect(run([], { format: "json", prod: true })).resolves.toMatchObject({ prod: true, url: undefined });
+        await expect(run(["dump.ndjson"], { prod: true })).resolves.toMatchObject({
+            missingUrlHint: expect.stringContaining("--prod needs --url or a project linked to production with `lunora link`"),
+            prod: true,
+            url: undefined,
+        });
     });
 
     it("uses the positional path as `out`", async () => {

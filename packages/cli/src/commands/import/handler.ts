@@ -43,17 +43,6 @@ const execute: CommandHandler<ImportOptions> = defineHandler<ImportOptions, Impo
         return { code: EXIT_CODE.USAGE, error };
     }
 
-    const url = resolveProductionWorkerUrl({ cwd, prod: options.prod === true, url: options.url });
-
-    // A scan reads the dump and writes a local mapping, so it needs no Worker.
-    if (options.prod === true && url === undefined && options.scan !== true) {
-        const error = "--prod needs --url or a project linked to production with `lunora link` (refusing to import to the implicit localhost worker)";
-
-        logger.error(error);
-
-        return { code: EXIT_CODE.USAGE, error };
-    }
-
     return runImportCommand({
         batchSize: options.batchSize,
         cwd,
@@ -62,13 +51,15 @@ const execute: CommandHandler<ImportOptions> = defineHandler<ImportOptions, Impo
         format,
         from: options.from as ImportSourceName | undefined,
         logger,
+        // The runner refuses only once the source checks pass, and never for a scan, which needs no Worker.
+        missingUrlHint: "--prod needs --url or a project linked to production with `lunora link` (refusing to import to the implicit localhost worker)",
         mode,
         prod: options.prod === true,
         scan: options.scan === true,
         storageDir: options.storageDir,
         table: options.table,
         token: options.token,
-        url,
+        url: resolveProductionWorkerUrl({ cwd, prod: options.prod === true, url: options.url }),
         verify: options.verify === true,
         withStorage: options.withStorage === true,
         yes: options.yes === true,
