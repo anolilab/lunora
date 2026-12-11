@@ -28,9 +28,10 @@
 #
 # The token scopes: Workers Scripts:Edit, Workers KV Storage:Edit, Account Secrets Store:Edit
 # (alchemy's state store keeps its token and key there). With DOCS_CUSTOM_DOMAIN set, the
-# production token also needs Account Workers Routes:Edit, and Zone:Read, DNS:Edit and
-# Single Redirect:Edit on the domain's zone: the domain attaches the bare hostname and `www.`,
-# which 301s to it through a zone redirect rule.
+# production token also needs Zone:Read, Workers Routes:Edit, DNS:Edit and Single
+# Redirect:Edit (Dynamic URL Redirects in the token editor), all zone permissions on the
+# domain's zone: the domain attaches the bare hostname and `www.`, which 301s to it through a
+# zone redirect rule.
 #
 # alchemy keeps its state in the Worker `lunora-docs-state` of each account. Under CI it refuses
 # to create a missing store, so create it once per account with `pnpm exec alchemy state
@@ -229,13 +230,17 @@
 
                   # www serves nothing itself: it must answer the exact 301 to the bare hostname,
                   # keeping path and query. Its certificate is issued on the first deploy that
-                  # attaches it, which takes longer than the Worker's own first request.
-                  if [ "${STAGE}" = "prod" ] && [ -n "${DOCS_CUSTOM_DOMAIN}" ]; then
-                      want="301 https://${DOCS_CUSTOM_DOMAIN}/docs/?q=www"
+                  # attaches it, which takes longer than the Worker's own first request. Trimmed
+                  # as alchemy.run.ts trims it; at most ~6 minutes, well inside the job's limit.
+                  domain="${DOCS_CUSTOM_DOMAIN//[[:space:]]/}"
+
+                  if [ "${STAGE}" = "prod" ] && [ -n "${domain}" ]; then
+                      want="301 https://${domain}/docs/?q=www"
                       got=""
 
                       for _ in $(seq 1 12); do
-                          got="$(curl --silent --output /dev/null --write-out '%{http_code} %{redirect_url}' --max-time 60 "https://www.${DOCS_CUSTOM_DOMAIN}/docs/?q=www" || true)"
+                          # --show-error leaves a DNS or TLS failure in the log, not just code 000.
+                          got="$(curl --silent --show-error --output /dev/null --write-out '%{http_code} %{redirect_url}' --max-time 15 "https://www.${domain}/docs/?q=www" || true)"
 
                           if [ "${got}" = "${want}" ]; then
                               echo "ok     www: ${got}"
@@ -249,6 +254,7 @@
                           echo "::error::www answered ${got:-nothing}, expected ${want}"
                           failed=1
                       fi
+                  fi
                   fi
 
                   exit "${failed}"
