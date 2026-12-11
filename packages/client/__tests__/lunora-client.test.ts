@@ -5648,7 +5648,7 @@ describe("lunoraClient", () => {
         });
 
         it("hands the socket's topic-cap refusal to every whisper topic on the shard until it is left", () => {
-            expect.assertions(2);
+            expect.assertions(3);
 
             const client = new LunoraClient({
                 fetch: vi.fn<typeof fetch>(),
@@ -5663,12 +5663,18 @@ describe("lunoraClient", () => {
 
             const socket = latestSocket();
 
-            socket.open();
-            leaveTyping();
-            socket.receive({ code: "TOO_MANY_WHISPER_TOPICS", error: { code: "TOO_MANY_WHISPER_TOPICS", message: "cap reached" }, type: "error" });
+            const cap = { code: "TOO_MANY_WHISPER_TOPICS", error: { code: "TOO_MANY_WHISPER_TOPICS", message: "cap reached" }, type: "error" };
 
-            expect(cursorErrors).toHaveBeenCalledWith(expect.objectContaining({ code: "TOO_MANY_WHISPER_TOPICS" }));
-            expect(typingErrors).not.toHaveBeenCalled();
+            socket.open();
+            socket.receive(cap);
+
+            expect([cursorErrors.mock.calls.length, typingErrors.mock.calls.length]).toStrictEqual([1, 1]);
+
+            leaveTyping();
+            socket.receive(cap);
+
+            expect(cursorErrors).toHaveBeenLastCalledWith(expect.objectContaining({ code: "TOO_MANY_WHISPER_TOPICS" }));
+            expect([cursorErrors.mock.calls.length, typingErrors.mock.calls.length]).toStrictEqual([2, 1]);
         });
 
         it("keeps a shared onError for the subscription still open and tells it once", () => {

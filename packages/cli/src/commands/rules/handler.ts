@@ -327,9 +327,13 @@ const runRulesCheck = (options: RunRulesOptions): RunRulesResult => {
         try {
             // lstat, so an entry that cannot be followed (a symlink loop) is still named.
             entry = lstatSync(skillFile, { throwIfNoEntry: false });
-        } catch {
+        } catch (error) {
             // A parent that is a file or cannot be read: the report below must still run.
-            options.logger.warn(`${relative(cwd, skillFile)} cannot be inspected. Check that its directory is readable, then run \`lunora rules install\`.`);
+            options.logger.warn(
+                (error as NodeJS.ErrnoException).code === "ENOTDIR"
+                    ? `${relative(cwd, skillFile)} cannot be created because a file is in the way of its directory. Move that file, then run \`lunora rules install\`.`
+                    : `${relative(cwd, skillFile)} cannot be inspected. Check that its directory is readable, then run \`lunora rules install\`.`,
+            );
 
             continue;
         }

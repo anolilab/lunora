@@ -114,6 +114,20 @@ describe("lunora rules", () => {
         }
     });
 
+    // Windows reports a file in the directory path as a missing entry, not ENOTDIR.
+    it.skipIf(process.platform === "win32")("names a file that blocks a skill's directory", () => {
+        expect.assertions(2);
+
+        mkdirSync(join(workdir, ".agents", "skills"), { recursive: true });
+        writeFileSync(join(workdir, ".agents", "skills", "lunora-migrate"), "not a directory");
+
+        const check = captureLogger();
+        const result = runRulesCheck({ cwd: workdir, logger: check.logger, strict: true });
+
+        expect(result.code).toBe(1);
+        expect(check.messages.join("\n")).toContain("lunora-migrate/SKILL.md cannot be created because a file is in the way of its directory");
+    });
+
     // Creating a file symlink needs a privilege Windows runners usually lack.
     it.skipIf(process.platform === "win32")("leaves a looped skill file link alone, names it, and installs the other skills", () => {
         expect.assertions(4);
