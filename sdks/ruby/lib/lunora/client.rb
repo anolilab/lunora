@@ -312,10 +312,11 @@ module Lunora
   # sender that unsubscribes on a write failure would otherwise deadlock.
   class Client
     # One topic's membership on one attached socket. +joined+ is the last frame sent for it
-    # (true for a join); a send that raises leaves it unchanged. One sender at a time: a
-    # change made while +writing+ is set only marks the topic, and that sender sends it once
-    # its own frame returns. +failed+ stops it repeating a frame the socket refused until a
-    # listener change asks for it again.
+    # (true for a join); a join that raises leaves it unchanged, and a leave that raises clears
+    # it, since the leave may have reached the shard first. One sender at a time: a change made
+    # while +writing+ is set only marks the topic, and that sender sends it once its own frame
+    # returns. +failed+ stops it repeating a join the socket refused until a listener change
+    # asks for it again.
     WhisperMembership = Struct.new(:generation, :joined, :writing, :failed)
     private_constant :WhisperMembership
 
@@ -593,7 +594,8 @@ module Lunora
         # A join that failed after its caller returned left the topic unjoined with listeners on it.
         joining = fresh || whisper_join_failed?(topic)
         (@whispers[topic] ||= []) << [@next_listener_id, listener, on_error]
-        [@next_listener_id, (current_whisper_refusal(topic) unless fresh), joining, @attach_generation]
+        # A call that sends the join hears that join's verdict, not one an earlier join got.
+        [@next_listener_id, (current_whisper_refusal(topic) unless joining), joining, @attach_generation]
       end
 
       sync_whisper_topic(topic, generation, id) if joining
@@ -1535,6 +1537,8 @@ module Lunora
             # Ends the turn in the critical section that found nothing to send, so a change made
             # after it finds no writer and sends itself.
             current = release_whisper_membership(topic, state) if change.nil?
+            # The refusal kept for an earlier join is not this one's verdict.
+            @whisper_refusals.delete(topic) if change
             change
           end
           break if joining.nil?
@@ -1593,9 +1597,15 @@ module Lunora
       nil
     rescue StandardError => e
       @mutex.synchronize do
-        # Taking the listener is a listener change: the ones left, if any, still need their join.
-        state.failed = id.nil?
-        leave_whisper_topic(topic, id) if id
+        if joining
+          # Taking the listener is a listener change: the ones left, if any, still need their join.
+          state.failed = id.nil?
+          leave_whisper_topic(topic, id) if id
+        else
+          # The leave may have reached the shard before it raised, so the topic counts as left:
+          # the next listener sends the join, and a duplicate join is harmless.
+          state.joined = false
+        end
       end
       e
     end

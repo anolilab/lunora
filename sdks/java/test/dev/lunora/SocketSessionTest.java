@@ -34,6 +34,8 @@ final class SocketSessionTest {
         refusalFromAReplacedSocketReachesNobody();
         refusalDeliveredDuringTheJoinWriteIsKept();
         refusalDeliveredDuringTheJoinWriteRunsOnErrorWithTheLockReleased();
+        refusalHeldAcrossAReattachReachesNobody();
+        capRefusalHeldDuringAWriteSkipsListenersAddedAfterIt();
         attachSocketKeepsItsVoidDescriptor();
         onlyNotImplementedIsATopicVerdict();
         topicCapRefusalReachesEveryTopicUntilItIsLeft();
@@ -688,6 +690,59 @@ final class SocketSessionTest {
      * client's lock is released, so an {@code onError} that waits on another thread using the
      * client does not deadlock. The wait is bounded, so a regression fails instead of hanging.
      */
+    private static void refusalHeldAcrossAReattachReachesNobody() {
+        Client client = new Client("https://app.example", null);
+        List<String> heard = new ArrayList<>();
+
+        client.clientId = "client-test";
+        client.attachSocket(
+                frame -> {
+                    if ("whisper_subscribe".equals(frame.get("type"))) {
+                        // Handed over during the old socket's join, then the socket is replaced
+                        // before the held frame is applied.
+                        client.handleFrame(
+                                "{\"error\":{\"code\":\"NOT_IMPLEMENTED\",\"message\":"
+                                    + "\"unsupported\"},\"topic\":\"cursors\",\"type\":\"error\"}");
+                        client.attachSocket(next -> {}, null);
+                    }
+                },
+                null);
+        client.whisperSubscribe("cursors", value -> {}, error -> heard.add(error.code()));
+        client.whisperSubscribe("cursors", value -> {}, error -> heard.add(error.code()));
+
+        check(heard.isEmpty(), "an old socket's held refusal must reach nobody, got " + heard);
+    }
+
+    private static void capRefusalHeldDuringAWriteSkipsListenersAddedAfterIt() {
+        Client client = new Client("https://app.example", null);
+        List<String> cursorErrors = new ArrayList<>();
+        List<String> typingErrors = new ArrayList<>();
+
+        client.clientId = "client-test";
+        client.attachSocket(
+                frame -> {
+                    if ("whisper_subscribe".equals(frame.get("type"))
+                            && "cursors".equals(frame.get("topic"))) {
+                        client.handleFrame(
+                                "{\"error\":{\"code\":\"TOO_MANY_WHISPER_TOPICS\",\"message\":"
+                                        + "\"cap reached\"},\"type\":\"error\"}");
+                        client.whisperSubscribe(
+                                "typing", value -> {}, error -> typingErrors.add(error.code()));
+                    }
+                },
+                null);
+        client.whisperSubscribe("cursors", value -> {}, error -> cursorErrors.add(error.code()));
+
+        check(
+                cursorErrors.equals(List.of("TOO_MANY_WHISPER_TOPICS")),
+                "the listener registered when the cap refusal arrived hears it, got "
+                        + cursorErrors);
+        check(
+                typingErrors.isEmpty(),
+                "a listener added after the cap refusal arrived must not hear it, got "
+                        + typingErrors);
+    }
+
     private static void refusalDeliveredDuringTheJoinWriteRunsOnErrorWithTheLockReleased() {
         Client client = new Client("https://app.example", null);
         List<String> outcome = new ArrayList<>();

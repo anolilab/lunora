@@ -489,6 +489,53 @@ class TestSocketSession < Minitest::Test
     assert_equal(%w[whisper_subscribe], written.drop(4).map { |frame| frame["type"] })
   end
 
+  def test_a_retried_join_does_not_replay_the_failed_attempts_refusal
+    client = Lunora::Client.new("https://app.example")
+    written = []
+    refusal = JSON.generate({ "error" => { "code" => "NOT_IMPLEMENTED", "message" => "unsupported" }, "topic" => "cursors", "type" => "error" })
+    waiting_errors = []
+    retry_errors = []
+    later_errors = []
+    handle = nil
+    handle = client.attach_socket(lambda do |frame|
+      written << frame
+      if frame["type"] == "whisper_unsubscribe"
+        client.whisper_subscribe("cursors", on_error: ->(error) { waiting_errors << error.code }) { |_value| nil }
+      elsif frame["type"] == "whisper_subscribe" && written.size == 4
+        # The deferred join is refused, then its send fails.
+        handle.call(refusal)
+        raise IOError, "socket closed"
+      end
+    end)
+    client.whisper_subscribe("cursors") { |_value| nil }.call
+
+    assert_equal %w[NOT_IMPLEMENTED], waiting_errors
+
+    client.whisper_subscribe("cursors", on_error: ->(error) { retry_errors << error.code }) { |_value| nil }
+    client.whisper_subscribe("cursors", on_error: ->(error) { later_errors << error.code }) { |_value| nil }
+
+    assert_equal(%w[whisper_subscribe], written.drop(4).map { |frame| frame["type"] }, "the retry sends the join")
+    assert_empty retry_errors, "the retry hears its own join's verdict, not the failed one's"
+    assert_empty later_errors, "the retried join forgot the failed one's refusal"
+  end
+
+  def test_a_failed_leave_leaves_the_topic_to_be_joined_again
+    client = Lunora::Client.new("https://app.example")
+    written = []
+    client.attach_socket(lambda do |frame|
+      written << frame
+      raise IOError, "socket closed" if frame["type"] == "whisper_unsubscribe"
+    end)
+    leave = client.whisper_subscribe("cursors") { |_value| nil }
+
+    assert_raises(IOError) { leave.call }
+    assert_empty client.instance_variable_get(:@whisper_memberships), "a topic with no listeners keeps no state"
+
+    client.whisper_subscribe("cursors") { |_value| nil }
+
+    assert_equal({ "topic" => "cursors", "type" => "whisper_subscribe" }, written.last, "the reopened topic is joined")
+  end
+
   def test_a_room_send_does_not_overtake_a_join_waiting_for_a_leave
     client = Lunora::Client.new("https://app.example")
     written = []

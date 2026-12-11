@@ -629,6 +629,10 @@ public final class LunoraClient {
         let (queue, finishers) = withLock { () -> (LunoraOfflineQueue, [() -> Void]) in
             closed = true
             send = nil
+            // Retires the last socket's attachment, so a refusal its reader drains after this reaches
+            // nobody, and no listener is handed a verdict cached while it was attached.
+            socketAttachment += 1
+            whisperRefusals.removeAll()
             pendingRetries.removeAll()
             clearResubscribesLocked()
             discardRunsLocked()

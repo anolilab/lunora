@@ -135,7 +135,9 @@ previous one on its topic closes can return before its join goes out. Until that
 written, and after a reconnect until the topic is rejoined, the room's `send` (and `whisper` on
 its topic) returns `False` instead of reaching the shard ahead of the join, which would drop it.
 A join that waited like this and then failed is logged, and the next listener on the topic
-writes it again.
+writes it again and hears that join's own verdict, not a refusal the failed one got. A leave
+whose write raises may still have reached the shard, so the topic counts as left and the next
+listener on it writes the join again.
 
 ## Optimistic updates and offline writes
 

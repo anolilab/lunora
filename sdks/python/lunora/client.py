@@ -396,10 +396,11 @@ class _WhisperRegistration:
 class _WhisperMembership:
     """The membership frames one topic has had written on one attached socket.
 
-    ``joined`` is the last frame that went out (``True`` for a join); a write that raises leaves
-    it unchanged. One writer at a time: a change made while ``writing`` is set only marks the
-    topic, and that writer writes it once its own frame returns. ``failed`` stops the writer
-    from repeating a frame the socket refused until a listener change asks for it again.
+    ``joined`` is the last frame that went out (``True`` for a join); a join that raises leaves
+    it unchanged, and a leave that raises clears it, since the leave may have reached the shard
+    first. One writer at a time: a change made while ``writing`` is set only marks the topic, and
+    that writer writes it once its own frame returns. ``failed`` stops the writer from repeating a
+    join the socket refused until a listener change asks for it again.
     """
 
     __slots__ = ("failed", "generation", "joined", "writing")
@@ -759,9 +760,10 @@ class LunoraClient:
                 listeners = self._whisper_listeners[topic] = []
             listeners.append(registration)
             generation = self._attach_generation
-            refusal = None if joining else self._current_whisper_refusal(topic)
             # A join that failed after its caller returned left the topic unjoined with listeners on it.
             retrying = not joining and self._whisper_join_failed(topic)
+            # A call that writes the join hears that join's verdict, not one an earlier join got.
+            refusal = None if joining or retrying else self._current_whisper_refusal(topic)
         if joining or retrying:
             self._sync_whisper_topic(topic, generation, registration)
         if refusal is not None and on_error is not None:
@@ -818,6 +820,9 @@ class LunoraClient:
                         # change made after it finds no writer and writes itself.
                         current = self._release_whisper_membership(topic, state)
                         break
+                    if joining:
+                        # The refusal kept for an earlier join is not this one's verdict.
+                        self._whisper_refusals.pop(topic, None)
                 frame = build_whisper_subscribe_frame(topic) if joining else build_whisper_unsubscribe_frame(topic)
                 try:
                     sender(frame)
@@ -825,11 +830,15 @@ class LunoraClient:
                     if not first and not isinstance(exc, Exception):
                         raise
                     with self._lock:
-                        state.failed = True
-                        if first and registration is not None:
+                        if not joining:
+                            # The leave may have reached the shard before it raised, so the topic counts
+                            # as left: the next listener writes the join, and a duplicate join is harmless.
+                            state.joined = False
+                        elif first and registration is not None:
                             # A listener change: the listeners left, if any, still need their join.
                             self._drop_whisper_registration(topic, registration)
-                            state.failed = False
+                        else:
+                            state.failed = True
                     if not first:
                         _log.debug("lunora: whisper membership write for %r raised", topic, exc_info=True)
                     elif error is None:

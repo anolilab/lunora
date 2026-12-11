@@ -1187,9 +1187,9 @@ class LunoraClient {
   /// A join whose write throws takes its registration with it before the throw
   /// propagates. A join written for a listener after its call returned (one that
   /// waited for a leave in flight) can only fail later: the topic's [onError]
-  /// callbacks then receive a [whisperJoinFailed] error, and the topic stays
-  /// unjoined until the next listener on it, whose call writes the join again,
-  /// or the next attach.
+  /// callbacks then receive a [whisperJoinFailed] error, unless the socket it
+  /// was written to has been replaced, and the topic stays unjoined until the
+  /// next listener on it, whose call writes the join again, or the next attach.
   LunoraUnsubscribe whisperSubscribe(String topic, LunoraDataCallback listener, {LunoraErrorCallback? onError}) {
     final listeners = _whisperListeners[topic];
 
@@ -1210,13 +1210,15 @@ class LunoraClient {
 
       final sender = _send;
       final state = _whisperMemberships[topic];
-
       // A join that failed after its caller returned left the topic unjoined with listeners on it.
-      if (sender != null && state != null && state.generation == _attachGeneration && state.failed && !state.joined) {
+      final retrying = sender != null && state != null && state.generation == _attachGeneration && state.failed && !state.joined;
+
+      if (retrying) {
         _syncWhisperTopic(topic, sender, _attachGeneration, (listener: listener, onError: onError));
       }
 
-      final kept = _whisperRefusals[topic];
+      // A call that wrote the join has heard that join's verdict on the frame path already.
+      final kept = retrying ? null : _whisperRefusals[topic];
       final refusal = kept != null && kept.$1 == _attachGeneration ? kept.$2 : null;
 
       if (refusal != null && onError != null) {
@@ -1290,12 +1292,23 @@ class LunoraClient {
           break;
         }
 
+        if (joining) {
+          // The refusal kept for an earlier join is not this one's verdict.
+          _whisperRefusals.remove(topic);
+        }
+
         try {
           sender(joining ? buildWhisperSubscribeFrame(topic) : buildWhisperUnsubscribeFrame(topic));
           state.joined = joining;
         } on Object catch (caught, trace) {
-          // Taking the registration is a listener change: the ones left, if any, still need their join.
-          state.failed = !first || registration == null;
+          if (joining) {
+            // Taking the registration is a listener change: the ones left, if any, still need their join.
+            state.failed = !first || registration == null;
+          } else {
+            // The leave may have reached the shard before it threw, so the topic counts as left: the
+            // next listener writes the join, and a duplicate join is harmless.
+            state.joined = false;
+          }
 
           if (first) {
             if (registration != null) {
@@ -1320,7 +1333,8 @@ class LunoraClient {
       }
     }
 
-    if (deferredJoinError != null) {
+    // A failure on a socket the sender has since replaced is not the current listeners' to hear.
+    if (deferredJoinError != null && generation == _attachGeneration) {
       final failure = LunoraSubscriptionError(whisperJoinFailed, '$deferredJoinError');
 
       for (final onError in List<LunoraErrorCallback>.of(_whisperErrorCallbacks[topic] ?? const <LunoraErrorCallback>[])) {
@@ -1915,13 +1929,14 @@ class _WhisperMembership {
 
   final int generation;
 
-  /// The last frame written for the topic, true for a join. A write that throws leaves it unchanged.
+  /// The last frame written for the topic, true for a join. A join that throws leaves it unchanged; a
+  /// leave that throws clears it, since the leave may have reached the shard first.
   bool joined = false;
 
   /// Set while a writer is writing; a change made meanwhile is written by it.
   bool writing = false;
 
-  /// The last write threw, so the writer stops until a listener change asks again.
+  /// The last join threw, so the writer stops until a listener change asks again.
   bool failed = false;
 }
 

@@ -782,6 +782,7 @@ private fun refusalReadBeforeAReattachReachesNobody() {
         Any::class.java,
         SubscriptionError::class.java,
         Long::class.javaObjectType,
+        Set::class.java,
     )
 
     route.isAccessible = true
@@ -794,7 +795,7 @@ private fun refusalReadBeforeAReattachReachesNobody() {
         client.attachSocket { }
         client.attachSocket { }
         // Generation 1 is the first socket's; the second attach made it 2.
-        val handlers = route.invoke(client, "cursors", SubscriptionError(code, "refused"), 1L) as List<*>
+        val handlers = route.invoke(client, "cursors", SubscriptionError(code, "refused"), 1L, null) as List<*>
 
         for (handler in handlers) {
             @Suppress("UNCHECKED_CAST")
@@ -835,6 +836,51 @@ private fun refusalDeliveredDuringTheJoinWriteIsKept() {
 
     check(firstErrors == listOf("NOT_IMPLEMENTED"), "the joining listener must hear the refusal, got $firstErrors")
     check(lateErrors == listOf("NOT_IMPLEMENTED"), "a later listener must hear the refusal, got $lateErrors")
+}
+
+/** A refusal held during the old socket's join, applied after the sender re-attached, reaches nobody. */
+private fun refusalHeldAcrossAReattachReachesNobody() {
+    val client = Client("https://app.example")
+    val heard = mutableListOf<String?>()
+
+    client.attachSocket { frame ->
+        if (frame["type"] == "whisper_subscribe") {
+            client.handleFrame(
+                Json.write(
+                    mapOf(
+                        "error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"),
+                        "topic" to "cursors",
+                        "type" to "error",
+                    ),
+                ),
+            )
+            client.attachSocket { }
+        }
+    }
+    client.whisperSubscribe("cursors", onError = { error -> heard.add(error.code) }) { }
+    client.whisperSubscribe("cursors", onError = { error -> heard.add(error.code) }) { }
+
+    check(heard.isEmpty(), "an old socket's held refusal must reach nobody, got $heard")
+}
+
+/** A cap refusal held during a write reaches the listeners registered when it arrived, not one added after it. */
+private fun capRefusalHeldDuringAWriteSkipsListenersAddedAfterIt() {
+    val client = Client("https://app.example")
+    val cursorErrors = mutableListOf<String?>()
+    val typingErrors = mutableListOf<String?>()
+
+    client.attachSocket { frame ->
+        if (frame["type"] == "whisper_subscribe" && frame["topic"] == "cursors") {
+            client.handleFrame(
+                Json.write(mapOf("error" to mapOf("code" to "TOO_MANY_WHISPER_TOPICS", "message" to "cap reached"), "type" to "error")),
+            )
+            client.whisperSubscribe("typing", onError = { error -> typingErrors.add(error.code) }) { }
+        }
+    }
+    client.whisperSubscribe("cursors", onError = { error -> cursorErrors.add(error.code) }) { }
+
+    check(cursorErrors == listOf("TOO_MANY_WHISPER_TOPICS"), "the listener registered on arrival hears it, got $cursorErrors")
+    check(typingErrors.isEmpty(), "a listener added after the cap refusal arrived must not hear it, got $typingErrors")
 }
 
 /**
@@ -2132,6 +2178,8 @@ fun main() {
     refusalReadBeforeAReattachReachesNobody()
     refusalDeliveredDuringTheJoinWriteIsKept()
     refusalDeliveredDuringTheJoinWriteRunsOnErrorWithTheLockReleased()
+    refusalHeldAcrossAReattachReachesNobody()
+    capRefusalHeldDuringAWriteSkipsListenersAddedAfterIt()
     onlyNotImplementedIsATopicVerdict()
     topicCapRefusalReachesEveryTopicUntilItIsLeft()
     throwingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame()

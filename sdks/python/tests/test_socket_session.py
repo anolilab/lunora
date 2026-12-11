@@ -493,6 +493,53 @@ class TestSocketSessionBehaviour(unittest.TestCase):
 
         self.assertEqual([frame["type"] for frame in written][4:], ["whisper_subscribe"])
 
+    def test_a_retried_join_does_not_replay_the_failed_attempts_refusal(self):
+        client = _client()
+        written: list = []
+        refusal = {"error": {"code": "NOT_IMPLEMENTED", "message": "unsupported"}, "topic": "cursors", "type": "error"}
+        waiting_errors: list = []
+        retry_errors: list = []
+        later_errors: list = []
+
+        def send(frame: dict) -> None:
+            written.append(frame)
+            if frame["type"] == "whisper_unsubscribe":
+                client.whisper_subscribe("cursors", lambda _value: None, waiting_errors.append)
+            elif frame["type"] == "whisper_subscribe" and len(written) == 4:
+                # The deferred join is refused, then its write fails.
+                handle(refusal)
+                raise OSError("socket closed")
+
+        handle = client.attach_socket(send)
+        client.whisper_subscribe("cursors", lambda _value: None)()
+        self.assertEqual([error.code for error in waiting_errors], ["NOT_IMPLEMENTED"])
+
+        client.whisper_subscribe("cursors", lambda _value: None, retry_errors.append)
+        client.whisper_subscribe("cursors", lambda _value: None, later_errors.append)
+
+        self.assertEqual([frame["type"] for frame in written][4:], ["whisper_subscribe"], "the retry writes the join")
+        self.assertEqual(retry_errors, [], "the retry hears its own join's verdict, not the failed one's")
+        self.assertEqual(later_errors, [], "the retried join forgot the failed one's refusal")
+
+    def test_a_failed_leave_leaves_the_topic_to_be_joined_again(self):
+        client = _client()
+        written: list = []
+
+        def send(frame: dict) -> None:
+            written.append(frame)
+            if frame["type"] == "whisper_unsubscribe":
+                raise OSError("socket closed")
+
+        client.attach_socket(send)
+        leave = client.whisper_subscribe("cursors", lambda _value: None)
+        with self.assertRaises(OSError):
+            leave()
+        self.assertEqual(client._whisper_memberships, {}, "a topic with no listeners keeps no state")
+
+        client.whisper_subscribe("cursors", lambda _value: None)
+
+        self.assertEqual(written[-1], {"topic": "cursors", "type": "whisper_subscribe"}, "the reopened topic is joined")
+
     def test_a_room_send_does_not_overtake_a_join_waiting_for_a_leave(self):
         client = _client()
         written: list = []

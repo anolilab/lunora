@@ -320,6 +320,34 @@ extension ConformanceTests {
         }
     }
 
+    func testAClosedClientHearsNoRefusalFromItsLastSocket() throws {
+        for code in ["NOT_IMPLEMENTED", "TOO_MANY_WHISPER_TOPICS"] {
+            let client = LunoraClient(url: "https://app.example")
+            var heard: [String?] = []
+            let ignore: (Any) -> Void = { _ in }
+
+            _ = client.whisperSubscribe("cursors", ignore) { heard.append($0.code) }
+            let socket = client.attachSocket { _ in }
+            client.close()
+            _ = socket(#"{"error":{"code":"\#(code)","message":"refused"},"topic":"cursors","type":"error"}"#)
+            _ = client.whisperSubscribe("cursors", ignore) { heard.append($0.code) }
+
+            XCTAssertTrue(heard.isEmpty, "a refusal read after close reaches no listener, got \(heard)")
+        }
+
+        let client = LunoraClient(url: "https://app.example")
+        var lateErrors: [String?] = []
+        let ignore: (Any) -> Void = { _ in }
+
+        _ = client.whisperSubscribe("cursors", ignore)
+        let socket = client.attachSocket { _ in }
+        _ = socket(#"{"error":{"code":"NOT_IMPLEMENTED","message":"unsupported"},"topic":"cursors","type":"error"}"#)
+        client.close()
+        _ = client.whisperSubscribe("cursors", ignore) { lateErrors.append($0.code) }
+
+        XCTAssertTrue(lateErrors.isEmpty, "a closed client replays no verdict its last socket gave, got \(lateErrors)")
+    }
+
     func testOnlyNotImplementedIsATopicVerdict() throws {
         let client = LunoraClient(url: "https://app.example")
         var cursorErrors: [String?] = []

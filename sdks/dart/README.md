@@ -98,8 +98,12 @@ opened as the previous one on its topic closes can return before its join goes
 out. Until that join is written the room's `send` (and `whisper` on its topic)
 returns `false` instead of reaching the shard ahead of the join, which would
 drop it. A join that waited like this and then failed reaches the topic's
-`onError` callbacks as a `whisperJoinFailed` (`WHISPER_JOIN_FAILED`) error, and
-the next listener on the topic writes it again.
+`onError` callbacks as a `whisperJoinFailed` (`WHISPER_JOIN_FAILED`) error,
+unless the socket it was written to has been replaced meanwhile, and the next
+listener on the topic writes it again and hears that join's own verdict, not a
+refusal the failed one got. A leave whose write throws may still have reached
+the shard, so the topic counts as left and the next listener on it writes the
+join again.
 
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (the handler returns the frame's type). Each socket open sends the `connect` frame

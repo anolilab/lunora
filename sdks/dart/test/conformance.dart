@@ -216,6 +216,10 @@ Future<void> main() async {
   await run(caseListenerClosedDuringTheCorrectiveJoinEndsTheTopicLeft);
   await run(caseFailedDeferredJoinIsReportedAndRetriedByTheNextListener);
   await run(caseRoomSendDoesNotOvertakeAJoinWaitingForALeave);
+  await run(caseRetriedJoinDoesNotReplayTheFailedAttemptsRefusal);
+  await run(caseRefusalOfARetriedJoinIsHeardOnce);
+  await run(caseJoinFailureOnAReplacedSocketIsNotReported);
+  await run(caseFailedLeaveLeavesTheTopicToBeJoinedAgain);
   await run(caseOnlyNotImplementedIsATopicVerdict);
   await run(caseTopicCapRefusalReachesEveryTopicUntilItIsLeft);
   await run(caseThrowingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame);

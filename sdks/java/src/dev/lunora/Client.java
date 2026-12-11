@@ -13,6 +13,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -941,13 +942,15 @@ public final class Client {
      * {@code NOT_IMPLEMENTED} reaches the topic it names, and is kept for the listeners that join
      * it later. A frame from a socket that a newer attach or a detach has replaced reaches nobody
      * and is not kept: the listeners registered now belong to the replacement ({@code generation}
-     * is the attach generation the frame was read under, or -1 for the attached socket's). No other
+     * is the attach generation the frame was read under, or -1 for the attached socket's). A held
+     * frame's cap refusal reaches only the {@code registeredOnArrival} still registered. No other
      * id-less error is a whisper verdict. Caller holds {@link #lock}.
      */
     private void addWhisperRefusalHandlers(
             Object topic,
             SubscriptionError error,
             long generation,
+            Set<WhisperRegistration> registeredOnArrival,
             List<Consumer<SubscriptionError>> handlers) {
         if (generation != -1 && generation != attachGeneration) {
             return;
@@ -956,7 +959,13 @@ public final class Client {
         List<WhisperRegistration> refused = new ArrayList<>();
 
         if ("TOO_MANY_WHISPER_TOPICS".equals(error.code())) {
-            whisperListeners.values().forEach(refused::addAll);
+            for (List<WhisperRegistration> listeners : whisperListeners.values()) {
+                for (WhisperRegistration registration : listeners) {
+                    if (registeredOnArrival == null || registeredOnArrival.contains(registration)) {
+                        refused.add(registration);
+                    }
+                }
+            }
         } else if ("NOT_IMPLEMENTED".equals(error.code()) && topic instanceof String name) {
             refused.addAll(whisperListeners.getOrDefault(name, List.of()));
 
@@ -2086,8 +2095,17 @@ public final class Client {
      * {@link #handleFrame(String)} for a frame read from the socket of attach {@code generation},
      * or, when it is -1, from whichever socket is attached.
      */
-    @SuppressWarnings("unchecked")
     private String handleFrame(String raw, long generation) {
+        return handleFrame(raw, generation, null);
+    }
+
+    /**
+     * {@link #handleFrame(String, long)}, with the whisper registrations a held frame found when it
+     * arrived, or null for one applied as it arrives. A cap refusal reaches only those.
+     */
+    @SuppressWarnings("unchecked")
+    private String handleFrame(
+            String raw, long generation, Set<WhisperRegistration> registeredOnArrival) {
         if ("lunora-ping".equals(raw) || "lunora-pong".equals(raw)) {
             return null;
         }
@@ -2096,7 +2114,14 @@ public final class Client {
         // whisper join or leave). Its callbacks would run under the lock, where one that waits on
         // a thread needing it deadlocks, so it is applied once this thread releases the lock.
         if (Thread.holdsLock(lock)) {
-            heldFrames.get().add(() -> handleFrame(raw, generation));
+            // The socket and listeners the frame arrived to, since either can change before it is
+            // applied: a replaced socket's refusal reaches nobody, and a cap refusal reaches only
+            // the listeners registered when it arrived.
+            long readUnder = generation == -1 ? attachGeneration : generation;
+            Set<WhisperRegistration> registered = new HashSet<>();
+
+            whisperListeners.values().forEach(registered::addAll);
+            heldFrames.get().add(() -> handleFrame(raw, readUnder, registered));
 
             return null;
         }
@@ -2395,7 +2420,12 @@ public final class Client {
                     }
 
                     if (!frame.containsKey("id")) {
-                        addWhisperRefusalHandlers(frame.get("topic"), error, generation, refused);
+                        addWhisperRefusalHandlers(
+                                frame.get("topic"),
+                                error,
+                                generation,
+                                registeredOnArrival,
+                                refused);
                     }
                 }
 
