@@ -7915,18 +7915,14 @@ class LunoraClient {
             return;
         }
 
-        let callbacks: SubscriptionErrorCallback[];
-
         if (typeof message.topic === "string") {
-            callbacks = [...(byTopic.get(message.topic) ?? [])];
-        } else if (errorCode === "TOO_MANY_WHISPER_TOPICS") {
-            callbacks = [...byTopic.values()].flatMap((set) => [...set]);
-        } else {
-            return;
-        }
+            const callbacks = byTopic.get(message.topic);
 
-        if (callbacks.length > 0) {
-            fanSubscriptionError(new Set(callbacks), buildSubscriptionError(message));
+            if (callbacks !== undefined) {
+                fanSubscriptionError(callbacks, buildSubscriptionError(message));
+            }
+        } else if (errorCode === "TOO_MANY_WHISPER_TOPICS") {
+            fanSubscriptionError(new Set([...byTopic.values()].flatMap((callbacks) => [...callbacks])), buildSubscriptionError(message));
         }
     }
 
