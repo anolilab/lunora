@@ -59,7 +59,8 @@ export default Stack(
         // Attaching the hostname is the DNS cutover from the previous host, so it is opt-in: set
         // the `docs-production` variable DOCS_CUSTOM_DOMAIN to the hostname once the zone is
         // active in this account. Until then the stage answers on workers.dev only. A preview
-        // never takes the domain.
+        // never takes the domain. `www.` 301s to the bare hostname; alchemy attaches it as a
+        // custom domain too, so neither hostname may keep a DNS record of its own in the zone.
         const requestedDomain = process.env.DOCS_CUSTOM_DOMAIN?.trim();
         const customDomain = production && requestedDomain ? requestedDomain : undefined;
 
@@ -70,7 +71,7 @@ export default Stack(
         const site = yield* Website.Vite("Website", {
             name: production ? "lunora-docs" : `lunora-docs-${stage}`,
             compatibility: { date: "2026-10-01" },
-            domain: customDomain,
+            domain: customDomain ? { name: customDomain, redirects: [`www.${customDomain}`] } : undefined,
             // Hash the generated, gitignored content too: a change under packages/*/docs only
             // reaches the site through it, and an unchanged hash skips the build.
             memo: {
