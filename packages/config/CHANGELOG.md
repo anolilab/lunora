@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.486](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.485...@lunora/config@1.0.0-alpha.486) (2026-12-11)
+
+- fix!: count only files as skills, report whisper refusals (#1874)
+
 ## @lunora/config [1.0.0-alpha.485](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.484...@lunora/config@1.0.0-alpha.485) (2026-12-10)
 
 - feat!: add migrate and report-bug skills, default error docsUrl (#1869)

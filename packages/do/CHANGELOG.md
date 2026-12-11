@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.311](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.310...@lunora/do@1.0.0-alpha.311) (2026-12-11)
+
+- fix!: count only files as skills, report whisper refusals (#1874)
+
 ## @lunora/do [1.0.0-alpha.310](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.309...@lunora/do@1.0.0-alpha.310) (2026-12-10)
 
 - feat!: add migrate and report-bug skills, default error docsUrl (#1869)

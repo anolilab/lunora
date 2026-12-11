@@ -72,7 +72,7 @@
         "@lunora/advisor": "^1.0.0-alpha.299",
         "@lunora/bindings": "^1.0.0-alpha.154",
         "@lunora/codegen": "^1.0.0-alpha.459",
-        "@lunora/config": "^1.0.0-alpha.485",
+        "@lunora/config": "^1.0.0-alpha.486",
         "@lunora/container": "^1.0.0-alpha.110",
         "@lunora/d1": "^1.0.0-alpha.246",
         "@lunora/errors": ">=1.0.0-alpha.99 <2.0.0-0",
@@ -102,7 +102,7 @@
     },
     "devDependencies": {
         "@codspeed/vitest-plugin": "catalog:test",
-        "@lunora/do": "^1.0.0-alpha.310",
+        "@lunora/do": "^1.0.0-alpha.311",
         "@lunora/payment": "^1.0.0-alpha.286",
         "@lunora/platform-node": "^1.0.0-alpha.235",
         "@lunora/scheduler": "^1.0.0-alpha.176",

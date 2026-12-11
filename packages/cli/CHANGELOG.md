@@ -1,6 +1,8 @@
 ## @lunora/cli [1.0.0-alpha.530](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.529...@lunora/cli@1.0.0-alpha.530) (2026-12-11)
 
+- fix!: count only files as skills, report whisper refusals (#1874)
 - fix(cli): say --prod falls back to the production link (#1875)
+- Release 1.0.0-alpha.530. Commit 5b9586c set this version and it was never published, so it is released from HEAD.
 
 ## @lunora/cli [1.0.0-alpha.529](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.528...@lunora/cli@1.0.0-alpha.529) (2026-12-10)
 
