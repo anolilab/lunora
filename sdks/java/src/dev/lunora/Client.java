@@ -2234,9 +2234,10 @@ public final class Client {
                 for (Consumer<SubscriptionError> handler : refused) {
                     try {
                         handler.accept(error);
-                    } catch (RuntimeException ignored) {
+                    } catch (Exception ignored) {
                         // The cap refusal reaches every joined topic: one handler must not keep it
-                        // from the rest, nor end the socket reader.
+                        // from the rest, nor end the socket reader. A Kotlin callback can raise a
+                        // checked exception too.
                     }
                 }
             }

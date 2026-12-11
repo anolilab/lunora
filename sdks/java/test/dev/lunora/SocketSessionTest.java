@@ -488,6 +488,10 @@ final class SocketSessionTest {
                 error -> {
                     throw new IllegalStateException("application onError failed");
                 });
+        client.whisperSubscribe(
+                "presence",
+                value -> {},
+                error -> sneakyThrow(new IOException("application onError failed")));
         client.whisperSubscribe("typing", heard::add, error -> heard.add(error.code()));
         client.handleFrame(
                 "{\"code\":\"TOO_MANY_WHISPER_TOPICS\",\"error\":{\"code\":\"TOO_MANY_WHISPER_TOPICS\",\"message\":\"cap"
@@ -497,6 +501,14 @@ final class SocketSessionTest {
         check(
                 heard.equals(List.of("TOO_MANY_WHISPER_TOPICS", "hi")),
                 "a throwing onError must not stop the cap refusal or the next frame, got " + heard);
+    }
+
+    /**
+     * Throws a checked exception from a lambda that cannot declare it, as a Kotlin callback can.
+     */
+    @SuppressWarnings("unchecked")
+    private static <T extends Throwable> void sneakyThrow(Throwable failure) throws T {
+        throw (T) failure;
     }
 
     /** Every attach re-joins each registered topic right after {@code connect}. */
