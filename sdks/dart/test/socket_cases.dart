@@ -331,6 +331,102 @@ void caseFailedJoinTakesItsRegistrationWithIt() {
   equals(canonical(joinedErrors), canonical(<Object?>['NOT_IMPLEMENTED']), "the joined listener's onError hears the refusal");
 }
 
+/// A join that throws after the sender attached a replacement socket, which
+/// rejoined the topic, leaves the topic on that socket: it has no listener left.
+void caseFailedJoinLeavesTheTopicAReplacementRejoined() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final replacement = <Map<String, Object?>>[];
+
+  client.attachSocket((frame) {
+    if (frame['type'] == 'whisper_subscribe') {
+      client.attachSocket(replacement.add);
+
+      throw StateError('socket closed');
+    }
+  });
+
+  var threw = false;
+
+  try {
+    client.whisperSubscribe('cursors', (_) {});
+  } on StateError {
+    threw = true;
+  }
+
+  check(threw, 'the failed join reaches the caller');
+  equals(
+    canonical(replacement.map((frame) => frame['type']).toList()),
+    canonical(<Object?>['connect', 'whisper_subscribe', 'whisper_unsubscribe']),
+    'the replacement socket rejoined the topic and leaves it again',
+  );
+  equals(canonical(replacement.last), canonical(LunoraClient.buildWhisperUnsubscribeFrame('cursors')), 'the leave names the topic');
+}
+
+/// A join that throws after a second listener joined the topic while it was
+/// written is sent again: that listener sent no join of its own.
+void caseFailedJoinIsRetriedForAListenerThatJoinedDuringIt() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final written = <Map<String, Object?>>[];
+  LunoraUnsubscribe? leaveSecond;
+
+  client.attachSocket((frame) {
+    written.add(frame);
+
+    if (frame['type'] == 'whisper_subscribe' && written.length == 2) {
+      leaveSecond = client.whisperSubscribe('cursors', (_) {});
+
+      throw StateError('socket closed');
+    }
+  });
+
+  var threw = false;
+
+  try {
+    client.whisperSubscribe('cursors', (_) {});
+  } on StateError {
+    threw = true;
+  }
+
+  check(threw, 'the failed join reaches the caller');
+  equals(
+    canonical(written.map((frame) => frame['type']).toList()),
+    canonical(<Object?>['connect', 'whisper_subscribe', 'whisper_subscribe']),
+    'the join is sent again for the listener that remains',
+  );
+  leaveSecond!();
+  equals(canonical(written.last), canonical(LunoraClient.buildWhisperUnsubscribeFrame('cursors')), 'its leave then leaves the topic');
+}
+
+/// Only `NOT_IMPLEMENTED` is a verdict on the topic a frame names. The cap
+/// refusal reaches every topic even when the frame names one, and is not kept;
+/// any other id-less code reaches no whisper onError.
+void caseOnlyNotImplementedIsATopicVerdict() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final cursorErrors = <String?>[];
+  final typingErrors = <String?>[];
+  final lateErrors = <String?>[];
+
+  client
+    ..whisperSubscribe('cursors', (_) {}, onError: (error) => cursorErrors.add(error.code))
+    ..whisperSubscribe('typing', (_) {}, onError: (error) => typingErrors.add(error.code))
+    ..handleFrame(jsonEncode(<String, Object?>{
+      'error': <String, Object?>{'code': 'INTERNAL', 'message': 'boom'},
+      'topic': 'cursors',
+      'type': 'error',
+    }))
+    ..whisperSubscribe('cursors', (_) {}, onError: (error) => lateErrors.add(error.code))
+    ..handleFrame(jsonEncode(<String, Object?>{
+      'error': <String, Object?>{'code': 'TOO_MANY_WHISPER_TOPICS', 'message': 'cap reached'},
+      'topic': 'cursors',
+      'type': 'error',
+    }))
+    ..whisperSubscribe('cursors', (_) {}, onError: (error) => lateErrors.add(error.code));
+
+  equals(canonical(cursorErrors), canonical(<Object?>['TOO_MANY_WHISPER_TOPICS']), 'the named topic hears the cap only');
+  equals(canonical(typingErrors), canonical(<Object?>['TOO_MANY_WHISPER_TOPICS']), 'every other topic hears the cap');
+  equals(canonical(lateErrors), canonical(<Object?>['TOO_MANY_WHISPER_TOPICS']), 'neither is kept for a later listener');
+}
+
 /// The topic-less cap refusal reaches every joined topic, a left topic's `onError`
 /// goes with it, and an id-less error that is not a whisper verdict reaches none.
 void caseTopicCapRefusalReachesEveryTopicUntilItIsLeft() {

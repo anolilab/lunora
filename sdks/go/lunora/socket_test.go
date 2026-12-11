@@ -548,6 +548,63 @@ func TestATopicRefusalReachesALaterListenerUntilTheTopicIsLeft(t *testing.T) {
 	}
 }
 
+// TestARefusalReadBeforeAReattachIsNotKept pins that a refusal decoded under one socket and routed once
+// a re-attach has replaced it is not kept for the topic's later listeners: the replacement answers for
+// itself. The routing step is called directly with the generation the frame was read under, because
+// the window between decoding and routing cannot be entered from outside.
+func TestARefusalReadBeforeAReattachIsNotKept(t *testing.T) {
+	client := NewClient("https://app.example", nil)
+
+	var lateErrors []string
+
+	client.WhisperSubscribe("cursors", func(any) {}, func(SubscriptionError) {})
+	client.AttachSocket(func(map[string]any) error { return nil }, nil)
+
+	client.mu.Lock()
+	readUnder := client.attachGeneration
+	client.mu.Unlock()
+
+	client.AttachSocket(func(map[string]any) error { return nil }, nil)
+
+	client.mu.Lock()
+	client.whisperRefusedLocked("cursors", SubscriptionError{Code: "NOT_IMPLEMENTED", Message: "unsupported"}, readUnder)
+	client.mu.Unlock()
+
+	client.WhisperSubscribe("cursors", func(any) {}, func(err SubscriptionError) { lateErrors = append(lateErrors, err.Code) })
+
+	if len(lateErrors) != 0 {
+		t.Errorf("a replaced socket's refusal reached a later listener: %v", lateErrors)
+	}
+}
+
+// TestOnlyNotImplementedIsATopicVerdict pins that the cap refusal reaches every topic even when the frame
+// names one, and is not kept, and that any other id-less code reaches no whisper onError.
+func TestOnlyNotImplementedIsATopicVerdict(t *testing.T) {
+	client := NewClient("https://app.example", nil)
+
+	var cursorErrors, typingErrors, lateErrors []string
+
+	client.WhisperSubscribe("cursors", func(any) {}, func(err SubscriptionError) { cursorErrors = append(cursorErrors, err.Code) })
+	client.WhisperSubscribe("typing", func(any) {}, func(err SubscriptionError) { typingErrors = append(typingErrors, err.Code) })
+
+	if _, err := client.HandleFrame([]byte(`{"error":{"code":"INTERNAL","message":"boom"},"topic":"cursors","type":"error"}`)); err != nil {
+		t.Fatalf("handle frame: %v", err)
+	}
+
+	client.WhisperSubscribe("cursors", func(any) {}, func(err SubscriptionError) { lateErrors = append(lateErrors, err.Code) })
+
+	if _, err := client.HandleFrame([]byte(`{"error":{"code":"TOO_MANY_WHISPER_TOPICS","message":"cap reached"},"topic":"cursors","type":"error"}`)); err != nil {
+		t.Fatalf("handle frame: %v", err)
+	}
+
+	client.WhisperSubscribe("cursors", func(any) {}, func(err SubscriptionError) { lateErrors = append(lateErrors, err.Code) })
+
+	want := []string{"TOO_MANY_WHISPER_TOPICS"}
+	if !reflect.DeepEqual(cursorErrors, want) || !reflect.DeepEqual(typingErrors, want) || !reflect.DeepEqual(lateErrors, want) {
+		t.Errorf("got %v, %v and %v, want %v each", cursorErrors, typingErrors, lateErrors, want)
+	}
+}
+
 // TestTheTopicCapRefusalReachesEveryTopicUntilItIsLeft pins that the topic-less cap refusal goes to every
 // joined topic's onError, that a left topic's onError is gone with it, and that an id-less error that is
 // not a whisper verdict reaches none.

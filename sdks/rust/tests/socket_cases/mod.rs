@@ -360,6 +360,77 @@ pub fn the_topic_cap_refusal_reaches_every_topic_until_it_is_left() {
     assert!(typing.lock().expect("errors").is_empty(), "a left topic's on_error is gone");
 }
 
+/// A refusal read from a socket a later attach has replaced reaches the topic's listeners but is
+/// not kept for one that joins afterwards: the replacement answers for itself.
+pub fn a_refusal_read_from_a_replaced_socket_is_not_kept() {
+    let mut client = Client::new("https://app.example", None);
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let first = Arc::new(Mutex::new(Vec::new()));
+    let late = Arc::new(Mutex::new(Vec::new()));
+    let refusal = json!({ "code": "NOT_IMPLEMENTED", "error": { "code": "NOT_IMPLEMENTED", "message": "unsupported" }, "topic": "cursors", "type": "error" });
+
+    client.whisper_subscribe("cursors", Box::new(|_value: &WireValue| {}), recording_errors(&first));
+    let old_socket = client.attach_socket(recording_sender(&sent), None);
+    client.attach_socket(recording_sender(&sent), None);
+    client.handle_socket_frame(old_socket, &refusal.to_string()).expect("frame");
+    client.whisper_subscribe("cursors", Box::new(|_value: &WireValue| {}), recording_errors(&late));
+
+    assert_eq!(*first.lock().expect("errors"), vec![Some("NOT_IMPLEMENTED".to_string())]);
+    assert!(late.lock().expect("errors").is_empty(), "a replaced socket's refusal is not kept");
+}
+
+/// Only `NOT_IMPLEMENTED` is a verdict on the topic a frame names. The cap refusal reaches every
+/// topic even when the frame names one, and is not kept; any other id-less code reaches no
+/// whisper `on_error`.
+pub fn only_not_implemented_is_a_topic_verdict() {
+    let mut client = Client::new("https://app.example", None);
+    let cursors = Arc::new(Mutex::new(Vec::new()));
+    let typing = Arc::new(Mutex::new(Vec::new()));
+    let late = Arc::new(Mutex::new(Vec::new()));
+    let internal = json!({ "error": { "code": "INTERNAL", "message": "boom" }, "topic": "cursors", "type": "error" });
+    let cap = json!({ "error": { "code": "TOO_MANY_WHISPER_TOPICS", "message": "cap reached" }, "topic": "cursors", "type": "error" });
+
+    client.whisper_subscribe("cursors", Box::new(|_value: &WireValue| {}), recording_errors(&cursors));
+    client.whisper_subscribe("typing", Box::new(|_value: &WireValue| {}), recording_errors(&typing));
+    client.handle_frame(&internal.to_string()).expect("frame");
+    client.whisper_subscribe("cursors", Box::new(|_value: &WireValue| {}), recording_errors(&late));
+    client.handle_frame(&cap.to_string()).expect("frame");
+    client.whisper_subscribe("cursors", Box::new(|_value: &WireValue| {}), recording_errors(&late));
+
+    let expected = vec![Some("TOO_MANY_WHISPER_TOPICS".to_string())];
+
+    assert_eq!(*cursors.lock().expect("errors"), expected);
+    assert_eq!(*typing.lock().expect("errors"), expected);
+    assert_eq!(*late.lock().expect("errors"), expected, "neither code is kept for a later listener");
+}
+
+/// A late listener whose `on_error` panics on the replayed refusal unwinds out of
+/// `whisper_subscribe` with nothing registered, so it cannot keep the topic joined: removing the
+/// original listener still leaves it.
+pub fn a_late_listener_whose_on_error_panics_leaves_no_registration() {
+    let mut client = Client::new("https://app.example", None);
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let refusal = json!({ "code": "NOT_IMPLEMENTED", "error": { "code": "NOT_IMPLEMENTED", "message": "unsupported" }, "topic": "cursors", "type": "error" });
+
+    client.attach_socket(recording_sender(&sent), None);
+    let original = client.whisper_subscribe("cursors", Box::new(|_value: &WireValue| {}), None);
+    client.handle_frame(&refusal.to_string()).expect("frame");
+
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        client.whisper_subscribe(
+            "cursors",
+            Box::new(|_value: &WireValue| {}),
+            Some(Box::new(|_error: &SubscriptionError| panic!("application on_error failed"))),
+        )
+    }));
+
+    assert!(unwound.is_err(), "the on_error panic unwinds out of whisper_subscribe");
+    take(&sent);
+    client.whisper_unsubscribe(original);
+
+    assert_eq!(take(&sent), vec![json!(build_whisper_unsubscribe_frame("cursors"))], "the topic is left");
+}
+
 pub fn whisper_topics_rejoin_after_reconnect() {
     let document = fixture("ws-frames.json");
     let rejoin = document["whisperFrames"]["rejoinOnReconnect"].as_array().expect("rejoinOnReconnect");

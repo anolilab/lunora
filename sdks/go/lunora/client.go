@@ -220,10 +220,17 @@ type Client struct {
 	whispers map[string][]whisperListener
 	// unjoined holds the topics whose last join write failed, so the next listener sends the join again.
 	unjoined map[string]bool
-	// whisperRefusals holds the topic refusal this socket gave each joined topic. A later listener on
-	// the topic sends no join of its own, so it would never hear the verdict without it.
-	whisperRefusals map[string]SubscriptionError
+	// whisperRefusals holds the refusal each joined topic got, with the attach generation of the
+	// socket that gave it. A later listener on the topic sends no join of its own, so it would never
+	// hear the verdict without it.
+	whisperRefusals map[string]whisperRefusal
 	nextWhisperID   int
+}
+
+// whisperRefusal is a topic's refusal and the attach generation of the socket that gave it.
+type whisperRefusal struct {
+	generation int
+	err        SubscriptionError
 }
 
 // whisperListener is one WhisperSubscribe registration, keyed by id so its
@@ -686,9 +693,9 @@ func (c *Client) WhisperSubscribe(topic string, listener WhisperHandler, onError
 			}
 		}
 
-		refusal, refused := c.whisperRefusals[topic]
+		kept, refused := c.whisperRefusals[topic]
 
-		return id, refusal, refused
+		return id, kept.err, refused && kept.generation == c.attachGeneration
 	}()
 
 	// Outside the mutex, as every whisper onError runs.
@@ -2185,7 +2192,8 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 
 		var whisperRefused []ErrorHandler
 		if frame["id"] == nil {
-			whisperRefused = c.whisperRefusedLocked(frame["topic"], subscriptionError)
+			// pacedGeneration is the attach generation this frame was read under, taken with its first lock.
+			whisperRefused = c.whisperRefusedLocked(frame["topic"], subscriptionError, pacedGeneration)
 		}
 
 		c.mu.Unlock()
@@ -2284,26 +2292,28 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 	}
 }
 
-// whisperRefusedLocked returns the onError handlers an id-less error frame reaches. Whisper frames
-// carry no id: a refusal names its topic, or, for the socket's topic cap, none, and then reaches
-// every topic. Other id-less errors are not whisper verdicts. A topic's refusal is kept for the
-// listeners that join it later; the cap refusal is not, being no verdict on one topic. Caller holds c.mu.
-func (c *Client) whisperRefusedLocked(topic any, refusal SubscriptionError) []ErrorHandler {
+// whisperRefusedLocked returns the onError handlers an id-less error frame reaches. Whisper frames carry
+// no id. The socket's authorization cap reaches every topic, whether or not the frame names one;
+// NOT_IMPLEMENTED reaches the topic it names, and is kept for the listeners that join it later, unless
+// the frame came from a socket a newer attach or a detach has replaced (readUnder is the attach
+// generation it was read under: the frame is decoded outside c.mu). No other id-less error is a
+// whisper verdict. Caller holds c.mu.
+func (c *Client) whisperRefusedLocked(topic any, refusal SubscriptionError, readUnder int) []ErrorHandler {
 	var listeners []whisperListener
 
-	if name, ok := topic.(string); ok {
-		listeners = c.whispers[name]
-
-		if len(listeners) > 0 && refusal.Code != "TOO_MANY_WHISPER_TOPICS" {
-			if c.whisperRefusals == nil {
-				c.whisperRefusals = map[string]SubscriptionError{}
-			}
-
-			c.whisperRefusals[name] = refusal
-		}
-	} else if refusal.Code == "TOO_MANY_WHISPER_TOPICS" {
+	if refusal.Code == "TOO_MANY_WHISPER_TOPICS" {
 		for _, entries := range c.whispers {
 			listeners = append(listeners, entries...)
+		}
+	} else if name, ok := topic.(string); ok && refusal.Code == "NOT_IMPLEMENTED" {
+		listeners = c.whispers[name]
+
+		if len(listeners) > 0 && readUnder == c.attachGeneration {
+			if c.whisperRefusals == nil {
+				c.whisperRefusals = map[string]whisperRefusal{}
+			}
+
+			c.whisperRefusals[name] = whisperRefusal{generation: readUnder, err: refusal}
 		}
 	}
 

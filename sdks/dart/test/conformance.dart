@@ -208,6 +208,9 @@ Future<void> main() async {
   await run(caseTopicRefusalReachesOnlyThatTopicsOnError);
   await run(caseTopicRefusalReachesALaterListenerUntilTheTopicIsLeft);
   await run(caseFailedJoinTakesItsRegistrationWithIt);
+  await run(caseFailedJoinLeavesTheTopicAReplacementRejoined);
+  await run(caseFailedJoinIsRetriedForAListenerThatJoinedDuringIt);
+  await run(caseOnlyNotImplementedIsATopicVerdict);
   await run(caseTopicCapRefusalReachesEveryTopicUntilItIsLeft);
   await run(caseThrowingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame);
   await run(caseThrowingWhisperListenerDoesNotEndDispatch);

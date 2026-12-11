@@ -81,7 +81,9 @@ after it. A deployment with `LUNORA_WS_BEARER` closes a socket whose first frame
 the socket URL, the RPC bearer never goes in `connect`, and `ws_url` carries only an admin
 ticket. A caller that still writes its own `connect` now opens the socket with two; delete
 that line. `build_connect_frame` is the builder `attach_socket` uses; it stays public for the
-golden tests.
+golden tests. `attach_socket` returns the socket's `SocketId`: a reader that passes it with each
+frame to `handle_socket_frame` keeps a whisper topic refusal read after the socket was replaced
+from reaching the topic's later listeners.
 
 `detach_socket(close_code, reason)` ends the channel. Pass the close frame's code and reason,
 or `None` for a close that sent no frame. It notifies the `on_token_expired` listeners on a

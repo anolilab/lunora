@@ -170,6 +170,12 @@ pub type TokenExpiredHandler = Box<dyn Fn() + Send>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ListenerId(u64);
 
+/// One [`Client::attach_socket`]. Frames read from that socket go to
+/// [`Client::handle_socket_frame`] with it, so a refusal read once a later attach or a
+/// detach has replaced the socket is not kept for the topic's later listeners.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SocketId(u64);
+
 /// A joined room. Made by [`Client::connect_room`]; it holds no socket of its own,
 /// so [`Room::send`] and [`Room::close`] take the client.
 #[derive(Debug)]
@@ -604,9 +610,12 @@ pub struct Client {
     /// Joined whisper topics, ordered so every reconnect rejoins them in the same order.
     /// Each listener carries the `on_error` it was registered with.
     whispers: BTreeMap<String, Vec<(ListenerId, WhisperHandler, ErrorHandler)>>,
-    /// The refusal this socket gave each joined topic. A later listener on the topic sends no
-    /// join of its own, so it would never hear the verdict without it.
-    whisper_refusals: HashMap<String, SubscriptionError>,
+    /// The refusal each joined topic got, with the attach generation of the socket that gave
+    /// it. A later listener on the topic sends no join of its own, so it would never hear the
+    /// verdict without it.
+    whisper_refusals: HashMap<String, (u64, SubscriptionError)>,
+    /// Advances on every attach, detach and close, naming the socket a frame was read from.
+    attach_generation: u64,
     next_listener_id: u64,
 }
 
@@ -653,6 +662,7 @@ impl Client {
             token_expired_listeners: Vec::new(),
             whispers: BTreeMap::new(),
             whisper_refusals: HashMap::new(),
+            attach_generation: 0,
             next_listener_id: 0,
             shapes: HashMap::new(),
             subscriptions: HashMap::new(),
@@ -675,9 +685,13 @@ impl Client {
     /// queue gates on: a write made before the FIRST connect fails fast by
     /// default, so a misconfigured endpoint surfaces on the first write instead
     /// of silently filling a queue that will never flush.
-    pub fn attach_socket(&mut self, send: FrameSender, context: Option<&Value>) {
+    ///
+    /// Returns this socket's id, which [`Client::handle_socket_frame`] takes with each frame
+    /// read from it.
+    pub fn attach_socket(&mut self, send: FrameSender, context: Option<&Value>) -> SocketId {
         // Until this open has written its frames, nothing routes to the new socket.
         self.send = None;
+        self.attach_generation += 1;
         self.pending_retries.clear();
         self.clear_resubscribes();
         // A run is one socket's stream; a failed open never delivered the rest of it.
@@ -694,6 +708,8 @@ impl Client {
         self.socket_generation = Some(self.credential_generation);
         self.send = Some(send);
         self.was_ever_connected = true;
+
+        SocketId(self.attach_generation)
     }
 
     /// Forgets the sender, so subsequent writes queue rather than fail, and
@@ -710,6 +726,7 @@ impl Client {
     /// unwinds out of this call, as every other callback here does.
     pub fn detach_socket(&mut self, close_code: Option<u16>, reason: Option<&str>) {
         self.send = None;
+        self.attach_generation += 1;
         self.pending_retries.clear();
         self.clear_resubscribes();
         self.discard_pending_runs();
@@ -798,23 +815,24 @@ impl Client {
     /// `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper authorizations
     /// (one per distinct topic it joins or sends to; a reconnect resets them), which every
     /// joined topic receives. A listener that joins a topic this socket already refused
-    /// hears that refusal too.
+    /// hears that refusal too, before this returns: an `on_error` that panics then unwinds
+    /// out of this call with nothing registered.
     pub fn whisper_subscribe(&mut self, topic: &str, listener: WhisperHandler, on_error: ErrorHandler) -> ListenerId {
         let id = self.next_listener();
-        let listeners = self.whispers.entry(topic.to_string()).or_default();
-        let joining = listeners.is_empty();
+        let joining = self.whispers.get(topic).is_none_or(Vec::is_empty);
 
-        listeners.push((id, listener, on_error));
+        if let (false, Some((generation, refusal)), Some(handler)) = (joining, self.whisper_refusals.get(topic), &on_error) {
+            if *generation == self.attach_generation {
+                handler(refusal);
+            }
+        }
+
+        self.whispers.entry(topic.to_string()).or_default().push((id, listener, on_error));
 
         if joining {
             if let Some(send) = &self.send {
                 send(&build_whisper_subscribe_frame(topic));
             }
-        } else if let (Some(refusal), Some((_, _, Some(handler)))) = (
-            self.whisper_refusals.get(topic),
-            self.whispers.get(topic).and_then(|listeners| listeners.last()),
-        ) {
-            handler(refusal);
         }
 
         id
@@ -872,20 +890,21 @@ impl Client {
     }
 
     /// Hands a whisper refusal to the `on_error` of [`Client::whisper_subscribe`].
-    /// Whisper frames carry no id: a refusal names its topic, or, for the socket's
-    /// topic cap, none, and then reaches every topic. Other id-less errors are not
-    /// whisper verdicts. A topic's refusal is kept for the listeners that join it later; the
-    /// cap refusal is not, being no verdict on one topic.
-    fn fail_whispers(&mut self, topic: Option<&Value>, code: Option<&str>, error: &SubscriptionError) {
-        if let Some(Value::String(topic)) = topic {
-            if self.whispers.contains_key(topic) && code != Some("TOO_MANY_WHISPER_TOPICS") {
-                self.whisper_refusals.insert(topic.clone(), error.clone());
+    /// Whisper frames carry no id. The socket's authorization cap reaches every topic,
+    /// whether or not the frame names one; `NOT_IMPLEMENTED` reaches the topic it names, and
+    /// is kept for the listeners that join it later, unless the frame came from a socket a
+    /// newer attach or a detach has replaced (`read_under` is the attach generation it was
+    /// read under). No other id-less error is a whisper verdict.
+    fn fail_whispers(&mut self, topic: Option<&Value>, code: Option<&str>, error: &SubscriptionError, read_under: u64) {
+        if let (Some(Value::String(topic)), Some("NOT_IMPLEMENTED")) = (topic, code) {
+            if self.whispers.contains_key(topic) && read_under == self.attach_generation {
+                self.whisper_refusals.insert(topic.clone(), (read_under, error.clone()));
             }
         }
 
-        let listeners: Vec<&(ListenerId, WhisperHandler, ErrorHandler)> = match topic {
-            Some(Value::String(topic)) => self.whispers.get(topic).into_iter().flatten().collect(),
-            _ if code == Some("TOO_MANY_WHISPER_TOPICS") => self.whispers.values().flatten().collect(),
+        let listeners: Vec<&(ListenerId, WhisperHandler, ErrorHandler)> = match (topic, code) {
+            (_, Some("TOO_MANY_WHISPER_TOPICS")) => self.whispers.values().flatten().collect(),
+            (Some(Value::String(topic)), Some("NOT_IMPLEMENTED")) => self.whispers.get(topic).into_iter().flatten().collect(),
             _ => Vec::new(),
         };
 
@@ -917,6 +936,7 @@ impl Client {
     pub fn close(&mut self) {
         self.closed = true;
         self.send = None;
+        self.attach_generation += 1;
 
         let discarded = self.offline_queue.clear();
 
@@ -1462,7 +1482,21 @@ impl Client {
 
     /// Applies one server frame and returns its type. Unknown types are ignored,
     /// per the protocol's forward-compatibility rule.
+    ///
+    /// The frame is taken as the attached socket's. A socket's own reader passes its frames
+    /// to [`Client::handle_socket_frame`] instead, which knows the socket they came from.
     pub fn handle_frame(&mut self, raw: &str) -> Result<Option<String>, ClientError> {
+        self.apply_frame(raw, self.attach_generation)
+    }
+
+    /// [`Client::handle_frame`] for a frame read from `socket`: a topic refusal it reads
+    /// once a later attach or a detach has replaced that socket is not kept for the topic's
+    /// later listeners.
+    pub fn handle_socket_frame(&mut self, socket: SocketId, raw: &str) -> Result<Option<String>, ClientError> {
+        self.apply_frame(raw, socket.0)
+    }
+
+    fn apply_frame(&mut self, raw: &str, read_under: u64) -> Result<Option<String>, ClientError> {
         if raw == "lunora-ping" || raw == "lunora-pong" {
             return Ok(None);
         }
@@ -1689,7 +1723,7 @@ impl Client {
                 }
 
                 if frame.get("id").is_none() {
-                    self.fail_whispers(frame.get("topic"), code, &error);
+                    self.fail_whispers(frame.get("topic"), code, &error, read_under);
                 }
 
                 if self.subscriptions.contains_key(&id) {

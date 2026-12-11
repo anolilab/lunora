@@ -450,9 +450,13 @@ module Lunora
       # Topic => [[listener id, listener, on_error]...], oldest first. A topic is present
       # exactly while it has a listener, and is joined with the server exactly then.
       @whispers = {}
-      # Topic => the refusal this socket gave it. A later listener on the topic sends
-      # no join of its own, so it would never hear the verdict without it.
+      # Topic => [attach generation, code, message] of the refusal it got. A later
+      # listener on the topic sends no join of its own, so it would never hear the
+      # verdict without it. Frozen copies, never the error a callback was handed.
       @whisper_refusals = {}
+      # Topic => the attach generation its join was last sent on, so a join that
+      # raises knows whether the topic is joined on the socket attached now.
+      @whisper_joined = {}
       @next_listener_id = 0
       @mutex = Mutex.new
     end
@@ -503,10 +507,13 @@ module Lunora
         @was_ever_connected = true
         # A topic joined while connect was in flight is in this snapshot or sends
         # its own join, because @send is set in the same critical section.
-        @whispers.keys.sort.map { |topic| Lunora.build_whisper_subscribe_frame(topic) }
+        @whispers.keys.sort
       end
 
-      joins&.each { |frame| sender.call(frame) }
+      joins&.each do |topic|
+        sender.call(Lunora.build_whisper_subscribe_frame(topic))
+        @mutex.synchronize { @whisper_joined[topic] = generation if @whispers.key?(topic) }
+      end
       ->(raw) { apply_frame(raw, generation) }
     end
 
@@ -564,23 +571,14 @@ module Lunora
     def whisper_subscribe(topic, on_error: nil, &listener)
       raise ArgumentError, "whisper_subscribe needs a block" if listener.nil?
 
-      id = nil
-      refusal = nil
-
-      begin
-        locked_send do
-          @next_listener_id += 1
-          id = @next_listener_id
-          joining = !@whispers.key?(topic)
-          (@whispers[topic] ||= []) << [id, listener, on_error]
-          refusal = @whisper_refusals[topic] unless joining
-          Lunora.build_whisper_subscribe_frame(topic) if joining
-        end
-      rescue StandardError
-        @mutex.synchronize { leave_whisper_topic(topic, id) }
-        raise
+      id, refusal, sender, generation = @mutex.synchronize do
+        @next_listener_id += 1
+        joining = !@whispers.key?(topic)
+        (@whispers[topic] ||= []) << [@next_listener_id, listener, on_error]
+        [@next_listener_id, (current_whisper_refusal(topic) unless joining), (@send if joining), @attach_generation]
       end
 
+      write_whisper_join(topic, sender, generation, id) if sender
       run_callbacks([-> { on_error.call(refusal) }]) if refusal && on_error
 
       -> { locked_send { leave_whisper_topic(topic, id) } }
@@ -1462,9 +1460,14 @@ module Lunora
       id = frame["id"]
 
       handlers = [@subscriptions[id]&.fetch(:on_error, nil), @shapes[id]&.fetch(:on_error, nil)]
-      handlers.concat(whisper_refused(frame["topic"], error)) if id.nil?
       handlers.compact.each do |handler|
         deferred << -> { handler.call(error) }
+      end
+      # Each whisper onError gets its own error, so one that edits it changes nothing another hears.
+      if id.nil?
+        whisper_refused(frame["topic"], error).each do |handler|
+          deferred << -> { handler.call(SubscriptionError.new(error.code&.dup, error.message.dup)) }
+        end
       end
 
       # A query error without a usable hint is how the server ends a subscription, so
@@ -1482,6 +1485,42 @@ module Lunora
       kind
     end
 
+    # Send +topic+'s join on the socket of attach +generation+, with the lock released. A
+    # send that raises takes the listener +id+ with it and re-raises. The socket can change
+    # while it is written, so the topic is put right on the one attached by then: a
+    # replacement that rejoined a topic left with no listener leaves it again, and the
+    # listeners that joined while this send was in flight, sending nothing, get the join
+    # this one failed to make.
+    def write_whisper_join(topic, sender, generation, id)
+      sender.call(Lunora.build_whisper_subscribe_frame(topic))
+      @mutex.synchronize { @whisper_joined[topic] = generation if @whispers.key?(topic) }
+    rescue StandardError => e
+      current, current_generation, leave, rejoin = @mutex.synchronize do
+        emptied = !id.nil? && !leave_whisper_topic(topic, id).nil?
+        [@send, @attach_generation, emptied && @attach_generation != generation,
+         !id.nil? && @whispers.key?(topic) && @whisper_joined[topic] != @attach_generation]
+      end
+      if current && leave
+        current.call(Lunora.build_whisper_unsubscribe_frame(topic))
+      elsif current && rejoin
+        begin
+          write_whisper_join(topic, current, current_generation, nil)
+        rescue StandardError
+          # Best effort: the caller's own failure is what propagates, and a socket that
+          # refuses this send too is rejoined by the next attach.
+          nil
+        end
+      end
+      raise e
+    end
+
+    # A fresh copy of the refusal the attached socket gave +topic+, or nil. Runs with
+    # the lock held.
+    def current_whisper_refusal(topic)
+      generation, code, message = @whisper_refusals[topic]
+      SubscriptionError.new(code&.dup, message.dup) if generation == @attach_generation
+    end
+
     # Removes the listener +id+ from +topic+, forgetting the topic with its last
     # listener. Returns the frame that leaves the topic when it was the last, else
     # nil. Runs with the lock held.
@@ -1497,24 +1536,26 @@ module Lunora
 
       @whispers.delete(topic)
       @whisper_refusals.delete(topic)
+      @whisper_joined.delete(topic)
       Lunora.build_whisper_unsubscribe_frame(topic)
     end
 
-    # Whisper frames carry no id: a refusal names its topic, or, for the socket's
-    # topic cap, none, and then reaches every topic. Other id-less errors are not
-    # whisper verdicts. A topic's refusal is kept for the listeners that join it
-    # later; the cap refusal is not, being no verdict on one topic.
+    # Whisper frames carry no id. The socket's authorization cap reaches every topic,
+    # whether or not the frame names one; NOT_IMPLEMENTED reaches the topic it names,
+    # and is kept, as frozen copies, for the listeners that join it later. No other
+    # id-less error is a whisper verdict. Runs with the lock held, on a frame of the
+    # attached socket.
     def whisper_refused(topic, error)
-      entries = if topic.is_a?(String)
-                  @whispers.fetch(topic, []).tap do |listeners|
-                    @whisper_refusals[topic] = error unless listeners.empty? || error.code == "TOO_MANY_WHISPER_TOPICS"
-                  end
-                elsif error.code == "TOO_MANY_WHISPER_TOPICS"
+      entries = if error.code == "TOO_MANY_WHISPER_TOPICS"
                   @whispers.values.flatten(1)
+                elsif error.code == "NOT_IMPLEMENTED" && topic.is_a?(String)
+                  @whispers.fetch(topic, []).tap do |listeners|
+                    @whisper_refusals[topic] = [@attach_generation, error.code.dup.freeze, error.message.dup.freeze] unless listeners.empty?
+                  end
                 else
                   []
                 end
-      entries.map { |entry| entry[2] }
+      entries.filter_map { |entry| entry[2] }
     end
 
     # A +complete+ frame cancels the subscription WITHOUT dropping it.

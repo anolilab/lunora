@@ -89,6 +89,11 @@ public final class Client {
         void send(Map<String, Object> frame);
     }
 
+    /** Applies one frame read from the socket it was returned for; see {@link #attachSocket}. */
+    public interface FrameHandler {
+        String handle(String raw);
+    }
+
     /** A coded error from an RPC error envelope. */
     public static class ApiException extends RuntimeException {
         private static final long serialVersionUID = 1L;
@@ -210,10 +215,13 @@ public final class Client {
     private final Map<String, List<WhisperRegistration>> whisperListeners = new LinkedHashMap<>();
 
     /**
-     * The refusal this socket gave each joined topic. A later listener on the topic sends no join
-     * of its own, so it would never hear the verdict without it. Guarded by {@link #lock}.
+     * The refusal each joined topic got, with the attach generation of the socket that gave it. A
+     * later listener on the topic sends no join of its own, so it would never hear the verdict
+     * without it. Guarded by {@link #lock}.
      */
-    private final Map<String, SubscriptionError> whisperRefusals = new HashMap<>();
+    private final Map<String, WhisperRefusal> whisperRefusals = new HashMap<>();
+
+    private record WhisperRefusal(long generation, SubscriptionError error) {}
 
     /** The ephemeral admin ticket, sent as {@code ?token=} on the socket URL by {@link #wsUrl}. */
     private volatile Supplier<String> wsTicketProvider;
@@ -598,8 +606,12 @@ public final class Client {
      * <p>It also latches "has connected at least once", which is what the write queue gates on: a
      * write made before the FIRST connect fails fast by default, so a misconfigured endpoint
      * surfaces on the first write instead of silently filling a queue that will never flush.
+     *
+     * <p>It returns this socket's frame handler: {@link #handleFrame}, except that a topic refusal
+     * it reads once a later attach or a detach has replaced the socket is not kept for the topic's
+     * later listeners. Feed this socket's frames through it.
      */
-    public void attachSocket(FrameSender sender, Map<String, Object> context) {
+    public FrameHandler attachSocket(FrameSender sender, Map<String, Object> context) {
         Supplier<String> provider;
         long generation;
         int credential;
@@ -619,6 +631,9 @@ public final class Client {
             credential = credentialGeneration;
         }
 
+        long attached = generation;
+        FrameHandler handle = raw -> handleFrame(raw, attached);
+
         sender.send(
                 buildConnectFrame(
                         clientId,
@@ -633,7 +648,7 @@ public final class Client {
         // the socket does. A join that throws leaves the client offline, and the error propagates.
         synchronized (lock) {
             if (generation != this.attachGeneration) {
-                return;
+                return handle;
             }
 
             this.sender = sender;
@@ -646,14 +661,14 @@ public final class Client {
                     // the
                     // remaining joins are not written to a socket that is no longer attached.
                     if (generation != this.attachGeneration) {
-                        return;
+                        return handle;
                     }
 
                     sender.send(buildWhisperSubscribeFrame(topic));
                 }
 
                 unjoinedTopics.clear();
-            } catch (RuntimeException failure) {
+            } catch (Throwable failure) {
                 if (this.sender == sender) {
                     this.sender = null;
                 }
@@ -661,6 +676,8 @@ public final class Client {
                 throw failure;
             }
         }
+
+        return handle;
     }
 
     /**
@@ -772,31 +789,31 @@ public final class Client {
             List<WhisperRegistration> listeners =
                     whisperListeners.computeIfAbsent(topic, key -> new ArrayList<>());
             boolean join = listeners.isEmpty() || unjoinedTopics.contains(topic);
+            FrameSender socket = sender;
+            long generation = attachGeneration;
+            boolean written = false;
 
             listeners.add(registration);
 
-            if (join && sender != null) {
+            if (join && socket != null) {
+                // Any Throwable: a sender written in Kotlin can throw a checked exception, which
+                // must take this registration with it as an unchecked one does.
                 try {
-                    sender.send(buildWhisperSubscribeFrame(topic));
-                    unjoinedTopics.remove(topic);
-                    // The shard answers this join itself.
-                    whisperRefusals.remove(topic);
-                } catch (RuntimeException failure) {
-                    listeners.remove(registration);
-
-                    if (listeners.isEmpty()) {
-                        whisperListeners.remove(topic);
+                    socket.send(buildWhisperSubscribeFrame(topic));
+                    written = true;
+                } finally {
+                    if (written) {
                         unjoinedTopics.remove(topic);
+                        // The shard answers this join itself.
                         whisperRefusals.remove(topic);
                     } else {
-                        unjoinedTopics.add(topic);
+                        rollBackWhisperJoin(topic, registration, generation);
                     }
-
-                    throw failure;
                 }
             }
 
-            refusal = whisperRefusals.get(topic);
+            WhisperRefusal kept = whisperRefusals.get(topic);
+            refusal = kept != null && kept.generation() == attachGeneration ? kept.error() : null;
         }
 
         if (refusal != null && onError != null) {
@@ -808,6 +825,43 @@ public final class Client {
         }
 
         return () -> leaveWhisper(topic, registration);
+    }
+
+    /**
+     * Takes back the registration whose join, written on the socket of attach {@code generation},
+     * threw. The sender may have re-attached during the write, and the new socket rejoined every
+     * topic, this one included: left with no listener, the topic is left on that socket too. Left
+     * with listeners that joined during the write and sent nothing, it is joined again by the next
+     * listener, unless a new socket has joined it already. Caller holds {@link #lock}.
+     */
+    private void rollBackWhisperJoin(
+            String topic, WhisperRegistration registration, long generation) {
+        List<WhisperRegistration> listeners = whisperListeners.get(topic);
+
+        if (listeners == null || !listeners.remove(registration)) {
+            return;
+        }
+
+        if (!listeners.isEmpty()) {
+            if (generation == attachGeneration) {
+                unjoinedTopics.add(topic);
+            }
+
+            return;
+        }
+
+        whisperListeners.remove(topic);
+        unjoinedTopics.remove(topic);
+        whisperRefusals.remove(topic);
+
+        if (generation != attachGeneration && sender != null) {
+            try {
+                sender.send(buildWhisperUnsubscribeFrame(topic));
+            } catch (Exception ignored) {
+                // The join's own failure is what propagates; a socket that refuses this write too
+                // is replaced, and its replacement does not rejoin a topic with no listener.
+            }
+        }
     }
 
     /** Removes one registration; the last one on a topic also sends {@code whisper_unsubscribe}. */
@@ -841,24 +895,28 @@ public final class Client {
     }
 
     /**
-     * Adds the {@code onError} handlers an id-less error frame reaches. Whisper frames carry no id:
-     * a refusal names its topic, or, for the socket's topic cap, none, and then reaches every
-     * topic. Other id-less errors are not whisper verdicts. A topic's refusal is kept for the
-     * listeners that join it later; the cap refusal is not, being no verdict on one topic. Caller
-     * holds {@link #lock}.
+     * Adds the {@code onError} handlers an id-less error frame reaches. Whisper frames carry no id.
+     * The socket's authorization cap reaches every topic, whether or not the frame names one;
+     * {@code NOT_IMPLEMENTED} reaches the topic it names, and is kept for the listeners that join
+     * it later, unless the frame came from a socket that a newer attach or a detach has replaced
+     * ({@code generation} is the attach generation it was read under). No other id-less error is a
+     * whisper verdict. Caller holds {@link #lock}.
      */
     private void addWhisperRefusalHandlers(
-            Object topic, SubscriptionError error, List<Consumer<SubscriptionError>> handlers) {
+            Object topic,
+            SubscriptionError error,
+            long generation,
+            List<Consumer<SubscriptionError>> handlers) {
         List<WhisperRegistration> refused = new ArrayList<>();
 
-        if (topic instanceof String name) {
+        if ("TOO_MANY_WHISPER_TOPICS".equals(error.code())) {
+            whisperListeners.values().forEach(refused::addAll);
+        } else if ("NOT_IMPLEMENTED".equals(error.code()) && topic instanceof String name) {
             refused.addAll(whisperListeners.getOrDefault(name, List.of()));
 
-            if (!refused.isEmpty() && !"TOO_MANY_WHISPER_TOPICS".equals(error.code())) {
-                whisperRefusals.put(name, error);
+            if (!refused.isEmpty() && generation == attachGeneration) {
+                whisperRefusals.put(name, new WhisperRefusal(generation, error));
             }
-        } else if ("TOO_MANY_WHISPER_TOPICS".equals(error.code())) {
-            whisperListeners.values().forEach(refused::addAll);
         }
 
         for (WhisperRegistration registration : refused) {
@@ -1965,9 +2023,21 @@ public final class Client {
      * Applies one server frame and returns its type — {@code "error"} for a frame whose payload
      * would not decode, since that one was not delivered. Unknown types are ignored, per the
      * protocol's forward-compatibility rule.
+     *
+     * <p>The frame is taken as the attached socket's. A socket's own reader passes its frames to
+     * the {@link FrameHandler} {@link #attachSocket} returned instead, which knows the socket they
+     * came from.
+     */
+    public String handleFrame(String raw) {
+        return handleFrame(raw, -1);
+    }
+
+    /**
+     * {@link #handleFrame(String)} for a frame read from the socket of attach {@code generation},
+     * or, when it is -1, from whichever socket was attached as the frame began to apply.
      */
     @SuppressWarnings("unchecked")
-    public String handleFrame(String raw) {
+    private String handleFrame(String raw, long generation) {
         if ("lunora-ping".equals(raw) || "lunora-pong".equals(raw)) {
             return null;
         }
@@ -1990,9 +2060,11 @@ public final class Client {
         // returns early, from stalling the drain.
         FrameSender pacedSocket;
         List<Resubscribe> paced = List.of();
+        long readUnder;
 
         synchronized (lock) {
             pacedSocket = sender;
+            readUnder = generation == -1 ? attachGeneration : generation;
 
             if (resubscribeSlots.remove(id) != null && pacedSocket != null) {
                 paced = takeResubscribes(System.nanoTime());
@@ -2266,7 +2338,7 @@ public final class Client {
                     }
 
                     if (!frame.containsKey("id")) {
-                        addWhisperRefusalHandlers(frame.get("topic"), error, refused);
+                        addWhisperRefusalHandlers(frame.get("topic"), error, readUnder, refused);
                     }
                 }
 

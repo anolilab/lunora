@@ -304,6 +304,43 @@ extension ConformanceTests {
         XCTAssertTrue(rejoinedErrors.isEmpty, "a refusal is forgotten once its topic is left")
     }
 
+    func testARefusalReadFromAReplacedSocketIsNotKept() throws {
+        let client = LunoraClient(url: "https://app.example")
+        var firstErrors: [String?] = []
+        var lateErrors: [String?] = []
+        let ignore: (Any) -> Void = { _ in }
+
+        _ = client.whisperSubscribe("cursors", ignore) { firstErrors.append($0.code) }
+        let oldSocket = client.attachSocket { _ in }
+        client.attachSocket { _ in }
+        _ = oldSocket(
+            #"{"code":"NOT_IMPLEMENTED","error":{"code":"NOT_IMPLEMENTED","message":"unsupported"},"topic":"cursors","type":"error"}"#
+        )
+        _ = client.whisperSubscribe("cursors", ignore) { lateErrors.append($0.code) }
+
+        XCTAssertEqual(firstErrors, ["NOT_IMPLEMENTED"])
+        XCTAssertTrue(lateErrors.isEmpty, "a replaced socket's refusal is not kept")
+    }
+
+    func testOnlyNotImplementedIsATopicVerdict() throws {
+        let client = LunoraClient(url: "https://app.example")
+        var cursorErrors: [String?] = []
+        var typingErrors: [String?] = []
+        var lateErrors: [String?] = []
+        let ignore: (Any) -> Void = { _ in }
+
+        _ = client.whisperSubscribe("cursors", ignore) { cursorErrors.append($0.code) }
+        _ = client.whisperSubscribe("typing", ignore) { typingErrors.append($0.code) }
+        client.handleFrame(#"{"error":{"code":"INTERNAL","message":"boom"},"topic":"cursors","type":"error"}"#)
+        _ = client.whisperSubscribe("cursors", ignore) { lateErrors.append($0.code) }
+        client.handleFrame(#"{"error":{"code":"TOO_MANY_WHISPER_TOPICS","message":"cap reached"},"topic":"cursors","type":"error"}"#)
+        _ = client.whisperSubscribe("cursors", ignore) { lateErrors.append($0.code) }
+
+        XCTAssertEqual(cursorErrors, ["TOO_MANY_WHISPER_TOPICS"])
+        XCTAssertEqual(typingErrors, ["TOO_MANY_WHISPER_TOPICS"])
+        XCTAssertEqual(lateErrors, ["TOO_MANY_WHISPER_TOPICS"], "neither code is kept for a later listener")
+    }
+
     func testTheTopicCapRefusalReachesEveryTopicUntilItIsLeft() throws {
         let client = LunoraClient(url: "https://app.example")
         var cursorErrors: [String?] = []

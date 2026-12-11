@@ -60,7 +60,9 @@ The sender receives each outbound frame as a dictionary; serialize it with
 surrogate as `\udXXX`) and number spelling match what the RPC bodies send.
 `JSONSerialization` refuses a lone surrogate and spells numbers differently.
 
-`handleFrame(raw)` is what you call with each inbound WebSocket message. It
+`handleFrame(raw)` is what you call with each inbound WebSocket message, or the handler
+`attachSocket` returned for that socket, which also keeps a whisper topic refusal read after
+the socket was replaced from reaching the topic's later listeners. It
 cannot throw: a frame that is not JSON, not an object, or not shaped like any
 server frame is ignored (a non-integer `cursor` never replaces the tracked one),
 and a payload that does not decode reaches its own subscription's `onError` as

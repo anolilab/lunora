@@ -1774,6 +1774,21 @@ fn the_topic_cap_refusal_reaches_every_topic_until_it_is_left() {
 }
 
 #[test]
+fn a_refusal_read_from_a_replaced_socket_is_not_kept() {
+    socket_cases::a_refusal_read_from_a_replaced_socket_is_not_kept();
+}
+
+#[test]
+fn only_not_implemented_is_a_topic_verdict() {
+    socket_cases::only_not_implemented_is_a_topic_verdict();
+}
+
+#[test]
+fn a_late_listener_whose_on_error_panics_leaves_no_registration() {
+    socket_cases::a_late_listener_whose_on_error_panics_leaves_no_registration();
+}
+
+#[test]
 fn re_subscribes_once_cold_at_the_hint() {
     retry_cases::re_subscribes_once_cold_at_the_hint();
 }
