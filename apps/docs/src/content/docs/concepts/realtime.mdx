@@ -266,7 +266,10 @@ has an ack, so there is nothing to report a denial on, and adding an error frame
 would let a client probe which topics exist. Gate your UI on a query you can read
 a verdict from, not on whether whispers arrive. (The per-socket cap below is the
 one refusal that does answer — it is a resource limit, decided before the
-authorizer runs, so it discloses nothing about the topic.)
+authorizer runs, so it discloses nothing about the topic. Pass
+`whisperSubscribe(topic, handler, { onError })`, or `onError` to `connectRoom`,
+to receive it, along with `NOT_IMPLEMENTED` for a topic the shard's delivery mode
+cannot serve.)
 
 Three ceilings worth knowing. The verdict is memoised per socket, action and
 topic, so revoking access does not evict a member already joined — they keep

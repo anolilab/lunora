@@ -588,6 +588,7 @@ class LunoraClient {
         shardKey?: string;
     }): Unsubscribe;
     whisperSubscribe(topic: string, handler: (data: unknown, from?: string) => void, options?: {
+        onError?: SubscriptionErrorCallback;
         shardKey?: string;
     }): Unsubscribe;
     subscribeLiveTopic(options: {
@@ -604,6 +605,7 @@ class LunoraClient {
         shardKey?: string;
     }): boolean;
     connectRoom<Message>(room: RoomRef<Message>, handlers: {
+        onError?: SubscriptionErrorCallback;
         onMessage: (message: Message) => void;
     }, options?: {
         shardKey?: string;
@@ -3015,6 +3017,7 @@ interface ServerErrorMessage {
     error?: unknown;
     id?: string;
     message?: string;
+    topic?: string;
     type: "error";
 }
 ```

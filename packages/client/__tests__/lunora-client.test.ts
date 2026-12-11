@@ -9,6 +9,7 @@ import type { OptimisticUpdate } from "../src/local-store";
 import { LunoraClient } from "../src/lunora-client";
 import { createInMemoryPersistence } from "../src/persistence";
 import { createInMemoryQueryCache, queryCacheKey } from "../src/query-cache";
+import type { SubscriptionErrorCallback } from "../src/subscription";
 import type { CachedQuery, FunctionReference, QueryCacheAdapter } from "../src/types";
 
 const flushMicrotasks = (): Promise<void> =>
@@ -5477,6 +5478,60 @@ describe("lunoraClient", () => {
             unsubscribe();
 
             expect(JSON.parse(socket.sent.at(-1)!)).toEqual({ topic: "cursors", type: "whisper_unsubscribe" });
+        });
+
+        it("hands a topic's refusal to that topic's onError, with its docs link", () => {
+            expect.assertions(2);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const cursorErrors = vi.fn<SubscriptionErrorCallback>();
+            const typingErrors = vi.fn<SubscriptionErrorCallback>();
+
+            client.whisperSubscribe("cursors", () => undefined, { onError: cursorErrors });
+            client.whisperSubscribe("typing", () => undefined, { onError: typingErrors });
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive({
+                code: "NOT_IMPLEMENTED",
+                error: { code: "NOT_IMPLEMENTED", docsUrl: "https://lunora.sh/docs/errors#not_implemented", message: "unsupported" },
+                topic: "cursors",
+                type: "error",
+            });
+
+            expect(cursorErrors).toHaveBeenCalledWith(
+                expect.objectContaining({ code: "NOT_IMPLEMENTED", docsUrl: "https://lunora.sh/docs/errors#not_implemented" }),
+            );
+            expect(typingErrors).not.toHaveBeenCalled();
+        });
+
+        it("hands the socket's topic-cap refusal to every whisper topic on the shard until it is left", () => {
+            expect.assertions(2);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const cursorErrors = vi.fn<SubscriptionErrorCallback>();
+            const typingErrors = vi.fn<SubscriptionErrorCallback>();
+
+            client.whisperSubscribe("cursors", () => undefined, { onError: cursorErrors });
+            const leaveTyping = client.whisperSubscribe("typing", () => undefined, { onError: typingErrors });
+
+            const socket = latestSocket();
+
+            socket.open();
+            leaveTyping();
+            socket.receive({ code: "TOO_MANY_WHISPER_TOPICS", error: { code: "TOO_MANY_WHISPER_TOPICS", message: "cap reached" }, type: "error" });
+
+            expect(cursorErrors).toHaveBeenCalledWith(expect.objectContaining({ code: "TOO_MANY_WHISPER_TOPICS" }));
+            expect(typingErrors).not.toHaveBeenCalled();
         });
 
         it("forgets the join state of each topic once it is left and acknowledged", () => {

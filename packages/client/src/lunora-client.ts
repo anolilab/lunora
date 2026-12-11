@@ -1227,6 +1227,9 @@ class LunoraClient {
      */
     private readonly whisperHandlers = new Map<string, Map<string, Set<(data: unknown, from?: string) => void>>>();
 
+    /** The `onError` callbacks of `whisperSubscribe`, keyed like `whisperHandlers`. */
+    private readonly whisperErrorHandlers = new Map<string, Map<string, Set<SubscriptionErrorCallback>>>();
+
     /**
      * Live-topic grants this client asked for over a WebSocket, keyed `connectionKey(shardKey)` →
      * subscription id → the stream and topic, and `release`, which leaves the topic's whisper membership once. Replayed on every
@@ -2279,14 +2282,21 @@ class LunoraClient {
      *
      * A denied join is silent — whispers are never acked, so nothing distinguishes
      * "denied" from "nobody is whispering". Gate the UI on a query you can read a
-     * verdict from, not on whether whispers arrive.
+     * verdict from, not on whether whispers arrive. `options.onError` receives the
+     * refusals the shard does report: `NOT_IMPLEMENTED` for a topic its delivery
+     * mode cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket reaches its
+     * cap of distinct topics, which every topic on that shard receives.
      *
      * Not available on a `crossTabSync` FOLLOWER tab — whisper frames are not
      * relayed over the cross-tab channel, so this throws `NOT_IMPLEMENTED`
      * there rather than registering a handler nothing can ever reach. See
      * {@link LunoraClientOptions.crossTabSync}.
      */
-    public whisperSubscribe(topic: string, handler: (data: unknown, from?: string) => void, options: { shardKey?: string } = {}): Unsubscribe {
+    public whisperSubscribe(
+        topic: string,
+        handler: (data: unknown, from?: string) => void,
+        options: { onError?: SubscriptionErrorCallback; shardKey?: string } = {},
+    ): Unsubscribe {
         this.assertLeaderOwnedSurface("whisperSubscribe");
 
         const key = connectionKey(options.shardKey);
@@ -2307,6 +2317,17 @@ class LunoraClient {
 
         handlers.add(handler);
 
+        const { onError } = options;
+
+        if (onError !== undefined) {
+            const errorsByTopic = this.whisperErrorHandlers.get(key) ?? new Map<string, Set<SubscriptionErrorCallback>>();
+            const errorCallbacks = errorsByTopic.get(topic) ?? new Set<SubscriptionErrorCallback>();
+
+            errorCallbacks.add(onError);
+            errorsByTopic.set(topic, errorCallbacks);
+            this.whisperErrorHandlers.set(key, errorsByTopic);
+        }
+
         this.ensureSocket(options.shardKey);
 
         // Only the first local handler for a topic sends the server join — later
@@ -2323,7 +2344,15 @@ class LunoraClient {
             const stillByTopic = this.whisperHandlers.get(key);
             const stillHandlers = stillByTopic?.get(topic);
 
-            if (!stillHandlers?.delete(handler) || stillHandlers.size > 0) {
+            if (!stillHandlers?.delete(handler)) {
+                return;
+            }
+
+            if (onError !== undefined) {
+                this.forgetWhisperErrorHandler(key, topic, onError);
+            }
+
+            if (stillHandlers.size > 0) {
                 return;
             }
 
@@ -2500,7 +2529,7 @@ class LunoraClient {
      */
     public connectRoom<Message>(
         room: RoomRef<Message>,
-        handlers: { onMessage: (message: Message) => void },
+        handlers: { onError?: SubscriptionErrorCallback; onMessage: (message: Message) => void },
         options: { shardKey?: string } = {},
     ): { close: () => void; send: (message: Message) => boolean } {
         const topic = `room:${room.name}`;
@@ -2509,7 +2538,7 @@ class LunoraClient {
             (data) => {
                 handlers.onMessage(data as Message);
             },
-            options,
+            handlers.onError === undefined ? options : { ...options, onError: handlers.onError },
         );
         let closed = false;
         // Sends made before the socket is open are held here and flushed, in order, when
@@ -4164,6 +4193,7 @@ class LunoraClient {
         this.pendingChangeListeners.clear();
         this.syncStatusListeners.clear();
         this.whisperHandlers.clear();
+        this.whisperErrorHandlers.clear();
         this.liveSocketGrants.clear();
         // Room handles still open keep their held-send closures reachable through these; a closed client drops them.
         this.roomFlushes.clear();
@@ -7864,6 +7894,54 @@ class LunoraClient {
             }
 
             fanSubscriptionError(shapeState.errorCallbacks, buildSubscriptionError(message));
+
+            return;
+        }
+
+        if (id === undefined) {
+            this.failWhispers(message, errorCode, shardKey);
+        }
+    }
+
+    /**
+     * Hand a whisper refusal to the `onError` of `whisperSubscribe`. Whisper frames carry no
+     * id: a refusal names its `topic`, or, for the socket's topic cap, none, and then reaches every
+     * topic on the shard. Other id-less errors are not whisper verdicts and are left alone.
+     */
+    private failWhispers(message: ServerErrorMessage, errorCode: unknown, shardKey: string | undefined): void {
+        const byTopic = this.whisperErrorHandlers.get(connectionKey(shardKey));
+
+        if (byTopic === undefined) {
+            return;
+        }
+
+        let callbacks: SubscriptionErrorCallback[];
+
+        if (typeof message.topic === "string") {
+            callbacks = [...(byTopic.get(message.topic) ?? [])];
+        } else if (errorCode === "TOO_MANY_WHISPER_TOPICS") {
+            callbacks = [...byTopic.values()].flatMap((set) => [...set]);
+        } else {
+            return;
+        }
+
+        if (callbacks.length > 0) {
+            fanSubscriptionError(new Set(callbacks), buildSubscriptionError(message));
+        }
+    }
+
+    private forgetWhisperErrorHandler(key: string, topic: string, onError: SubscriptionErrorCallback): void {
+        const errorsByTopic = this.whisperErrorHandlers.get(key);
+        const errorCallbacks = errorsByTopic?.get(topic);
+
+        errorCallbacks?.delete(onError);
+
+        if (errorCallbacks?.size === 0) {
+            errorsByTopic?.delete(topic);
+        }
+
+        if (errorsByTopic?.size === 0) {
+            this.whisperErrorHandlers.delete(key);
         }
     }
 
