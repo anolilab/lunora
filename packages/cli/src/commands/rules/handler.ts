@@ -322,8 +322,19 @@ const runRulesCheck = (options: RunRulesOptions): RunRulesResult => {
     for (const name of status.missing) {
         const skillFile = join(cwd, AGENT_RULES_DIR, name, "SKILL.md");
 
-        // lstat, so an entry that cannot be followed (a symlink loop) is still named.
-        if (lstatSync(skillFile, { throwIfNoEntry: false }) !== undefined) {
+        let entry: ReturnType<typeof lstatSync>;
+
+        try {
+            // lstat, so an entry that cannot be followed (a symlink loop) is still named.
+            entry = lstatSync(skillFile, { throwIfNoEntry: false });
+        } catch {
+            // A parent that is a file or cannot be read: the report below must still run.
+            options.logger.warn(`${relative(cwd, skillFile)} cannot be inspected. Check that its directory is readable, then run \`lunora rules install\`.`);
+
+            continue;
+        }
+
+        if (entry !== undefined) {
             options.logger.warn(`${relative(cwd, skillFile)} exists but cannot be loaded as a skill file. Move it, then run \`lunora rules install\`.`);
         }
     }

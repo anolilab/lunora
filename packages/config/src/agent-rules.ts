@@ -1,4 +1,4 @@
-import { closeSync, openSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { claimOncePerProcessTree } from "./process-tree-once";
@@ -90,9 +90,17 @@ const hasSkillFile = (projectRoot: string, name: string): boolean => {
         }
 
         // Opening is the only probe Windows ACLs answer; an access check passes there on a file no one may read.
-        closeSync(openSync(path, "r"));
+        // Non-blocking, and checked again once open: the path may have become a FIFO or a directory since the stat.
+        // Windows has no O_NONBLOCK, though the type says it always does.
+        const nonBlocking = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+        // eslint-disable-next-line no-bitwise -- open(2) flags combine as a bit mask
+        const descriptor = openSync(path, constants.O_RDONLY | nonBlocking);
 
-        return true;
+        try {
+            return fstatSync(descriptor).isFile();
+        } finally {
+            closeSync(descriptor);
+        }
     } catch {
         return false;
     }

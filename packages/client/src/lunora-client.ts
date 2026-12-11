@@ -7899,8 +7899,8 @@ class LunoraClient {
 
     /**
      * Hand a whisper refusal to the `onError` of `whisperSubscribe`. Whisper frames carry no
-     * id: a refusal names its `topic`, or, for the socket's topic cap, none, and then reaches every
-     * topic on the shard. Other id-less errors are not whisper verdicts and are left alone.
+     * id: a `NOT_IMPLEMENTED` refusal names its `topic`, and the socket's topic cap reaches every
+     * topic on the shard. Other id-less errors are not whisper verdicts, topic or not, and are left alone.
      */
     private failWhispers(message: ServerErrorMessage, errorCode: unknown, shardKey: string | undefined): void {
         const byTopic = this.whisperHandlers.get(connectionKey(shardKey));
@@ -7911,14 +7911,14 @@ class LunoraClient {
 
         let registrations: WhisperRegistration[];
 
-        if (typeof message.topic === "string") {
+        if (errorCode === "TOO_MANY_WHISPER_TOPICS") {
+            registrations = [...byTopic.values()].flatMap((topicRegistrations) => [...topicRegistrations]);
+        } else if (errorCode === "NOT_IMPLEMENTED" && typeof message.topic === "string") {
             registrations = [...(byTopic.get(message.topic) ?? [])];
 
             if (registrations.length > 0) {
                 this.whisperJoinState(connectionKey(shardKey), message.topic).refusal = message;
             }
-        } else if (errorCode === "TOO_MANY_WHISPER_TOPICS") {
-            registrations = [...byTopic.values()].flatMap((topicRegistrations) => [...topicRegistrations]);
         } else {
             return;
         }
@@ -7943,7 +7943,8 @@ class LunoraClient {
         }
 
         queueMicrotask((): void => {
-            if (this.whisperHandlers.get(key)?.get(topic)?.has(registration) === true) {
+            // Still this socket's verdict: a close or a fresh join in between drops or replaces it.
+            if (this.whisperJoins.get(key)?.get(topic)?.refusal === refusal && this.whisperHandlers.get(key)?.get(topic)?.has(registration) === true) {
                 fanSubscriptionError([onError], buildSubscriptionError(refusal));
             }
         });

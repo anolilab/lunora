@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -94,7 +94,28 @@ describe("lunora rules", () => {
         expect(check.messages.join("\n")).toContain("lunora-migrate/SKILL.md exists but cannot be loaded as a skill file");
     });
 
-    it("leaves a looped skill file link alone, names it, and installs the other skills", () => {
+    // Permission bits stop neither Windows nor a root runner.
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("still reports when a skill's directory cannot be read", () => {
+        expect.assertions(2);
+
+        const locked = join(workdir, ".agents", "skills", "lunora-migrate");
+
+        mkdirSync(locked, { recursive: true });
+        chmodSync(locked, 0o000);
+
+        try {
+            const check = captureLogger();
+            const result = runRulesCheck({ cwd: workdir, logger: check.logger, strict: true });
+
+            expect(result.code).toBe(1);
+            expect(check.messages.join("\n")).toContain("lunora-migrate/SKILL.md cannot be inspected");
+        } finally {
+            chmodSync(locked, 0o700);
+        }
+    });
+
+    // Creating a file symlink needs a privilege Windows runners usually lack.
+    it.skipIf(process.platform === "win32")("leaves a looped skill file link alone, names it, and installs the other skills", () => {
         expect.assertions(4);
 
         const directory = join(workdir, ".agents", "skills", "lunora-migrate");
@@ -108,7 +129,9 @@ describe("lunora rules", () => {
         runRulesInstall({ cwd: workdir, logger: install.logger, overwrite: true });
 
         expect(lstatSync(looped).isSymbolicLink()).toBe(true);
-        expect(existsSync(join(workdir, ".agents", "skills", "lunora", "SKILL.md"))).toBe(true);
+        expect(
+            LUNORA_SKILL_NAMES.filter((name) => name !== "lunora-migrate" && !existsSync(join(workdir, ".agents", "skills", name, "SKILL.md"))),
+        ).toStrictEqual([]);
         expect(install.messages.join("\n")).toContain("lunora-migrate/SKILL.md cannot be read, so it was left as it is. Move it");
 
         const check = captureLogger();

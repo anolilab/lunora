@@ -8417,6 +8417,9 @@ abstract class ShardDO {
             return;
         }
 
+        // The topics this socket's cleanup refuses, so the gate below does not refuse one a second time.
+        const retiredTopics = new Set<string>();
+
         // A pending socket's connect runs this cleanup only after its credential is verified (see the connect
         // branch): otherwise an unauthenticated peer could retire rooms for every socket on the shard.
         if (
@@ -8425,7 +8428,17 @@ abstract class ShardDO {
             envelope.type === "whisper_subscribe" ||
             envelope.type === "whisper_unsubscribe"
         ) {
+            const before = this.readAttachment(ws).whispers ?? [];
+
             this.rejectRetainedRooms(ws);
+
+            const after = new Set(this.readAttachment(ws).whispers);
+
+            for (const topic of before) {
+                if (!after.has(topic)) {
+                    retiredTopics.add(topic);
+                }
+            }
         }
 
         if (
@@ -8443,6 +8456,10 @@ abstract class ShardDO {
             // Whisper frames carry no id, so the refusal names its topic instead: the client hands it
             // to that topic's onError, as it does the refusal `rejectRetainedRooms` sends.
             if ((envelope.type === "whisper" || envelope.type === "whisper_subscribe") && typeof whisperTopic === "string") {
+                if (retiredTopics.has(whisperTopic)) {
+                    return;
+                }
+
                 this.sendFrame(
                     ws,
                     JSON.stringify({

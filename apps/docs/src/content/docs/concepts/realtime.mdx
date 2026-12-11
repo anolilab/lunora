@@ -264,12 +264,12 @@ shard, so route on the topic name for the namespaces that should stay open.
 A denied frame is **dropped silently**. Neither `whisper_subscribe` nor `whisper`
 has an ack, so there is nothing to report a denial on, and adding an error frame
 would let a client probe which topics exist. Gate your UI on a query you can read
-a verdict from, not on whether whispers arrive. (The per-socket cap below is the
-one refusal that does answer — it is a resource limit, decided before the
-authorizer runs, so it discloses nothing about the topic. Pass
-`whisperSubscribe(topic, handler, { onError })`, or `onError` to `connectRoom`,
-to receive it, along with `NOT_IMPLEMENTED` for a topic the shard's delivery mode
-cannot serve. A listener that joins a topic after that refusal is handed it too.)
+a verdict from, not on whether whispers arrive. (Two refusals do answer, and neither says anything about the authorizer's
+verdict: the per-socket cap below, a resource limit decided before the authorizer
+runs, and `NOT_IMPLEMENTED` for a topic the shard's delivery mode cannot serve.
+Pass `whisperSubscribe(topic, handler, { onError })`, or `onError` to
+`connectRoom`, to receive them. A listener that joins a topic after its
+`NOT_IMPLEMENTED` refusal is handed it too.)
 
 Three ceilings worth knowing. The verdict is memoised per socket, action and
 topic, so revoking access does not evict a member already joined — they keep
@@ -277,9 +277,8 @@ receiving until the socket closes or the Durable Object hibernates. That memo is
 capped at **256 distinct topic/action pairs per socket**, because the authorizer
 is a query and a client naming a fresh topic on every frame would otherwise run
 one per name: past the cap the socket is refused with `TOO_MANY_WHISPER_TOPICS`
-and the authorizer does not run. (That refusal is the one whisper frame that does
-answer — it names only the cap, never the topic or the verdict — and the memo is
-in-memory, so a reconnect starts fresh.) And a whisper leaves no durable trace,
+and the authorizer does not run. (That refusal names only the cap, never the topic or
+the verdict, and the memo is in-memory, so a reconnect starts fresh.) And a whisper leaves no durable trace,
 so it can neither be replayed nor audited. Separately, a socket is a member of at
 most 64 topics: a join past that is dropped without an error, though it still
 uses one of the 256 authorizations. Anything that must stop the instant

@@ -5571,6 +5571,54 @@ describe("lunoraClient", () => {
             expect(rejoinErrors).not.toHaveBeenCalled();
         });
 
+        it("drops a queued replay when the socket closes before it runs", async () => {
+            expect.assertions(1);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const lateErrors = vi.fn<SubscriptionErrorCallback>();
+
+            client.whisperSubscribe("cursors", () => undefined);
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive({
+                code: "NOT_IMPLEMENTED",
+                error: { code: "NOT_IMPLEMENTED", message: "unsupported" },
+                topic: "cursors",
+                type: "error",
+            });
+            client.whisperSubscribe("cursors", () => undefined, { onError: lateErrors });
+            socket.triggerClose();
+            await Promise.resolve();
+
+            expect(lateErrors).not.toHaveBeenCalled();
+        });
+
+        it("hands a topic's onError no id-less error other than NOT_IMPLEMENTED", () => {
+            expect.assertions(1);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const errors = vi.fn<SubscriptionErrorCallback>();
+
+            client.whisperSubscribe("cursors", () => undefined, { onError: errors });
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive({ code: "INTERNAL", error: { code: "INTERNAL", message: "boom" }, topic: "cursors", type: "error" });
+
+            expect(errors).not.toHaveBeenCalled();
+        });
+
         it("replays no refusal from a socket that has closed", async () => {
             expect.assertions(1);
 

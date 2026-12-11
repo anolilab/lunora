@@ -8,6 +8,8 @@ import { AGENT_RULES_DIR, AGENT_RULES_HINT_ENV, claimAgentRulesHint, detectAgent
 
 // Permission bits do not stop a root test runner, so a refused read is injected per path.
 const unreadable = vi.hoisted(() => new Set<string>());
+// A path that turns into something else between the stat and the open, injected as the path actually opened.
+const swapped = vi.hoisted(() => new Map<string, string>());
 
 vi.mock(import("node:fs"), async (importOriginal) => {
     const actual = await importOriginal();
@@ -19,7 +21,9 @@ vi.mock(import("node:fs"), async (importOriginal) => {
                 throw Object.assign(new Error(`EACCES: permission denied, open '${String(args[0])}'`), { code: "EACCES" });
             }
 
-            return actual.openSync(...args);
+            const [path, ...rest] = args;
+
+            return actual.openSync(swapped.get(String(path)) ?? path, ...rest);
         },
     };
 });
@@ -41,6 +45,7 @@ describe("detectAgentRules", () => {
 
     afterEach(() => {
         unreadable.clear();
+        swapped.clear();
         rmSync(workdir, { force: true, recursive: true });
     });
 
@@ -79,7 +84,8 @@ describe("detectAgentRules", () => {
         expect(status.present).toStrictEqual([...LUNORA_SKILL_NAMES]);
     });
 
-    it("counts a skill whose path cannot be read as missing and keeps scanning", () => {
+    // Creating a file symlink needs a privilege Windows runners usually lack.
+    it.skipIf(process.platform === "win32")("counts a skill whose path cannot be read as missing and keeps scanning", () => {
         expect.assertions(3);
 
         installSkill("lunora-quickstart");
@@ -95,6 +101,18 @@ describe("detectAgentRules", () => {
         expect(status.installed).toBe(false);
         expect(status.missing).toContain("lunora");
         expect(status.present).toContain("lunora-quickstart");
+    });
+
+    it("does not count a SKILL.md that is no longer a file once opened", () => {
+        expect.assertions(2);
+
+        installSkill("lunora");
+        swapped.set(join(workdir, AGENT_RULES_DIR, "lunora", "SKILL.md"), join(workdir, AGENT_RULES_DIR, "lunora"));
+
+        const status = detectAgentRules(workdir);
+
+        expect(status.installed).toBe(false);
+        expect(status.missing).toContain("lunora");
     });
 
     it("does not count a SKILL.md the process may not read as installed", () => {
