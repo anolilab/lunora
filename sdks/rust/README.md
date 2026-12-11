@@ -92,12 +92,16 @@ refuses no credential and notifies nothing. An `UNAUTHENTICATED` frame is routed
 other error. A listener is `Fn()` and cannot reach the client, so it hands the refresh to
 your loop over a channel and the loop calls `set_session_token`.
 
-Whispers: `whisper_subscribe(topic, listener)` joins a topic and returns a `ListenerId`, and
-`whisper_unsubscribe(id)` removes it; removing a topic's last listener leaves the topic. Each
-attach rejoins every topic straight after `connect`. `whisper(topic, data)` returns `false`,
-and queues nothing, when no socket is attached. `connect_room(name, listener)` joins
-`room:<name>` and returns a `Room`, whose `send(&client, &data)` and `close(&mut client)` act
-on it. A room join is never acknowledged, so `send` may follow at once.
+Whispers: `whisper_subscribe(topic, listener, on_error)` joins a topic and returns a
+`ListenerId`, and `whisper_unsubscribe(id)` removes it; removing a topic's last listener leaves
+the topic. Each attach rejoins every topic straight after `connect`. `whisper(topic, data)`
+returns `false`, and queues nothing, when no socket is attached. `connect_room(name, listener,
+on_error)` joins `room:<name>` and returns a `Room`, whose `send(&client, &data)` and
+`close(&mut client)` act on it. A room join is never acknowledged, so `send` may follow at
+once. A denied join is silent, but `on_error` (an `ErrorHandler`, `None` for none) receives
+the refusals the shard does report, as a `SubscriptionError`: `NOT_IMPLEMENTED` for a topic its
+delivery mode cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket reaches its cap of
+distinct topics, which every joined topic receives. A listener's `on_error` goes with it.
 
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (`handle_frame` returns the frame's type). Each new socket attaches (which sends `connect`

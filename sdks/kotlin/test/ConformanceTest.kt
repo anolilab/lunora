@@ -647,6 +647,60 @@ private fun closedRoomRefusesSends() {
     check(sent.none { it["type"] == "whisper" }, "and must write no whisper frame after close")
 }
 
+private fun topicRefusalReachesOnlyThatTopicsOnError() {
+    val client = Client("https://app.example")
+    val cursorErrors = mutableListOf<SubscriptionError>()
+    val typingErrors = mutableListOf<SubscriptionError>()
+
+    client.whisperSubscribe("cursors", onError = { cursorErrors.add(it) }) { }
+    client.whisperSubscribe("typing", onError = { typingErrors.add(it) }) { }
+    client.handleFrame(
+        Json.write(
+            mapOf(
+                "code" to "NOT_IMPLEMENTED",
+                "error" to
+                    mapOf(
+                        "code" to "NOT_IMPLEMENTED",
+                        "docsUrl" to "https://lunora.sh/docs/errors#not_implemented",
+                        "message" to "unsupported",
+                    ),
+                "topic" to "cursors",
+                "type" to "error",
+            ),
+        ),
+    )
+
+    check(
+        cursorErrors == listOf(SubscriptionError("NOT_IMPLEMENTED", "unsupported")),
+        "a topic's refusal must reach that topic's onError, got $cursorErrors",
+    )
+    check(typingErrors.isEmpty(), "a topic's refusal must reach no other topic's onError")
+}
+
+private fun topicCapRefusalReachesEveryTopicUntilItIsLeft() {
+    val client = Client("https://app.example")
+    val cursorErrors = mutableListOf<String?>()
+    val typingErrors = mutableListOf<String?>()
+    val roomErrors = mutableListOf<String?>()
+
+    client.whisperSubscribe("cursors", onError = { cursorErrors.add(it.code) }) { }
+    val leaveTyping = client.whisperSubscribe("typing", onError = { typingErrors.add(it.code) }) { }
+    client.connectRoom("general", onError = { roomErrors.add(it.code) }) { }
+    leaveTyping()
+
+    val cap = mapOf("code" to "TOO_MANY_WHISPER_TOPICS", "error" to mapOf("code" to "TOO_MANY_WHISPER_TOPICS", "message" to "cap reached"), "type" to "error")
+
+    client.handleFrame(Json.write(cap))
+    // An id-less error that is not a whisper verdict reaches no whisper callback.
+    client.handleFrame(Json.write(mapOf("error" to mapOf("code" to "INTERNAL", "message" to "boom"), "type" to "error")))
+
+    check(
+        cursorErrors == listOf("TOO_MANY_WHISPER_TOPICS") && roomErrors == listOf("TOO_MANY_WHISPER_TOPICS"),
+        "the cap refusal must reach every joined topic once, got $cursorErrors and $roomErrors",
+    )
+    check(typingErrors.isEmpty(), "a left topic's onError must be gone")
+}
+
 private fun whisperTopicsRejoinAfterReconnect() {
     covers("whisper_topics_rejoin_after_reconnect")
 
@@ -1804,6 +1858,8 @@ fun main() {
     whisperFramesJoinSendAndDeliver()
     whisperTopicsRejoinAfterReconnect()
     closedRoomRefusesSends()
+    topicRefusalReachesOnlyThatTopicsOnError()
+    topicCapRefusalReachesEveryTopicUntilItIsLeft()
     duplicateTokenExpiryRegistrationsUnregisterSeparately()
     failedWhisperUnsubscribeCanBeRetried()
     supersededAttachStopsWritingJoins()

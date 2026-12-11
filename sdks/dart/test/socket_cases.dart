@@ -233,6 +233,63 @@ void caseClosedRoomRefusesSends() {
   check(sent.every((frame) => frame['type'] != 'whisper'), 'and must write no whisper frame after close');
 }
 
+/// An id-less refusal naming a topic reaches that topic's `onError` and no other topic's.
+void caseTopicRefusalReachesOnlyThatTopicsOnError() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final cursorErrors = <LunoraSubscriptionError>[];
+  final typingErrors = <LunoraSubscriptionError>[];
+
+  client
+    ..whisperSubscribe('cursors', (_) {}, onError: cursorErrors.add)
+    ..whisperSubscribe('typing', (_) {}, onError: typingErrors.add);
+  client.handleFrame(jsonEncode(<String, Object?>{
+    'code': 'NOT_IMPLEMENTED',
+    'error': <String, Object?>{'code': 'NOT_IMPLEMENTED', 'docsUrl': 'https://lunora.sh/docs/errors#not_implemented', 'message': 'unsupported'},
+    'topic': 'cursors',
+    'type': 'error',
+  }));
+
+  equals(
+    canonical(<Object?>[
+      for (final error in cursorErrors) <Object?>[error.code, error.message]
+    ]),
+    canonical(<Object?>[
+      <Object?>['NOT_IMPLEMENTED', 'unsupported'],
+    ]),
+    "a topic's refusal reaches that topic's onError",
+  );
+  check(typingErrors.isEmpty, "a topic's refusal reaches no other topic's onError");
+}
+
+/// The topic-less cap refusal reaches every joined topic, a left topic's `onError`
+/// goes with it, and an id-less error that is not a whisper verdict reaches none.
+void caseTopicCapRefusalReachesEveryTopicUntilItIsLeft() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final cursorErrors = <String?>[];
+  final typingErrors = <String?>[];
+  final roomErrors = <String?>[];
+
+  client.whisperSubscribe('cursors', (_) {}, onError: (error) => cursorErrors.add(error.code));
+  final leaveTyping = client.whisperSubscribe('typing', (_) {}, onError: (error) => typingErrors.add(error.code));
+
+  client.connectRoom('general', (_) {}, onError: (error) => roomErrors.add(error.code));
+  leaveTyping();
+  client
+    ..handleFrame(jsonEncode(<String, Object?>{
+      'code': 'TOO_MANY_WHISPER_TOPICS',
+      'error': <String, Object?>{'code': 'TOO_MANY_WHISPER_TOPICS', 'message': 'cap reached'},
+      'type': 'error',
+    }))
+    ..handleFrame(jsonEncode(<String, Object?>{
+      'error': <String, Object?>{'code': 'INTERNAL', 'message': 'boom'},
+      'type': 'error',
+    }));
+
+  equals(canonical(cursorErrors), canonical(<Object?>['TOO_MANY_WHISPER_TOPICS']), 'the cap refusal reaches a joined topic once');
+  equals(canonical(roomErrors), canonical(<Object?>['TOO_MANY_WHISPER_TOPICS']), 'the cap refusal reaches a joined room once');
+  check(typingErrors.isEmpty, "a left topic's onError is gone");
+}
+
 /// A listener that throws does not stop the others on its topic from receiving the frame.
 void caseThrowingWhisperListenerDoesNotEndDispatch() {
   final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');

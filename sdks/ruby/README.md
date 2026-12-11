@@ -169,6 +169,12 @@ A requeued or rate-limited replay must not stop the read loop: the retry runs on
 
 `client.whisper_subscribe(topic) { |value| ... }` joins a topic: the first listener sends `whisper_subscribe`, and removing the last one sends `whisper_unsubscribe`. Each attach rejoins every topic after `connect`. `client.whisper(topic, data)` relays `data` to the topic's other members. It is not queued: it returns `false`, and sends nothing, when no socket is attached. `client.connect_room(name) { |message| ... }` joins the topic `room:<name>` and returns a handle whose `send(message)` relays to the room and whose `close` leaves it. A room is never acknowledged, so there is nothing to wait for before sending.
 
+A denied join is silent, but both take an optional `on_error:` callable that receives the refusals the shard does report, as a `Lunora::SubscriptionError`: `NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket reaches its cap of distinct topics, which every joined topic receives. A topic's `on_error` goes when its listener does.
+
+```ruby
+client.whisper_subscribe("cursors", on_error: ->(error) { warn "#{error.code}: #{error.message}" }) { |value| ... }
+```
+
 The handler, like `handle_frame`, never raises into your read loop: a frame that is not JSON, or
 JSON not shaped like a server frame, is ignored (a non-integer `cursor` is not
 tracked), and a consumer callback that raises is contained so the others still

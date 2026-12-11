@@ -260,6 +260,46 @@ extension ConformanceTests {
         XCTAssertTrue(delivered.isEmpty, "a whisper with no data key must not reach a listener as null")
     }
 
+    func testATopicRefusalReachesOnlyThatTopicsOnError() throws {
+        let client = LunoraClient(url: "https://app.example")
+        var cursorErrors: [LunoraSubscriptionError] = []
+        var typingErrors: [LunoraSubscriptionError] = []
+        let ignore: (Any) -> Void = { _ in }
+
+        _ = client.whisperSubscribe("cursors", ignore) { cursorErrors.append($0) }
+        _ = client.whisperSubscribe("typing", ignore) { typingErrors.append($0) }
+        client.handleFrame(
+            #"{"code":"NOT_IMPLEMENTED","error":{"code":"NOT_IMPLEMENTED","docsUrl":"https://lunora.sh/docs/errors#not_implemented","message":"unsupported"},"topic":"cursors","type":"error"}"#
+        )
+
+        XCTAssertEqual(cursorErrors.map(\.code), ["NOT_IMPLEMENTED"])
+        XCTAssertEqual(cursorErrors.map(\.message), ["unsupported"])
+        XCTAssertTrue(typingErrors.isEmpty, "a topic's refusal reaches no other topic")
+    }
+
+    func testTheTopicCapRefusalReachesEveryTopicUntilItIsLeft() throws {
+        let client = LunoraClient(url: "https://app.example")
+        var cursorErrors: [String?] = []
+        var typingErrors: [String?] = []
+        var roomErrors: [String?] = []
+        let ignore: (Any) -> Void = { _ in }
+
+        _ = client.whisperSubscribe("cursors", ignore) { cursorErrors.append($0.code) }
+        let leaveTyping = client.whisperSubscribe("typing", ignore) { typingErrors.append($0.code) }
+        _ = client.connectRoom("general", ignore) { roomErrors.append($0.code) }
+        leaveTyping()
+
+        client.handleFrame(
+            #"{"code":"TOO_MANY_WHISPER_TOPICS","error":{"code":"TOO_MANY_WHISPER_TOPICS","message":"cap reached"},"type":"error"}"#
+        )
+        // An id-less error that is not a whisper verdict reaches no whisper callback.
+        client.handleFrame(#"{"error":{"code":"INTERNAL","message":"boom"},"type":"error"}"#)
+
+        XCTAssertEqual(cursorErrors, ["TOO_MANY_WHISPER_TOPICS"])
+        XCTAssertEqual(roomErrors, ["TOO_MANY_WHISPER_TOPICS"])
+        XCTAssertTrue(typingErrors.isEmpty, "a left topic's onError is gone")
+    }
+
     func testWhisperTopicsRejoinAfterReconnect() throws {
         let block = try XCTUnwrap(fixture("ws-frames.json")["whisperFrames"] as? [String: Any])
         let rejoin = try XCTUnwrap(block["rejoinOnReconnect"] as? [String])

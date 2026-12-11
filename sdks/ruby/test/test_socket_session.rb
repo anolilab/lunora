@@ -187,6 +187,45 @@ class TestSocketSession < Minitest::Test
     end
   end
 
+  def test_a_topic_refusal_reaches_only_that_topics_on_error
+    client = Lunora::Client.new("https://app.example")
+    cursor_errors = []
+    typing_errors = []
+    client.whisper_subscribe("cursors", on_error: ->(error) { cursor_errors << error }) { |_value| nil }
+    client.whisper_subscribe("typing", on_error: ->(error) { typing_errors << error }) { |_value| nil }
+
+    client.handle_frame(JSON.generate({
+                                        "code" => "NOT_IMPLEMENTED",
+                                        "error" => { "code" => "NOT_IMPLEMENTED", "docsUrl" => "https://lunora.sh/docs/errors#not_implemented",
+                                                     "message" => "unsupported" },
+                                        "topic" => "cursors",
+                                        "type" => "error"
+                                      }))
+
+    assert_equal [Lunora::SubscriptionError.new("NOT_IMPLEMENTED", "unsupported")], cursor_errors
+    assert_empty typing_errors
+  end
+
+  def test_the_topic_cap_refusal_reaches_every_topic_until_it_is_left
+    client = Lunora::Client.new("https://app.example")
+    cursor_errors = []
+    typing_errors = []
+    room_errors = []
+    client.whisper_subscribe("cursors", on_error: ->(error) { cursor_errors << error }) { |_value| nil }
+    leave_typing = client.whisper_subscribe("typing", on_error: ->(error) { typing_errors << error }) { |_value| nil }
+    client.connect_room("general", on_error: ->(error) { room_errors << error }) { |_message| nil }
+    leave_typing.call
+
+    client.handle_frame(JSON.generate({ "code" => "TOO_MANY_WHISPER_TOPICS",
+                                        "error" => { "code" => "TOO_MANY_WHISPER_TOPICS", "message" => "cap reached" }, "type" => "error" }))
+    # An id-less error that is not a whisper verdict reaches no whisper callback.
+    client.handle_frame(JSON.generate({ "error" => { "code" => "INTERNAL", "message" => "boom" }, "type" => "error" }))
+
+    assert_equal %w[TOO_MANY_WHISPER_TOPICS], cursor_errors.map(&:code)
+    assert_equal %w[TOO_MANY_WHISPER_TOPICS], room_errors.map(&:code)
+    assert_empty typing_errors
+  end
+
   def test_a_room_sends_while_attached_and_leaves_once
     client = Lunora::Client.new("https://app.example")
     heard = []

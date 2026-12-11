@@ -26,6 +26,8 @@ final class SocketSessionTest {
         whisperFramesJoinSendAndDeliver();
         whisperTopicsRejoinAfterReconnect();
         closedRoomRefusesSends();
+        topicRefusalReachesOnlyThatTopicsOnError();
+        topicCapRefusalReachesEveryTopicUntilItIsLeft();
         failedUnsubscribeCanBeRetried();
         supersededAttachStopsWritingJoins();
     }
@@ -416,6 +418,59 @@ final class SocketSessionTest {
         check(
                 sent.stream().noneMatch(frame -> "whisper".equals(frame.get("type"))),
                 "and must write no whisper frame after close");
+    }
+
+    /** An id-less refusal naming a topic reaches that topic's {@code onError} and no other's. */
+    private static void topicRefusalReachesOnlyThatTopicsOnError() {
+        Client client = new Client("https://app.example", null);
+        List<Client.SubscriptionError> cursorErrors = new ArrayList<>();
+        List<Client.SubscriptionError> typingErrors = new ArrayList<>();
+
+        client.whisperSubscribe("cursors", value -> {}, cursorErrors::add);
+        client.whisperSubscribe("typing", value -> {}, typingErrors::add);
+        client.handleFrame(
+                "{\"code\":\"NOT_IMPLEMENTED\",\"error\":{\"code\":\"NOT_IMPLEMENTED\","
+                        + "\"docsUrl\":\"https://lunora.sh/docs/errors#not_implemented\","
+                        + "\"message\":\"unsupported\"},\"topic\":\"cursors\",\"type\":\"error\"}");
+
+        check(
+                cursorErrors.equals(
+                        List.of(new Client.SubscriptionError("NOT_IMPLEMENTED", "unsupported"))),
+                "a topic's refusal must reach that topic's onError, got " + cursorErrors);
+        check(typingErrors.isEmpty(), "a topic's refusal must reach no other topic's onError");
+    }
+
+    /**
+     * The topic-less cap refusal reaches every joined topic, a left topic's {@code onError} goes
+     * with it, and an id-less error that is not a whisper verdict reaches none.
+     */
+    private static void topicCapRefusalReachesEveryTopicUntilItIsLeft() {
+        Client client = new Client("https://app.example", null);
+        List<String> cursorErrors = new ArrayList<>();
+        List<String> typingErrors = new ArrayList<>();
+        List<String> roomErrors = new ArrayList<>();
+
+        client.whisperSubscribe("cursors", value -> {}, error -> cursorErrors.add(error.code()));
+        Runnable leaveTyping =
+                client.whisperSubscribe(
+                        "typing", value -> {}, error -> typingErrors.add(error.code()));
+        client.connectRoom("general", value -> {}, error -> roomErrors.add(error.code()));
+        leaveTyping.run();
+
+        client.handleFrame(
+                "{\"code\":\"TOO_MANY_WHISPER_TOPICS\",\"error\":{\"code\":\"TOO_MANY_WHISPER_TOPICS\",\"message\":\"cap"
+                    + " reached\"},\"type\":\"error\"}");
+        client.handleFrame(
+                "{\"error\":{\"code\":\"INTERNAL\",\"message\":\"boom\"},\"type\":\"error\"}");
+
+        check(
+                cursorErrors.equals(List.of("TOO_MANY_WHISPER_TOPICS"))
+                        && roomErrors.equals(List.of("TOO_MANY_WHISPER_TOPICS")),
+                "the cap refusal must reach every joined topic once, got "
+                        + cursorErrors
+                        + " and "
+                        + roomErrors);
+        check(typingErrors.isEmpty(), "a left topic's onError must be gone");
     }
 
     /** Every attach re-joins each registered topic right after {@code connect}. */

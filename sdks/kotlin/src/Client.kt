@@ -603,7 +603,7 @@ class Client(
     /** Topics whose join write failed; the next listener on one of them sends the join again. Guarded by [lock]. */
     private val unjoinedTopics = mutableSetOf<String>()
 
-    private class WhisperListener(val onValue: (WireValue) -> Unit)
+    private class WhisperListener(val onValue: (WireValue) -> Unit, val onError: ((SubscriptionError) -> Unit)?)
 
     /** One token-expiry registration: its own object, so its handle removes only it. */
     private class TokenExpiredListener(val run: () -> Unit)
@@ -739,9 +739,14 @@ class Client(
      * Joins [topic] and hands each relayed `whisper` value to [listener]. The join is
      * sent now when a socket is attached and again after every reconnect. Returns the
      * leave: removing the topic's last listener sends `whisper_unsubscribe`.
+     *
+     * A denied join is silent. [onError] receives the refusals the shard does report:
+     * `NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and
+     * `TOO_MANY_WHISPER_TOPICS` when the socket reaches its cap of distinct topics,
+     * which every joined topic receives.
      */
-    fun whisperSubscribe(topic: String, listener: (WireValue) -> Unit): () -> Unit {
-        val entry = WhisperListener(listener)
+    fun whisperSubscribe(topic: String, onError: ((SubscriptionError) -> Unit)? = null, listener: (WireValue) -> Unit): () -> Unit {
+        val entry = WhisperListener(listener, onError)
 
         // The join goes out under the lock, in the order the listener state changes, so a leave cannot overtake
         // it. A join that fails is retried by the next listener on the topic.
@@ -811,13 +816,28 @@ class Client(
 
     /**
      * Joins the room `room:<name>` and hands its messages to [listener]. Does not wait
-     * for an ack: a room topic is never acknowledged.
+     * for an ack: a room topic is never acknowledged. [onError] is [whisperSubscribe]'s.
      */
-    fun connectRoom(name: String, listener: (WireValue) -> Unit): Room {
+    fun connectRoom(name: String, onError: ((SubscriptionError) -> Unit)? = null, listener: (WireValue) -> Unit): Room {
         val topic = "room:$name"
-        val leave = whisperSubscribe(topic, listener)
+        val leave = whisperSubscribe(topic, onError, listener)
 
         return Room({ message -> whisper(topic, message) }, leave)
+    }
+
+    /**
+     * The `onError` handlers an id-less error frame reaches. Whisper frames carry no id: a refusal
+     * names its topic, or, for the socket's topic cap, none, and then reaches every topic. Other
+     * id-less errors are not whisper verdicts. Caller holds [lock].
+     */
+    private fun whisperRefused(topic: Any?, code: String?): List<(SubscriptionError) -> Unit> {
+        val listeners = when {
+            topic is String -> whisperTopics[topic].orEmpty()
+            code == "TOO_MANY_WHISPER_TOPICS" -> whisperTopics.values.flatten()
+            else -> emptyList()
+        }
+
+        return listeners.mapNotNull { it.onError }
     }
 
     /** Whether a socket is currently attached. */
@@ -1678,7 +1698,9 @@ class Client(
                         }
                     }
 
-                    listOfNotNull(subscriptions[id]?.onError, shapes[id]?.onError)
+                    val refused = if (frame.containsKey("id")) emptyList() else whisperRefused(frame["topic"], error.code)
+
+                    listOfNotNull(subscriptions[id]?.onError, shapes[id]?.onError) + refused
                 }
 
                 for (handler in handlers) handler(error)

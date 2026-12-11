@@ -191,6 +191,44 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         first()  # an unsubscribe is idempotent: it removes its own registration only
         self.assertEqual(sum(frame["type"] == "whisper_unsubscribe" for frame in sent), 1)
 
+    def test_a_topic_refusal_reaches_only_that_topics_on_error(self):
+        client = _client()
+        cursor_errors: list = []
+        typing_errors: list = []
+        client.whisper_subscribe("cursors", lambda _value: None, cursor_errors.append)
+        client.whisper_subscribe("typing", lambda _value: None, typing_errors.append)
+
+        client.handle_frame(
+            {
+                "code": "NOT_IMPLEMENTED",
+                "error": {"code": "NOT_IMPLEMENTED", "docsUrl": "https://lunora.sh/docs/errors#not_implemented", "message": "unsupported"},
+                "topic": "cursors",
+                "type": "error",
+            }
+        )
+
+        self.assertEqual([(error.code, error.message) for error in cursor_errors], [("NOT_IMPLEMENTED", "unsupported")])
+        self.assertEqual(typing_errors, [])
+
+    def test_the_topic_cap_refusal_reaches_every_topic_until_it_is_left(self):
+        client = _client()
+        cursor_errors: list = []
+        typing_errors: list = []
+        room_errors: list = []
+        client.whisper_subscribe("cursors", lambda _value: None, cursor_errors.append)
+        leave_typing = client.whisper_subscribe("typing", lambda _value: None, typing_errors.append)
+        client.connect_room("general", lambda _value: None, room_errors.append)
+        leave_typing()
+
+        cap = {"code": "TOO_MANY_WHISPER_TOPICS", "error": {"code": "TOO_MANY_WHISPER_TOPICS", "message": "cap reached"}, "type": "error"}
+        client.handle_frame(cap)
+        # An id-less error that is not a whisper verdict reaches no whisper callback.
+        client.handle_frame({"error": {"code": "INTERNAL", "message": "boom"}, "type": "error"})
+
+        self.assertEqual([error.code for error in cursor_errors], ["TOO_MANY_WHISPER_TOPICS"])
+        self.assertEqual([error.code for error in room_errors], ["TOO_MANY_WHISPER_TOPICS"])
+        self.assertEqual(typing_errors, [])
+
     def test_connect_room_joins_relays_and_leaves(self):
         sent: list = []
         client = _client()

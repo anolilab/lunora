@@ -207,8 +207,7 @@ public final class Client {
     private final Set<String> unjoinedTopics = new LinkedHashSet<>();
 
     /** The {@link #whisperSubscribe} listeners, per topic. Guarded by {@link #lock}. */
-    private final Map<String, List<Registration<Consumer<Object>>>> whisperListeners =
-            new LinkedHashMap<>();
+    private final Map<String, List<WhisperRegistration>> whisperListeners = new LinkedHashMap<>();
 
     /** The ephemeral admin ticket, sent as {@code ?token=} on the socket URL by {@link #wsUrl}. */
     private volatile Supplier<String> wsTicketProvider;
@@ -738,12 +737,24 @@ public final class Client {
      * no acknowledgement is awaited: a room topic is never acked.
      */
     public Runnable whisperSubscribe(String topic, Consumer<Object> listener) {
-        Registration<Consumer<Object>> registration = new Registration<>(listener);
+        return whisperSubscribe(topic, listener, null);
+    }
+
+    /**
+     * {@link #whisperSubscribe(String, Consumer)}, with {@code onError} receiving the refusals the
+     * shard reports for the topic. A denied join is silent; the refusals that do answer are {@code
+     * NOT_IMPLEMENTED} for a topic the shard's delivery mode cannot serve, and {@code
+     * TOO_MANY_WHISPER_TOPICS} when the socket reaches its cap of distinct topics, which every
+     * joined topic receives. {@code onError} may be null.
+     */
+    public Runnable whisperSubscribe(
+            String topic, Consumer<Object> listener, Consumer<SubscriptionError> onError) {
+        WhisperRegistration registration = new WhisperRegistration(listener, onError);
 
         // The join goes out under the lock, in the order the listener state changes, so a leave
         // cannot overtake it. A join that fails is retried by the next listener on the topic.
         synchronized (lock) {
-            List<Registration<Consumer<Object>>> listeners =
+            List<WhisperRegistration> listeners =
                     whisperListeners.computeIfAbsent(topic, key -> new ArrayList<>());
             boolean join = listeners.isEmpty() || unjoinedTopics.contains(topic);
 
@@ -764,14 +775,14 @@ public final class Client {
     }
 
     /** Removes one registration; the last one on a topic also sends {@code whisper_unsubscribe}. */
-    private void leaveWhisper(String topic, Registration<Consumer<Object>> registration) {
+    private void leaveWhisper(String topic, WhisperRegistration registration) {
         // The unsubscribe goes out under the lock, in the order the listener state changes. It is
         // sent
         // before the state is removed, so a write that throws leaves the listener registered and
         // the
         // leave can be retried: the membership is not stranded on the server.
         synchronized (lock) {
-            List<Registration<Consumer<Object>>> listeners = whisperListeners.get(topic);
+            List<WhisperRegistration> listeners = whisperListeners.get(topic);
 
             if (listeners == null || !listeners.contains(registration)) {
                 return;
@@ -789,6 +800,28 @@ public final class Client {
 
             whisperListeners.remove(topic);
             unjoinedTopics.remove(topic);
+        }
+    }
+
+    /**
+     * Adds the {@code onError} handlers an id-less error frame reaches. Whisper frames carry no id:
+     * a refusal names its topic, or, for the socket's topic cap, none, and then reaches every
+     * topic. Other id-less errors are not whisper verdicts. Caller holds {@link #lock}.
+     */
+    private void addWhisperRefusalHandlers(
+            Object topic, String code, List<Consumer<SubscriptionError>> handlers) {
+        List<WhisperRegistration> refused = new ArrayList<>();
+
+        if (topic instanceof String name) {
+            refused.addAll(whisperListeners.getOrDefault(name, List.of()));
+        } else if ("TOO_MANY_WHISPER_TOPICS".equals(code)) {
+            whisperListeners.values().forEach(refused::addAll);
+        }
+
+        for (WhisperRegistration registration : refused) {
+            if (registration.onError != null) {
+                handlers.add(registration.onError);
+            }
         }
     }
 
@@ -848,9 +881,28 @@ public final class Client {
      * acknowledged, so there is nothing to wait for before {@link Room#send}.
      */
     public Room connectRoom(String name, Consumer<Object> listener) {
+        return connectRoom(name, listener, null);
+    }
+
+    /**
+     * {@link #connectRoom(String, Consumer)}, with {@code onError} as in {@link
+     * #whisperSubscribe(String, Consumer, Consumer)}.
+     */
+    public Room connectRoom(
+            String name, Consumer<Object> listener, Consumer<SubscriptionError> onError) {
         String topic = "room:" + name;
 
-        return new Room(this, topic, whisperSubscribe(topic, listener));
+        return new Room(this, topic, whisperSubscribe(topic, listener, onError));
+    }
+
+    /** A {@link #whisperSubscribe} registration, with the {@code onError} it was made with. */
+    private static final class WhisperRegistration extends Registration<Consumer<Object>> {
+        final Consumer<SubscriptionError> onError;
+
+        WhisperRegistration(Consumer<Object> listener, Consumer<SubscriptionError> onError) {
+            super(listener);
+            this.onError = onError;
+        }
     }
 
     /**
@@ -858,7 +910,7 @@ public final class Client {
      * twice is two entries, and each handle removes only its own. Identity equality, so a record
      * (whose equality is by value) would not do.
      */
-    private static final class Registration<T> {
+    private static class Registration<T> {
         final T listener;
 
         Registration(T listener) {
@@ -2168,6 +2220,10 @@ public final class Client {
                     if (shape != null && shape.onError != null) {
                         handlers.add(shape.onError);
                     }
+
+                    if (!frame.containsKey("id")) {
+                        addWhisperRefusalHandlers(frame.get("topic"), error.code(), handlers);
+                    }
                 }
 
                 for (Consumer<SubscriptionError> handler : handlers) {
@@ -2237,13 +2293,13 @@ public final class Client {
                     return kind;
                 }
 
-                List<Registration<Consumer<Object>>> listeners;
+                List<WhisperRegistration> listeners;
 
                 synchronized (lock) {
                     listeners = List.copyOf(whisperListeners.getOrDefault(topic, List.of()));
                 }
 
-                for (Registration<Consumer<Object>> registration : listeners) {
+                for (WhisperRegistration registration : listeners) {
                     try {
                         registration.listener.accept(value);
                     } catch (RuntimeException ignored) {

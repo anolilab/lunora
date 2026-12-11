@@ -107,11 +107,15 @@ A `TOKEN_EXPIRED` error frame notifies too and is not delivered to its subscript
 `UNAUTHENTICATED` error frame is delivered to its subscription's error callback like any
 other error.
 
-Whisper topics: `WhisperSubscribe(topic, listener)` joins a topic (`whisper_subscribe` when
-a socket is attached, and again after every reconnect) and returns an unsubscribe.
+Whisper topics: `WhisperSubscribe(topic, listener, onError)` joins a topic (`whisper_subscribe`
+when a socket is attached, and again after every reconnect) and returns an unsubscribe.
 `Whisper(topic, data)` relays a value to that topic and reports whether it was sent; it is
-never queued. `ConnectRoom(name, listener)` joins `room:<name>` and returns a `*Room` with
-`Send` and `Close`. A room join is never acknowledged, so there is nothing to wait for.
+never queued. `ConnectRoom(name, listener, onError)` joins `room:<name>` and returns a
+`*Room` with `Send` and `Close`. A room join is never acknowledged, so there is nothing to
+wait for. A denied join is silent, but `onError` (nil for none) receives the refusals the
+shard does report, as a `SubscriptionError`: `NOT_IMPLEMENTED` for a topic its delivery mode
+cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket reaches its cap of distinct
+topics, which every joined topic receives. A topic's `onError` goes when its listener does.
 
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (the handler returns the frame's type). Each new socket attaches (which sends `connect`

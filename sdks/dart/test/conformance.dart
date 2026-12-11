@@ -205,6 +205,8 @@ Future<void> main() async {
   await run(caseWhisperFramesJoinSendAndDeliver);
   await run(caseWhisperTopicsRejoinAfterReconnect);
   await run(caseClosedRoomRefusesSends);
+  await run(caseTopicRefusalReachesOnlyThatTopicsOnError);
+  await run(caseTopicCapRefusalReachesEveryTopicUntilItIsLeft);
   await run(caseThrowingWhisperListenerDoesNotEndDispatch);
   await run(caseFailedConnectLeavesTheClientOffline);
   await run(caseSupersededAttachWritesNoMoreJoins);

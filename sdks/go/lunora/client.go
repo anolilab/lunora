@@ -226,8 +226,9 @@ type Client struct {
 // whisperListener is one WhisperSubscribe registration, keyed by id so its
 // unsubscribe can remove it without disturbing its neighbours.
 type whisperListener struct {
-	id     int
-	handle WhisperHandler
+	id      int
+	handle  WhisperHandler
+	onError ErrorHandler
 }
 
 // WhisperHandler receives each decoded whisper delivered on a topic.
@@ -645,7 +646,12 @@ func notifyTokenExpiredListener(listener func()) {
 // whisper_subscribe when a socket is attached, and AttachSocket rejoins every joined
 // topic on each open. The returned Unsubscribe removes this listener; removing the
 // last one sends whisper_unsubscribe (when attached) and forgets the topic.
-func (c *Client) WhisperSubscribe(topic string, listener WhisperHandler) Unsubscribe {
+//
+// A denied join is silent. onError, which may be nil, receives the refusals the
+// shard does report: NOT_IMPLEMENTED for a topic its delivery mode cannot serve,
+// and TOO_MANY_WHISPER_TOPICS when the socket reaches its cap of distinct topics,
+// which every joined topic receives.
+func (c *Client) WhisperSubscribe(topic string, listener WhisperHandler, onError ErrorHandler) Unsubscribe {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -657,7 +663,7 @@ func (c *Client) WhisperSubscribe(topic string, listener WhisperHandler) Unsubsc
 	c.nextWhisperID++
 	id := c.nextWhisperID
 	joining := len(c.whispers[topic]) == 0 || c.unjoined[topic]
-	c.whispers[topic] = append(c.whispers[topic], whisperListener{id: id, handle: listener})
+	c.whispers[topic] = append(c.whispers[topic], whisperListener{id: id, handle: listener, onError: onError})
 
 	// The join is written under the lock, in the order the listener state changes, so a leave cannot
 	// overtake it. A join that fails is retried by the next listener on the topic.
@@ -740,10 +746,11 @@ type Room struct {
 
 // ConnectRoom joins the room topic "room:" + name and delivers its messages to
 // listener. A room join is never acknowledged, so Send may be called straight away.
-func (c *Client) ConnectRoom(name string, listener WhisperHandler) *Room {
+// onError is WhisperSubscribe's.
+func (c *Client) ConnectRoom(name string, listener WhisperHandler, onError ErrorHandler) *Room {
 	topic := "room:" + name
 
-	return &Room{client: c, topic: topic, leave: c.WhisperSubscribe(topic, listener)}
+	return &Room{client: c, topic: topic, leave: c.WhisperSubscribe(topic, listener, onError)}
 }
 
 // Send relays message to the room's other members. See Whisper.
@@ -2154,6 +2161,11 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 			}
 		}
 
+		var whisperRefused []ErrorHandler
+		if frame["id"] == nil {
+			whisperRefused = c.whisperRefusedLocked(frame["topic"], subscriptionError.Code)
+		}
+
 		c.mu.Unlock()
 
 		// BOTH registries: an error frame is addressed by subscription id, and a
@@ -2165,6 +2177,10 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 
 		if shape != nil && shape.onError != nil {
 			shape.onError(subscriptionError)
+		}
+
+		for _, onError := range whisperRefused {
+			onError(subscriptionError)
 		}
 
 		return kind, nil
@@ -2244,6 +2260,31 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 	default:
 		return kind, nil
 	}
+}
+
+// whisperRefusedLocked returns the onError handlers an id-less error frame reaches. Whisper frames
+// carry no id: a refusal names its topic, or, for the socket's topic cap, none, and then reaches
+// every topic. Other id-less errors are not whisper verdicts. Caller holds c.mu.
+func (c *Client) whisperRefusedLocked(topic any, code string) []ErrorHandler {
+	var listeners []whisperListener
+
+	if name, ok := topic.(string); ok {
+		listeners = c.whispers[name]
+	} else if code == "TOO_MANY_WHISPER_TOPICS" {
+		for _, entries := range c.whispers {
+			listeners = append(listeners, entries...)
+		}
+	}
+
+	handlers := make([]ErrorHandler, 0, len(listeners))
+
+	for _, entry := range listeners {
+		if entry.onError != nil {
+			handlers = append(handlers, entry.onError)
+		}
+	}
+
+	return handlers
 }
 
 // bufferPokePart stashes one part until its pokeEnd arrives.

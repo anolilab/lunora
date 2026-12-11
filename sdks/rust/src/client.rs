@@ -602,7 +602,8 @@ pub struct Client {
     refused_generation: Option<u64>,
     token_expired_listeners: Vec<(ListenerId, TokenExpiredHandler)>,
     /// Joined whisper topics, ordered so every reconnect rejoins them in the same order.
-    whispers: BTreeMap<String, Vec<(ListenerId, WhisperHandler)>>,
+    /// Each listener carries the `on_error` it was registered with.
+    whispers: BTreeMap<String, Vec<(ListenerId, WhisperHandler, ErrorHandler)>>,
     next_listener_id: u64,
 }
 
@@ -784,12 +785,17 @@ impl Client {
     /// a topic sends `whisper_subscribe` when a socket is attached, and every
     /// [`Client::attach_socket`] rejoins each topic. Returns the id that removes
     /// this listener.
-    pub fn whisper_subscribe(&mut self, topic: &str, listener: WhisperHandler) -> ListenerId {
+    ///
+    /// A denied join is silent. `on_error` receives the refusals the shard does
+    /// report: `NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and
+    /// `TOO_MANY_WHISPER_TOPICS` when the socket reaches its cap of distinct topics,
+    /// which every joined topic receives.
+    pub fn whisper_subscribe(&mut self, topic: &str, listener: WhisperHandler, on_error: ErrorHandler) -> ListenerId {
         let id = self.next_listener();
         let listeners = self.whispers.entry(topic.to_string()).or_default();
         let joining = listeners.is_empty();
 
-        listeners.push((id, listener));
+        listeners.push((id, listener, on_error));
 
         if let (true, Some(send)) = (joining, &self.send) {
             send(&build_whisper_subscribe_frame(topic));
@@ -804,13 +810,13 @@ impl Client {
         let Some(topic) = self
             .whispers
             .iter()
-            .find_map(|(topic, listeners)| listeners.iter().any(|(listener, _)| *listener == id).then(|| topic.clone()))
+            .find_map(|(topic, listeners)| listeners.iter().any(|(listener, _, _)| *listener == id).then(|| topic.clone()))
         else {
             return;
         };
 
         if let Some(listeners) = self.whispers.get_mut(&topic) {
-            listeners.retain(|(listener, _)| *listener != id);
+            listeners.retain(|(listener, _, _)| *listener != id);
 
             if !listeners.is_empty() {
                 return;
@@ -840,11 +846,30 @@ impl Client {
 
     /// Joins the room `room:<name>` and delivers its whispers to `listener`. A room
     /// join is never acknowledged, so [`Room::send`] may be called straight away.
-    pub fn connect_room(&mut self, name: &str, listener: WhisperHandler) -> Room {
+    /// `on_error` is [`Client::whisper_subscribe`]'s.
+    pub fn connect_room(&mut self, name: &str, listener: WhisperHandler, on_error: ErrorHandler) -> Room {
         let topic = format!("room:{name}");
-        let listener = self.whisper_subscribe(&topic, listener);
+        let listener = self.whisper_subscribe(&topic, listener, on_error);
 
         Room { topic, listener }
+    }
+
+    /// Hands a whisper refusal to the `on_error` of [`Client::whisper_subscribe`].
+    /// Whisper frames carry no id: a refusal names its topic, or, for the socket's
+    /// topic cap, none, and then reaches every topic. Other id-less errors are not
+    /// whisper verdicts.
+    fn fail_whispers(&self, topic: Option<&Value>, code: Option<&str>, error: &SubscriptionError) {
+        let listeners: Vec<&(ListenerId, WhisperHandler, ErrorHandler)> = match topic {
+            Some(Value::String(topic)) => self.whispers.get(topic).into_iter().flatten().collect(),
+            _ if code == Some("TOO_MANY_WHISPER_TOPICS") => self.whispers.values().flatten().collect(),
+            _ => Vec::new(),
+        };
+
+        for (_, _, on_error) in listeners {
+            if let Some(handler) = on_error {
+                handler(error);
+            }
+        }
     }
 
     /// Whether a socket is currently attached.
@@ -1638,6 +1663,10 @@ impl Client {
                     handler(&error);
                 }
 
+                if frame.get("id").is_none() {
+                    self.fail_whispers(frame.get("topic"), code, &error);
+                }
+
                 if self.subscriptions.contains_key(&id) {
                     match retry_after(envelope) {
                         // A late frame from a detached or closed socket must not arm a retry no sender can fire.
@@ -1700,7 +1729,7 @@ impl Client {
 
                 if let (Some(topic), Some(payload)) = (topic, frame.get("data")) {
                     if let (Ok(value), Some(listeners)) = (decode_wire(payload), self.whispers.get(topic)) {
-                        for (_, listener) in listeners {
+                        for (_, listener, _) in listeners {
                             listener(&value);
                         }
                     }

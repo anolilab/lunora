@@ -486,6 +486,8 @@ class LunoraClient:
         self._refused_generation: Optional[int] = None
         self._token_expired_listeners: list[Callable[[], None]] = []
         self._whisper_listeners: dict[str, list[Callable[[Any], None]]] = {}
+        #: The ``on_error`` callbacks of each joined topic, dropped with their registration.
+        self._whisper_error_callbacks: dict[str, list[ErrorCallback]] = {}
         #: Admin ticket, the only WS credential that rides ``?token=``.
         self.ws_ticket = ws_ticket
         #: Minted PER INSTANCE when not given, from the same helper that mints
@@ -679,11 +681,16 @@ class LunoraClient:
 
         return remove
 
-    def whisper_subscribe(self, topic: str, listener: Callable[[Any], None]) -> Unsubscribe:
+    def whisper_subscribe(self, topic: str, listener: Callable[[Any], None], on_error: Optional[ErrorCallback] = None) -> Unsubscribe:
         """Join ``topic`` and receive its whispers; returns an unsubscribe.
 
         The first listener on a topic sends ``whisper_subscribe`` when a socket is attached;
         a later attach joins it again. The last one leaving sends ``whisper_unsubscribe``.
+
+        A denied join is silent. ``on_error`` receives the refusals the shard does report:
+        ``NOT_IMPLEMENTED`` for a topic its delivery mode cannot serve, and
+        ``TOO_MANY_WHISPER_TOPICS`` when the socket reaches its cap of distinct topics, which
+        every topic on the socket receives.
         """
 
         with self._lock:
@@ -692,6 +699,8 @@ class LunoraClient:
             if listeners is None:
                 listeners = self._whisper_listeners[topic] = []
             listeners.append(listener)
+            if on_error is not None:
+                self._whisper_error_callbacks.setdefault(topic, []).append(on_error)
             sender = self._send
         if joining and sender is not None:
             sender(build_whisper_subscribe_frame(topic))
@@ -705,9 +714,12 @@ class LunoraClient:
                     return
                 registered[0] = False
                 listeners.remove(listener)
+                if on_error is not None:
+                    self._whisper_error_callbacks[topic].remove(on_error)
                 leaving = not listeners
                 if leaving:
                     del self._whisper_listeners[topic]
+                    self._whisper_error_callbacks.pop(topic, None)
                 sender = self._send
             if leaving and sender is not None:
                 sender(build_whisper_unsubscribe_frame(topic))
@@ -728,14 +740,15 @@ class LunoraClient:
         sender(frame)
         return True
 
-    def connect_room(self, name: str, listener: Callable[[Any], None]) -> RoomHandle:
+    def connect_room(self, name: str, listener: Callable[[Any], None], on_error: Optional[ErrorCallback] = None) -> RoomHandle:
         """Join the room ``name`` (topic ``room:<name>``) and receive its messages.
 
-        Does not wait for an acknowledgement: a room join is never acked.
+        Does not wait for an acknowledgement: a room join is never acked. ``on_error`` is
+        :meth:`whisper_subscribe`'s.
         """
 
         topic = "room:" + name
-        return RoomHandle(partial(self.whisper, topic), self.whisper_subscribe(topic, listener))
+        return RoomHandle(partial(self.whisper, topic), self.whisper_subscribe(topic, listener, on_error))
 
     @property
     def online(self) -> bool:
@@ -1670,7 +1683,18 @@ class LunoraClient:
         if sub is not None:
             # A hint-less error is how the server ends a subscription, so a retry an earlier hint scheduled is cancelled.
             self._pending_retries.pop(sub_id, None)
+        if frame.get("id") is None:
+            deferred.extend(partial(cb, error) for cb in self._whisper_refused(frame.get("topic"), code))
         return {"kind": "error", "id": sub_id, "code": code, "message": message}
+
+    def _whisper_refused(self, topic: Any, code: Optional[str]) -> list[ErrorCallback]:
+        # Whisper frames carry no id: a refusal names its topic, or, for the socket's topic cap, none,
+        # and then reaches every topic. Other id-less errors are not whisper verdicts.
+        if isinstance(topic, str):
+            return list(self._whisper_error_callbacks.get(topic, ()))
+        if code == "TOO_MANY_WHISPER_TOPICS":
+            return [cb for callbacks in self._whisper_error_callbacks.values() for cb in callbacks]
+        return []
 
     def _advance(self, frame: dict, kind: str, deferred: list) -> dict:
         sub = self._subs.get(_frame_key(frame.get("id")))

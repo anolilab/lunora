@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -338,8 +339,8 @@ func TestWhisperFramesJoinSendAndDeliver(t *testing.T) {
 	joined := &fakeSocket{}
 	joins.AttachSocket(joined.send, nil)
 
-	leaveFirst := joins.WhisperSubscribe("room:general", func(any) {})
-	leaveSecond := joins.WhisperSubscribe("room:general", func(any) {})
+	leaveFirst := joins.WhisperSubscribe("room:general", func(any) {}, nil)
+	leaveSecond := joins.WhisperSubscribe("room:general", func(any) {}, nil)
 
 	if len(joined.frames) != 2 || joined.frames[1]["type"] != "whisper_subscribe" {
 		t.Fatalf("frames after two listeners = %v, want connect then one whisper_subscribe", joined.frames)
@@ -395,7 +396,7 @@ func TestWhisperFramesJoinSendAndDeliver(t *testing.T) {
 				}
 
 				delivered = append(delivered, map[string]any{"topic": "room:general", "value": encoded})
-			})
+			}, nil)
 
 			raw, err := json.Marshal(testCase["frame"])
 			if err != nil {
@@ -427,7 +428,7 @@ func TestWhisperTopicsRejoinAfterReconnect(t *testing.T) {
 	client := NewClient("https://app.example", nil)
 	client.SetClientID("client-test")
 
-	room := client.ConnectRoom("general", func(any) {})
+	room := client.ConnectRoom("general", func(any) {}, nil)
 	defer room.Close()
 
 	if rejoin, _ := whisper["rejoinOnReconnect"].([]any); canonical(t, rejoin) != canonical(t, []string{"room:general"}) {
@@ -480,11 +481,67 @@ func TestAFailedJoinIsRetriedByTheNextListener(t *testing.T) {
 		return nil
 	}, nil)
 
-	client.WhisperSubscribe("room:general", func(any) {})
-	client.WhisperSubscribe("room:general", func(any) {})
+	client.WhisperSubscribe("room:general", func(any) {}, nil)
+	client.WhisperSubscribe("room:general", func(any) {}, nil)
 
 	if joins != 1 {
 		t.Fatalf("whisper_subscribe frames written after a refused join = %d, want 1 from the second listener", joins)
+	}
+}
+
+// TestATopicRefusalReachesOnlyThatTopicsOnError pins that an id-less error naming a topic goes to that
+// topic's onError and to no other topic's.
+func TestATopicRefusalReachesOnlyThatTopicsOnError(t *testing.T) {
+	client := NewClient("https://app.example", nil)
+
+	var cursorErrors, typingErrors []SubscriptionError
+
+	client.WhisperSubscribe("cursors", func(any) {}, func(err SubscriptionError) { cursorErrors = append(cursorErrors, err) })
+	client.WhisperSubscribe("typing", func(any) {}, func(err SubscriptionError) { typingErrors = append(typingErrors, err) })
+
+	frame := `{"code":"NOT_IMPLEMENTED","error":{"code":"NOT_IMPLEMENTED","docsUrl":"https://lunora.sh/docs/errors#not_implemented","message":"unsupported"},"topic":"cursors","type":"error"}`
+	if _, err := client.HandleFrame([]byte(frame)); err != nil {
+		t.Fatalf("handle frame: %v", err)
+	}
+
+	if want := []SubscriptionError{{Code: "NOT_IMPLEMENTED", Message: "unsupported"}}; !reflect.DeepEqual(cursorErrors, want) {
+		t.Errorf("cursors onError got %v, want %v", cursorErrors, want)
+	}
+
+	if len(typingErrors) != 0 {
+		t.Errorf("typing onError got %v, want nothing", typingErrors)
+	}
+}
+
+// TestTheTopicCapRefusalReachesEveryTopicUntilItIsLeft pins that the topic-less cap refusal goes to every
+// joined topic's onError, that a left topic's onError is gone with it, and that an id-less error that is
+// not a whisper verdict reaches none.
+func TestTheTopicCapRefusalReachesEveryTopicUntilItIsLeft(t *testing.T) {
+	client := NewClient("https://app.example", nil)
+
+	var cursorErrors, typingErrors, roomErrors []string
+
+	client.WhisperSubscribe("cursors", func(any) {}, func(err SubscriptionError) { cursorErrors = append(cursorErrors, err.Code) })
+	leaveTyping := client.WhisperSubscribe("typing", func(any) {}, func(err SubscriptionError) { typingErrors = append(typingErrors, err.Code) })
+	client.ConnectRoom("general", func(any) {}, func(err SubscriptionError) { roomErrors = append(roomErrors, err.Code) })
+	leaveTyping()
+
+	for _, frame := range []string{
+		`{"code":"TOO_MANY_WHISPER_TOPICS","error":{"code":"TOO_MANY_WHISPER_TOPICS","message":"cap reached"},"type":"error"}`,
+		`{"error":{"code":"INTERNAL","message":"boom"},"type":"error"}`,
+	} {
+		if _, err := client.HandleFrame([]byte(frame)); err != nil {
+			t.Fatalf("handle frame: %v", err)
+		}
+	}
+
+	want := []string{"TOO_MANY_WHISPER_TOPICS"}
+	if !reflect.DeepEqual(cursorErrors, want) || !reflect.DeepEqual(roomErrors, want) {
+		t.Errorf("cursors onError got %v, room onError got %v, want %v each", cursorErrors, roomErrors, want)
+	}
+
+	if len(typingErrors) != 0 {
+		t.Errorf("a left topic's onError got %v, want nothing", typingErrors)
 	}
 }
 

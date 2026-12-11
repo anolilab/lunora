@@ -1759,6 +1759,16 @@ fn closed_client_does_not_rejoin_rooms() {
 }
 
 #[test]
+fn a_topic_refusal_reaches_only_that_topics_on_error() {
+    socket_cases::a_topic_refusal_reaches_only_that_topics_on_error();
+}
+
+#[test]
+fn the_topic_cap_refusal_reaches_every_topic_until_it_is_left() {
+    socket_cases::the_topic_cap_refusal_reaches_every_topic_until_it_is_left();
+}
+
+#[test]
 fn re_subscribes_once_cold_at_the_hint() {
     retry_cases::re_subscribes_once_cold_at_the_hint();
 }

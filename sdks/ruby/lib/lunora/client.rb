@@ -447,7 +447,7 @@ module Lunora
       @attach_generation = 0
       @last_notified_generation = nil
       @token_expired_listeners = []
-      # Topic => [[listener id, listener]...], oldest first. A topic is present
+      # Topic => [[listener id, listener, on_error]...], oldest first. A topic is present
       # exactly while it has a listener, and is joined with the server exactly then.
       @whispers = {}
       @next_listener_id = 0
@@ -546,7 +546,12 @@ module Lunora
     # listener on a topic joins it with the server, and each attach rejoins every
     # topic. Returns the handle that removes this listener; removing the last one
     # leaves the topic and forgets it.
-    def whisper_subscribe(topic, &listener)
+    #
+    # A denied join is silent. +on_error+ receives, as a +SubscriptionError+, the
+    # refusals the shard does report: NOT_IMPLEMENTED for a topic its delivery mode
+    # cannot serve, and TOO_MANY_WHISPER_TOPICS when the socket reaches its cap of
+    # distinct topics, which every joined topic receives.
+    def whisper_subscribe(topic, on_error: nil, &listener)
       raise ArgumentError, "whisper_subscribe needs a block" if listener.nil?
 
       id = nil
@@ -555,7 +560,7 @@ module Lunora
         @next_listener_id += 1
         id = @next_listener_id
         joining = !@whispers.key?(topic)
-        (@whispers[topic] ||= []) << [id, listener]
+        (@whispers[topic] ||= []) << [id, listener, on_error]
         Lunora.build_whisper_subscribe_frame(topic) if joining
       end
 
@@ -587,10 +592,11 @@ module Lunora
     end
 
     # Join the room +name+ (the topic "room:<name>"). A room is never
-    # acknowledged, so the returned handle's +send+ may be used at once.
-    def connect_room(name, &)
+    # acknowledged, so the returned handle's +send+ may be used at once. +on_error+
+    # is +whisper_subscribe+'s.
+    def connect_room(name, on_error: nil, &)
       topic = "room:#{name}"
-      Room.new(self, topic, whisper_subscribe(topic, &))
+      Room.new(self, topic, whisper_subscribe(topic, on_error: on_error, &))
     end
 
     def online? = @mutex.synchronize { !@send.nil? }
@@ -1450,7 +1456,9 @@ module Lunora
       error = SubscriptionError.new(envelope["code"], message)
       id = frame["id"]
 
-      [@subscriptions[id]&.fetch(:on_error, nil), @shapes[id]&.fetch(:on_error, nil)].compact.each do |handler|
+      handlers = [@subscriptions[id]&.fetch(:on_error, nil), @shapes[id]&.fetch(:on_error, nil)]
+      handlers.concat(whisper_refused(frame["topic"], envelope["code"])) if id.nil?
+      handlers.compact.each do |handler|
         deferred << -> { handler.call(error) }
       end
 
@@ -1467,6 +1475,20 @@ module Lunora
       end
 
       kind
+    end
+
+    # Whisper frames carry no id: a refusal names its topic, or, for the socket's
+    # topic cap, none, and then reaches every topic. Other id-less errors are not
+    # whisper verdicts.
+    def whisper_refused(topic, code)
+      entries = if topic.is_a?(String)
+                  @whispers.fetch(topic, [])
+                elsif code == "TOO_MANY_WHISPER_TOPICS"
+                  @whispers.values.flatten(1)
+                else
+                  []
+                end
+      entries.map { |entry| entry[2] }
     end
 
     # A +complete+ frame cancels the subscription WITHOUT dropping it.
@@ -1502,7 +1524,7 @@ module Lunora
         return kind
       end
 
-      listeners.each { |entry| deferred << -> { entry.last.call(value) } }
+      listeners.each { |entry| deferred << -> { entry[1].call(value) } }
       kind
     end
 

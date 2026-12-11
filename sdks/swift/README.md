@@ -97,10 +97,10 @@ notifies and is not routed to its subscription; `UNAUTHENTICATED` routes like an
 error. A listener that throws is contained and its error discarded, so it cannot break the
 read loop.
 
-Whispers relay ephemeral data on a topic. `whisperSubscribe(_:_:)` joins a topic on its
+Whispers relay ephemeral data on a topic. `whisperSubscribe(_:_:onError:)` joins a topic on its
 first listener and returns a handle that leaves it when the last listener goes; every
 attach rejoins each topic right after `connect`. `whisper(_:data:)` returns false when no
-socket is attached, and never queues. `connectRoom(_:_:)` joins `room:<name>` and returns a
+socket is attached, and never queues. `connectRoom(_:_:onError:)` joins `room:<name>` and returns a
 `LunoraRoom` with `send(_:)` and `close()`. A room is never acknowledged, so `send` may be
 used at once.
 

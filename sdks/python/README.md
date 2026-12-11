@@ -117,6 +117,11 @@ socket is attached (nothing is queued). Joins are sent again after every reconne
 `connect_room(name, listener)` joins `room:<name>` and returns a handle with `send(message)`
 and `close()`; a room join is never acknowledged, so there is nothing to wait for.
 
+A denied join is silent, but both take an optional `on_error` that receives the refusals the
+shard does report, as a `SubscriptionError`: `NOT_IMPLEMENTED` for a topic its delivery mode
+cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket reaches its cap of distinct topics,
+which every joined topic receives. A topic's callbacks go when its registration does.
+
 ## Optimistic updates and offline writes
 
 `mutation` is the direct write path: one HTTP round-trip that raises when the
