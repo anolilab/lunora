@@ -109,8 +109,9 @@ used at once. A denied join is silent, but `whisperSubscribe(_:_:onError:)` and
 `NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and `TOO_MANY_WHISPER_TOPICS` when
 the socket has used its 256 whisper authorizations (one per distinct join or send of a topic, so joining and sending to one topic take two; a
 reconnect resets them), which every joined topic receives. Joins past the 64-topic membership limit
-are dropped without an error. A listener that joins a topic this socket already refused hears that
-refusal too.
+are dropped without an error. A listener that joins a topic after this socket's `NOT_IMPLEMENTED`
+refusal of it is handed that refusal too; `TOO_MANY_WHISPER_TOPICS` reaches only the listeners
+registered when it arrives.
 
 `attachSocket` and the whisper paths write to the socket while holding the client's lock,
 so a sender on those paths, and any socket-library callback that fires during `send` or

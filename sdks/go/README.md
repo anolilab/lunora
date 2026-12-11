@@ -117,8 +117,9 @@ shard does report, as a `SubscriptionError`: `NOT_IMPLEMENTED` for a topic its d
 cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper
 authorizations (one per distinct join or send of a topic, so joining and sending to one topic take two; a reconnect resets them), which
 every joined topic receives. Joins past the 64-topic membership limit are dropped without an
-error. A listener that joins a topic this socket already refused hears that refusal too. A
-topic's `onError` goes when its listener does.
+error. A listener that joins a topic after this socket's `NOT_IMPLEMENTED` refusal of it
+is handed that refusal too; `TOO_MANY_WHISPER_TOPICS` reaches only the listeners
+registered when it arrives. A topic's `onError` goes when its listener does.
 
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (the handler returns the frame's type). Each new socket attaches (which sends `connect`

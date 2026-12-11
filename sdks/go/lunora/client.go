@@ -664,8 +664,10 @@ func notifyTokenExpiredListener(listener func()) {
 // shard does report: NOT_IMPLEMENTED for a topic its delivery mode cannot serve,
 // and TOO_MANY_WHISPER_TOPICS when the socket has used its 256 whisper
 // authorizations (one per distinct topic it joins or sends to; a reconnect resets
-// them), which every joined topic receives. A listener that joins a topic this
-// socket already refused hears that refusal too.
+// them), which every joined topic receives. A listener that joins a topic
+// after this socket's NOT_IMPLEMENTED refusal of it is handed that refusal
+// too; TOO_MANY_WHISPER_TOPICS reaches only the listeners registered when it
+// arrives.
 func (c *Client) WhisperSubscribe(topic string, listener WhisperHandler, onError ErrorHandler) Unsubscribe {
 	id, refusal, refused := func() (int, SubscriptionError, bool) {
 		c.mu.Lock()

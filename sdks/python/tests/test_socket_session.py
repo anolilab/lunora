@@ -334,11 +334,54 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         with self.assertRaises(OSError):
             client.whisper_subscribe("cursors", lambda _value: None)
 
-        self.assertEqual(
-            [frame["type"] for frame in replacement],
-            ["connect", "whisper_subscribe", "whisper_subscribe", "whisper_unsubscribe", "whisper_subscribe"],
-        )
+        # The new listener's join waits for the leave in flight, so it is written after it.
+        self.assertEqual([frame["type"] for frame in replacement], ["connect", "whisper_subscribe", "whisper_unsubscribe", "whisper_subscribe"])
         self.assertEqual(replacement[-1], {"topic": "cursors", "type": "whisper_subscribe"})
+
+    def test_a_listener_joining_while_the_compensating_leave_is_written_ends_the_topic_joined(self):
+        client = _client()
+        replacement: list = []
+
+        def replacing(frame: dict) -> None:
+            replacement.append(frame)
+            # The leave is on the wire when the listener joins, so its join must follow it.
+            if frame["type"] == "whisper_unsubscribe" and len(replacement) == 3:
+                client.whisper_subscribe("cursors", lambda _value: None)
+
+        def failing(frame: dict) -> None:
+            if frame["type"] == "whisper_subscribe":
+                client.attach_socket(replacing)
+                raise OSError("socket closed")
+
+        client.attach_socket(failing)
+        with self.assertRaises(OSError):
+            client.whisper_subscribe("cursors", lambda _value: None)
+
+        self.assertEqual([frame["type"] for frame in replacement], ["connect", "whisper_subscribe", "whisper_unsubscribe", "whisper_subscribe"])
+        self.assertEqual(replacement[-1], {"topic": "cursors", "type": "whisper_subscribe"})
+
+    def test_a_listener_closed_inside_the_corrective_join_ends_the_topic_left(self):
+        client = _client()
+        written: list = []
+        leaves: list = []
+
+        def send(frame: dict) -> None:
+            if frame["type"] == "whisper_subscribe" and len(written) == 1:
+                # A second listener joins while the first join is written, and that join fails.
+                leaves.append(client.whisper_subscribe("cursors", lambda _value: None))
+                written.append(frame)
+                raise OSError("socket closed")
+            if frame["type"] == "whisper_subscribe" and leaves:
+                # It leaves while the join made on its behalf is written, before that join lands.
+                leaves.pop()()
+            written.append(frame)
+
+        client.attach_socket(send)
+        with self.assertRaises(OSError):
+            client.whisper_subscribe("cursors", lambda _value: None)
+
+        self.assertEqual(written[-1], {"topic": "cursors", "type": "whisper_unsubscribe"})
+        self.assertEqual([frame["type"] for frame in written], ["connect", "whisper_subscribe", "whisper_subscribe", "whisper_unsubscribe"])
 
     def test_a_failed_leave_after_a_failed_join_raises_the_join_error(self):
         client = _client()

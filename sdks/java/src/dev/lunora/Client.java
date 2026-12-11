@@ -783,8 +783,9 @@ public final class Client {
      * NOT_IMPLEMENTED} for a topic the shard's delivery mode cannot serve, and {@code
      * TOO_MANY_WHISPER_TOPICS} when the socket has used its 256 whisper authorizations (one per
      * distinct topic it joins or sends to; a reconnect resets them), which every joined topic
-     * receives. A listener that joins a topic this socket already refused hears that refusal too.
-     * {@code onError} may be null.
+     * receives. A listener that joins a topic after this socket's {@code NOT_IMPLEMENTED} refusal
+     * of it is handed that refusal too; {@code TOO_MANY_WHISPER_TOPICS} reaches only the listeners
+     * registered when it arrives. {@code onError} may be null.
      *
      * <p>A join whose write throws takes this registration with it before the exception propagates,
      * so its {@code onError} hears nothing later.

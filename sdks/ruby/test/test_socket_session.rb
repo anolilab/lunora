@@ -333,9 +333,52 @@ class TestSocketSession < Minitest::Test
 
     assert_raises(IOError) { client.whisper_subscribe("cursors") { |_value| nil } }
 
-    assert_equal(%w[connect whisper_subscribe whisper_subscribe whisper_unsubscribe whisper_subscribe],
-                 replacement.map { |frame| frame["type"] })
+    # The new listener's join waits for the leave being sent, so it is sent after it.
+    assert_equal(%w[connect whisper_subscribe whisper_unsubscribe whisper_subscribe], replacement.map { |frame| frame["type"] })
     assert_equal Lunora.build_whisper_subscribe_frame("cursors"), replacement.last
+  end
+
+  def test_a_listener_joining_while_the_compensating_leave_is_sent_ends_the_topic_joined
+    client = Lunora::Client.new("https://app.example")
+    replacement = []
+    replacing = lambda do |frame|
+      replacement << frame
+      # The leave is on the wire when the listener joins, so its join must follow it.
+      client.whisper_subscribe("cursors") { |_value| nil } if frame["type"] == "whisper_unsubscribe" && replacement.size == 3
+    end
+    client.attach_socket(lambda do |frame|
+      next unless frame["type"] == "whisper_subscribe"
+
+      client.attach_socket(replacing)
+      raise IOError, "socket closed"
+    end)
+
+    assert_raises(IOError) { client.whisper_subscribe("cursors") { |_value| nil } }
+
+    assert_equal(%w[connect whisper_subscribe whisper_unsubscribe whisper_subscribe], replacement.map { |frame| frame["type"] })
+    assert_equal Lunora.build_whisper_subscribe_frame("cursors"), replacement.last
+  end
+
+  def test_a_listener_closed_inside_the_corrective_join_ends_the_topic_left
+    client = Lunora::Client.new("https://app.example")
+    written = []
+    leaves = []
+    client.attach_socket(lambda do |frame|
+      if frame["type"] == "whisper_subscribe" && written.size == 1
+        # A second listener joins while the first join is sent, and that join fails.
+        leaves << client.whisper_subscribe("cursors") { |_value| nil }
+        written << frame
+        raise IOError, "socket closed"
+      end
+      # It leaves while the join made on its behalf is sent, before that join lands.
+      leaves.pop.call if frame["type"] == "whisper_subscribe" && !leaves.empty?
+      written << frame
+    end)
+
+    assert_raises(IOError) { client.whisper_subscribe("cursors") { |_value| nil } }
+
+    assert_equal Lunora.build_whisper_unsubscribe_frame("cursors"), written.last
+    assert_equal(%w[connect whisper_subscribe whisper_subscribe whisper_unsubscribe], written.map { |frame| frame["type"] })
   end
 
   def test_a_failed_leave_after_a_failed_join_raises_the_join_error

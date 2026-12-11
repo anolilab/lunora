@@ -814,9 +814,10 @@ impl Client {
     /// report: `NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and
     /// `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper authorizations
     /// (one per distinct topic it joins or sends to; a reconnect resets them), which every
-    /// joined topic receives. A listener that joins a topic this socket already refused
-    /// hears that refusal too, before this returns: an `on_error` that panics then unwinds
-    /// out of this call with nothing registered.
+    /// joined topic receives. A listener that joins a topic after this socket's
+    /// `NOT_IMPLEMENTED` refusal of it is handed that refusal too, before this returns: an
+    /// `on_error` that panics then unwinds out of this call with nothing registered.
+    /// `TOO_MANY_WHISPER_TOPICS` reaches only the listeners registered when it arrives.
     pub fn whisper_subscribe(&mut self, topic: &str, listener: WhisperHandler, on_error: ErrorHandler) -> ListenerId {
         let id = self.next_listener();
         let joining = self.whispers.get(topic).is_none_or(Vec::is_empty);
