@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import { join } from "node:path";
 
 import { claimOncePerProcessTree } from "./process-tree-once";
@@ -77,7 +77,9 @@ interface AgentRulesStatus {
 }
 
 /** Absolute path to a skill's `SKILL.md` under a project root. */
-const skillFile = (projectRoot: string, name: string): string => join(projectRoot, AGENT_RULES_DIR, name, "SKILL.md");
+/** Whether `<root>/.agents/skills/<name>/SKILL.md` is a file an agent can load: a directory at that path is not. */
+const hasSkillFile = (projectRoot: string, name: string): boolean =>
+    statSync(join(projectRoot, AGENT_RULES_DIR, name, "SKILL.md"), { throwIfNoEntry: false })?.isFile() === true;
 
 /**
  * Detect whether the Lunora agent skills are installed in `projectRoot` by
@@ -91,14 +93,14 @@ const detectAgentRules = (projectRoot: string): AgentRulesStatus => {
     const missing: string[] = [];
 
     for (const name of LUNORA_SKILL_NAMES) {
-        if (existsSync(skillFile(projectRoot, name))) {
+        if (hasSkillFile(projectRoot, name)) {
             present.push(name);
         } else {
             missing.push(name);
         }
     }
 
-    return { installed: existsSync(skillFile(projectRoot, ROOT_SKILL_NAME)), missing, present };
+    return { installed: hasSkillFile(projectRoot, ROOT_SKILL_NAME), missing, present };
 };
 
 export type { AgentRulesStatus };

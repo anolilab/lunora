@@ -59,6 +59,18 @@ describe("detectAgentRules", () => {
         expect(status.installed).toBe(true);
         expect(status.present).toStrictEqual([...LUNORA_SKILL_NAMES]);
     });
+
+    it("does not count a directory at a skill's SKILL.md path as installed", () => {
+        expect.assertions(3);
+
+        mkdirSync(join(workdir, AGENT_RULES_DIR, "lunora", "SKILL.md"), { recursive: true });
+
+        const status = detectAgentRules(workdir);
+
+        expect(status.installed).toBe(false);
+        expect(status.present).not.toContain("lunora");
+        expect(status.missing).toContain("lunora");
+    });
 });
 
 describe("claimAgentRulesHint", () => {
