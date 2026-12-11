@@ -161,7 +161,26 @@ interface BackupCommandResult extends CommandResult<BackupCommandData> {
  * the bytes are known to have landed, so the index never points at a snapshot
  * that is not there.
  */
+/** Refuse `--prod` with no Worker url. create and restore reach a Worker even for a local directory; a listing does not. */
+const refuseMissingWorker = (options: BackupCommandOptions): BackupCommandResult | undefined => {
+    if (options.prod !== true || options.url !== undefined) {
+        return undefined;
+    }
+
+    const error = "--prod needs --url or a project linked to production with `lunora link` (refusing to target the implicit localhost worker)";
+
+    options.logger.error(error);
+
+    return { code: EXIT_CODE.USAGE, error };
+};
+
 const runBackupCreate = async (options: BackupCommandOptions, destination: BackupDestination): Promise<BackupCommandResult> => {
+    const refused = refuseMissingWorker(options);
+
+    if (refused !== undefined) {
+        return refused;
+    }
+
     const id = (options.now ?? (() => new Date()))().toISOString();
     const staged = await destination.stage(id);
 
@@ -295,6 +314,13 @@ const runBackupRestore = async (options: BackupCommandOptions, destination: Back
             if (failure !== undefined) {
                 return failure;
             }
+        }
+
+        // After the snapshot checks, so a missing id or file gets its own answer first.
+        const refused = refuseMissingWorker(options);
+
+        if (refused !== undefined) {
+            return refused;
         }
 
         const result = await runImportCommand({
@@ -755,13 +781,6 @@ const dispatchBackupSubcommand = async (options: BackupCommandOptions, cwd: stri
 
         if (options.subcommand === "prune") {
             return await runBackupPrune(options);
-        }
-
-        // A local listing reads only the directory; create and restore always go through a Worker.
-        if (options.subcommand !== "list" && options.prod === true && options.url === undefined) {
-            options.logger.error("--prod needs --url or a project linked to production with `lunora link` (refusing to target the implicit localhost worker)");
-
-            return { code: EXIT_CODE.USAGE };
         }
 
         const destination = resolveDestination(options, cwd);

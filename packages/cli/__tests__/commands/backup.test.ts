@@ -301,14 +301,39 @@ describe("lunora backup", () => {
         expect(importCalls[0]).toContain("onConflict=replace");
     });
 
-    it.each(["create", "restore"] as const)("%s --prod with no Worker url names --url and lunora link", async (subcommand) => {
-        expect.assertions(2);
+    it("create --prod with no Worker url names --url and lunora link, in the result too", async () => {
+        expect.assertions(3);
 
         const { logger, logs } = capturingLogger();
-        const result = await runBackupCommand({ cwd: workDir, logger, prod: true, subcommand, token: "t" });
+        const result = await runBackupCommand({ cwd: workDir, logger, prod: true, subcommand: "create", token: "t" });
 
         expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(result.error).toContain("--prod needs --url or a project linked to production with `lunora link`");
         expect(logs.join("\n")).toContain("--prod needs --url or a project linked to production with `lunora link`");
+    });
+
+    it("restore --prod with no Worker url checks the snapshot first, then names --url and lunora link", async () => {
+        expect.assertions(4);
+
+        const { logger } = capturingLogger();
+        const created = await runBackupCommand({
+            cwd: workDir,
+            fetchImpl: exportFetch(NDJSON),
+            logger,
+            now: FIXED_NOW,
+            subcommand: "create",
+            token: "t",
+            url: "http://localhost:8787",
+        });
+
+        const missingTarget = await runBackupCommand({ cwd: workDir, logger, prod: true, subcommand: "restore", token: "t" });
+        const unknown = await runBackupCommand({ cwd: workDir, logger, prod: true, subcommand: "restore", target: "no-such-backup", token: "t" });
+        const noWorker = await runBackupCommand({ cwd: workDir, logger, prod: true, subcommand: "restore", target: created.entry?.id, token: "t" });
+
+        expect(missingTarget.code).toBe(EXIT_CODE.USAGE);
+        expect(unknown.code).toBe(EXIT_CODE.NOT_FOUND);
+        expect(noWorker.code).toBe(EXIT_CODE.USAGE);
+        expect(noWorker.error).toContain("--prod needs --url or a project linked to production with `lunora link`");
     });
 
     it("restore refuses --prod without --yes (no import request)", async () => {
