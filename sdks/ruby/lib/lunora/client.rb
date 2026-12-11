@@ -106,6 +106,9 @@ module Lunora
       @leave = leave
     end
 
+    # Relay +message+ to the room's other members. False when it was not sent, and
+    # nothing is queued: no socket is attached, or the room's join is not yet sent on
+    # it (see +Client#whisper+).
     def send(message) = @client.whisper(@topic, message)
 
     def close = @leave.call
@@ -570,21 +573,27 @@ module Lunora
     # A denied join is silent. +on_error+ receives, as a +SubscriptionError+, the
     # refusals the shard does report: NOT_IMPLEMENTED for a topic its delivery mode
     # cannot serve, and TOO_MANY_WHISPER_TOPICS when the socket has used its 256
-    # whisper authorizations (one per distinct topic it joins or sends to; a
-    # reconnect resets them), which every joined topic receives. A listener that
-    # joins a topic after this socket's NOT_IMPLEMENTED refusal of it is handed
-    # that refusal too; TOO_MANY_WHISPER_TOPICS reaches only the listeners
-    # registered when it arrives.
+    # whisper authorizations (one per distinct topic joined and per distinct
+    # non-room topic sent to, since a room send is authorized on each message and
+    # takes none; a reconnect resets them), which every joined topic receives. A
+    # listener that joins a topic after this socket's NOT_IMPLEMENTED refusal of it
+    # is handed that refusal too; TOO_MANY_WHISPER_TOPICS reaches only the
+    # listeners registered when it arrives.
     #
-    # A join whose send raises takes its listener with it before the error propagates.
+    # A join whose send raises takes its listener with it before the error propagates. A
+    # join sent for a listener after its call returned (one that waited for a leave in
+    # flight) is dropped when it fails, and the topic stays unjoined until the next
+    # listener on it, whose call sends the join again, or the next attach.
     def whisper_subscribe(topic, on_error: nil, &listener)
       raise ArgumentError, "whisper_subscribe needs a block" if listener.nil?
 
       id, refusal, joining, generation = @mutex.synchronize do
         @next_listener_id += 1
-        joining = !@whispers.key?(topic)
+        fresh = !@whispers.key?(topic)
+        # A join that failed after its caller returned left the topic unjoined with listeners on it.
+        joining = fresh || whisper_join_failed?(topic)
         (@whispers[topic] ||= []) << [@next_listener_id, listener, on_error]
-        [@next_listener_id, (current_whisper_refusal(topic) unless joining), joining, @attach_generation]
+        [@next_listener_id, (current_whisper_refusal(topic) unless fresh), joining, @attach_generation]
       end
 
       sync_whisper_topic(topic, generation, id) if joining
@@ -597,9 +606,13 @@ module Lunora
     end
 
     # Relay +data+ to the other members of +topic+. It is not queued: with no
-    # socket attached this returns false and sends nothing.
+    # socket attached this returns false and sends nothing. A room topic
+    # ("room:<name>") with listeners here also returns false while its join is not
+    # yet sent on the attached socket (it waits for a leave in flight, follows a
+    # reconnect, or failed): the shard drops a room message from a socket that has
+    # not joined the room.
     def whisper(topic, data) # rubocop:disable Naming/PredicateMethod -- a send verb: the boolean reports whether a socket took it
-      sender = @mutex.synchronize { @send }
+      sender = @mutex.synchronize { @send unless topic.start_with?("room:") && whisper_join_pending?(topic) }
       return false if sender.nil?
 
       sender.call(Lunora.build_whisper_frame(topic, data))
@@ -1514,9 +1527,16 @@ module Lunora
 
       error = nil
       first = true
+      current = nil
       begin
         loop do
-          joining = @mutex.synchronize { whisper_membership_change(topic, state) }
+          joining = @mutex.synchronize do
+            change = whisper_membership_change(topic, state)
+            # Ends the turn in the critical section that found nothing to send, so a change made
+            # after it finds no writer and sends itself.
+            current = release_whisper_membership(topic, state) if change.nil?
+            change
+          end
           break if joining.nil?
 
           failure = send_whisper_membership(topic, sender, state, joining, first ? id : nil)
@@ -1524,7 +1544,7 @@ module Lunora
           first = false
         end
       ensure
-        current = @mutex.synchronize { release_whisper_membership(topic, state) }
+        current ||= @mutex.synchronize { release_whisper_membership(topic, state) }
       end
       return if error.nil?
 
@@ -1585,6 +1605,22 @@ module Lunora
       state.writing = false
       @whisper_memberships.delete(topic) if !state.joined && !@whispers.key?(topic) && @whisper_memberships[topic].equal?(state)
       @attach_generation
+    end
+
+    # Whether +topic+'s join on the attached socket failed and nothing has sent it
+    # since. Runs with the lock held.
+    def whisper_join_failed?(topic)
+      state = @whisper_memberships[topic]
+      !state.nil? && state.generation == @attach_generation && state.failed && !state.joined
+    end
+
+    # Whether +topic+ has listeners but no join sent on the attached socket. A send in
+    # flight may be a leave, with the join to follow it. Runs with the lock held.
+    def whisper_join_pending?(topic)
+      return false unless @whispers.key?(topic)
+
+      state = @whisper_memberships[topic]
+      state.nil? || state.generation != @attach_generation || state.writing || !state.joined
     end
 
     # A fresh copy of the refusal the attached socket gave +topic+, or nil. Runs with

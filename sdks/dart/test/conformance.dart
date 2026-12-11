@@ -214,6 +214,8 @@ Future<void> main() async {
   await run(caseFailedJoinIsRetriedForAListenerThatJoinedDuringIt);
   await run(caseListenerJoiningDuringTheCompensatingLeaveEndsTheTopicJoined);
   await run(caseListenerClosedDuringTheCorrectiveJoinEndsTheTopicLeft);
+  await run(caseFailedDeferredJoinIsReportedAndRetriedByTheNextListener);
+  await run(caseRoomSendDoesNotOvertakeAJoinWaitingForALeave);
   await run(caseOnlyNotImplementedIsATopicVerdict);
   await run(caseTopicCapRefusalReachesEveryTopicUntilItIsLeft);
   await run(caseThrowingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame);

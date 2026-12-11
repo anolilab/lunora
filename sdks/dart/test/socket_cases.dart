@@ -535,6 +535,73 @@ void caseListenerClosedDuringTheCorrectiveJoinEndsTheTopicLeft() {
   );
 }
 
+/// A listener that joins from inside the sender while a leave is written waits
+/// for that leave. When its join then fails, its onError hears of it, and the
+/// next listener on the topic writes the join again.
+void caseFailedDeferredJoinIsReportedAndRetriedByTheNextListener() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final written = <Map<String, Object?>>[];
+  final errors = <String?>[];
+  var failing = true;
+
+  client.attachSocket((frame) {
+    written.add(frame);
+
+    if (frame['type'] == 'whisper_unsubscribe') {
+      client.whisperSubscribe('cursors', (_) {}, onError: (error) => errors.add(error.code));
+    } else if (frame['type'] == 'whisper_subscribe' && written.length == 4 && failing) {
+      failing = false;
+
+      throw StateError('socket closed');
+    }
+  });
+  client.whisperSubscribe('cursors', (_) {})();
+
+  equals(
+    canonical(written.map((frame) => frame['type']).toList()),
+    canonical(<Object?>['connect', 'whisper_subscribe', 'whisper_unsubscribe', 'whisper_subscribe']),
+    'the deferred join follows the leave',
+  );
+  equals(canonical(errors), canonical(<Object?>[whisperJoinFailed]), 'the waiting listener hears its join failed');
+
+  client.whisperSubscribe('cursors', (_) {});
+
+  equals(
+    canonical(written.skip(4).map((frame) => frame['type']).toList()),
+    canonical(<Object?>['whisper_subscribe']),
+    'the next listener writes the join again',
+  );
+}
+
+/// A room opened from inside the sender while its topic's leave is written
+/// waits for that leave to join, and a send made before the join is written
+/// is refused rather than written ahead of it.
+void caseRoomSendDoesNotOvertakeAJoinWaitingForALeave() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final written = <Map<String, Object?>>[];
+  final rooms = <LunoraRoom>[];
+  final sent = <bool>[];
+
+  client.attachSocket((frame) {
+    written.add(frame);
+
+    if (frame['type'] == 'whisper_unsubscribe') {
+      rooms.add(client.connectRoom('lobby', (_) {}));
+      sent.add(rooms.last.send('hi'));
+    }
+  });
+  client.connectRoom('lobby', (_) {}).close();
+
+  equals(canonical(sent), canonical(<Object?>[false]), 'the send before the join is refused');
+  equals(
+    canonical(written.map((frame) => frame['type']).toList()),
+    canonical(<Object?>['connect', 'whisper_subscribe', 'whisper_unsubscribe', 'whisper_subscribe']),
+    'nothing is written ahead of the join',
+  );
+  check(rooms.first.send('hi'), 'a send after the join goes out');
+  equals(written.last['type'], 'whisper', 'the send follows the join');
+}
+
 /// Only `NOT_IMPLEMENTED` is a verdict on the topic a frame names. The cap
 /// refusal reaches every topic even when the frame names one, and is not kept;
 /// any other id-less code reaches no whisper onError.

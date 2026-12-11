@@ -421,6 +421,94 @@ class TestSocketSession < Minitest::Test
     assert_equal Lunora.build_whisper_unsubscribe_frame("cursors"), written.last
   end
 
+  # A client lock that calls +after_release+ each time it is released, the lock free.
+  class ReleaseHookedMutex
+    attr_accessor :after_release
+
+    def initialize
+      @inner = Mutex.new
+    end
+
+    def synchronize(&)
+      result = @inner.synchronize(&)
+      after_release&.call
+      result
+    end
+  end
+
+  def test_a_join_made_as_the_writer_finishes_is_sent
+    client = Lunora::Client.new("https://app.example")
+    written = []
+    client.attach_socket(->(frame) { written << frame })
+    leave = client.whisper_subscribe("cursors") { |_value| nil }
+    mutex = ReleaseHookedMutex.new
+    client.instance_variable_set(:@mutex, mutex)
+    writer = Thread.current
+    releases = 0
+    joined = false
+    mutex.after_release = lambda do
+      # The writer's second release after its leave returns follows its check that nothing is
+      # left to send. A join made from then on must find no writer and send itself.
+      next unless Thread.current == writer && written.last["type"] == "whisper_unsubscribe"
+
+      releases += 1
+      next unless releases == 2
+
+      Thread.new do
+        client.whisper_subscribe("cursors") { |_value| nil }
+        joined = true
+      end.join(5)
+    end
+
+    leave.call
+
+    assert joined, "the join must not block"
+    assert_equal Lunora.build_whisper_subscribe_frame("cursors"), written.last
+  end
+
+  def test_a_subscribe_after_a_failed_deferred_join_sends_the_join_again
+    client = Lunora::Client.new("https://app.example")
+    written = []
+    failing = true
+    client.attach_socket(lambda do |frame|
+      written << frame
+      if frame["type"] == "whisper_unsubscribe"
+        # Waits for the leave in flight, so its join is sent after this returns.
+        client.whisper_subscribe("cursors") { |_value| nil }
+      elsif frame["type"] == "whisper_subscribe" && written.size == 4 && failing
+        failing = false
+        raise IOError, "socket closed"
+      end
+    end)
+    client.whisper_subscribe("cursors") { |_value| nil }.call
+
+    assert_equal(%w[connect whisper_subscribe whisper_unsubscribe whisper_subscribe], written.map { |frame| frame["type"] })
+
+    client.whisper_subscribe("cursors") { |_value| nil }
+
+    assert_equal(%w[whisper_subscribe], written.drop(4).map { |frame| frame["type"] })
+  end
+
+  def test_a_room_send_does_not_overtake_a_join_waiting_for_a_leave
+    client = Lunora::Client.new("https://app.example")
+    written = []
+    rooms = []
+    sent = []
+    client.attach_socket(lambda do |frame|
+      written << frame
+      next unless frame["type"] == "whisper_unsubscribe"
+
+      rooms << client.connect_room("lobby") { |_message| nil }
+      sent << rooms.last.send("hi")
+    end)
+    client.connect_room("lobby") { |_message| nil }.close
+
+    assert_equal [false], sent
+    assert_equal(%w[connect whisper_subscribe whisper_unsubscribe whisper_subscribe], written.map { |frame| frame["type"] })
+    assert rooms.first.send("hi")
+    assert_equal "whisper", written.last["type"]
+  end
+
   def test_the_topic_cap_refusal_reaches_every_topic_until_it_is_left
     client = Lunora::Client.new("https://app.example")
     cursor_errors = []

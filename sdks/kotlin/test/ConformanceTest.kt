@@ -838,6 +838,40 @@ private fun refusalDeliveredDuringTheJoinWriteIsKept() {
 }
 
 /**
+ * A refusal the sender hands over from inside the join write reaches onError once the client's lock is released, so
+ * an onError that waits on another thread using the client does not deadlock. The wait is bounded, so a regression
+ * fails instead of hanging.
+ */
+private fun refusalDeliveredDuringTheJoinWriteRunsOnErrorWithTheLockReleased() {
+    val client = Client("https://app.example")
+    val outcome = mutableListOf<String?>()
+
+    client.attachSocket { frame ->
+        if (frame["type"] == "whisper_subscribe") {
+            client.handleFrame(
+                Json.write(
+                    mapOf(
+                        "code" to "NOT_IMPLEMENTED",
+                        "error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"),
+                        "topic" to frame["topic"],
+                        "type" to "error",
+                    ),
+                ),
+            )
+        }
+    }
+    client.whisperSubscribe("cursors", onError = { error ->
+        val other = Thread { client.online() }
+
+        other.start()
+        other.join(5_000)
+        outcome.add(if (other.isAlive) "blocked" else error.code)
+    }) { }
+
+    check(outcome == listOf("NOT_IMPLEMENTED"), "onError must run with the client's lock released, got $outcome")
+}
+
+/**
  * Only `NOT_IMPLEMENTED` is a verdict on the topic a frame names. The cap refusal reaches every topic even when the
  * frame names one, and is not kept; any other id-less code reaches no whisper onError.
  */
@@ -2097,6 +2131,7 @@ fun main() {
     failedJoinLeavesTheTopicAReplacementRejoined()
     refusalReadBeforeAReattachReachesNobody()
     refusalDeliveredDuringTheJoinWriteIsKept()
+    refusalDeliveredDuringTheJoinWriteRunsOnErrorWithTheLockReleased()
     onlyNotImplementedIsATopicVerdict()
     topicCapRefusalReachesEveryTopicUntilItIsLeft()
     throwingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame()

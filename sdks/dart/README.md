@@ -85,11 +85,21 @@ topic `room:<name>` and returns a handle with `send` and `close`. A denied join
 is silent, but both take an optional `onError:` that receives the refusals the
 shard does report, as a `LunoraSubscriptionError`: `NOT_IMPLEMENTED` for a topic
 its delivery mode cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket
-has used its 256 whisper authorizations (one per distinct join or send of a topic, so joining and sending to one topic take two; a reconnect resets them), which every joined topic receives. Joins
-past the 64-topic membership limit are dropped without an error. A listener that
-joins a topic after this socket's `NOT_IMPLEMENTED` refusal of it is handed that
-refusal too; `TOO_MANY_WHISPER_TOPICS` reaches only the listeners registered
-when it arrives. A listener's `onError` goes when it leaves.
+has used its 256 whisper authorizations (one per distinct topic joined and per
+distinct non-room topic sent to, since a room send is authorized on each message
+and takes none; a reconnect resets them), which every joined topic receives.
+Joins past the 64-topic membership limit are dropped without an error. A
+listener that joins a topic after this socket's `NOT_IMPLEMENTED` refusal of it
+is handed that refusal too; `TOO_MANY_WHISPER_TOPICS` reaches only the listeners
+registered when it arrives. A listener's `onError` goes when it leaves.
+
+A topic's join waits for a leave of it that is still being written, so a room
+opened as the previous one on its topic closes can return before its join goes
+out. Until that join is written the room's `send` (and `whisper` on its topic)
+returns `false` instead of reaching the shard ahead of the join, which would
+drop it. A join that waited like this and then failed reaches the topic's
+`onError` callbacks as a `whisperJoinFailed` (`WHISPER_JOIN_FAILED`) error, and
+the next listener on the topic writes it again.
 
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (the handler returns the frame's type). Each socket open sends the `connect` frame

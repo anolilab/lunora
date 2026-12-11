@@ -33,6 +33,7 @@ final class SocketSessionTest {
         failedJoinLeavesTheTopicAReplacementRejoined();
         refusalFromAReplacedSocketReachesNobody();
         refusalDeliveredDuringTheJoinWriteIsKept();
+        refusalDeliveredDuringTheJoinWriteRunsOnErrorWithTheLockReleased();
         attachSocketKeepsItsVoidDescriptor();
         onlyNotImplementedIsATopicVerdict();
         topicCapRefusalReachesEveryTopicUntilItIsLeft();
@@ -680,6 +681,48 @@ final class SocketSessionTest {
         check(
                 lateErrors.equals(List.of("NOT_IMPLEMENTED")),
                 "a later listener must hear the refusal, got " + lateErrors);
+    }
+
+    /**
+     * A refusal the sender hands over from inside the join write reaches {@code onError} once the
+     * client's lock is released, so an {@code onError} that waits on another thread using the
+     * client does not deadlock. The wait is bounded, so a regression fails instead of hanging.
+     */
+    private static void refusalDeliveredDuringTheJoinWriteRunsOnErrorWithTheLockReleased() {
+        Client client = new Client("https://app.example", null);
+        List<String> outcome = new ArrayList<>();
+
+        client.clientId = "client-test";
+        client.attachSocket(
+                frame -> {
+                    if ("whisper_subscribe".equals(frame.get("type"))) {
+                        client.handleFrame(
+                                "{\"code\":\"NOT_IMPLEMENTED\",\"error\":{\"code\":"
+                                        + "\"NOT_IMPLEMENTED\",\"message\":\"unsupported\"},"
+                                        + "\"topic\":\"cursors\",\"type\":\"error\"}");
+                    }
+                },
+                null);
+        client.whisperSubscribe(
+                "cursors",
+                value -> {},
+                error -> {
+                    Thread other = new Thread(client::online);
+
+                    other.start();
+
+                    try {
+                        other.join(5_000);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+
+                    outcome.add(other.isAlive() ? "blocked" : error.code());
+                });
+
+        check(
+                outcome.equals(List.of("NOT_IMPLEMENTED")),
+                "onError must run with the client's lock released, got " + outcome);
     }
 
     /**

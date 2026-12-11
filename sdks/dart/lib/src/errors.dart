@@ -59,6 +59,11 @@ const String offlinePreconditionFailed = 'OFFLINE_PRECONDITION_FAILED';
 /// was never queued, persisted or sent.
 const String offlineNotQueued = 'OFFLINE_NOT_QUEUED';
 
+/// A whisper join written for a listener after its `whisperSubscribe` call
+/// returned failed, so the topic is not joined; see
+/// `LunoraClient.whisperSubscribe`.
+const String whisperJoinFailed = 'WHISPER_JOIN_FAILED';
+
 /// The client was closed with writes still queued.
 const String clientClosed = 'CLIENT_CLOSED';
 

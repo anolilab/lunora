@@ -11,9 +11,11 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 import traceback
 import unittest
 from functools import partial
+from typing import Callable, Optional
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -37,6 +39,23 @@ PAGE_DELTA = {"caps": ["pageDelta"]}
 
 def _client(**options) -> LunoraClient:
     return LunoraClient("https://app.example", client_id="client-test", **options)
+
+
+class _ReleaseHookedLock:
+    """A client lock that calls ``after_release`` each time it is released, the lock free."""
+
+    def __init__(self) -> None:
+        self._inner = threading.Lock()
+        self.after_release: Optional[Callable[[], None]] = None
+
+    def __enter__(self) -> _ReleaseHookedLock:
+        self._inner.acquire()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._inner.release()
+        if self.after_release is not None:
+            self.after_release()
 
 
 class TestSocketSession(unittest.TestCase):
@@ -423,6 +442,76 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         self.assertEqual([frame["type"] for frame in written], ["connect", "whisper_subscribe", "whisper_subscribe"])
         second_leave[0]()
         self.assertEqual(written[-1], {"topic": "cursors", "type": "whisper_unsubscribe"})
+
+    def test_a_join_made_as_the_writer_finishes_is_written(self):
+        client = _client()
+        lock = _ReleaseHookedLock()
+        client._lock = lock
+        written: list = []
+        writer = threading.get_ident()
+        releases = [0]
+        joined = threading.Event()
+
+        def join_on_another_thread() -> None:
+            # The writer's second release after its leave returns follows its check that nothing
+            # is left to write. A join made from then on must find no writer and write itself.
+            if threading.get_ident() != writer or written[-1]["type"] != "whisper_unsubscribe":
+                return
+            releases[0] += 1
+            if releases[0] == 2:
+                other = threading.Thread(target=lambda: (client.whisper_subscribe("cursors", lambda _value: None), joined.set()))
+                other.start()
+                other.join(timeout=5)
+
+        client.attach_socket(written.append)
+        leave = client.whisper_subscribe("cursors", lambda _value: None)
+        lock.after_release = join_on_another_thread
+        leave()
+
+        self.assertTrue(joined.is_set(), "the join must not block")
+        self.assertEqual(written[-1], {"topic": "cursors", "type": "whisper_subscribe"})
+
+    def test_a_subscribe_after_a_failed_deferred_join_writes_the_join_again(self):
+        client = _client()
+        written: list = []
+        failing = [True]
+
+        def send(frame: dict) -> None:
+            written.append(frame)
+            if frame["type"] == "whisper_unsubscribe":
+                # Waits for the leave in flight, so its join is written after this returns.
+                client.whisper_subscribe("cursors", lambda _value: None)
+            elif frame["type"] == "whisper_subscribe" and len(written) == 4 and failing[0]:
+                failing[0] = False
+                raise OSError("socket closed")
+
+        client.attach_socket(send)
+        client.whisper_subscribe("cursors", lambda _value: None)()
+        self.assertEqual([frame["type"] for frame in written], ["connect", "whisper_subscribe", "whisper_unsubscribe", "whisper_subscribe"])
+
+        client.whisper_subscribe("cursors", lambda _value: None)
+
+        self.assertEqual([frame["type"] for frame in written][4:], ["whisper_subscribe"])
+
+    def test_a_room_send_does_not_overtake_a_join_waiting_for_a_leave(self):
+        client = _client()
+        written: list = []
+        rooms: list = []
+        sent: list = []
+
+        def send(frame: dict) -> None:
+            written.append(frame)
+            if frame["type"] == "whisper_unsubscribe":
+                rooms.append(client.connect_room("lobby", lambda _value: None))
+                sent.append(rooms[-1].send("hi"))
+
+        client.attach_socket(send)
+        client.connect_room("lobby", lambda _value: None).close()
+
+        self.assertEqual(sent, [False])
+        self.assertEqual([frame["type"] for frame in written], ["connect", "whisper_subscribe", "whisper_unsubscribe", "whisper_subscribe"])
+        self.assertTrue(rooms[0].send("hi"))
+        self.assertEqual(written[-1]["type"], "whisper")
 
     def test_the_topic_cap_refusal_reaches_every_topic_until_it_is_left(self):
         client = _client()
