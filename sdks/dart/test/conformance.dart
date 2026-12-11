@@ -207,6 +207,7 @@ Future<void> main() async {
   await run(caseClosedRoomRefusesSends);
   await run(caseTopicRefusalReachesOnlyThatTopicsOnError);
   await run(caseTopicCapRefusalReachesEveryTopicUntilItIsLeft);
+  await run(caseThrowingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame);
   await run(caseThrowingWhisperListenerDoesNotEndDispatch);
   await run(caseFailedConnectLeavesTheClientOffline);
   await run(caseSupersededAttachWritesNoMoreJoins);

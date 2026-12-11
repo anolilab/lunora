@@ -70,7 +70,7 @@ public struct LunoraSubscriptionError: Error, Sendable {
     public let message: String
 }
 
-/// A joined room, made by ``LunoraClient/connectRoom(_:_:onError:)``.
+/// A joined room, made by ``LunoraClient/connectRoom(_:_:)``.
 public struct LunoraRoom {
     let client: LunoraClient
     let topic: String
@@ -1386,16 +1386,23 @@ public final class LunoraClient {
     /// Joins `topic` and delivers its whispers to `listener`. The first listener on
     /// a topic sends `whisper_subscribe` when a socket is attached, and every attach
     /// rejoins each joined topic. The returned handle removes this listener; removing
-    /// the last one sends `whisper_unsubscribe` and forgets the topic.
-    ///
-    /// A denied join is silent. `onError` receives the refusals the shard does report:
-    /// `NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and
+    /// the last one sends `whisper_unsubscribe` and forgets the topic. A denied join is
+    /// silent; ``whisperSubscribe(_:_:onError:)`` also hears the refusals the shard reports.
+    public func whisperSubscribe(_ topic: String, _ listener: @escaping (Any) -> Void) -> LunoraUnsubscribe {
+        whisperSubscribe(topic, listener, onError: nil)
+    }
+
+    /// ``whisperSubscribe(_:_:)``, with `onError` receiving the refusals the shard does
+    /// report: `NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and
     /// `TOO_MANY_WHISPER_TOPICS` when the socket reaches its cap of distinct topics,
     /// which every joined topic receives.
+    ///
+    /// `onError` has no default, so a two-argument call or a `whisperSubscribe(_:_:)`
+    /// reference always means the overload above.
     public func whisperSubscribe(
         _ topic: String,
         _ listener: @escaping (Any) -> Void,
-        onError: ((LunoraSubscriptionError) -> Void)? = nil
+        onError: ((LunoraSubscriptionError) -> Void)?
     ) -> LunoraUnsubscribe {
         let id = withLock { () -> Int in
             nextListenerID += 1
@@ -1439,11 +1446,16 @@ public final class LunoraClient {
 
     /// Joins the room `name` (the topic `room:<name>`) and delivers its whispers to
     /// `listener`. A room is never acknowledged, so its ``LunoraRoom/send(_:)`` may
-    /// be used at once. `onError` is ``whisperSubscribe(_:_:onError:)``'s.
+    /// be used at once.
+    public func connectRoom(_ name: String, _ listener: @escaping (Any) -> Void) -> LunoraRoom {
+        connectRoom(name, listener, onError: nil)
+    }
+
+    /// ``connectRoom(_:_:)``, with `onError` as in ``whisperSubscribe(_:_:onError:)``.
     public func connectRoom(
         _ name: String,
         _ listener: @escaping (Any) -> Void,
-        onError: ((LunoraSubscriptionError) -> Void)? = nil
+        onError: ((LunoraSubscriptionError) -> Void)?
     ) -> LunoraRoom {
         let topic = "room:\(name)"
 

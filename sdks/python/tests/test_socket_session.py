@@ -229,6 +229,53 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         self.assertEqual([error.code for error in room_errors], ["TOO_MANY_WHISPER_TOPICS"])
         self.assertEqual(typing_errors, [])
 
+    def test_a_raising_on_error_does_not_stop_the_cap_refusal_or_the_next_frame(self):
+        client = _client()
+        heard: list = []
+
+        def raising(_error) -> None:
+            raise RuntimeError("application on_error failed")
+
+        client.whisper_subscribe("cursors", lambda _value: None, raising)
+        client.whisper_subscribe("typing", heard.append, lambda error: heard.append(error.code))
+
+        cap = {"code": "TOO_MANY_WHISPER_TOPICS", "error": {"code": "TOO_MANY_WHISPER_TOPICS", "message": "cap reached"}, "type": "error"}
+        with self.assertLogs("lunora", level="ERROR"):
+            client.handle_frame(cap)
+        client.handle_frame({"data": encode_wire("hi"), "topic": "typing", "type": "whisper"})
+
+        self.assertEqual(heard, ["TOO_MANY_WHISPER_TOPICS", "hi"])
+
+    def test_closing_one_of_two_equal_on_errors_keeps_the_other_without_comparing_them(self):
+        compared: list = []
+
+        class Recorder:
+            def __init__(self, name: str) -> None:
+                self.name = name
+                self.codes: list = []
+
+            def __call__(self, error) -> None:
+                self.codes.append(error.code)
+
+            def __eq__(self, other: object) -> bool:
+                compared.append(self.name)
+                return isinstance(other, Recorder)
+
+            __hash__ = object.__hash__
+
+        client = _client()
+        first = Recorder("first")
+        second = Recorder("second")
+        client.whisper_subscribe("cursors", lambda _value: None, first)
+        leave_second = client.whisper_subscribe("cursors", lambda _value: None, second)
+        leave_second()
+
+        client.handle_frame({"code": "NOT_IMPLEMENTED", "error": {"code": "NOT_IMPLEMENTED", "message": "unsupported"}, "topic": "cursors", "type": "error"})
+
+        self.assertEqual(first.codes, ["NOT_IMPLEMENTED"])
+        self.assertEqual(second.codes, [])
+        self.assertEqual(compared, [])
+
     def test_connect_room_joins_relays_and_leaves(self):
         sent: list = []
         client = _client()

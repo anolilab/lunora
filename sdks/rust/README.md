@@ -101,7 +101,9 @@ on_error)` joins `room:<name>` and returns a `Room`, whose `send(&client, &data)
 once. A denied join is silent, but `on_error` (an `ErrorHandler`, `None` for none) receives
 the refusals the shard does report, as a `SubscriptionError`: `NOT_IMPLEMENTED` for a topic its
 delivery mode cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket reaches its cap of
-distinct topics, which every joined topic receives. A listener's `on_error` goes with it.
+distinct topics, which every joined topic receives. A listener's `on_error` goes with it. An
+`on_error` that panics is caught, unlike every other callback here, so it cannot keep the cap
+refusal from the other topics or unwind out of `handle_frame`.
 
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (`handle_frame` returns the frame's type). Each new socket attaches (which sends `connect`

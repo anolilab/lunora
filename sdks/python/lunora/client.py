@@ -383,6 +383,16 @@ class SocketRunInProgressError(RuntimeError):
     """Another socket run is already active on this client; retrying cannot help until it ends."""
 
 
+class _WhisperRegistration:
+    """One ``whisper_subscribe`` call's callbacks, so its unsubscribe removes exactly them."""
+
+    __slots__ = ("listener", "on_error")
+
+    def __init__(self, listener: Callable[[Any], None], on_error: Optional[ErrorCallback]) -> None:
+        self.listener = listener
+        self.on_error = on_error
+
+
 class _Subscription:
     def discard_run(self) -> None:
         self.pending_run = None
@@ -485,9 +495,8 @@ class LunoraClient:
         self._attach_generation = 0
         self._refused_generation: Optional[int] = None
         self._token_expired_listeners: list[Callable[[], None]] = []
-        self._whisper_listeners: dict[str, list[Callable[[Any], None]]] = {}
-        #: The ``on_error`` callbacks of each joined topic, dropped with their registration.
-        self._whisper_error_callbacks: dict[str, list[ErrorCallback]] = {}
+        #: One registration per ``whisper_subscribe`` call, per joined topic.
+        self._whisper_listeners: dict[str, list[_WhisperRegistration]] = {}
         #: Admin ticket, the only WS credential that rides ``?token=``.
         self.ws_ticket = ws_ticket
         #: Minted PER INSTANCE when not given, from the same helper that mints
@@ -693,14 +702,13 @@ class LunoraClient:
         every topic on the socket receives.
         """
 
+        registration = _WhisperRegistration(listener, on_error)
         with self._lock:
             listeners = self._whisper_listeners.get(topic)
             joining = listeners is None
             if listeners is None:
                 listeners = self._whisper_listeners[topic] = []
-            listeners.append(listener)
-            if on_error is not None:
-                self._whisper_error_callbacks.setdefault(topic, []).append(on_error)
+            listeners.append(registration)
             sender = self._send
         if joining and sender is not None:
             sender(build_whisper_subscribe_frame(topic))
@@ -713,13 +721,12 @@ class LunoraClient:
                 if not registered[0] or listeners is None:
                     return
                 registered[0] = False
-                listeners.remove(listener)
-                if on_error is not None:
-                    self._whisper_error_callbacks[topic].remove(on_error)
+                # By identity, never list.remove: that calls the callbacks' own __eq__ under the
+                # lock, and two equal callbacks would let one subscription remove the other's.
+                listeners[:] = [entry for entry in listeners if entry is not registration]
                 leaving = not listeners
                 if leaving:
                     del self._whisper_listeners[topic]
-                    self._whisper_error_callbacks.pop(topic, None)
                 sender = self._send
             if leaving and sender is not None:
                 sender(build_whisper_unsubscribe_frame(topic))
@@ -1655,7 +1662,7 @@ class LunoraClient:
             value = decode_wire(frame.get("data"))
         except WireFormatError:
             return {"kind": "ignored", "type": "whisper"}
-        deferred.extend(partial(listener, value) for listener in listeners)
+        deferred.extend(partial(entry.listener, value) for entry in listeners)
         return {"kind": "whisper", "topic": topic}
 
     def _handle_error(self, frame: dict, deferred: list) -> dict:
@@ -1691,10 +1698,12 @@ class LunoraClient:
         # Whisper frames carry no id: a refusal names its topic, or, for the socket's topic cap, none,
         # and then reaches every topic. Other id-less errors are not whisper verdicts.
         if isinstance(topic, str):
-            return list(self._whisper_error_callbacks.get(topic, ()))
-        if code == "TOO_MANY_WHISPER_TOPICS":
-            return [cb for callbacks in self._whisper_error_callbacks.values() for cb in callbacks]
-        return []
+            refused = self._whisper_listeners.get(topic, [])
+        elif code == "TOO_MANY_WHISPER_TOPICS":
+            refused = [entry for entries in self._whisper_listeners.values() for entry in entries]
+        else:
+            refused = []
+        return [entry.on_error for entry in refused if entry.on_error is not None]
 
     def _advance(self, frame: dict, kind: str, deferred: list) -> dict:
         sub = self._subs.get(_frame_key(frame.get("id")))

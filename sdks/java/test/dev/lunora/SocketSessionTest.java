@@ -28,6 +28,7 @@ final class SocketSessionTest {
         closedRoomRefusesSends();
         topicRefusalReachesOnlyThatTopicsOnError();
         topicCapRefusalReachesEveryTopicUntilItIsLeft();
+        throwingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame();
         failedUnsubscribeCanBeRetried();
         supersededAttachStopsWritingJoins();
     }
@@ -471,6 +472,31 @@ final class SocketSessionTest {
                         + " and "
                         + roomErrors);
         check(typingErrors.isEmpty(), "a left topic's onError must be gone");
+    }
+
+    /**
+     * One topic's {@code onError} throwing neither keeps the socket-wide cap refusal from another
+     * topic's nor escapes the frame handler, so the next frame is still handled.
+     */
+    private static void throwingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame() {
+        Client client = new Client("https://app.example", null);
+        List<Object> heard = new ArrayList<>();
+
+        client.whisperSubscribe(
+                "cursors",
+                value -> {},
+                error -> {
+                    throw new IllegalStateException("application onError failed");
+                });
+        client.whisperSubscribe("typing", heard::add, error -> heard.add(error.code()));
+        client.handleFrame(
+                "{\"code\":\"TOO_MANY_WHISPER_TOPICS\",\"error\":{\"code\":\"TOO_MANY_WHISPER_TOPICS\",\"message\":\"cap"
+                    + " reached\"},\"type\":\"error\"}");
+        client.handleFrame("{\"data\":\"hi\",\"topic\":\"typing\",\"type\":\"whisper\"}");
+
+        check(
+                heard.equals(List.of("TOO_MANY_WHISPER_TOPICS", "hi")),
+                "a throwing onError must not stop the cap refusal or the next frame, got " + heard);
     }
 
     /** Every attach re-joins each registered topic right after {@code connect}. */

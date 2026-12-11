@@ -701,6 +701,46 @@ private fun topicCapRefusalReachesEveryTopicUntilItIsLeft() {
     check(typingErrors.isEmpty(), "a left topic's onError must be gone")
 }
 
+private fun throwingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame() {
+    val client = Client("https://app.example")
+    val heard = mutableListOf<Any?>()
+
+    client.whisperSubscribe("cursors", onError = { throw IllegalStateException("application onError failed") }) { }
+    client.whisperSubscribe("typing", onError = { heard.add(it.code) }) { heard.add(it) }
+    client.handleFrame(
+        Json.write(
+            mapOf(
+                "code" to "TOO_MANY_WHISPER_TOPICS",
+                "error" to mapOf("code" to "TOO_MANY_WHISPER_TOPICS", "message" to "cap reached"),
+                "type" to "error",
+            ),
+        ),
+    )
+    client.handleFrame(Json.write(mapOf("data" to "hi", "topic" to "typing", "type" to "whisper")))
+
+    check(
+        heard == listOf("TOO_MANY_WHISPER_TOPICS", WireValue.Text("hi")),
+        "a throwing onError must not stop the cap refusal or the next frame, got $heard",
+    )
+}
+
+// Compile coverage: the listener passed as the second positional argument, as before onError existed.
+private fun twoArgumentWhisperFormsTakeTheListenerPositionally() {
+    val client = Client("https://app.example")
+    val heard = mutableListOf<WireValue>()
+    val listener: (WireValue) -> Unit = { heard.add(it) }
+
+    val leave = client.whisperSubscribe("room:general", listener)
+    val room = client.connectRoom("other", listener)
+
+    client.handleFrame(Json.write(mapOf("data" to "hi", "topic" to "room:general", "type" to "whisper")))
+    client.handleFrame(Json.write(mapOf("data" to "there", "topic" to "room:other", "type" to "whisper")))
+    leave()
+    room.close()
+
+    check(heard == listOf(WireValue.Text("hi"), WireValue.Text("there")), "the positional listener must receive its topic's whispers, got $heard")
+}
+
 private fun whisperTopicsRejoinAfterReconnect() {
     covers("whisper_topics_rejoin_after_reconnect")
 
@@ -1860,6 +1900,8 @@ fun main() {
     closedRoomRefusesSends()
     topicRefusalReachesOnlyThatTopicsOnError()
     topicCapRefusalReachesEveryTopicUntilItIsLeft()
+    throwingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame()
+    twoArgumentWhisperFormsTakeTheListenerPositionally()
     duplicateTokenExpiryRegistrationsUnregisterSeparately()
     failedWhisperUnsubscribeCanBeRetried()
     supersededAttachStopsWritingJoins()

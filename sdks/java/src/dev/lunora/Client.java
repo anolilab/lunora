@@ -2198,6 +2198,7 @@ public final class Client {
                 }
 
                 List<Consumer<SubscriptionError>> handlers = new ArrayList<>();
+                List<Consumer<SubscriptionError>> refused = new ArrayList<>();
 
                 synchronized (lock) {
                     Subscription entry = subscriptions.get(id);
@@ -2222,12 +2223,21 @@ public final class Client {
                     }
 
                     if (!frame.containsKey("id")) {
-                        addWhisperRefusalHandlers(frame.get("topic"), error.code(), handlers);
+                        addWhisperRefusalHandlers(frame.get("topic"), error.code(), refused);
                     }
                 }
 
                 for (Consumer<SubscriptionError> handler : handlers) {
                     handler.accept(error);
+                }
+
+                for (Consumer<SubscriptionError> handler : refused) {
+                    try {
+                        handler.accept(error);
+                    } catch (RuntimeException ignored) {
+                        // The cap refusal reaches every joined topic: one handler must not keep it
+                        // from the rest, nor end the socket reader.
+                    }
                 }
             }
             case "complete" -> {

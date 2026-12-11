@@ -290,6 +290,25 @@ void caseTopicCapRefusalReachesEveryTopicUntilItIsLeft() {
   check(typingErrors.isEmpty, "a left topic's onError is gone");
 }
 
+/// One topic's `onError` throwing neither keeps the socket-wide cap refusal from
+/// another topic's nor ends frame handling, so the next frame is still handled.
+void caseThrowingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final heard = <Object?>[];
+
+  client
+    ..whisperSubscribe('cursors', (_) {}, onError: (_) => throw StateError('application onError failed'))
+    ..whisperSubscribe('typing', heard.add, onError: (error) => heard.add(error.code))
+    ..handleFrame(jsonEncode(<String, Object?>{
+      'code': 'TOO_MANY_WHISPER_TOPICS',
+      'error': <String, Object?>{'code': 'TOO_MANY_WHISPER_TOPICS', 'message': 'cap reached'},
+      'type': 'error',
+    }))
+    ..handleFrame(jsonEncode(<String, Object?>{'data': 'hi', 'topic': 'typing', 'type': 'whisper'}));
+
+  equals(canonical(heard), canonical(<Object?>['TOO_MANY_WHISPER_TOPICS', 'hi']), 'a throwing onError must not stop the cap refusal or the next frame');
+}
+
 /// A listener that throws does not stop the others on its topic from receiving the frame.
 void caseThrowingWhisperListenerDoesNotEndDispatch() {
   final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');

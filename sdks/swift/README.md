@@ -97,12 +97,15 @@ notifies and is not routed to its subscription; `UNAUTHENTICATED` routes like an
 error. A listener that throws is contained and its error discarded, so it cannot break the
 read loop.
 
-Whispers relay ephemeral data on a topic. `whisperSubscribe(_:_:onError:)` joins a topic on its
+Whispers relay ephemeral data on a topic. `whisperSubscribe(_:_:)` joins a topic on its
 first listener and returns a handle that leaves it when the last listener goes; every
 attach rejoins each topic right after `connect`. `whisper(_:data:)` returns false when no
-socket is attached, and never queues. `connectRoom(_:_:onError:)` joins `room:<name>` and returns a
+socket is attached, and never queues. `connectRoom(_:_:)` joins `room:<name>` and returns a
 `LunoraRoom` with `send(_:)` and `close()`. A room is never acknowledged, so `send` may be
-used at once.
+used at once. A denied join is silent, but `whisperSubscribe(_:_:onError:)` and
+`connectRoom(_:_:onError:)` hand the refusals the shard does report to `onError`:
+`NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and `TOO_MANY_WHISPER_TOPICS` when
+the socket reaches its cap of distinct topics, which every joined topic receives.
 
 `attachSocket` and the whisper paths write to the socket while holding the client's lock,
 so a sender on those paths, and any socket-library callback that fires during `send` or

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::fmt;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
@@ -867,7 +868,10 @@ impl Client {
 
         for (_, _, on_error) in listeners {
             if let Some(handler) = on_error {
-                handler(error);
+                // Unlike every other callback here, this one is caught: the cap refusal reaches every
+                // joined topic, so one handler that panics would keep it from the rest, and would
+                // poison the `Mutex` a shared client sits behind, ending the read loop.
+                let _ = panic::catch_unwind(AssertUnwindSafe(|| handler(error)));
             }
         }
     }

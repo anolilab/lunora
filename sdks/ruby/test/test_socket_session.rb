@@ -226,6 +226,19 @@ class TestSocketSession < Minitest::Test
     assert_empty typing_errors
   end
 
+  def test_a_raising_on_error_does_not_stop_the_cap_refusal_or_the_next_frame
+    client = Lunora::Client.new("https://app.example")
+    heard = []
+    client.whisper_subscribe("cursors", on_error: ->(_error) { raise "application on_error failed" }) { |_value| nil }
+    client.whisper_subscribe("typing", on_error: ->(error) { heard << error.code }) { |value| heard << value }
+
+    client.handle_frame(JSON.generate({ "code" => "TOO_MANY_WHISPER_TOPICS",
+                                        "error" => { "code" => "TOO_MANY_WHISPER_TOPICS", "message" => "cap reached" }, "type" => "error" }))
+    client.handle_frame(JSON.generate({ "data" => "hi", "topic" => "typing", "type" => "whisper" }))
+
+    assert_equal %w[TOO_MANY_WHISPER_TOPICS hi], heard
+  end
+
   def test_a_room_sends_while_attached_and_leaves_once
     client = Lunora::Client.new("https://app.example")
     heard = []

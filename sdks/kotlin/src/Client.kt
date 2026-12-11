@@ -738,14 +738,20 @@ class Client(
     /**
      * Joins [topic] and hands each relayed `whisper` value to [listener]. The join is
      * sent now when a socket is attached and again after every reconnect. Returns the
-     * leave: removing the topic's last listener sends `whisper_unsubscribe`.
-     *
-     * A denied join is silent. [onError] receives the refusals the shard does report:
+     * leave: removing the topic's last listener sends `whisper_unsubscribe`. A denied
+     * join is silent; the overload taking `onError` hears the refusals the shard reports.
+     */
+    fun whisperSubscribe(topic: String, listener: (WireValue) -> Unit): () -> Unit = whisperSubscribe(topic, null, listener)
+
+    /**
+     * [whisperSubscribe], with [onError] receiving the refusals the shard does report:
      * `NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and
      * `TOO_MANY_WHISPER_TOPICS` when the socket reaches its cap of distinct topics,
      * which every joined topic receives.
+     *
+     * [onError] has no default, so a two-argument call always resolves to the overload above.
      */
-    fun whisperSubscribe(topic: String, onError: ((SubscriptionError) -> Unit)? = null, listener: (WireValue) -> Unit): () -> Unit {
+    fun whisperSubscribe(topic: String, onError: ((SubscriptionError) -> Unit)?, listener: (WireValue) -> Unit): () -> Unit {
         val entry = WhisperListener(listener, onError)
 
         // The join goes out under the lock, in the order the listener state changes, so a leave cannot overtake
@@ -816,9 +822,12 @@ class Client(
 
     /**
      * Joins the room `room:<name>` and hands its messages to [listener]. Does not wait
-     * for an ack: a room topic is never acknowledged. [onError] is [whisperSubscribe]'s.
+     * for an ack: a room topic is never acknowledged.
      */
-    fun connectRoom(name: String, onError: ((SubscriptionError) -> Unit)? = null, listener: (WireValue) -> Unit): Room {
+    fun connectRoom(name: String, listener: (WireValue) -> Unit): Room = connectRoom(name, null, listener)
+
+    /** [connectRoom], with [onError] as in [whisperSubscribe]. */
+    fun connectRoom(name: String, onError: ((SubscriptionError) -> Unit)?, listener: (WireValue) -> Unit): Room {
         val topic = "room:$name"
         val leave = whisperSubscribe(topic, onError, listener)
 
@@ -1686,7 +1695,7 @@ class Client(
                     frame["message"] as? String ?: envelope["message"] as? String ?: "subscription error",
                 )
                 val delay = retryAfterNanos(envelope)
-                val handlers = synchronized(lock) {
+                val (handlers, refused) = synchronized(lock) {
                     // Only a query subscription is re-run at the hint. A hint-less error ends
                     // it, so an earlier hint's retry for it is dropped too.
                     if (subscriptions.containsKey(id)) {
@@ -1700,10 +1709,19 @@ class Client(
 
                     val refused = if (frame.containsKey("id")) emptyList() else whisperRefused(frame["topic"], error.code)
 
-                    listOfNotNull(subscriptions[id]?.onError, shapes[id]?.onError) + refused
+                    listOfNotNull(subscriptions[id]?.onError, shapes[id]?.onError) to refused
                 }
 
                 for (handler in handlers) handler(error)
+
+                for (handler in refused) {
+                    try {
+                        handler(error)
+                    } catch (failure: Exception) {
+                        // The cap refusal reaches every joined topic: one handler must not keep it from the rest, nor
+                        // end the read loop.
+                    }
+                }
             }
             "complete" -> {
                 // NON-DESTRUCTIVE, and that is the whole point: removing the

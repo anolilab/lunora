@@ -1769,6 +1769,11 @@ fn the_topic_cap_refusal_reaches_every_topic_until_it_is_left() {
 }
 
 #[test]
+fn a_panicking_on_error_does_not_stop_the_cap_refusal_or_the_next_frame() {
+    socket_cases::a_panicking_on_error_does_not_stop_the_cap_refusal_or_the_next_frame();
+}
+
+#[test]
 fn re_subscribes_once_cold_at_the_hint() {
     retry_cases::re_subscribes_once_cold_at_the_hint();
 }

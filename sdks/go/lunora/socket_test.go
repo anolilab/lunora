@@ -545,6 +545,31 @@ func TestTheTopicCapRefusalReachesEveryTopicUntilItIsLeft(t *testing.T) {
 	}
 }
 
+// TestAPanickingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame pins that one topic's onError panicking
+// neither keeps the socket-wide cap refusal from another topic's onError nor escapes HandleFrame, so the
+// next frame is still handled.
+func TestAPanickingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame(t *testing.T) {
+	client := NewClient("https://app.example", nil)
+
+	var heard []any
+
+	client.WhisperSubscribe("cursors", func(any) {}, func(SubscriptionError) { panic("application onError failed") })
+	client.WhisperSubscribe("typing", func(value any) { heard = append(heard, value) }, func(err SubscriptionError) { heard = append(heard, err.Code) })
+
+	for _, frame := range []string{
+		`{"code":"TOO_MANY_WHISPER_TOPICS","error":{"code":"TOO_MANY_WHISPER_TOPICS","message":"cap reached"},"type":"error"}`,
+		`{"data":"hi","topic":"typing","type":"whisper"}`,
+	} {
+		if _, err := client.HandleFrame([]byte(frame)); err != nil {
+			t.Fatalf("handle frame: %v", err)
+		}
+	}
+
+	if want := []any{"TOO_MANY_WHISPER_TOPICS", "hi"}; !reflect.DeepEqual(heard, want) {
+		t.Errorf("typing heard %v, want %v", heard, want)
+	}
+}
+
 // TestAFailedConnectNeverMakesA4003ARefusal pins that a socket whose connect write failed belongs to no
 // credential generation, so the 4003 that closes it is not reported as a refusal of the current credential.
 func TestAFailedConnectNeverMakesA4003ARefusal(t *testing.T) {

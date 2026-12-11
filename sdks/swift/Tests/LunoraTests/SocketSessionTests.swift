@@ -300,6 +300,26 @@ extension ConformanceTests {
         XCTAssertTrue(typingErrors.isEmpty, "a left topic's onError is gone")
     }
 
+    // Compile coverage: the two-argument forms as method references, as before onError existed.
+    func testTwoArgumentWhisperFormsResolveAsMethodReferences() throws {
+        let client = LunoraClient(url: "https://app.example")
+        let subscribe: (String, @escaping (Any) -> Void) -> LunoraUnsubscribe = client.whisperSubscribe
+        let connect: (String, @escaping (Any) -> Void) -> LunoraRoom = client.connectRoom
+        var heard: [String] = []
+
+        let leave = subscribe("room:general") { heard.append($0 as? String ?? "") }
+        let room = connect("other") { heard.append($0 as? String ?? "") }
+        _ = client.whisperSubscribe("room:third") { heard.append($0 as? String ?? "") }
+
+        client.handleFrame(#"{"data":"hi","topic":"room:general","type":"whisper"}"#)
+        client.handleFrame(#"{"data":"there","topic":"room:other","type":"whisper"}"#)
+        client.handleFrame(#"{"data":"again","topic":"room:third","type":"whisper"}"#)
+        leave()
+        room.close()
+
+        XCTAssertEqual(heard, ["hi", "there", "again"])
+    }
+
     func testWhisperTopicsRejoinAfterReconnect() throws {
         let block = try XCTUnwrap(fixture("ws-frames.json")["whisperFrames"] as? [String: Any])
         let rejoin = try XCTUnwrap(block["rejoinOnReconnect"] as? [String])

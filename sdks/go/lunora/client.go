@@ -2180,7 +2180,7 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 		}
 
 		for _, onError := range whisperRefused {
-			onError(subscriptionError)
+			notifyWhisperRefused(onError, subscriptionError)
 		}
 
 		return kind, nil
@@ -2285,6 +2285,14 @@ func (c *Client) whisperRefusedLocked(topic any, code string) []ErrorHandler {
 	}
 
 	return handlers
+}
+
+// notifyWhisperRefused isolates one onError's panic. A refusal can reach every joined topic, so one
+// handler must not stop the others from hearing it, nor end the socket read loop HandleFrame runs on.
+func notifyWhisperRefused(onError ErrorHandler, err SubscriptionError) {
+	defer func() { _ = recover() }()
+
+	onError(err)
 }
 
 // bufferPokePart stashes one part until its pokeEnd arrives.

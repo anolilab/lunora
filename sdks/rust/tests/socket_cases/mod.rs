@@ -331,6 +331,41 @@ pub fn the_topic_cap_refusal_reaches_every_topic_until_it_is_left() {
     assert!(typing.lock().expect("errors").is_empty(), "a left topic's on_error is gone");
 }
 
+/// One topic's `on_error` panicking neither keeps the socket-wide cap refusal from another topic's
+/// nor unwinds out of `handle_frame`, so the next frame is still handled.
+pub fn a_panicking_on_error_does_not_stop_the_cap_refusal_or_the_next_frame() {
+    let mut client = Client::new("https://app.example", None);
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let values = Arc::clone(&heard);
+
+    // "cursors" sorts first, so its handler runs before the one that must still hear the refusal.
+    client.whisper_subscribe(
+        "cursors",
+        Box::new(|_value: &WireValue| {}),
+        Some(Box::new(|_error: &SubscriptionError| panic!("application on_error failed"))),
+    );
+    client.whisper_subscribe(
+        "typing",
+        Box::new(move |value: &WireValue| {
+            if let WireValue::String(text) = value {
+                values.lock().expect("heard").push(Some(text.clone()));
+            }
+        }),
+        recording_errors(&heard),
+    );
+
+    let cap = json!({ "code": "TOO_MANY_WHISPER_TOPICS", "error": { "code": "TOO_MANY_WHISPER_TOPICS", "message": "cap reached" }, "type": "error" });
+    let whisper = json!({ "data": "hi", "topic": "typing", "type": "whisper" });
+
+    client.handle_frame(&cap.to_string()).expect("frame");
+    client.handle_frame(&whisper.to_string()).expect("frame");
+
+    assert_eq!(
+        *heard.lock().expect("heard"),
+        vec![Some("TOO_MANY_WHISPER_TOPICS".to_string()), Some("hi".to_string())]
+    );
+}
+
 pub fn whisper_topics_rejoin_after_reconnect() {
     let document = fixture("ws-frames.json");
     let rejoin = document["whisperFrames"]["rejoinOnReconnect"].as_array().expect("rejoinOnReconnect");
