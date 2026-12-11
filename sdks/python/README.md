@@ -119,8 +119,11 @@ and `close()`; a room join is never acknowledged, so there is nothing to wait fo
 
 A denied join is silent, but both take an optional `on_error` that receives the refusals the
 shard does report, as a `SubscriptionError`: `NOT_IMPLEMENTED` for a topic its delivery mode
-cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket reaches its cap of distinct topics,
-which every joined topic receives. A topic's callbacks go when its registration does.
+cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper authorizations
+(one per distinct topic it joins or sends to; a reconnect resets them), which every joined topic
+receives. Joins past the 64-topic membership limit are dropped without an error. A listener that
+joins a topic this socket already refused hears that refusal too. A topic's callbacks go when its
+registration does.
 
 ## Optimistic updates and offline writes
 
