@@ -513,6 +513,41 @@ func TestATopicRefusalReachesOnlyThatTopicsOnError(t *testing.T) {
 	}
 }
 
+// TestATopicRefusalReachesALaterListenerUntilTheTopicIsLeft pins that a listener joining a topic the
+// shard already refused hears that refusal once, since it sends no join of its own, and that leaving
+// the topic forgets it.
+func TestATopicRefusalReachesALaterListenerUntilTheTopicIsLeft(t *testing.T) {
+	client := NewClient("https://app.example", nil)
+
+	var firstErrors, secondErrors, rejoinedErrors []string
+
+	leaveFirst := client.WhisperSubscribe("cursors", func(any) {}, func(err SubscriptionError) { firstErrors = append(firstErrors, err.Code) })
+
+	frame := `{"code":"NOT_IMPLEMENTED","error":{"code":"NOT_IMPLEMENTED","message":"unsupported"},"topic":"cursors","type":"error"}`
+	if _, err := client.HandleFrame([]byte(frame)); err != nil {
+		t.Fatalf("handle frame: %v", err)
+	}
+
+	leaveSecond := client.WhisperSubscribe("cursors", func(any) {}, func(err SubscriptionError) { secondErrors = append(secondErrors, err.Code) })
+
+	want := []string{"NOT_IMPLEMENTED"}
+	if !reflect.DeepEqual(firstErrors, want) || !reflect.DeepEqual(secondErrors, want) {
+		t.Errorf("first onError got %v, second onError got %v, want %v each", firstErrors, secondErrors, want)
+	}
+
+	leaveFirst()
+	leaveSecond()
+
+	// The topic is joined afresh, so neither its first listener nor a later one hears the old verdict.
+	for range 2 {
+		client.WhisperSubscribe("cursors", func(any) {}, func(err SubscriptionError) { rejoinedErrors = append(rejoinedErrors, err.Code) })
+	}
+
+	if len(rejoinedErrors) != 0 {
+		t.Errorf("a listener on a topic left since its refusal got %v, want nothing", rejoinedErrors)
+	}
+}
+
 // TestTheTopicCapRefusalReachesEveryTopicUntilItIsLeft pins that the topic-less cap refusal goes to every
 // joined topic's onError, that a left topic's onError is gone with it, and that an id-less error that is
 // not a whisper verdict reaches none.

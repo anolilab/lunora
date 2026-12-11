@@ -206,6 +206,45 @@ class TestSocketSession < Minitest::Test
     assert_empty typing_errors
   end
 
+  def test_a_topic_refusal_reaches_a_later_listener_until_the_topic_is_left
+    client = Lunora::Client.new("https://app.example")
+    first_errors = []
+    second_errors = []
+    rejoined_errors = []
+    leave_first = client.whisper_subscribe("cursors", on_error: ->(error) { first_errors << error.code }) { |_value| nil }
+
+    client.handle_frame(JSON.generate({ "code" => "NOT_IMPLEMENTED", "error" => { "code" => "NOT_IMPLEMENTED", "message" => "unsupported" },
+                                        "topic" => "cursors", "type" => "error" }))
+    # A second listener sends no join of its own, so it hears the verdict the topic already got.
+    leave_second = client.whisper_subscribe("cursors", on_error: ->(error) { second_errors << error.code }) { |_value| nil }
+
+    assert_equal %w[NOT_IMPLEMENTED], first_errors
+    assert_equal %w[NOT_IMPLEMENTED], second_errors
+
+    leave_first.call
+    leave_second.call
+    # The topic is joined afresh, so neither its first listener nor a later one hears the old verdict.
+    2.times { client.whisper_subscribe("cursors", on_error: ->(error) { rejoined_errors << error.code }) { |_value| nil } }
+    assert_empty rejoined_errors
+  end
+
+  def test_a_join_that_raises_takes_its_listener_with_it
+    client = Lunora::Client.new("https://app.example")
+    failed_errors = []
+    joined_errors = []
+    failures = [IOError.new("socket closed")]
+    client.attach_socket(->(frame) { raise failures.pop if frame["type"] == "whisper_subscribe" && !failures.empty? })
+
+    assert_raises(IOError) { client.whisper_subscribe("cursors", on_error: ->(error) { failed_errors << error.code }) { |_value| nil } }
+    client.whisper_subscribe("cursors", on_error: ->(error) { joined_errors << error.code }) { |_value| nil }
+
+    client.handle_frame(JSON.generate({ "code" => "NOT_IMPLEMENTED", "error" => { "code" => "NOT_IMPLEMENTED", "message" => "unsupported" },
+                                        "topic" => "cursors", "type" => "error" }))
+
+    assert_empty failed_errors
+    assert_equal %w[NOT_IMPLEMENTED], joined_errors
+  end
+
   def test_the_topic_cap_refusal_reaches_every_topic_until_it_is_left
     client = Lunora::Client.new("https://app.example")
     cursor_errors = []

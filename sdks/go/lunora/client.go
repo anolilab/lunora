@@ -219,8 +219,11 @@ type Client struct {
 	// exactly while it has a listener, and is joined with the server exactly then.
 	whispers map[string][]whisperListener
 	// unjoined holds the topics whose last join write failed, so the next listener sends the join again.
-	unjoined      map[string]bool
-	nextWhisperID int
+	unjoined map[string]bool
+	// whisperRefusals holds the topic refusal this socket gave each joined topic. A later listener on
+	// the topic sends no join of its own, so it would never hear the verdict without it.
+	whisperRefusals map[string]SubscriptionError
+	nextWhisperID   int
 }
 
 // whisperListener is one WhisperSubscribe registration, keyed by id so its
@@ -530,6 +533,8 @@ func (c *Client) AttachSocket(send FrameSender, context map[string]any) FrameHan
 	c.clearResubscribesLocked()
 	// A run held on the previous socket never finishes on this one.
 	c.discardRunsLocked()
+	// The rejoins below hear this socket's own verdicts.
+	clear(c.whisperRefusals)
 
 	generation := c.attachGeneration
 	handle := func(raw []byte) (string, error) { return c.handleFrame(raw, generation, true) }
@@ -576,6 +581,7 @@ func (c *Client) DetachSocket(closeCode int, reason string) {
 	clear(c.pendingRetries)
 	c.clearResubscribesLocked()
 	c.discardRunsLocked()
+	clear(c.whisperRefusals)
 
 	expired := closeCode == 4001
 
@@ -649,30 +655,45 @@ func notifyTokenExpiredListener(listener func()) {
 //
 // A denied join is silent. onError, which may be nil, receives the refusals the
 // shard does report: NOT_IMPLEMENTED for a topic its delivery mode cannot serve,
-// and TOO_MANY_WHISPER_TOPICS when the socket reaches its cap of distinct topics,
-// which every joined topic receives.
+// and TOO_MANY_WHISPER_TOPICS when the socket has used its 256 whisper
+// authorizations (one per distinct topic it joins or sends to; a reconnect resets
+// them), which every joined topic receives. A listener that joins a topic this
+// socket already refused hears that refusal too.
 func (c *Client) WhisperSubscribe(topic string, listener WhisperHandler, onError ErrorHandler) Unsubscribe {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	id, refusal, refused := func() (int, SubscriptionError, bool) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
 
-	if c.whispers == nil {
-		// A literal-constructed Client has a nil map, as Subscribe allows for.
-		c.whispers = map[string][]whisperListener{}
-	}
-
-	c.nextWhisperID++
-	id := c.nextWhisperID
-	joining := len(c.whispers[topic]) == 0 || c.unjoined[topic]
-	c.whispers[topic] = append(c.whispers[topic], whisperListener{id: id, handle: listener, onError: onError})
-
-	// The join is written under the lock, in the order the listener state changes, so a leave cannot
-	// overtake it. A join that fails is retried by the next listener on the topic.
-	if joining && c.send != nil {
-		if c.send(BuildWhisperSubscribeFrame(topic)) != nil {
-			c.markUnjoined(topic)
-		} else {
-			delete(c.unjoined, topic)
+		if c.whispers == nil {
+			// A literal-constructed Client has a nil map, as Subscribe allows for.
+			c.whispers = map[string][]whisperListener{}
 		}
+
+		c.nextWhisperID++
+		id := c.nextWhisperID
+		joining := len(c.whispers[topic]) == 0 || c.unjoined[topic]
+		c.whispers[topic] = append(c.whispers[topic], whisperListener{id: id, handle: listener, onError: onError})
+
+		// The join is written under the lock, in the order the listener state changes, so a leave
+		// cannot overtake it. A join that fails is retried by the next listener on the topic.
+		if joining && c.send != nil {
+			if c.send(BuildWhisperSubscribeFrame(topic)) != nil {
+				c.markUnjoined(topic)
+			} else {
+				delete(c.unjoined, topic)
+				// The shard answers this join itself.
+				delete(c.whisperRefusals, topic)
+			}
+		}
+
+		refusal, refused := c.whisperRefusals[topic]
+
+		return id, refusal, refused
+	}()
+
+	// Outside the mutex, as every whisper onError runs.
+	if refused && onError != nil {
+		notifyWhisperRefused(onError, refusal)
 	}
 
 	return func() {
@@ -699,6 +720,7 @@ func (c *Client) WhisperSubscribe(topic string, listener WhisperHandler, onError
 
 		delete(c.whispers, topic)
 		delete(c.unjoined, topic)
+		delete(c.whisperRefusals, topic)
 
 		if c.send != nil {
 			_ = c.send(BuildWhisperUnsubscribeFrame(topic))
@@ -2163,7 +2185,7 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 
 		var whisperRefused []ErrorHandler
 		if frame["id"] == nil {
-			whisperRefused = c.whisperRefusedLocked(frame["topic"], subscriptionError.Code)
+			whisperRefused = c.whisperRefusedLocked(frame["topic"], subscriptionError)
 		}
 
 		c.mu.Unlock()
@@ -2264,13 +2286,22 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 
 // whisperRefusedLocked returns the onError handlers an id-less error frame reaches. Whisper frames
 // carry no id: a refusal names its topic, or, for the socket's topic cap, none, and then reaches
-// every topic. Other id-less errors are not whisper verdicts. Caller holds c.mu.
-func (c *Client) whisperRefusedLocked(topic any, code string) []ErrorHandler {
+// every topic. Other id-less errors are not whisper verdicts. A topic's refusal is kept for the
+// listeners that join it later; the cap refusal is not, being no verdict on one topic. Caller holds c.mu.
+func (c *Client) whisperRefusedLocked(topic any, refusal SubscriptionError) []ErrorHandler {
 	var listeners []whisperListener
 
 	if name, ok := topic.(string); ok {
 		listeners = c.whispers[name]
-	} else if code == "TOO_MANY_WHISPER_TOPICS" {
+
+		if len(listeners) > 0 && refusal.Code != "TOO_MANY_WHISPER_TOPICS" {
+			if c.whisperRefusals == nil {
+				c.whisperRefusals = map[string]SubscriptionError{}
+			}
+
+			c.whisperRefusals[name] = refusal
+		}
+	} else if refusal.Code == "TOO_MANY_WHISPER_TOPICS" {
 		for _, entries := range c.whispers {
 			listeners = append(listeners, entries...)
 		}

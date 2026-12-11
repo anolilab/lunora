@@ -209,6 +209,12 @@ public final class Client {
     /** The {@link #whisperSubscribe} listeners, per topic. Guarded by {@link #lock}. */
     private final Map<String, List<WhisperRegistration>> whisperListeners = new LinkedHashMap<>();
 
+    /**
+     * The refusal this socket gave each joined topic. A later listener on the topic sends no join
+     * of its own, so it would never hear the verdict without it. Guarded by {@link #lock}.
+     */
+    private final Map<String, SubscriptionError> whisperRefusals = new HashMap<>();
+
     /** The ephemeral admin ticket, sent as {@code ?token=} on the socket URL by {@link #wsUrl}. */
     private volatile Supplier<String> wsTicketProvider;
 
@@ -607,6 +613,8 @@ public final class Client {
             generation = ++this.attachGeneration;
             pendingRetries.clear();
             clearResubscribes();
+            // The rejoins below hear this socket's own verdicts.
+            whisperRefusals.clear();
             provider = wsTokenProvider;
             credential = credentialGeneration;
         }
@@ -673,6 +681,7 @@ public final class Client {
             pendingRetries.clear();
             clearResubscribes();
             discardRuns();
+            whisperRefusals.clear();
 
             if (closeCode != null && closeCode == CLOSE_TOKEN_EXPIRED) {
                 expired = true;
@@ -744,12 +753,18 @@ public final class Client {
      * {@link #whisperSubscribe(String, Consumer)}, with {@code onError} receiving the refusals the
      * shard reports for the topic. A denied join is silent; the refusals that do answer are {@code
      * NOT_IMPLEMENTED} for a topic the shard's delivery mode cannot serve, and {@code
-     * TOO_MANY_WHISPER_TOPICS} when the socket reaches its cap of distinct topics, which every
-     * joined topic receives. {@code onError} may be null.
+     * TOO_MANY_WHISPER_TOPICS} when the socket has used its 256 whisper authorizations (one per
+     * distinct topic it joins or sends to; a reconnect resets them), which every joined topic
+     * receives. A listener that joins a topic this socket already refused hears that refusal too.
+     * {@code onError} may be null.
+     *
+     * <p>A join whose write throws takes this registration with it before the exception propagates,
+     * so its {@code onError} hears nothing later.
      */
     public Runnable whisperSubscribe(
             String topic, Consumer<Object> listener, Consumer<SubscriptionError> onError) {
         WhisperRegistration registration = new WhisperRegistration(listener, onError);
+        SubscriptionError refusal;
 
         // The join goes out under the lock, in the order the listener state changes, so a leave
         // cannot overtake it. A join that fails is retried by the next listener on the topic.
@@ -764,10 +779,31 @@ public final class Client {
                 try {
                     sender.send(buildWhisperSubscribeFrame(topic));
                     unjoinedTopics.remove(topic);
+                    // The shard answers this join itself.
+                    whisperRefusals.remove(topic);
                 } catch (RuntimeException failure) {
-                    unjoinedTopics.add(topic);
+                    listeners.remove(registration);
+
+                    if (listeners.isEmpty()) {
+                        whisperListeners.remove(topic);
+                        unjoinedTopics.remove(topic);
+                        whisperRefusals.remove(topic);
+                    } else {
+                        unjoinedTopics.add(topic);
+                    }
+
                     throw failure;
                 }
+            }
+
+            refusal = whisperRefusals.get(topic);
+        }
+
+        if (refusal != null && onError != null) {
+            try {
+                onError.accept(refusal);
+            } catch (Exception ignored) {
+                // Isolated as on the frame path: a throwing onError must not fail the join.
             }
         }
 
@@ -800,21 +836,28 @@ public final class Client {
 
             whisperListeners.remove(topic);
             unjoinedTopics.remove(topic);
+            whisperRefusals.remove(topic);
         }
     }
 
     /**
      * Adds the {@code onError} handlers an id-less error frame reaches. Whisper frames carry no id:
      * a refusal names its topic, or, for the socket's topic cap, none, and then reaches every
-     * topic. Other id-less errors are not whisper verdicts. Caller holds {@link #lock}.
+     * topic. Other id-less errors are not whisper verdicts. A topic's refusal is kept for the
+     * listeners that join it later; the cap refusal is not, being no verdict on one topic. Caller
+     * holds {@link #lock}.
      */
     private void addWhisperRefusalHandlers(
-            Object topic, String code, List<Consumer<SubscriptionError>> handlers) {
+            Object topic, SubscriptionError error, List<Consumer<SubscriptionError>> handlers) {
         List<WhisperRegistration> refused = new ArrayList<>();
 
         if (topic instanceof String name) {
             refused.addAll(whisperListeners.getOrDefault(name, List.of()));
-        } else if ("TOO_MANY_WHISPER_TOPICS".equals(code)) {
+
+            if (!refused.isEmpty() && !"TOO_MANY_WHISPER_TOPICS".equals(error.code())) {
+                whisperRefusals.put(name, error);
+            }
+        } else if ("TOO_MANY_WHISPER_TOPICS".equals(error.code())) {
             whisperListeners.values().forEach(refused::addAll);
         }
 
@@ -2223,7 +2266,7 @@ public final class Client {
                     }
 
                     if (!frame.containsKey("id")) {
-                        addWhisperRefusalHandlers(frame.get("topic"), error.code(), refused);
+                        addWhisperRefusalHandlers(frame.get("topic"), error, refused);
                     }
                 }
 

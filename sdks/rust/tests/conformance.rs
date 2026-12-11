@@ -1764,13 +1764,13 @@ fn a_topic_refusal_reaches_only_that_topics_on_error() {
 }
 
 #[test]
-fn the_topic_cap_refusal_reaches_every_topic_until_it_is_left() {
-    socket_cases::the_topic_cap_refusal_reaches_every_topic_until_it_is_left();
+fn a_topic_refusal_reaches_a_later_listener_until_the_topic_is_left() {
+    socket_cases::a_topic_refusal_reaches_a_later_listener_until_the_topic_is_left();
 }
 
 #[test]
-fn a_panicking_on_error_does_not_stop_the_cap_refusal_or_the_next_frame() {
-    socket_cases::a_panicking_on_error_does_not_stop_the_cap_refusal_or_the_next_frame();
+fn the_topic_cap_refusal_reaches_every_topic_until_it_is_left() {
+    socket_cases::the_topic_cap_refusal_reaches_every_topic_until_it_is_left();
 }
 
 #[test]

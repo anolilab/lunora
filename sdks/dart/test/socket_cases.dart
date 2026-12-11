@@ -261,6 +261,76 @@ void caseTopicRefusalReachesOnlyThatTopicsOnError() {
   check(typingErrors.isEmpty, "a topic's refusal reaches no other topic's onError");
 }
 
+/// A listener joining a topic the shard already refused hears that refusal once,
+/// since it sends no join of its own, and leaving the topic forgets it.
+void caseTopicRefusalReachesALaterListenerUntilTheTopicIsLeft() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final firstErrors = <String?>[];
+  final secondErrors = <String?>[];
+  final rejoinedErrors = <String?>[];
+  final leaveFirst = client.whisperSubscribe('cursors', (_) {}, onError: (error) => firstErrors.add(error.code));
+
+  client.handleFrame(jsonEncode(<String, Object?>{
+    'code': 'NOT_IMPLEMENTED',
+    'error': <String, Object?>{'code': 'NOT_IMPLEMENTED', 'message': 'unsupported'},
+    'topic': 'cursors',
+    'type': 'error',
+  }));
+
+  final leaveSecond = client.whisperSubscribe('cursors', (_) {}, onError: (error) => secondErrors.add(error.code));
+
+  equals(canonical(firstErrors), canonical(<Object?>['NOT_IMPLEMENTED']), 'the first listener hears the refusal once');
+  equals(canonical(secondErrors), canonical(<Object?>['NOT_IMPLEMENTED']), 'a later listener hears the refusal the topic already got, once');
+
+  leaveFirst();
+  leaveSecond();
+
+  // The topic is joined afresh, so neither its first listener nor a later one hears the old verdict.
+  for (var i = 0; i < 2; i++) {
+    client.whisperSubscribe('cursors', (_) {}, onError: (error) => rejoinedErrors.add(error.code));
+  }
+
+  check(rejoinedErrors.isEmpty, 'a refusal is forgotten once its topic is left');
+}
+
+/// A join whose write throws takes its registration with it, so its `onError`
+/// never hears a later refusal.
+void caseFailedJoinTakesItsRegistrationWithIt() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final failedErrors = <String?>[];
+  final joinedErrors = <String?>[];
+  var failures = 1;
+
+  client.attachSocket((frame) {
+    if (frame['type'] == 'whisper_subscribe' && failures > 0) {
+      failures--;
+
+      throw StateError('socket closed');
+    }
+  });
+
+  var threw = false;
+
+  try {
+    client.whisperSubscribe('cursors', (_) {}, onError: (error) => failedErrors.add(error.code));
+  } on StateError {
+    threw = true;
+  }
+
+  check(threw, 'the failed join reaches the caller');
+  client
+    ..whisperSubscribe('cursors', (_) {}, onError: (error) => joinedErrors.add(error.code))
+    ..handleFrame(jsonEncode(<String, Object?>{
+      'code': 'NOT_IMPLEMENTED',
+      'error': <String, Object?>{'code': 'NOT_IMPLEMENTED', 'message': 'unsupported'},
+      'topic': 'cursors',
+      'type': 'error',
+    }));
+
+  check(failedErrors.isEmpty, "a failed join's onError is gone");
+  equals(canonical(joinedErrors), canonical(<Object?>['NOT_IMPLEMENTED']), "the joined listener's onError hears the refusal");
+}
+
 /// The topic-less cap refusal reaches every joined topic, a left topic's `onError`
 /// goes with it, and an id-less error that is not a whisper verdict reaches none.
 void caseTopicCapRefusalReachesEveryTopicUntilItIsLeft() {

@@ -450,6 +450,9 @@ module Lunora
       # Topic => [[listener id, listener, on_error]...], oldest first. A topic is present
       # exactly while it has a listener, and is joined with the server exactly then.
       @whispers = {}
+      # Topic => the refusal this socket gave it. A later listener on the topic sends
+      # no join of its own, so it would never hear the verdict without it.
+      @whisper_refusals = {}
       @next_listener_id = 0
       @mutex = Mutex.new
     end
@@ -482,6 +485,8 @@ module Lunora
         @attach_generation += 1
         @pending_retries.clear
         clear_resubscribes
+        # The rejoins below hear this socket's own verdicts.
+        @whisper_refusals.clear
         @socket_generation = @credential_generation
         [@attach_generation,
          Lunora.build_connect_frame(@client_id, context, token: @session_token, caps: [Delta::PAGE_DELTA_CAPABILITY])]
@@ -520,6 +525,7 @@ module Lunora
         @attach_generation += 1
         @pending_retries.clear
         clear_resubscribes
+        @whisper_refusals.clear
         expiry_notified_by_close?(close_code, reason)
       end
 
@@ -549,36 +555,35 @@ module Lunora
     #
     # A denied join is silent. +on_error+ receives, as a +SubscriptionError+, the
     # refusals the shard does report: NOT_IMPLEMENTED for a topic its delivery mode
-    # cannot serve, and TOO_MANY_WHISPER_TOPICS when the socket reaches its cap of
-    # distinct topics, which every joined topic receives.
+    # cannot serve, and TOO_MANY_WHISPER_TOPICS when the socket has used its 256
+    # whisper authorizations (one per distinct topic it joins or sends to; a
+    # reconnect resets them), which every joined topic receives. A listener that
+    # joins a topic this socket already refused hears that refusal too.
+    #
+    # A join whose send raises takes its listener with it before the error propagates.
     def whisper_subscribe(topic, on_error: nil, &listener)
       raise ArgumentError, "whisper_subscribe needs a block" if listener.nil?
 
       id = nil
+      refusal = nil
 
-      locked_send do
-        @next_listener_id += 1
-        id = @next_listener_id
-        joining = !@whispers.key?(topic)
-        (@whispers[topic] ||= []) << [id, listener, on_error]
-        Lunora.build_whisper_subscribe_frame(topic) if joining
-      end
-
-      lambda do
+      begin
         locked_send do
-          listeners = @whispers.fetch(topic, [])
-          next nil unless listeners.any? { |entry| entry.first == id }
-
-          remaining = listeners.reject { |entry| entry.first == id }
-          if remaining.empty?
-            @whispers.delete(topic)
-            Lunora.build_whisper_unsubscribe_frame(topic)
-          else
-            @whispers[topic] = remaining
-            nil
-          end
+          @next_listener_id += 1
+          id = @next_listener_id
+          joining = !@whispers.key?(topic)
+          (@whispers[topic] ||= []) << [id, listener, on_error]
+          refusal = @whisper_refusals[topic] unless joining
+          Lunora.build_whisper_subscribe_frame(topic) if joining
         end
+      rescue StandardError
+        @mutex.synchronize { leave_whisper_topic(topic, id) }
+        raise
       end
+
+      run_callbacks([-> { on_error.call(refusal) }]) if refusal && on_error
+
+      -> { locked_send { leave_whisper_topic(topic, id) } }
     end
 
     # Relay +data+ to the other members of +topic+. It is not queued: with no
@@ -1457,7 +1462,7 @@ module Lunora
       id = frame["id"]
 
       handlers = [@subscriptions[id]&.fetch(:on_error, nil), @shapes[id]&.fetch(:on_error, nil)]
-      handlers.concat(whisper_refused(frame["topic"], envelope["code"])) if id.nil?
+      handlers.concat(whisper_refused(frame["topic"], error)) if id.nil?
       handlers.compact.each do |handler|
         deferred << -> { handler.call(error) }
       end
@@ -1477,13 +1482,34 @@ module Lunora
       kind
     end
 
+    # Removes the listener +id+ from +topic+, forgetting the topic with its last
+    # listener. Returns the frame that leaves the topic when it was the last, else
+    # nil. Runs with the lock held.
+    def leave_whisper_topic(topic, id)
+      listeners = @whispers.fetch(topic, [])
+      return nil unless listeners.any? { |entry| entry.first == id }
+
+      remaining = listeners.reject { |entry| entry.first == id }
+      unless remaining.empty?
+        @whispers[topic] = remaining
+        return nil
+      end
+
+      @whispers.delete(topic)
+      @whisper_refusals.delete(topic)
+      Lunora.build_whisper_unsubscribe_frame(topic)
+    end
+
     # Whisper frames carry no id: a refusal names its topic, or, for the socket's
     # topic cap, none, and then reaches every topic. Other id-less errors are not
-    # whisper verdicts.
-    def whisper_refused(topic, code)
+    # whisper verdicts. A topic's refusal is kept for the listeners that join it
+    # later; the cap refusal is not, being no verdict on one topic.
+    def whisper_refused(topic, error)
       entries = if topic.is_a?(String)
-                  @whispers.fetch(topic, [])
-                elsif code == "TOO_MANY_WHISPER_TOPICS"
+                  @whispers.fetch(topic, []).tap do |listeners|
+                    @whisper_refusals[topic] = error unless listeners.empty? || error.code == "TOO_MANY_WHISPER_TOPICS"
+                  end
+                elsif error.code == "TOO_MANY_WHISPER_TOPICS"
                   @whispers.values.flatten(1)
                 else
                   []

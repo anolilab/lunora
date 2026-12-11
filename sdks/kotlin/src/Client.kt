@@ -603,6 +603,12 @@ class Client(
     /** Topics whose join write failed; the next listener on one of them sends the join again. Guarded by [lock]. */
     private val unjoinedTopics = mutableSetOf<String>()
 
+    /**
+     * The refusal this socket gave each joined topic. A later listener on the topic sends no join of its own,
+     * so it would never hear the verdict without it. Guarded by [lock].
+     */
+    private val whisperRefusals = mutableMapOf<String, SubscriptionError>()
+
     private class WhisperListener(val onValue: (WireValue) -> Unit, val onError: ((SubscriptionError) -> Unit)?)
 
     /** One token-expiry registration: its own object, so its handle removes only it. */
@@ -641,6 +647,8 @@ class Client(
             pendingRetries.clear()
             clearResubscribes()
             discardHeldRuns()
+            // The rejoins below hear this socket's own verdicts.
+            whisperRefusals.clear()
             Triple(++attachGeneration, credentialGeneration, wsToken)
         }
         val handle: FrameHandler = { raw -> handleFrame(raw, generation) }
@@ -692,6 +700,7 @@ class Client(
             pendingRetries.clear()
             clearResubscribes()
             discardHeldRuns()
+            whisperRefusals.clear()
 
             when {
                 closeCode == CLOSE_TOKEN_EXPIRED -> true
@@ -746,8 +755,12 @@ class Client(
     /**
      * [whisperSubscribe], with [onError] receiving the refusals the shard does report:
      * `NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and
-     * `TOO_MANY_WHISPER_TOPICS` when the socket reaches its cap of distinct topics,
-     * which every joined topic receives.
+     * `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper authorizations
+     * (one per distinct topic it joins or sends to; a reconnect resets them), which every
+     * joined topic receives. A listener that joins a topic this socket already refused
+     * hears that refusal too.
+     *
+     * A join whose write throws takes this listener with it before the exception propagates.
      *
      * [onError] has no default, so a two-argument call always resolves to the overload above.
      */
@@ -756,7 +769,7 @@ class Client(
 
         // The join goes out under the lock, in the order the listener state changes, so a leave cannot overtake
         // it. A join that fails is retried by the next listener on the topic.
-        synchronized(lock) {
+        val refusal = synchronized(lock) {
             val listeners = whisperTopics.getOrPut(topic) { mutableListOf() }
             val join = listeners.isEmpty() || topic in unjoinedTopics
 
@@ -768,10 +781,29 @@ class Client(
                 try {
                     socket(buildWhisperSubscribeFrame(topic))
                     unjoinedTopics.remove(topic)
+                    // The shard answers this join itself.
+                    whisperRefusals.remove(topic)
                 } catch (failure: Throwable) {
-                    unjoinedTopics.add(topic)
+                    listeners.remove(entry)
+
+                    if (listeners.isEmpty()) {
+                        forgetWhisperTopic(topic)
+                    } else {
+                        unjoinedTopics.add(topic)
+                    }
+
                     throw failure
                 }
+            }
+
+            whisperRefusals[topic]
+        }
+
+        if (refusal != null && onError != null) {
+            try {
+                onError(refusal)
+            } catch (failure: Exception) {
+                // Isolated as on the frame path: a throwing onError must not fail the join.
             }
         }
 
@@ -784,14 +816,20 @@ class Client(
                         // The unsubscribe goes out before the topic is forgotten, so a write that throws leaves the
                         // leave retryable: the membership is not stranded on the server.
                         send?.invoke(buildWhisperUnsubscribeFrame(topic))
-                        whisperTopics.remove(topic)
-                        unjoinedTopics.remove(topic)
+                        forgetWhisperTopic(topic)
                     } else {
                         listeners.remove(entry)
                     }
                 }
             }
         }
+    }
+
+    /** Caller holds [lock]. */
+    private fun forgetWhisperTopic(topic: String) {
+        whisperTopics.remove(topic)
+        unjoinedTopics.remove(topic)
+        whisperRefusals.remove(topic)
     }
 
     /**
@@ -837,12 +875,17 @@ class Client(
     /**
      * The `onError` handlers an id-less error frame reaches. Whisper frames carry no id: a refusal
      * names its topic, or, for the socket's topic cap, none, and then reaches every topic. Other
-     * id-less errors are not whisper verdicts. Caller holds [lock].
+     * id-less errors are not whisper verdicts. A topic's refusal is kept for the listeners that join it
+     * later; the cap refusal is not, being no verdict on one topic. Caller holds [lock].
      */
-    private fun whisperRefused(topic: Any?, code: String?): List<(SubscriptionError) -> Unit> {
+    private fun whisperRefused(topic: Any?, error: SubscriptionError): List<(SubscriptionError) -> Unit> {
+        if (topic is String && whisperTopics.containsKey(topic) && error.code != "TOO_MANY_WHISPER_TOPICS") {
+            whisperRefusals[topic] = error
+        }
+
         val listeners = when {
             topic is String -> whisperTopics[topic].orEmpty()
-            code == "TOO_MANY_WHISPER_TOPICS" -> whisperTopics.values.flatten()
+            error.code == "TOO_MANY_WHISPER_TOPICS" -> whisperTopics.values.flatten()
             else -> emptyList()
         }
 
@@ -1707,7 +1750,7 @@ class Client(
                         }
                     }
 
-                    val refused = if (frame.containsKey("id")) emptyList() else whisperRefused(frame["topic"], error.code)
+                    val refused = if (frame.containsKey("id")) emptyList() else whisperRefused(frame["topic"], error)
 
                     listOfNotNull(subscriptions[id]?.onError, shapes[id]?.onError) to refused
                 }

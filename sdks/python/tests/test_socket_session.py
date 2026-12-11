@@ -210,6 +210,47 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         self.assertEqual([(error.code, error.message) for error in cursor_errors], [("NOT_IMPLEMENTED", "unsupported")])
         self.assertEqual(typing_errors, [])
 
+    def test_a_topic_refusal_reaches_a_later_listener_until_the_topic_is_left(self):
+        client = _client()
+        first_errors: list = []
+        second_errors: list = []
+        rejoined_errors: list = []
+        leave_first = client.whisper_subscribe("cursors", lambda _value: None, first_errors.append)
+
+        client.handle_frame({"code": "NOT_IMPLEMENTED", "error": {"code": "NOT_IMPLEMENTED", "message": "unsupported"}, "topic": "cursors", "type": "error"})
+        # A second listener sends no join of its own, so it hears the verdict the topic already got.
+        leave_second = client.whisper_subscribe("cursors", lambda _value: None, second_errors.append)
+
+        self.assertEqual([error.code for error in first_errors], ["NOT_IMPLEMENTED"])
+        self.assertEqual([error.code for error in second_errors], ["NOT_IMPLEMENTED"])
+
+        leave_first()
+        leave_second()
+        # The topic is joined afresh, so neither its first listener nor a later one hears the old verdict.
+        client.whisper_subscribe("cursors", lambda _value: None, rejoined_errors.append)
+        client.whisper_subscribe("cursors", lambda _value: None, rejoined_errors.append)
+        self.assertEqual(rejoined_errors, [])
+
+    def test_a_join_that_raises_takes_its_registration_with_it(self):
+        client = _client()
+        failed_errors: list = []
+        joined_errors: list = []
+        failures = [OSError("socket closed")]
+
+        def send(frame: dict) -> None:
+            if frame["type"] == "whisper_subscribe" and failures:
+                raise failures.pop()
+
+        client.attach_socket(send)
+        with self.assertRaises(OSError):
+            client.whisper_subscribe("cursors", lambda _value: None, failed_errors.append)
+        client.whisper_subscribe("cursors", lambda _value: None, joined_errors.append)
+
+        client.handle_frame({"code": "NOT_IMPLEMENTED", "error": {"code": "NOT_IMPLEMENTED", "message": "unsupported"}, "topic": "cursors", "type": "error"})
+
+        self.assertEqual(failed_errors, [])
+        self.assertEqual([error.code for error in joined_errors], ["NOT_IMPLEMENTED"])
+
     def test_the_topic_cap_refusal_reaches_every_topic_until_it_is_left(self):
         client = _client()
         cursor_errors: list = []

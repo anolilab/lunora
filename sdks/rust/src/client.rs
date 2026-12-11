@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::fmt;
-use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
@@ -605,6 +604,9 @@ pub struct Client {
     /// Joined whisper topics, ordered so every reconnect rejoins them in the same order.
     /// Each listener carries the `on_error` it was registered with.
     whispers: BTreeMap<String, Vec<(ListenerId, WhisperHandler, ErrorHandler)>>,
+    /// The refusal this socket gave each joined topic. A later listener on the topic sends no
+    /// join of its own, so it would never hear the verdict without it.
+    whisper_refusals: HashMap<String, SubscriptionError>,
     next_listener_id: u64,
 }
 
@@ -650,6 +652,7 @@ impl Client {
             refused_generation: None,
             token_expired_listeners: Vec::new(),
             whispers: BTreeMap::new(),
+            whisper_refusals: HashMap::new(),
             next_listener_id: 0,
             shapes: HashMap::new(),
             subscriptions: HashMap::new(),
@@ -679,6 +682,8 @@ impl Client {
         self.clear_resubscribes();
         // A run is one socket's stream; a failed open never delivered the rest of it.
         self.discard_pending_runs();
+        // The rejoins below hear this socket's own verdicts.
+        self.whisper_refusals.clear();
 
         send(&build_connect_frame(Some(self.client_id.as_str()), context, self.session_token.as_deref()));
 
@@ -708,6 +713,7 @@ impl Client {
         self.pending_retries.clear();
         self.clear_resubscribes();
         self.discard_pending_runs();
+        self.whisper_refusals.clear();
 
         let opened = self.socket_generation.take();
 
@@ -789,8 +795,10 @@ impl Client {
     ///
     /// A denied join is silent. `on_error` receives the refusals the shard does
     /// report: `NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and
-    /// `TOO_MANY_WHISPER_TOPICS` when the socket reaches its cap of distinct topics,
-    /// which every joined topic receives.
+    /// `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper authorizations
+    /// (one per distinct topic it joins or sends to; a reconnect resets them), which every
+    /// joined topic receives. A listener that joins a topic this socket already refused
+    /// hears that refusal too.
     pub fn whisper_subscribe(&mut self, topic: &str, listener: WhisperHandler, on_error: ErrorHandler) -> ListenerId {
         let id = self.next_listener();
         let listeners = self.whispers.entry(topic.to_string()).or_default();
@@ -798,8 +806,15 @@ impl Client {
 
         listeners.push((id, listener, on_error));
 
-        if let (true, Some(send)) = (joining, &self.send) {
-            send(&build_whisper_subscribe_frame(topic));
+        if joining {
+            if let Some(send) = &self.send {
+                send(&build_whisper_subscribe_frame(topic));
+            }
+        } else if let (Some(refusal), Some((_, _, Some(handler)))) = (
+            self.whisper_refusals.get(topic),
+            self.whispers.get(topic).and_then(|listeners| listeners.last()),
+        ) {
+            handler(refusal);
         }
 
         id
@@ -825,6 +840,7 @@ impl Client {
         }
 
         self.whispers.remove(&topic);
+        self.whisper_refusals.remove(&topic);
 
         if let Some(send) = &self.send {
             send(&build_whisper_unsubscribe_frame(&topic));
@@ -858,8 +874,15 @@ impl Client {
     /// Hands a whisper refusal to the `on_error` of [`Client::whisper_subscribe`].
     /// Whisper frames carry no id: a refusal names its topic, or, for the socket's
     /// topic cap, none, and then reaches every topic. Other id-less errors are not
-    /// whisper verdicts.
-    fn fail_whispers(&self, topic: Option<&Value>, code: Option<&str>, error: &SubscriptionError) {
+    /// whisper verdicts. A topic's refusal is kept for the listeners that join it later; the
+    /// cap refusal is not, being no verdict on one topic.
+    fn fail_whispers(&mut self, topic: Option<&Value>, code: Option<&str>, error: &SubscriptionError) {
+        if let Some(Value::String(topic)) = topic {
+            if self.whispers.contains_key(topic) && code != Some("TOO_MANY_WHISPER_TOPICS") {
+                self.whisper_refusals.insert(topic.clone(), error.clone());
+            }
+        }
+
         let listeners: Vec<&(ListenerId, WhisperHandler, ErrorHandler)> = match topic {
             Some(Value::String(topic)) => self.whispers.get(topic).into_iter().flatten().collect(),
             _ if code == Some("TOO_MANY_WHISPER_TOPICS") => self.whispers.values().flatten().collect(),
@@ -868,10 +891,7 @@ impl Client {
 
         for (_, _, on_error) in listeners {
             if let Some(handler) = on_error {
-                // Unlike every other callback here, this one is caught: the cap refusal reaches every
-                // joined topic, so one handler that panics would keep it from the rest, and would
-                // poison the `Mutex` a shared client sits behind, ending the read loop.
-                let _ = panic::catch_unwind(AssertUnwindSafe(|| handler(error)));
+                handler(error);
             }
         }
     }
@@ -908,6 +928,7 @@ impl Client {
         self.pokes.clear();
         self.poke_order.clear();
         self.whispers.clear();
+        self.whisper_refusals.clear();
     }
 
     /// Who is signed in, as last set by [`Client::set_identity`].

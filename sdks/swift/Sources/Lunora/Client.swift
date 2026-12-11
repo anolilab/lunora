@@ -215,6 +215,9 @@ public final class LunoraClient {
     /// Topic to its listeners, oldest first. A topic is present exactly while it
     /// has a listener, and is joined with the server exactly then.
     private var whispers: [String: [(id: Int, listener: (Any) -> Void, onError: ((LunoraSubscriptionError) -> Void)?)]] = [:]
+    /// The refusal this socket gave each joined topic. A later listener on the topic
+    /// sends no join of its own, so it would never hear the verdict without it.
+    private var whisperRefusals: [String: LunoraSubscriptionError] = [:]
     private var nextListenerID = 0
 
     /// Internal rather than private: the offline-capable write path is an
@@ -507,6 +510,8 @@ public final class LunoraClient {
             clearResubscribesLocked()
             // A run cut off by a dropped or failed socket will be replayed in full.
             discardRunsLocked()
+            // The rejoins below hear this socket's own verdicts.
+            whisperRefusals.removeAll()
             sender(
                 LunoraClient.buildConnectFrame(
                     clientID: storedClientID, context: context, token: storedSessionToken, caps: [LunoraRowDelta.pageDeltaCapability]
@@ -538,6 +543,7 @@ public final class LunoraClient {
             pendingRetries.removeAll()
             clearResubscribesLocked()
             discardRunsLocked()
+            whisperRefusals.removeAll()
 
             return expiryNotifiedByCloseLocked(closeCode, reason)
         }
@@ -1394,8 +1400,10 @@ public final class LunoraClient {
 
     /// ``whisperSubscribe(_:_:)``, with `onError` receiving the refusals the shard does
     /// report: `NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and
-    /// `TOO_MANY_WHISPER_TOPICS` when the socket reaches its cap of distinct topics,
-    /// which every joined topic receives.
+    /// `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper authorizations
+    /// (one per distinct topic it joins or sends to; a reconnect resets them), which every
+    /// joined topic receives. A listener that joins a topic this socket already refused
+    /// hears that refusal too.
     ///
     /// `onError` has no default, so a two-argument call or a `whisperSubscribe(_:_:)`
     /// reference always means the overload above.
@@ -1404,7 +1412,7 @@ public final class LunoraClient {
         _ listener: @escaping (Any) -> Void,
         onError: ((LunoraSubscriptionError) -> Void)?
     ) -> LunoraUnsubscribe {
-        let id = withLock { () -> Int in
+        let (id, refusal) = withLock { () -> (Int, LunoraSubscriptionError?) in
             nextListenerID += 1
             let id = nextListenerID
             let joining = whispers[topic] == nil
@@ -1413,8 +1421,11 @@ public final class LunoraClient {
 
             if joining { send?(LunoraClient.buildWhisperSubscribeFrame(topic: topic)) }
 
-            return id
+            return (id, joining ? nil : whisperRefusals[topic])
         }
+
+        // Outside the lock, as every whisper onError runs.
+        if let refusal, let onError { onError(refusal) }
 
         return { [weak self] in
             guard let self else { return }
@@ -1426,6 +1437,7 @@ public final class LunoraClient {
                 guard self.whispers[topic]?.isEmpty == true else { return }
 
                 self.whispers.removeValue(forKey: topic)
+                self.whisperRefusals.removeValue(forKey: topic)
                 self.send?(LunoraClient.buildWhisperUnsubscribeFrame(topic: topic))
             }
         }
@@ -1464,13 +1476,17 @@ public final class LunoraClient {
 
     /// The `onError` handlers an id-less error frame reaches. Whisper frames carry no id: a
     /// refusal names its topic, or, for the socket's topic cap, none, and then reaches every
-    /// topic. Other id-less errors are not whisper verdicts. Caller holds the lock.
-    private func whisperRefusedLocked(topic: Any?, code: String?) -> [(LunoraSubscriptionError) -> Void] {
+    /// topic. Other id-less errors are not whisper verdicts. A topic's refusal is kept for the
+    /// listeners that join it later; the cap refusal is not, being no verdict on one topic.
+    /// Caller holds the lock.
+    private func whisperRefusedLocked(topic: Any?, error: LunoraSubscriptionError) -> [(LunoraSubscriptionError) -> Void] {
         if let topic = topic as? String {
+            if whispers[topic] != nil, error.code != "TOO_MANY_WHISPER_TOPICS" { whisperRefusals[topic] = error }
+
             return whispers[topic]?.compactMap { $0.onError } ?? []
         }
 
-        guard code == "TOO_MANY_WHISPER_TOPICS" else { return [] }
+        guard error.code == "TOO_MANY_WHISPER_TOPICS" else { return [] }
 
         return whispers.values.flatMap { $0.compactMap { $0.onError } }
     }
@@ -1705,7 +1721,7 @@ public final class LunoraClient {
                 message: frame["message"] as? String ?? envelope["message"] as? String ?? "subscription error"
             )
             let handlers = withLock { () -> [(LunoraSubscriptionError) -> Void] in
-                guard let id else { return whisperRefusedLocked(topic: frame["topic"], code: error.code) }
+                guard let id else { return whisperRefusedLocked(topic: frame["topic"], error: error) }
 
                 if subscriptions[id] != nil {
                     // A late frame from a detached or closed socket must not arm a retry no

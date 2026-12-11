@@ -27,6 +27,8 @@ final class SocketSessionTest {
         whisperTopicsRejoinAfterReconnect();
         closedRoomRefusesSends();
         topicRefusalReachesOnlyThatTopicsOnError();
+        topicRefusalReachesALaterListenerUntilTheTopicIsLeft();
+        failedJoinTakesItsRegistrationWithIt();
         topicCapRefusalReachesEveryTopicUntilItIsLeft();
         throwingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame();
         failedUnsubscribeCanBeRetried();
@@ -439,6 +441,89 @@ final class SocketSessionTest {
                         List.of(new Client.SubscriptionError("NOT_IMPLEMENTED", "unsupported"))),
                 "a topic's refusal must reach that topic's onError, got " + cursorErrors);
         check(typingErrors.isEmpty(), "a topic's refusal must reach no other topic's onError");
+    }
+
+    /**
+     * A listener joining a topic the shard already refused hears that refusal once, since it sends
+     * no join of its own, and leaving the topic forgets it.
+     */
+    private static void topicRefusalReachesALaterListenerUntilTheTopicIsLeft() {
+        Client client = new Client("https://app.example", null);
+        List<String> firstErrors = new ArrayList<>();
+        List<String> secondErrors = new ArrayList<>();
+        List<String> rejoinedErrors = new ArrayList<>();
+
+        Runnable leaveFirst =
+                client.whisperSubscribe(
+                        "cursors", value -> {}, error -> firstErrors.add(error.code()));
+        client.handleFrame(
+                "{\"code\":\"NOT_IMPLEMENTED\",\"error\":{\"code\":\"NOT_IMPLEMENTED\","
+                        + "\"message\":\"unsupported\"},\"topic\":\"cursors\",\"type\":\"error\"}");
+        Runnable leaveSecond =
+                client.whisperSubscribe(
+                        "cursors", value -> {}, error -> secondErrors.add(error.code()));
+
+        check(
+                firstErrors.equals(List.of("NOT_IMPLEMENTED"))
+                        && secondErrors.equals(List.of("NOT_IMPLEMENTED")),
+                "a later listener must hear the topic's refusal once, as the first did, got "
+                        + firstErrors
+                        + " and "
+                        + secondErrors);
+
+        leaveFirst.run();
+        leaveSecond.run();
+
+        // The topic is joined afresh, so neither its first listener nor a later one hears the old
+        // verdict.
+        for (int i = 0; i < 2; i++) {
+            client.whisperSubscribe(
+                    "cursors", value -> {}, error -> rejoinedErrors.add(error.code()));
+        }
+
+        check(
+                rejoinedErrors.isEmpty(),
+                "a refusal must be forgotten once its topic is left, got " + rejoinedErrors);
+    }
+
+    /**
+     * A join whose write throws takes its registration with it, so its {@code onError} never hears
+     * a later refusal.
+     */
+    private static void failedJoinTakesItsRegistrationWithIt() {
+        Client client = new Client("https://app.example", null);
+        List<String> failedErrors = new ArrayList<>();
+        List<String> joinedErrors = new ArrayList<>();
+        int[] failures = {1};
+
+        client.clientId = "client-test";
+        client.attachSocket(
+                frame -> {
+                    if ("whisper_subscribe".equals(frame.get("type")) && failures[0]-- > 0) {
+                        throw new IllegalStateException("socket closed");
+                    }
+                },
+                null);
+
+        boolean threw = false;
+
+        try {
+            client.whisperSubscribe(
+                    "cursors", value -> {}, error -> failedErrors.add(error.code()));
+        } catch (IllegalStateException expected) {
+            threw = true;
+        }
+
+        check(threw, "a failed join must reach the caller");
+        client.whisperSubscribe("cursors", value -> {}, error -> joinedErrors.add(error.code()));
+        client.handleFrame(
+                "{\"code\":\"NOT_IMPLEMENTED\",\"error\":{\"code\":\"NOT_IMPLEMENTED\","
+                        + "\"message\":\"unsupported\"},\"topic\":\"cursors\",\"type\":\"error\"}");
+
+        check(failedErrors.isEmpty(), "a failed join's onError must be gone, got " + failedErrors);
+        check(
+                joinedErrors.equals(List.of("NOT_IMPLEMENTED")),
+                "the joined listener's onError must hear the refusal, got " + joinedErrors);
     }
 
     /**

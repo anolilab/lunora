@@ -497,6 +497,9 @@ class LunoraClient:
         self._token_expired_listeners: list[Callable[[], None]] = []
         #: One registration per ``whisper_subscribe`` call, per joined topic.
         self._whisper_listeners: dict[str, list[_WhisperRegistration]] = {}
+        #: The topic refusal this socket gave each joined topic. A later listener on the topic sends no
+        #: join of its own, so it would never hear the verdict without it.
+        self._whisper_refusals: dict[str, SubscriptionError] = {}
         #: Admin ticket, the only WS credential that rides ``?token=``.
         self.ws_ticket = ws_ticket
         #: Minted PER INSTANCE when not given, from the same helper that mints
@@ -594,6 +597,8 @@ class LunoraClient:
             self._socket_generation = generation
             self._pending_retries.clear()
             self._clear_resubscribes()
+            # The rejoins below hear this socket's own verdicts.
+            self._whisper_refusals.clear()
             # `connect` goes out before the sender is visible, so no frame another thread
             # produces can reach the server ahead of it.
             self._send = None
@@ -642,6 +647,7 @@ class LunoraClient:
             self._attach_generation += 1
             self._pending_retries.clear()
             self._clear_resubscribes()
+            self._whisper_refusals.clear()
             # The cursor never moved for a held run, so the next resend replays it whole.
             for sub in self._subs.values():
                 sub.discard_run()
@@ -698,8 +704,12 @@ class LunoraClient:
 
         A denied join is silent. ``on_error`` receives the refusals the shard does report:
         ``NOT_IMPLEMENTED`` for a topic its delivery mode cannot serve, and
-        ``TOO_MANY_WHISPER_TOPICS`` when the socket reaches its cap of distinct topics, which
-        every topic on the socket receives.
+        ``TOO_MANY_WHISPER_TOPICS`` when the socket has used its 256 whisper authorizations
+        (one per distinct topic it joins or sends to; a reconnect resets them), which every
+        joined topic receives. A listener that joins a topic this socket already refused hears
+        that refusal too.
+
+        A join that raises takes its registration with it before the error propagates.
         """
 
         registration = _WhisperRegistration(listener, on_error)
@@ -710,28 +720,45 @@ class LunoraClient:
                 listeners = self._whisper_listeners[topic] = []
             listeners.append(registration)
             sender = self._send
+            refusal = None if joining else self._whisper_refusals.get(topic)
         if joining and sender is not None:
-            sender(build_whisper_subscribe_frame(topic))
+            try:
+                sender(build_whisper_subscribe_frame(topic))
+            except BaseException:
+                with self._lock:
+                    self._drop_whisper_registration(topic, registration)
+                raise
+        if refusal is not None and on_error is not None:
+            _run_callbacks([partial(on_error, refusal)], "whisper error callback")
 
         registered = [True]
 
         def unsubscribe() -> None:
             with self._lock:
-                listeners = self._whisper_listeners.get(topic)
-                if not registered[0] or listeners is None:
+                if not registered[0] or topic not in self._whisper_listeners:
                     return
                 registered[0] = False
-                # By identity, never list.remove: that calls the callbacks' own __eq__ under the
-                # lock, and two equal callbacks would let one subscription remove the other's.
-                listeners[:] = [entry for entry in listeners if entry is not registration]
-                leaving = not listeners
-                if leaving:
-                    del self._whisper_listeners[topic]
+                leaving = self._drop_whisper_registration(topic, registration)
                 sender = self._send
             if leaving and sender is not None:
                 sender(build_whisper_unsubscribe_frame(topic))
 
         return unsubscribe
+
+    def _drop_whisper_registration(self, topic: str, registration: _WhisperRegistration) -> bool:
+        """Remove exactly ``registration``; ``True`` when it was the topic's last. Runs with the lock held."""
+
+        listeners = self._whisper_listeners.get(topic)
+        if listeners is None:
+            return False
+        # By identity, never list.remove: that calls the callbacks' own __eq__ under the
+        # lock, and two equal callbacks would let one subscription remove the other's.
+        listeners[:] = [entry for entry in listeners if entry is not registration]
+        if listeners:
+            return False
+        del self._whisper_listeners[topic]
+        self._whisper_refusals.pop(topic, None)
+        return True
 
     def whisper(self, topic: str, data: Any) -> bool:
         """Relay ``data`` to the other members of ``topic``; ``False`` when no socket is attached.
@@ -1691,15 +1718,19 @@ class LunoraClient:
             # A hint-less error is how the server ends a subscription, so a retry an earlier hint scheduled is cancelled.
             self._pending_retries.pop(sub_id, None)
         if frame.get("id") is None:
-            deferred.extend(partial(cb, error) for cb in self._whisper_refused(frame.get("topic"), code))
+            deferred.extend(partial(cb, error) for cb in self._whisper_refused(frame.get("topic"), error))
         return {"kind": "error", "id": sub_id, "code": code, "message": message}
 
-    def _whisper_refused(self, topic: Any, code: Optional[str]) -> list[ErrorCallback]:
+    def _whisper_refused(self, topic: Any, error: SubscriptionError) -> list[ErrorCallback]:
         # Whisper frames carry no id: a refusal names its topic, or, for the socket's topic cap, none,
-        # and then reaches every topic. Other id-less errors are not whisper verdicts.
+        # and then reaches every topic. Other id-less errors are not whisper verdicts. A topic's
+        # refusal is kept for the listeners that join it later; the cap refusal is not, being no
+        # verdict on one topic.
         if isinstance(topic, str):
             refused = self._whisper_listeners.get(topic, [])
-        elif code == "TOO_MANY_WHISPER_TOPICS":
+            if refused and error.code != "TOO_MANY_WHISPER_TOPICS":
+                self._whisper_refusals[topic] = error
+        elif error.code == "TOO_MANY_WHISPER_TOPICS":
             refused = [entry for entries in self._whisper_listeners.values() for entry in entries]
         else:
             refused = []

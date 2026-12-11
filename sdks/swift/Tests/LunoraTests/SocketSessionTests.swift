@@ -277,6 +277,33 @@ extension ConformanceTests {
         XCTAssertTrue(typingErrors.isEmpty, "a topic's refusal reaches no other topic")
     }
 
+    func testATopicRefusalReachesALaterListenerUntilTheTopicIsLeft() throws {
+        let client = LunoraClient(url: "https://app.example")
+        var firstErrors: [String?] = []
+        var secondErrors: [String?] = []
+        var rejoinedErrors: [String?] = []
+        let ignore: (Any) -> Void = { _ in }
+
+        let leaveFirst = client.whisperSubscribe("cursors", ignore) { firstErrors.append($0.code) }
+        client.handleFrame(
+            #"{"code":"NOT_IMPLEMENTED","error":{"code":"NOT_IMPLEMENTED","message":"unsupported"},"topic":"cursors","type":"error"}"#
+        )
+        // A second listener sends no join of its own, so it hears the verdict the topic already got.
+        let leaveSecond = client.whisperSubscribe("cursors", ignore) { secondErrors.append($0.code) }
+
+        XCTAssertEqual(firstErrors, ["NOT_IMPLEMENTED"])
+        XCTAssertEqual(secondErrors, ["NOT_IMPLEMENTED"], "a later listener hears the topic's refusal once")
+
+        leaveFirst()
+        leaveSecond()
+        // The topic is joined afresh, so neither its first listener nor a later one hears the old verdict.
+        for _ in 0..<2 {
+            _ = client.whisperSubscribe("cursors", ignore) { rejoinedErrors.append($0.code) }
+        }
+
+        XCTAssertTrue(rejoinedErrors.isEmpty, "a refusal is forgotten once its topic is left")
+    }
+
     func testTheTopicCapRefusalReachesEveryTopicUntilItIsLeft() throws {
         let client = LunoraClient(url: "https://app.example")
         var cursorErrors: [String?] = []

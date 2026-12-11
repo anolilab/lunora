@@ -677,6 +677,71 @@ private fun topicRefusalReachesOnlyThatTopicsOnError() {
     check(typingErrors.isEmpty(), "a topic's refusal must reach no other topic's onError")
 }
 
+private fun topicRefusalReachesALaterListenerUntilTheTopicIsLeft() {
+    val client = Client("https://app.example")
+    val firstErrors = mutableListOf<String?>()
+    val secondErrors = mutableListOf<String?>()
+    val rejoinedErrors = mutableListOf<String?>()
+    val refusal = mapOf(
+        "code" to "NOT_IMPLEMENTED",
+        "error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"),
+        "topic" to "cursors",
+        "type" to "error",
+    )
+
+    val leaveFirst = client.whisperSubscribe("cursors", onError = { firstErrors.add(it.code) }) { }
+    client.handleFrame(Json.write(refusal))
+    // A second listener sends no join of its own, so it hears the verdict the topic already got.
+    val leaveSecond = client.whisperSubscribe("cursors", onError = { secondErrors.add(it.code) }) { }
+
+    check(
+        firstErrors == listOf("NOT_IMPLEMENTED") && secondErrors == listOf("NOT_IMPLEMENTED"),
+        "a later listener must hear the topic's refusal once, as the first did, got $firstErrors and $secondErrors",
+    )
+
+    leaveFirst()
+    leaveSecond()
+    // The topic is joined afresh, so neither its first listener nor a later one hears the old verdict.
+    repeat(2) { client.whisperSubscribe("cursors", onError = { rejoinedErrors.add(it.code) }) { } }
+
+    check(rejoinedErrors.isEmpty(), "a refusal must be forgotten once its topic is left, got $rejoinedErrors")
+}
+
+private fun failedJoinTakesItsListenerWithIt() {
+    val client = Client("https://app.example")
+    val failedErrors = mutableListOf<String?>()
+    val joinedErrors = mutableListOf<String?>()
+    var failures = 1
+
+    client.attachSocket { frame ->
+        if (frame["type"] == "whisper_subscribe" && failures-- > 0) throw IllegalStateException("socket closed")
+    }
+
+    val threw =
+        try {
+            client.whisperSubscribe("cursors", onError = { failedErrors.add(it.code) }) { }
+            false
+        } catch (expected: IllegalStateException) {
+            true
+        }
+
+    check(threw, "a failed join must reach the caller")
+    client.whisperSubscribe("cursors", onError = { joinedErrors.add(it.code) }) { }
+    client.handleFrame(
+        Json.write(
+            mapOf(
+                "code" to "NOT_IMPLEMENTED",
+                "error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"),
+                "topic" to "cursors",
+                "type" to "error",
+            ),
+        ),
+    )
+
+    check(failedErrors.isEmpty(), "a failed join's onError must be gone, got $failedErrors")
+    check(joinedErrors == listOf("NOT_IMPLEMENTED"), "the joined listener's onError must hear the refusal, got $joinedErrors")
+}
+
 private fun topicCapRefusalReachesEveryTopicUntilItIsLeft() {
     val client = Client("https://app.example")
     val cursorErrors = mutableListOf<String?>()
@@ -1899,6 +1964,8 @@ fun main() {
     whisperTopicsRejoinAfterReconnect()
     closedRoomRefusesSends()
     topicRefusalReachesOnlyThatTopicsOnError()
+    topicRefusalReachesALaterListenerUntilTheTopicIsLeft()
+    failedJoinTakesItsListenerWithIt()
     topicCapRefusalReachesEveryTopicUntilItIsLeft()
     throwingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame()
     twoArgumentWhisperFormsTakeTheListenerPositionally()
