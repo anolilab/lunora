@@ -1973,8 +1973,8 @@ tables it references. A required foreign key with no row to point at fails the
 run with the column named; `--allow-orphans` gives it a dangling id instead.
 `--batch-size` (default 500) sets rows per HTTP request.
 A non-local worker is chosen by `--url`, with or without `--prod`, or by `--prod`
-with a production link. Inserting into one prompts, and a run without a terminal
-must pass `--yes`; prefer `LUNORA_ADMIN_TOKEN` over `--token`, which is
+with a production link. Inserting into one prompts in a terminal unless `--yes`
+is passed, and a run without a terminal must pass `--yes`; prefer `LUNORA_ADMIN_TOKEN` over `--token`, which is
 visible to other local processes through the process table. See
 [@lunora/seed](/docs/packages/seed) for using the same generator inside tests.
 

@@ -333,7 +333,7 @@ describe("lunora backup", () => {
     });
 
     it("restore --prod with no Worker url checks the snapshot first, then names --url and lunora link", async () => {
-        expect.assertions(4);
+        expect.assertions(5);
 
         const { logger } = capturingLogger();
         const created = await runBackupCommand({
@@ -346,11 +346,13 @@ describe("lunora backup", () => {
             url: "http://localhost:8787",
         });
 
-        const missingTarget = await runBackupCommand({ cwd: workDir, logger, prod: true, subcommand: "restore", token: "t" });
+        const targetless = capturingLogger();
+        const missingTarget = await runBackupCommand({ cwd: workDir, logger: targetless.logger, prod: true, subcommand: "restore", token: "t" });
         const unknown = await runBackupCommand({ cwd: workDir, logger, prod: true, subcommand: "restore", target: "no-such-backup", token: "t" });
         const noWorker = await runBackupCommand({ cwd: workDir, logger, prod: true, subcommand: "restore", target: created.entry?.id, token: "t" });
 
         expect(missingTarget.code).toBe(EXIT_CODE.USAGE);
+        expect(targetless.logs.join("\n")).toContain("restore requires a backup id or file path");
         expect(unknown.code).toBe(EXIT_CODE.NOT_FOUND);
         expect(noWorker.code).toBe(EXIT_CODE.USAGE);
         expect(noWorker.error).toContain("--prod needs --url or a project linked to production with `lunora link`");
