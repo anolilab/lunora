@@ -1105,7 +1105,7 @@ export const backfillReadBy = defineMigration({
 
             expect(result.code).toBe(EXIT_CODE.USAGE);
             expect(calls).toHaveLength(0);
-            expect(errors.join("\n")).toContain("--prod requires an explicit --url");
+            expect(errors.join("\n")).toContain("--prod needs --url or a project linked to production");
         });
 
         it("refuses up against a remote --url without --yes even when --prod is not passed", async () => {

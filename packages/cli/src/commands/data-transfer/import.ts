@@ -3,7 +3,7 @@
  * POST batches to `POST /_lunora/admin/import`.
  *
  * Authentication mirrors `vis migrate`: an admin bearer via `--token` or
- * `LUNORA_ADMIN_TOKEN`. `--prod` (with an explicit `--url`) is the guardrail
+ * `LUNORA_ADMIN_TOKEN`. `--prod` (with `--url` or a production link) is the guardrail
  * against accidentally targeting localhost in production scripts.
  */
 import { createReadStream } from "node:fs";
@@ -71,7 +71,10 @@ interface ImportCommandOptions {
      * anything else a user might point at.
      */
     from?: ImportSourceName;
+
     logger: Logger;
+    /** Logged when `prod` is set with no `url`. The CLI names `--url` and `lunora link`; other callers get the bare refusal. */
+    missingUrlHint?: string;
 
     /** How the rows the target already holds are treated. Defaults to `append`; see {@link ImportMode}. */
     mode?: ImportMode;
@@ -185,9 +188,15 @@ interface ImportRequest {
  * different buckets (a flag combination is usage, a missing bearer is auth), and
  * a bare `undefined` left the caller unable to tell them apart.
  */
+const IMPORT_MISSING_URL = "--prod needs a Worker url (refusing to import to the implicit localhost worker)";
+
+/** The result's error for a refused request: a missing --prod url keeps the caller's hint. */
+const importRefusalError = (options: ImportCommandOptions): string =>
+    options.prod && options.url === undefined ? (options.missingUrlHint ?? IMPORT_MISSING_URL) : "import: could not resolve the worker URL and admin token";
+
 const resolveImportRequest = async (options: ImportCommandOptions): Promise<ImportRequest | Refusal> => {
     if (options.prod && options.url === undefined) {
-        options.logger.error("--prod requires an explicit --url (refusing to import to the implicit localhost worker)");
+        options.logger.error(options.missingUrlHint ?? IMPORT_MISSING_URL);
 
         return { refused: EXIT_CODE.USAGE };
     }
@@ -1259,7 +1268,7 @@ const runImportCommand = async (options: ImportCommandOptions): Promise<ImportCo
 
     if (isRefusal(request)) {
         // `resolveImportRequest` logged the reason; its code says which kind.
-        return { body: undefined, code: request.refused, error: "import: could not resolve the worker URL and admin token", inserted: 0 };
+        return { body: undefined, code: request.refused, error: importRefusalError(options), inserted: 0 };
     }
 
     const { baseUrl, fetchImpl, token } = request;

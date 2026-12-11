@@ -64,7 +64,12 @@ const migrateCommand: Command = {
         OUTPUT_FORMAT_OPTION,
         { description: "Rows per batch for a data migration", name: "batch-size", type: Number },
         { description: "Cap batches processed this run (maps to the runner's maxBatches)", name: "steps", type: Number },
-        { description: "Target production — requires an explicit --url", name: "prod", type: Boolean },
+        {
+            description:
+                "Target production for apply/status/up/down: --url, else the production link from `lunora link` (unscoped or --env production). Backend copies never use the link: they need two distinct URLs from --from-url, --to-url, or --url for one side",
+            name: "prod",
+            type: Boolean,
+        },
         { description: "Worker URL (default http://localhost:8787)", name: "url", type: String },
         {
             description: "Admin bearer token (prefer LUNORA_ADMIN_TOKEN; --token is visible to other local processes via the process table)",

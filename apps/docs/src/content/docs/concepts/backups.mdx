@@ -38,8 +38,11 @@ process table.
 
 Two separate guardrails apply to the target, and neither is `--prod` on its own:
 
-- `--prod` requires an explicit `--url`. It never _grants_ a remote target and
-  never _gates_ one — a `--url https://…` is accepted with or without it.
+- For a command that talks to a Worker, `--prod` without `--url` targets the
+  production link from `lunora link` (unscoped or `--env production`) and fails
+  when there is none. It never _gates_ a remote target — a `--url https://…` is
+  accepted with or without it. `backup list` without `--bucket` reads the local
+  snapshot directory whatever `--prod` says; pass `--bucket` to list R2.
 - A non-loopback `--url` must be `https:`, so the admin bearer is never sent in
   the clear.
 

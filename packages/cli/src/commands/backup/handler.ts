@@ -153,6 +153,19 @@ interface BackupCommandResult extends CommandResult<BackupCommandData> {
     restored?: number;
 }
 
+/** Refuse `--prod` with no Worker url. create and restore reach a Worker even for a local directory, and every verb does for a bucket. */
+const refuseMissingWorker = (options: BackupCommandOptions): BackupCommandResult | undefined => {
+    if (options.prod !== true || options.url !== undefined) {
+        return undefined;
+    }
+
+    const error = "--prod needs --url or a project linked to production with `lunora link` (refusing to target the implicit localhost worker)";
+
+    options.logger.error(error);
+
+    return { code: EXIT_CODE.USAGE, error };
+};
+
 /**
  * Export every selected table and land the snapshot at `destination`. The
  * export itself is destination-blind — it always streams NDJSON to a local
@@ -162,6 +175,12 @@ interface BackupCommandResult extends CommandResult<BackupCommandData> {
  * that is not there.
  */
 const runBackupCreate = async (options: BackupCommandOptions, destination: BackupDestination): Promise<BackupCommandResult> => {
+    const refused = refuseMissingWorker(options);
+
+    if (refused !== undefined) {
+        return refused;
+    }
+
     const id = (options.now ?? (() => new Date()))().toISOString();
     const staged = await destination.stage(id);
 
@@ -267,13 +286,34 @@ const runBackupList = async (options: BackupCommandOptions, destination: BackupD
     return { code: 0, entries: manifest };
 };
 
+const refuseRestoreWithoutTarget = (logger: BackupCommandOptions["logger"]): BackupCommandResult => {
+    logger.error("restore requires a backup id or file path. Usage: lunora backup restore <id|file>");
+
+    return { code: EXIT_CODE.USAGE };
+};
+
+/**
+ * An R2 bucket is reached through the Worker, so even a listing needs one; the hint goes in the result too.
+ * With --dir as well, the destination conflict is the error to report, and a restore with no backup named
+ * gets that answer first, as it does with --dir.
+ */
+const refuseUnreachableBucket = (options: BackupCommandOptions): BackupCommandResult | undefined => {
+    if (options.bucket === undefined || options.dir !== undefined) {
+        return undefined;
+    }
+
+    if (options.subcommand === "restore" && (options.target ?? "") === "") {
+        return refuseRestoreWithoutTarget(options.logger);
+    }
+
+    return refuseMissingWorker(options);
+};
+
 const runBackupRestore = async (options: BackupCommandOptions, destination: BackupDestination): Promise<BackupCommandResult> => {
     const { target } = options;
 
     if (target === undefined || target.length === 0) {
-        options.logger.error("restore requires a backup id or file path. Usage: lunora backup restore <id|file>");
-
-        return { code: EXIT_CODE.USAGE };
+        return refuseRestoreWithoutTarget(options.logger);
     }
 
     // Resolve the target: a manifest id maps to its recorded file; otherwise
@@ -295,6 +335,13 @@ const runBackupRestore = async (options: BackupCommandOptions, destination: Back
             if (failure !== undefined) {
                 return failure;
             }
+        }
+
+        // After the snapshot checks, so a missing id or file gets its own answer first.
+        const refused = refuseMissingWorker(options);
+
+        if (refused !== undefined) {
+            return refused;
         }
 
         const result = await runImportCommand({
@@ -345,7 +392,7 @@ interface PitrRequest {
 /** Validate the guards and resolve the token / URL / fetch for a `pitr` call. Logs and returns `undefined` on any failure. */
 const resolvePitrRequest = (options: BackupCommandOptions): PitrRequest | Refusal => {
     if (options.prod && options.url === undefined) {
-        options.logger.error("--prod requires an explicit --url (refusing to target the implicit localhost worker)");
+        options.logger.error("--prod needs --url or a project linked to production with `lunora link` (refusing to target the implicit localhost worker)");
 
         return { refused: EXIT_CODE.USAGE };
     }
@@ -465,12 +512,6 @@ const resolveDestination = (options: BackupCommandOptions, cwd: string): BackupD
         return { refused: EXIT_CODE.USAGE };
     }
 
-    if (options.prod === true && options.url === undefined) {
-        options.logger.error("--prod requires an explicit --url (refusing to target the implicit localhost worker)");
-
-        return { refused: EXIT_CODE.USAGE };
-    }
-
     const baseUrl = resolveAdminBaseUrl(options.url, options.logger, options.cwd);
 
     if (baseUrl === undefined) {
@@ -523,7 +564,7 @@ const resolveBackupAdminRequest = (options: BackupCommandOptions): { baseUrl: st
     }
 
     if (options.prod === true && options.url === undefined) {
-        options.logger.error("--prod requires an explicit --url (refusing to target the implicit localhost worker)");
+        options.logger.error("--prod needs --url or a project linked to production with `lunora link` (refusing to target the implicit localhost worker)");
 
         return { refused: EXIT_CODE.USAGE };
     }
@@ -755,6 +796,12 @@ const dispatchBackupSubcommand = async (options: BackupCommandOptions, cwd: stri
 
         if (options.subcommand === "prune") {
             return await runBackupPrune(options);
+        }
+
+        const unreachable = refuseUnreachableBucket(options);
+
+        if (unreachable !== undefined) {
+            return unreachable;
         }
 
         const destination = resolveDestination(options, cwd);

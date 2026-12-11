@@ -26,7 +26,7 @@ const insightsCommand: Command = {
         { description: "Explicit shard key (defaults to the root shard)", name: "shard", type: String },
         { description: "Max rows per section (default 10)", name: "limit", type: String },
         OUTPUT_FORMAT_OPTION,
-        { description: "Target production — requires an explicit --url", name: "prod", type: Boolean },
+        { description: "Target production: --url, else the production link from `lunora link` (unscoped or --env production)", name: "prod", type: Boolean },
         { description: "Worker URL (default http://localhost:8787)", name: "url", type: String },
         { description: "Admin bearer token (or LUNORA_ADMIN_TOKEN)", name: "token", type: String },
     ],

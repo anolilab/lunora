@@ -2,7 +2,7 @@
  * `lunora export` — stream the worker's NDJSON dump to stdout or a file.
  *
  * Authentication mirrors `vis migrate`: an admin bearer via `--token` or
- * `LUNORA_ADMIN_TOKEN`. `--prod` (with an explicit `--url`) is the guardrail
+ * `LUNORA_ADMIN_TOKEN`. `--prod` (with `--url` or a production link) is the guardrail
  * against accidentally targeting localhost in production scripts.
  */
 import { randomUUID } from "node:crypto";
@@ -31,7 +31,10 @@ interface ExportCommandOptions {
      * (or none) stdout already carries the NDJSON stream.
      */
     format?: OutputFormat;
+
     logger: Logger;
+    /** Logged when `prod` is set with no `url`. The CLI names `--url` and `lunora link`; other callers get the bare refusal. */
+    missingUrlHint?: string;
     /** Output file path; `undefined`/`-` streams to stdout. */
     out?: string;
     /** Guardrail: refuse to target localhost when set. */
@@ -302,9 +305,11 @@ interface ExportRequest {
  * reasons land in different buckets (a flag combination is usage, a missing
  * bearer is auth). The sibling `import` resolves its request the same way.
  */
+const EXPORT_MISSING_URL = "--prod needs a Worker url (refusing to export from the implicit localhost worker)";
+
 const resolveExportRequest = (options: ExportCommandOptions): ExportRequest | Refusal => {
     if (options.prod && options.url === undefined) {
-        options.logger.error("--prod requires an explicit --url (refusing to export from the implicit localhost worker)");
+        options.logger.error(options.missingUrlHint ?? EXPORT_MISSING_URL);
 
         return { refused: EXIT_CODE.USAGE };
     }
@@ -352,8 +357,13 @@ const runExportCommand = async (options: ExportCommandOptions): Promise<ExportCo
     const request = resolveExportRequest(options);
 
     if (isRefusal(request)) {
-        // `resolveExportRequest` logged the reason; its code says which kind.
-        return { bytes: 0, code: request.refused, error: "export: could not resolve the worker URL and admin token", rows: 0 };
+        // `resolveExportRequest` logged the reason; its code says which kind, and a missing --prod url keeps its hint.
+        const error =
+            options.prod && options.url === undefined
+                ? (options.missingUrlHint ?? EXPORT_MISSING_URL)
+                : "export: could not resolve the worker URL and admin token";
+
+        return { bytes: 0, code: request.refused, error, rows: 0 };
     }
 
     const { fetchImpl, requestUrl, tables, token } = request;

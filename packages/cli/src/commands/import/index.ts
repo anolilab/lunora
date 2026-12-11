@@ -50,7 +50,7 @@ const importCommand: Command = {
             type: String,
         },
         { description: "Check the file and print what it would add, overwrite and delete; write nothing", name: "dry-run", type: Boolean },
-        { description: "Target production — requires an explicit --url", name: "prod", type: Boolean },
+        { description: "Target production: --url, else the production link from `lunora link` (unscoped or --env production)", name: "prod", type: Boolean },
         { description: "Confirm bulk-writing production (required with --prod)", name: "yes", type: Boolean },
         { description: "Worker URL (default http://localhost:8787)", name: "url", type: String },
         {

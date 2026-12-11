@@ -254,6 +254,21 @@ export default defineSchema({
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("4 row(s) skipped"));
     });
 
+    it("refuses --prod with no Worker url only once rows would be inserted, naming --url and lunora link", async () => {
+        expect.assertions(5);
+
+        writeSchema();
+
+        const dryRun = await runSeedCommand({ count: 1, cwd: workDir, dryRun: true, format: "json", logger: silentLogger(), prod: true });
+        const result = await runSeedCommand({ count: 1, cwd: workDir, logger: silentLogger(), prod: true, yes: true });
+
+        expect(dryRun.code).toBe(0);
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(result.error).toContain("--prod needs --url or a project linked to production with `lunora link`");
+        expect(result.data).toStrictEqual({ conflicts: 0, generated: dryRun.data?.generated, inserted: 0, tables: dryRun.data?.tables });
+        expect(result.ndjson).toBe(dryRun.ndjson);
+    });
+
     it("rejects --reset against a remote or production target", async () => {
         expect.assertions(2);
 

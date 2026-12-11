@@ -211,7 +211,11 @@ const runInsightsCommand = async (options: InsightsCommandOptions): Promise<Insi
     const { logger } = options;
 
     if (options.prod && options.url === undefined) {
-        return insightsFailure(logger, "--prod requires an explicit --url (refusing to report from the implicit localhost worker)", EXIT_CODE.USAGE);
+        return insightsFailure(
+            logger,
+            "--prod needs --url or a project linked to production with `lunora link` (refusing to report from the implicit localhost worker)",
+            EXIT_CODE.USAGE,
+        );
     }
 
     const baseUrl = resolveAdminBaseUrl(options.url, logger, options.cwd);
