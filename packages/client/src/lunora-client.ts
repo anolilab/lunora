@@ -564,6 +564,8 @@ interface WhisperRegistration {
 interface WhisperJoin {
     joined: boolean;
     pending: number;
+    /** The shard's refusal of this topic on the current socket, for listeners that join after it: they send no join of their own. */
+    refusal: ServerErrorMessage | undefined;
     waiters: WhisperWaiter[];
 }
 
@@ -2287,8 +2289,11 @@ class LunoraClient {
      * "denied" from "nobody is whispering". Gate the UI on a query you can read a
      * verdict from, not on whether whispers arrive. `options.onError` receives the
      * refusals the shard does report: `NOT_IMPLEMENTED` for a topic its delivery
-     * mode cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket reaches its
-     * cap of distinct topics, which every topic on that shard receives.
+     * mode cannot serve, also handed to a listener that joins the topic after it, and
+     * `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper
+     * authorizations (one per distinct topic it joins or sends to; a reconnect resets
+     * them), which every topic on that shard receives. Joins past the 64-topic
+     * membership limit are dropped without an error.
      *
      * Not available on a `crossTabSync` FOLLOWER tab — whisper frames are not
      * relayed over the cross-tab channel, so this throws `NOT_IMPLEMENTED`
@@ -2334,6 +2339,8 @@ class LunoraClient {
             if (conn) {
                 this.sendWhisperJoin(conn, key, topic);
             }
+        } else {
+            this.replayWhisperRefusal(key, topic, registration);
         }
 
         return () => {
@@ -7906,6 +7913,10 @@ class LunoraClient {
 
         if (typeof message.topic === "string") {
             registrations = [...(byTopic.get(message.topic) ?? [])];
+
+            if (registrations.length > 0) {
+                this.whisperJoinState(connectionKey(shardKey), message.topic).refusal = message;
+            }
         } else if (errorCode === "TOO_MANY_WHISPER_TOPICS") {
             registrations = [...byTopic.values()].flatMap((topicRegistrations) => [...topicRegistrations]);
         } else {
@@ -7916,6 +7927,26 @@ class LunoraClient {
         const callbacks = new Set(registrations.flatMap(({ onError }) => (onError === undefined ? [] : [onError])));
 
         fanSubscriptionError(callbacks, buildSubscriptionError(message));
+    }
+
+    /**
+     * Tell a listener that joined an already-joined topic about the refusal the earlier join got, since
+     * it sends no join to hear one itself. Deferred so the caller holds its unsubscribe handle first,
+     * and skipped when that handle has run.
+     */
+    private replayWhisperRefusal(key: string, topic: string, registration: WhisperRegistration): void {
+        const refusal = this.whisperJoins.get(key)?.get(topic)?.refusal;
+        const { onError } = registration;
+
+        if (refusal === undefined || onError === undefined) {
+            return;
+        }
+
+        queueMicrotask((): void => {
+            if (this.whisperHandlers.get(key)?.get(topic)?.has(registration) === true) {
+                fanSubscriptionError([onError], buildSubscriptionError(refusal));
+            }
+        });
     }
 
     /** Count a query the server refused as answered, by the evidence {@link syncStatus} asks of it, emitting only on a change. */
@@ -8664,6 +8695,7 @@ class LunoraClient {
 
         join.pending += 1;
         join.joined = false;
+        join.refusal = undefined;
         sendOn(conn, { topic, type: "whisper_subscribe" });
     }
 
@@ -8747,9 +8779,13 @@ class LunoraClient {
     /**
      * Forget the waiters of a socket that is going away, without running them: a grant for the old
      * socket's connection id is never valid, and the next socket's identity posts its own grants.
+     * Its refusals go too, or a listener added while offline would hear them and then the next
+     * socket's own answer.
      */
     private dropWhisperJoinWaiters(key: string): void {
         for (const join of this.whisperJoins.get(key)?.values() ?? []) {
+            join.refusal = undefined;
+
             for (const waiter of join.waiters.splice(0)) {
                 clearTimeout(waiter.timer);
             }
@@ -8767,7 +8803,7 @@ class LunoraClient {
         let join = byTopic.get(topic);
 
         if (join === undefined) {
-            join = { joined: false, pending: 0, waiters: [] };
+            join = { joined: false, pending: 0, refusal: undefined, waiters: [] };
             byTopic.set(topic, join);
         }
 
