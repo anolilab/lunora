@@ -322,6 +322,16 @@ describe("lunora backup", () => {
         expect(result.error).toContain("--prod needs --url or a project linked to production with `lunora link`");
     });
 
+    it("reports --dir with --bucket before a missing --prod Worker url", async () => {
+        expect.assertions(2);
+
+        const { logger, logs } = capturingLogger();
+        const result = await runBackupCommand({ bucket: "default", cwd: workDir, dir: "backups", logger, prod: true, subcommand: "list", token: "t" });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(logs.join("\n")).toContain("does not apply alongside --bucket");
+    });
+
     it("restore --prod with no Worker url checks the snapshot first, then names --url and lunora link", async () => {
         expect.assertions(4);
 

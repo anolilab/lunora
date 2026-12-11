@@ -778,7 +778,8 @@ const dispatchBackupSubcommand = async (options: BackupCommandOptions, cwd: stri
         }
 
         // An R2 bucket is reached through the Worker, so even a listing needs one; the hint goes in the result too.
-        if (options.bucket !== undefined) {
+        // With --dir as well, the destination conflict below is the error to report.
+        if (options.bucket !== undefined && options.dir === undefined) {
             const refused = refuseMissingWorker(options);
 
             if (refused !== undefined) {

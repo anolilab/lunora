@@ -305,9 +305,11 @@ interface ExportRequest {
  * reasons land in different buckets (a flag combination is usage, a missing
  * bearer is auth). The sibling `import` resolves its request the same way.
  */
+const EXPORT_MISSING_URL = "--prod needs a Worker url (refusing to export from the implicit localhost worker)";
+
 const resolveExportRequest = (options: ExportCommandOptions): ExportRequest | Refusal => {
     if (options.prod && options.url === undefined) {
-        options.logger.error(options.missingUrlHint ?? "--prod needs a Worker url (refusing to export from the implicit localhost worker)");
+        options.logger.error(options.missingUrlHint ?? EXPORT_MISSING_URL);
 
         return { refused: EXIT_CODE.USAGE };
     }
@@ -355,8 +357,13 @@ const runExportCommand = async (options: ExportCommandOptions): Promise<ExportCo
     const request = resolveExportRequest(options);
 
     if (isRefusal(request)) {
-        // `resolveExportRequest` logged the reason; its code says which kind.
-        return { bytes: 0, code: request.refused, error: "export: could not resolve the worker URL and admin token", rows: 0 };
+        // `resolveExportRequest` logged the reason; its code says which kind, and a missing --prod url keeps its hint.
+        const error =
+            options.prod && options.url === undefined
+                ? (options.missingUrlHint ?? EXPORT_MISSING_URL)
+                : "export: could not resolve the worker URL and admin token";
+
+        return { bytes: 0, code: request.refused, error, rows: 0 };
     }
 
     const { fetchImpl, requestUrl, tables, token } = request;

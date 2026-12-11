@@ -314,20 +314,21 @@ describe("lunora data-transfer", () => {
             expect(result.code).toBe(EXIT_CODE.USAGE);
         });
 
-        it("logs the caller's hint when --prod has no url", async () => {
-            expect.assertions(2);
+        it("logs the caller's hint when --prod has no url and returns it as the error", async () => {
+            expect.assertions(3);
 
             const error = vi.fn<(message: string) => void>();
             const result = await runExportCommand({ logger: { ...silentLogger(), error }, missingUrlHint: "pass --url", prod: true, token: "t" });
 
             expect(result.code).toBe(EXIT_CODE.USAGE);
             expect(error).toHaveBeenCalledWith("pass --url");
+            expect(result.error).toBe("pass --url");
         });
     });
 
     describe("runImportCommand", () => {
-        it("logs the caller's hint when --prod has no url", async () => {
-            expect.assertions(2);
+        it("logs the caller's hint when --prod has no url and returns it as the error", async () => {
+            expect.assertions(3);
 
             const file = join(workDir, "in.ndjson");
 
@@ -338,6 +339,7 @@ describe("lunora data-transfer", () => {
 
             expect(result.code).toBe(EXIT_CODE.USAGE);
             expect(error).toHaveBeenCalledWith("pass --url");
+            expect(result.error).toBe("pass --url");
         });
 
         it("fails when the file does not exist", async () => {
