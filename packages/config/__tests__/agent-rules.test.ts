@@ -2,9 +2,27 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AGENT_RULES_DIR, AGENT_RULES_HINT_ENV, claimAgentRulesHint, detectAgentRules, LUNORA_SKILL_NAMES } from "../src/agent-rules";
+
+// Permission bits do not stop a root test runner, so a refused read is injected per path.
+const unreadable = vi.hoisted(() => new Set<string>());
+
+vi.mock(import("node:fs"), async (importOriginal) => {
+    const actual = await importOriginal();
+
+    return {
+        ...actual,
+        accessSync: (...args: Parameters<typeof actual.accessSync>): void => {
+            if (unreadable.has(String(args[0]))) {
+                throw Object.assign(new Error(`EACCES: permission denied, access '${String(args[0])}'`), { code: "EACCES" });
+            }
+
+            actual.accessSync(...args);
+        },
+    };
+});
 
 let workdir: string;
 
@@ -22,6 +40,7 @@ describe("detectAgentRules", () => {
     });
 
     afterEach(() => {
+        unreadable.clear();
         rmSync(workdir, { force: true, recursive: true });
     });
 
@@ -76,6 +95,18 @@ describe("detectAgentRules", () => {
         expect(status.installed).toBe(false);
         expect(status.missing).toContain("lunora");
         expect(status.present).toContain("lunora-quickstart");
+    });
+
+    it("does not count a SKILL.md the process may not read as installed", () => {
+        expect.assertions(2);
+
+        installSkill("lunora");
+        unreadable.add(join(workdir, AGENT_RULES_DIR, "lunora", "SKILL.md"));
+
+        const status = detectAgentRules(workdir);
+
+        expect(status.installed).toBe(false);
+        expect(status.missing).toContain("lunora");
     });
 
     it("does not count a directory at a skill's SKILL.md path as installed", () => {

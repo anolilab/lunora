@@ -121,6 +121,31 @@ describe("delivery authorization on native workerd", () => {
         }
     });
 
+    it("refuses a fresh whisper join and send by topic, with the docs link", async () => {
+        expect.hasAssertions();
+
+        const stub = env.AUTHORIZED.get(env.AUTHORIZED.idFromName("fresh-whisper-refusal"));
+        const upgrade = await stub.fetch("https://shard.internal/ws", { headers: { Upgrade: "websocket", "x-lunora-userid": "alice" } });
+        const socket = requireSocket(upgrade.webSocket);
+        socket.accept();
+        try {
+            const frames: Frame[] = [];
+            socket.addEventListener("message", (event: MessageEvent) => frames.push(JSON.parse(String(event.data)) as Frame));
+            socket.send(JSON.stringify({ type: "whisper_subscribe", topic: "cursors" }));
+            socket.send(JSON.stringify({ type: "whisper", topic: "typing", data: 1 }));
+            await connectBarrier(socket);
+
+            const refusal = { code: "NOT_IMPLEMENTED", docsUrl: "https://lunora.sh/docs/errors#not_implemented", message: expect.any(String) };
+
+            expect(frames.filter((frame) => frame.type === "error")).toEqual([
+                { code: "NOT_IMPLEMENTED", error: refusal, topic: "cursors", type: "error" },
+                { code: "NOT_IMPLEMENTED", error: refusal, topic: "typing", type: "error" },
+            ]);
+        } finally {
+            socket.close();
+        }
+    });
+
     it.each([
         { path: "unsubscribe", leave: leaveRoom },
         { path: "close", leave: closeRoom },

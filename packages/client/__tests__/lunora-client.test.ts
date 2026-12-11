@@ -5592,6 +5592,30 @@ describe("lunoraClient", () => {
             expect(secondErrors).toHaveBeenCalledTimes(1);
         });
 
+        it("skips a listener that an earlier listener on the topic unsubscribed", () => {
+            expect.assertions(1);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const second = vi.fn<(data: unknown) => void>();
+            let leaveSecond = (): void => undefined;
+
+            client.whisperSubscribe("cursors", () => {
+                leaveSecond();
+            });
+            leaveSecond = client.whisperSubscribe("cursors", second);
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive({ data: 1, topic: "cursors", type: "whisper" });
+
+            expect(second).not.toHaveBeenCalled();
+        });
+
         it("forgets the join state of each topic once it is left and acknowledged", () => {
             expect.assertions(2);
 

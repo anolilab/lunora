@@ -116,12 +116,6 @@ const mergeManagedFile = (bundled: string, existing: string): string | undefined
 
 /** Merge `bundled`'s managed part into the file at `to`; filesystem errors propagate to {@link refreshManagedFile}. */
 const rewriteManagedPart = (bundled: string, to: string, warnings: string[]): boolean => {
-    if (!statSync(to).isFile()) {
-        warnings.push(`${to} is not a file, so it was left as it is.`);
-
-        return false;
-    }
-
     const existing = readFileSync(to, "utf8");
     const merged = mergeManagedFile(bundled, existing);
 
@@ -181,6 +175,13 @@ const copySkill = (source: string, destination: string, overwrite: boolean, warn
 
         if (statSync(from).isDirectory()) {
             wrote = copySkill(from, to, overwrite, warnings) || wrote;
+
+            continue;
+        }
+
+        // Never written over or removed, even with --overwrite: a directory here may hold the user's own files.
+        if (statSync(to, { throwIfNoEntry: false })?.isFile() === false) {
+            warnings.push(`${to} is not a file, so it was left as it is. Move it, then run \`lunora rules install\` again.`);
 
             continue;
         }
@@ -305,6 +306,15 @@ const runRulesCheck = (options: RunRulesOptions): RunRulesResult => {
     // "missing" for skills `install` just wrote one directory up.
     const cwd = resolveRulesRoot(invokedFrom, options.dir);
     const status = detectAgentRules(cwd);
+
+    // A path that exists but is not a readable file is not fixed by `install`, which leaves it alone.
+    for (const name of status.missing) {
+        const skillFile = join(cwd, AGENT_RULES_DIR, name, "SKILL.md");
+
+        if (existsSync(skillFile)) {
+            options.logger.warn(`${relative(cwd, skillFile)} exists but cannot be loaded as a skill file. Move it, then run \`lunora rules install\`.`);
+        }
+    }
 
     if (status.installed) {
         options.logger.success(`Lunora agent rules are installed (${String(status.present.length)}/${String(LUNORA_SKILL_NAMES.length)} skills).`);

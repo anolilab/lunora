@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { claimOncePerProcessTree } from "./process-tree-once";
@@ -77,12 +77,21 @@ interface AgentRulesStatus {
 }
 
 /**
- * Whether `<root>/.agents/skills/<name>/SKILL.md` is a file an agent can load: a directory at that path is not.
+ * Whether `<root>/.agents/skills/<name>/SKILL.md` is a file an agent can load: a directory at that path, or a
+ * file the process may not read, is not.
  * A path that cannot be read (a permission error, a symlink loop) counts as missing, so one bad entry does not stop the scan or the dev server that runs it.
  */
 const hasSkillFile = (projectRoot: string, name: string): boolean => {
     try {
-        return statSync(join(projectRoot, AGENT_RULES_DIR, name, "SKILL.md"), { throwIfNoEntry: false })?.isFile() === true;
+        const path = join(projectRoot, AGENT_RULES_DIR, name, "SKILL.md");
+
+        if (statSync(path, { throwIfNoEntry: false })?.isFile() !== true) {
+            return false;
+        }
+
+        accessSync(path, constants.R_OK);
+
+        return true;
     } catch {
         return false;
     }

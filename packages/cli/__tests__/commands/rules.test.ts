@@ -72,6 +72,27 @@ describe("lunora rules", () => {
         );
     });
 
+    it("leaves a directory at a skill file's path alone and says to move it", () => {
+        expect.assertions(4);
+
+        const blocked = join(workdir, ".agents", "skills", "lunora-migrate", "SKILL.md");
+
+        mkdirSync(join(blocked, "notes"), { recursive: true });
+
+        const install = captureLogger();
+
+        runRulesInstall({ cwd: workdir, logger: install.logger, overwrite: true });
+
+        expect(existsSync(join(blocked, "notes"))).toBe(true);
+        expect(install.messages.join("\n")).toContain(`${blocked} is not a file, so it was left as it is. Move it`);
+
+        const check = captureLogger();
+        const result = runRulesCheck({ cwd: workdir, logger: check.logger, strict: true });
+
+        expect(result.code).toBe(1);
+        expect(check.messages.join("\n")).toContain("lunora-migrate/SKILL.md exists but cannot be loaded as a skill file");
+    });
+
     it("install copies the bundled skills into .agents/skills/", () => {
         expect.assertions(3);
 

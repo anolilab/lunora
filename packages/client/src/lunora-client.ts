@@ -2526,7 +2526,7 @@ class LunoraClient {
             (data) => {
                 handlers.onMessage(data as Message);
             },
-            handlers.onError === undefined ? options : { ...options, onError: handlers.onError },
+            { onError: handlers.onError, shardKey: options.shardKey },
         );
         let closed = false;
         // Sends made before the socket is open are held here and flushed, in order, when
@@ -8866,8 +8866,17 @@ class LunoraClient {
 
         const data = decodeWire(message.data);
 
-        // A handler passed by several subscribe calls runs once per whisper.
-        for (const handler of new Set([...registrations].map((registration) => registration.handler))) {
+        // Iterates the live set, so a registration removed by an earlier handler is skipped; a handler
+        // passed by several subscribe calls runs once per whisper.
+        const called = new Set<(data: unknown, from?: string) => void>();
+
+        for (const { handler } of registrations) {
+            if (called.has(handler)) {
+                continue;
+            }
+
+            called.add(handler);
+
             try {
                 handler(data, message.from);
             } catch {
