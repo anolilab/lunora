@@ -45,7 +45,8 @@ const execute: CommandHandler<ImportOptions> = defineHandler<ImportOptions, Impo
 
     const url = resolveProductionWorkerUrl({ cwd, prod: options.prod === true, url: options.url });
 
-    if (options.prod === true && url === undefined) {
+    // A scan reads the dump and writes a local mapping, so it needs no Worker.
+    if (options.prod === true && url === undefined && options.scan !== true) {
         const error = "--prod needs --url or a project linked to production with `lunora link` (refusing to import to the implicit localhost worker)";
 
         logger.error(error);

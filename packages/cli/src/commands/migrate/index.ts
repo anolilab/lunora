@@ -66,7 +66,7 @@ const migrateCommand: Command = {
         { description: "Cap batches processed this run (maps to the runner's maxBatches)", name: "steps", type: Number },
         {
             description:
-                "Target production for apply/status/up/down: --url, else the production link from `lunora link` (unscoped or --env production). Backend copies need --from-url and --to-url",
+                "Target production for apply/status/up/down: --url, else the production link from `lunora link` (unscoped or --env production). Backend copies never use the link: they need two distinct URLs from --from-url, --to-url, or --url for one side",
             name: "prod",
             type: Boolean,
         },

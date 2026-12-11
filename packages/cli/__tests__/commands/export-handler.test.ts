@@ -45,6 +45,20 @@ describe("lunora export handler", () => {
         runExportCommand.mockClear();
     });
 
+    it("refuses --prod with no --url and no production link before calling the runner", async () => {
+        expect.assertions(1);
+
+        await execute({ argument: ["dump.ndjson"], options: { prod: true }, process: { cwd, exit: () => {} } } as unknown as HandlerToolbox);
+
+        expect(runExportCommand).not.toHaveBeenCalled();
+    });
+
+    it("leaves a JSON export with no file to the runner, whose usage error comes first", async () => {
+        expect.assertions(1);
+
+        await expect(run([], { format: "json", prod: true })).resolves.toMatchObject({ prod: true, url: undefined });
+    });
+
     it("uses the positional path as `out`", async () => {
         expect.assertions(1);
 
