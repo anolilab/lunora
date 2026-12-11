@@ -1,4 +1,4 @@
-import { accessSync, constants, statSync } from "node:fs";
+import { closeSync, openSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { claimOncePerProcessTree } from "./process-tree-once";
@@ -89,7 +89,8 @@ const hasSkillFile = (projectRoot: string, name: string): boolean => {
             return false;
         }
 
-        accessSync(path, constants.R_OK);
+        // Opening is the only probe Windows ACLs answer; an access check passes there on a file no one may read.
+        closeSync(openSync(path, "r"));
 
         return true;
     } catch {

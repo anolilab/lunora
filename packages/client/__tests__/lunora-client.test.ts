@@ -5593,7 +5593,7 @@ describe("lunoraClient", () => {
         });
 
         it("skips a listener that an earlier listener on the topic unsubscribed", () => {
-            expect.assertions(1);
+            expect.assertions(2);
 
             const client = new LunoraClient({
                 fetch: vi.fn<typeof fetch>(),
@@ -5602,10 +5602,11 @@ describe("lunoraClient", () => {
             });
             const second = vi.fn<(data: unknown) => void>();
             let leaveSecond = (): void => undefined;
-
-            client.whisperSubscribe("cursors", () => {
+            const first = vi.fn<(data: unknown) => void>(() => {
                 leaveSecond();
             });
+
+            client.whisperSubscribe("cursors", first);
             leaveSecond = client.whisperSubscribe("cursors", second);
 
             const socket = latestSocket();
@@ -5613,6 +5614,7 @@ describe("lunoraClient", () => {
             socket.open();
             socket.receive({ data: 1, topic: "cursors", type: "whisper" });
 
+            expect(first).toHaveBeenCalledTimes(1);
             expect(second).not.toHaveBeenCalled();
         });
 

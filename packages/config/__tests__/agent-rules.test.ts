@@ -14,12 +14,12 @@ vi.mock(import("node:fs"), async (importOriginal) => {
 
     return {
         ...actual,
-        accessSync: (...args: Parameters<typeof actual.accessSync>): void => {
+        openSync: (...args: Parameters<typeof actual.openSync>): number => {
             if (unreadable.has(String(args[0]))) {
-                throw Object.assign(new Error(`EACCES: permission denied, access '${String(args[0])}'`), { code: "EACCES" });
+                throw Object.assign(new Error(`EACCES: permission denied, open '${String(args[0])}'`), { code: "EACCES" });
             }
 
-            actual.accessSync(...args);
+            return actual.openSync(...args);
         },
     };
 });

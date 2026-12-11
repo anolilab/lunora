@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { AGENT_RULES_DIR, detectAgentRules, LUNORA_SKILL_NAMES } from "@lunora/config/cli";
@@ -179,14 +179,25 @@ const copySkill = (source: string, destination: string, overwrite: boolean, warn
             continue;
         }
 
+        let existing: ReturnType<typeof statSync>;
+
+        try {
+            existing = statSync(to, { throwIfNoEntry: false });
+        } catch {
+            // A symlink loop or an unreadable entry: leave it, and go on with the other skills.
+            warnings.push(`${to} cannot be read, so it was left as it is. Move it, then run \`lunora rules install\` again.`);
+
+            continue;
+        }
+
         // Never written over or removed, even with --overwrite: a directory here may hold the user's own files.
-        if (statSync(to, { throwIfNoEntry: false })?.isFile() === false) {
+        if (existing?.isFile() === false) {
             warnings.push(`${to} is not a file, so it was left as it is. Move it, then run \`lunora rules install\` again.`);
 
             continue;
         }
 
-        if (existsSync(to) && !overwrite) {
+        if (existing !== undefined && !overwrite) {
             wrote = refreshManagedFile(from, to, warnings) || wrote;
 
             continue;
@@ -311,7 +322,8 @@ const runRulesCheck = (options: RunRulesOptions): RunRulesResult => {
     for (const name of status.missing) {
         const skillFile = join(cwd, AGENT_RULES_DIR, name, "SKILL.md");
 
-        if (existsSync(skillFile)) {
+        // lstat, so an entry that cannot be followed (a symlink loop) is still named.
+        if (lstatSync(skillFile, { throwIfNoEntry: false }) !== undefined) {
             options.logger.warn(`${relative(cwd, skillFile)} exists but cannot be loaded as a skill file. Move it, then run \`lunora rules install\`.`);
         }
     }
