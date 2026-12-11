@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.530](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.529...@lunora/cli@1.0.0-alpha.530) (2026-12-11)
+
+- fix(cli): say --prod falls back to the production link (#1875)
+
 ## @lunora/cli [1.0.0-alpha.529](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.528...@lunora/cli@1.0.0-alpha.529) (2026-12-10)
 
 - feat!: add migrate and report-bug skills, default error docsUrl (#1869)
