@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { MAX_LIVE_CONTROL_KEY_LENGTH } from "../../../shared/live-stream";
 import type { DeliveryAuthorization } from "../src/delivery-authorization";
 import { cleanupDatabases, gate, setup, Socket, TestShard } from "./_helpers/delivery-authorization";
 
@@ -116,6 +117,22 @@ describe("retained rooms when delivery authorization is enabled", () => {
             expect.objectContaining({ code: "NOT_IMPLEMENTED", topic: "room:chat" }),
             expect.objectContaining({ code: "NOT_IMPLEMENTED", topic: "typing" }),
         ]);
+    });
+
+    it("refuses an over-long whisper topic without echoing it", async () => {
+        expect.hasAssertions();
+
+        const test = await retainedRooms();
+        const shard = test.enable();
+        const [sender] = test.members();
+
+        await send(shard, sender, "whisper_subscribe", "t".repeat(MAX_LIVE_CONTROL_KEY_LENGTH + 1));
+
+        // The first refusal is the retained room's, from the cleanup this frame triggers.
+        const errors = sender.frames.filter((frame) => frame.type === "error" && frame.topic !== "room:chat");
+
+        expect(errors).toEqual([expect.objectContaining({ code: "NOT_IMPLEMENTED" })]);
+        expect(errors[0]).not.toHaveProperty("topic");
     });
 
     it("includes a closing socket even after the host stopped enumerating it", async () => {
