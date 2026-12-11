@@ -5541,8 +5541,8 @@ describe("lunoraClient", () => {
             expect(lateErrors).toHaveBeenCalledWith(expect.objectContaining({ code: "NOT_IMPLEMENTED" }));
         });
 
-        it("replays no refusal to a listener that leaves first, or after the topic is left and joined again", async () => {
-            expect.assertions(2);
+        it("replays no refusal to a late listener that leaves before the replay runs", async () => {
+            expect.assertions(1);
 
             const client = new LunoraClient({
                 fetch: vi.fn<typeof fetch>(),
@@ -5550,8 +5550,8 @@ describe("lunoraClient", () => {
                 WebSocket: createMockWebSocket(),
             });
             const leftErrors = vi.fn<SubscriptionErrorCallback>();
-            const rejoinErrors = vi.fn<SubscriptionErrorCallback>();
-            const leaveFirst = client.whisperSubscribe("cursors", () => undefined);
+
+            client.whisperSubscribe("cursors", () => undefined);
 
             const socket = latestSocket();
 
@@ -5563,12 +5563,39 @@ describe("lunoraClient", () => {
                 type: "error",
             });
             client.whisperSubscribe("cursors", () => undefined, { onError: leftErrors })();
-            leaveFirst();
-            client.whisperSubscribe("cursors", () => undefined, { onError: rejoinErrors });
             await Promise.resolve();
 
             expect(leftErrors).not.toHaveBeenCalled();
+        });
+
+        it("replays no old refusal after the topic is left and joined again", async () => {
+            expect.assertions(2);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const rejoinErrors = vi.fn<SubscriptionErrorCallback>();
+            const lateErrors = vi.fn<SubscriptionErrorCallback>();
+            const leaveFirst = client.whisperSubscribe("cursors", () => undefined);
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive({
+                code: "NOT_IMPLEMENTED",
+                error: { code: "NOT_IMPLEMENTED", message: "unsupported" },
+                topic: "cursors",
+                type: "error",
+            });
+            leaveFirst();
+            client.whisperSubscribe("cursors", () => undefined, { onError: rejoinErrors });
+            client.whisperSubscribe("cursors", () => undefined, { onError: lateErrors });
+            await Promise.resolve();
+
             expect(rejoinErrors).not.toHaveBeenCalled();
+            expect(lateErrors).not.toHaveBeenCalled();
         });
 
         it("drops a queued replay when the socket closes before it runs", async () => {
