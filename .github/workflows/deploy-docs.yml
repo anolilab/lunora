@@ -255,6 +255,5 @@
                           failed=1
                       fi
                   fi
-                  fi
 
                   exit "${failed}"
