@@ -5752,14 +5752,53 @@ describe("lunoraClient", () => {
             const socket = latestSocket();
 
             socket.open();
-            leaveFirst();
             socket.receive({ data: 1, topic: "cursors", type: "whisper" });
+            leaveFirst();
+            socket.receive({ data: 2, topic: "cursors", type: "whisper" });
             socket.receive({ code: "TOO_MANY_WHISPER_TOPICS", error: { code: "TOO_MANY_WHISPER_TOPICS", message: "cap reached" }, type: "error" });
 
             expect(wireFrames(socket)).not.toContainEqual({ topic: "cursors", type: "whisper_unsubscribe" });
-            expect(handler).toHaveBeenCalledTimes(1);
+            expect(handler).toHaveBeenCalledTimes(2);
             expect(firstErrors).not.toHaveBeenCalled();
             expect(secondErrors).toHaveBeenCalledTimes(1);
+        });
+
+        it("skips a refusal listener that an earlier one unsubscribed or whose socket it retired", () => {
+            expect.assertions(2);
+
+            const cap = { code: "TOO_MANY_WHISPER_TOPICS", error: { code: "TOO_MANY_WHISPER_TOPICS", message: "cap reached" }, type: "error" };
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const leftErrors = vi.fn<SubscriptionErrorCallback>();
+            const retiredErrors = vi.fn<SubscriptionErrorCallback>();
+            let leave = (): void => undefined;
+
+            client.whisperSubscribe("cursors", () => undefined, {
+                onError: () => {
+                    leave();
+                },
+            });
+            leave = client.whisperSubscribe("cursors", () => undefined, { onError: leftErrors });
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive(cap);
+
+            expect(leftErrors).not.toHaveBeenCalled();
+
+            client.whisperSubscribe("typing", () => undefined, {
+                onError: () => {
+                    client.setWsToken("rotated");
+                },
+            });
+            client.whisperSubscribe("typing", () => undefined, { onError: retiredErrors });
+            socket.receive(cap);
+
+            expect(retiredErrors).not.toHaveBeenCalled();
         });
 
         it("skips a listener that an earlier listener on the topic unsubscribed", () => {

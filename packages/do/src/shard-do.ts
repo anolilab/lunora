@@ -8444,13 +8444,8 @@ abstract class ShardDO {
             const whisperTopic = (envelope as { topic?: unknown }).topic;
 
             // Whisper frames carry no id, so the refusal names its topic instead: the client hands it
-            // to that topic's onError, as it does the refusal `rejectRetainedRooms` sends. A topic past
-            // the control-key limit is not echoed, so a refusal stays small whatever the frame carried.
-            if (
-                (envelope.type === "whisper" || envelope.type === "whisper_subscribe") &&
-                typeof whisperTopic === "string" &&
-                whisperTopic.length <= MAX_LIVE_CONTROL_KEY_LENGTH
-            ) {
+            // to that topic's onError, as it does the refusal `rejectRetainedRooms` sends.
+            if ((envelope.type === "whisper" || envelope.type === "whisper_subscribe") && typeof whisperTopic === "string") {
                 if (retiredTopics.has(whisperTopic)) {
                     return;
                 }

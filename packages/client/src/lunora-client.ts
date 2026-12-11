@@ -2290,8 +2290,8 @@ class LunoraClient {
      * verdict from, not on whether whispers arrive. `options.onError` receives the
      * refusals the shard does report: `NOT_IMPLEMENTED` for a topic its delivery
      * mode cannot serve, also handed to a listener that joins the topic after it, and
-     * `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper
-     * authorizations (one per distinct topic joined and per distinct non-room topic
+     * `TOO_MANY_WHISPER_TOPICS` when an `onWhisper` authorizer is declared and the
+     * socket has used its 256 whisper authorizations (one per distinct topic joined and per distinct non-room topic
      * sent to; a room send is authorized on each message and takes none; a reconnect
      * resets them), which every topic on that shard receives. Joins past the 64-topic
      * membership limit are dropped without an error.
@@ -7904,30 +7904,54 @@ class LunoraClient {
      * topic on the shard. Other id-less errors are not whisper verdicts, topic or not, and are left alone.
      */
     private failWhispers(message: ServerErrorMessage, errorCode: unknown, shardKey: string | undefined): void {
-        const byTopic = this.whisperHandlers.get(connectionKey(shardKey));
+        const key = connectionKey(shardKey);
+        const byTopic = this.whisperHandlers.get(key);
 
         if (byTopic === undefined) {
             return;
         }
 
-        let registrations: WhisperRegistration[];
+        let registrations: (readonly [topic: string, registration: WhisperRegistration])[];
 
         if (errorCode === "TOO_MANY_WHISPER_TOPICS") {
-            registrations = [...byTopic.values()].flatMap((topicRegistrations) => [...topicRegistrations]);
+            registrations = [...byTopic].flatMap(([topic, topicRegistrations]) =>
+                [...topicRegistrations].map((registration) => [topic, registration] as const),
+            );
         } else if (errorCode === "NOT_IMPLEMENTED" && typeof message.topic === "string") {
-            registrations = [...(byTopic.get(message.topic) ?? [])];
+            const { topic } = message;
+
+            registrations = [...(byTopic.get(topic) ?? [])].map((registration) => [topic, registration] as const);
 
             if (registrations.length > 0) {
-                this.whisperJoinState(connectionKey(shardKey), message.topic).refusal = message;
+                this.whisperJoinState(key, topic).refusal = message;
             }
         } else {
             return;
         }
 
+        const conn = this.connections.get(key);
+        const socket = conn?.socket;
+        const error = buildSubscriptionError(message);
         // A callback shared by several registrations is told once.
-        const callbacks = new Set(registrations.flatMap(({ onError }) => (onError === undefined ? [] : [onError])));
+        const told = new Set<SubscriptionErrorCallback>();
 
-        fanSubscriptionError(callbacks, buildSubscriptionError(message));
+        for (const [topic, registration] of registrations) {
+            const { onError } = registration;
+
+            // An earlier callback may have left this registration's topic or retired the socket the refusal came on.
+            if (
+                onError === undefined ||
+                told.has(onError) ||
+                conn?.socket !== socket ||
+                conn?.retired === true ||
+                this.whisperHandlers.get(key)?.get(topic)?.has(registration) !== true
+            ) {
+                continue;
+            }
+
+            told.add(onError);
+            fanSubscriptionError([onError], error);
+        }
     }
 
     /**
