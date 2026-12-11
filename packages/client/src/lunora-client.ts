@@ -555,9 +555,17 @@ const mintWithin = (provider: WsTokenProvider, ms: number): Promise<string | und
  * still outstanding, and `joined` is set once it reaches zero. `waiters` run when the topic is
  * joined, or on timeout.
  */
+/** One `whisperSubscribe` call's callbacks. */
+interface WhisperRegistration {
+    handler: (data: unknown, from?: string) => void;
+    onError: SubscriptionErrorCallback | undefined;
+}
+
 interface WhisperJoin {
     joined: boolean;
     pending: number;
+    /** The shard's refusal of this topic on the current socket, for listeners that join after it: they send no join of their own. */
+    refusal: ServerErrorMessage | undefined;
     waiters: WhisperWaiter[];
 }
 
@@ -1225,7 +1233,7 @@ class LunoraClient {
      * of callbacks. Membership doubles as the resubscribe set replayed on every
      * (re)connect so a topic survives a socket bounce.
      */
-    private readonly whisperHandlers = new Map<string, Map<string, Set<(data: unknown, from?: string) => void>>>();
+    private readonly whisperHandlers = new Map<string, Map<string, Set<WhisperRegistration>>>();
 
     /**
      * Live-topic grants this client asked for over a WebSocket, keyed `connectionKey(shardKey)` →
@@ -2279,14 +2287,25 @@ class LunoraClient {
      *
      * A denied join is silent — whispers are never acked, so nothing distinguishes
      * "denied" from "nobody is whispering". Gate the UI on a query you can read a
-     * verdict from, not on whether whispers arrive.
+     * verdict from, not on whether whispers arrive. `options.onError` receives the
+     * refusals the shard does report: `NOT_IMPLEMENTED` for a topic its delivery
+     * mode cannot serve, also handed to a listener that joins the topic after it, and
+     * `TOO_MANY_WHISPER_TOPICS` when an `onWhisper` authorizer is declared and the
+     * socket has used its 256 whisper authorizations (one per distinct topic joined and per distinct non-room topic
+     * sent to; a room send is authorized on each message and takes none; a reconnect
+     * resets them), which every topic on that shard receives. Joins past the 64-topic
+     * membership limit are dropped without an error.
      *
      * Not available on a `crossTabSync` FOLLOWER tab — whisper frames are not
      * relayed over the cross-tab channel, so this throws `NOT_IMPLEMENTED`
      * there rather than registering a handler nothing can ever reach. See
      * {@link LunoraClientOptions.crossTabSync}.
      */
-    public whisperSubscribe(topic: string, handler: (data: unknown, from?: string) => void, options: { shardKey?: string } = {}): Unsubscribe {
+    public whisperSubscribe(
+        topic: string,
+        handler: (data: unknown, from?: string) => void,
+        options: { onError?: SubscriptionErrorCallback; shardKey?: string } = {},
+    ): Unsubscribe {
         this.assertLeaderOwnedSurface("whisperSubscribe");
 
         const key = connectionKey(options.shardKey);
@@ -2297,15 +2316,19 @@ class LunoraClient {
             this.whisperHandlers.set(key, byTopic);
         }
 
-        let handlers = byTopic.get(topic);
-        const first = handlers === undefined;
+        let registrations = byTopic.get(topic);
+        const first = registrations === undefined;
 
-        if (!handlers) {
-            handlers = new Set();
-            byTopic.set(topic, handlers);
+        if (!registrations) {
+            registrations = new Set();
+            byTopic.set(topic, registrations);
         }
 
-        handlers.add(handler);
+        // One record per call, so an unsubscribe removes only its own callbacks even when another
+        // call on the topic passed the same handler or onError.
+        const registration: WhisperRegistration = { handler, onError: options.onError };
+
+        registrations.add(registration);
 
         this.ensureSocket(options.shardKey);
 
@@ -2317,13 +2340,15 @@ class LunoraClient {
             if (conn) {
                 this.sendWhisperJoin(conn, key, topic);
             }
+        } else {
+            this.replayWhisperRefusal(key, topic, registration);
         }
 
         return () => {
             const stillByTopic = this.whisperHandlers.get(key);
-            const stillHandlers = stillByTopic?.get(topic);
+            const stillRegistrations = stillByTopic?.get(topic);
 
-            if (!stillHandlers?.delete(handler) || stillHandlers.size > 0) {
+            if (!stillRegistrations?.delete(registration) || stillRegistrations.size > 0) {
                 return;
             }
 
@@ -2500,7 +2525,7 @@ class LunoraClient {
      */
     public connectRoom<Message>(
         room: RoomRef<Message>,
-        handlers: { onMessage: (message: Message) => void },
+        handlers: { onError?: SubscriptionErrorCallback; onMessage: (message: Message) => void },
         options: { shardKey?: string } = {},
     ): { close: () => void; send: (message: Message) => boolean } {
         const topic = `room:${room.name}`;
@@ -2509,7 +2534,7 @@ class LunoraClient {
             (data) => {
                 handlers.onMessage(data as Message);
             },
-            options,
+            { onError: handlers.onError, shardKey: options.shardKey },
         );
         let closed = false;
         // Sends made before the socket is open are held here and flushed, in order, when
@@ -7864,7 +7889,90 @@ class LunoraClient {
             }
 
             fanSubscriptionError(shapeState.errorCallbacks, buildSubscriptionError(message));
+
+            return;
         }
+
+        if (id === undefined) {
+            this.failWhispers(message, errorCode, shardKey);
+        }
+    }
+
+    /**
+     * Hand a whisper refusal to the `onError` of `whisperSubscribe`. Whisper frames carry no
+     * id: a `NOT_IMPLEMENTED` refusal names its `topic`, and the socket's topic cap reaches every
+     * topic on the shard. Other id-less errors are not whisper verdicts, topic or not, and are left alone.
+     */
+    private failWhispers(message: ServerErrorMessage, errorCode: unknown, shardKey: string | undefined): void {
+        const key = connectionKey(shardKey);
+        const byTopic = this.whisperHandlers.get(key);
+
+        if (byTopic === undefined) {
+            return;
+        }
+
+        let registrations: (readonly [topic: string, registration: WhisperRegistration])[];
+
+        if (errorCode === "TOO_MANY_WHISPER_TOPICS") {
+            registrations = [...byTopic].flatMap(([topic, topicRegistrations]) =>
+                [...topicRegistrations].map((registration) => [topic, registration] as const),
+            );
+        } else if (errorCode === "NOT_IMPLEMENTED" && typeof message.topic === "string") {
+            const { topic } = message;
+
+            registrations = [...(byTopic.get(topic) ?? [])].map((registration) => [topic, registration] as const);
+
+            if (registrations.length > 0) {
+                this.whisperJoinState(key, topic).refusal = message;
+            }
+        } else {
+            return;
+        }
+
+        const conn = this.connections.get(key);
+        const socket = conn?.socket;
+        const error = buildSubscriptionError(message);
+        // A callback shared by several registrations is told once.
+        const told = new Set<SubscriptionErrorCallback>();
+
+        for (const [topic, registration] of registrations) {
+            const { onError } = registration;
+
+            // An earlier callback may have left this registration's topic or retired the socket the refusal came on.
+            if (
+                onError === undefined ||
+                told.has(onError) ||
+                conn?.socket !== socket ||
+                conn?.retired === true ||
+                this.whisperHandlers.get(key)?.get(topic)?.has(registration) !== true
+            ) {
+                continue;
+            }
+
+            told.add(onError);
+            fanSubscriptionError([onError], error);
+        }
+    }
+
+    /**
+     * Tell a listener that joined an already-joined topic about the refusal the earlier join got, since
+     * it sends no join to hear one itself. Deferred so the caller holds its unsubscribe handle first,
+     * and skipped when that handle has run.
+     */
+    private replayWhisperRefusal(key: string, topic: string, registration: WhisperRegistration): void {
+        const refusal = this.whisperJoins.get(key)?.get(topic)?.refusal;
+        const { onError } = registration;
+
+        if (refusal === undefined || onError === undefined) {
+            return;
+        }
+
+        queueMicrotask((): void => {
+            // Still this socket's verdict: a close or a fresh join in between drops or replaces it.
+            if (this.whisperJoins.get(key)?.get(topic)?.refusal === refusal && this.whisperHandlers.get(key)?.get(topic)?.has(registration) === true) {
+                fanSubscriptionError([onError], buildSubscriptionError(refusal));
+            }
+        });
     }
 
     /** Count a query the server refused as answered, by the evidence {@link syncStatus} asks of it, emitting only on a change. */
@@ -8613,6 +8721,7 @@ class LunoraClient {
 
         join.pending += 1;
         join.joined = false;
+        join.refusal = undefined;
         sendOn(conn, { topic, type: "whisper_subscribe" });
     }
 
@@ -8696,9 +8805,13 @@ class LunoraClient {
     /**
      * Forget the waiters of a socket that is going away, without running them: a grant for the old
      * socket's connection id is never valid, and the next socket's identity posts its own grants.
+     * Its refusals go too, or a listener added while offline would hear them and then the next
+     * socket's own answer.
      */
     private dropWhisperJoinWaiters(key: string): void {
         for (const join of this.whisperJoins.get(key)?.values() ?? []) {
+            join.refusal = undefined;
+
             for (const waiter of join.waiters.splice(0)) {
                 clearTimeout(waiter.timer);
             }
@@ -8716,7 +8829,7 @@ class LunoraClient {
         let join = byTopic.get(topic);
 
         if (join === undefined) {
-            join = { joined: false, pending: 0, waiters: [] };
+            join = { joined: false, pending: 0, refusal: undefined, waiters: [] };
             byTopic.set(topic, join);
         }
 
@@ -8807,15 +8920,25 @@ class LunoraClient {
 
     /** Route an inbound whisper to the topic's handlers on the originating shard. */
     private dispatchWhisper(message: ServerWhisperMessage, shardKey?: string): void {
-        const handlers = this.whisperHandlers.get(connectionKey(shardKey))?.get(message.topic);
+        const registrations = this.whisperHandlers.get(connectionKey(shardKey))?.get(message.topic);
 
-        if (!handlers) {
+        if (!registrations) {
             return;
         }
 
         const data = decodeWire(message.data);
 
-        for (const handler of handlers) {
+        // Iterates the live set, so a registration removed by an earlier handler is skipped; a handler
+        // passed by several subscribe calls runs once per whisper.
+        const called = new Set<(data: unknown, from?: string) => void>();
+
+        for (const { handler } of registrations) {
+            if (called.has(handler)) {
+                continue;
+            }
+
+            called.add(handler);
+
             try {
                 handler(data, message.from);
             } catch {

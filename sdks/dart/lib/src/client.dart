@@ -255,6 +255,18 @@ class LunoraClient {
   /// The listeners on each whisper topic. A topic is joined on the server while
   /// it has any, and left when the last one goes.
   final Map<String, List<LunoraDataCallback>> _whisperListeners = <String, List<LunoraDataCallback>>{};
+
+  /// The `onError` callbacks of each joined topic, dropped with their registration.
+  final Map<String, List<LunoraErrorCallback>> _whisperErrorCallbacks = <String, List<LunoraErrorCallback>>{};
+
+  /// The refusal each joined topic got, with the attach generation of the socket
+  /// that gave it. A later listener on the topic sends no join of its own, so it
+  /// would never hear the verdict without it.
+  final Map<String, (int, LunoraSubscriptionError)> _whisperRefusals = <String, (int, LunoraSubscriptionError)>{};
+
+  /// What each topic's membership frames have done on the attached socket. See
+  /// [_syncWhisperTopic].
+  final Map<String, _WhisperMembership> _whisperMemberships = <String, _WhisperMembership>{};
   final Map<String, _Subscription> _subscriptions = <String, _Subscription>{};
 
   /// The live-query retry hint's deadline per query subscription id, in milliseconds on [_retryClock].
@@ -304,6 +316,10 @@ class LunoraClient {
     _pendingRetries.clear();
     _clearResubscribes();
     _discardHeldRuns();
+    // The rejoins below hear this socket's own verdicts.
+    _whisperRefusals.clear();
+    // Nothing is joined on the new socket yet: the rejoins below join every topic.
+    _whisperMemberships.clear();
     final attachGeneration = ++_attachGeneration;
     String? handle(String raw) => _handleFrame(raw, attachGeneration);
 
@@ -327,26 +343,10 @@ class LunoraClient {
 
     sender(connect);
 
-    // A sender may register a topic while connect is written, and such a topic is in no earlier snapshot, so
-    // every topic is joined until none is left. A topic that has since been left is not joined.
-    final joined = <String>{};
-
-    while (attachGeneration == _attachGeneration) {
-      String? next;
-
-      for (final topic in _whisperListeners.keys) {
-        if (!joined.contains(topic)) {
-          next = topic;
-          break;
-        }
-      }
-
-      if (next == null) {
-        break;
-      }
-
-      joined.add(next);
-      sender(buildWhisperSubscribeFrame(next));
+    // The sender is not installed until these writes return, so a topic a sender joins or leaves meanwhile
+    // writes nothing of its own: every topic is put right until none differs from its listeners.
+    for (var next = _nextWhisperChange(attachGeneration); next != null; next = _nextWhisperChange(attachGeneration)) {
+      _syncWhisperTopic(next, sender, attachGeneration);
     }
 
     if (attachGeneration != _attachGeneration) {
@@ -382,6 +382,7 @@ class LunoraClient {
     _clearResubscribes();
     _attachGeneration++;
     _discardHeldRuns();
+    _whisperRefusals.clear();
 
     if (code == 4001) {
       _notifyTokenExpired();
@@ -552,6 +553,9 @@ class LunoraClient {
     _pendingRetries.clear();
     _clearResubscribes();
     _whisperListeners.clear();
+    _whisperErrorCallbacks.clear();
+    _whisperMemberships.clear();
+    _whisperRefusals.clear();
     _shapeRegistry.clear();
 
     final streams = List<MultiStreamController<Object?>>.of(_streams);
@@ -1169,41 +1173,269 @@ class LunoraClient {
   /// member. The join goes out now if a socket is attached, and again after each
   /// reconnect. Returns the handle that leaves it; the last listener to leave
   /// sends `whisper_unsubscribe`.
-  LunoraUnsubscribe whisperSubscribe(String topic, LunoraDataCallback listener) {
+  ///
+  /// A denied join is silent. [onError] receives the refusals the shard does
+  /// report: `NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and
+  /// `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper
+  /// authorizations (one per distinct topic joined and per distinct non-room
+  /// topic sent to, since a room send is authorized on each message and takes
+  /// none; a reconnect resets them), which every joined topic receives. A
+  /// listener that joins a topic after this socket's `NOT_IMPLEMENTED` refusal
+  /// of it is handed that refusal too; `TOO_MANY_WHISPER_TOPICS` reaches only
+  /// the listeners registered when it arrives.
+  ///
+  /// A join whose write throws takes its registration with it before the throw
+  /// propagates. A join written for a listener after its call returned (one that
+  /// waited for a leave in flight) can only fail later: the topic's [onError]
+  /// callbacks then receive a [whisperJoinFailed] error, unless the socket it
+  /// was written to has been replaced, and the topic stays unjoined until the
+  /// next listener on it, whose call writes the join again, or the next attach.
+  LunoraUnsubscribe whisperSubscribe(String topic, LunoraDataCallback listener, {LunoraErrorCallback? onError}) {
     final listeners = _whisperListeners[topic];
+
+    if (onError != null) {
+      (_whisperErrorCallbacks[topic] ??= <LunoraErrorCallback>[]).add(onError);
+    }
 
     if (listeners == null) {
       _whisperListeners[topic] = <LunoraDataCallback>[listener];
-      _send?.call(buildWhisperSubscribeFrame(topic));
+
+      final sender = _send;
+
+      if (sender != null) {
+        _syncWhisperTopic(topic, sender, _attachGeneration, (listener: listener, onError: onError));
+      }
     } else {
       listeners.add(listener);
+
+      final sender = _send;
+      final state = _whisperMemberships[topic];
+      // A join that failed after its caller returned left the topic unjoined with listeners on it.
+      final retrying = sender != null && state != null && state.generation == _attachGeneration && state.failed && !state.joined;
+
+      if (retrying) {
+        _syncWhisperTopic(topic, sender, _attachGeneration, (listener: listener, onError: onError));
+      }
+
+      // A call that wrote the join has heard that join's verdict on the frame path already.
+      final kept = retrying ? null : _whisperRefusals[topic];
+      final refusal = kept != null && kept.$1 == _attachGeneration ? kept.$2 : null;
+
+      if (refusal != null && onError != null) {
+        try {
+          onError(refusal);
+        } on Object {
+          // Isolated as on the frame path: a throwing onError must not fail the join.
+        }
+      }
     }
 
     var subscribed = true;
 
     return () {
-      final current = _whisperListeners[topic];
-
-      if (!subscribed || current == null) {
+      if (!subscribed || !_whisperListeners.containsKey(topic)) {
         return;
       }
 
       subscribed = false;
-      current.remove(listener);
 
-      if (current.isEmpty) {
-        _whisperListeners.remove(topic);
-        _send?.call(buildWhisperUnsubscribeFrame(topic));
+      final sender = _send;
+
+      if (_leaveWhisper(topic, listener, onError) && sender != null) {
+        _syncWhisperTopic(topic, sender, _attachGeneration);
       }
     };
   }
 
+  /// Makes [topic] joined on the socket of attach [generation] exactly while it has listeners.
+  ///
+  /// The sender is the caller's code and can join or leave [topic] while it writes, so membership
+  /// writes are serialised per topic and socket: a change made while one is written writes nothing
+  /// itself, and the writer, once its frame returns, compares the topic's listeners with the last
+  /// frame written and writes again until they agree. A leave and a join then never land in the
+  /// opposite order to the changes that asked for them.
+  ///
+  /// The first write is this caller's own, and its error is rethrown, with its stack, once the
+  /// topic is put right; a later one is written on behalf of other changes, so its error is
+  /// dropped. When the first write is [registration]'s join, a failure takes [registration] with it.
+  void _syncWhisperTopic(
+    String topic,
+    LunoraFrameSender sender,
+    int generation, [
+    ({LunoraDataCallback listener, LunoraErrorCallback? onError})? registration,
+  ]) {
+    var state = _whisperMemberships[topic];
+
+    if (state == null || state.generation != generation) {
+      state = _whisperMemberships[topic] = _WhisperMembership(generation);
+    }
+
+    // A listener change, so a frame the socket refused may be asked for again.
+    state.failed = false;
+
+    if (state.writing) {
+      return;
+    }
+
+    state.writing = true;
+
+    Object? error;
+    StackTrace? stack;
+    Object? deferredJoinError;
+    var first = true;
+
+    try {
+      while (generation == _attachGeneration && !state.failed) {
+        final joining = _whisperListeners.containsKey(topic);
+
+        if (joining == state.joined) {
+          break;
+        }
+
+        if (joining) {
+          // The refusal kept for an earlier join is not this one's verdict.
+          _whisperRefusals.remove(topic);
+        }
+
+        try {
+          sender(joining ? buildWhisperSubscribeFrame(topic) : buildWhisperUnsubscribeFrame(topic));
+          state.joined = joining;
+        } on Object catch (caught, trace) {
+          if (joining) {
+            // Taking the registration is a listener change: the ones left, if any, still need their join.
+            state.failed = !first || registration == null;
+          } else {
+            // The leave may have reached the shard before it threw, so the topic counts as left: the
+            // next listener writes the join, and a duplicate join is harmless.
+            state.joined = false;
+          }
+
+          if (first) {
+            if (registration != null) {
+              _leaveWhisper(topic, registration.listener, registration.onError);
+            }
+
+            error = caught;
+            stack = trace;
+          } else if (joining) {
+            // A join written for listeners whose own calls returned: nobody else would hear of it.
+            deferredJoinError = caught;
+          }
+        }
+
+        first = false;
+      }
+    } finally {
+      state.writing = false;
+
+      if (!state.joined && !_whisperListeners.containsKey(topic) && identical(_whisperMemberships[topic], state)) {
+        _whisperMemberships.remove(topic);
+      }
+    }
+
+    // A failure on a socket the sender has since replaced is not the current listeners' to hear.
+    if (deferredJoinError != null && generation == _attachGeneration) {
+      final failure = LunoraSubscriptionError(whisperJoinFailed, '$deferredJoinError');
+
+      for (final onError in List<LunoraErrorCallback>.of(_whisperErrorCallbacks[topic] ?? const <LunoraErrorCallback>[])) {
+        try {
+          onError(failure);
+        } on Object {
+          // Isolated as on the frame path: one throwing onError must not keep the failure from the rest.
+        }
+      }
+    }
+
+    if (error == null) {
+      return;
+    }
+
+    final current = _send;
+
+    // A socket the sender attached while the join was written rejoined the topic for the
+    // registration the failure just took.
+    if (registration != null && current != null && generation != _attachGeneration) {
+      try {
+        _syncWhisperTopic(topic, current, _attachGeneration);
+      } on Object {
+        // Secondary to the join's own failure, which is what the caller gets.
+      }
+    }
+
+    Error.throwWithStackTrace(error, stack!);
+  }
+
+  /// A topic whose last membership frame on the socket of attach [generation] differs from its
+  /// listeners, and that no write is under way for nor was refused, or null when none is.
+  String? _nextWhisperChange(int generation) {
+    if (generation != _attachGeneration) {
+      return null;
+    }
+
+    for (final topic in <String>{..._whisperListeners.keys, ..._whisperMemberships.keys}) {
+      final state = _whisperMemberships[topic];
+      final current = state != null && state.generation == generation ? state : null;
+
+      if (current != null && (current.writing || current.failed)) {
+        continue;
+      }
+
+      if (_whisperListeners.containsKey(topic) != (current?.joined ?? false)) {
+        return topic;
+      }
+    }
+
+    return null;
+  }
+
+  /// Removes one registration's callbacks from [topic], by identity, and forgets
+  /// the topic with its last listener. Returns whether that was the last.
+  bool _leaveWhisper(String topic, LunoraDataCallback listener, LunoraErrorCallback? onError) {
+    final current = _whisperListeners[topic];
+
+    if (current == null) {
+      return false;
+    }
+
+    _removeIdentical(current, listener);
+
+    if (onError != null) {
+      final errorCallbacks = _whisperErrorCallbacks[topic];
+
+      if (errorCallbacks != null) {
+        _removeIdentical(errorCallbacks, onError);
+      }
+    }
+
+    if (current.isNotEmpty) {
+      return false;
+    }
+
+    _whisperListeners.remove(topic);
+    _whisperErrorCallbacks.remove(topic);
+    _whisperRefusals.remove(topic);
+
+    return true;
+  }
+
+  static void _removeIdentical<T extends Object>(List<T> list, T value) {
+    final index = list.indexWhere((entry) => identical(entry, value));
+
+    if (index >= 0) {
+      list.removeAt(index);
+    }
+  }
+
   /// Sends [data] to [topic]'s other members. Returns false, and sends nothing,
-  /// when no socket is attached: a whisper is transient, so it is not queued.
+  /// when no socket is attached: a whisper is transient, so it is not queued. A
+  /// room topic (`room:<name>`) with listeners here also returns false while its
+  /// join is not yet written on the attached socket (it waits for a leave in
+  /// flight, or failed): the shard drops a room message from a socket that has
+  /// not joined the room.
   bool whisper(String topic, Object? data) {
     final sender = _send;
 
-    if (sender == null) {
+    if (sender == null || (topic.startsWith('room:') && _whisperJoinPending(topic))) {
       return false;
     }
 
@@ -1212,12 +1444,46 @@ class LunoraClient {
     return true;
   }
 
+  /// Whether [topic] has listeners but no join written on the attached socket. A
+  /// write in flight may be a leave, with the join to follow it.
+  bool _whisperJoinPending(String topic) {
+    if (!_whisperListeners.containsKey(topic)) {
+      return false;
+    }
+
+    final state = _whisperMemberships[topic];
+
+    return state == null || state.generation != _attachGeneration || state.writing || !state.joined;
+  }
+
   /// Joins the room [name] (the topic `room:<name>`) and returns a handle to
   /// send to it and to leave it. It does not wait for an acknowledgement.
-  LunoraRoom connectRoom(String name, LunoraDataCallback listener) {
+  /// [onError] is [whisperSubscribe]'s.
+  LunoraRoom connectRoom(String name, LunoraDataCallback listener, {LunoraErrorCallback? onError}) {
     final topic = 'room:$name';
 
-    return LunoraRoom._(this, topic, whisperSubscribe(topic, listener));
+    return LunoraRoom._(this, topic, whisperSubscribe(topic, listener, onError: onError));
+  }
+
+  /// The `onError` callbacks an id-less error frame reaches. Whisper frames carry
+  /// no id. The socket's authorization cap reaches every topic, whether or not the
+  /// frame names one; `NOT_IMPLEMENTED` reaches the topic it names, and is kept
+  /// for the listeners that join it later. No other id-less error is a whisper
+  /// verdict.
+  List<LunoraErrorCallback> _whisperRefused(Object? topic, LunoraSubscriptionError error) {
+    if (error.code == 'TOO_MANY_WHISPER_TOPICS') {
+      return <LunoraErrorCallback>[for (final callbacks in _whisperErrorCallbacks.values) ...callbacks];
+    }
+
+    if (error.code == 'NOT_IMPLEMENTED' && topic is String) {
+      if (_whisperListeners.containsKey(topic)) {
+        _whisperRefusals[topic] = (_attachGeneration, error);
+      }
+
+      return List<LunoraErrorCallback>.of(_whisperErrorCallbacks[topic] ?? const <LunoraErrorCallback>[]);
+    }
+
+    return const <LunoraErrorCallback>[];
   }
 
   // ─── Inbound frames ───────────────────────────────────────────────────────
@@ -1466,6 +1732,15 @@ class LunoraClient {
 
           _subscriptions[id]?.onError?.call(error);
           _shapeRegistry.reportError(id, error);
+        } else if (!frame.containsKey('id')) {
+          for (final onError in _whisperRefused(frame['topic'], error)) {
+            try {
+              onError(error);
+            } on Object {
+              // The cap refusal reaches every joined topic: one handler must not keep it
+              // from the rest, nor end frame handling.
+            }
+          }
         }
 
         return kind;
@@ -1648,6 +1923,23 @@ class LunoraClient {
   }
 }
 
+/// One topic's membership on one attached socket, for [LunoraClient._syncWhisperTopic].
+class _WhisperMembership {
+  _WhisperMembership(this.generation);
+
+  final int generation;
+
+  /// The last frame written for the topic, true for a join. A join that throws leaves it unchanged; a
+  /// leave that throws clears it, since the leave may have reached the shard first.
+  bool joined = false;
+
+  /// Set while a writer is writing; a change made meanwhile is written by it.
+  bool writing = false;
+
+  /// The last join threw, so the writer stops until a listener change asks again.
+  bool failed = false;
+}
+
 /// A joined room, from [LunoraClient.connectRoom].
 class LunoraRoom {
   LunoraRoom._(this._client, this.topic, this._leave);
@@ -1661,8 +1953,9 @@ class LunoraRoom {
 
   bool _closed = false;
 
-  /// Sends [message] to the room's other members. False when no socket is
-  /// attached, or when the room has been closed; see [LunoraClient.whisper].
+  /// Sends [message] to the room's other members. False when it was not sent:
+  /// no socket is attached, the room's join is not yet written on it, or the
+  /// room has been closed; see [LunoraClient.whisper].
   bool send(Object? message) => !_closed && _client.whisper(topic, message);
 
   /// Leaves the room. Calling it again does nothing.

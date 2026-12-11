@@ -307,6 +307,23 @@ describe("delivery authorization", () => {
         expect(test.socket.frames).toEqual([expect.objectContaining({ type: "error", code: "NOT_IMPLEMENTED" })]);
     });
 
+    it.each(["whisper", "whisper_subscribe"])("refuses an unsupported %s by its topic, with the docs link", async (type) => {
+        expect.hasAssertions();
+
+        const test = setup();
+
+        await test.shard.webSocketMessage(test.socket as unknown as WebSocket, JSON.stringify({ type, topic: "cursors" }));
+
+        expect(test.socket.frames).toEqual([
+            {
+                code: "NOT_IMPLEMENTED",
+                error: expect.objectContaining({ code: "NOT_IMPLEMENTED", docsUrl: "https://lunora.sh/docs/errors#not_implemented" }),
+                topic: "cursors",
+                type: "error",
+            },
+        ]);
+    });
+
     it("reauthorizes repeated RPC reads before any handler or receipt response", async () => {
         expect.hasAssertions();
 

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { AGENT_RULES_DIR, detectAgentRules, LUNORA_SKILL_NAMES } from "@lunora/config/cli";
@@ -116,12 +116,6 @@ const mergeManagedFile = (bundled: string, existing: string): string | undefined
 
 /** Merge `bundled`'s managed part into the file at `to`; filesystem errors propagate to {@link refreshManagedFile}. */
 const rewriteManagedPart = (bundled: string, to: string, warnings: string[]): boolean => {
-    if (!statSync(to).isFile()) {
-        warnings.push(`${to} is not a file, so it was left as it is.`);
-
-        return false;
-    }
-
     const existing = readFileSync(to, "utf8");
     const merged = mergeManagedFile(bundled, existing);
 
@@ -185,7 +179,25 @@ const copySkill = (source: string, destination: string, overwrite: boolean, warn
             continue;
         }
 
-        if (existsSync(to) && !overwrite) {
+        let existing: ReturnType<typeof statSync>;
+
+        try {
+            existing = statSync(to, { throwIfNoEntry: false });
+        } catch {
+            // A symlink loop or an unreadable entry: leave it, and go on with the other skills.
+            warnings.push(`${to} cannot be read, so it was left as it is. Move it, then run \`lunora rules install\` again.`);
+
+            continue;
+        }
+
+        // Never written over or removed, even with --overwrite: a directory here may hold the user's own files.
+        if (existing?.isFile() === false) {
+            warnings.push(`${to} is not a file, so it was left as it is. Move it, then run \`lunora rules install\` again.`);
+
+            continue;
+        }
+
+        if (existing !== undefined && !overwrite) {
             wrote = refreshManagedFile(from, to, warnings) || wrote;
 
             continue;
@@ -305,6 +317,31 @@ const runRulesCheck = (options: RunRulesOptions): RunRulesResult => {
     // "missing" for skills `install` just wrote one directory up.
     const cwd = resolveRulesRoot(invokedFrom, options.dir);
     const status = detectAgentRules(cwd);
+
+    // A path that exists but is not a readable file is not fixed by `install`, which leaves it alone.
+    for (const name of status.missing) {
+        const skillFile = join(cwd, AGENT_RULES_DIR, name, "SKILL.md");
+
+        let entry: ReturnType<typeof lstatSync>;
+
+        try {
+            // lstat, so an entry that cannot be followed (a symlink loop) is still named.
+            entry = lstatSync(skillFile, { throwIfNoEntry: false });
+        } catch (error) {
+            // A parent that is a file or cannot be read: the report below must still run.
+            options.logger.warn(
+                (error as NodeJS.ErrnoException).code === "ENOTDIR"
+                    ? `${relative(cwd, skillFile)} cannot be created because a file is in the way of its directory. Move that file, then run \`lunora rules install\`.`
+                    : `${relative(cwd, skillFile)} cannot be inspected. Check that its directory is readable, then run \`lunora rules install\`.`,
+            );
+
+            continue;
+        }
+
+        if (entry !== undefined) {
+            options.logger.warn(`${relative(cwd, skillFile)} exists but cannot be loaded as a skill file. Move it, then run \`lunora rules install\`.`);
+        }
+    }
 
     if (status.installed) {
         options.logger.success(`Lunora agent rules are installed (${String(status.present.length)}/${String(LUNORA_SKILL_NAMES.length)} skills).`);

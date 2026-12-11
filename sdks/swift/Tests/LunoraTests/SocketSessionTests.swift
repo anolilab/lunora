@@ -260,6 +260,156 @@ extension ConformanceTests {
         XCTAssertTrue(delivered.isEmpty, "a whisper with no data key must not reach a listener as null")
     }
 
+    func testATopicRefusalReachesOnlyThatTopicsOnError() throws {
+        let client = LunoraClient(url: "https://app.example")
+        var cursorErrors: [LunoraSubscriptionError] = []
+        var typingErrors: [LunoraSubscriptionError] = []
+        let ignore: (Any) -> Void = { _ in }
+
+        _ = client.whisperSubscribe("cursors", ignore) { cursorErrors.append($0) }
+        _ = client.whisperSubscribe("typing", ignore) { typingErrors.append($0) }
+        client.handleFrame(
+            #"{"code":"NOT_IMPLEMENTED","error":{"code":"NOT_IMPLEMENTED","docsUrl":"https://lunora.sh/docs/errors#not_implemented","message":"unsupported"},"topic":"cursors","type":"error"}"#
+        )
+
+        XCTAssertEqual(cursorErrors.map(\.code), ["NOT_IMPLEMENTED"])
+        XCTAssertEqual(cursorErrors.map(\.message), ["unsupported"])
+        XCTAssertTrue(typingErrors.isEmpty, "a topic's refusal reaches no other topic")
+    }
+
+    func testATopicRefusalReachesALaterListenerUntilTheTopicIsLeft() throws {
+        let client = LunoraClient(url: "https://app.example")
+        var firstErrors: [String?] = []
+        var secondErrors: [String?] = []
+        var rejoinedErrors: [String?] = []
+        let ignore: (Any) -> Void = { _ in }
+
+        let leaveFirst = client.whisperSubscribe("cursors", ignore) { firstErrors.append($0.code) }
+        client.handleFrame(
+            #"{"code":"NOT_IMPLEMENTED","error":{"code":"NOT_IMPLEMENTED","message":"unsupported"},"topic":"cursors","type":"error"}"#
+        )
+        // A second listener sends no join of its own, so it hears the verdict the topic already got.
+        let leaveSecond = client.whisperSubscribe("cursors", ignore) { secondErrors.append($0.code) }
+
+        XCTAssertEqual(firstErrors, ["NOT_IMPLEMENTED"])
+        XCTAssertEqual(secondErrors, ["NOT_IMPLEMENTED"], "a later listener hears the topic's refusal once")
+
+        leaveFirst()
+        leaveSecond()
+        // The topic is joined afresh, so neither its first listener nor a later one hears the old verdict.
+        for _ in 0..<2 {
+            _ = client.whisperSubscribe("cursors", ignore) { rejoinedErrors.append($0.code) }
+        }
+
+        XCTAssertTrue(rejoinedErrors.isEmpty, "a refusal is forgotten once its topic is left")
+    }
+
+    func testARefusalReadFromAReplacedSocketReachesNobody() throws {
+        for code in ["NOT_IMPLEMENTED", "TOO_MANY_WHISPER_TOPICS"] {
+            let client = LunoraClient(url: "https://app.example")
+            var heard: [String?] = []
+            let ignore: (Any) -> Void = { _ in }
+
+            _ = client.whisperSubscribe("cursors", ignore) { heard.append($0.code) }
+            let oldSocket = client.attachSocket { _ in }
+            client.attachSocket { _ in }
+            _ = oldSocket(#"{"error":{"code":"\#(code)","message":"refused"},"topic":"cursors","type":"error"}"#)
+            _ = client.whisperSubscribe("cursors", ignore) { heard.append($0.code) }
+
+            XCTAssertTrue(heard.isEmpty, "a replaced socket's \(code) reaches no listener, got \(heard)")
+        }
+    }
+
+    func testAClosedClientHearsNoRefusalFromItsLastSocket() throws {
+        for code in ["NOT_IMPLEMENTED", "TOO_MANY_WHISPER_TOPICS"] {
+            let client = LunoraClient(url: "https://app.example")
+            var heard: [String?] = []
+            let ignore: (Any) -> Void = { _ in }
+
+            _ = client.whisperSubscribe("cursors", ignore) { heard.append($0.code) }
+            let socket = client.attachSocket { _ in }
+            client.close()
+            _ = socket(#"{"error":{"code":"\#(code)","message":"refused"},"topic":"cursors","type":"error"}"#)
+            _ = client.whisperSubscribe("cursors", ignore) { heard.append($0.code) }
+
+            XCTAssertTrue(heard.isEmpty, "a refusal read after close reaches no listener, got \(heard)")
+        }
+
+        let client = LunoraClient(url: "https://app.example")
+        var lateErrors: [String?] = []
+        let ignore: (Any) -> Void = { _ in }
+
+        _ = client.whisperSubscribe("cursors", ignore)
+        let socket = client.attachSocket { _ in }
+        _ = socket(#"{"error":{"code":"NOT_IMPLEMENTED","message":"unsupported"},"topic":"cursors","type":"error"}"#)
+        client.close()
+        _ = client.whisperSubscribe("cursors", ignore) { lateErrors.append($0.code) }
+
+        XCTAssertTrue(lateErrors.isEmpty, "a closed client replays no verdict its last socket gave, got \(lateErrors)")
+    }
+
+    func testOnlyNotImplementedIsATopicVerdict() throws {
+        let client = LunoraClient(url: "https://app.example")
+        var cursorErrors: [String?] = []
+        var typingErrors: [String?] = []
+        var lateErrors: [String?] = []
+        let ignore: (Any) -> Void = { _ in }
+
+        _ = client.whisperSubscribe("cursors", ignore) { cursorErrors.append($0.code) }
+        _ = client.whisperSubscribe("typing", ignore) { typingErrors.append($0.code) }
+        client.handleFrame(#"{"error":{"code":"INTERNAL","message":"boom"},"topic":"cursors","type":"error"}"#)
+        _ = client.whisperSubscribe("cursors", ignore) { lateErrors.append($0.code) }
+        client.handleFrame(#"{"error":{"code":"TOO_MANY_WHISPER_TOPICS","message":"cap reached"},"topic":"cursors","type":"error"}"#)
+        _ = client.whisperSubscribe("cursors", ignore) { lateErrors.append($0.code) }
+
+        XCTAssertEqual(cursorErrors, ["TOO_MANY_WHISPER_TOPICS"])
+        XCTAssertEqual(typingErrors, ["TOO_MANY_WHISPER_TOPICS"])
+        XCTAssertEqual(lateErrors, ["TOO_MANY_WHISPER_TOPICS"], "neither code is kept for a later listener")
+    }
+
+    func testTheTopicCapRefusalReachesEveryTopicUntilItIsLeft() throws {
+        let client = LunoraClient(url: "https://app.example")
+        var cursorErrors: [String?] = []
+        var typingErrors: [String?] = []
+        var roomErrors: [String?] = []
+        let ignore: (Any) -> Void = { _ in }
+
+        _ = client.whisperSubscribe("cursors", ignore) { cursorErrors.append($0.code) }
+        let leaveTyping = client.whisperSubscribe("typing", ignore) { typingErrors.append($0.code) }
+        _ = client.connectRoom("general", ignore) { roomErrors.append($0.code) }
+        leaveTyping()
+
+        client.handleFrame(
+            #"{"code":"TOO_MANY_WHISPER_TOPICS","error":{"code":"TOO_MANY_WHISPER_TOPICS","message":"cap reached"},"type":"error"}"#
+        )
+        // An id-less error that is not a whisper verdict reaches no whisper callback.
+        client.handleFrame(#"{"error":{"code":"INTERNAL","message":"boom"},"type":"error"}"#)
+
+        XCTAssertEqual(cursorErrors, ["TOO_MANY_WHISPER_TOPICS"])
+        XCTAssertEqual(roomErrors, ["TOO_MANY_WHISPER_TOPICS"])
+        XCTAssertTrue(typingErrors.isEmpty, "a left topic's onError is gone")
+    }
+
+    // Compile coverage: the two-argument forms as method references, as before onError existed.
+    func testTwoArgumentWhisperFormsResolveAsMethodReferences() throws {
+        let client = LunoraClient(url: "https://app.example")
+        let subscribe: (String, @escaping (Any) -> Void) -> LunoraUnsubscribe = client.whisperSubscribe
+        let connect: (String, @escaping (Any) -> Void) -> LunoraRoom = client.connectRoom
+        var heard: [String] = []
+
+        let leave = subscribe("room:general") { heard.append($0 as? String ?? "") }
+        let room = connect("other") { heard.append($0 as? String ?? "") }
+        _ = client.whisperSubscribe("room:third") { heard.append($0 as? String ?? "") }
+
+        client.handleFrame(#"{"data":"hi","topic":"room:general","type":"whisper"}"#)
+        client.handleFrame(#"{"data":"there","topic":"room:other","type":"whisper"}"#)
+        client.handleFrame(#"{"data":"again","topic":"room:third","type":"whisper"}"#)
+        leave()
+        room.close()
+
+        XCTAssertEqual(heard, ["hi", "there", "again"])
+    }
+
     func testWhisperTopicsRejoinAfterReconnect() throws {
         let block = try XCTUnwrap(fixture("ws-frames.json")["whisperFrames"] as? [String: Any])
         let rejoin = try XCTUnwrap(block["rejoinOnReconnect"] as? [String])

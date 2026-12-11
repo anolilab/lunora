@@ -107,11 +107,20 @@ A `TOKEN_EXPIRED` error frame notifies too and is not delivered to its subscript
 `UNAUTHENTICATED` error frame is delivered to its subscription's error callback like any
 other error.
 
-Whisper topics: `WhisperSubscribe(topic, listener)` joins a topic (`whisper_subscribe` when
-a socket is attached, and again after every reconnect) and returns an unsubscribe.
+Whisper topics: `WhisperSubscribe(topic, listener, onError)` joins a topic (`whisper_subscribe`
+when a socket is attached, and again after every reconnect) and returns an unsubscribe.
 `Whisper(topic, data)` relays a value to that topic and reports whether it was sent; it is
-never queued. `ConnectRoom(name, listener)` joins `room:<name>` and returns a `*Room` with
-`Send` and `Close`. A room join is never acknowledged, so there is nothing to wait for.
+never queued. `ConnectRoom(name, listener, onError)` joins `room:<name>` and returns a
+`*Room` with `Send` and `Close`. A room join is never acknowledged, so there is nothing to
+wait for. A denied join is silent, but `onError` (nil for none) receives the refusals the
+shard does report, as a `SubscriptionError`: `NOT_IMPLEMENTED` for a topic its delivery mode
+cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper
+authorizations (one per distinct topic joined and per distinct non-room topic sent to, since a
+room send is authorized on each message and takes none; a reconnect resets them), which every
+joined topic receives. Joins past the 64-topic membership limit are dropped without an error. A
+listener that joins a topic after this socket's `NOT_IMPLEMENTED` refusal of it is handed that
+refusal too; `TOO_MANY_WHISPER_TOPICS` reaches only the listeners registered when it arrives. A
+topic's `onError` goes when its listener does.
 
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (the handler returns the frame's type). Each new socket attaches (which sends `connect`

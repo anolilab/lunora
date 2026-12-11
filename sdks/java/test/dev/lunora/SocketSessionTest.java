@@ -26,6 +26,20 @@ final class SocketSessionTest {
         whisperFramesJoinSendAndDeliver();
         whisperTopicsRejoinAfterReconnect();
         closedRoomRefusesSends();
+        topicRefusalReachesOnlyThatTopicsOnError();
+        topicRefusalReachesALaterListenerUntilTheTopicIsLeft();
+        failedJoinTakesItsRegistrationWithIt();
+        joinThrowingACheckedExceptionTakesItsRegistrationWithIt();
+        failedJoinLeavesTheTopicAReplacementRejoined();
+        refusalFromAReplacedSocketReachesNobody();
+        refusalDeliveredDuringTheJoinWriteIsKept();
+        refusalDeliveredDuringTheJoinWriteRunsOnErrorWithTheLockReleased();
+        refusalHeldAcrossAReattachReachesNobody();
+        capRefusalHeldDuringAWriteSkipsListenersAddedAfterIt();
+        attachSocketKeepsItsVoidDescriptor();
+        onlyNotImplementedIsATopicVerdict();
+        topicCapRefusalReachesEveryTopicUntilItIsLeft();
+        throwingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame();
         failedUnsubscribeCanBeRetried();
         supersededAttachStopsWritingJoins();
     }
@@ -416,6 +430,458 @@ final class SocketSessionTest {
         check(
                 sent.stream().noneMatch(frame -> "whisper".equals(frame.get("type"))),
                 "and must write no whisper frame after close");
+    }
+
+    /** An id-less refusal naming a topic reaches that topic's {@code onError} and no other's. */
+    private static void topicRefusalReachesOnlyThatTopicsOnError() {
+        Client client = new Client("https://app.example", null);
+        List<Client.SubscriptionError> cursorErrors = new ArrayList<>();
+        List<Client.SubscriptionError> typingErrors = new ArrayList<>();
+
+        client.whisperSubscribe("cursors", value -> {}, cursorErrors::add);
+        client.whisperSubscribe("typing", value -> {}, typingErrors::add);
+        client.handleFrame(
+                "{\"code\":\"NOT_IMPLEMENTED\",\"error\":{\"code\":\"NOT_IMPLEMENTED\","
+                        + "\"docsUrl\":\"https://lunora.sh/docs/errors#not_implemented\","
+                        + "\"message\":\"unsupported\"},\"topic\":\"cursors\",\"type\":\"error\"}");
+
+        check(
+                cursorErrors.equals(
+                        List.of(new Client.SubscriptionError("NOT_IMPLEMENTED", "unsupported"))),
+                "a topic's refusal must reach that topic's onError, got " + cursorErrors);
+        check(typingErrors.isEmpty(), "a topic's refusal must reach no other topic's onError");
+    }
+
+    /**
+     * A listener joining a topic the shard already refused hears that refusal once, since it sends
+     * no join of its own, and leaving the topic forgets it.
+     */
+    private static void topicRefusalReachesALaterListenerUntilTheTopicIsLeft() {
+        Client client = new Client("https://app.example", null);
+        List<String> firstErrors = new ArrayList<>();
+        List<String> secondErrors = new ArrayList<>();
+        List<String> rejoinedErrors = new ArrayList<>();
+
+        Runnable leaveFirst =
+                client.whisperSubscribe(
+                        "cursors", value -> {}, error -> firstErrors.add(error.code()));
+        client.handleFrame(
+                "{\"code\":\"NOT_IMPLEMENTED\",\"error\":{\"code\":\"NOT_IMPLEMENTED\","
+                        + "\"message\":\"unsupported\"},\"topic\":\"cursors\",\"type\":\"error\"}");
+        Runnable leaveSecond =
+                client.whisperSubscribe(
+                        "cursors", value -> {}, error -> secondErrors.add(error.code()));
+
+        check(
+                firstErrors.equals(List.of("NOT_IMPLEMENTED"))
+                        && secondErrors.equals(List.of("NOT_IMPLEMENTED")),
+                "a later listener must hear the topic's refusal once, as the first did, got "
+                        + firstErrors
+                        + " and "
+                        + secondErrors);
+
+        leaveFirst.run();
+        leaveSecond.run();
+
+        // The topic is joined afresh, so neither its first listener nor a later one hears the old
+        // verdict.
+        for (int i = 0; i < 2; i++) {
+            client.whisperSubscribe(
+                    "cursors", value -> {}, error -> rejoinedErrors.add(error.code()));
+        }
+
+        check(
+                rejoinedErrors.isEmpty(),
+                "a refusal must be forgotten once its topic is left, got " + rejoinedErrors);
+    }
+
+    /**
+     * A join whose write throws takes its registration with it, so its {@code onError} never hears
+     * a later refusal.
+     */
+    private static void failedJoinTakesItsRegistrationWithIt() {
+        Client client = new Client("https://app.example", null);
+        List<String> failedErrors = new ArrayList<>();
+        List<String> joinedErrors = new ArrayList<>();
+        int[] failures = {1};
+
+        client.clientId = "client-test";
+        client.attachSocket(
+                frame -> {
+                    if ("whisper_subscribe".equals(frame.get("type")) && failures[0]-- > 0) {
+                        throw new IllegalStateException("socket closed");
+                    }
+                },
+                null);
+
+        boolean threw = false;
+
+        try {
+            client.whisperSubscribe(
+                    "cursors", value -> {}, error -> failedErrors.add(error.code()));
+        } catch (IllegalStateException expected) {
+            threw = true;
+        }
+
+        check(threw, "a failed join must reach the caller");
+        client.whisperSubscribe("cursors", value -> {}, error -> joinedErrors.add(error.code()));
+        client.handleFrame(
+                "{\"code\":\"NOT_IMPLEMENTED\",\"error\":{\"code\":\"NOT_IMPLEMENTED\","
+                        + "\"message\":\"unsupported\"},\"topic\":\"cursors\",\"type\":\"error\"}");
+
+        check(failedErrors.isEmpty(), "a failed join's onError must be gone, got " + failedErrors);
+        check(
+                joinedErrors.equals(List.of("NOT_IMPLEMENTED")),
+                "the joined listener's onError must hear the refusal, got " + joinedErrors);
+    }
+
+    /**
+     * A sender written in Kotlin can throw a checked exception; the join rolls back all the same.
+     */
+    private static void joinThrowingACheckedExceptionTakesItsRegistrationWithIt() {
+        Client client = new Client("https://app.example", null);
+        List<String> failedErrors = new ArrayList<>();
+        int[] failures = {1};
+
+        client.clientId = "client-test";
+        client.attachSocket(
+                frame -> {
+                    if ("whisper_subscribe".equals(frame.get("type")) && failures[0]-- > 0) {
+                        sneakyThrow(new IOException("socket closed"));
+                    }
+                },
+                null);
+
+        Throwable thrown = null;
+
+        try {
+            client.whisperSubscribe(
+                    "cursors", value -> {}, error -> failedErrors.add(error.code()));
+        } catch (Throwable failure) {
+            thrown = failure;
+        }
+
+        check(thrown instanceof IOException, "the checked exception must reach the caller");
+        client.whisperSubscribe("cursors", value -> {});
+        client.handleFrame(
+                "{\"code\":\"NOT_IMPLEMENTED\",\"error\":{\"code\":\"NOT_IMPLEMENTED\","
+                        + "\"message\":\"unsupported\"},\"topic\":\"cursors\",\"type\":\"error\"}");
+
+        check(failedErrors.isEmpty(), "a failed join's onError must be gone, got " + failedErrors);
+    }
+
+    /**
+     * A join that throws after its sender attached a replacement socket, which rejoined the topic,
+     * leaves the topic on that socket: no listener is left on it.
+     */
+    private static void failedJoinLeavesTheTopicAReplacementRejoined() {
+        Client client = new Client("https://app.example", null);
+        List<Object> replacement = new ArrayList<>();
+
+        client.clientId = "client-test";
+        client.attachSocket(
+                frame -> {
+                    if ("whisper_subscribe".equals(frame.get("type"))) {
+                        client.attachSocket(sent -> replacement.add(sent.get("type")), null);
+
+                        throw new IllegalStateException("socket closed");
+                    }
+                },
+                null);
+
+        try {
+            client.whisperSubscribe("cursors", value -> {});
+        } catch (IllegalStateException expected) {
+            // The failed join reaches the caller.
+        }
+
+        check(
+                replacement.equals(List.of("connect", "whisper_subscribe", "whisper_unsubscribe")),
+                "the replacement must leave the topic it rejoined, got " + replacement);
+    }
+
+    /**
+     * A refusal read from a socket a later attach has replaced reaches no listener, for either
+     * whisper code, and is not kept for one that joins afterwards: the listeners registered by then
+     * belong to the replacement, which answers for itself.
+     */
+    private static void refusalFromAReplacedSocketReachesNobody() {
+        for (String code : List.of("NOT_IMPLEMENTED", "TOO_MANY_WHISPER_TOPICS")) {
+            Client client = new Client("https://app.example", null);
+            List<String> heard = new ArrayList<>();
+
+            client.clientId = "client-test";
+            client.whisperSubscribe("cursors", value -> {}, error -> heard.add(error.code()));
+            Client.FrameHandler oldSocket = client.attachSocketHandler(frame -> {}, null);
+            client.attachSocket(frame -> {}, null);
+            oldSocket.handle(
+                    "{\"error\":{\"code\":\""
+                            + code
+                            + "\",\"message\":\"refused\"},"
+                            + "\"topic\":\"cursors\",\"type\":\"error\"}");
+            client.whisperSubscribe("cursors", value -> {}, error -> heard.add(error.code()));
+
+            check(
+                    heard.isEmpty(),
+                    "a replaced socket's " + code + " must reach no listener, got " + heard);
+        }
+    }
+
+    /**
+     * {@code attachSocket} keeps the {@code void} descriptor callers compiled against: a return
+     * type is part of the JVM method descriptor, so changing it fails them with NoSuchMethodError.
+     * The per-socket handler has a method of its own.
+     */
+    private static void attachSocketKeepsItsVoidDescriptor() {
+        try {
+            check(
+                    Client.class
+                                    .getMethod("attachSocket", Client.FrameSender.class, Map.class)
+                                    .getReturnType()
+                            == void.class,
+                    "attachSocket must keep returning void");
+            check(
+                    Client.class
+                                    .getMethod(
+                                            "attachSocketHandler",
+                                            Client.FrameSender.class,
+                                            Map.class)
+                                    .getReturnType()
+                            == Client.FrameHandler.class,
+                    "attachSocketHandler must return the socket's FrameHandler");
+        } catch (NoSuchMethodException missing) {
+            throw new AssertionError("attach method missing: " + missing.getMessage(), missing);
+        }
+    }
+
+    /**
+     * A sender can hand the client the shard's answer to a join before the write returns. That
+     * refusal reaches the joining listener once and is kept for the topic's later listeners.
+     */
+    private static void refusalDeliveredDuringTheJoinWriteIsKept() {
+        Client client = new Client("https://app.example", null);
+        List<String> firstErrors = new ArrayList<>();
+        List<String> lateErrors = new ArrayList<>();
+
+        client.clientId = "client-test";
+        client.attachSocket(
+                frame -> {
+                    if ("whisper_subscribe".equals(frame.get("type"))) {
+                        client.handleFrame(
+                                "{\"code\":\"NOT_IMPLEMENTED\",\"error\":{\"code\":"
+                                        + "\"NOT_IMPLEMENTED\",\"message\":\"unsupported\"},"
+                                        + "\"topic\":\"cursors\",\"type\":\"error\"}");
+                    }
+                },
+                null);
+        client.whisperSubscribe("cursors", value -> {}, error -> firstErrors.add(error.code()));
+        client.whisperSubscribe("cursors", value -> {}, error -> lateErrors.add(error.code()));
+
+        check(
+                firstErrors.equals(List.of("NOT_IMPLEMENTED")),
+                "the joining listener must hear the refusal once, got " + firstErrors);
+        check(
+                lateErrors.equals(List.of("NOT_IMPLEMENTED")),
+                "a later listener must hear the refusal, got " + lateErrors);
+    }
+
+    /**
+     * A refusal the sender hands over from inside the join write reaches {@code onError} once the
+     * client's lock is released, so an {@code onError} that waits on another thread using the
+     * client does not deadlock. The wait is bounded, so a regression fails instead of hanging.
+     */
+    private static void refusalHeldAcrossAReattachReachesNobody() {
+        Client client = new Client("https://app.example", null);
+        List<String> heard = new ArrayList<>();
+
+        client.clientId = "client-test";
+        client.attachSocket(
+                frame -> {
+                    if ("whisper_subscribe".equals(frame.get("type"))) {
+                        // Handed over during the old socket's join, then the socket is replaced
+                        // before the held frame is applied.
+                        client.handleFrame(
+                                "{\"error\":{\"code\":\"NOT_IMPLEMENTED\",\"message\":"
+                                    + "\"unsupported\"},\"topic\":\"cursors\",\"type\":\"error\"}");
+                        client.attachSocket(next -> {}, null);
+                    }
+                },
+                null);
+        client.whisperSubscribe("cursors", value -> {}, error -> heard.add(error.code()));
+        client.whisperSubscribe("cursors", value -> {}, error -> heard.add(error.code()));
+
+        check(heard.isEmpty(), "an old socket's held refusal must reach nobody, got " + heard);
+    }
+
+    private static void capRefusalHeldDuringAWriteSkipsListenersAddedAfterIt() {
+        Client client = new Client("https://app.example", null);
+        List<String> cursorErrors = new ArrayList<>();
+        List<String> typingErrors = new ArrayList<>();
+
+        client.clientId = "client-test";
+        client.attachSocket(
+                frame -> {
+                    if ("whisper_subscribe".equals(frame.get("type"))
+                            && "cursors".equals(frame.get("topic"))) {
+                        client.handleFrame(
+                                "{\"error\":{\"code\":\"TOO_MANY_WHISPER_TOPICS\",\"message\":"
+                                        + "\"cap reached\"},\"type\":\"error\"}");
+                        client.whisperSubscribe(
+                                "typing", value -> {}, error -> typingErrors.add(error.code()));
+                    }
+                },
+                null);
+        client.whisperSubscribe("cursors", value -> {}, error -> cursorErrors.add(error.code()));
+
+        check(
+                cursorErrors.equals(List.of("TOO_MANY_WHISPER_TOPICS")),
+                "the listener registered when the cap refusal arrived hears it, got "
+                        + cursorErrors);
+        check(
+                typingErrors.isEmpty(),
+                "a listener added after the cap refusal arrived must not hear it, got "
+                        + typingErrors);
+    }
+
+    private static void refusalDeliveredDuringTheJoinWriteRunsOnErrorWithTheLockReleased() {
+        Client client = new Client("https://app.example", null);
+        List<String> outcome = new ArrayList<>();
+
+        client.clientId = "client-test";
+        client.attachSocket(
+                frame -> {
+                    if ("whisper_subscribe".equals(frame.get("type"))) {
+                        client.handleFrame(
+                                "{\"code\":\"NOT_IMPLEMENTED\",\"error\":{\"code\":"
+                                        + "\"NOT_IMPLEMENTED\",\"message\":\"unsupported\"},"
+                                        + "\"topic\":\"cursors\",\"type\":\"error\"}");
+                    }
+                },
+                null);
+        client.whisperSubscribe(
+                "cursors",
+                value -> {},
+                error -> {
+                    Thread other = new Thread(client::online);
+
+                    other.start();
+
+                    try {
+                        other.join(5_000);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+
+                    outcome.add(other.isAlive() ? "blocked" : error.code());
+                });
+
+        check(
+                outcome.equals(List.of("NOT_IMPLEMENTED")),
+                "onError must run with the client's lock released, got " + outcome);
+    }
+
+    /**
+     * Only {@code NOT_IMPLEMENTED} is a verdict on the topic a frame names. The cap refusal reaches
+     * every topic even when the frame names one, and is not kept; any other id-less code reaches no
+     * whisper onError.
+     */
+    private static void onlyNotImplementedIsATopicVerdict() {
+        Client client = new Client("https://app.example", null);
+        List<String> cursorErrors = new ArrayList<>();
+        List<String> typingErrors = new ArrayList<>();
+        List<String> lateErrors = new ArrayList<>();
+
+        client.whisperSubscribe("cursors", value -> {}, error -> cursorErrors.add(error.code()));
+        client.whisperSubscribe("typing", value -> {}, error -> typingErrors.add(error.code()));
+        client.handleFrame(
+                "{\"error\":{\"code\":\"INTERNAL\",\"message\":\"boom\"},\"topic\":\"cursors\","
+                        + "\"type\":\"error\"}");
+        client.whisperSubscribe("cursors", value -> {}, error -> lateErrors.add(error.code()));
+        client.handleFrame(
+                "{\"error\":{\"code\":\"TOO_MANY_WHISPER_TOPICS\",\"message\":\"cap reached\"},"
+                        + "\"topic\":\"cursors\",\"type\":\"error\"}");
+        client.whisperSubscribe("cursors", value -> {}, error -> lateErrors.add(error.code()));
+
+        check(
+                cursorErrors.equals(List.of("TOO_MANY_WHISPER_TOPICS"))
+                        && typingErrors.equals(List.of("TOO_MANY_WHISPER_TOPICS"))
+                        && lateErrors.equals(List.of("TOO_MANY_WHISPER_TOPICS")),
+                "only the cap refusal must reach whisper onErrors, got "
+                        + cursorErrors
+                        + ", "
+                        + typingErrors
+                        + " and "
+                        + lateErrors);
+    }
+
+    /**
+     * The topic-less cap refusal reaches every joined topic, a left topic's {@code onError} goes
+     * with it, and an id-less error that is not a whisper verdict reaches none.
+     */
+    private static void topicCapRefusalReachesEveryTopicUntilItIsLeft() {
+        Client client = new Client("https://app.example", null);
+        List<String> cursorErrors = new ArrayList<>();
+        List<String> typingErrors = new ArrayList<>();
+        List<String> roomErrors = new ArrayList<>();
+
+        client.whisperSubscribe("cursors", value -> {}, error -> cursorErrors.add(error.code()));
+        Runnable leaveTyping =
+                client.whisperSubscribe(
+                        "typing", value -> {}, error -> typingErrors.add(error.code()));
+        client.connectRoom("general", value -> {}, error -> roomErrors.add(error.code()));
+        leaveTyping.run();
+
+        client.handleFrame(
+                "{\"code\":\"TOO_MANY_WHISPER_TOPICS\",\"error\":{\"code\":\"TOO_MANY_WHISPER_TOPICS\",\"message\":\"cap"
+                    + " reached\"},\"type\":\"error\"}");
+        client.handleFrame(
+                "{\"error\":{\"code\":\"INTERNAL\",\"message\":\"boom\"},\"type\":\"error\"}");
+
+        check(
+                cursorErrors.equals(List.of("TOO_MANY_WHISPER_TOPICS"))
+                        && roomErrors.equals(List.of("TOO_MANY_WHISPER_TOPICS")),
+                "the cap refusal must reach every joined topic once, got "
+                        + cursorErrors
+                        + " and "
+                        + roomErrors);
+        check(typingErrors.isEmpty(), "a left topic's onError must be gone");
+    }
+
+    /**
+     * One topic's {@code onError} throwing neither keeps the socket-wide cap refusal from another
+     * topic's nor escapes the frame handler, so the next frame is still handled.
+     */
+    private static void throwingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame() {
+        Client client = new Client("https://app.example", null);
+        List<Object> heard = new ArrayList<>();
+
+        client.whisperSubscribe(
+                "cursors",
+                value -> {},
+                error -> {
+                    throw new IllegalStateException("application onError failed");
+                });
+        client.whisperSubscribe(
+                "presence",
+                value -> {},
+                error -> sneakyThrow(new IOException("application onError failed")));
+        client.whisperSubscribe("typing", heard::add, error -> heard.add(error.code()));
+        client.handleFrame(
+                "{\"code\":\"TOO_MANY_WHISPER_TOPICS\",\"error\":{\"code\":\"TOO_MANY_WHISPER_TOPICS\",\"message\":\"cap"
+                    + " reached\"},\"type\":\"error\"}");
+        client.handleFrame("{\"data\":\"hi\",\"topic\":\"typing\",\"type\":\"whisper\"}");
+
+        check(
+                heard.equals(List.of("TOO_MANY_WHISPER_TOPICS", "hi")),
+                "a throwing onError must not stop the cap refusal or the next frame, got " + heard);
+    }
+
+    /**
+     * Throws a checked exception from a lambda that cannot declare it, as a Kotlin callback can.
+     */
+    @SuppressWarnings("unchecked")
+    private static <T extends Throwable> void sneakyThrow(Throwable failure) throws T {
+        throw (T) failure;
     }
 
     /** Every attach re-joins each registered topic right after {@code connect}. */

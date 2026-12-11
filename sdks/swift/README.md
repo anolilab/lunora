@@ -60,7 +60,9 @@ The sender receives each outbound frame as a dictionary; serialize it with
 surrogate as `\udXXX`) and number spelling match what the RPC bodies send.
 `JSONSerialization` refuses a lone surrogate and spells numbers differently.
 
-`handleFrame(raw)` is what you call with each inbound WebSocket message. It
+`handleFrame(raw)` is what you call with each inbound WebSocket message, or the handler
+`attachSocket` returned for that socket, which also keeps a whisper topic refusal read after
+the socket was replaced from reaching any listener. It
 cannot throw: a frame that is not JSON, not an object, or not shaped like any
 server frame is ignored (a non-integer `cursor` never replaces the tracked one),
 and a payload that does not decode reaches its own subscription's `onError` as
@@ -102,7 +104,15 @@ first listener and returns a handle that leaves it when the last listener goes; 
 attach rejoins each topic right after `connect`. `whisper(_:data:)` returns false when no
 socket is attached, and never queues. `connectRoom(_:_:)` joins `room:<name>` and returns a
 `LunoraRoom` with `send(_:)` and `close()`. A room is never acknowledged, so `send` may be
-used at once.
+used at once. A denied join is silent, but `whisperSubscribe(_:_:onError:)` and
+`connectRoom(_:_:onError:)` hand the refusals the shard does report to `onError`:
+`NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and `TOO_MANY_WHISPER_TOPICS` when
+the socket has used its 256 whisper authorizations (one per distinct topic joined and per distinct
+non-room topic sent to, since a room send is authorized on each message and takes none; a reconnect
+resets them), which every joined topic receives. Joins past the 64-topic membership limit are
+dropped without an error. A listener that joins a topic after this socket's `NOT_IMPLEMENTED`
+refusal of it is handed that refusal too; `TOO_MANY_WHISPER_TOPICS` reaches only the listeners
+registered when it arrives.
 
 `attachSocket` and the whisper paths write to the socket while holding the client's lock,
 so a sender on those paths, and any socket-library callback that fires during `send` or

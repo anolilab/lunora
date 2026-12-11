@@ -233,6 +233,577 @@ void caseClosedRoomRefusesSends() {
   check(sent.every((frame) => frame['type'] != 'whisper'), 'and must write no whisper frame after close');
 }
 
+/// An id-less refusal naming a topic reaches that topic's `onError` and no other topic's.
+void caseTopicRefusalReachesOnlyThatTopicsOnError() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final cursorErrors = <LunoraSubscriptionError>[];
+  final typingErrors = <LunoraSubscriptionError>[];
+
+  client
+    ..whisperSubscribe('cursors', (_) {}, onError: cursorErrors.add)
+    ..whisperSubscribe('typing', (_) {}, onError: typingErrors.add);
+  client.handleFrame(jsonEncode(<String, Object?>{
+    'code': 'NOT_IMPLEMENTED',
+    'error': <String, Object?>{'code': 'NOT_IMPLEMENTED', 'docsUrl': 'https://lunora.sh/docs/errors#not_implemented', 'message': 'unsupported'},
+    'topic': 'cursors',
+    'type': 'error',
+  }));
+
+  equals(
+    canonical(<Object?>[
+      for (final error in cursorErrors) <Object?>[error.code, error.message]
+    ]),
+    canonical(<Object?>[
+      <Object?>['NOT_IMPLEMENTED', 'unsupported'],
+    ]),
+    "a topic's refusal reaches that topic's onError",
+  );
+  check(typingErrors.isEmpty, "a topic's refusal reaches no other topic's onError");
+}
+
+/// A listener joining a topic the shard already refused hears that refusal once,
+/// since it sends no join of its own, and leaving the topic forgets it.
+void caseTopicRefusalReachesALaterListenerUntilTheTopicIsLeft() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final firstErrors = <String?>[];
+  final secondErrors = <String?>[];
+  final rejoinedErrors = <String?>[];
+  final leaveFirst = client.whisperSubscribe('cursors', (_) {}, onError: (error) => firstErrors.add(error.code));
+
+  client.handleFrame(jsonEncode(<String, Object?>{
+    'code': 'NOT_IMPLEMENTED',
+    'error': <String, Object?>{'code': 'NOT_IMPLEMENTED', 'message': 'unsupported'},
+    'topic': 'cursors',
+    'type': 'error',
+  }));
+
+  final leaveSecond = client.whisperSubscribe('cursors', (_) {}, onError: (error) => secondErrors.add(error.code));
+
+  equals(canonical(firstErrors), canonical(<Object?>['NOT_IMPLEMENTED']), 'the first listener hears the refusal once');
+  equals(canonical(secondErrors), canonical(<Object?>['NOT_IMPLEMENTED']), 'a later listener hears the refusal the topic already got, once');
+
+  leaveFirst();
+  leaveSecond();
+
+  // The topic is joined afresh, so neither its first listener nor a later one hears the old verdict.
+  for (var i = 0; i < 2; i++) {
+    client.whisperSubscribe('cursors', (_) {}, onError: (error) => rejoinedErrors.add(error.code));
+  }
+
+  check(rejoinedErrors.isEmpty, 'a refusal is forgotten once its topic is left');
+}
+
+/// A join whose write throws takes its registration with it, so its `onError`
+/// never hears a later refusal.
+void caseFailedJoinTakesItsRegistrationWithIt() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final failedErrors = <String?>[];
+  final joinedErrors = <String?>[];
+  var failures = 1;
+
+  client.attachSocket((frame) {
+    if (frame['type'] == 'whisper_subscribe' && failures > 0) {
+      failures--;
+
+      throw StateError('socket closed');
+    }
+  });
+
+  var threw = false;
+
+  try {
+    client.whisperSubscribe('cursors', (_) {}, onError: (error) => failedErrors.add(error.code));
+  } on StateError {
+    threw = true;
+  }
+
+  check(threw, 'the failed join reaches the caller');
+  client
+    ..whisperSubscribe('cursors', (_) {}, onError: (error) => joinedErrors.add(error.code))
+    ..handleFrame(jsonEncode(<String, Object?>{
+      'code': 'NOT_IMPLEMENTED',
+      'error': <String, Object?>{'code': 'NOT_IMPLEMENTED', 'message': 'unsupported'},
+      'topic': 'cursors',
+      'type': 'error',
+    }));
+
+  check(failedErrors.isEmpty, "a failed join's onError is gone");
+  equals(canonical(joinedErrors), canonical(<Object?>['NOT_IMPLEMENTED']), "the joined listener's onError hears the refusal");
+}
+
+/// A join that throws after the sender attached a replacement socket, which
+/// rejoined the topic, leaves the topic on that socket: it has no listener left.
+void caseFailedJoinLeavesTheTopicAReplacementRejoined() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final replacement = <Map<String, Object?>>[];
+
+  client.attachSocket((frame) {
+    if (frame['type'] == 'whisper_subscribe') {
+      client.attachSocket(replacement.add);
+
+      throw StateError('socket closed');
+    }
+  });
+
+  var threw = false;
+
+  try {
+    client.whisperSubscribe('cursors', (_) {});
+  } on StateError {
+    threw = true;
+  }
+
+  check(threw, 'the failed join reaches the caller');
+  equals(
+    canonical(replacement.map((frame) => frame['type']).toList()),
+    canonical(<Object?>['connect', 'whisper_subscribe', 'whisper_unsubscribe']),
+    'the replacement socket rejoined the topic and leaves it again',
+  );
+  equals(canonical(replacement.last), canonical(LunoraClient.buildWhisperUnsubscribeFrame('cursors')), 'the leave names the topic');
+}
+
+/// A join that throws after the sender attached a replacement socket whose leave
+/// throws too reaches the caller with its own error and stack: the leave is
+/// secondary.
+void caseFailedLeaveAfterAFailedJoinRethrowsTheJoinError() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+
+  client.attachSocket((frame) {
+    if (frame['type'] == 'whisper_subscribe') {
+      client.attachSocket((sent) {
+        if (sent['type'] == 'whisper_unsubscribe') {
+          throw ArgumentError('leave failed');
+        }
+      });
+
+      throw StateError('join failed');
+    }
+  });
+
+  Object? thrown;
+  StackTrace? stack;
+
+  try {
+    client.whisperSubscribe('cursors', (_) {});
+  } on Object catch (error, trace) {
+    thrown = error;
+    stack = trace;
+  }
+
+  check(thrown is StateError && thrown.message == 'join failed', 'the join error reaches the caller, got $thrown');
+  check('$stack'.contains('caseFailedLeaveAfterAFailedJoinRethrowsTheJoinError'), "it keeps the sender's stack");
+}
+
+/// A refusal read from a socket a later attach has replaced reaches no listener,
+/// for either whisper code, and is not kept for one that joins afterwards.
+void caseRefusalFromAReplacedSocketReachesNobody() {
+  for (final code in <String>['NOT_IMPLEMENTED', 'TOO_MANY_WHISPER_TOPICS']) {
+    final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+    final heard = <String?>[];
+
+    client.whisperSubscribe('cursors', (_) {}, onError: (error) => heard.add(error.code));
+
+    final oldSocket = client.attachSocket((_) {});
+
+    client.attachSocket((_) {});
+    oldSocket(
+      jsonEncode(<String, Object?>{
+        'error': <String, Object?>{'code': code, 'message': 'refused'},
+        'topic': 'cursors',
+        'type': 'error',
+      }),
+    );
+    client.whisperSubscribe('cursors', (_) {}, onError: (error) => heard.add(error.code));
+
+    check(heard.isEmpty, "a replaced socket's $code reaches no listener, got $heard");
+  }
+}
+
+/// A join that throws after a second listener joined the topic while it was
+/// written is sent again: that listener sent no join of its own.
+void caseFailedJoinIsRetriedForAListenerThatJoinedDuringIt() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final written = <Map<String, Object?>>[];
+  LunoraUnsubscribe? leaveSecond;
+
+  client.attachSocket((frame) {
+    written.add(frame);
+
+    if (frame['type'] == 'whisper_subscribe' && written.length == 2) {
+      leaveSecond = client.whisperSubscribe('cursors', (_) {});
+
+      throw StateError('socket closed');
+    }
+  });
+
+  var threw = false;
+
+  try {
+    client.whisperSubscribe('cursors', (_) {});
+  } on StateError {
+    threw = true;
+  }
+
+  check(threw, 'the failed join reaches the caller');
+  equals(
+    canonical(written.map((frame) => frame['type']).toList()),
+    canonical(<Object?>['connect', 'whisper_subscribe', 'whisper_subscribe']),
+    'the join is sent again for the listener that remains',
+  );
+  leaveSecond!();
+  equals(canonical(written.last), canonical(LunoraClient.buildWhisperUnsubscribeFrame('cursors')), 'its leave then leaves the topic');
+}
+
+/// A listener that joins while the leave of a failed join is written, from
+/// inside the sender, gets its join after that leave: the topic ends joined.
+void caseListenerJoiningDuringTheCompensatingLeaveEndsTheTopicJoined() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final replacement = <Map<String, Object?>>[];
+
+  void replacing(Map<String, Object?> frame) {
+    // It joins before the leave being written lands, so its join must follow that leave.
+    if (frame['type'] == 'whisper_unsubscribe' && replacement.length == 2) {
+      client.whisperSubscribe('cursors', (_) {});
+    }
+
+    replacement.add(frame);
+  }
+
+  client.attachSocket((frame) {
+    if (frame['type'] == 'whisper_subscribe') {
+      client.attachSocket(replacing);
+
+      throw StateError('socket closed');
+    }
+  });
+
+  var threw = false;
+
+  try {
+    client.whisperSubscribe('cursors', (_) {});
+  } on StateError {
+    threw = true;
+  }
+
+  check(threw, 'the failed join reaches the caller');
+  equals(
+    canonical(replacement.map((frame) => frame['type']).toList()),
+    canonical(<Object?>['connect', 'whisper_subscribe', 'whisper_unsubscribe', 'whisper_subscribe']),
+    'the new listener is joined after the leave',
+  );
+  equals(canonical(replacement.last), canonical(LunoraClient.buildWhisperSubscribeFrame('cursors')), 'the last frame joins the topic');
+}
+
+/// A listener that leaves from inside the sender of the join written for it
+/// after a failed join leaves the topic after that join lands.
+void caseListenerClosedDuringTheCorrectiveJoinEndsTheTopicLeft() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final written = <Map<String, Object?>>[];
+  final leaves = <LunoraUnsubscribe>[];
+
+  client.attachSocket((frame) {
+    if (frame['type'] == 'whisper_subscribe' && written.length == 1) {
+      // A second listener joins while the first join is written, and that join fails.
+      leaves.add(client.whisperSubscribe('cursors', (_) {}));
+      written.add(frame);
+
+      throw StateError('socket closed');
+    }
+
+    // It leaves while the join made on its behalf is written, before that join lands.
+    if (frame['type'] == 'whisper_subscribe' && leaves.isNotEmpty) {
+      leaves.removeLast()();
+    }
+
+    written.add(frame);
+  });
+
+  var threw = false;
+
+  try {
+    client.whisperSubscribe('cursors', (_) {});
+  } on StateError {
+    threw = true;
+  }
+
+  check(threw, 'the failed join reaches the caller');
+  equals(canonical(written.last), canonical(LunoraClient.buildWhisperUnsubscribeFrame('cursors')), 'the last frame leaves the topic');
+  equals(
+    canonical(written.map((frame) => frame['type']).toList()),
+    canonical(<Object?>['connect', 'whisper_subscribe', 'whisper_subscribe', 'whisper_unsubscribe']),
+    'the leave follows the join written for the listener',
+  );
+}
+
+/// A listener that joins from inside the sender while a leave is written waits
+/// for that leave. When its join then fails, its onError hears of it, and the
+/// next listener on the topic writes the join again.
+void caseFailedDeferredJoinIsReportedAndRetriedByTheNextListener() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final written = <Map<String, Object?>>[];
+  final errors = <String?>[];
+  var failing = true;
+
+  client.attachSocket((frame) {
+    written.add(frame);
+
+    if (frame['type'] == 'whisper_unsubscribe') {
+      client.whisperSubscribe('cursors', (_) {}, onError: (error) => errors.add(error.code));
+    } else if (frame['type'] == 'whisper_subscribe' && written.length == 4 && failing) {
+      failing = false;
+
+      throw StateError('socket closed');
+    }
+  });
+  client.whisperSubscribe('cursors', (_) {})();
+
+  equals(
+    canonical(written.map((frame) => frame['type']).toList()),
+    canonical(<Object?>['connect', 'whisper_subscribe', 'whisper_unsubscribe', 'whisper_subscribe']),
+    'the deferred join follows the leave',
+  );
+  equals(canonical(errors), canonical(<Object?>[whisperJoinFailed]), 'the waiting listener hears its join failed');
+
+  client.whisperSubscribe('cursors', (_) {});
+
+  equals(
+    canonical(written.skip(4).map((frame) => frame['type']).toList()),
+    canonical(<Object?>['whisper_subscribe']),
+    'the next listener writes the join again',
+  );
+}
+
+/// A subscribe that rewrites a failed join hears that join's verdict, not the
+/// refusal the failed attempt got, and the rewritten join forgets that refusal
+/// for later listeners too.
+void caseRetriedJoinDoesNotReplayTheFailedAttemptsRefusal() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final written = <Map<String, Object?>>[];
+  final waitingErrors = <String?>[];
+  final retryErrors = <String?>[];
+  final laterErrors = <String?>[];
+  late LunoraFrameHandler handle;
+
+  handle = client.attachSocket((frame) {
+    written.add(frame);
+
+    if (frame['type'] == 'whisper_unsubscribe') {
+      client.whisperSubscribe('cursors', (_) {}, onError: (error) => waitingErrors.add(error.code));
+    } else if (frame['type'] == 'whisper_subscribe' && written.length == 4) {
+      // The deferred join is refused, then its write fails.
+      handle(_cursorsRefusal);
+
+      throw StateError('socket closed');
+    }
+  });
+  client.whisperSubscribe('cursors', (_) {})();
+
+  equals(canonical(waitingErrors), canonical(<Object?>['NOT_IMPLEMENTED', whisperJoinFailed]), 'the waiting listener hears both');
+
+  client
+    ..whisperSubscribe('cursors', (_) {}, onError: (error) => retryErrors.add(error.code))
+    ..whisperSubscribe('cursors', (_) {}, onError: (error) => laterErrors.add(error.code));
+
+  equals(canonical(written.skip(4).map((frame) => frame['type']).toList()), canonical(<Object?>['whisper_subscribe']), 'the retry writes the join');
+  check(retryErrors.isEmpty, "the retry hears its own join's verdict, not the failed one's: $retryErrors");
+  check(laterErrors.isEmpty, "the rewritten join forgot the failed one's refusal: $laterErrors");
+}
+
+/// A refusal the sender delivers while a subscribe rewrites a failed join
+/// reaches that subscribe's onError once, on the frame path, and is not
+/// replayed to it as well.
+void caseRefusalOfARetriedJoinIsHeardOnce() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final written = <Map<String, Object?>>[];
+  final retryErrors = <String?>[];
+  late LunoraFrameHandler handle;
+
+  handle = client.attachSocket((frame) {
+    written.add(frame);
+
+    if (frame['type'] == 'whisper_unsubscribe') {
+      client.whisperSubscribe('cursors', (_) {});
+    } else if (frame['type'] == 'whisper_subscribe' && written.length == 4) {
+      throw StateError('socket closed');
+    } else if (frame['type'] == 'whisper_subscribe' && written.length == 5) {
+      handle(_cursorsRefusal);
+    }
+  });
+  client.whisperSubscribe('cursors', (_) {})();
+  client.whisperSubscribe('cursors', (_) {}, onError: (error) => retryErrors.add(error.code));
+
+  equals(canonical(retryErrors), canonical(<Object?>['NOT_IMPLEMENTED']), 'the retried join refusal is heard once');
+}
+
+/// A deferred join whose write throws after the sender attached a new socket
+/// failed on the old one: the listeners, now joined on the new socket, do not
+/// hear of it.
+void caseJoinFailureOnAReplacedSocketIsNotReported() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final written = <Map<String, Object?>>[];
+  final rewritten = <Map<String, Object?>>[];
+  final errors = <String?>[];
+
+  client.attachSocket((frame) {
+    written.add(frame);
+
+    if (frame['type'] == 'whisper_unsubscribe') {
+      client.whisperSubscribe('cursors', (_) {}, onError: (error) => errors.add(error.code));
+    } else if (frame['type'] == 'whisper_subscribe' && written.length == 4) {
+      client.attachSocket(rewritten.add);
+
+      throw StateError('socket closed');
+    }
+  });
+  client.whisperSubscribe('cursors', (_) {})();
+
+  equals(canonical(rewritten.map((frame) => frame['type']).toList()), canonical(<Object?>['connect', 'whisper_subscribe']), 'the new socket joins the topic');
+  check(errors.isEmpty, "the old socket's failure reaches no listener: $errors");
+}
+
+/// A leave whose write throws may have reached the shard, so reopening the
+/// topic writes the join again rather than trusting the topic still joined.
+void caseFailedLeaveLeavesTheTopicToBeJoinedAgain() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final written = <Map<String, Object?>>[];
+
+  client.attachSocket((frame) {
+    written.add(frame);
+
+    if (frame['type'] == 'whisper_unsubscribe') {
+      throw StateError('socket closed');
+    }
+  });
+
+  final leave = client.whisperSubscribe('cursors', (_) {});
+  var threw = false;
+
+  try {
+    leave();
+  } on StateError {
+    threw = true;
+  }
+
+  check(threw, "the leave's failure reaches its caller");
+
+  client.whisperSubscribe('cursors', (_) {});
+
+  equals(canonical(written.last), canonical(<String, Object?>{'topic': 'cursors', 'type': 'whisper_subscribe'}), 'the reopened topic is joined');
+}
+
+final String _cursorsRefusal = jsonEncode(<String, Object?>{
+  'error': <String, Object?>{'code': 'NOT_IMPLEMENTED', 'message': 'unsupported'},
+  'topic': 'cursors',
+  'type': 'error',
+});
+
+/// A room opened from inside the sender while its topic's leave is written
+/// waits for that leave to join, and a send made before the join is written
+/// is refused rather than written ahead of it.
+void caseRoomSendDoesNotOvertakeAJoinWaitingForALeave() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final written = <Map<String, Object?>>[];
+  final rooms = <LunoraRoom>[];
+  final sent = <bool>[];
+
+  client.attachSocket((frame) {
+    written.add(frame);
+
+    if (frame['type'] == 'whisper_unsubscribe') {
+      rooms.add(client.connectRoom('lobby', (_) {}));
+      sent.add(rooms.last.send('hi'));
+    }
+  });
+  client.connectRoom('lobby', (_) {}).close();
+
+  equals(canonical(sent), canonical(<Object?>[false]), 'the send before the join is refused');
+  equals(
+    canonical(written.map((frame) => frame['type']).toList()),
+    canonical(<Object?>['connect', 'whisper_subscribe', 'whisper_unsubscribe', 'whisper_subscribe']),
+    'nothing is written ahead of the join',
+  );
+  check(rooms.first.send('hi'), 'a send after the join goes out');
+  equals(written.last['type'], 'whisper', 'the send follows the join');
+}
+
+/// Only `NOT_IMPLEMENTED` is a verdict on the topic a frame names. The cap
+/// refusal reaches every topic even when the frame names one, and is not kept;
+/// any other id-less code reaches no whisper onError.
+void caseOnlyNotImplementedIsATopicVerdict() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final cursorErrors = <String?>[];
+  final typingErrors = <String?>[];
+  final lateErrors = <String?>[];
+
+  client
+    ..whisperSubscribe('cursors', (_) {}, onError: (error) => cursorErrors.add(error.code))
+    ..whisperSubscribe('typing', (_) {}, onError: (error) => typingErrors.add(error.code))
+    ..handleFrame(jsonEncode(<String, Object?>{
+      'error': <String, Object?>{'code': 'INTERNAL', 'message': 'boom'},
+      'topic': 'cursors',
+      'type': 'error',
+    }))
+    ..whisperSubscribe('cursors', (_) {}, onError: (error) => lateErrors.add(error.code))
+    ..handleFrame(jsonEncode(<String, Object?>{
+      'error': <String, Object?>{'code': 'TOO_MANY_WHISPER_TOPICS', 'message': 'cap reached'},
+      'topic': 'cursors',
+      'type': 'error',
+    }))
+    ..whisperSubscribe('cursors', (_) {}, onError: (error) => lateErrors.add(error.code));
+
+  equals(canonical(cursorErrors), canonical(<Object?>['TOO_MANY_WHISPER_TOPICS']), 'the named topic hears the cap only');
+  equals(canonical(typingErrors), canonical(<Object?>['TOO_MANY_WHISPER_TOPICS']), 'every other topic hears the cap');
+  equals(canonical(lateErrors), canonical(<Object?>['TOO_MANY_WHISPER_TOPICS']), 'neither is kept for a later listener');
+}
+
+/// The topic-less cap refusal reaches every joined topic, a left topic's `onError`
+/// goes with it, and an id-less error that is not a whisper verdict reaches none.
+void caseTopicCapRefusalReachesEveryTopicUntilItIsLeft() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final cursorErrors = <String?>[];
+  final typingErrors = <String?>[];
+  final roomErrors = <String?>[];
+
+  client.whisperSubscribe('cursors', (_) {}, onError: (error) => cursorErrors.add(error.code));
+  final leaveTyping = client.whisperSubscribe('typing', (_) {}, onError: (error) => typingErrors.add(error.code));
+
+  client.connectRoom('general', (_) {}, onError: (error) => roomErrors.add(error.code));
+  leaveTyping();
+  client
+    ..handleFrame(jsonEncode(<String, Object?>{
+      'code': 'TOO_MANY_WHISPER_TOPICS',
+      'error': <String, Object?>{'code': 'TOO_MANY_WHISPER_TOPICS', 'message': 'cap reached'},
+      'type': 'error',
+    }))
+    ..handleFrame(jsonEncode(<String, Object?>{
+      'error': <String, Object?>{'code': 'INTERNAL', 'message': 'boom'},
+      'type': 'error',
+    }));
+
+  equals(canonical(cursorErrors), canonical(<Object?>['TOO_MANY_WHISPER_TOPICS']), 'the cap refusal reaches a joined topic once');
+  equals(canonical(roomErrors), canonical(<Object?>['TOO_MANY_WHISPER_TOPICS']), 'the cap refusal reaches a joined room once');
+  check(typingErrors.isEmpty, "a left topic's onError is gone");
+}
+
+/// One topic's `onError` throwing neither keeps the socket-wide cap refusal from
+/// another topic's nor ends frame handling, so the next frame is still handled.
+void caseThrowingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final heard = <Object?>[];
+
+  client
+    ..whisperSubscribe('cursors', (_) {}, onError: (_) => throw StateError('application onError failed'))
+    ..whisperSubscribe('typing', heard.add, onError: (error) => heard.add(error.code))
+    ..handleFrame(jsonEncode(<String, Object?>{
+      'code': 'TOO_MANY_WHISPER_TOPICS',
+      'error': <String, Object?>{'code': 'TOO_MANY_WHISPER_TOPICS', 'message': 'cap reached'},
+      'type': 'error',
+    }))
+    ..handleFrame(jsonEncode(<String, Object?>{'data': 'hi', 'topic': 'typing', 'type': 'whisper'}));
+
+  equals(canonical(heard), canonical(<Object?>['TOO_MANY_WHISPER_TOPICS', 'hi']), 'a throwing onError must not stop the cap refusal or the next frame');
+}
+
 /// A listener that throws does not stop the others on its topic from receiving the frame.
 void caseThrowingWhisperListenerDoesNotEndDispatch() {
   final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');

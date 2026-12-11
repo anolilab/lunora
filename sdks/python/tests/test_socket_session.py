@@ -11,8 +11,11 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
+import traceback
 import unittest
 from functools import partial
+from typing import Callable, Optional
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -36,6 +39,23 @@ PAGE_DELTA = {"caps": ["pageDelta"]}
 
 def _client(**options) -> LunoraClient:
     return LunoraClient("https://app.example", client_id="client-test", **options)
+
+
+class _ReleaseHookedLock:
+    """A client lock that calls ``after_release`` each time it is released, the lock free."""
+
+    def __init__(self) -> None:
+        self._inner = threading.Lock()
+        self.after_release: Optional[Callable[[], None]] = None
+
+    def __enter__(self) -> _ReleaseHookedLock:
+        self._inner.acquire()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._inner.release()
+        if self.after_release is not None:
+            self.after_release()
 
 
 class TestSocketSession(unittest.TestCase):
@@ -190,6 +210,421 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         self.assertEqual(sent[-1], CLIENT_FRAMES["whisper-unsubscribe"])
         first()  # an unsubscribe is idempotent: it removes its own registration only
         self.assertEqual(sum(frame["type"] == "whisper_unsubscribe" for frame in sent), 1)
+
+    def test_a_topic_refusal_reaches_only_that_topics_on_error(self):
+        client = _client()
+        cursor_errors: list = []
+        typing_errors: list = []
+        client.whisper_subscribe("cursors", lambda _value: None, cursor_errors.append)
+        client.whisper_subscribe("typing", lambda _value: None, typing_errors.append)
+
+        client.handle_frame(
+            {
+                "code": "NOT_IMPLEMENTED",
+                "error": {"code": "NOT_IMPLEMENTED", "docsUrl": "https://lunora.sh/docs/errors#not_implemented", "message": "unsupported"},
+                "topic": "cursors",
+                "type": "error",
+            }
+        )
+
+        self.assertEqual([(error.code, error.message) for error in cursor_errors], [("NOT_IMPLEMENTED", "unsupported")])
+        self.assertEqual(typing_errors, [])
+
+    def test_a_topic_refusal_reaches_a_later_listener_until_the_topic_is_left(self):
+        client = _client()
+        first_errors: list = []
+        second_errors: list = []
+        rejoined_errors: list = []
+        leave_first = client.whisper_subscribe("cursors", lambda _value: None, first_errors.append)
+
+        client.handle_frame({"code": "NOT_IMPLEMENTED", "error": {"code": "NOT_IMPLEMENTED", "message": "unsupported"}, "topic": "cursors", "type": "error"})
+        # A second listener sends no join of its own, so it hears the verdict the topic already got.
+        leave_second = client.whisper_subscribe("cursors", lambda _value: None, second_errors.append)
+
+        self.assertEqual([error.code for error in first_errors], ["NOT_IMPLEMENTED"])
+        self.assertEqual([error.code for error in second_errors], ["NOT_IMPLEMENTED"])
+
+        leave_first()
+        leave_second()
+        # The topic is joined afresh, so neither its first listener nor a later one hears the old verdict.
+        client.whisper_subscribe("cursors", lambda _value: None, rejoined_errors.append)
+        client.whisper_subscribe("cursors", lambda _value: None, rejoined_errors.append)
+        self.assertEqual(rejoined_errors, [])
+
+    def test_a_join_that_raises_takes_its_registration_with_it(self):
+        client = _client()
+        failed_errors: list = []
+        joined_errors: list = []
+        failures = [OSError("socket closed")]
+
+        def send(frame: dict) -> None:
+            if frame["type"] == "whisper_subscribe" and failures:
+                raise failures.pop()
+
+        client.attach_socket(send)
+        with self.assertRaises(OSError):
+            client.whisper_subscribe("cursors", lambda _value: None, failed_errors.append)
+        client.whisper_subscribe("cursors", lambda _value: None, joined_errors.append)
+
+        client.handle_frame({"code": "NOT_IMPLEMENTED", "error": {"code": "NOT_IMPLEMENTED", "message": "unsupported"}, "topic": "cursors", "type": "error"})
+
+        self.assertEqual(failed_errors, [])
+        self.assertEqual([error.code for error in joined_errors], ["NOT_IMPLEMENTED"])
+
+    def test_a_refusal_read_from_a_replaced_socket_reaches_nobody(self):
+        for code in ("NOT_IMPLEMENTED", "TOO_MANY_WHISPER_TOPICS"):
+            with self.subTest(code=code):
+                client = _client()
+                heard: list = []
+                client.whisper_subscribe("cursors", lambda _value: None, heard.append)
+                old_socket = client.attach_socket(lambda _frame: None)
+                client.attach_socket(lambda _frame: None)
+
+                old_socket({"error": {"code": code, "message": "refused"}, "topic": "cursors", "type": "error"})
+                client.whisper_subscribe("cursors", lambda _value: None, heard.append)
+
+                self.assertEqual(heard, [])
+
+    def test_only_not_implemented_is_a_topic_verdict(self):
+        client = _client()
+        cursor_errors: list = []
+        typing_errors: list = []
+        late_errors: list = []
+        client.whisper_subscribe("cursors", lambda _value: None, cursor_errors.append)
+        client.whisper_subscribe("typing", lambda _value: None, typing_errors.append)
+
+        client.handle_frame({"error": {"code": "INTERNAL", "message": "boom"}, "topic": "cursors", "type": "error"})
+        client.whisper_subscribe("cursors", lambda _value: None, late_errors.append)
+        client.handle_frame({"error": {"code": "TOO_MANY_WHISPER_TOPICS", "message": "cap reached"}, "topic": "cursors", "type": "error"})
+        client.whisper_subscribe("cursors", lambda _value: None, late_errors.append)
+
+        self.assertEqual([error.code for error in cursor_errors], ["TOO_MANY_WHISPER_TOPICS"])
+        self.assertEqual([error.code for error in typing_errors], ["TOO_MANY_WHISPER_TOPICS"])
+        self.assertEqual([error.code for error in late_errors], ["TOO_MANY_WHISPER_TOPICS"])
+
+    def test_an_on_error_that_edits_its_refusal_changes_no_other_listeners(self):
+        client = _client()
+        heard: list = []
+
+        def editing(error) -> None:
+            error.code = "EDITED"
+            error.message = "edited"
+
+        client.whisper_subscribe("cursors", lambda _value: None, editing)
+        client.whisper_subscribe("cursors", lambda _value: None, lambda error: heard.append((error.code, error.message)))
+        client.handle_frame({"code": "NOT_IMPLEMENTED", "error": {"code": "NOT_IMPLEMENTED", "message": "unsupported"}, "topic": "cursors", "type": "error"})
+        client.whisper_subscribe("cursors", lambda _value: None, editing)
+        client.whisper_subscribe("cursors", lambda _value: None, lambda error: heard.append((error.code, error.message)))
+
+        self.assertEqual(heard, [("NOT_IMPLEMENTED", "unsupported"), ("NOT_IMPLEMENTED", "unsupported")])
+
+    def test_a_failed_join_leaves_the_topic_a_replacement_socket_rejoined(self):
+        client = _client()
+        replacement: list = []
+
+        def failing(frame: dict) -> None:
+            if frame["type"] == "whisper_subscribe":
+                client.attach_socket(replacement.append)
+                raise OSError("socket closed")
+
+        client.attach_socket(failing)
+        with self.assertRaises(OSError):
+            client.whisper_subscribe("cursors", lambda _value: None)
+
+        self.assertEqual([frame["type"] for frame in replacement], ["connect", "whisper_subscribe", "whisper_unsubscribe"])
+        self.assertEqual(replacement[-1], {"topic": "cursors", "type": "whisper_unsubscribe"})
+
+    def test_a_failed_join_rejoins_a_topic_joined_again_before_its_leave_was_written(self):
+        client = _client()
+        replacement: list = []
+
+        def replacing(frame: dict) -> None:
+            # Another listener joins after the failed join rolled back and before its leave is written.
+            if frame["type"] == "whisper_unsubscribe" and not any(sent["type"] == "whisper_unsubscribe" for sent in replacement):
+                client.whisper_subscribe("cursors", lambda _value: None)
+            replacement.append(frame)
+
+        def failing(frame: dict) -> None:
+            if frame["type"] == "whisper_subscribe":
+                client.attach_socket(replacing)
+                raise OSError("socket closed")
+
+        client.attach_socket(failing)
+        with self.assertRaises(OSError):
+            client.whisper_subscribe("cursors", lambda _value: None)
+
+        # The new listener's join waits for the leave in flight, so it is written after it.
+        self.assertEqual([frame["type"] for frame in replacement], ["connect", "whisper_subscribe", "whisper_unsubscribe", "whisper_subscribe"])
+        self.assertEqual(replacement[-1], {"topic": "cursors", "type": "whisper_subscribe"})
+
+    def test_a_listener_joining_while_the_compensating_leave_is_written_ends_the_topic_joined(self):
+        client = _client()
+        replacement: list = []
+
+        def replacing(frame: dict) -> None:
+            replacement.append(frame)
+            # The leave is on the wire when the listener joins, so its join must follow it.
+            if frame["type"] == "whisper_unsubscribe" and len(replacement) == 3:
+                client.whisper_subscribe("cursors", lambda _value: None)
+
+        def failing(frame: dict) -> None:
+            if frame["type"] == "whisper_subscribe":
+                client.attach_socket(replacing)
+                raise OSError("socket closed")
+
+        client.attach_socket(failing)
+        with self.assertRaises(OSError):
+            client.whisper_subscribe("cursors", lambda _value: None)
+
+        self.assertEqual([frame["type"] for frame in replacement], ["connect", "whisper_subscribe", "whisper_unsubscribe", "whisper_subscribe"])
+        self.assertEqual(replacement[-1], {"topic": "cursors", "type": "whisper_subscribe"})
+
+    def test_a_listener_closed_inside_the_corrective_join_ends_the_topic_left(self):
+        client = _client()
+        written: list = []
+        leaves: list = []
+
+        def send(frame: dict) -> None:
+            if frame["type"] == "whisper_subscribe" and len(written) == 1:
+                # A second listener joins while the first join is written, and that join fails.
+                leaves.append(client.whisper_subscribe("cursors", lambda _value: None))
+                written.append(frame)
+                raise OSError("socket closed")
+            if frame["type"] == "whisper_subscribe" and leaves:
+                # It leaves while the join made on its behalf is written, before that join lands.
+                leaves.pop()()
+            written.append(frame)
+
+        client.attach_socket(send)
+        with self.assertRaises(OSError):
+            client.whisper_subscribe("cursors", lambda _value: None)
+
+        self.assertEqual(written[-1], {"topic": "cursors", "type": "whisper_unsubscribe"})
+        self.assertEqual([frame["type"] for frame in written], ["connect", "whisper_subscribe", "whisper_subscribe", "whisper_unsubscribe"])
+
+    def test_a_failed_leave_after_a_failed_join_raises_the_join_error(self):
+        client = _client()
+
+        def replacing(frame: dict) -> None:
+            if frame["type"] == "whisper_unsubscribe":
+                raise ValueError("leave failed")
+
+        def failing(frame: dict) -> None:
+            if frame["type"] == "whisper_subscribe":
+                client.attach_socket(replacing)
+                raise OSError("join failed")
+
+        client.attach_socket(failing)
+        try:
+            client.whisper_subscribe("cursors", lambda _value: None)
+        except OSError as raised:
+            # Its own traceback, down to the sender that raised it.
+            self.assertEqual(str(raised), "join failed")
+            self.assertEqual(traceback.extract_tb(raised.__traceback__)[-1].name, "failing")
+        else:
+            self.fail("the failed join must reach the caller")
+
+    def test_a_failed_join_is_retried_for_a_listener_that_joined_while_it_was_written(self):
+        client = _client()
+        written: list = []
+        second_leave: list = []
+
+        def send(frame: dict) -> None:
+            written.append(frame)
+            if frame["type"] == "whisper_subscribe" and len(written) == 2:
+                second_leave.append(client.whisper_subscribe("cursors", lambda _value: None))
+                raise OSError("socket closed")
+
+        client.attach_socket(send)
+        with self.assertRaises(OSError):
+            client.whisper_subscribe("cursors", lambda _value: None)
+
+        self.assertEqual([frame["type"] for frame in written], ["connect", "whisper_subscribe", "whisper_subscribe"])
+        second_leave[0]()
+        self.assertEqual(written[-1], {"topic": "cursors", "type": "whisper_unsubscribe"})
+
+    def test_a_join_made_as_the_writer_finishes_is_written(self):
+        client = _client()
+        lock = _ReleaseHookedLock()
+        client._lock = lock
+        written: list = []
+        writer = threading.get_ident()
+        releases = [0]
+        joined = threading.Event()
+
+        def join_on_another_thread() -> None:
+            # The writer's second release after its leave returns follows its check that nothing
+            # is left to write. A join made from then on must find no writer and write itself.
+            if threading.get_ident() != writer or written[-1]["type"] != "whisper_unsubscribe":
+                return
+            releases[0] += 1
+            if releases[0] == 2:
+                other = threading.Thread(target=lambda: (client.whisper_subscribe("cursors", lambda _value: None), joined.set()))
+                other.start()
+                other.join(timeout=5)
+
+        client.attach_socket(written.append)
+        leave = client.whisper_subscribe("cursors", lambda _value: None)
+        lock.after_release = join_on_another_thread
+        leave()
+
+        self.assertTrue(joined.is_set(), "the join must not block")
+        self.assertEqual(written[-1], {"topic": "cursors", "type": "whisper_subscribe"})
+
+    def test_a_subscribe_after_a_failed_deferred_join_writes_the_join_again(self):
+        client = _client()
+        written: list = []
+        failing = [True]
+
+        def send(frame: dict) -> None:
+            written.append(frame)
+            if frame["type"] == "whisper_unsubscribe":
+                # Waits for the leave in flight, so its join is written after this returns.
+                client.whisper_subscribe("cursors", lambda _value: None)
+            elif frame["type"] == "whisper_subscribe" and len(written) == 4 and failing[0]:
+                failing[0] = False
+                raise OSError("socket closed")
+
+        client.attach_socket(send)
+        client.whisper_subscribe("cursors", lambda _value: None)()
+        self.assertEqual([frame["type"] for frame in written], ["connect", "whisper_subscribe", "whisper_unsubscribe", "whisper_subscribe"])
+
+        client.whisper_subscribe("cursors", lambda _value: None)
+
+        self.assertEqual([frame["type"] for frame in written][4:], ["whisper_subscribe"])
+
+    def test_a_retried_join_does_not_replay_the_failed_attempts_refusal(self):
+        client = _client()
+        written: list = []
+        refusal = {"error": {"code": "NOT_IMPLEMENTED", "message": "unsupported"}, "topic": "cursors", "type": "error"}
+        waiting_errors: list = []
+        retry_errors: list = []
+        later_errors: list = []
+
+        def send(frame: dict) -> None:
+            written.append(frame)
+            if frame["type"] == "whisper_unsubscribe":
+                client.whisper_subscribe("cursors", lambda _value: None, waiting_errors.append)
+            elif frame["type"] == "whisper_subscribe" and len(written) == 4:
+                # The deferred join is refused, then its write fails.
+                handle(refusal)
+                raise OSError("socket closed")
+
+        handle = client.attach_socket(send)
+        client.whisper_subscribe("cursors", lambda _value: None)()
+        self.assertEqual([error.code for error in waiting_errors], ["NOT_IMPLEMENTED"])
+
+        client.whisper_subscribe("cursors", lambda _value: None, retry_errors.append)
+        client.whisper_subscribe("cursors", lambda _value: None, later_errors.append)
+
+        self.assertEqual([frame["type"] for frame in written][4:], ["whisper_subscribe"], "the retry writes the join")
+        self.assertEqual(retry_errors, [], "the retry hears its own join's verdict, not the failed one's")
+        self.assertEqual(later_errors, [], "the retried join forgot the failed one's refusal")
+
+    def test_a_failed_leave_leaves_the_topic_to_be_joined_again(self):
+        client = _client()
+        written: list = []
+
+        def send(frame: dict) -> None:
+            written.append(frame)
+            if frame["type"] == "whisper_unsubscribe":
+                raise OSError("socket closed")
+
+        client.attach_socket(send)
+        leave = client.whisper_subscribe("cursors", lambda _value: None)
+        with self.assertRaises(OSError):
+            leave()
+        self.assertEqual(client._whisper_memberships, {}, "a topic with no listeners keeps no state")
+
+        client.whisper_subscribe("cursors", lambda _value: None)
+
+        self.assertEqual(written[-1], {"topic": "cursors", "type": "whisper_subscribe"}, "the reopened topic is joined")
+
+    def test_a_room_send_does_not_overtake_a_join_waiting_for_a_leave(self):
+        client = _client()
+        written: list = []
+        rooms: list = []
+        sent: list = []
+
+        def send(frame: dict) -> None:
+            written.append(frame)
+            if frame["type"] == "whisper_unsubscribe":
+                rooms.append(client.connect_room("lobby", lambda _value: None))
+                sent.append(rooms[-1].send("hi"))
+
+        client.attach_socket(send)
+        client.connect_room("lobby", lambda _value: None).close()
+
+        self.assertEqual(sent, [False])
+        self.assertEqual([frame["type"] for frame in written], ["connect", "whisper_subscribe", "whisper_unsubscribe", "whisper_subscribe"])
+        self.assertTrue(rooms[0].send("hi"))
+        self.assertEqual(written[-1]["type"], "whisper")
+
+    def test_the_topic_cap_refusal_reaches_every_topic_until_it_is_left(self):
+        client = _client()
+        cursor_errors: list = []
+        typing_errors: list = []
+        room_errors: list = []
+        client.whisper_subscribe("cursors", lambda _value: None, cursor_errors.append)
+        leave_typing = client.whisper_subscribe("typing", lambda _value: None, typing_errors.append)
+        client.connect_room("general", lambda _value: None, room_errors.append)
+        leave_typing()
+
+        cap = {"code": "TOO_MANY_WHISPER_TOPICS", "error": {"code": "TOO_MANY_WHISPER_TOPICS", "message": "cap reached"}, "type": "error"}
+        client.handle_frame(cap)
+        # An id-less error that is not a whisper verdict reaches no whisper callback.
+        client.handle_frame({"error": {"code": "INTERNAL", "message": "boom"}, "type": "error"})
+
+        self.assertEqual([error.code for error in cursor_errors], ["TOO_MANY_WHISPER_TOPICS"])
+        self.assertEqual([error.code for error in room_errors], ["TOO_MANY_WHISPER_TOPICS"])
+        self.assertEqual(typing_errors, [])
+
+    def test_a_raising_on_error_does_not_stop_the_cap_refusal_or_the_next_frame(self):
+        client = _client()
+        heard: list = []
+
+        def raising(_error) -> None:
+            raise RuntimeError("application on_error failed")
+
+        client.whisper_subscribe("cursors", lambda _value: None, raising)
+        client.whisper_subscribe("typing", heard.append, lambda error: heard.append(error.code))
+
+        cap = {"code": "TOO_MANY_WHISPER_TOPICS", "error": {"code": "TOO_MANY_WHISPER_TOPICS", "message": "cap reached"}, "type": "error"}
+        with self.assertLogs("lunora", level="ERROR"):
+            client.handle_frame(cap)
+        client.handle_frame({"data": encode_wire("hi"), "topic": "typing", "type": "whisper"})
+
+        self.assertEqual(heard, ["TOO_MANY_WHISPER_TOPICS", "hi"])
+
+    def test_closing_one_of_two_equal_on_errors_keeps_the_other_without_comparing_them(self):
+        compared: list = []
+
+        class Recorder:
+            def __init__(self, name: str) -> None:
+                self.name = name
+                self.codes: list = []
+
+            def __call__(self, error) -> None:
+                self.codes.append(error.code)
+
+            def __eq__(self, other: object) -> bool:
+                compared.append(self.name)
+                return isinstance(other, Recorder)
+
+            __hash__ = object.__hash__
+
+        client = _client()
+        first = Recorder("first")
+        second = Recorder("second")
+        client.whisper_subscribe("cursors", lambda _value: None, first)
+        leave_second = client.whisper_subscribe("cursors", lambda _value: None, second)
+        leave_second()
+
+        client.handle_frame({"code": "NOT_IMPLEMENTED", "error": {"code": "NOT_IMPLEMENTED", "message": "unsupported"}, "topic": "cursors", "type": "error"})
+
+        self.assertEqual(first.codes, ["NOT_IMPLEMENTED"])
+        self.assertEqual(second.codes, [])
+        self.assertEqual(compared, [])
 
     def test_connect_room_joins_relays_and_leaves(self):
         sent: list = []

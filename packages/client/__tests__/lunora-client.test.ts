@@ -9,6 +9,7 @@ import type { OptimisticUpdate } from "../src/local-store";
 import { LunoraClient } from "../src/lunora-client";
 import { createInMemoryPersistence } from "../src/persistence";
 import { createInMemoryQueryCache, queryCacheKey } from "../src/query-cache";
+import type { SubscriptionErrorCallback } from "../src/subscription";
 import type { CachedQuery, FunctionReference, QueryCacheAdapter } from "../src/types";
 
 const flushMicrotasks = (): Promise<void> =>
@@ -5477,6 +5478,353 @@ describe("lunoraClient", () => {
             unsubscribe();
 
             expect(JSON.parse(socket.sent.at(-1)!)).toEqual({ topic: "cursors", type: "whisper_unsubscribe" });
+        });
+
+        it("hands a topic's refusal to that topic's onError, with its docs link", () => {
+            expect.assertions(2);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const cursorErrors = vi.fn<SubscriptionErrorCallback>();
+            const typingErrors = vi.fn<SubscriptionErrorCallback>();
+
+            client.whisperSubscribe("cursors", () => undefined, { onError: cursorErrors });
+            client.whisperSubscribe("typing", () => undefined, { onError: typingErrors });
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive({
+                code: "NOT_IMPLEMENTED",
+                error: { code: "NOT_IMPLEMENTED", docsUrl: "https://lunora.sh/docs/errors#not_implemented", message: "unsupported" },
+                topic: "cursors",
+                type: "error",
+            });
+
+            expect(cursorErrors).toHaveBeenCalledWith(
+                expect.objectContaining({ code: "NOT_IMPLEMENTED", docsUrl: "https://lunora.sh/docs/errors#not_implemented" }),
+            );
+            expect(typingErrors).not.toHaveBeenCalled();
+        });
+
+        it("hands a topic's refusal to a listener that joins the topic later, once", async () => {
+            expect.assertions(3);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const firstErrors = vi.fn<SubscriptionErrorCallback>();
+            const lateErrors = vi.fn<SubscriptionErrorCallback>();
+
+            client.whisperSubscribe("cursors", () => undefined, { onError: firstErrors });
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive({
+                code: "NOT_IMPLEMENTED",
+                error: { code: "NOT_IMPLEMENTED", message: "unsupported" },
+                topic: "cursors",
+                type: "error",
+            });
+            client.whisperSubscribe("cursors", () => undefined, { onError: lateErrors });
+            // The replay is deferred to a microtask, so the caller holds its unsubscribe handle first.
+            await Promise.resolve();
+
+            expect(firstErrors).toHaveBeenCalledTimes(1);
+            expect(lateErrors).toHaveBeenCalledTimes(1);
+            expect(lateErrors).toHaveBeenCalledWith(expect.objectContaining({ code: "NOT_IMPLEMENTED" }));
+        });
+
+        it("replays no refusal to a late listener that leaves before the replay runs", async () => {
+            expect.assertions(1);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const leftErrors = vi.fn<SubscriptionErrorCallback>();
+
+            client.whisperSubscribe("cursors", () => undefined);
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive({
+                code: "NOT_IMPLEMENTED",
+                error: { code: "NOT_IMPLEMENTED", message: "unsupported" },
+                topic: "cursors",
+                type: "error",
+            });
+            client.whisperSubscribe("cursors", () => undefined, { onError: leftErrors })();
+            await Promise.resolve();
+
+            expect(leftErrors).not.toHaveBeenCalled();
+        });
+
+        it("replays no old refusal after the topic is left and joined again", async () => {
+            expect.assertions(2);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const rejoinErrors = vi.fn<SubscriptionErrorCallback>();
+            const lateErrors = vi.fn<SubscriptionErrorCallback>();
+            const leaveFirst = client.whisperSubscribe("cursors", () => undefined);
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive({
+                code: "NOT_IMPLEMENTED",
+                error: { code: "NOT_IMPLEMENTED", message: "unsupported" },
+                topic: "cursors",
+                type: "error",
+            });
+            leaveFirst();
+            client.whisperSubscribe("cursors", () => undefined, { onError: rejoinErrors });
+            client.whisperSubscribe("cursors", () => undefined, { onError: lateErrors });
+            await Promise.resolve();
+
+            expect(rejoinErrors).not.toHaveBeenCalled();
+            expect(lateErrors).not.toHaveBeenCalled();
+        });
+
+        it("drops a queued replay when the socket closes before it runs", async () => {
+            expect.assertions(1);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const lateErrors = vi.fn<SubscriptionErrorCallback>();
+
+            client.whisperSubscribe("cursors", () => undefined);
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive({
+                code: "NOT_IMPLEMENTED",
+                error: { code: "NOT_IMPLEMENTED", message: "unsupported" },
+                topic: "cursors",
+                type: "error",
+            });
+            client.whisperSubscribe("cursors", () => undefined, { onError: lateErrors });
+            socket.triggerClose();
+            await Promise.resolve();
+
+            expect(lateErrors).not.toHaveBeenCalled();
+        });
+
+        it("hands a topic's onError no id-less error other than NOT_IMPLEMENTED", () => {
+            expect.assertions(1);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const errors = vi.fn<SubscriptionErrorCallback>();
+
+            client.whisperSubscribe("cursors", () => undefined, { onError: errors });
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive({ code: "INTERNAL", error: { code: "INTERNAL", message: "boom" }, topic: "cursors", type: "error" });
+
+            expect(errors).not.toHaveBeenCalled();
+        });
+
+        it("replays no refusal from a socket that has closed", async () => {
+            expect.assertions(1);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const offlineErrors = vi.fn<SubscriptionErrorCallback>();
+
+            client.whisperSubscribe("cursors", () => undefined);
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive({
+                code: "NOT_IMPLEMENTED",
+                error: { code: "NOT_IMPLEMENTED", message: "unsupported" },
+                topic: "cursors",
+                type: "error",
+            });
+            socket.triggerClose();
+            client.whisperSubscribe("cursors", () => undefined, { onError: offlineErrors });
+            await Promise.resolve();
+
+            expect(offlineErrors).not.toHaveBeenCalled();
+        });
+
+        it("hands the socket's topic-cap refusal to every whisper topic on the shard until it is left", () => {
+            expect.assertions(3);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const cursorErrors = vi.fn<SubscriptionErrorCallback>();
+            const typingErrors = vi.fn<SubscriptionErrorCallback>();
+
+            client.whisperSubscribe("cursors", () => undefined, { onError: cursorErrors });
+            const leaveTyping = client.whisperSubscribe("typing", () => undefined, { onError: typingErrors });
+
+            const socket = latestSocket();
+
+            const cap = { code: "TOO_MANY_WHISPER_TOPICS", error: { code: "TOO_MANY_WHISPER_TOPICS", message: "cap reached" }, type: "error" };
+
+            socket.open();
+            socket.receive(cap);
+
+            expect([cursorErrors.mock.calls.length, typingErrors.mock.calls.length]).toStrictEqual([1, 1]);
+
+            leaveTyping();
+            socket.receive(cap);
+
+            expect(cursorErrors).toHaveBeenLastCalledWith(expect.objectContaining({ code: "TOO_MANY_WHISPER_TOPICS" }));
+            expect([cursorErrors.mock.calls.length, typingErrors.mock.calls.length]).toStrictEqual([2, 1]);
+        });
+
+        it("keeps a shared onError for the subscription still open and tells it once", () => {
+            expect.assertions(3);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const onError = vi.fn<SubscriptionErrorCallback>();
+            const cap = { code: "TOO_MANY_WHISPER_TOPICS", error: { code: "TOO_MANY_WHISPER_TOPICS", message: "cap reached" }, type: "error" };
+            const leaveFirst = client.whisperSubscribe("cursors", () => undefined, { onError });
+            const leaveSecond = client.whisperSubscribe("cursors", () => undefined, { onError });
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive(cap);
+
+            expect(onError).toHaveBeenCalledTimes(1);
+
+            leaveFirst();
+            socket.receive(cap);
+
+            expect(onError).toHaveBeenCalledTimes(2);
+
+            leaveSecond();
+            socket.receive(cap);
+
+            expect(onError).toHaveBeenCalledTimes(2);
+        });
+
+        it("keeps a subscription that shares its handler joined when the other leaves", () => {
+            expect.assertions(4);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const handler = vi.fn<(data: unknown) => void>();
+            const firstErrors = vi.fn<SubscriptionErrorCallback>();
+            const secondErrors = vi.fn<SubscriptionErrorCallback>();
+            const leaveFirst = client.whisperSubscribe("cursors", handler, { onError: firstErrors });
+
+            client.whisperSubscribe("cursors", handler, { onError: secondErrors });
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive({ data: 1, topic: "cursors", type: "whisper" });
+            leaveFirst();
+            socket.receive({ data: 2, topic: "cursors", type: "whisper" });
+            socket.receive({ code: "TOO_MANY_WHISPER_TOPICS", error: { code: "TOO_MANY_WHISPER_TOPICS", message: "cap reached" }, type: "error" });
+
+            expect(wireFrames(socket)).not.toContainEqual({ topic: "cursors", type: "whisper_unsubscribe" });
+            expect(handler).toHaveBeenCalledTimes(2);
+            expect(firstErrors).not.toHaveBeenCalled();
+            expect(secondErrors).toHaveBeenCalledTimes(1);
+        });
+
+        it("skips a refusal listener that an earlier one unsubscribed or whose socket it retired", () => {
+            expect.assertions(2);
+
+            const cap = { code: "TOO_MANY_WHISPER_TOPICS", error: { code: "TOO_MANY_WHISPER_TOPICS", message: "cap reached" }, type: "error" };
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const leftErrors = vi.fn<SubscriptionErrorCallback>();
+            const retiredErrors = vi.fn<SubscriptionErrorCallback>();
+            let leave = (): void => undefined;
+
+            client.whisperSubscribe("cursors", () => undefined, {
+                onError: () => {
+                    leave();
+                },
+            });
+            leave = client.whisperSubscribe("cursors", () => undefined, { onError: leftErrors });
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive(cap);
+
+            expect(leftErrors).not.toHaveBeenCalled();
+
+            client.whisperSubscribe("typing", () => undefined, {
+                onError: () => {
+                    client.setWsToken("rotated");
+                },
+            });
+            client.whisperSubscribe("typing", () => undefined, { onError: retiredErrors });
+            socket.receive(cap);
+
+            expect(retiredErrors).not.toHaveBeenCalled();
+        });
+
+        it("skips a listener that an earlier listener on the topic unsubscribed", () => {
+            expect.assertions(2);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const second = vi.fn<(data: unknown) => void>();
+            let leaveSecond = (): void => undefined;
+            const first = vi.fn<(data: unknown) => void>(() => {
+                leaveSecond();
+            });
+
+            client.whisperSubscribe("cursors", first);
+            leaveSecond = client.whisperSubscribe("cursors", second);
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive({ data: 1, topic: "cursors", type: "whisper" });
+
+            expect(first).toHaveBeenCalledTimes(1);
+            expect(second).not.toHaveBeenCalled();
         });
 
         it("forgets the join state of each topic once it is left and acknowledged", () => {

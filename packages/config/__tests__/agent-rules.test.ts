@@ -1,10 +1,32 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AGENT_RULES_DIR, AGENT_RULES_HINT_ENV, claimAgentRulesHint, detectAgentRules, LUNORA_SKILL_NAMES } from "../src/agent-rules";
+
+// Permission bits do not stop a root test runner, so a refused read is injected per path.
+const unreadable = vi.hoisted(() => new Set<string>());
+// A path that turns into something else between the stat and the open, injected as the path actually opened.
+const swapped = vi.hoisted(() => new Map<string, string>());
+
+vi.mock(import("node:fs"), async (importOriginal) => {
+    const actual = await importOriginal();
+
+    return {
+        ...actual,
+        openSync: (...args: Parameters<typeof actual.openSync>): number => {
+            if (unreadable.has(String(args[0]))) {
+                throw Object.assign(new Error(`EACCES: permission denied, open '${String(args[0])}'`), { code: "EACCES" });
+            }
+
+            const [path, ...rest] = args;
+
+            return actual.openSync(swapped.get(String(path)) ?? path, ...rest);
+        },
+    };
+});
 
 let workdir: string;
 
@@ -22,6 +44,8 @@ describe("detectAgentRules", () => {
     });
 
     afterEach(() => {
+        unreadable.clear();
+        swapped.clear();
         rmSync(workdir, { force: true, recursive: true });
     });
 
@@ -58,6 +82,61 @@ describe("detectAgentRules", () => {
 
         expect(status.installed).toBe(true);
         expect(status.present).toStrictEqual([...LUNORA_SKILL_NAMES]);
+    });
+
+    // Creating a file symlink needs a privilege Windows runners usually lack.
+    it.skipIf(process.platform === "win32")("counts a skill whose path cannot be read as missing and keeps scanning", () => {
+        expect.assertions(3);
+
+        installSkill("lunora-quickstart");
+
+        const directory = join(workdir, AGENT_RULES_DIR, "lunora");
+
+        mkdirSync(directory, { recursive: true });
+        // A symlink to itself makes the lookup fail with ELOOP rather than report no entry.
+        symlinkSync(join(directory, "SKILL.md"), join(directory, "SKILL.md"));
+
+        const status = detectAgentRules(workdir);
+
+        expect(status.installed).toBe(false);
+        expect(status.missing).toContain("lunora");
+        expect(status.present).toContain("lunora-quickstart");
+    });
+
+    it("does not count a SKILL.md that is no longer a file once opened", () => {
+        expect.assertions(2);
+
+        installSkill("lunora");
+        swapped.set(join(workdir, AGENT_RULES_DIR, "lunora", "SKILL.md"), join(workdir, AGENT_RULES_DIR, "lunora"));
+
+        const status = detectAgentRules(workdir);
+
+        expect(status.installed).toBe(false);
+        expect(status.missing).toContain("lunora");
+    });
+
+    it("does not count a SKILL.md the process may not read as installed", () => {
+        expect.assertions(2);
+
+        installSkill("lunora");
+        unreadable.add(join(workdir, AGENT_RULES_DIR, "lunora", "SKILL.md"));
+
+        const status = detectAgentRules(workdir);
+
+        expect(status.installed).toBe(false);
+        expect(status.missing).toContain("lunora");
+    });
+
+    it("does not count a directory at a skill's SKILL.md path as installed", () => {
+        expect.assertions(3);
+
+        mkdirSync(join(workdir, AGENT_RULES_DIR, "lunora", "SKILL.md"), { recursive: true });
+
+        const status = detectAgentRules(workdir);
+
+        expect(status.installed).toBe(false);
+        expect(status.present).not.toContain("lunora");
+        expect(status.missing).toContain("lunora");
     });
 });
 

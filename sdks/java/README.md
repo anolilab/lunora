@@ -50,7 +50,10 @@ redirect would replay your bearer token to another host. `java.net.http.HttpClie
 already refuses them (`HttpClient.Redirect.NEVER` is its default); keep it that way
 and do not set `followRedirects(...)` on the builder.
 
-`client.handleFrame(raw)` is what you call with each inbound WebSocket message;
+`client.handleFrame(raw)` is what you call with each inbound WebSocket message, or the
+`FrameHandler` that `attachSocketHandler` (`attachSocket`, returning one) gave for that
+socket, which also keeps a whisper topic refusal read after the socket was replaced
+from reaching any listener;
 no frame makes it throw — one that is not JSON, not an object, or not shaped
 like any server frame is ignored, and a cursor that is not an integer never replaces
 the tracked one. `client.resendSubscriptions()` re-subscribes everything after a
@@ -176,7 +179,7 @@ Token expiry is reported to `client.onTokenExpired(Runnable)` (it returns an unr
 - a `4003` with the reason `connect deadline` refuses no credential and reports nothing;
 - an `UNAUTHENTICATED` error frame reports nothing and is routed to its subscription like any other error.
 
-Whispers are ephemeral messages between the members of a topic. `whisperSubscribe(topic, listener)` joins a topic and returns an unregister handle, and every attach rejoins each registered topic right after `connect`. `whisper(topic, data)` sends and returns `false`, sending nothing, when no socket is attached: a whisper is never queued. `connectRoom(name, listener)` joins the topic `room:<name>` and returns a `Room` with `send(message)` and `close()`. A room topic is never acknowledged, so a send does not wait for the join.
+Whispers are ephemeral messages between the members of a topic. `whisperSubscribe(topic, listener)` joins a topic and returns an unregister handle, and every attach rejoins each registered topic right after `connect`. `whisper(topic, data)` sends and returns `false`, sending nothing, when no socket is attached: a whisper is never queued. `connectRoom(name, listener)` joins the topic `room:<name>` and returns a `Room` with `send(message)` and `close()`. A room topic is never acknowledged, so a send does not wait for the join. A denied join is silent, but `whisperSubscribe(topic, listener, onError)` and `connectRoom(name, listener, onError)` hand the refusals the shard does report to `onError` as a `SubscriptionError`: `NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper authorizations (one per distinct topic joined and per distinct non-room topic sent to, since a room send is authorized on each message and takes none; a reconnect resets them), which every joined topic receives. Joins past the 64-topic membership limit are dropped without an error. A listener that joins a topic after this socket's `NOT_IMPLEMENTED` refusal of it is handed that refusal too; `TOO_MANY_WHISPER_TOPICS` reaches only the listeners registered when it arrives. A registration's `onError` goes when it is unregistered. A frame the sender hands to `handleFrame` from inside a whisper join or leave write is applied once that write returns, with the client's lock released, so no callback runs while it is held.
 
 ## Optimistic updates and offline writes
 

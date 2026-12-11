@@ -91,7 +91,10 @@ set, and never puts it in the URL; `?token=` carries only the admin ticket
 (`ws_ticket`). `connect_and_run` does this for you. A caller that attaches its own
 socket calls `attach_socket(send, context=None)`, which sends `connect` (with the
 optional connection `context`) and then joins the whisper topics; it does not resend
-subscriptions, so call `resend_subscriptions()` after it when you need them.
+subscriptions, so call `resend_subscriptions()` after it when you need them. It returns
+that socket's frame handler: feed the socket's frames to it rather than to `handle_frame`,
+so a whisper topic refusal read after the socket was replaced reaches no listener and is
+not kept.
 
 `resend_subscriptions()` sends at most three query subscriptions at once, as the
 reference client does, so a reconnect does not land every query on the shard in one
@@ -116,6 +119,25 @@ with backoff.
 socket is attached (nothing is queued). Joins are sent again after every reconnect.
 `connect_room(name, listener)` joins `room:<name>` and returns a handle with `send(message)`
 and `close()`; a room join is never acknowledged, so there is nothing to wait for.
+
+A denied join is silent, but both take an optional `on_error` that receives the refusals the
+shard does report, as a `SubscriptionError`: `NOT_IMPLEMENTED` for a topic its delivery mode
+cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper authorizations
+(one per distinct topic joined and per distinct non-room topic sent to, since a room send is
+authorized on each message and takes none; a reconnect resets them), which every joined topic
+receives. Joins past the 64-topic membership limit are dropped without an error. A listener that
+joins a topic after this socket's `NOT_IMPLEMENTED` refusal of it is handed that refusal too;
+`TOO_MANY_WHISPER_TOPICS` reaches only the listeners registered when it arrives. A topic's
+callbacks go when its registration does.
+
+A topic's join waits for a leave of it that is still being written, so a room opened as the
+previous one on its topic closes can return before its join goes out. Until that join is
+written, and after a reconnect until the topic is rejoined, the room's `send` (and `whisper` on
+its topic) returns `False` instead of reaching the shard ahead of the join, which would drop it.
+A join that waited like this and then failed is logged, and the next listener on the topic
+writes it again and hears that join's own verdict, not a refusal the failed one got. A leave
+whose write raises may still have reached the shard, so the topic counts as left and the next
+listener on it writes the join again.
 
 ## Optimistic updates and offline writes
 

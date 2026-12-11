@@ -930,6 +930,8 @@ export interface ServerErrorMessage {
     error?: unknown;
     id?: string;
     message?: string;
+    /** The whisper topic a refusal is about; whisper frames carry no id. */
+    topic?: string;
     type: "error";
 }
 

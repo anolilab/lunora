@@ -81,7 +81,9 @@ after it. A deployment with `LUNORA_WS_BEARER` closes a socket whose first frame
 the socket URL, the RPC bearer never goes in `connect`, and `ws_url` carries only an admin
 ticket. A caller that still writes its own `connect` now opens the socket with two; delete
 that line. `build_connect_frame` is the builder `attach_socket` uses; it stays public for the
-golden tests.
+golden tests. `attach_socket` returns the socket's `SocketId`: a reader that passes it with each
+frame to `handle_socket_frame` keeps a whisper topic refusal read after the socket was replaced
+from reaching any listener.
 
 `detach_socket(close_code, reason)` ends the channel. Pass the close frame's code and reason,
 or `None` for a close that sent no frame. It notifies the `on_token_expired` listeners on a
@@ -92,12 +94,21 @@ refuses no credential and notifies nothing. An `UNAUTHENTICATED` frame is routed
 other error. A listener is `Fn()` and cannot reach the client, so it hands the refresh to
 your loop over a channel and the loop calls `set_session_token`.
 
-Whispers: `whisper_subscribe(topic, listener)` joins a topic and returns a `ListenerId`, and
-`whisper_unsubscribe(id)` removes it; removing a topic's last listener leaves the topic. Each
-attach rejoins every topic straight after `connect`. `whisper(topic, data)` returns `false`,
-and queues nothing, when no socket is attached. `connect_room(name, listener)` joins
-`room:<name>` and returns a `Room`, whose `send(&client, &data)` and `close(&mut client)` act
-on it. A room join is never acknowledged, so `send` may follow at once.
+Whispers: `whisper_subscribe(topic, listener, on_error)` joins a topic and returns a
+`ListenerId`, and `whisper_unsubscribe(id)` removes it; removing a topic's last listener leaves
+the topic. Each attach rejoins every topic straight after `connect`. `whisper(topic, data)`
+returns `false`, and queues nothing, when no socket is attached. `connect_room(name, listener,
+on_error)` joins `room:<name>` and returns a `Room`, whose `send(&client, &data)` and
+`close(&mut client)` act on it. A room join is never acknowledged, so `send` may follow at
+once. A denied join is silent, but `on_error` (an `ErrorHandler`, `None` for none) receives
+the refusals the shard does report, as a `SubscriptionError`: `NOT_IMPLEMENTED` for a topic its
+delivery mode cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256
+whisper authorizations (one per distinct topic joined and per distinct non-room topic sent to,
+since a room send is authorized on each message and takes none; a reconnect resets them), which
+every joined topic receives. Joins past the 64-topic membership limit are dropped without an
+error. A listener that joins a topic after this socket's `NOT_IMPLEMENTED` refusal of it is
+handed that refusal too; `TOO_MANY_WHISPER_TOPICS` reaches only the listeners registered when
+it arrives. A listener's `on_error` goes with it.
 
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (`handle_frame` returns the frame's type). Each new socket attaches (which sends `connect`

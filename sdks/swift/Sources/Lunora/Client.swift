@@ -214,7 +214,11 @@ public final class LunoraClient {
 
     /// Topic to its listeners, oldest first. A topic is present exactly while it
     /// has a listener, and is joined with the server exactly then.
-    private var whispers: [String: [(id: Int, listener: (Any) -> Void)]] = [:]
+    private var whispers: [String: [(id: Int, listener: (Any) -> Void, onError: ((LunoraSubscriptionError) -> Void)?)]] = [:]
+    /// The refusal each joined topic got, with the attachment of the socket that gave it.
+    /// A later listener on the topic sends no join of its own, so it would never hear the
+    /// verdict without it.
+    private var whisperRefusals: [String: (attachment: Int, error: LunoraSubscriptionError)] = [:]
     private var nextListenerID = 0
 
     /// Internal rather than private: the offline-capable write path is an
@@ -499,14 +503,21 @@ public final class LunoraClient {
     /// queue gates on: a write made before the FIRST connect fails fast by
     /// default, so a misconfigured endpoint surfaces on the first write instead of
     /// silently filling a queue that will never flush.
-    public func attachSocket(_ sender: @escaping LunoraFrameSender, context: [String: Any]? = nil) {
-        withLock {
+    ///
+    /// Returns this socket's frame handler: ``handleFrame(_:)``, except that a whisper topic
+    /// refusal it reads once a later attach or a detach has replaced the socket reaches no
+    /// listener and is not kept. Feed this socket's frames through it.
+    @discardableResult
+    public func attachSocket(_ sender: @escaping LunoraFrameSender, context: [String: Any]? = nil) -> (String) -> String? {
+        let attachment = withLock { () -> Int in
             socketGeneration = credentialGeneration
             socketAttachment += 1
             pendingRetries.removeAll()
             clearResubscribesLocked()
             // A run cut off by a dropped or failed socket will be replayed in full.
             discardRunsLocked()
+            // The rejoins below hear this socket's own verdicts.
+            whisperRefusals.removeAll()
             sender(
                 LunoraClient.buildConnectFrame(
                     clientID: storedClientID, context: context, token: storedSessionToken, caps: [LunoraRowDelta.pageDeltaCapability]
@@ -519,7 +530,11 @@ public final class LunoraClient {
 
             send = sender
             wasEverConnected = true
+
+            return socketAttachment
         }
+
+        return { [weak self] raw in self?.handleFrame(raw, readUnder: attachment) }
     }
 
     /// Forgets the sender, so subsequent writes queue rather than fail, and
@@ -538,6 +553,7 @@ public final class LunoraClient {
             pendingRetries.removeAll()
             clearResubscribesLocked()
             discardRunsLocked()
+            whisperRefusals.removeAll()
 
             return expiryNotifiedByCloseLocked(closeCode, reason)
         }
@@ -613,6 +629,10 @@ public final class LunoraClient {
         let (queue, finishers) = withLock { () -> (LunoraOfflineQueue, [() -> Void]) in
             closed = true
             send = nil
+            // Retires the last socket's attachment, so a refusal its reader drains after this reaches
+            // nobody, and no listener is handed a verdict cached while it was attached.
+            socketAttachment += 1
+            whisperRefusals.removeAll()
             pendingRetries.removeAll()
             clearResubscribesLocked()
             discardRunsLocked()
@@ -1386,19 +1406,44 @@ public final class LunoraClient {
     /// Joins `topic` and delivers its whispers to `listener`. The first listener on
     /// a topic sends `whisper_subscribe` when a socket is attached, and every attach
     /// rejoins each joined topic. The returned handle removes this listener; removing
-    /// the last one sends `whisper_unsubscribe` and forgets the topic.
+    /// the last one sends `whisper_unsubscribe` and forgets the topic. A denied join is
+    /// silent; ``whisperSubscribe(_:_:onError:)`` also hears the refusals the shard reports.
     public func whisperSubscribe(_ topic: String, _ listener: @escaping (Any) -> Void) -> LunoraUnsubscribe {
-        let id = withLock { () -> Int in
+        whisperSubscribe(topic, listener, onError: nil)
+    }
+
+    /// ``whisperSubscribe(_:_:)``, with `onError` receiving the refusals the shard does
+    /// report: `NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and
+    /// `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper authorizations
+    /// (one per distinct topic joined and per distinct non-room topic sent to, since a
+    /// room send is authorized on each message and takes none; a reconnect resets
+    /// them), which every joined topic receives. A listener that joins a topic after
+    /// this socket's `NOT_IMPLEMENTED` refusal of it is handed that refusal too;
+    /// `TOO_MANY_WHISPER_TOPICS` reaches only the listeners registered when it arrives.
+    ///
+    /// `onError` has no default, so a two-argument call or a `whisperSubscribe(_:_:)`
+    /// reference always means the overload above.
+    public func whisperSubscribe(
+        _ topic: String,
+        _ listener: @escaping (Any) -> Void,
+        onError: ((LunoraSubscriptionError) -> Void)?
+    ) -> LunoraUnsubscribe {
+        let (id, refusal) = withLock { () -> (Int, LunoraSubscriptionError?) in
             nextListenerID += 1
             let id = nextListenerID
             let joining = whispers[topic] == nil
 
-            whispers[topic, default: []].append((id, listener))
+            whispers[topic, default: []].append((id, listener, onError))
 
             if joining { send?(LunoraClient.buildWhisperSubscribeFrame(topic: topic)) }
 
-            return id
+            guard !joining, let kept = whisperRefusals[topic], kept.attachment == socketAttachment else { return (id, nil) }
+
+            return (id, kept.error)
         }
+
+        // Outside the lock, as every whisper onError runs.
+        if let refusal, let onError { onError(refusal) }
 
         return { [weak self] in
             guard let self else { return }
@@ -1410,6 +1455,7 @@ public final class LunoraClient {
                 guard self.whispers[topic]?.isEmpty == true else { return }
 
                 self.whispers.removeValue(forKey: topic)
+                self.whisperRefusals.removeValue(forKey: topic)
                 self.send?(LunoraClient.buildWhisperUnsubscribeFrame(topic: topic))
             }
         }
@@ -1432,9 +1478,39 @@ public final class LunoraClient {
     /// `listener`. A room is never acknowledged, so its ``LunoraRoom/send(_:)`` may
     /// be used at once.
     public func connectRoom(_ name: String, _ listener: @escaping (Any) -> Void) -> LunoraRoom {
+        connectRoom(name, listener, onError: nil)
+    }
+
+    /// ``connectRoom(_:_:)``, with `onError` as in ``whisperSubscribe(_:_:onError:)``.
+    public func connectRoom(
+        _ name: String,
+        _ listener: @escaping (Any) -> Void,
+        onError: ((LunoraSubscriptionError) -> Void)?
+    ) -> LunoraRoom {
         let topic = "room:\(name)"
 
-        return LunoraRoom(client: self, topic: topic, leave: whisperSubscribe(topic, listener))
+        return LunoraRoom(client: self, topic: topic, leave: whisperSubscribe(topic, listener, onError: onError))
+    }
+
+    /// The `onError` handlers an id-less error frame reaches. Whisper frames carry no id. The
+    /// socket's authorization cap reaches every topic, whether or not the frame names one;
+    /// `NOT_IMPLEMENTED` reaches the topic it names, and is kept for the listeners that join it
+    /// later. A frame from a socket a newer attach or a detach has replaced reaches nobody and is
+    /// not kept: the listeners registered now belong to the replacement (`readUnder` is the
+    /// attachment it was read under, nil for the attached socket's). No other id-less error is a
+    /// whisper verdict. Caller holds the lock.
+    private func whisperRefusedLocked(topic: Any?, error: LunoraSubscriptionError, readUnder: Int?) -> [(LunoraSubscriptionError) -> Void] {
+        guard readUnder == nil || readUnder == socketAttachment else { return [] }
+
+        if error.code == "TOO_MANY_WHISPER_TOPICS" {
+            return whispers.values.flatMap { $0.compactMap { $0.onError } }
+        }
+
+        guard error.code == "NOT_IMPLEMENTED", let topic = topic as? String, let listeners = whispers[topic] else { return [] }
+
+        whisperRefusals[topic] = (socketAttachment, error)
+
+        return listeners.compactMap { $0.onError }
     }
 
     // MARK: - Inbound frames
@@ -1447,18 +1523,28 @@ public final class LunoraClient {
     /// object, or not shaped like any server frame is ignored; a payload that
     /// does not decode goes to its own subscription's `onError` as
     /// `INVALID_FRAME`.
+    ///
+    /// The frame is taken as the attached socket's. A socket's own reader passes its frames
+    /// to the handler ``attachSocket(_:context:)`` returned instead, which knows the socket
+    /// they came from.
     @discardableResult
     public func handleFrame(_ raw: String) -> String? {
+        handleFrame(raw, readUnder: nil)
+    }
+
+    /// `readUnder` is the attachment of the socket the frame was read from, or nil for the
+    /// attached socket's.
+    private func handleFrame(_ raw: String, readUnder: Int?) -> String? {
         if raw == "lunora-ping" || raw == "lunora-pong" { return nil }
         guard let frame = try? LunoraJSON.parse(raw) as? [String: Any] else {
             // Non-JSON frames are ignored by the client parser, not fatal.
             return nil
         }
 
-        return dispatch(frame)
+        return dispatch(frame, readUnder: readUnder)
     }
 
-    private func dispatch(_ frame: [String: Any]) -> String? {
+    private func dispatch(_ frame: [String: Any], readUnder: Int?) -> String? {
         let kind = frame["type"] as? String
         let id = frame["id"] as? String
 
@@ -1667,7 +1753,7 @@ public final class LunoraClient {
                 message: frame["message"] as? String ?? envelope["message"] as? String ?? "subscription error"
             )
             let handlers = withLock { () -> [(LunoraSubscriptionError) -> Void] in
-                guard let id else { return [] }
+                guard let id else { return whisperRefusedLocked(topic: frame["topic"], error: error, readUnder: readUnder) }
 
                 if subscriptions[id] != nil {
                     // A late frame from a detached or closed socket must not arm a retry no

@@ -8417,6 +8417,9 @@ abstract class ShardDO {
             return;
         }
 
+        // The topics whose refusal this socket's cleanup did send, so the gate below does not send one a second time.
+        const retiredTopics = new Set<string>();
+
         // A pending socket's connect runs this cleanup only after its credential is verified (see the connect
         // branch): otherwise an unauthenticated peer could retire rooms for every socket on the shard.
         if (
@@ -8425,7 +8428,7 @@ abstract class ShardDO {
             envelope.type === "whisper_subscribe" ||
             envelope.type === "whisper_unsubscribe"
         ) {
-            this.rejectRetainedRooms(ws);
+            this.rejectRetainedRooms(ws, retiredTopics);
         }
 
         if (
@@ -8438,6 +8441,28 @@ abstract class ShardDO {
                 (envelope.type === "subscribe" && typeof envelope.query?.functionPath === "string")
             )
         ) {
+            const whisperTopic = (envelope as { topic?: unknown }).topic;
+
+            // Whisper frames carry no id, so the refusal names its topic instead: the client hands it
+            // to that topic's onError, as it does the refusal `rejectRetainedRooms` sends.
+            if ((envelope.type === "whisper" || envelope.type === "whisper_subscribe") && typeof whisperTopic === "string") {
+                if (retiredTopics.has(whisperTopic)) {
+                    return;
+                }
+
+                this.sendFrame(
+                    ws,
+                    JSON.stringify({
+                        type: "error",
+                        code: "NOT_IMPLEMENTED",
+                        error: withDocumentationUrl({ code: "NOT_IMPLEMENTED", message: DELIVERY_MODE_UNSUPPORTED }),
+                        topic: whisperTopic,
+                    }),
+                    "control",
+                );
+                return;
+            }
+
             this.sendSubscriptionError(ws, (envelope as { id?: string }).id ?? "", "NOT_IMPLEMENTED", DELIVERY_MODE_UNSUPPORTED);
             return;
         }
@@ -18927,7 +18952,7 @@ abstract class ShardDO {
     }
 
     /** Retiring an unsupported room must not invoke its application mutations or broadcasts. */
-    private rejectRetainedRooms(socket?: ShardSocketLike): number {
+    private rejectRetainedRooms(socket?: ShardSocketLike, refusedOnSocket?: Set<string>): number {
         if (!this.deliveryAuthorization || !this.retainedRoomsNeedCleanup) {
             return 0;
         }
@@ -18939,11 +18964,14 @@ abstract class ShardDO {
         for (const ws of sockets) {
             for (const topic of this.readAttachment(ws).whispers ?? []) {
                 const message = DELIVERY_MODE_UNSUPPORTED;
-                this.sendFrame(
+                const sent = this.sendFrame(
                     ws,
                     JSON.stringify({ type: "error", code: "NOT_IMPLEMENTED", error: withDocumentationUrl({ code: "NOT_IMPLEMENTED", message }), topic }),
                     "control",
                 );
+                if (sent && ws === socket) {
+                    refusedOnSocket?.add(topic);
+                }
                 if (this.setWhisperMembership(ws, topic, false)) {
                     this.whisperVerdicts.get(ws)?.delete(`subscribe:${topic}`);
                     this.whisperVerdicts.get(ws)?.delete(`send:${topic}`);
