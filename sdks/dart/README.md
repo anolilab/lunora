@@ -85,8 +85,7 @@ topic `room:<name>` and returns a handle with `send` and `close`. A denied join
 is silent, but both take an optional `onError:` that receives the refusals the
 shard does report, as a `LunoraSubscriptionError`: `NOT_IMPLEMENTED` for a topic
 its delivery mode cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket
-has used its 256 whisper authorizations (one per distinct topic it joins or
-sends to; a reconnect resets them), which every joined topic receives. Joins
+has used its 256 whisper authorizations (one per distinct join or send of a topic, so joining and sending to one topic take two; a reconnect resets them), which every joined topic receives. Joins
 past the 64-topic membership limit are dropped without an error. A listener that
 joins a topic this socket already refused hears that refusal too. A listener's
 `onError` goes when it leaves.

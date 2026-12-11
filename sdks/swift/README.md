@@ -107,7 +107,7 @@ socket is attached, and never queues. `connectRoom(_:_:)` joins `room:<name>` an
 used at once. A denied join is silent, but `whisperSubscribe(_:_:onError:)` and
 `connectRoom(_:_:onError:)` hand the refusals the shard does report to `onError`:
 `NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and `TOO_MANY_WHISPER_TOPICS` when
-the socket has used its 256 whisper authorizations (one per distinct topic it joins or sends to; a
+the socket has used its 256 whisper authorizations (one per distinct join or send of a topic, so joining and sending to one topic take two; a
 reconnect resets them), which every joined topic receives. Joins past the 64-topic membership limit
 are dropped without an error. A listener that joins a topic this socket already refused hears that
 refusal too.
