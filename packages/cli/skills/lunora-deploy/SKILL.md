@@ -132,7 +132,8 @@ client, the program also declares the Worker, so `alchemy deploy` deploys it too
 `lunora deploy` for the Worker, delete the `Worker` block and the queue consumers from the
 generated file first, and change its final `return { url: worker.url }`, so Alchemy provisions
 only D1/R2/queues. It reads the top level of `wrangler.jsonc` only, so resources under
-`env.<name>` are not translated. Never use it for a preview
+`env.<name>` are not translated; for an environment, pass the config it resolves to,
+including the Worker `name` it deploys under. Never use it for a preview
 stage (it adopts production's resources by name). It does not create Vectorize metadata
 indexes (`lunora doctor` lists the commands) or run `lunora deploy --migrate`'s SQL and
 data migrations.

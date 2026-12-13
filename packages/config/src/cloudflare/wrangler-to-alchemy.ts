@@ -222,7 +222,21 @@ interface Emission {
     unsupported: string[];
 }
 
-const jurisdictionProp = (jurisdiction: string | undefined): string => (jurisdiction === undefined ? "" : `, jurisdiction: ${literal(jurisdiction)}`);
+/**
+ * `wrangler.jsonc` is hand-edited, so the value is whatever JSON it holds. Dropping a malformed one would create the
+ * resource in the default jurisdiction, which cannot be changed afterwards, so it stops generation instead.
+ */
+const jurisdictionProp = (jurisdiction: unknown, resource: string): string => {
+    if (jurisdiction === undefined) {
+        return "";
+    }
+
+    if (typeof jurisdiction !== "string") {
+        throw new TypeError(`${resource}.jurisdiction must be a string, got ${JSON.stringify(jurisdiction)}`);
+    }
+
+    return `, jurisdiction: ${literal(jurisdiction)}`;
+};
 
 /** D1, R2, KV, Queue producers and Vectorize: declared by physical name so `read` adopts an existing one. */
 const emitProvisioned = (config: WranglerConfigShape, out: Emission): Map<string, string> => {
@@ -255,11 +269,19 @@ const emitProvisioned = (config: WranglerConfigShape, out: Emission): Map<string
             );
         }
 
-        declare(d1.binding, "D1.Database", `{ name: ${literal(d1.database_name ?? d1.binding)}${jurisdictionProp(d1.jurisdiction)} }`);
+        declare(
+            d1.binding,
+            "D1.Database",
+            `{ name: ${literal(d1.database_name ?? d1.binding)}${jurisdictionProp(d1.jurisdiction, `d1_databases "${d1.binding ?? ""}"`)} }`,
+        );
     }
 
     for (const r2 of config.r2_buckets ?? []) {
-        declare(r2.binding, "R2.Bucket", `{ name: ${literal(r2.bucket_name ?? r2.binding)}${jurisdictionProp(r2.jurisdiction)} }`);
+        declare(
+            r2.binding,
+            "R2.Bucket",
+            `{ name: ${literal(r2.bucket_name ?? r2.binding)}${jurisdictionProp(r2.jurisdiction, `r2_buckets "${r2.binding ?? ""}"`)} }`,
+        );
     }
 
     for (const kv of config.kv_namespaces ?? []) {

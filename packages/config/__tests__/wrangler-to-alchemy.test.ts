@@ -77,6 +77,17 @@ describe("wranglerToAlchemy", () => {
         expect(unsupported).toStrictEqual([]);
     });
 
+    it("stops on a jurisdiction that is not a string rather than creating the resource in the default one", () => {
+        expect.assertions(2);
+
+        // What a hand-edited wrangler.jsonc can hold, which the config type does not.
+        const buckets = JSON.parse('{"r2_buckets":[{"binding":"SHOTS","bucket_name":"shots","jurisdiction":null}]}') as WranglerConfigShape;
+        const databases = JSON.parse('{"d1_databases":[{"binding":"DB","database_name":"db","jurisdiction":5}]}') as WranglerConfigShape;
+
+        expect(() => wranglerToAlchemy({ ...BASE, ...buckets })).toThrow('r2_buckets "SHOTS".jurisdiction must be a string, got null');
+        expect(() => wranglerToAlchemy({ ...BASE, ...databases })).toThrow('d1_databases "DB".jurisdiction must be a string, got 5');
+    });
+
     it("reports a database that has an id but no name, since adoption matches the name", () => {
         expect.assertions(2);
 

@@ -164,6 +164,25 @@ describe(runEject, () => {
         expect(readme).not.toContain("--jurisdiction=eu; touch pwned");
     });
 
+    it("lists the create commands for resources declared only under an environment", async () => {
+        expect.assertions(3);
+
+        const written = new Map<string, string>();
+        const project: Record<string, unknown> & WranglerConfigShape = {
+            ...PROJECT,
+            env: { production: { r2_buckets: [{ binding: "VAULT", bucket_name: "acme-vault", jurisdiction: "eu" }] } },
+        };
+
+        await runEject(fakePorts(written, { project: { config: project, configDirectory: ".." } }));
+
+        const readme = written.get("README.md") ?? "";
+
+        expect(readme).toContain("wrangler r2 bucket create acme-vault --jurisdiction=eu");
+        // Declared at the top level too, so it is listed once.
+        expect(readme.split("wrangler r2 bucket create acme-uploads").length - 1).toBe(1);
+        expect(readme).toContain("wrangler queues create jobs");
+    });
+
     it("rejects a jurisdiction that is not a string before fetching or writing anything", async () => {
         expect.assertions(4);
 

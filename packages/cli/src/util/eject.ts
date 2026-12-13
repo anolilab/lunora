@@ -226,7 +226,7 @@ const rebasePaths = (config: WranglerConfigShape, configDirectory: string): Wran
 };
 
 /** One `wrangler … create` line per resource the BYO account needs before `wrangler deploy`. */
-const createCommands = (config: WranglerConfigShape): string[] => [
+const createCommandsFor = (config: WranglerConfigShape): string[] => [
     ...(config.d1_databases ?? []).map((d1) => `wrangler d1 create ${d1.database_name ?? d1.binding ?? ""}${jurisdictionFlag(d1.jurisdiction)}`),
     ...(config.kv_namespaces ?? []).map((kv) => `wrangler kv namespace create ${kv.binding ?? ""}`),
     ...(config.r2_buckets ?? []).map((r2) => `wrangler r2 bucket create ${r2.bucket_name ?? r2.binding ?? ""}${jurisdictionFlag(r2.jurisdiction)}`),
@@ -236,6 +236,18 @@ const createCommands = (config: WranglerConfigShape): string[] => [
     ...(config.vectorize ?? []).map((index) => `wrangler vectorize create ${index.index_name ?? index.binding ?? ""} --dimensions=<n> --metric=cosine`),
     ...(config.hyperdrive ?? []).map((hyperdrive) => `wrangler hyperdrive create ${hyperdrive.binding ?? ""} --connection-string=<your database url>`),
 ];
+
+/**
+ * The top level and every wrangler environment: a bucket or queue declared only under `env` has no id placeholder in
+ * the ejected config to carry its command, so the README is the only place it appears. The same name repeated across
+ * environments is one command.
+ */
+const createCommands = (config: WranglerConfigShape): string[] => {
+    const environments = (config as { env?: unknown }).env;
+    const named = typeof environments === "object" && environments !== null ? (Object.values(environments) as WranglerConfigShape[]) : [];
+
+    return [...new Set([config, ...named].flatMap((section) => createCommandsFor(section)))];
+};
 
 const README = (target: EjectTarget, config: WranglerConfigShape, unsupported: ReadonlyArray<string>, outputDirectory: string): string => {
     const commands = createCommands(config);
