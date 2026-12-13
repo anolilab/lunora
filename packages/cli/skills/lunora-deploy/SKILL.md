@@ -127,8 +127,10 @@ lunora preview delete 123             # Worker + every resource on its record
 names (`alchemy` and `@alchemy.run/cloudflare` at `2.0.0-beta.88`, `effect@4.2.0`); it
 has been typechecked against them, not deployed. It runs none of the steps above: run
 `lunora prepare` first and build the framework client yourself. For an app with a
-client, let Alchemy provision only D1/R2/queues and keep `lunora deploy` for the
-Worker. Never use it for a preview stage (it adopts production's resources by name).
+client, the program also declares the Worker, so `alchemy deploy` deploys it too. To keep
+`lunora deploy` for the Worker, delete the `Worker` block and the queue consumers from the
+generated file first, so Alchemy provisions only D1/R2/queues. Never use it for a preview
+stage (it adopts production's resources by name).
 Read its `unsupported` list. See the docs page "Deploying with Alchemy".
 
 ## Preflight
