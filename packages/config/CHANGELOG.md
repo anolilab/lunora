@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.487](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.486...@lunora/config@1.0.0-alpha.487) (2026-12-13)
+
+- fix(config)!: carry jurisdiction and current-beta imports into the Alchemy program (#1877)
+
 ## @lunora/config [1.0.0-alpha.486](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.485...@lunora/config@1.0.0-alpha.486) (2026-12-11)
 
 - fix!: count only files as skills, report whisper refusals (#1874)

@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.531](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.530...@lunora/cli@1.0.0-alpha.531) (2026-12-13)
+
+- fix(config)!: carry jurisdiction and current-beta imports into the Alchemy program (#1877)
+
 ## @lunora/cli [1.0.0-alpha.530](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.529...@lunora/cli@1.0.0-alpha.530) (2026-12-11)
 
 - fix!: count only files as skills, report whisper refusals (#1874)
