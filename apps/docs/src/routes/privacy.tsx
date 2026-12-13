@@ -108,11 +108,9 @@ const RouteComponent = () => (
         <p>
             danielbannert.com - Daniel Bannert
             <br />
-            c/o Online-Impressum.de #22125
+            Bäckergasse 37
             <br />
-            Europaring 90
-            <br />
-            53757 Sankt Augustin
+            93059 Regensburg
         </p>
         <p>E-mail: d.bannert@anolilab.de</p>
         <p>
