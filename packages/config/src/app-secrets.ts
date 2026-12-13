@@ -24,7 +24,7 @@ import { isPlaceholderValue } from "./scaffold-dev-variables";
 interface AppSecretDeclarations {
     /** Keys the example marks `# lunora:generate`: Lunora may mint a value, as for its own packages' keys. */
     generate: ReadonlySet<string>;
-    /** Keys that may be empty on purpose: from `# lunora:optional` and `env.optional`. */
+    /** Keys that may be empty on purpose, from `# lunora:optional` and `env.optional`, and are not also marked `generate`. */
     optional: ReadonlySet<string>;
     /** `secrets.required` of the active wrangler scope: names the Worker needs on its target. */
     required: string[];
@@ -59,9 +59,12 @@ const readAppSecretDeclarations = (options: { environment?: string; projectRoot:
         ? readDevVariableMarkers(readFileSync(examplePath, "utf8"))
         : { generate: new Set<string>(), optional: new Set<string>() };
 
+    // A key marked both is one the app wants minted, so `generate` wins and `optional` only ever names keys left empty.
+    const optional = [...markers.optional, ...readProjectEnvOptional(options.projectRoot)].filter((key) => !markers.generate.has(key));
+
     return {
         generate: markers.generate,
-        optional: new Set([...markers.optional, ...readProjectEnvOptional(options.projectRoot)]),
+        optional: new Set(optional),
         required: wranglerRequiredSecrets(options.projectRoot, options.environment),
     };
 };

@@ -718,7 +718,7 @@ const resolveMintableKeys = async (context: EnvContext): Promise<string[]> => {
     const localFiles = context.devVariablesFile === DEV_VARS_FILE ? [context.devVariablesPath] : [join(context.cwd, DEV_VARS_FILE), context.devVariablesPath];
     const fromLocal = localFiles.flatMap((path) => [...loadDevVariables(path).keys()]).filter((key) => mintable.has(key));
 
-    return [...new Set([...fromPackages, ...fromLocal])];
+    return [...new Set([...fromPackages, ...fromLocal])].filter((key) => !declared.optional.has(key));
 };
 
 /**

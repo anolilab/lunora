@@ -103,9 +103,12 @@ const resolveRequiredSecretKeys = async (
         // Scan failure → fall back to the core secrets + whatever is declared locally.
     }
 
-    // A development-only key (the dev payment provider's) lives in `.dev.vars`; a deployed worker never reads it.
-    const fromPackages = [...new Set(requiredSecrets(packages).map((entry) => entry.key))].filter((key) => !DEVELOPMENT_ONLY_SECRET_KEYS.has(key));
     const declared = readAppSecretDeclarations({ environment, projectRoot: cwd });
+    // A development-only key (the dev payment provider's) lives in `.dev.vars`; a deployed worker never reads it. An optional key is
+    // one the app says it does not need, which is how an app that reads a package's secret under another name drops the package's.
+    const fromPackages = [...new Set(requiredSecrets(packages).map((entry) => entry.key))].filter(
+        (key) => !DEVELOPMENT_ONLY_SECRET_KEYS.has(key) && !declared.optional.has(key),
+    );
     // The app's own `secrets.required` names are kept apart from the packages': Lunora knows its packages read these from env, but
     // only the app knows how it reads its own, which on a host without a secret store may be a secret manager at runtime.
     const fromApp = [...new Set(declared.required)].filter((key) => !fromPackages.includes(key) && !DEVELOPMENT_ONLY_SECRET_KEYS.has(key));

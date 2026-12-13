@@ -247,4 +247,26 @@ describe("secrets gate and the app's own declarations", () => {
 
         await expect(gate(core)).resolves.toStrictEqual({});
     });
+
+    // An app that passes `secret: env.BETTER_AUTH_SECRET` never reads the package's own `AUTH_SECRET`.
+    it("lets an app that reads a package's secret under another name drop the package's key", async () => {
+        expect.assertions(3);
+
+        mkdirSync(join(root, "lunora"), { recursive: true });
+        writeFileSync(join(root, "lunora", "auth.ts"), 'import "@lunora/auth";\n', "utf8");
+
+        const names = [...core, "BETTER_AUTH_SECRET"];
+
+        await expect(gate(names)).resolves.toStrictEqual({ error: expect.stringContaining("AUTH_SECRET") });
+
+        writeFileSync(join(root, ".dev.vars.example"), ["# lunora:optional", "AUTH_SECRET=", "", "# lunora:optional", "AUTH_URL=", ""].join("\n"), "utf8");
+
+        await expect(gate(names)).resolves.toStrictEqual({});
+
+        // `env.optional` is the same statement without touching the example file.
+        rmSync(join(root, ".dev.vars.example"));
+        writeFileSync(join(root, "lunora.config.ts"), "export default { env: { optional: ['AUTH_SECRET', 'AUTH_URL'] } };\n", "utf8");
+
+        await expect(gate(names)).resolves.toStrictEqual({});
+    });
 });

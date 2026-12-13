@@ -1242,6 +1242,26 @@ describe("lunora env", () => {
             expect(recorded.warnings.join("\n")).toContain("WEBHOOK_SECRET");
         });
 
+        it("generate does not mint a package's key the example marks # lunora:optional", async () => {
+            expect.assertions(2);
+
+            mkdirSync(join(workdir, "lunora"), { recursive: true });
+            writeFileSync(join(workdir, "lunora", "auth.ts"), 'import "@lunora/auth";\n', "utf8");
+
+            const keysOf = async (): Promise<string[]> => {
+                const { logger } = recordingLogger();
+                const result = await runEnvCommand({ cwd: workdir, logger, subcommand: "generate" });
+
+                return result.data !== undefined && "secrets" in result.data ? result.data.secrets.map((entry) => entry.key) : [];
+            };
+
+            await expect(keysOf()).resolves.toContain("AUTH_SECRET");
+
+            writeFileSync(join(workdir, ".dev.vars.example"), "# lunora:optional\nAUTH_SECRET=\n", "utf8");
+
+            await expect(keysOf()).resolves.not.toContain("AUTH_SECRET");
+        });
+
         it("generate mints a required name the example marks # lunora:generate, and no unmarked one", async () => {
             expect.assertions(2);
 
