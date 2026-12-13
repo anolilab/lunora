@@ -108,6 +108,21 @@ const verifiedSnapshot = (snapshot: ReadableStream<Uint8Array>): ReadableStream<
     );
 };
 
+const PLAIN_TOKEN = /^[\w-]+$/u;
+
+/**
+ * A jurisdiction cannot be changed after the resource exists, so the create command has to carry it. The value comes
+ * from a config file and lands in a command the reader pastes into a shell, so anything but a plain token is quoted
+ * to stay one literal argument; wrangler then rejects it rather than the shell running it.
+ */
+const jurisdictionFlag = (jurisdiction: string | undefined): string => {
+    if (jurisdiction === undefined) {
+        return "";
+    }
+
+    return PLAIN_TOKEN.test(jurisdiction) ? ` --jurisdiction=${jurisdiction}` : ` --jurisdiction='${jurisdiction.replaceAll("'", String.raw`'\''`)}'`;
+};
+
 /**
  * Replace the ids that name resources in the account the config was written for
  * — they mean nothing in the account being ejected to — with the command that
@@ -117,7 +132,7 @@ const verifiedSnapshot = (snapshot: ReadableStream<Uint8Array>): ReadableStream<
 /** Per section: the id field, the preview id to drop, and the command that mints a new id. */
 const ID_PLACEHOLDERS: ReadonlyArray<{ command: (entry: Record<string, string | undefined>) => string; drop?: string; idKey: string; section: string }> = [
     {
-        command: (d1) => `wrangler d1 create ${d1["database_name"] ?? d1["binding"] ?? ""}`,
+        command: (d1) => `wrangler d1 create ${d1["database_name"] ?? d1["binding"] ?? ""}${jurisdictionFlag(d1["jurisdiction"])}`,
         drop: "preview_database_id",
         idKey: "database_id",
         section: "d1_databases",
@@ -177,9 +192,6 @@ const rebasePaths = (config: WranglerConfigShape, configDirectory: string): Wran
         ...(config.assets?.directory === undefined ? {} : { assets: { ...config.assets, directory: rebase(config.assets.directory) } }),
     };
 };
-
-/** A jurisdiction cannot be changed after the resource exists, so the create command has to carry it. */
-const jurisdictionFlag = (jurisdiction: string | undefined): string => (jurisdiction === undefined ? "" : ` --jurisdiction=${jurisdiction}`);
 
 /** One `wrangler … create` line per resource the BYO account needs before `wrangler deploy`. */
 const createCommands = (config: WranglerConfigShape): string[] => [

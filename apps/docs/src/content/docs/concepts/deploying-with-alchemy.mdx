@@ -35,11 +35,24 @@ yourself:
 | Codegen, schema-drift gate, binding reconcile, config validation | Run `lunora prepare` (and `lunora verify` for the type check) before `alchemy deploy`. |
 | Client build and assets                                          | Not produced. Build first, or use the resources-only shape.                            |
 | Secrets gate and secret upload                                   | Not carried. See "Not verified" below.                                                 |
-| Health check, `lunora link`, `--migrate`, schema baseline update | Not run. Run `lunora migrate up --url <url>` as a step after the deploy.               |
+| Health check, `lunora link`, `--migrate`, schema baseline update | Not run. See "Migrations after the deploy" below.                                      |
 | Durable Object `migrations` tags                                 | Not emitted. See "Not verified" below.                                                 |
 
 `lunora prepare` and `lunora deploy` refuse the placeholder D1 `database_id`. Alchemy gives you the real id only
 after it provisions, so run it first and paste the id into `wrangler.jsonc` before `lunora prepare`.
+
+## Migrations after the deploy
+
+`lunora deploy --migrate` runs the generated SQL files first, then every data migration declared in
+`lunora/migrations.ts`, in order. With Alchemy, run the same two steps against the deployed Worker yourself:
+
+```bash
+lunora migrate apply --prod --url https://my-worker.example.workers.dev --yes
+lunora migrate up <migration-id> --prod --url https://my-worker.example.workers.dev --yes   # once per declared id, in order
+```
+
+Both commands need the Worker's admin token (`--token` or `LUNORA_ADMIN_TOKEN`), and `--yes` confirms running against
+a non-local Worker. `up` on an already-applied migration is a no-op, so repeating the sequence is safe.
 
 ## What the program cannot carry
 

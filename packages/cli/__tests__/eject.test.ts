@@ -136,6 +136,36 @@ describe(runEject, () => {
         expect(readme).toContain("alchemy@2.0.0-beta.88");
     });
 
+    it("puts the jurisdiction in the config's database placeholder, top level and per environment", () => {
+        expect.assertions(2);
+
+        const config = byoConfig(
+            {
+                ...PROJECT,
+                d1_databases: [{ binding: "DB", database_id: "d1-old", database_name: "acme-db", jurisdiction: "eu" }],
+                env: { staging: { d1_databases: [{ binding: "DB", database_id: "d1-staging", database_name: "acme-staging", jurisdiction: "eu" }] } },
+            },
+            target,
+        ) as Record<string, unknown>;
+
+        expect(JSON.stringify(config["d1_databases"])).toContain("<create with: wrangler d1 create acme-db --jurisdiction=eu>");
+        expect(JSON.stringify(config["env"])).toContain("<create with: wrangler d1 create acme-staging --jurisdiction=eu>");
+    });
+
+    it("keeps a jurisdiction with shell syntax one literal argument in the README commands", async () => {
+        expect.assertions(2);
+
+        const written = new Map<string, string>();
+        const project = { ...PROJECT, r2_buckets: [{ binding: "UPLOADS", bucket_name: "acme-uploads", jurisdiction: "eu; touch pwned" }] };
+
+        await runEject(fakePorts(written, { project: { config: project, configDirectory: ".." } }));
+
+        const readme = written.get("README.md") ?? "";
+
+        expect(readme).toContain("wrangler r2 bucket create acme-uploads --jurisdiction='eu; touch pwned'");
+        expect(readme).not.toContain("--jurisdiction=eu; touch pwned");
+    });
+
     it("reports what the Alchemy program cannot carry, in the result and the README", async () => {
         expect.assertions(2);
 
