@@ -66,6 +66,15 @@ a non-local Worker. A pending SQL file that drops, renames, truncates or replace
 `--allow-destructive` to `migrate apply`; read the file first. `up` on an already-applied migration is a no-op, so
 repeating the sequence is safe.
 
+## Secrets
+
+The generated program carries no secrets, and the secrets gate that `lunora deploy` runs does not run, so nothing
+tells you a required one is missing. Upload them with `lunora env push --yes` once the Worker exists, and compare with
+`lunora env diff` before relying on a deploy. `lunora env` works through wrangler and its `--env` flag names a
+wrangler environment, not an Alchemy stage. The generated program names one Worker, so every stage of it addresses
+that same Worker and its secrets. Whether an Alchemy deploy of the Worker keeps secrets set this way is under "Not
+verified".
+
 ## What the program cannot carry
 
 `wranglerToAlchemy` returns `unsupported`, the sections it dropped, and `lunora cloud eject` prints them and puts
