@@ -680,6 +680,13 @@ class Client(
                     unjoinedTopics.clear()
                 } catch (failure: Throwable) {
                     if (send === sender) send = null
+                    // Retired before the finally applies its held frames, so a refusal the sender handed over during
+                    // this failed attach is neither delivered nor kept for a listener added while offline. A
+                    // replacement a reentrant sender attached is left alone.
+                    if (generation == attachGeneration) {
+                        attachGeneration++
+                        whisperRefusals.clear()
+                    }
                     throw failure
                 }
             }
@@ -927,16 +934,24 @@ class Client(
      * topic it names, and is kept for the listeners that join it later. A frame from a socket a newer attach or a
      * detach has replaced reaches nobody and is not kept: the listeners registered now belong to the replacement
      * ([readUnder] is the attach generation a socket's frame was read under; null, for [handleFrame]'s, means the
-     * attached socket). A held frame's cap refusal reaches only the [registeredOnArrival] still registered. No other
-     * id-less error is a whisper verdict. Caller holds [lock].
+     * attached socket). A held frame's cap refusal reaches only the [registeredOnArrival] still registered, and its
+     * `NOT_IMPLEMENTED` only a topic membership that has lasted since it arrived ([joinedOnArrival] holds each topic's
+     * listener list then; a last leave drops that list, and a fresh join starts another). No other id-less error is a
+     * whisper verdict. Caller holds [lock].
      */
     private fun whisperRefused(
         topic: Any?,
         error: SubscriptionError,
         readUnder: Long?,
         registeredOnArrival: Set<WhisperListener>?,
-    ): List<(SubscriptionError) -> Unit> {
+        joinedOnArrival: Map<String, List<WhisperListener>>?,
+    ): List<WhisperListener> {
         if (readUnder != null && readUnder != attachGeneration) return emptyList()
+        if (joinedOnArrival != null && error.code == "NOT_IMPLEMENTED" && topic is String &&
+            joinedOnArrival[topic] !== whisperTopics[topic]
+        ) {
+            return emptyList()
+        }
 
         val listeners = when {
             error.code == "TOO_MANY_WHISPER_TOPICS" ->
@@ -949,7 +964,7 @@ class Client(
             whisperRefusals[topic] = attachGeneration to error
         }
 
-        return listeners.mapNotNull { it.onError }
+        return listeners.filter { it.onError != null }
     }
 
     /** Whether a socket is currently attached. */
@@ -1599,10 +1614,15 @@ class Client(
 
     /**
      * [handleFrame], ignoring the frame when [generation] is given and that socket is no longer the attached one.
-     * [registeredOnArrival] is the whisper listeners a held frame found when it arrived, null for one applied as it
-     * arrives.
+     * [registeredOnArrival] is the whisper listeners a held frame found when it arrived, and [joinedOnArrival] each
+     * topic's listener list then; both are null for one applied as it arrives.
      */
-    private fun handleFrame(raw: String, generation: Long?, registeredOnArrival: Set<WhisperListener>? = null): String? {
+    private fun handleFrame(
+        raw: String,
+        generation: Long?,
+        registeredOnArrival: Set<WhisperListener>? = null,
+        joinedOnArrival: Map<String, List<WhisperListener>>? = null,
+    ): String? {
         if (raw == "lunora-ping" || raw == "lunora-pong") return null
 
         // A sender handing over a frame from inside a write this client makes under the lock (a whisper join or
@@ -1610,12 +1630,13 @@ class Client(
         // so it is applied once this thread releases the lock.
         if (Thread.holdsLock(lock)) {
             // The socket and listeners the frame arrived to, since either can change before it is applied: a
-            // replaced socket's frame is dropped, and a cap refusal reaches only the listeners registered when it
-            // arrived.
+            // replaced socket's frame is dropped, a cap refusal reaches only the listeners registered when it
+            // arrived, and a topic refusal only a membership that has not been left since.
             val readUnder = generation ?: attachGeneration
             val registered = whisperTopics.values.flatten().toSet()
+            val joined = HashMap<String, List<WhisperListener>>(whisperTopics)
 
-            heldFrames.get().add { handleFrame(raw, readUnder, registered) }
+            heldFrames.get().add { handleFrame(raw, readUnder, registered, joined) }
 
             return null
         }
@@ -1646,7 +1667,7 @@ class Client(
         // Pumped once this frame is applied, whichever branch returns: a write the pump makes can replace
         // the socket, and a frame read before that must not land after the new socket's.
         try {
-            return dispatchFrame(frame, kind, id, generation, registeredOnArrival)
+            return dispatchFrame(frame, kind, id, generation, registeredOnArrival, joinedOnArrival)
         } finally {
             if (released && pacedSocket != null) pumpResubscribes(pacedSocket, pacedGeneration, null, raiseErrors = false)
         }
@@ -1656,7 +1677,14 @@ class Client(
      * Applies a frame [handleFrame] has accepted, and returns its type. [readUnder] is the attach generation of the
      * socket it was read from, or null for one taken as the attached socket's.
      */
-    private fun dispatchFrame(frame: Map<*, *>, kind: String, id: String, readUnder: Long?, registeredOnArrival: Set<WhisperListener>?): String? {
+    private fun dispatchFrame(
+        frame: Map<*, *>,
+        kind: String,
+        id: String,
+        readUnder: Long?,
+        registeredOnArrival: Set<WhisperListener>?,
+        joinedOnArrival: Map<String, List<WhisperListener>>?,
+    ): String? {
         // The server answered this subscription, so a retry it was waiting on is moot. A `data`,
         // `delta`, `resume` or `settled` cancels it only once applied, below: one that cannot be
         // applied answers nothing, and the retry's snapshot is what unfreezes the subscription.
@@ -1857,16 +1885,24 @@ class Client(
                         }
                     }
 
-                    val refused = if (frame.containsKey("id")) emptyList() else whisperRefused(frame["topic"], error, readUnder, registeredOnArrival)
+                    val refused = if (frame.containsKey("id")) {
+                        emptyList()
+                    } else {
+                        whisperRefused(frame["topic"], error, readUnder, registeredOnArrival, joinedOnArrival)
+                    }
 
                     listOfNotNull(subscriptions[id]?.onError, shapes[id]?.onError) to refused
                 }
 
                 for (handler in handlers) handler(error)
 
-                for (handler in refused) {
+                for (listener in refused) {
+                    // An earlier handler may have left this listener's room: it hears nothing once its close has
+                    // returned.
+                    if (synchronized(lock) { whisperTopics.values.none { listener in it } }) continue
+
                     try {
-                        handler(error)
+                        listener.onError?.invoke(error)
                     } catch (failure: Exception) {
                         // The cap refusal reaches every joined topic: one handler must not keep it from the rest, nor
                         // end the read loop.

@@ -783,6 +783,7 @@ private fun refusalReadBeforeAReattachReachesNobody() {
         SubscriptionError::class.java,
         Long::class.javaObjectType,
         Set::class.java,
+        Map::class.java,
     )
 
     route.isAccessible = true
@@ -795,13 +796,9 @@ private fun refusalReadBeforeAReattachReachesNobody() {
         client.attachSocket { }
         client.attachSocket { }
         // Generation 1 is the first socket's; the second attach made it 2.
-        val handlers = route.invoke(client, "cursors", SubscriptionError(code, "refused"), 1L, null) as List<*>
+        val refused = route.invoke(client, "cursors", SubscriptionError(code, "refused"), 1L, null, null) as List<*>
 
-        for (handler in handlers) {
-            @Suppress("UNCHECKED_CAST")
-            (handler as (SubscriptionError) -> Unit)(SubscriptionError(code, "refused"))
-        }
-
+        check(refused.isEmpty(), "a replaced socket's $code must be routed to no listener, got $refused")
         client.whisperSubscribe("cursors", onError = { heard.add(it.code) }) { }
 
         check(heard.isEmpty(), "a replaced socket's $code must reach no listener, got $heard")
@@ -836,6 +833,86 @@ private fun refusalDeliveredDuringTheJoinWriteIsKept() {
 
     check(firstErrors == listOf("NOT_IMPLEMENTED"), "the joining listener must hear the refusal, got $firstErrors")
     check(lateErrors == listOf("NOT_IMPLEMENTED"), "a later listener must hear the refusal, got $lateErrors")
+}
+
+/**
+ * A topic refusal held during a write, after which the sender leaves the topic and joins it afresh, answered the left
+ * membership: the new listener hears only its own join's answer.
+ */
+private fun heldRefusalReachesNoMembershipJoinedAfterIt() {
+    val client = Client("https://app.example")
+    val firstErrors = mutableListOf<String?>()
+    val rejoinedErrors = mutableListOf<String?>()
+    var reopened = false
+    val leave = client.whisperSubscribe("cursors", onError = { firstErrors.add(it.code) }) { }
+
+    client.attachSocket { frame ->
+        if (frame["type"] == "whisper_subscribe" && !reopened) {
+            reopened = true
+            client.handleFrame(
+                Json.write(
+                    mapOf(
+                        "error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"),
+                        "topic" to "cursors",
+                        "type" to "error",
+                    ),
+                ),
+            )
+            leave()
+            client.whisperSubscribe("cursors", onError = { rejoinedErrors.add(it.code) }) { }
+        }
+    }
+
+    check(rejoinedErrors.isEmpty(), "a fresh join must not hear the left membership's refusal, got $rejoinedErrors")
+    check(firstErrors.isEmpty(), "a left listener must hear nothing, got $firstErrors")
+}
+
+/** A refusal handler that closes another room keeps that room's handler from hearing it. */
+private fun refusalReachesNoRoomAnEarlierHandlerClosed() {
+    val client = Client("https://app.example")
+    val heard = mutableListOf<String?>()
+    var typing: Client.Room? = null
+
+    client.attachSocket { }
+    client.connectRoom("cursors", onError = { typing?.close() }) { }
+    typing = client.connectRoom("typing", onError = { heard.add(it.code) }) { }
+    client.handleFrame(Json.write(mapOf("error" to mapOf("code" to "TOO_MANY_WHISPER_TOPICS", "message" to "cap reached"), "type" to "error")))
+
+    check(heard.isEmpty(), "a room closed by an earlier handler must hear nothing, got $heard")
+}
+
+/**
+ * A refusal the sender hands over during an attach whose rejoin then throws belongs to a socket that never came up:
+ * it is not replayed to a listener added while offline.
+ */
+private fun refusalQueuedDuringAFailedAttachIsNotReplayed() {
+    val client = Client("https://app.example")
+    val lateErrors = mutableListOf<String?>()
+
+    client.whisperSubscribe("cursors", onError = { }) { }
+
+    val failed = runCatching {
+        client.attachSocket { frame ->
+            if (frame["type"] == "whisper_subscribe") {
+                client.handleFrame(
+                    Json.write(
+                        mapOf(
+                            "error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"),
+                            "topic" to "cursors",
+                            "type" to "error",
+                        ),
+                    ),
+                )
+
+                throw IllegalStateException("socket closed")
+            }
+        }
+    }.isFailure
+
+    client.whisperSubscribe("cursors", onError = { lateErrors.add(it.code) }) { }
+
+    check(failed, "the failed rejoin must surface to the caller")
+    check(lateErrors.isEmpty(), "a failed attach's refusal must not be replayed, got $lateErrors")
 }
 
 /** A refusal held during the old socket's join, applied after the sender re-attached, reaches nobody. */
@@ -2187,6 +2264,9 @@ fun main() {
     duplicateTokenExpiryRegistrationsUnregisterSeparately()
     failedWhisperUnsubscribeCanBeRetried()
     supersededAttachStopsWritingJoins()
+    heldRefusalReachesNoMembershipJoinedAfterIt()
+    refusalReachesNoRoomAnEarlierHandlerClosed()
+    refusalQueuedDuringAFailedAttachIsNotReplayed()
     rpcRequestBodies()
     rpcResponses()
     non2xxWithoutEnvelopeThrows()
