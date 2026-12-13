@@ -139,14 +139,12 @@ describe(runEject, () => {
     it("puts the jurisdiction in the config's database placeholder, top level and per environment", () => {
         expect.assertions(2);
 
-        const config = byoConfig(
-            {
-                ...PROJECT,
-                d1_databases: [{ binding: "DB", database_id: "d1-old", database_name: "acme-db", jurisdiction: "eu" }],
-                env: { staging: { d1_databases: [{ binding: "DB", database_id: "d1-staging", database_name: "acme-staging", jurisdiction: "eu" }] } },
-            },
-            target,
-        ) as Record<string, unknown>;
+        const project: Record<string, unknown> & WranglerConfigShape = {
+            ...PROJECT,
+            d1_databases: [{ binding: "DB", database_id: "d1-old", database_name: "acme-db", jurisdiction: "eu" }],
+            env: { staging: { d1_databases: [{ binding: "DB", database_id: "d1-staging", database_name: "acme-staging", jurisdiction: "eu" }] } },
+        };
+        const config = byoConfig(project, target) as Record<string, unknown>;
 
         expect(JSON.stringify(config["d1_databases"])).toContain("<create with: wrangler d1 create acme-db --jurisdiction=eu>");
         expect(JSON.stringify(config["env"])).toContain("<create with: wrangler d1 create acme-staging --jurisdiction=eu>");
