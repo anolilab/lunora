@@ -312,8 +312,9 @@ module Lunora
   # sender that unsubscribes on a write failure would otherwise deadlock.
   class Client
     # One topic's membership on one attached socket. +joined+ is the last frame sent for it
-    # (true for a join); a join that raises leaves it unchanged, and a leave that raises clears
-    # it, since the leave may have reached the shard first. One sender at a time: a change made
+    # (true for a join); a join that raises sets it to nil, since the join may have reached the
+    # shard first, so the sender then sends whichever frame the listeners left ask for, and a
+    # leave that raises clears it for the same reason. One sender at a time: a change made
     # while +writing+ is set only marks the topic, and that sender sends it once its own frame
     # returns. +failed+ stops it repeating a join the socket refused until a listener change
     # asks for it again.
@@ -581,7 +582,8 @@ module Lunora
     # is handed that refusal too; TOO_MANY_WHISPER_TOPICS reaches only the
     # listeners registered when it arrives.
     #
-    # A join whose send raises takes its listener with it before the error propagates. A
+    # A join whose send raises takes its listener with it before the error propagates; since the
+    # join may have reached the shard, a leave is sent when no listener is left. A
     # join sent for a listener after its call returned (one that waited for a leave in
     # flight) is dropped when it fails, and the topic stays unjoined until the next
     # listener on it, whose call sends the join again, or the next attach.
@@ -1492,8 +1494,12 @@ module Lunora
       end
       # Each whisper onError gets its own error, so one that edits it changes nothing another hears.
       if id.nil?
-        whisper_refused(frame["topic"], error).each do |handler|
-          deferred << -> { handler.call(SubscriptionError.new(error.code&.dup, error.message.dup)) }
+        whisper_refused(frame["topic"], error).each do |refused_topic, entry|
+          deferred << lambda do
+            # An earlier callback of the same frame may have closed this listener; it hears nothing after its close.
+            active = @mutex.synchronize { @whispers.fetch(refused_topic, []).any? { |listener| listener.equal?(entry) } }
+            entry[2].call(SubscriptionError.new(error.code&.dup, error.message.dup)) if active
+          end
         end
       end
 
@@ -1583,9 +1589,9 @@ module Lunora
     # The frame +topic+ needs next, true to join and false to leave, or nil when there is
     # none to send. Runs with the lock held.
     def whisper_membership_change(topic, state)
-      return nil if @attach_generation != state.generation || state.failed
-
       joining = @whispers.key?(topic)
+      return nil if @attach_generation != state.generation || (state.failed && joining)
+
       joining == state.joined ? nil : joining
     end
 
@@ -1598,6 +1604,9 @@ module Lunora
     rescue StandardError => e
       @mutex.synchronize do
         if joining
+          # The join may have reached the shard before it raised: unknown, so the next turn sends a
+          # leave when no listener is left and a join otherwise.
+          state.joined = nil
           # Taking the listener is a listener change: the ones left, if any, still need their join.
           state.failed = id.nil?
           leave_whisper_topic(topic, id) if id
@@ -1660,19 +1669,19 @@ module Lunora
     # Whisper frames carry no id. The socket's authorization cap reaches every topic,
     # whether or not the frame names one; NOT_IMPLEMENTED reaches the topic it names,
     # and is kept, as frozen copies, for the listeners that join it later. No other
-    # id-less error is a whisper verdict. Runs with the lock held, on a frame of the
-    # attached socket.
+    # id-less error is a whisper verdict. Returns the [topic, listener] pairs with an
+    # +on_error+. Runs with the lock held, on a frame of the attached socket.
     def whisper_refused(topic, error)
       entries = if error.code == "TOO_MANY_WHISPER_TOPICS"
-                  @whispers.values.flatten(1)
+                  @whispers.flat_map { |name, listeners| listeners.map { |entry| [name, entry] } }
                 elsif error.code == "NOT_IMPLEMENTED" && topic.is_a?(String)
-                  @whispers.fetch(topic, []).tap do |listeners|
-                    @whisper_refusals[topic] = [@attach_generation, error.code.dup.freeze, error.message.dup.freeze] unless listeners.empty?
-                  end
+                  listeners = @whispers.fetch(topic, [])
+                  @whisper_refusals[topic] = [@attach_generation, error.code.dup.freeze, error.message.dup.freeze] unless listeners.empty?
+                  listeners.map { |entry| [topic, entry] }
                 else
                   []
                 end
-      entries.filter_map { |entry| entry[2] }
+      entries.select { |(_, entry)| entry[2] }
     end
 
     # A +complete+ frame cancels the subscription WITHOUT dropping it.

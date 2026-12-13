@@ -245,6 +245,32 @@ class TestSocketSession < Minitest::Test
     assert_equal %w[NOT_IMPLEMENTED], joined_errors
   end
 
+  def test_a_join_that_raises_after_reaching_the_socket_is_left
+    client = Lunora::Client.new("https://app.example")
+    written = []
+    client.attach_socket(lambda do |frame|
+      written << frame
+      raise IOError, "write timed out" if frame["type"] == "whisper_subscribe"
+    end)
+
+    assert_raises(IOError) { client.whisper_subscribe("cursors") { |_value| nil } }
+
+    assert_equal Lunora.build_whisper_unsubscribe_frame("cursors"), written.last
+  end
+
+  def test_a_refusal_skips_a_listener_an_earlier_callback_closed
+    client = Lunora::Client.new("https://app.example")
+    heard = []
+    leaves = []
+    client.whisper_subscribe("cursors", on_error: ->(_error) { leaves.first.call }) { |_value| nil }
+    leaves << client.whisper_subscribe("cursors", on_error: ->(error) { heard << error.code }) { |_value| nil }
+
+    client.handle_frame(JSON.generate({ "code" => "NOT_IMPLEMENTED", "error" => { "code" => "NOT_IMPLEMENTED", "message" => "unsupported" },
+                                        "topic" => "cursors", "type" => "error" }))
+
+    assert_empty heard
+  end
+
   def test_only_not_implemented_is_a_topic_verdict
     client = Lunora::Client.new("https://app.example")
     cursor_errors = []
