@@ -62,7 +62,9 @@ lunora migrate up <migration-id> --prod --url https://my-worker.example.workers.
 ```
 
 Both commands need the Worker's admin token (`--token` or `LUNORA_ADMIN_TOKEN`), and `--yes` confirms running against
-a non-local Worker. `up` on an already-applied migration is a no-op, so repeating the sequence is safe.
+a non-local Worker. A pending SQL file that drops, renames, truncates or replaces data is refused unless you add
+`--allow-destructive` to `migrate apply`; read the file first. `up` on an already-applied migration is a no-op, so
+repeating the sequence is safe.
 
 ## What the program cannot carry
 
