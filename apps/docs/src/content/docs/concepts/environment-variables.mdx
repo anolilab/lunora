@@ -92,7 +92,8 @@ cd worker && lunora env doctor
 
 `lunora env doctor` reports missing keys, still-unset placeholders, and stray
 extras, and exits non-zero when anything is actionable, so it works as a CI
-gate or a pre-`dev` sanity check.
+gate or a pre-`dev` sanity check. A key that is empty on purpose, such as a
+rotation key, is not unfilled: see [Declaring your app's own secrets](#declaring-your-apps-own-secrets).
 
 ### Which file wins
 
@@ -181,6 +182,56 @@ request time (see [Security](/docs/concepts/security)).
     remote-secret gate in `lunora deploy`, and it is best-effort: it skips a first deploy, or a wrangler that is not logged in, because it cannot query
     either. Run `lunora env diff --env <name>` against the target to compare local and deployed secret names before shipping.
 </Callout>
+
+## Declaring your app's own secrets
+
+Lunora knows the secrets its own packages read (`AUTH_SECRET` for `@lunora/auth`,
+`LUNORA_ADMIN_TOKEN` for every app). A payment key, a webhook secret or a captcha
+secret that your code reads is yours to declare, in three places that each own one
+kind of fact:
+
+- **`secrets.required` in `wrangler.jsonc`** names a secret the Worker needs on its
+  target. `lunora deploy` refuses a target that lacks one, for the `--env` it
+  deploys. Wrangler does not inherit `secrets` into an `env.<name>` block, so an
+  environment is gated by its own list only: a top-level list does not cover
+  `--env production`, and an environment without a list is not gated.
+  `lunora env diff` lists a missing name under `required, missing on the target`,
+  and in its `--format json` result as `missingRequired`. `lunora env push` warns about a
+  required name `.dev.vars` does not carry. On a host with no secret store, such as
+  celld, the deploy only warns when a name is not among the deployed `vars`, since
+  the app may read it from a secret manager at runtime. Wrangler's schema allows
+  nothing but `required` under `secrets`.
+- **A comment above the key in `.dev.vars.example`** says more about a key:
+
+    ```bash
+    # lunora:optional
+    SOMETHING_PREVIOUS=
+
+    # lunora:generate
+    WEBHOOK_SECRET=replace-with-openssl-rand-hex-32
+    ```
+
+    `lunora:optional` means an empty value is intended. `env doctor`, `lunora doctor`
+    and `doctor --fix` do not report it, `env push` uploads nothing for it, and the
+    deploy gate does not require it. A placeholder such as `changeme` on an optional
+    key is still reported. `lunora:generate` means a random 32-byte hex is a valid
+    value: `lunora dev` fills it, and `env generate` and the deploy gate mint it as
+    they do `AUTH_SECRET`. Mark only a key your code accepts any random value for.
+
+    The marker is the whole comment line, names and commas only
+    (`# lunora:optional, generate`). Put an explanation on its own comment line: a
+    description comment may sit between the marker and the key, and a blank line ends
+    the marker.
+
+- **`env.optional` in `lunora.config.ts`** lists optional keys when you would rather
+  keep them out of the example file:
+
+    ```ts
+    export default { env: { optional: ["SOMETHING_PREVIOUS"] } };
+    ```
+
+    It must be an array of string literals. Codegen refuses any other value, and a
+    list it cannot read is warned about and treated as empty.
 
 ## Accessing `env` inside your app
 

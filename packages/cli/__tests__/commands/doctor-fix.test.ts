@@ -250,6 +250,23 @@ describe("lunora doctor --fix", () => {
         expect(readFileSync(join(workdir, ".dev.vars"), "utf8")).toBe('LUNORA_ADMIN_TOKEN="keep-me"\n');
     });
 
+    it("leaves an empty optional secret alone, and mints a placeholder one only when the example marks it # lunora:generate", async () => {
+        expect.assertions(3);
+
+        writeFileSync(join(workdir, ".dev.vars.example"), ["# lunora:optional", "OLD_SECRET=", "", "# lunora:generate", "ENGINE_SECRET=", ""].join("\n"));
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(workdir, ".dev.vars"), ['LUNORA_ADMIN_TOKEN="keep-me"', 'OLD_SECRET=""', 'ENGINE_SECRET=""', 'PROVIDER_SECRET=""', ""].join("\n"));
+
+        await applyDoctorFixes({ configPath: undefined, cwd: workdir, dryRun: false, logger: silentLogger });
+
+        const devVars = readFileSync(join(workdir, ".dev.vars"), "utf8");
+
+        expect(devVars).toMatch(/^ENGINE_SECRET="[a-f0-9]{64}"$/mu);
+        expect(devVars).toMatch(/^OLD_SECRET=""$/mu);
+        // Not marked: a provider-issued key is still left for the operator.
+        expect(devVars).toMatch(/^PROVIDER_SECRET=""$/mu);
+    });
+
     it("refuses to write .dev.vars when git would not ignore it", async () => {
         expect.hasAssertions();
 

@@ -125,7 +125,7 @@ ones.
 The generated program carries no secrets, and the secrets gate that `lunora deploy` runs does not run, so nothing
 tells you a required one is missing. Do not reach for `lunora env push` by default: with no `--env` it uploads the
 contents of `.dev.vars`, the file `lunora dev` reads, so a development API key or a localhost `AUTH_URL` would reach the
-live Worker. Read that file and `lunora env diff` first, or set each production value with `wrangler secret put <KEY>`
+live Worker. Read that file and `lunora env diff` first (it also lists a `secrets.required` name from `wrangler.jsonc` that the Worker lacks), or set each production value with `wrangler secret put <KEY>`
 (no `--env`), which targets the top-level Worker this program deploys. `--env <name>` names a wrangler environment, not
 an Alchemy stage. The generated program names one Worker, so every stage of it addresses that same Worker and its
 secrets. Whether an Alchemy deploy of the Worker keeps secrets set this way is under "Not verified".

@@ -15,6 +15,8 @@ export {
 } from "./agent-rules";
 export type { MarkedApiSpec } from "./api-spec-marker";
 export { clearApiSpecMarker, readApiSpecMarker, writeApiSpecMarker } from "./api-spec-marker";
+export type { AppSecretDeclarations } from "./app-secrets";
+export { isUnfilledValue, readAppSecretDeclarations } from "./app-secrets";
 export { MissingBuildOutputError } from "./build-output-error";
 export { default as canonicalPath } from "./canonical-path";
 export type { CelldToolchainProbe, CelldToolchainProbeOptions } from "./celld/celld-toolchain";

@@ -9,8 +9,10 @@ import {
     inferLunoraBindings,
     isMintableSecretKey,
     isPlaceholderValue,
+    isUnfilledValue,
     mintableSecretKeysFor,
     parseDevVariableEntries,
+    readAppSecretDeclarations,
     resolveSchemaDirectory,
     secretSourcesFromBindings,
     upsertDevVariableLine,
@@ -367,12 +369,15 @@ const keysToMint = (
         minted.push("LUNORA_ADMIN_TOKEN");
     }
 
+    const { generate, optional } = readAppSecretDeclarations({ projectRoot: cwd });
+
     for (const entry of entries) {
-        if (!isSecretKeyName(entry.key) || !isPlaceholderValue(entry.value) || realKeys.has(entry.key)) {
+        if (!isSecretKeyName(entry.key) || !isUnfilledValue(entry.key, entry.value, optional) || realKeys.has(entry.key)) {
             continue;
         }
 
-        if (isMintableSecretKey(entry.key, entry.value, mintable)) {
+        // `# lunora:generate` is the app saying a random hex is a valid value for this key.
+        if (generate.has(entry.key) || isMintableSecretKey(entry.key, entry.value, mintable)) {
             minted.push(entry.key);
         } else {
             result.skipped.push(`${DEV_VARS_FILE}: ${entry.key} is a provider key and cannot be minted here; fill it in by hand.`);

@@ -8,8 +8,10 @@ import {
     discoverSchemaInfo,
     inferLunoraBindings,
     isPlaceholderValue,
+    isUnfilledValue,
     parseDevVariableEntries,
     probeCelldToolchain,
+    readAppSecretDeclarations,
     readProjectDependencies,
     resolveSchemaDirectory,
 } from "@lunora/config";
@@ -504,8 +506,9 @@ const checkDevVariables = (cwd: string, findings: Finding[]): void => {
         return;
     }
 
+    const { optional } = readAppSecretDeclarations({ projectRoot: cwd });
     const unfilled = parseDevVariableEntries(content)
-        .filter((entry) => isSecretKeyName(entry.key) && isPlaceholderValue(entry.value))
+        .filter((entry) => isSecretKeyName(entry.key) && isUnfilledValue(entry.key, entry.value, optional))
         .map((entry) => entry.key);
 
     if (unfilled.length > 0) {

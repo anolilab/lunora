@@ -123,7 +123,7 @@ generated worker entry imports for the `app` hook would not resolve.
 
 Codegen checks the file before it reads it, on every `lunora dev`, `codegen`,
 `build` and `deploy` run and in the Vite and Rspack plugins. A key that is not
-one of `advisor`, `app`, `codegen`, `durableObjects`, `remote`, `security`,
+one of `advisor`, `app`, `codegen`, `durableObjects`, `env`, `remote`, `security`,
 `services`, `studio` and `target` (or not one of a section's keys, down to an
 `advisor.accept` entry), a literal of the wrong type such as `remote: "true"`
 or `rpc: true`, and a file with only named exports and no `export default` each
@@ -132,7 +132,7 @@ closest valid spelling:
 
 ```text
 lunora.config.ts is invalid:
-  - unknown key `remot`. Did you mean `remote`? Valid keys: advisor, app, codegen, durableObjects, remote, security, services, studio, target.
+  - unknown key `remot`. Did you mean `remote`? Valid keys: advisor, app, codegen, durableObjects, env, remote, security, services, studio, target.
 ```
 
 A computed value (`remote: process.env.REMOTE === "1"`) is not checked, because

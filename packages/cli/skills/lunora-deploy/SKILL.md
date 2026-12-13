@@ -212,6 +212,35 @@ wrangler secret put RESEND_API_KEY --env production   # set a prod-only value by
 different values than dev (it usually does for provider keys), set those with
 `wrangler secret put` instead.
 
+Declare the secrets your own code reads so the gate and `env diff` know them:
+
+```jsonc
+// wrangler.jsonc
+{ "secrets": { "required": ["STRIPE_SECRET_KEY", "WEBHOOK_SECRET"] } }
+```
+
+`lunora deploy` refuses a target that lacks a `secrets.required` name of the `--env` it deploys, and
+`lunora env diff` lists it as `required, missing on the target`. Wrangler does not inherit `secrets` into an
+`env.<name>` block, so each environment you deploy needs its own list. Wrangler allows nothing but `required`
+under `secrets`, so the rest is declared in `.dev.vars.example`, with a comment above the key:
+
+```bash
+# Rotation key, empty by design.
+# lunora:optional
+SOMETHING_PREVIOUS=
+
+# Any random 32-byte hex is a valid value.
+# lunora:generate
+WEBHOOK_SECRET=replace-with-openssl-rand-hex-32
+```
+
+`lunora:optional` means env doctor, doctor and the gate do not call an empty value unfilled. `lunora:generate`
+means `lunora dev`, `env generate` and the deploy may mint a value. The marker is the whole comment line, names
+and commas only: put an explanation on its own comment line.
+
+`env: { optional: ["SOMETHING_PREVIOUS"] }` in `lunora.config.ts` is the same as `# lunora:optional`. A value
+that is a placeholder (`changeme`) still counts as unfilled on an optional key.
+
 ## Schema-drift gate
 
 The gate blocks when the schema changed in a breaking way since
