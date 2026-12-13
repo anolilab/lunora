@@ -264,18 +264,22 @@ const emitProvisioned = (config: WranglerConfigShape, out: Emission): Map<string
     // A jurisdiction cannot change after creation, and an R2 bucket name is unique only within
     // its jurisdiction, so leaving it out would create (or adopt) the wrong resource.
     for (const d1 of config.d1_databases ?? []) {
-        // Adoption matches the physical name, which wrangler only records here as `database_name`. Without it the binding
-        // name stands in, and a database named differently would be created next to the real one or the wrong one adopted.
-        if (d1.database_name === undefined && D1_DATABASE_ID.test(String(d1.database_id)) && d1.binding !== undefined) {
+        // Adoption matches the physical name, which wrangler only records here as `database_name`. Without it (or with a
+        // blank one) the binding name stands in, and a database named differently would be created next to the real one
+        // or the wrong one adopted.
+        const named = d1.database_name !== undefined && d1.database_name !== "";
+
+        if (!named && D1_DATABASE_ID.test(String(d1.database_id)) && d1.binding !== undefined) {
+            // `JSON.stringify` keeps a hand-edited multiline binding on one line, since this lands in the eject README.
             out.unsupported.push(
-                `d1_databases "${d1.binding}" (has a database_id but no database_name, so Alchemy would look for a database named "${d1.binding}")`,
+                `d1_databases ${JSON.stringify(d1.binding)} (has a database_id but no database_name, so Alchemy would look for a database named ${JSON.stringify(d1.binding)})`,
             );
         }
 
         declare(
             d1.binding,
             "D1.Database",
-            `{ name: ${literal(d1.database_name ?? d1.binding)}${jurisdictionProp(d1.jurisdiction, `d1_databases "${d1.binding ?? ""}"`)} }`,
+            `{ name: ${literal(named ? d1.database_name : d1.binding)}${jurisdictionProp(d1.jurisdiction, `d1_databases ${JSON.stringify(d1.binding ?? "")}`)} }`,
         );
     }
 
@@ -283,7 +287,7 @@ const emitProvisioned = (config: WranglerConfigShape, out: Emission): Map<string
         declare(
             r2.binding,
             "R2.Bucket",
-            `{ name: ${literal(r2.bucket_name ?? r2.binding)}${jurisdictionProp(r2.jurisdiction, `r2_buckets "${r2.binding ?? ""}"`)} }`,
+            `{ name: ${literal(r2.bucket_name ?? r2.binding)}${jurisdictionProp(r2.jurisdiction, `r2_buckets ${JSON.stringify(r2.binding ?? "")}`)} }`,
         );
     }
 

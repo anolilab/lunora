@@ -114,8 +114,8 @@ const PLAIN_TOKEN = /^[\w.-]*$/u;
 
 /**
  * A value from the config file that lands in a command the reader pastes into a shell. Anything but a plain token is
- * quoted to stay one literal argument, so wrangler rejects it rather than the shell running it. `String` because the
- * config is hand-edited JSONC and the type is only a hope.
+ * quoted to stay one literal argument, so wrangler rejects it rather than the shell running it. The value is typed
+ * `unknown` because hand-edited JSONC need not hold a string there.
  */
 const shellArgument = (value: unknown): string => {
     const text = String(value);
@@ -176,7 +176,7 @@ const ID_PLACEHOLDERS: ReadonlyArray<{ command: (entry: Record<string, string | 
     },
     { command: (kv) => `wrangler kv namespace create ${shellArgument(kv["binding"] ?? "")}`, drop: "preview_id", idKey: "id", section: "kv_namespaces" },
     {
-        command: (hyperdrive) => `wrangler hyperdrive create ${shellArgument(hyperdrive["binding"] ?? "")} --connection-string=<your database url>`,
+        command: (hyperdrive) => `wrangler hyperdrive create ${shellArgument(hyperdrive["binding"] ?? "")} --connection-string='<your database url>'`,
         idKey: "id",
         section: "hyperdrive",
     },
@@ -234,36 +234,54 @@ const rebasePaths = (config: WranglerConfigShape, configDirectory: string): Wran
 const entriesOf = <T extends object>(list: ReadonlyArray<T | null | undefined> | undefined): T[] =>
     Array.isArray(list) ? list.filter((entry): entry is T => isObject(entry)) : [];
 
-/** One `wrangler … create` line per resource the BYO account needs before `wrangler deploy`. */
-const createCommandsFor = (config: WranglerConfigShape): string[] => [
-    ...entriesOf(config.d1_databases).map(
-        (d1) => `wrangler d1 create ${shellArgument(d1.database_name ?? d1.binding ?? "")}${jurisdictionFlag(d1.jurisdiction)}`,
-    ),
+/**
+ * The resources an account knows by name: the same name in two sections is one resource. A queue that is only a
+ * consumer's dead-letter destination still has to exist.
+ */
+const namedCommandsFor = (config: WranglerConfigShape): string[] => {
+    const consumers = entriesOf(config.queues?.consumers);
+    const queues = new Set([
+        ...entriesOf(config.queues?.producers).map((queue) => queue.queue),
+        ...consumers.flatMap((consumer) => [consumer.queue, consumer.dead_letter_queue]),
+    ]);
+
+    return [
+        ...entriesOf(config.d1_databases).map(
+            (d1) => `wrangler d1 create ${shellArgument(d1.database_name ?? d1.binding ?? "")}${jurisdictionFlag(d1.jurisdiction)}`,
+        ),
+        ...entriesOf(config.r2_buckets).map(
+            (r2) => `wrangler r2 bucket create ${shellArgument(r2.bucket_name ?? r2.binding ?? "")}${jurisdictionFlag(r2.jurisdiction)}`,
+        ),
+        ...[...queues].filter((queue): queue is string => queue !== undefined).map((queue) => `wrangler queues create ${shellArgument(queue)}`),
+        // The placeholders are quoted so a pasted line is one valid shell command, which wrangler then rejects until it is filled in.
+        ...entriesOf(config.vectorize).map(
+            (index) => `wrangler vectorize create ${shellArgument(index.index_name ?? index.binding ?? "")} --dimensions='<n>' --metric=cosine`,
+        ),
+    ];
+};
+
+/** Created from the binding name, which two sections can both use for two different resources. */
+const bindingCommandsFor = (config: WranglerConfigShape): string[] => [
     ...entriesOf(config.kv_namespaces).map((kv) => `wrangler kv namespace create ${shellArgument(kv.binding ?? "")}`),
-    ...entriesOf(config.r2_buckets).map(
-        (r2) => `wrangler r2 bucket create ${shellArgument(r2.bucket_name ?? r2.binding ?? "")}${jurisdictionFlag(r2.jurisdiction)}`,
-    ),
-    ...[...new Set([...entriesOf(config.queues?.producers), ...entriesOf(config.queues?.consumers)].map((queue) => queue.queue))]
-        .filter((queue): queue is string => queue !== undefined)
-        .map((queue) => `wrangler queues create ${shellArgument(queue)}`),
-    ...entriesOf(config.vectorize).map(
-        (index) => `wrangler vectorize create ${shellArgument(index.index_name ?? index.binding ?? "")} --dimensions=<n> --metric=cosine`,
-    ),
     ...entriesOf(config.hyperdrive).map(
-        (hyperdrive) => `wrangler hyperdrive create ${shellArgument(hyperdrive.binding ?? "")} --connection-string=<your database url>`,
+        (hyperdrive) => `wrangler hyperdrive create ${shellArgument(hyperdrive.binding ?? "")} --connection-string='<your database url>'`,
     ),
 ];
 
 /**
- * The top level and every wrangler environment: a bucket or queue declared only under `env` has no id placeholder in
- * the ejected config to carry its command, so the README is the only place it appears. Each section keeps its own
- * commands: two environments that both call a KV binding `CACHE` have two namespaces, so identical lines are not merged.
+ * One `wrangler … create` line per resource the BYO account needs before `wrangler deploy`, from the top level and
+ * every wrangler environment: a bucket or queue declared only under `env` has no id placeholder in the ejected config
+ * to carry its command, so the README is the only place it appears. Named resources are listed once; a KV namespace
+ * or Hyperdrive config is one per section, since two environments that both bind `CACHE` have two namespaces.
  */
 const createCommands = (config: WranglerConfigShape): string[] => {
     const environments = (config as { env?: unknown }).env;
-    const named = isObject(environments) ? Object.values(environments).filter((environment): environment is WranglerConfigShape => isObject(environment)) : [];
+    const environmentConfigs = isObject(environments)
+        ? Object.values(environments).filter((environment): environment is WranglerConfigShape => isObject(environment))
+        : [];
+    const sections = [config, ...environmentConfigs];
 
-    return [config, ...named].flatMap((section) => createCommandsFor(section));
+    return [...new Set(sections.flatMap((section) => namedCommandsFor(section))), ...sections.flatMap((section) => bindingCommandsFor(section))];
 };
 
 const README = (target: EjectTarget, config: WranglerConfigShape, unsupported: ReadonlyArray<string>, outputDirectory: string): string => {

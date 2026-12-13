@@ -105,6 +105,22 @@ describe("wranglerToAlchemy", () => {
         expect(source).toContain(`Cloudflare.D1.Database("DB", { name: "DB" })`);
     });
 
+    it("treats a blank database name as missing and keeps a multiline binding on one line", () => {
+        expect.assertions(3);
+
+        const { source, unsupported } = wranglerToAlchemy({
+            ...BASE,
+            d1_databases: [
+                { binding: "BLANK", database_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", database_name: "" },
+                { binding: "TWO\nLINES", database_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e" },
+            ],
+        });
+
+        expect(unsupported).toHaveLength(2);
+        expect(unsupported.some((entry) => entry.includes("\n"))).toBe(false);
+        expect(source).toContain(`Cloudflare.D1.Database("BLANK", { name: "BLANK" })`);
+    });
+
     it("names the Alchemy version pair the program runs on", () => {
         expect.assertions(3);
 

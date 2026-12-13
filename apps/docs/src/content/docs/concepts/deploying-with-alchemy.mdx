@@ -26,8 +26,8 @@ import { writeFileSync } from "node:fs";
 
 const { parsed } = readWranglerJsonc<WranglerConfigShape>("wrangler.jsonc");
 
-if (parsed === undefined || Array.isArray(parsed)) {
-    throw new Error("wrangler.jsonc did not parse to an object");
+if (parsed === undefined || Array.isArray(parsed) || parsed.main === undefined) {
+    throw new Error("wrangler.jsonc did not parse to an object with a `main` entry");
 }
 
 const { source, unsupported } = wranglerToAlchemy(parsed);
@@ -95,16 +95,24 @@ Two things about `lunora prepare` matter here:
 yourself:
 
 ```bash
-lunora migrate apply --prod --url https://my-worker.example.workers.dev --yes
-lunora migrate up <migration-id> --prod --url https://my-worker.example.workers.dev --yes   # once per migration, ascending id order
+lunora migrate apply --prod --url https://my-worker.example.workers.dev --yes \
+  && lunora migrate up <first-migration-id> --prod --url https://my-worker.example.workers.dev --yes \
+  && lunora migrate up <next-migration-id> --prod --url https://my-worker.example.workers.dev --yes   # one `up` per migration, ascending id order
 ```
 
-Stop at the first failure: a later migration can depend on an earlier one. Both commands need the Worker's admin token
-(`--token` or `LUNORA_ADMIN_TOKEN`), and `--yes` confirms running against a non-local Worker. A scoped token
-(not the root admin token) can apply additive SQL only; a file with any other statement needs the root admin token. A pending SQL file
-that drops, renames, truncates or replaces data is refused unless you also add `--allow-destructive` to
-`migrate apply`; read the file first, or run it with `--dry-run`. `up` on an already-applied migration is a no-op, so
-repeating the sequence is safe.
+The `&&` stops the sequence at the first failure: a later migration can depend on an earlier one, so a rejected SQL
+file must not let a data migration run. Both commands need the Worker's admin token (`--token` or
+`LUNORA_ADMIN_TOKEN`), and `--yes` confirms running against a non-local Worker. A scoped token (not the root admin
+token) can apply additive SQL only; a file with any other statement needs the root admin token. A pending SQL file that
+drops, renames, truncates or replaces data is refused unless you also add `--allow-destructive` to `migrate apply`;
+read the file first, or run it with `--dry-run`. `up` on an already-applied migration is a no-op, so repeating the
+sequence is safe.
+
+One case `--allow-destructive` does not cover: on a database with no recorded SQL migration, a file that drops,
+replaces or writes rows is refused whatever the flag says, because it may already have run by hand or predate this
+tracking. That is the usual state when you adopt an existing database. Record the files that already ran with
+`lunora migrate apply --baseline-through <last file that ran>` (same `--prod`, `--url` and `--yes`), then apply the new
+ones.
 
 ## Secrets
 

@@ -188,6 +188,34 @@ describe(runEject, () => {
         expect(readme).toContain("wrangler queues create jobs");
     });
 
+    it("lists a resource named in two sections once, a dead-letter queue, and placeholders that paste into a shell", async () => {
+        expect.assertions(5);
+
+        const written = new Map<string, string>();
+        const project: Record<string, unknown> & WranglerConfigShape = {
+            ...PROJECT,
+            // `acme-uploads` is also the top-level bucket: the same name is the same bucket.
+            env: {
+                production: {
+                    queues: { consumers: [{ dead_letter_queue: "jobs-dlq", queue: "jobs" }] },
+                    r2_buckets: [{ binding: "UPLOADS", bucket_name: "acme-uploads" }],
+                },
+            },
+            hyperdrive: [{ binding: "PG", id: "hd" }],
+            vectorize: [{ binding: "SEARCH", index_name: "posts" }],
+        };
+
+        await runEject(fakePorts(written, { project: { config: project, configDirectory: ".." } }));
+
+        const readme = written.get("README.md") ?? "";
+
+        expect(readme.split("wrangler r2 bucket create acme-uploads").length - 1).toBe(1);
+        expect(readme.split("wrangler queues create jobs\n").length - 1).toBe(1);
+        expect(readme).toContain("wrangler queues create jobs-dlq");
+        expect(readme).toContain("wrangler vectorize create posts --dimensions='<n>' --metric=cosine");
+        expect(readme).toContain("wrangler hyperdrive create PG --connection-string='<your database url>'");
+    });
+
     it("quotes resource names with shell syntax and skips malformed entries instead of failing after writing", async () => {
         expect.assertions(3);
 
