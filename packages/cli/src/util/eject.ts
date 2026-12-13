@@ -160,6 +160,9 @@ const assertJurisdictionsAreStrings = (config: Record<string, unknown>): void =>
     }
 };
 
+/** A blank `database_name` falls back to the binding, as the Alchemy program does, so the command and the program name one database. */
+const databaseName = (name: string | undefined, binding: string | undefined): string => (name === undefined || name === "" ? (binding ?? "") : name);
+
 /**
  * Replace the ids that name resources in the account the config was written for
  * — they mean nothing in the account being ejected to — with the command that
@@ -169,7 +172,7 @@ const assertJurisdictionsAreStrings = (config: Record<string, unknown>): void =>
 /** Per section: the id field, the preview id to drop, and the command that mints a new id. */
 const ID_PLACEHOLDERS: ReadonlyArray<{ command: (entry: Record<string, string | undefined>) => string; drop?: string; idKey: string; section: string }> = [
     {
-        command: (d1) => `wrangler d1 create ${shellArgument(d1["database_name"] ?? d1["binding"] ?? "")}${jurisdictionFlag(d1["jurisdiction"])}`,
+        command: (d1) => `wrangler d1 create ${shellArgument(databaseName(d1["database_name"], d1["binding"]))}${jurisdictionFlag(d1["jurisdiction"])}`,
         drop: "preview_database_id",
         idKey: "database_id",
         section: "d1_databases",
@@ -239,15 +242,14 @@ const entriesOf = <T extends object>(list: ReadonlyArray<T | null | undefined> |
  * consumer's dead-letter destination still has to exist.
  */
 const namedCommandsFor = (config: WranglerConfigShape): string[] => {
-    const consumers = entriesOf(config.queues?.consumers);
     const queues = new Set([
         ...entriesOf(config.queues?.producers).map((queue) => queue.queue),
-        ...consumers.flatMap((consumer) => [consumer.queue, consumer.dead_letter_queue]),
+        ...entriesOf(config.queues?.consumers).flatMap((consumer) => [consumer.queue, consumer.dead_letter_queue]),
     ]);
 
     return [
         ...entriesOf(config.d1_databases).map(
-            (d1) => `wrangler d1 create ${shellArgument(d1.database_name ?? d1.binding ?? "")}${jurisdictionFlag(d1.jurisdiction)}`,
+            (d1) => `wrangler d1 create ${shellArgument(databaseName(d1.database_name, d1.binding))}${jurisdictionFlag(d1.jurisdiction)}`,
         ),
         ...entriesOf(config.r2_buckets).map(
             (r2) => `wrangler r2 bucket create ${shellArgument(r2.bucket_name ?? r2.binding ?? "")}${jurisdictionFlag(r2.jurisdiction)}`,
@@ -322,7 +324,7 @@ project directory (where your \`wrangler.jsonc\` is), after \`lunora build\`, wi
 \`CLOUDFLARE_ACCOUNT_ID\` and \`CLOUDFLARE_API_TOKEN\` set for your account:
 
 \`\`\`bash
-npm install -D @alchemy.run/cloudflare@2.0.0-beta.88 @effect/platform-node@4.2.0 alchemy@2.0.0-beta.88 effect@4.2.0
+npm install -D --save-exact @alchemy.run/cloudflare@2.0.0-beta.88 @effect/platform-node@4.2.0 alchemy@2.0.0-beta.88 effect@4.2.0
 npx alchemy deploy ${outputDirectory}/alchemy.run.ts --stage production
 \`\`\`
 

@@ -42,7 +42,8 @@ for a named wrangler environment is not supported: the program is always for the
 
 ## Pick a shape
 
-**Resources only.** Alchemy provisions D1, R2 and queues, and `lunora deploy` keeps shipping the Worker. Use this
+**Resources only.** Alchemy provisions the resources the config declares (D1, R2, KV, queues, Vectorize), and
+`lunora deploy` keeps shipping the Worker. Delete any declaration you would rather leave to wrangler. Use this
 for an app with a framework client (Vite, TanStack Start, SvelteKit, Nuxt, Astro), because nothing in the generated
 program builds the client or its assets. Keep the resource declarations, delete the `Worker` block and the queue
 consumers from the generated file, and change the final `return` to hand back what you need, such as
@@ -56,7 +57,8 @@ already exists: to create one fresh, add its `dimensions` and `metric` to the de
 carry them) or create it with wrangler first.
 
 **Full program.** Alchemy also deploys the Worker, through `main` as the source entry. Use this for a server-only
-app, and run the steps below first.
+app, and run the steps below first. It does not deploy sibling Workers or bind them: an app that calls
+`ctx.services` loses those bindings (`services` is in the list the script prints).
 
 ## What the full program skips
 

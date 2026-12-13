@@ -131,7 +131,8 @@ has been typechecked against them, not deployed. It runs none of the steps above
 client, the program also declares the Worker, so `alchemy deploy` deploys it too. To keep
 `lunora deploy` for the Worker, delete the `Worker` block and the queue consumers from the
 generated file first, and change its final `return { url: worker.url }`, so Alchemy provisions
-only D1/R2/queues. It reads the top level of `wrangler.jsonc` only, so resources under
+only the declared resources (D1, R2, KV, queues, Vectorize; delete any you want to leave to
+wrangler). It does not deploy or bind sibling Workers (`services`). It reads the top level of `wrangler.jsonc` only, so resources under
 `env.<name>` are not translated, so a program for a named environment is not supported. Never use it for a preview
 stage (it adopts production's resources by name). It does not create Vectorize metadata
 indexes (`lunora doctor` lists the commands) or run `lunora deploy --migrate`'s SQL and

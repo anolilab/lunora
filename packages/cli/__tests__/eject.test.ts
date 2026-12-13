@@ -216,6 +216,25 @@ describe(runEject, () => {
         expect(readme).toContain("wrangler hyperdrive create PG --connection-string='<your database url>'");
     });
 
+    it("names a database with a blank name after its binding, in the README and the config placeholder, and pins exact versions", async () => {
+        expect.assertions(4);
+
+        const written = new Map<string, string>();
+        const project: Record<string, unknown> & WranglerConfigShape = {
+            ...PROJECT,
+            d1_databases: [{ binding: "DB", database_id: "d1-old", database_name: "", jurisdiction: "eu" }],
+        };
+
+        await runEject(fakePorts(written, { project: { config: project, configDirectory: ".." } }));
+
+        const readme = written.get("README.md") ?? "";
+
+        expect(readme).toContain("wrangler d1 create DB --jurisdiction=eu");
+        expect(readme).not.toContain("wrangler d1 create '' ");
+        expect(written.get("wrangler.jsonc")).toContain("<create with: wrangler d1 create DB --jurisdiction=eu>");
+        expect(readme).toContain("npm install -D --save-exact @alchemy.run/cloudflare@2.0.0-beta.88");
+    });
+
     it("quotes resource names with shell syntax and skips malformed entries instead of failing after writing", async () => {
         expect.assertions(3);
 
