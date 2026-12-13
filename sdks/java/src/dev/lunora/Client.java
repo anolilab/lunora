@@ -695,6 +695,15 @@ public final class Client {
                         this.sender = null;
                     }
 
+                    // Retired before the finally applies its held frames, so a refusal the sender
+                    // handed over during this failed attach is neither delivered nor kept for a
+                    // listener added while offline. A replacement a reentrant sender attached is
+                    // left alone.
+                    if (generation == this.attachGeneration) {
+                        this.attachGeneration++;
+                        whisperRefusals.clear();
+                    }
+
                     throw failure;
                 }
             }
@@ -943,15 +952,19 @@ public final class Client {
      * it later. A frame from a socket that a newer attach or a detach has replaced reaches nobody
      * and is not kept: the listeners registered now belong to the replacement ({@code generation}
      * is the attach generation the frame was read under, or -1 for the attached socket's). A held
-     * frame's cap refusal reaches only the {@code registeredOnArrival} still registered. No other
-     * id-less error is a whisper verdict. Caller holds {@link #lock}.
+     * frame's cap refusal reaches only the {@code registeredOnArrival} still registered, and its
+     * {@code NOT_IMPLEMENTED} only a topic membership that has lasted since it arrived ({@code
+     * joinedOnArrival} holds each topic's listener list then; a last leave drops that list, and a
+     * fresh join starts another). No other id-less error is a whisper verdict. Caller holds {@link
+     * #lock}.
      */
     private void addWhisperRefusalHandlers(
             Object topic,
             SubscriptionError error,
             long generation,
             Set<WhisperRegistration> registeredOnArrival,
-            List<Consumer<SubscriptionError>> handlers) {
+            Map<String, List<WhisperRegistration>> joinedOnArrival,
+            List<WhisperRegistration> handlers) {
         if (generation != -1 && generation != attachGeneration) {
             return;
         }
@@ -967,6 +980,11 @@ public final class Client {
                 }
             }
         } else if ("NOT_IMPLEMENTED".equals(error.code()) && topic instanceof String name) {
+            if (joinedOnArrival != null
+                    && joinedOnArrival.get(name) != whisperListeners.get(name)) {
+                return;
+            }
+
             refused.addAll(whisperListeners.getOrDefault(name, List.of()));
 
             if (!refused.isEmpty()) {
@@ -976,9 +994,20 @@ public final class Client {
 
         for (WhisperRegistration registration : refused) {
             if (registration.onError != null) {
-                handlers.add(registration.onError);
+                handlers.add(registration);
             }
         }
+    }
+
+    /** Whether {@code registration} is still registered on a topic. Caller holds {@link #lock}. */
+    private boolean whisperRegistered(WhisperRegistration registration) {
+        for (List<WhisperRegistration> listeners : whisperListeners.values()) {
+            if (listeners.contains(registration)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -2096,16 +2125,20 @@ public final class Client {
      * or, when it is -1, from whichever socket is attached.
      */
     private String handleFrame(String raw, long generation) {
-        return handleFrame(raw, generation, null);
+        return handleFrame(raw, generation, null, null);
     }
 
     /**
      * {@link #handleFrame(String, long)}, with the whisper registrations a held frame found when it
-     * arrived, or null for one applied as it arrives. A cap refusal reaches only those.
+     * arrived, or null for one applied as it arrives. A cap refusal reaches only those, and a topic
+     * refusal only a topic still on the listener list in {@code joinedOnArrival}.
      */
     @SuppressWarnings("unchecked")
     private String handleFrame(
-            String raw, long generation, Set<WhisperRegistration> registeredOnArrival) {
+            String raw,
+            long generation,
+            Set<WhisperRegistration> registeredOnArrival,
+            Map<String, List<WhisperRegistration>> joinedOnArrival) {
         if ("lunora-ping".equals(raw) || "lunora-pong".equals(raw)) {
             return null;
         }
@@ -2115,13 +2148,15 @@ public final class Client {
         // a thread needing it deadlocks, so it is applied once this thread releases the lock.
         if (Thread.holdsLock(lock)) {
             // The socket and listeners the frame arrived to, since either can change before it is
-            // applied: a replaced socket's refusal reaches nobody, and a cap refusal reaches only
-            // the listeners registered when it arrived.
+            // applied: a replaced socket's refusal reaches nobody, a cap refusal reaches only
+            // the listeners registered when it arrived, and a topic refusal only a membership that
+            // has not been left since.
             long readUnder = generation == -1 ? attachGeneration : generation;
             Set<WhisperRegistration> registered = new HashSet<>();
+            Map<String, List<WhisperRegistration>> joined = new HashMap<>(whisperListeners);
 
             whisperListeners.values().forEach(registered::addAll);
-            heldFrames.get().add(() -> handleFrame(raw, readUnder, registered));
+            heldFrames.get().add(() -> handleFrame(raw, readUnder, registered, joined));
 
             return null;
         }
@@ -2395,7 +2430,7 @@ public final class Client {
                 }
 
                 List<Consumer<SubscriptionError>> handlers = new ArrayList<>();
-                List<Consumer<SubscriptionError>> refused = new ArrayList<>();
+                List<WhisperRegistration> refused = new ArrayList<>();
 
                 synchronized (lock) {
                     Subscription entry = subscriptions.get(id);
@@ -2425,6 +2460,7 @@ public final class Client {
                                 error,
                                 generation,
                                 registeredOnArrival,
+                                joinedOnArrival,
                                 refused);
                     }
                 }
@@ -2433,9 +2469,17 @@ public final class Client {
                     handler.accept(error);
                 }
 
-                for (Consumer<SubscriptionError> handler : refused) {
+                for (WhisperRegistration registration : refused) {
+                    // An earlier handler may have left this registration's room: it hears nothing
+                    // once its close has returned.
+                    synchronized (lock) {
+                        if (!whisperRegistered(registration)) {
+                            continue;
+                        }
+                    }
+
                     try {
-                        handler.accept(error);
+                        registration.onError.accept(error);
                     } catch (Exception ignored) {
                         // The cap refusal reaches every joined topic: one handler must not keep it
                         // from the rest, nor end the socket reader. A Kotlin callback can raise a

@@ -42,6 +42,9 @@ final class SocketSessionTest {
         throwingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame();
         failedUnsubscribeCanBeRetried();
         supersededAttachStopsWritingJoins();
+        heldRefusalReachesNoMembershipJoinedAfterIt();
+        refusalReachesNoRoomAnEarlierHandlerClosed();
+        refusalQueuedDuringAFailedAttachIsNotReplayed();
     }
 
     /**
@@ -411,6 +414,95 @@ final class SocketSessionTest {
                 sent.stream().filter(frame -> "whisper_subscribe".equals(frame.get("type"))).count()
                         == 1,
                 "a detach during the joins must stop the remaining joins");
+    }
+
+    /**
+     * A topic refusal held during a write, after which the sender leaves the topic and joins it
+     * afresh, answered the left membership: the new listener hears only its own join's answer.
+     */
+    private static void heldRefusalReachesNoMembershipJoinedAfterIt() {
+        Client client = new Client("https://app.example", null);
+        List<String> firstErrors = new ArrayList<>();
+        List<String> rejoinedErrors = new ArrayList<>();
+        boolean[] reopened = {false};
+
+        client.clientId = "client-test";
+        Runnable leave =
+                client.whisperSubscribe(
+                        "cursors", value -> {}, error -> firstErrors.add(error.code()));
+        client.attachSocket(
+                frame -> {
+                    if ("whisper_subscribe".equals(frame.get("type")) && !reopened[0]) {
+                        reopened[0] = true;
+                        client.handleFrame(
+                                "{\"error\":{\"code\":\"NOT_IMPLEMENTED\",\"message\":"
+                                    + "\"unsupported\"},\"topic\":\"cursors\",\"type\":\"error\"}");
+                        leave.run();
+                        client.whisperSubscribe(
+                                "cursors", value -> {}, error -> rejoinedErrors.add(error.code()));
+                    }
+                },
+                null);
+
+        check(
+                rejoinedErrors.isEmpty(),
+                "a fresh join must not hear the left membership's refusal, got " + rejoinedErrors);
+        check(firstErrors.isEmpty(), "a left listener must hear nothing, got " + firstErrors);
+    }
+
+    /** A refusal handler that closes another room keeps that room's handler from hearing it. */
+    private static void refusalReachesNoRoomAnEarlierHandlerClosed() {
+        Client client = new Client("https://app.example", null);
+        List<String> heard = new ArrayList<>();
+        Client.Room[] typing = {null};
+
+        client.clientId = "client-test";
+        client.attachSocket(frame -> {}, null);
+        client.connectRoom("cursors", value -> {}, error -> typing[0].close());
+        typing[0] = client.connectRoom("typing", value -> {}, error -> heard.add(error.code()));
+        client.handleFrame(
+                "{\"error\":{\"code\":\"TOO_MANY_WHISPER_TOPICS\",\"message\":"
+                        + "\"cap reached\"},\"type\":\"error\"}");
+
+        check(
+                heard.isEmpty(),
+                "a room closed by an earlier handler must hear nothing, got " + heard);
+    }
+
+    /**
+     * A refusal the sender hands over during an attach whose rejoin then throws belongs to a socket
+     * that never came up: it is not replayed to a listener added while offline.
+     */
+    private static void refusalQueuedDuringAFailedAttachIsNotReplayed() {
+        Client client = new Client("https://app.example", null);
+        List<String> lateErrors = new ArrayList<>();
+
+        client.clientId = "client-test";
+        client.whisperSubscribe("cursors", value -> {}, error -> {});
+
+        try {
+            client.attachSocket(
+                    frame -> {
+                        if ("whisper_subscribe".equals(frame.get("type"))) {
+                            client.handleFrame(
+                                    "{\"error\":{\"code\":\"NOT_IMPLEMENTED\",\"message\":"
+                                            + "\"unsupported\"},\"topic\":\"cursors\","
+                                            + "\"type\":\"error\"}");
+
+                            throw new IllegalStateException("socket closed");
+                        }
+                    },
+                    null);
+            check(false, "the failed rejoin must surface to the caller");
+        } catch (IllegalStateException expected) {
+            // The rejoin's write failed, as the sender reported.
+        }
+
+        client.whisperSubscribe("cursors", value -> {}, error -> lateErrors.add(error.code()));
+
+        check(
+                lateErrors.isEmpty(),
+                "a failed attach's refusal must not be replayed, got " + lateErrors);
     }
 
     /** A closed room refuses sends, even while another listener keeps its topic joined. */
