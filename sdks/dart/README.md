@@ -103,7 +103,9 @@ unless the socket it was written to has been replaced meanwhile, and the next
 listener on the topic writes it again and hears that join's own verdict, not a
 refusal the failed one got. A leave whose write throws may still have reached
 the shard, so the topic counts as left and the next listener on it writes the
-join again.
+join again. A join whose write throws may have reached the shard too: the call
+throws without a handle, and the topic's leave is written once no listener is
+left on it.
 
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (the handler returns the frame's type). Each socket open sends the `connect` frame

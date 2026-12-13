@@ -331,6 +331,69 @@ void caseFailedJoinTakesItsRegistrationWithIt() {
   equals(canonical(joinedErrors), canonical(<Object?>['NOT_IMPLEMENTED']), "the joined listener's onError hears the refusal");
 }
 
+/// A join that throws may have reached the shard first, so with no listener
+/// left the topic's leave is written on the same socket.
+void caseFailedJoinThatReachedTheSocketIsLeft() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final written = <Map<String, Object?>>[];
+
+  client.attachSocket((frame) {
+    written.add(frame);
+
+    if (frame['type'] == 'whisper_subscribe') {
+      throw StateError('write timed out');
+    }
+  });
+
+  var threw = false;
+
+  try {
+    client.whisperSubscribe('cursors', (_) {});
+  } on StateError {
+    threw = true;
+  }
+
+  check(threw, 'the failed join reaches the caller');
+  equals(canonical(written.last), canonical(LunoraClient.buildWhisperUnsubscribeFrame('cursors')), 'the possibly forwarded join is left');
+}
+
+/// A refusal reaches no registration an earlier callback of the same frame closed.
+void caseRefusalSkipsARegistrationAnEarlierCallbackClosed() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final heard = <String?>[];
+  final leaves = <LunoraUnsubscribe>[];
+
+  client.whisperSubscribe('cursors', (_) {}, onError: (_) => leaves.first());
+  leaves.add(client.whisperSubscribe('cursors', (_) {}, onError: (error) => heard.add(error.code)));
+  client.handleFrame(jsonEncode(<String, Object?>{
+    'code': 'NOT_IMPLEMENTED',
+    'error': <String, Object?>{'code': 'NOT_IMPLEMENTED', 'message': 'unsupported'},
+    'topic': 'cursors',
+    'type': 'error',
+  }));
+
+  check(heard.isEmpty, 'the closed registration hears nothing');
+}
+
+/// A deferred join failure reaches no registration an earlier callback closed.
+void caseDeferredJoinFailureSkipsARegistrationAnEarlierCallbackClosed() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final heard = <String?>[];
+  final leaves = <LunoraUnsubscribe>[];
+
+  client.attachSocket((frame) {
+    if (frame['type'] == 'whisper_unsubscribe') {
+      client.whisperSubscribe('cursors', (_) {}, onError: (_) => leaves.first());
+      leaves.add(client.whisperSubscribe('cursors', (_) {}, onError: (error) => heard.add(error.code)));
+    } else if (frame['type'] == 'whisper_subscribe' && leaves.isNotEmpty) {
+      throw StateError('socket closed');
+    }
+  });
+  client.whisperSubscribe('cursors', (_) {})();
+
+  check(heard.isEmpty, 'the closed registration hears nothing');
+}
+
 /// A join that throws after the sender attached a replacement socket, which
 /// rejoined the topic, leaves the topic on that socket: it has no listener left.
 void caseFailedJoinLeavesTheTopicAReplacementRejoined() {
