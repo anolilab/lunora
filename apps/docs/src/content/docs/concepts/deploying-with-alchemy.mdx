@@ -43,7 +43,11 @@ for a named wrangler environment is not supported: the program is always for the
 ## Pick a shape
 
 **Resources only.** Alchemy provisions the resources the config declares (D1, R2, KV, queues, Vectorize), and
-`lunora deploy` keeps shipping the Worker. Delete any declaration you would rather leave to wrangler. Use this
+`lunora deploy` keeps shipping the Worker. Delete any declaration you would rather leave to wrangler, before the
+first deploy. Once Alchemy has created a resource, deleting its declaration plans the resource's deletion (a D1 database
+goes with its data), not a handoff to wrangler. To hand one over, add `.pipe(RemovalPolicy.retain())` to its declaration
+(`RemovalPolicy` is exported by `alchemy`) and deploy that, then delete the declaration and read the next plan before
+you approve it. Use this
 for an app with a framework client (Vite, TanStack Start, SvelteKit, Nuxt, Astro), because nothing in the generated
 program builds the client or its assets. Keep the resource declarations, delete the `Worker` block and the queue
 consumers from the generated file, and change the final `return` to hand back what you need, such as
