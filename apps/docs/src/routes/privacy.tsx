@@ -106,7 +106,7 @@ const RouteComponent = () => (
         <h3>Information about the responsible party (referred to as the &ldquo;controller&rdquo; in the GDPR)</h3>
         <p>The data processing controller on this website is:</p>
         <p>
-            danielbannert.com - Daniel Bannert
+            Daniel Bannert
             <br />
             Bäckergasse 37
             <br />

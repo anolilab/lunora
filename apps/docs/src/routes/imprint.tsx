@@ -9,7 +9,7 @@ const RouteComponent = () => (
 
         <h2>Angaben gemäß § 5 TMG</h2>
         <p>
-            danielbannert.com - Daniel Bannert
+            Daniel Bannert
             <br />
             Bäckergasse 37
             <br />
