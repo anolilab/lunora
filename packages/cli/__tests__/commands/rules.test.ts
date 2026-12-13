@@ -436,4 +436,22 @@ describe("lunora rules", () => {
         expect(existsSync(join(nested, ".agents", "skills", "lunora"))).toBe(true);
         expect(existsSync(join(workdir, ".agents"))).toBe(false);
     });
+
+    it("names a blocked skill path from the directory check ran in, not the workspace root", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(workdir, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n");
+
+        const nested = join(workdir, "packages", "app");
+
+        mkdirSync(nested, { recursive: true });
+        mkdirSync(join(workdir, ".agents", "skills", "lunora-migrate", "SKILL.md"), { recursive: true });
+
+        const check = captureLogger();
+
+        runRulesCheck({ cwd: nested, logger: check.logger });
+
+        // The handler joins with forward slashes on every platform.
+        expect(check.messages.join("\n")).toContain("../../.agents/skills/lunora-migrate/SKILL.md exists but cannot be loaded as a skill file");
+    });
 });
