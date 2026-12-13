@@ -120,6 +120,17 @@ lunora preview delete 123             # Worker + every resource on its record
 - `lunora init --ci github|gitlab` scaffolds the deploy-on-PR and
   delete-on-close jobs.
 
+## Alchemy instead of wrangler
+
+`lunora cloud eject` writes an Alchemy 2 program generated from `wrangler.jsonc`
+(`wranglerToAlchemy`, `@lunora/config/cloudflare`). Install the versions its header
+names (`alchemy` and `@alchemy.run/cloudflare` at `2.0.0-beta.88`, `effect@4.2.0`); it
+has been typechecked against them, not deployed. It runs none of the steps above: run
+`lunora prepare` first and build the framework client yourself. For an app with a
+client, let Alchemy provision only D1/R2/queues and keep `lunora deploy` for the
+Worker. Never use it for a preview stage (it adopts production's resources by name).
+Read its `unsupported` list. See the docs page "Deploying with Alchemy".
+
 ## Preflight
 
 ```bash

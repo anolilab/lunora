@@ -114,6 +114,28 @@ describe(runEject, () => {
         expect(readme).toContain("https://acme-app.lunora.app");
     });
 
+    it("keeps a bucket's and a database's jurisdiction in the program and in the create commands", async () => {
+        expect.assertions(5);
+
+        const written = new Map<string, string>();
+        const project = {
+            ...PROJECT,
+            d1_databases: [{ binding: "GLOBAL_DB", database_id: "d1-old", database_name: "acme-db", jurisdiction: "eu" }],
+            r2_buckets: [{ binding: "UPLOADS", bucket_name: "acme-uploads", jurisdiction: "eu" }],
+        };
+
+        await runEject(fakePorts(written, { project: { config: project, configDirectory: ".." } }));
+
+        const program = written.get("alchemy.run.ts") ?? "";
+        const readme = written.get("README.md") ?? "";
+
+        expect(program).toContain(`{ name: "acme-uploads", jurisdiction: "eu" }`);
+        expect(program).toContain(`{ name: "acme-db", jurisdiction: "eu" }`);
+        expect(readme).toContain("wrangler r2 bucket create acme-uploads --jurisdiction=eu");
+        expect(readme).toContain("wrangler d1 create acme-db --jurisdiction=eu");
+        expect(readme).toContain("alchemy@2.0.0-beta.88");
+    });
+
     it("reports what the Alchemy program cannot carry, in the result and the README", async () => {
         expect.assertions(2);
 

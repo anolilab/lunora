@@ -3435,6 +3435,7 @@ interface WranglerConfigShape {
         binding?: string;
         database_id?: string;
         database_name?: string;
+        jurisdiction?: string;
     }>;
     durable_objects?: {
         bindings?: ReadonlyArray<WranglerDurableObjectBinding>;
@@ -3468,6 +3469,7 @@ interface WranglerConfigShape {
     r2_buckets?: ReadonlyArray<{
         binding?: string;
         bucket_name?: string;
+        jurisdiction?: string;
     }>;
     tail_consumers?: ReadonlyArray<{
         service?: string;

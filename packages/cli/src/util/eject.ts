@@ -178,11 +178,14 @@ const rebasePaths = (config: WranglerConfigShape, configDirectory: string): Wran
     };
 };
 
+/** A jurisdiction cannot be changed after the resource exists, so the create command has to carry it. */
+const jurisdictionFlag = (jurisdiction: string | undefined): string => (jurisdiction === undefined ? "" : ` --jurisdiction=${jurisdiction}`);
+
 /** One `wrangler … create` line per resource the BYO account needs before `wrangler deploy`. */
 const createCommands = (config: WranglerConfigShape): string[] => [
-    ...(config.d1_databases ?? []).map((d1) => `wrangler d1 create ${d1.database_name ?? d1.binding ?? ""}`),
+    ...(config.d1_databases ?? []).map((d1) => `wrangler d1 create ${d1.database_name ?? d1.binding ?? ""}${jurisdictionFlag(d1.jurisdiction)}`),
     ...(config.kv_namespaces ?? []).map((kv) => `wrangler kv namespace create ${kv.binding ?? ""}`),
-    ...(config.r2_buckets ?? []).map((r2) => `wrangler r2 bucket create ${r2.bucket_name ?? r2.binding ?? ""}`),
+    ...(config.r2_buckets ?? []).map((r2) => `wrangler r2 bucket create ${r2.bucket_name ?? r2.binding ?? ""}${jurisdictionFlag(r2.jurisdiction)}`),
     ...[...new Set([...(config.queues?.producers ?? []), ...(config.queues?.consumers ?? [])].map((queue) => queue.queue))]
         .filter((queue): queue is string => queue !== undefined)
         .map((queue) => `wrangler queues create ${queue}`),
@@ -228,7 +231,7 @@ project directory (where your \`wrangler.jsonc\` is), after \`lunora build\`, wi
 \`CLOUDFLARE_ACCOUNT_ID\` and \`CLOUDFLARE_API_TOKEN\` set for your account:
 
 \`\`\`bash
-npm install -D @effect/platform-node@4.0.0-rc.117 alchemy@2.0.0-beta.79 effect@4.0.0-rc.117
+npm install -D @alchemy.run/cloudflare@2.0.0-beta.88 @effect/platform-node@4.2.0 alchemy@2.0.0-beta.88 effect@4.2.0
 npx alchemy deploy ${outputDirectory}/alchemy.run.ts --stage production
 \`\`\`
 

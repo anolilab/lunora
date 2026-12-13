@@ -7,12 +7,13 @@ const BASE: WranglerConfigShape = { main: "src/server/index.ts", name: "my-app" 
 
 describe("wranglerToAlchemy", () => {
     it("emits an Alchemy 2 stack program for a config with no bindings", () => {
-        expect.assertions(5);
+        expect.assertions(6);
 
         const { source, unsupported } = wranglerToAlchemy(BASE);
 
-        expect(source).toContain(`import { AdoptPolicy, localState, Stack } from "alchemy";`);
-        expect(source).toContain(`import * as Cloudflare from "alchemy/Cloudflare";`);
+        expect(source).toContain(`import { AdoptPolicy, Stack } from "alchemy";`);
+        expect(source).toContain(`import { localState } from "alchemy/State";`);
+        expect(source).toContain(`import * as Cloudflare from "@alchemy.run/cloudflare";`);
         expect(source).toContain(`    "my-app",\n    { providers: Cloudflare.providers(), state: localState() },`);
         expect(source).toContain(
             `const worker = yield* Cloudflare.Workers.Worker("Worker", {\n            name: "my-app",\n            main: "src/server/index.ts",\n        });`,
@@ -57,6 +58,32 @@ describe("wranglerToAlchemy", () => {
         expect(source).toContain(`Cloudflare.KV.Namespace("CACHE", { title: "CACHE" })`);
         expect(source).toMatch(/Adopted by title/u);
         expect(source).toContain("                FILES,\n");
+    });
+
+    it("carries a D1 and R2 jurisdiction, which cannot be changed once the resource exists", () => {
+        expect.assertions(3);
+
+        const { source, unsupported } = wranglerToAlchemy({
+            ...BASE,
+            d1_databases: [{ binding: "DB", database_name: "db", jurisdiction: "eu" }],
+            r2_buckets: [
+                { binding: "SHOTS", bucket_name: "shots", jurisdiction: "eu" },
+                { binding: "PLAIN", bucket_name: "plain" },
+            ],
+        });
+
+        expect(source).toContain(`Cloudflare.D1.Database("DB", { name: "db", jurisdiction: "eu" })`);
+        expect(source).toContain(`Cloudflare.R2.Bucket("SHOTS", { name: "shots", jurisdiction: "eu" })`);
+        expect(unsupported).toStrictEqual([]);
+    });
+
+    it("names the Alchemy version pair the program runs on", () => {
+        expect.assertions(2);
+
+        const { source } = wranglerToAlchemy(BASE);
+
+        expect(source).toContain("alchemy@2.0.0-beta.88");
+        expect(source).toContain("@alchemy.run/cloudflare@2.0.0-beta.88");
     });
 
     it("binds the binding-only kinds as env descriptors", () => {

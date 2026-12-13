@@ -1,0 +1,80 @@
+---
+title: Deploying with Alchemy
+description: Provisioning a Lunora app's Cloudflare resources with Alchemy 2, either resources only or through the generated program, and which `lunora deploy` steps the generated program does not run.
+---
+
+[Alchemy 2](https://alchemy.run) can create the D1 databases, R2 buckets, queues and Worker an app's
+`wrangler.jsonc` declares. `wranglerToAlchemy` (from `@lunora/config/cloudflare`) turns that file into an
+`alchemy.run.ts`; the only command that writes one today is `lunora cloud eject`. This page says what that
+program covers and what stays with `lunora deploy`.
+
+<Callout type="warn">
+    The generated program is written for `alchemy@2.0.0-beta.88` with `@alchemy.run/cloudflare@2.0.0-beta.88` and `effect@4.2.0`, and its header and the eject
+    README name that set. It typechecks against those versions; it has not been deployed to an account. Alchemy 2 is a beta, so install the pinned versions
+    rather than a newer one.
+</Callout>
+
+## Pick a shape
+
+**Resources only.** Alchemy provisions D1, R2 and queues, and `lunora deploy` keeps shipping the Worker. Use this
+for an app with a framework client (Vite, TanStack Start, SvelteKit, Nuxt, Astro), because nothing in the generated
+program builds the client or its assets. Keep the resource declarations, delete the `Worker` block and the queue
+consumers from the generated file, and change the final `return` to hand back what you need, such as
+`return { databaseId: DB.databaseId }`. Paste that id into `wrangler.jsonc`.
+
+**Full program.** Alchemy also deploys the Worker, through `main` as the source entry. Use this for a server-only
+app, and run the steps below first.
+
+## What the full program skips
+
+`lunora deploy` does more than call `wrangler deploy`. The generated program does none of these, so run them
+yourself:
+
+| `lunora deploy` step                                             | With the generated program                                                             |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Codegen, schema-drift gate, binding reconcile, config validation | Run `lunora prepare` (and `lunora verify` for the type check) before `alchemy deploy`. |
+| Client build and assets                                          | Not produced. Build first, or use the resources-only shape.                            |
+| Secrets gate and secret upload                                   | Not carried. See "Not verified" below.                                                 |
+| Health check, `lunora link`, `--migrate`, schema baseline update | Not run. Run `lunora migrate up --url <url>` as a step after the deploy.               |
+| Durable Object `migrations` tags                                 | Not emitted. See "Not verified" below.                                                 |
+
+`lunora prepare` and `lunora deploy` refuse the placeholder D1 `database_id`. Alchemy gives you the real id only
+after it provisions, so run it first and paste the id into `wrangler.jsonc` before `lunora prepare`.
+
+## What the program cannot carry
+
+`wranglerToAlchemy` returns `unsupported`, the sections it dropped, and `lunora cloud eject` prints them and puts
+them in the README. Read that list: an app that reads `CF_VERSION_METADATA`, `SEND_EMAIL` or a rate-limit binding
+loses it from the Worker the program deploys. R2 and D1 `jurisdiction` are carried into the resource, because a
+resource's jurisdiction cannot change after it is created; create such a resource with the same jurisdiction
+before you adopt it.
+
+Pass the parsed config, not the object `readWranglerJsonc` returns:
+
+```ts
+import { readWranglerJsonc, wranglerToAlchemy } from "@lunora/config/cloudflare";
+
+const { source, unsupported } = wranglerToAlchemy(readWranglerJsonc("wrangler.jsonc").parsed ?? {});
+```
+
+## Previews
+
+Do not point the generated program at a preview stage. It names the Worker, the database and the buckets exactly as
+`wrangler.jsonc` does and adopts what it finds by name, so a second stage would take over the production resources
+instead of creating its own. Use [`lunora preview`](/docs/packages/cli#lunora-preview) for previews. It refuses an
+app that binds something it cannot isolate yet, queues among them; such an app has no isolated preview path today.
+
+## Not verified
+
+These depend on Alchemy behaviour that has not been run against a real account for this generator:
+
+- Whether Alchemy derives Durable Object `migrations` (tags, `new_sqlite_classes`) from the bindings on a Worker that
+  wrangler deployed before. Check the first deploy against `wrangler.jsonc`'s `migrations`.
+- Whether secrets set with `lunora env push` or `wrangler secret put` survive an Alchemy deploy of the Worker. Check
+  that a secret is still set after the first one.
+- Whether `AdoptPolicy.adopt(true)` is safe for a D1 database and an R2 bucket that later leave the program. Back up
+  first (`lunora backup`) before removing one from the program.
+- What the generated Worker does with `assets`.
+
+See also [Monorepos and external IaC](/docs/concepts/monorepos-and-iac) for running the pieces of `lunora deploy` as
+steps in your own graph.
