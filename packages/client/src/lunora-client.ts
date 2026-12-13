@@ -7967,9 +7967,18 @@ class LunoraClient {
             return;
         }
 
+        const socket = this.connections.get(key)?.socket;
+
         queueMicrotask((): void => {
-            // Still this socket's verdict: a close or a fresh join in between drops or replaces it.
-            if (this.whisperJoins.get(key)?.get(topic)?.refusal === refusal && this.whisperHandlers.get(key)?.get(topic)?.has(registration) === true) {
+            const conn = this.connections.get(key);
+
+            // Still this socket's verdict: a close, a fresh join or a credential change in between drops or replaces it.
+            if (
+                conn?.socket === socket &&
+                conn?.retired !== true &&
+                this.whisperJoins.get(key)?.get(topic)?.refusal === refusal &&
+                this.whisperHandlers.get(key)?.get(topic)?.has(registration) === true
+            ) {
                 fanSubscriptionError([onError], buildSubscriptionError(refusal));
             }
         });
@@ -8762,7 +8771,15 @@ class LunoraClient {
         const byTopic = this.whisperJoins.get(key);
         const join = byTopic?.get(topic);
 
-        if (byTopic === undefined || join === undefined || join.pending > 0) {
+        if (byTopic === undefined || join === undefined) {
+            return;
+        }
+
+        // An unsupported join is refused, never acknowledged, so the pending count below can hold the
+        // entry for as long as the socket lives: the refusal goes with the last listener regardless.
+        join.refusal = undefined;
+
+        if (join.pending > 0) {
             return;
         }
 
