@@ -5,7 +5,14 @@ import { join } from "node:path";
 import { LunoraError } from "@lunora/errors";
 
 import { atomicWrite, temporaryPathFor } from "./atomic-write";
-import { DEV_VARS_EXAMPLE_FILE, DEV_VARS_FILE, DEV_VARS_NEWLINE, parseDevVariableEntries, parseDevVariableLine } from "./dev-variables-format";
+import {
+    DEV_VARS_EXAMPLE_FILE,
+    DEV_VARS_FILE,
+    DEV_VARS_NEWLINE,
+    parseDevVariableEntries,
+    parseDevVariableLine,
+    readDevVariableMarkers,
+} from "./dev-variables-format";
 import type { SecretEntry } from "./package-secrets-registry";
 import {
     CORE_SECRETS,
@@ -153,6 +160,16 @@ const isMintableSecretKey = (key: string, value: string, mintable: ReadonlySet<s
 const generatedSecretFor = (key: string, value: string, randomHex: (bytes: number) => string, mintable: ReadonlySet<string>): string | undefined =>
     isMintableSecretKey(key, value, mintable) && isPlaceholderValue(value) ? randomHex(SECRET_BYTES) : undefined;
 
+/**
+ * `base` plus the keys the example marks `# lunora:generate`: an app's own secret that Lunora may mint like its packages' keys.
+ * The marker is the app's statement that a random 32-byte hex is a valid value for that key.
+ */
+const mintableWithMarked = (base: ReadonlySet<string>, exampleContent: string): ReadonlySet<string> => {
+    const { generate } = readDevVariableMarkers(exampleContent);
+
+    return generate.size === 0 ? base : new Set([...base, ...generate]);
+};
+
 /** Mint a fresh strong secret value — 64 hex chars (32 bytes), like `openssl rand -hex 32`. */
 const generateSecretValue = (randomHex: (bytes: number) => string = defaultRandomHex): string => randomHex(SECRET_BYTES);
 
@@ -207,7 +224,12 @@ const planDevVariablesScaffold = (input: {
     }
 
     const generatedKeys: string[] = [];
-    const lines = fillSecretLines(input.exampleContent, input.randomHex ?? defaultRandomHex, generatedKeys);
+    const lines = fillSecretLines(
+        input.exampleContent,
+        input.randomHex ?? defaultRandomHex,
+        generatedKeys,
+        mintableWithMarked(DEFAULT_MINTABLE_KEYS, input.exampleContent),
+    );
 
     return { content: lines.join("\n"), generatedKeys, status: "generate" };
 };
@@ -259,6 +281,7 @@ const planDevVariablesAugment = (input: {
 }): AugmentPlan => {
     const randomHex = input.randomHex ?? defaultRandomHex;
     const present = new Set(parseDevVariableEntries(input.existingContent).map((entry) => entry.key));
+    const mintable = mintableWithMarked(DEFAULT_MINTABLE_KEYS, input.exampleContent);
 
     const additions: string[] = [];
     const generatedKeys: string[] = [];
@@ -271,7 +294,7 @@ const planDevVariablesAugment = (input: {
             continue;
         }
 
-        const secret = generatedSecretFor(parsed.key, parsed.value, randomHex, DEFAULT_MINTABLE_KEYS);
+        const secret = generatedSecretFor(parsed.key, parsed.value, randomHex, mintable);
 
         missingKeys.push(parsed.key);
 
@@ -805,14 +828,17 @@ const fillDevSecrets = (deps: {
     const exists = read.kind === "read";
     const existingContent = exists ? read.content : "";
 
-    const mintable = deps.secretSources === undefined ? undefined : mintableSecretKeysFor(deps.secretSources);
+    const examplePath = join(deps.cwd, DEV_VARS_EXAMPLE_FILE);
+    const exampleContent = existsSync(examplePath) ? readFileSync(examplePath, "utf8") : "";
+    const sourced = deps.secretSources === undefined ? undefined : mintableSecretKeysFor(deps.secretSources);
+    const mintable = mintableWithMarked(sourced ?? DEFAULT_MINTABLE_KEYS, exampleContent);
     const plan = planDevSecretsFill({ existingContent, mintable, randomHex: deps.randomHex });
 
     // A worker that only constructs the client takes the host's value, which fill cannot mint. Say so here: the template would otherwise
     // reach a request as a secret and fail every signed call with a 403.
     const relayValue = parseDevVariableEntries(plan.content).find((entry) => entry.key === SHARD_RELAY_SECRET_KEY)?.value;
 
-    if (mintable !== undefined && !mintable.has(SHARD_RELAY_SECRET_KEY) && relayValue !== undefined && isPlaceholderValue(relayValue)) {
+    if (sourced !== undefined && !mintable.has(SHARD_RELAY_SECRET_KEY) && relayValue !== undefined && isPlaceholderValue(relayValue)) {
         deps.info?.(
             `${SHARD_RELAY_SECRET_KEY} is still a placeholder. This worker only calls an event log hosted elsewhere, so set it to the ${SHARD_RELAY_SECRET_KEY} of the worker that hosts EventLogDO.`,
         );

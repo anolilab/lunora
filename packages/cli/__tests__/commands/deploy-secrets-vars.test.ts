@@ -62,6 +62,30 @@ describe("celld secrets gate", () => {
         await expect(offerMissingSecrets(root, { logger }, true, resolveDeployDriver("celld"))).resolves.toStrictEqual({});
     });
 
+    // Only the app knows how it reads its own secrets: on a host with no secret store that may be a secret manager at runtime.
+    it("warns, and does not abort, for a secrets.required name the build's vars lack", async () => {
+        expect.assertions(2);
+
+        writeFileSync(
+            join(root, "wrangler.jsonc"),
+            JSON.stringify({
+                main: "virtual:lunora/worker",
+                name: "app",
+                secrets: { required: ["WEBHOOK_SECRET"] },
+                vars: { LUNORA_ADMIN_TOKEN: "source-only" },
+            }),
+            "utf8",
+        );
+        writeBuildConfig({ LUNORA_ADMIN_TOKEN: "set" });
+
+        const warnings: string[] = [];
+
+        await expect(
+            offerMissingSecrets(root, { logger: { ...logger, warn: (message) => warnings.push(message) } }, true, resolveDeployDriver("celld")),
+        ).resolves.toStrictEqual({});
+        expect(warnings.join("\n")).toContain("WEBHOOK_SECRET");
+    });
+
     it("passes when the build's vars carry the key", async () => {
         expect.assertions(1);
 
@@ -144,5 +168,83 @@ describe("development-only secrets at deploy", () => {
         );
 
         await expect(offerMissingSecrets(root, { logger }, true, resolveDeployDriver("celld"))).resolves.toStrictEqual({});
+    });
+});
+
+/** The app's own declarations join the gate: `secrets.required`, `# lunora:optional` and `# lunora:generate`. */
+describe("secrets gate and the app's own declarations", () => {
+    let root: string;
+    const core = requiredSecrets([]).map((entry) => entry.key);
+
+    beforeEach(() => {
+        root = mkdtempSync(join(tmpdir(), "lunora-app-secrets-gate-"));
+    });
+
+    afterEach(() => {
+        rmSync(root, { force: true, recursive: true });
+    });
+
+    const gate = (names: string[], interactive = false, extra: Record<string, unknown> = {}) =>
+        offerMissingSecrets(
+            root,
+            { logger, secretLister: () => Promise.resolve({ names, ok: true }), ...extra },
+            interactive,
+            resolveDeployDriver("cloudflare"),
+        );
+
+    it("refuses a deploy whose target lacks a secrets.required name", async () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "app", secrets: { required: ["WEBHOOK_SECRET"] } }), "utf8");
+
+        const outcome = await gate(core);
+
+        expect(outcome.error).toMatch(/missing required secret\(s\) on the deploy target: WEBHOOK_SECRET/u);
+        expect(outcome.error).toContain("wrangler secret put WEBHOOK_SECRET");
+    });
+
+    it("passes once the target has it", async () => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "app", secrets: { required: ["WEBHOOK_SECRET"] } }), "utf8");
+
+        await expect(gate([...core, "WEBHOOK_SECRET"])).resolves.toStrictEqual({});
+    });
+
+    it("reads the required names of the --env being deployed", async () => {
+        expect.assertions(2);
+
+        writeFileSync(
+            join(root, "wrangler.jsonc"),
+            JSON.stringify({ env: { staging: { secrets: { required: ["STAGING_ONLY"] } } }, name: "app", secrets: { required: ["TOP_LEVEL"] } }),
+            "utf8",
+        );
+
+        await expect(gate(core, false, { env: "staging" })).resolves.toStrictEqual({ error: expect.stringContaining("STAGING_ONLY") });
+        await expect(gate([...core, "STAGING_ONLY"], false, { env: "staging" })).resolves.toStrictEqual({});
+    });
+
+    it("offers a required name the example marks # lunora:generate for minting, and leaves an unmarked one to wrangler", async () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "app", secrets: { required: ["ENGINE_SECRET", "PAYMENT_KEY"] } }), "utf8");
+        writeFileSync(join(root, ".dev.vars.example"), ["# lunora:generate", "ENGINE_SECRET=replace-me", "PAYMENT_KEY=replace-me", ""].join("\n"), "utf8");
+
+        const outcome = await gate(core);
+
+        expect(outcome.error).toContain("`wrangler secret put PAYMENT_KEY`");
+        expect(outcome.error).toContain("for ENGINE_SECRET, run `lunora deploy` from a terminal to generate, push and record them");
+    });
+
+    it("does not require an optional key that .dev.vars names", async () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, ".dev.vars"), 'SOMETHING_SECRET_PREVIOUS=""\n', "utf8");
+
+        await expect(gate(core)).resolves.toStrictEqual({ error: expect.stringContaining("SOMETHING_SECRET_PREVIOUS") });
+
+        writeFileSync(join(root, ".dev.vars.example"), ["# lunora:optional", "SOMETHING_SECRET_PREVIOUS=", ""].join("\n"), "utf8");
+
+        await expect(gate(core)).resolves.toStrictEqual({});
     });
 });

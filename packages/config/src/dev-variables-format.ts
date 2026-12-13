@@ -102,6 +102,62 @@ const wranglerDotenvFiles = (environment?: string): string[] =>
 const parseDevVariableLine = (line: string): undefined | { key: string; value: string } => parseDevVariableEntries(line)[0];
 
 /**
+ * `# lunora:optional`, `# lunora:generate` or `# lunora:optional, generate`: a comment that annotates the key below it. The whole
+ * comment is the marker, names and commas only: a trailing explanation (`# lunora:optional - do not generate`) is not one, so a
+ * word in prose can never switch a key to minted.
+ */
+const MARKER_COMMENT = /^#\s*lunora:\s*(?<names>[a-z]+(?:\s*,\s*[a-z]+)*)$/u;
+
+/** What an app says about a key in `.dev.vars.example`, beyond its value. */
+interface DevVariableMarkers {
+    /** `# lunora:generate`: Lunora may mint a random value for it, as for the keys its own packages declare. */
+    generate: ReadonlySet<string>;
+    /** `# lunora:optional`: an empty value is intended, so it is not an unfilled placeholder. */
+    optional: ReadonlySet<string>;
+}
+
+/**
+ * The keys marked by a `# lunora:<marker>` comment, read line by line because dotenv drops comments. A marker applies to the
+ * next key line, past any description comments; a blank line ends the run of markers, so a stray comment far above a key
+ * never annotates it. An unknown marker name is ignored rather than an error: a newer example file must still read here.
+ */
+const readDevVariableMarkers = (content: string): DevVariableMarkers => {
+    const generate = new Set<string>();
+    const optional = new Set<string>();
+    let pending: string[] = [];
+
+    for (const line of content.split(DEV_VARS_NEWLINE)) {
+        const names = MARKER_COMMENT.exec(line.trim())?.groups?.["names"];
+
+        if (names !== undefined) {
+            pending.push(...names.split(",").map((name) => name.trim()));
+            continue;
+        }
+
+        // A description comment may sit between the marker and its key; only a blank line or another key ends the run.
+        if (line.trimStart().startsWith("#")) {
+            continue;
+        }
+
+        const entry = parseDevVariableLine(line);
+
+        if (entry !== undefined) {
+            for (const marker of pending) {
+                if (marker === "generate") {
+                    generate.add(entry.key);
+                } else if (marker === "optional") {
+                    optional.add(entry.key);
+                }
+            }
+        }
+
+        pending = [];
+    }
+
+    return { generate, optional };
+};
+
+/**
  * Escape a runtime string for safe literal interpolation into a `RegExp`
  * source. The one canonical implementation — `@lunora/config`'s own
  * `infer-bindings.ts` (type-only-export detection) and `@lunora/cli`'s `env`
@@ -214,6 +270,7 @@ export {
     escapeRegExp,
     parseDevVariableEntries,
     parseDevVariableLine,
+    readDevVariableMarkers,
     readDevVariablesRecord,
     removeDevVariableLine,
     upsertDevVariableLine,

@@ -109,6 +109,16 @@ interface AgentRulesStatus {
 }
 ```
 
+### `AppSecretDeclarations` (interface)
+
+```ts
+interface AppSecretDeclarations {
+    generate: ReadonlySet<string>;
+    optional: ReadonlySet<string>;
+    required: string[];
+}
+```
+
 ### `ApplyEditResult` (type)
 
 ```ts
@@ -1797,6 +1807,12 @@ const isRecordedProcessCurrent: (state: DevServerState) => boolean;
 const isRunnableTarget: (target: string) => boolean;
 ```
 
+### `isUnfilledValue` (const)
+
+```ts
+const isUnfilledValue: (key: string, value: string, optional: ReadonlySet<string>) => boolean;
+```
+
 ### `localWorkerEnvFiles` (const)
 
 ```ts
@@ -1932,6 +1948,15 @@ const promptYesNo: (prompt: string, options?: {
 
 ```ts
 const readApiSpecMarker: (projectRoot: string) => MarkedApiSpec | undefined;
+```
+
+### `readAppSecretDeclarations` (const)
+
+```ts
+const readAppSecretDeclarations: (options: {
+    environment?: string;
+    projectRoot: string;
+}) => AppSecretDeclarations;
 ```
 
 ### `readDevServerState` (const)

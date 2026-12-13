@@ -802,6 +802,18 @@ describe("fillDevSecrets", () => {
         expect(info).not.toHaveBeenCalled();
     });
 
+    it("fills a key the example marks # lunora:generate, and leaves an unmarked provider key blank", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(dir, ".dev.vars.example"), ["# lunora:generate", "ENGINE_SECRET=", "", "PAYMENT_SECRET="].join("\n"), "utf8");
+        writeFileSync(join(dir, ".dev.vars"), "ENGINE_SECRET=\nPAYMENT_SECRET=\n", "utf8");
+
+        const result = fillDevSecrets({ cwd: dir, randomHex: (bytes) => "a".repeat(bytes * 2) });
+
+        expect(result.filledKeys).toStrictEqual(["ENGINE_SECRET"]);
+        expect(readFileSync(join(dir, ".dev.vars"), "utf8")).toContain("PAYMENT_SECRET=\n");
+    });
+
     it("fills a feature-scaffolded .dev.vars (blank secrets, no admin token) so dev boots with real values", () => {
         expect.assertions(4);
 

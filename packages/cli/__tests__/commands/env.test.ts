@@ -1041,7 +1041,13 @@ describe("lunora env", () => {
             });
 
             expect(list.data).toStrictEqual({ file: ".dev.vars.staging", keys: ["STAGING_ONLY"], subcommand: "list" });
-            expect(diff.data).toStrictEqual({ both: [], localOnly: ["STAGING_ONLY"], remoteOnly: [], subcommand: "diff" });
+            expect(diff.data).toStrictEqual({
+                both: [],
+                localOnly: ["STAGING_ONLY"],
+                missingRequired: ["LUNORA_ADMIN_TOKEN"],
+                remoteOnly: [],
+                subcommand: "diff",
+            });
         });
     });
 
@@ -1143,6 +1149,111 @@ describe("lunora env", () => {
 
             expect(infos).toContain("LOCAL_ONLY");
             expect(infos).toContain("REMOTE_ONLY");
+        });
+
+        // The gate and `env diff` read one list: a name the wrangler config requires is missing on the target
+        // whether or not a local file carries it.
+        it("diff reports a secrets.required name the target lacks, and not one it has", async () => {
+            expect.assertions(3);
+
+            writeFileSync(join(workdir, "wrangler.jsonc"), '{ "name": "app", "secrets": { "required": ["WEBHOOK_SECRET", "DEPLOYED_KEY"] } }', "utf8");
+
+            const { logger, recorded } = recordingLogger();
+            const result = await runEnvCommand({
+                cwd: workdir,
+                logger,
+                secretLister: stubLister(["DEPLOYED_KEY", "LUNORA_ADMIN_TOKEN"]),
+                subcommand: "diff",
+            });
+
+            expect(result.data).toMatchObject({ missingRequired: ["WEBHOOK_SECRET"], subcommand: "diff" });
+            expect(recorded.warnings.join("\n")).toContain("wrangler secret put WEBHOOK_SECRET");
+            expect(recorded.successes).toStrictEqual([]);
+        });
+
+        it("diff does not offer to push an optional key that is empty", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), "# lunora:optional\nSOMETHING_PREVIOUS=\n", "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), 'SOMETHING_PREVIOUS=""\nREAL_KEY="x"\n', "utf8");
+
+            const { logger } = recordingLogger();
+            const result = await runEnvCommand({ cwd: workdir, logger, secretLister: stubLister([]), subcommand: "diff" });
+
+            expect(result.data).toMatchObject({ localOnly: ["REAL_KEY"] });
+            expect(result.data).not.toMatchObject({ localOnly: expect.arrayContaining(["SOMETHING_PREVIOUS"]) });
+        });
+    });
+
+    describe("optional and declared secrets", () => {
+        it("doctor passes an empty optional key, from the example marker or from env.optional", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), "# lunora:optional\nSOMETHING_PREVIOUS=\nOTHER_PREVIOUS=\nREAL_KEY=replace-me\n", "utf8");
+            writeFileSync(join(workdir, "lunora.config.ts"), "export default { env: { optional: ['OTHER_PREVIOUS'] } };\n", "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), 'SOMETHING_PREVIOUS=""\nOTHER_PREVIOUS=""\nREAL_KEY="real-value"\n', "utf8");
+
+            const { logger, recorded } = recordingLogger();
+            const result = await runEnvCommand({ cwd: workdir, logger, subcommand: "doctor" });
+
+            expect(result.code).toBe(0);
+            expect(recorded.errors).toStrictEqual([]);
+        });
+
+        it("doctor still flags an optional key holding a placeholder, and an unmarked empty key", async () => {
+            expect.assertions(3);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), "# lunora:optional\nSOMETHING_PREVIOUS=\nREQUIRED_KEY=\n", "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), 'SOMETHING_PREVIOUS="changeme"\nREQUIRED_KEY=""\n', "utf8");
+
+            const { logger, recorded } = recordingLogger();
+            const result = await runEnvCommand({ cwd: workdir, logger, subcommand: "doctor" });
+
+            expect(result.code).toBe(1);
+            expect(recorded.errors.join("\n")).toContain("SOMETHING_PREVIOUS");
+            expect(recorded.errors.join("\n")).toContain("REQUIRED_KEY");
+        });
+
+        it("doctor does not call an optional key missing", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), "# lunora:optional\nSOMETHING_PREVIOUS=\nREAL_KEY=x\n", "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), 'REAL_KEY="real-value"\n', "utf8");
+
+            const { logger } = recordingLogger();
+            const result = await runEnvCommand({ cwd: workdir, logger, subcommand: "doctor" });
+
+            expect(result.code).toBe(0);
+        });
+
+        it("push uploads the filled keys, skips an empty optional one, and warns about a required name the file lacks", async () => {
+            expect.assertions(3);
+
+            writeFileSync(join(workdir, "wrangler.jsonc"), '{ "name": "app", "secrets": { "required": ["WEBHOOK_SECRET"] } }', "utf8");
+            writeFileSync(join(workdir, ".dev.vars.example"), "# lunora:optional\nSOMETHING_PREVIOUS=\n", "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), 'SOMETHING_PREVIOUS=""\nREAL_KEY="real-value"\n', "utf8");
+
+            const { logger, recorded } = recordingLogger();
+            const { calls, spawner } = createRecordingSpawner();
+            const result = await runEnvCommand({ cwd: workdir, logger, spawner, subcommand: "push", yes: true });
+
+            expect(result.data).toMatchObject({ pushed: ["REAL_KEY"] });
+            expect(calls).toHaveLength(1);
+            expect(recorded.warnings.join("\n")).toContain("WEBHOOK_SECRET");
+        });
+
+        it("generate mints a required name the example marks # lunora:generate, and no unmarked one", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, "wrangler.jsonc"), '{ "name": "app", "secrets": { "required": ["ENGINE_SECRET", "PAYMENT_KEY"] } }', "utf8");
+            writeFileSync(join(workdir, ".dev.vars.example"), "# lunora:generate\nENGINE_SECRET=replace-me\nPAYMENT_KEY=replace-me\n", "utf8");
+
+            const { logger } = recordingLogger();
+            const result = await runEnvCommand({ cwd: workdir, logger, subcommand: "generate" });
+            const minted = result.data !== undefined && "secrets" in result.data ? result.data.secrets.map((entry) => entry.key) : [];
+
+            expect(minted).toContain("ENGINE_SECRET");
+            expect(minted).not.toContain("PAYMENT_KEY");
         });
     });
 

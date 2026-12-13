@@ -1,7 +1,15 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { DEVELOPMENT_ONLY_SECRET_KEYS, inferLunoraBindings, resolveProjectTarget, resolveSchemaDirectory, secretSourcesFromBindings } from "@lunora/config";
+import {
+    DEVELOPMENT_ONLY_SECRET_KEYS,
+    inferLunoraBindings,
+    isUnfilledValue,
+    readAppSecretDeclarations,
+    resolveProjectTarget,
+    resolveSchemaDirectory,
+    secretSourcesFromBindings,
+} from "@lunora/config";
 import {
     DEV_VARS_EXAMPLE_FILE,
     DEV_VARS_FILE,
@@ -28,6 +36,7 @@ import type { SpawnDescriptor, Spawner } from "../../util/spawn";
 import { defaultSpawner } from "../../util/spawn";
 import type { ListRemoteSecretsInputs, ListRemoteSecretsResult } from "../../util/wrangler-secrets";
 import { listRemoteSecrets } from "../../util/wrangler-secrets";
+import { resolveRequiredSecretKeys } from "../deploy/secrets";
 import type { EnvOptions } from "./index";
 
 type EnvSubcommand = "diff" | "doctor" | "generate" | "get" | "list" | "push" | "set" | "unset";
@@ -92,7 +101,7 @@ interface EnvCommandOptions {
  * an optional `value` so the `--set` document cannot carry one by construction.
  */
 type EnvCommandData =
-    | { both: string[]; localOnly: string[]; remoteOnly: string[]; subcommand: "diff" }
+    | { both: string[]; localOnly: string[]; missingRequired: string[]; remoteOnly: string[]; subcommand: "diff" }
     | { extra: string[]; missing: string[]; ok: boolean; placeholders: string[]; subcommand: "doctor" }
     | { file: string; keys: string[]; subcommand: "list" }
     | { key: string; removed: boolean; subcommand: "unset" }
@@ -332,8 +341,13 @@ const resolveSecretSources = async (cwd: string): Promise<ReadonlyArray<string>>
     }
 };
 
+/** What the app declares about its own secrets (`secrets.required`, `# lunora:optional|generate`, `env.optional`) for the run's environment. */
+const appSecrets = (context: EnvContext): ReturnType<typeof readAppSecretDeclarations> =>
+    readAppSecretDeclarations({ environment: context.environment, projectRoot: context.cwd });
+
 /** The keys deploy mints rather than ever taking from a local file — the same set `deploy`'s secrets gate uses. */
-const resolveMintableKeySet = async (context: EnvContext): Promise<ReadonlySet<string>> => mintableSecretKeysFor(await resolveSecretSources(context.cwd));
+const resolveMintableKeySet = async (context: EnvContext): Promise<ReadonlySet<string>> =>
+    new Set([...mintableSecretKeysFor(await resolveSecretSources(context.cwd)), ...appSecrets(context).generate]);
 
 /**
  * The refusal for a push whose source file is absent, or `undefined` to go on. The bare file is
@@ -409,6 +423,42 @@ const refuseUnconfirmedMints = (context: EnvContext): EnvCommandResult | undefin
     return { code: EXIT_CODE.USAGE, descriptors: [] };
 };
 
+/** An optional key left empty: intended, so there is nothing to upload and nothing to flag. */
+const isEmptyOptional = (optional: ReadonlySet<string>, key: string, value: string): boolean => optional.has(key) && value.trim() === "";
+
+/** A name the wrangler config requires that the pushed file does not carry is not uploaded: say so, since the Worker throws on it. */
+const warnRequiredNotInFile = (context: EnvContext, declared: ReturnType<typeof readAppSecretDeclarations>, pushed: ReadonlyMap<string, unknown>): void => {
+    const notInFile = declared.required.filter((key) => !pushed.has(key) && !declared.optional.has(key));
+
+    if (notInFile.length === 0) {
+        return;
+    }
+
+    const [verb, pronoun] = notInFile.length === 1 ? ["is", "it"] : ["are", "them"];
+
+    context.logger.warn(
+        `env push: ${notInFile.join(", ")} (\`secrets.required\` in the wrangler config) ${verb} not in ${context.devVariablesFile}, ` +
+            `so this push does not set ${pronoun}. Add ${pronoun} with \`lunora env set\`, or \`wrangler secret put <KEY>\`, unless the target already has ${pronoun}.`,
+    );
+};
+
+/** The Worker's required names the target lacks, each with the command that supplies it: deploy mints what it can, wrangler sets the rest. */
+const warnRequiredMissing = async (context: EnvContext, missingRequired: ReadonlyArray<string>, environmentFlag: string): Promise<void> => {
+    if (missingRequired.length === 0) {
+        return;
+    }
+
+    const mintable = await resolveMintableKeySet(context);
+
+    for (const key of missingRequired) {
+        context.logger.warn(
+            mintable.has(key)
+                ? `required, missing on the target (run \`lunora deploy${environmentFlag}\` to mint it): ${key}`
+                : `required, missing on the target (run \`wrangler secret put ${key}${environmentFlag}\`): ${key}`,
+        );
+    }
+};
+
 const runEnvPush = async (context: EnvContext): Promise<EnvCommandResult> => {
     const { devVariablesFile, devVariablesPath, environment, logger, options } = context;
 
@@ -424,7 +474,13 @@ const runEnvPush = async (context: EnvContext): Promise<EnvCommandResult> => {
         return missingSource;
     }
 
-    const map = withoutDevelopmentOnlyKeys(loadDevVariables(devVariablesPath), logger);
+    const declared = appSecrets(context);
+    // An optional key left empty has nothing to upload (`wrangler secret put` refuses an empty value) and is not unfilled.
+    const map = new Map(
+        [...withoutDevelopmentOnlyKeys(loadDevVariables(devVariablesPath), logger)].filter(
+            ([key, entry]) => !isEmptyOptional(declared.optional, key, entry.value),
+        ),
+    );
 
     if (map.size === 0) {
         logger.warn(`${devVariablesFile}: nothing to push (empty)`);
@@ -432,7 +488,7 @@ const runEnvPush = async (context: EnvContext): Promise<EnvCommandResult> => {
         return { code: 0, data: { pushed: [], subcommand: "push", target: environment }, descriptors: [] };
     }
 
-    const placeholders = [...map.values()].filter((entry) => isPlaceholderValue(entry.value)).map((entry) => entry.key);
+    const placeholders = [...map.values()].filter((entry) => isUnfilledValue(entry.key, entry.value, declared.optional)).map((entry) => entry.key);
     // The fix-up commands must edit the file just read: `.dev.vars.<name>` for a named
     // environment, but the bare `.dev.vars` under --from-dev-vars, which `--env` would miss.
     const environmentFlag = environment === undefined || options.fromDevVars === true ? "" : ` --env ${environment}`;
@@ -464,6 +520,8 @@ const runEnvPush = async (context: EnvContext): Promise<EnvCommandResult> => {
             return { code: EXIT_CODE.USAGE, descriptors: [] };
         }
     }
+
+    warnRequiredNotInFile(context, declared, map);
 
     const spawner = options.spawner ?? defaultSpawner;
     const cwd = options.cwd ?? process.cwd();
@@ -537,9 +595,18 @@ const runEnvDiff = async (context: EnvContext): Promise<EnvCommandResult> => {
         return { code: 1, descriptors: [] };
     }
 
-    // A development-only key never goes to the worker (env push skips it), so it is not drift.
-    const localKeys = new Set([...loadDevVariables(devVariablesPath).keys()].filter((key) => !DEVELOPMENT_ONLY_SECRET_KEYS.has(key)));
+    const declared = appSecrets(context);
+    // A development-only key never goes to the worker (env push skips it), so it is not drift; neither is an optional key left empty.
+    const localKeys = new Set(
+        [...loadDevVariables(devVariablesPath)]
+            .filter(([key, entry]) => !DEVELOPMENT_ONLY_SECRET_KEYS.has(key) && !isEmptyOptional(declared.optional, key, entry.value))
+            .map(([key]) => key),
+    );
     const remoteKeys = new Set(remote.names);
+    // What the Worker needs (its packages' secrets and the wrangler `secrets.required` names) that the target lacks, whether or
+    // not a local file carries it: the gate's list, so a key the deploy would refuse for shows up here first.
+    const { fromApp, fromPackages } = await resolveRequiredSecretKeys(context.cwd, undefined, context.environment);
+    const missingRequired = [...fromPackages, ...fromApp].filter((key) => !remoteKeys.has(key)).toSorted((a, b) => a.localeCompare(b));
     const localOnly = [...localKeys].filter((key) => !remoteKeys.has(key)).toSorted((a, b) => a.localeCompare(b));
     const remoteOnly = remote.names.filter((name) => !localKeys.has(name));
     const both = [...localKeys].filter((key) => remoteKeys.has(key)).toSorted((a, b) => a.localeCompare(b));
@@ -562,13 +629,15 @@ const runEnvDiff = async (context: EnvContext): Promise<EnvCommandResult> => {
         logger.info(`remote only (in Cloudflare, not ${devVariablesFile}): ${key}`);
     }
 
+    await warnRequiredMissing(context, missingRequired, environmentFlag);
+
     logger.info(`in both: ${String(both.length)} secret(s)`);
 
-    if (localOnly.length === 0 && remoteOnly.length === 0) {
+    if (localOnly.length === 0 && remoteOnly.length === 0 && missingRequired.length === 0) {
         logger.success("env diff: local and remote secret names match");
     }
 
-    return { code: 0, data: { both, localOnly, remoteOnly, subcommand: "diff" }, descriptors: [] };
+    return { code: 0, data: { both, localOnly, missingRequired, remoteOnly, subcommand: "diff" }, descriptors: [] };
 };
 
 /**
@@ -601,8 +670,10 @@ const runEnvDoctor = (context: EnvContext): EnvCommandResult => {
         return { code: EXIT_CODE.NOT_FOUND, descriptors: [] };
     }
 
-    const missing = exampleKeys.filter((key) => !current.has(key));
-    const placeholders = [...current.values()].filter((entry) => isPlaceholderValue(entry.value)).map((entry) => entry.key);
+    const { optional } = appSecrets(context);
+    // An optional key may be left out or empty: it is the app's say, in the example or `env.optional`, that nothing needs it.
+    const missing = exampleKeys.filter((key) => !current.has(key) && !optional.has(key));
+    const placeholders = [...current.values()].filter((entry) => isUnfilledValue(entry.key, entry.value, optional)).map((entry) => entry.key);
     const exampleKeySet = new Set(exampleKeys);
     const extra = [...current.keys()].filter((key) => !exampleKeySet.has(key));
 
@@ -640,10 +711,9 @@ const runEnvDoctor = (context: EnvContext): EnvCommandResult => {
  */
 const resolveMintableKeys = async (context: EnvContext): Promise<string[]> => {
     const packages = await resolveSecretSources(context.cwd);
-    const mintable = mintableSecretKeysFor(packages);
-    const fromPackages = requiredSecrets(packages)
-        .map((entry) => entry.key)
-        .filter((key) => mintable.has(key));
+    const declared = appSecrets(context);
+    const mintable = new Set([...mintableSecretKeysFor(packages), ...declared.generate]);
+    const fromPackages = [...requiredSecrets(packages).map((entry) => entry.key), ...declared.required].filter((key) => mintable.has(key));
     // The same files deploy reads its required keys from: a named environment requires the bare file's keys too.
     const localFiles = context.devVariablesFile === DEV_VARS_FILE ? [context.devVariablesPath] : [join(context.cwd, DEV_VARS_FILE), context.devVariablesPath];
     const fromLocal = localFiles.flatMap((path) => [...loadDevVariables(path).keys()]).filter((key) => mintable.has(key));

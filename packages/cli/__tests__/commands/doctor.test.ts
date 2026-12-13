@@ -451,6 +451,26 @@ describe("runDoctor", () => {
         expect(result.findings.some((finding) => finding.level === "warn" && /AUTH_SECRET/u.test(finding.message))).toBe(true);
     });
 
+    it("does not warn about an empty optional .dev.vars secret, but still about a placeholder one", async () => {
+        expect.assertions(3);
+
+        seed(workdir, CLEAN_WRANGLER);
+        writeFileSync(
+            join(workdir, ".dev.vars.example"),
+            ["# lunora:optional", "SOMETHING_SECRET_PREVIOUS=", "", "# lunora:optional", "OTHER_SECRET_PREVIOUS=", ""].join("\n"),
+            "utf8",
+        );
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(workdir, ".dev.vars"), ['SOMETHING_SECRET_PREVIOUS=""', 'OTHER_SECRET_PREVIOUS="changeme"', ""].join("\n"), "utf8");
+
+        const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+        const unfilled = result.findings.find((finding) => finding.code === "dev-vars-missing-secret")?.message ?? "";
+
+        expect(unfilled).toContain("OTHER_SECRET_PREVIOUS");
+        expect(unfilled).not.toContain("SOMETHING_SECRET_PREVIOUS");
+        expect(result.code).toBe(0);
+    });
+
     it("counts a .dev.vars LUNORA_ADMIN_TOKEN as set", async () => {
         expect.assertions(2);
 
