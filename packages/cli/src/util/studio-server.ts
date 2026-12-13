@@ -27,7 +27,7 @@ import type { Duplex } from "node:stream";
 import { pipeline } from "node:stream";
 
 import type { CodegenOptions } from "@lunora/codegen";
-import { detectAgentRules, resolveLazyFunctions, resolveSchemaDirectory } from "@lunora/config";
+import { probeAgentRulesInstalled, resolveLazyFunctions, resolveSchemaDirectory } from "@lunora/config";
 import type { LocalEndpointHandler } from "@lunora/config/studio-host";
 import {
     ADVISOR_PROCEDURES_ENDPOINT,
@@ -194,7 +194,7 @@ export const startStudioServer = async (options: StudioServerOptions): Promise<S
     let assetsStamp = studioAssetsStamp(import.meta.url);
     // Re-rendered when `.dev.vars` changes, so a rotated admin token is never
     // served stale. Each `/` request costs a `stat`.
-    const currentDocument = createStudioDocumentCache(options.cwd, () =>
+    const currentDocument = createStudioDocumentCache(options.cwd, async () =>
         Buffer.from(
             renderStudioHtml({
                 // The admin token grants full read/write over the local worker. Only embed
@@ -204,7 +204,7 @@ export const startStudioServer = async (options: StudioServerOptions): Promise<S
                 advisorProcedures: isLoopback,
                 basePath: "/",
                 dataEditable: isLoopback,
-                rulesInstalled: detectAgentRules(options.cwd).installed,
+                rulesInstalled: await probeAgentRulesInstalled(options.cwd),
                 runAsIdentity: isLoopback,
                 schemaEditable: isLoopback,
                 scriptSrc: "/studio.js",
@@ -308,7 +308,7 @@ export const startStudioServer = async (options: StudioServerOptions): Promise<S
     };
 
     // Render up front, so a document that cannot render fails the server's start rather than its first request.
-    currentDocument();
+    await currentDocument();
 
     const server: Server = createServer((request, response) => {
         const pathname = requestPathname(request.url ?? "/");

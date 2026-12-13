@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import { detectAgentRules } from "../agent-rules";
+import { probeAgentRulesInstalled } from "../agent-rules";
 import { resolveAdminToken } from "./admin-token";
 import { ADVISOR_PROCEDURES_ENDPOINT, handleAdvisorProceduresRequest } from "./advisor-procedures-handler";
 import { sendStudioAsset, sendStudioDocument } from "./asset-cache";
@@ -102,7 +102,7 @@ const createStudioMiddleware = (options: StudioMiddlewareOptions): ((request: In
 
     // The basepath is fixed, but the admin token the document embeds is not, so
     // the cache re-renders it when `.dev.vars` changes.
-    const currentDocument = createStudioDocumentCache(projectRoot, () =>
+    const currentDocument = createStudioDocumentCache(projectRoot, async () =>
         renderStudioHtml({
             adminToken: resolveAdminToken(projectRoot),
             advisorProcedures: true,
@@ -111,7 +111,7 @@ const createStudioMiddleware = (options: StudioMiddlewareOptions): ((request: In
             // developer owns the data — let them edit rows, run-as a user, and edit
             // the schema by default.
             dataEditable: true,
-            rulesInstalled: detectAgentRules(projectRoot).installed,
+            rulesInstalled: await probeAgentRulesInstalled(projectRoot),
             runAsIdentity: true,
             schemaEditable: true,
             scriptSrc: STUDIO_SCRIPT_PATH,

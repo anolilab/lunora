@@ -1884,6 +1884,12 @@ const planDevVariablesScaffold: (input: {
 const planToolchainInvocation: (driver: DeployDriver, projectRoot: string, purpose: ProjectionPurpose, build: (configPath: string | undefined) => ToolchainCommand) => ToolchainInvocation;
 ```
 
+### `probeAgentRulesInstalled` (const)
+
+```ts
+const probeAgentRulesInstalled: (projectRoot: string) => Promise<boolean>;
+```
+
 ### `probeCelldToolchain` (const)
 
 ```ts
@@ -4111,7 +4117,7 @@ const consumeStudioWrite: (path: string, now?: number) => boolean;
 ### `createStudioDocumentCache` (const)
 
 ```ts
-const createStudioDocumentCache: <T>(root: string, render: () => T) => (() => T);
+const createStudioDocumentCache: <T>(root: string, render: () => Promise<T>) => (() => Promise<T>);
 ```
 
 ### `createStudioMiddleware` (const)
@@ -4225,7 +4231,7 @@ const sendStudioAsset: (request: IncomingMessage, response: ServerResponse, body
 ### `sendStudioDocument` (const)
 
 ```ts
-const sendStudioDocument: (response: ServerResponse, body: Buffer | string) => void;
+const sendStudioDocument: (response: ServerResponse, document: Promise<Buffer | string>) => void;
 ```
 
 ### `serveJsonHandler` (const)

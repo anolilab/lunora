@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AGENT_RULES_DIR, AGENT_RULES_HINT_ENV, claimAgentRulesHint, detectAgentRules, LUNORA_SKILL_NAMES } from "../src/agent-rules";
+import { AGENT_RULES_DIR, AGENT_RULES_HINT_ENV, claimAgentRulesHint, detectAgentRules, LUNORA_SKILL_NAMES, probeAgentRulesInstalled } from "../src/agent-rules";
 
 // Permission bits do not stop a root test runner, so a refused read is injected per path.
 const unreadable = vi.hoisted(() => new Set<string>());
@@ -137,6 +137,41 @@ describe("detectAgentRules", () => {
         expect(status.installed).toBe(false);
         expect(status.present).not.toContain("lunora");
         expect(status.missing).toContain("lunora");
+    });
+});
+
+describe(probeAgentRulesInstalled, () => {
+    beforeEach(() => {
+        workdir = mkdtempSync(join(tmpdir(), "lunora-agent-rules-"));
+    });
+
+    afterEach(() => {
+        rmSync(workdir, { force: true, recursive: true });
+    });
+
+    it("reports the router skill installed only when its SKILL.md is a file", async () => {
+        expect.assertions(3);
+
+        await expect(probeAgentRulesInstalled(workdir)).resolves.toBe(false);
+
+        mkdirSync(join(workdir, AGENT_RULES_DIR, "lunora", "SKILL.md"), { recursive: true });
+
+        await expect(probeAgentRulesInstalled(workdir)).resolves.toBe(false);
+
+        rmSync(join(workdir, AGENT_RULES_DIR, "lunora"), { recursive: true });
+        installSkill("lunora");
+
+        await expect(probeAgentRulesInstalled(workdir)).resolves.toBe(true);
+    });
+
+    it("leaves the synchronous filesystem calls alone", async () => {
+        expect.assertions(1);
+
+        installSkill("lunora");
+        // A path the sync probe may not open: only an async probe still finds the file.
+        unreadable.add(join(workdir, AGENT_RULES_DIR, "lunora", "SKILL.md"));
+
+        await expect(probeAgentRulesInstalled(workdir)).resolves.toBe(true);
     });
 });
 

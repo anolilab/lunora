@@ -9,21 +9,30 @@ import { devVariablesStamp } from "./admin-token";
  * Every call costs one `stat` ({@link devVariablesStamp}); `render` runs on the
  * first call and again only after the stamp moves. The stamp is taken before
  * `render` reads the file, so a write landing between the two is seen as a
- * change on the next call rather than cached under the newer stamp.
+ * change on the next call rather than cached under the newer stamp. Requests
+ * arriving during a render share it, and a render that fails is not kept, so the
+ * next request tries again.
  */
-const createStudioDocumentCache = <T>(root: string, render: () => T): (() => T) => {
-    let document: { value: T } | undefined;
+const createStudioDocumentCache = <T>(root: string, render: () => Promise<T>): (() => Promise<T>) => {
+    let document: Promise<T> | undefined;
     let documentStamp: string | undefined;
 
-    return (): T => {
+    return (): Promise<T> => {
         const stamp = devVariablesStamp(root);
 
         if (document === undefined || stamp !== documentStamp) {
+            const rendering = render();
+
             documentStamp = stamp;
-            document = { value: render() };
+            document = rendering;
+            rendering.catch(() => {
+                if (document === rendering) {
+                    document = undefined;
+                }
+            });
         }
 
-        return document.value;
+        return document;
     };
 };
 
