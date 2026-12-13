@@ -2307,21 +2307,31 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 // NOT_IMPLEMENTED reaches the topic it names, and is kept for the listeners that join it later. A frame
 // from a socket a newer attach or a detach has replaced reaches nobody and is not kept: the listeners
 // registered now belong to the replacement (readUnder is the attach generation the frame was read
-// under: the frame is decoded outside c.mu). No other id-less error is a whisper verdict. Caller
-// holds c.mu.
+// under: the frame is decoded outside c.mu). No other id-less error is a whisper verdict. Each handler
+// runs only if its listener is still registered when its turn comes, since an earlier handler may have
+// removed it. Caller holds c.mu.
 func (c *Client) whisperRefusedLocked(topic any, refusal SubscriptionError, readUnder int) []ErrorHandler {
 	if readUnder != c.attachGeneration {
 		return nil
 	}
 
-	var listeners []whisperListener
+	var handlers []ErrorHandler
+
+	add := func(name string, entries []whisperListener) {
+		for _, entry := range entries {
+			if entry.onError != nil {
+				handlers = append(handlers, c.whisperOnErrorWhileListening(name, entry.id, entry.onError))
+			}
+		}
+	}
 
 	if refusal.Code == "TOO_MANY_WHISPER_TOPICS" {
-		for _, entries := range c.whispers {
-			listeners = append(listeners, entries...)
+		for name, entries := range c.whispers {
+			add(name, entries)
 		}
 	} else if name, ok := topic.(string); ok && refusal.Code == "NOT_IMPLEMENTED" {
-		listeners = c.whispers[name]
+		listeners := c.whispers[name]
+		add(name, listeners)
 
 		if len(listeners) > 0 {
 			if c.whisperRefusals == nil {
@@ -2332,15 +2342,29 @@ func (c *Client) whisperRefusedLocked(topic any, refusal SubscriptionError, read
 		}
 	}
 
-	handlers := make([]ErrorHandler, 0, len(listeners))
+	return handlers
+}
 
-	for _, entry := range listeners {
-		if entry.onError != nil {
-			handlers = append(handlers, entry.onError)
+// whisperOnErrorWhileListening wraps onError so it runs only while listener id is still on topic. The
+// check takes c.mu, so call the result without it.
+func (c *Client) whisperOnErrorWhileListening(topic string, id int, onError ErrorHandler) ErrorHandler {
+	return func(err SubscriptionError) {
+		c.mu.Lock()
+		listening := false
+
+		for _, entry := range c.whispers[topic] {
+			if entry.id == id {
+				listening = true
+
+				break
+			}
+		}
+		c.mu.Unlock()
+
+		if listening {
+			onError(err)
 		}
 	}
-
-	return handlers
 }
 
 // notifyWhisperRefused isolates one onError's panic. A refusal can reach every joined topic, so one

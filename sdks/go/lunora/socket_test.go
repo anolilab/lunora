@@ -675,6 +675,30 @@ func TestTheTopicCapRefusalReachesEveryTopicUntilItIsLeft(t *testing.T) {
 	}
 }
 
+// TestARefusalSkipsAListenerAnEarlierOnErrorRemoved pins that a refusal fanned out to several listeners
+// does not reach one that an earlier listener's onError removed before its turn.
+func TestARefusalSkipsAListenerAnEarlierOnErrorRemoved(t *testing.T) {
+	for _, code := range []string{"NOT_IMPLEMENTED", "TOO_MANY_WHISPER_TOPICS"} {
+		client := NewClient("https://app.example", nil)
+
+		var leaveSecond Unsubscribe
+
+		var secondErrors []string
+
+		client.WhisperSubscribe("cursors", func(any) {}, func(SubscriptionError) { leaveSecond() })
+		leaveSecond = client.WhisperSubscribe("cursors", func(any) {}, func(err SubscriptionError) { secondErrors = append(secondErrors, err.Code) })
+
+		frame := `{"error":{"code":"` + code + `","message":"refused"},"topic":"cursors","type":"error"}`
+		if _, err := client.HandleFrame([]byte(frame)); err != nil {
+			t.Fatalf("handle frame: %v", err)
+		}
+
+		if len(secondErrors) != 0 {
+			t.Errorf("%s: a listener removed before its turn got %v, want nothing", code, secondErrors)
+		}
+	}
+}
+
 // TestAPanickingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame pins that one topic's onError panicking
 // neither keeps the socket-wide cap refusal from another topic's onError nor escapes HandleFrame, so the
 // next frame is still handled.
