@@ -130,7 +130,9 @@ has been typechecked against them, not deployed. It runs none of the steps above
 `lunora prepare` first and build the framework client yourself. For an app with a
 client, the program also declares the Worker, so `alchemy deploy` deploys it too. To keep
 `lunora deploy` for the Worker, delete the `Worker` block and the queue consumers from the
-generated file first, so Alchemy provisions only D1/R2/queues. Never use it for a preview
+generated file first, and change its final `return { url: worker.url }`, so Alchemy provisions
+only D1/R2/queues. It reads the top level of `wrangler.jsonc` only, so resources under
+`env.<name>` are not translated. Never use it for a preview
 stage (it adopts production's resources by name). It does not create Vectorize metadata
 indexes (`lunora doctor` lists the commands) or run `lunora deploy --migrate`'s SQL and
 data migrations.

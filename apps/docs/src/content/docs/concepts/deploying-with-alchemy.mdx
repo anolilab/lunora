@@ -36,7 +36,9 @@ writeFileSync("alchemy.run.ts", source);
 console.log(unsupported.length === 0 ? "nothing dropped" : `not carried: ${unsupported.join(", ")}`);
 ```
 
-Pass the parsed config, not the object `readWranglerJsonc` returns.
+Pass the parsed config, not the object `readWranglerJsonc` returns. The translator reads the top level only: resources
+declared under `env.<name>` are not translated, and `env` appears in the list the script prints. If you deploy with
+`--env`, fold that environment's resources into the top level of the config you pass.
 
 ## Pick a shape
 
@@ -62,7 +64,7 @@ yourself:
 | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Codegen, schema-drift gate, binding reconcile, config validation | Run `lunora prepare` (and `lunora verify` for the type check) before `alchemy deploy`.                                                                               |
 | Client build and assets                                          | Not produced. Build first, or use the resources-only shape.                                                                                                          |
-| Secrets gate and secret upload                                   | Not carried. Set them with `lunora env push` once the Worker exists; see "Not verified".                                                                             |
+| Secrets gate and secret upload                                   | Not carried. See "Secrets" below.                                                                                                                                    |
 | Vectorize metadata indexes (`.vectorize({ metadata })`)          | Not created, so filters on those properties return nothing. `lunora doctor` lists the wrangler commands; run them after the index exists and before data migrations. |
 | Health check, `lunora link`, `--migrate`                         | Not run. See "Migrations after the deploy" below.                                                                                                                    |
 | Durable Object `migrations` tags                                 | Not emitted. See "Not verified" below.                                                                                                                               |
@@ -100,17 +102,20 @@ repeating the sequence is safe.
 ## Secrets
 
 The generated program carries no secrets, and the secrets gate that `lunora deploy` runs does not run, so nothing
-tells you a required one is missing. Upload them with `lunora env push --yes` once the Worker exists, and compare with
-`lunora env diff` before relying on a deploy. `lunora env` works through wrangler and its `--env` flag names a
-wrangler environment, not an Alchemy stage. The generated program names one Worker, so every stage of it addresses
-that same Worker and its secrets. Whether an Alchemy deploy of the Worker keeps secrets set this way is under "Not
-verified".
+tells you a required one is missing. Do not reach for `lunora env push` by default: with no `--env` it uploads the
+contents of `.dev.vars`, the file `lunora dev` reads, so a development API key or a localhost `AUTH_URL` would reach the
+live Worker. Read that file and `lunora env diff` first, or set each production value with `wrangler secret put <KEY>`
+(no `--env`), which targets the top-level Worker this program deploys. `--env <name>` names a wrangler environment, not
+an Alchemy stage. The generated program names one Worker, so every stage of it addresses that same Worker and its
+secrets. Whether an Alchemy deploy of the Worker keeps secrets set this way is under "Not verified".
 
 ## What the program cannot carry
 
 `wranglerToAlchemy` returns `unsupported`, the sections it dropped; the script above prints it, and `lunora cloud eject`
 prints it and puts it in the README. Read that list: an app that reads `CF_VERSION_METADATA`, `SEND_EMAIL` or a rate-limit binding
-loses it from the Worker the program deploys. R2 and D1 `jurisdiction` are carried into the resource, because a
+loses it from the Worker the program deploys. A D1 entry that has a `database_id` but no `database_name` is listed
+too: Alchemy adopts a database by its name, so without one the program looks for a database named after the binding.
+R2 and D1 `jurisdiction` are carried into the resource, because a
 resource's jurisdiction cannot change after it is created; create such a resource with the same jurisdiction
 before you adopt it.
 

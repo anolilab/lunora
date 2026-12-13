@@ -77,6 +77,21 @@ describe("wranglerToAlchemy", () => {
         expect(unsupported).toStrictEqual([]);
     });
 
+    it("reports a database that has an id but no name, since adoption matches the name", () => {
+        expect.assertions(2);
+
+        const { source, unsupported } = wranglerToAlchemy({
+            ...BASE,
+            d1_databases: [
+                { binding: "DB", database_id: "abc123" },
+                { binding: "NAMED", database_id: "def456", database_name: "named-db" },
+            ],
+        });
+
+        expect(unsupported).toStrictEqual([`d1_databases "DB" (has a database_id but no database_name, so Alchemy would look for a database named "DB")`]);
+        expect(source).toContain(`Cloudflare.D1.Database("DB", { name: "DB" })`);
+    });
+
     it("names the Alchemy version pair the program runs on", () => {
         expect.assertions(2);
 

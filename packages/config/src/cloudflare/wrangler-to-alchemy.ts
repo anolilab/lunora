@@ -247,6 +247,14 @@ const emitProvisioned = (config: WranglerConfigShape, out: Emission): Map<string
     // A jurisdiction cannot change after creation, and an R2 bucket name is unique only within
     // its jurisdiction, so leaving it out would create (or adopt) the wrong resource.
     for (const d1 of config.d1_databases ?? []) {
+        // Adoption matches the physical name, which wrangler only records here as `database_name`. Without it the binding
+        // name stands in, and a database named differently would be created next to the real one or the wrong one adopted.
+        if (d1.database_name === undefined && d1.database_id !== undefined && d1.binding !== undefined) {
+            out.unsupported.push(
+                `d1_databases "${d1.binding}" (has a database_id but no database_name, so Alchemy would look for a database named "${d1.binding}")`,
+            );
+        }
+
         declare(d1.binding, "D1.Database", `{ name: ${literal(d1.database_name ?? d1.binding)}${jurisdictionProp(d1.jurisdiction)} }`);
     }
 
