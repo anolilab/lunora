@@ -164,13 +164,18 @@ describe(runEject, () => {
         expect(readme).not.toContain("--jurisdiction=eu; touch pwned");
     });
 
-    it("lists the create commands for resources declared only under an environment", async () => {
+    it("lists the create commands for resources declared only under an environment, one per namespace", async () => {
         expect.assertions(3);
 
         const written = new Map<string, string>();
         const project: Record<string, unknown> & WranglerConfigShape = {
             ...PROJECT,
-            env: { production: { r2_buckets: [{ binding: "VAULT", bucket_name: "acme-vault", jurisdiction: "eu" }] } },
+            env: {
+                production: {
+                    kv_namespaces: [{ binding: "CACHE", id: "kv-production" }],
+                    r2_buckets: [{ binding: "VAULT", bucket_name: "acme-vault", jurisdiction: "eu" }],
+                },
+            },
         };
 
         await runEject(fakePorts(written, { project: { config: project, configDirectory: ".." } }));
@@ -178,9 +183,28 @@ describe(runEject, () => {
         const readme = written.get("README.md") ?? "";
 
         expect(readme).toContain("wrangler r2 bucket create acme-vault --jurisdiction=eu");
-        // Declared at the top level too, so it is listed once.
-        expect(readme.split("wrangler r2 bucket create acme-uploads").length - 1).toBe(1);
+        // PROJECT also binds a `CACHE` namespace, but it is a different one, so the command appears twice.
+        expect(readme.split("wrangler kv namespace create CACHE").length - 1).toBe(2);
         expect(readme).toContain("wrangler queues create jobs");
+    });
+
+    it("quotes resource names with shell syntax and skips malformed entries instead of failing after writing", async () => {
+        expect.assertions(3);
+
+        const written = new Map<string, string>();
+        // What a hand-edited wrangler.jsonc can hold, which the config type does not.
+        const hostile = JSON.parse(
+            '{"r2_buckets":[{"binding":"A","bucket_name":"a; touch pwned"}],"env":{"staging":{"r2_buckets":[null,"x",{"binding":"B","bucket_name":"b"}]}}}',
+        ) as WranglerConfigShape;
+        const project: Record<string, unknown> & WranglerConfigShape = { ...PROJECT, ...hostile };
+
+        await runEject(fakePorts(written, { project: { config: project, configDirectory: ".." } }));
+
+        const readme = written.get("README.md") ?? "";
+
+        expect(readme).toContain("wrangler r2 bucket create 'a; touch pwned'");
+        expect(readme).not.toContain("bucket create a; touch pwned");
+        expect(readme).toContain("wrangler r2 bucket create b");
     });
 
     it("rejects a jurisdiction that is not a string before fetching or writing anything", async () => {

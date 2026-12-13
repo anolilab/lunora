@@ -36,11 +36,9 @@ writeFileSync("alchemy.run.ts", source);
 console.log(unsupported.length === 0 ? "nothing dropped" : `not carried: ${unsupported.join(", ")}`);
 ```
 
-Pass the parsed config, not the object `readWranglerJsonc` returns. The translator reads the top level only: resources
-declared under `env.<name>` are not translated, and `env` appears in the list the script prints. If you deploy with
-`--env`, pass the config that environment resolves to: the top level with `env.<name>` laid over it, including the Worker
-`name` wrangler deploys that environment under. Passing only the resources would make the program deploy the base Worker
-with the environment's bindings.
+Pass the parsed config, not the object `readWranglerJsonc` returns. The translator reads the top level only. Resources
+declared under `env.<name>` are not translated, and `env` appears in the list the script prints, so generating a program
+for a named wrangler environment is not supported: the program is always for the top-level Worker.
 
 ## Pick a shape
 
@@ -64,14 +62,14 @@ app, and run the steps below first.
 `lunora deploy` does more than call `wrangler deploy`. The generated program does none of these, so run them
 yourself:
 
-| `lunora deploy` step                                             | With the generated program                                                                                                                                           |
-| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Codegen, schema-drift gate, binding reconcile, config validation | Run `lunora prepare` (and `lunora verify` for the type check) before `alchemy deploy`.                                                                               |
-| Client build and assets                                          | Not produced, and the program configures no assets for a built client. Use the resources-only shape for an app with a client.                                        |
-| Secrets gate and secret upload                                   | Not carried. See "Secrets" below.                                                                                                                                    |
-| Vectorize metadata indexes (`.vectorize({ metadata })`)          | Not created, so filters on those properties return nothing. `lunora doctor` lists the wrangler commands; run them after the index exists and before data migrations. |
-| Health check, `lunora link`, `--migrate`                         | Not run. See "Migrations after the deploy" below.                                                                                                                    |
-| Durable Object `migrations` tags                                 | Not emitted. See "Not verified" below.                                                                                                                               |
+| `lunora deploy` step                                             | With the generated program                                                                                                                                                                 |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Codegen, schema-drift gate, binding reconcile, config validation | Run `lunora prepare` (and `lunora verify` for the type check) before `alchemy deploy`.                                                                                                     |
+| Client build and assets                                          | Not produced. The program only points the Worker at the `assets.directory` your config names, so a built client has to exist there. Use the resources-only shape for an app with a client. |
+| Secrets gate and secret upload                                   | Not carried. See "Secrets" below.                                                                                                                                                          |
+| Vectorize metadata indexes (`.vectorize({ metadata })`)          | Not created, so filters on those properties return nothing. `lunora doctor` lists the wrangler commands; run them after the index exists and before data migrations.                       |
+| Health check, `lunora link`, `--migrate`                         | Not run. See "Migrations after the deploy" below.                                                                                                                                          |
+| Durable Object `migrations` tags                                 | Not emitted. See "Not verified" below.                                                                                                                                                     |
 
 Two things about `lunora prepare` matter here:
 

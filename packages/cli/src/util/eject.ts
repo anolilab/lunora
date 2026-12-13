@@ -108,20 +108,23 @@ const verifiedSnapshot = (snapshot: ReadableStream<Uint8Array>): ReadableStream<
     );
 };
 
-const PLAIN_TOKEN = /^[\w-]+$/u;
+const isObject = (value: unknown): value is object => typeof value === "object" && value !== null;
+
+const PLAIN_TOKEN = /^[\w.-]*$/u;
 
 /**
- * A jurisdiction cannot be changed after the resource exists, so the create command has to carry it. The value comes
- * from a config file and lands in a command the reader pastes into a shell, so anything but a plain token is quoted
- * to stay one literal argument; wrangler then rejects it rather than the shell running it.
+ * A value from the config file that lands in a command the reader pastes into a shell. Anything but a plain token is
+ * quoted to stay one literal argument, so wrangler rejects it rather than the shell running it. `String` because the
+ * config is hand-edited JSONC and the type is only a hope.
  */
-const jurisdictionFlag = (jurisdiction: string | undefined): string => {
-    if (jurisdiction === undefined) {
-        return "";
-    }
+const shellArgument = (value: unknown): string => {
+    const text = String(value);
 
-    return PLAIN_TOKEN.test(jurisdiction) ? ` --jurisdiction=${jurisdiction}` : ` --jurisdiction='${jurisdiction.replaceAll("'", String.raw`'\''`)}'`;
+    return PLAIN_TOKEN.test(text) ? text : `'${text.replaceAll("'", String.raw`'\''`)}'`;
 };
+
+/** A jurisdiction cannot be changed after the resource exists, so the create command has to carry it. */
+const jurisdictionFlag = (jurisdiction: string | undefined): string => (jurisdiction === undefined ? "" : ` --jurisdiction=${shellArgument(jurisdiction)}`);
 
 /**
  * The config is hand-edited JSONC, so a `jurisdiction` can be any JSON value. A scalar that is not a string would be
@@ -134,7 +137,7 @@ const assertSectionJurisdictions = (config: Record<string, unknown>, prefix: str
         const entries = config[section];
 
         for (const [index, entry] of (Array.isArray(entries) ? entries : []).entries()) {
-            const jurisdiction = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>)["jurisdiction"] : undefined;
+            const jurisdiction = isObject(entry) ? (entry as Record<string, unknown>)["jurisdiction"] : undefined;
 
             if (jurisdiction !== undefined && typeof jurisdiction !== "string") {
                 throw new TypeError(`${prefix}${section}[${String(index)}].jurisdiction must be a string, got ${JSON.stringify(jurisdiction)}`);
@@ -148,9 +151,11 @@ const assertJurisdictionsAreStrings = (config: Record<string, unknown>): void =>
 
     const environments = config["env"];
 
-    if (typeof environments === "object" && environments !== null) {
-        for (const [name, environment] of Object.entries(environments as Record<string, Record<string, unknown>>)) {
-            assertSectionJurisdictions(environment, `env.${name}.`);
+    if (isObject(environments)) {
+        for (const [name, environment] of Object.entries(environments)) {
+            if (isObject(environment)) {
+                assertSectionJurisdictions(environment as Record<string, unknown>, `env.${name}.`);
+            }
         }
     }
 };
@@ -164,14 +169,14 @@ const assertJurisdictionsAreStrings = (config: Record<string, unknown>): void =>
 /** Per section: the id field, the preview id to drop, and the command that mints a new id. */
 const ID_PLACEHOLDERS: ReadonlyArray<{ command: (entry: Record<string, string | undefined>) => string; drop?: string; idKey: string; section: string }> = [
     {
-        command: (d1) => `wrangler d1 create ${d1["database_name"] ?? d1["binding"] ?? ""}${jurisdictionFlag(d1["jurisdiction"])}`,
+        command: (d1) => `wrangler d1 create ${shellArgument(d1["database_name"] ?? d1["binding"] ?? "")}${jurisdictionFlag(d1["jurisdiction"])}`,
         drop: "preview_database_id",
         idKey: "database_id",
         section: "d1_databases",
     },
-    { command: (kv) => `wrangler kv namespace create ${kv["binding"] ?? ""}`, drop: "preview_id", idKey: "id", section: "kv_namespaces" },
+    { command: (kv) => `wrangler kv namespace create ${shellArgument(kv["binding"] ?? "")}`, drop: "preview_id", idKey: "id", section: "kv_namespaces" },
     {
-        command: (hyperdrive) => `wrangler hyperdrive create ${hyperdrive["binding"] ?? ""} --connection-string=<your database url>`,
+        command: (hyperdrive) => `wrangler hyperdrive create ${shellArgument(hyperdrive["binding"] ?? "")} --connection-string=<your database url>`,
         idKey: "id",
         section: "hyperdrive",
     },
@@ -225,28 +230,40 @@ const rebasePaths = (config: WranglerConfigShape, configDirectory: string): Wran
     };
 };
 
+/** The entries of a hand-edited list that are objects: a `null` or a string in one would otherwise throw mid-write. */
+const entriesOf = <T extends object>(list: ReadonlyArray<T | null | undefined> | undefined): T[] =>
+    Array.isArray(list) ? list.filter((entry): entry is T => isObject(entry)) : [];
+
 /** One `wrangler … create` line per resource the BYO account needs before `wrangler deploy`. */
 const createCommandsFor = (config: WranglerConfigShape): string[] => [
-    ...(config.d1_databases ?? []).map((d1) => `wrangler d1 create ${d1.database_name ?? d1.binding ?? ""}${jurisdictionFlag(d1.jurisdiction)}`),
-    ...(config.kv_namespaces ?? []).map((kv) => `wrangler kv namespace create ${kv.binding ?? ""}`),
-    ...(config.r2_buckets ?? []).map((r2) => `wrangler r2 bucket create ${r2.bucket_name ?? r2.binding ?? ""}${jurisdictionFlag(r2.jurisdiction)}`),
-    ...[...new Set([...(config.queues?.producers ?? []), ...(config.queues?.consumers ?? [])].map((queue) => queue.queue))]
+    ...entriesOf(config.d1_databases).map(
+        (d1) => `wrangler d1 create ${shellArgument(d1.database_name ?? d1.binding ?? "")}${jurisdictionFlag(d1.jurisdiction)}`,
+    ),
+    ...entriesOf(config.kv_namespaces).map((kv) => `wrangler kv namespace create ${shellArgument(kv.binding ?? "")}`),
+    ...entriesOf(config.r2_buckets).map(
+        (r2) => `wrangler r2 bucket create ${shellArgument(r2.bucket_name ?? r2.binding ?? "")}${jurisdictionFlag(r2.jurisdiction)}`,
+    ),
+    ...[...new Set([...entriesOf(config.queues?.producers), ...entriesOf(config.queues?.consumers)].map((queue) => queue.queue))]
         .filter((queue): queue is string => queue !== undefined)
-        .map((queue) => `wrangler queues create ${queue}`),
-    ...(config.vectorize ?? []).map((index) => `wrangler vectorize create ${index.index_name ?? index.binding ?? ""} --dimensions=<n> --metric=cosine`),
-    ...(config.hyperdrive ?? []).map((hyperdrive) => `wrangler hyperdrive create ${hyperdrive.binding ?? ""} --connection-string=<your database url>`),
+        .map((queue) => `wrangler queues create ${shellArgument(queue)}`),
+    ...entriesOf(config.vectorize).map(
+        (index) => `wrangler vectorize create ${shellArgument(index.index_name ?? index.binding ?? "")} --dimensions=<n> --metric=cosine`,
+    ),
+    ...entriesOf(config.hyperdrive).map(
+        (hyperdrive) => `wrangler hyperdrive create ${shellArgument(hyperdrive.binding ?? "")} --connection-string=<your database url>`,
+    ),
 ];
 
 /**
  * The top level and every wrangler environment: a bucket or queue declared only under `env` has no id placeholder in
- * the ejected config to carry its command, so the README is the only place it appears. The same name repeated across
- * environments is one command.
+ * the ejected config to carry its command, so the README is the only place it appears. Each section keeps its own
+ * commands: two environments that both call a KV binding `CACHE` have two namespaces, so identical lines are not merged.
  */
 const createCommands = (config: WranglerConfigShape): string[] => {
     const environments = (config as { env?: unknown }).env;
-    const named = typeof environments === "object" && environments !== null ? (Object.values(environments) as WranglerConfigShape[]) : [];
+    const named = isObject(environments) ? Object.values(environments).filter((environment): environment is WranglerConfigShape => isObject(environment)) : [];
 
-    return [...new Set([config, ...named].flatMap((section) => createCommandsFor(section)))];
+    return [config, ...named].flatMap((section) => createCommandsFor(section));
 };
 
 const README = (target: EjectTarget, config: WranglerConfigShape, unsupported: ReadonlyArray<string>, outputDirectory: string): string => {
