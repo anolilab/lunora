@@ -1498,19 +1498,37 @@ public final class LunoraClient {
     /// later. A frame from a socket a newer attach or a detach has replaced reaches nobody and is
     /// not kept: the listeners registered now belong to the replacement (`readUnder` is the
     /// attachment it was read under, nil for the attached socket's). No other id-less error is a
-    /// whisper verdict. Caller holds the lock.
+    /// whisper verdict. Each handler runs only if its listener is still registered when its turn
+    /// comes, since an earlier handler may have removed it. Caller holds the lock.
     private func whisperRefusedLocked(topic: Any?, error: LunoraSubscriptionError, readUnder: Int?) -> [(LunoraSubscriptionError) -> Void] {
         guard readUnder == nil || readUnder == socketAttachment else { return [] }
 
         if error.code == "TOO_MANY_WHISPER_TOPICS" {
-            return whispers.values.flatMap { $0.compactMap { $0.onError } }
+            return whispers.flatMap { topic, listeners in whisperOnErrorsWhileListening(topic, listeners) }
         }
 
         guard error.code == "NOT_IMPLEMENTED", let topic = topic as? String, let listeners = whispers[topic] else { return [] }
 
         whisperRefusals[topic] = (socketAttachment, error)
 
-        return listeners.compactMap { $0.onError }
+        return whisperOnErrorsWhileListening(topic, listeners)
+    }
+
+    /// Wraps each listener's `onError` so it runs only while that listener is still on `topic`.
+    /// The check takes the lock, so call the results without it.
+    private func whisperOnErrorsWhileListening(
+        _ topic: String,
+        _ listeners: [(id: Int, listener: (Any) -> Void, onError: ((LunoraSubscriptionError) -> Void)?)]
+    ) -> [(LunoraSubscriptionError) -> Void] {
+        listeners.compactMap { entry in
+            guard let onError = entry.onError else { return nil }
+
+            return { [weak self] error in
+                guard let self, self.withLock({ self.whispers[topic]?.contains { $0.id == entry.id } == true }) else { return }
+
+                onError(error)
+            }
+        }
     }
 
     // MARK: - Inbound frames

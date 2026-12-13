@@ -367,6 +367,21 @@ extension ConformanceTests {
         XCTAssertEqual(lateErrors, ["TOO_MANY_WHISPER_TOPICS"], "neither code is kept for a later listener")
     }
 
+    func testARefusalSkipsAListenerAnEarlierOnErrorRemoved() throws {
+        for code in ["NOT_IMPLEMENTED", "TOO_MANY_WHISPER_TOPICS"] {
+            let client = LunoraClient(url: "https://app.example")
+            var secondErrors: [String?] = []
+            var leaveSecond: LunoraUnsubscribe?
+            let ignore: (Any) -> Void = { _ in }
+
+            _ = client.whisperSubscribe("cursors", ignore) { _ in leaveSecond?() }
+            leaveSecond = client.whisperSubscribe("cursors", ignore) { secondErrors.append($0.code) }
+            client.handleFrame(#"{"error":{"code":"\#(code)","message":"refused"},"topic":"cursors","type":"error"}"#)
+
+            XCTAssertTrue(secondErrors.isEmpty, "\(code): a listener removed before its turn got \(secondErrors)")
+        }
+    }
+
     func testTheTopicCapRefusalReachesEveryTopicUntilItIsLeft() throws {
         let client = LunoraClient(url: "https://app.example")
         var cursorErrors: [String?] = []
