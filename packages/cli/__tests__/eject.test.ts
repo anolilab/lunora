@@ -164,6 +164,30 @@ describe(runEject, () => {
         expect(readme).not.toContain("--jurisdiction=eu; touch pwned");
     });
 
+    it("rejects a jurisdiction that is not a string before fetching or writing anything", async () => {
+        expect.assertions(4);
+
+        // What a hand-edited wrangler.jsonc can hold, which the config type does not.
+        const topLevel = JSON.parse('{"r2_buckets":[{"binding":"UPLOADS","bucket_name":"u","jurisdiction":null}]}') as WranglerConfigShape;
+        const inEnvironment = JSON.parse('{"env":{"staging":{"d1_databases":[{"binding":"DB","jurisdiction":5}]}}}') as WranglerConfigShape;
+        const written = new Map<string, string>();
+        let fetched = false;
+        const ports = (config: WranglerConfigShape): EjectPorts =>
+            fakePorts(written, {
+                fetchPackage: () => {
+                    fetched = true;
+
+                    return Promise.resolve({ ...target, snapshot: streamOf(SNAPSHOT) });
+                },
+                project: { config, configDirectory: ".." },
+            });
+
+        await expect(runEject(ports(topLevel))).rejects.toThrow("r2_buckets[0].jurisdiction must be a string, got null");
+        await expect(runEject(ports(inEnvironment))).rejects.toThrow("env.staging.d1_databases[0].jurisdiction must be a string, got 5");
+        expect(written.size).toBe(0);
+        expect(fetched).toBe(false);
+    });
+
     it("reports what the Alchemy program cannot carry, in the result and the README", async () => {
         expect.assertions(2);
 

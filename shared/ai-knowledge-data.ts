@@ -264,6 +264,7 @@ export const DOC_TOPICS: ReadonlyArray<{
     },
     {
         headings: [
+            "Generating the program",
             "Pick a shape",
             "What the full program skips",
             "Migrations after the deploy",

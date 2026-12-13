@@ -124,6 +124,38 @@ const jurisdictionFlag = (jurisdiction: string | undefined): string => {
 };
 
 /**
+ * The config is hand-edited JSONC, so a `jurisdiction` can be any JSON value. A scalar that is not a string would be
+ * written into the create commands and the program as a flag wrangler rejects (`--jurisdiction=null`), and an object
+ * would throw inside {@link jurisdictionFlag} while the output is being written, so both are rejected here, naming
+ * where they are.
+ */
+const assertSectionJurisdictions = (config: Record<string, unknown>, prefix: string): void => {
+    for (const section of ["d1_databases", "r2_buckets"]) {
+        const entries = config[section];
+
+        for (const [index, entry] of (Array.isArray(entries) ? entries : []).entries()) {
+            const jurisdiction = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>)["jurisdiction"] : undefined;
+
+            if (jurisdiction !== undefined && typeof jurisdiction !== "string") {
+                throw new TypeError(`${prefix}${section}[${String(index)}].jurisdiction must be a string, got ${JSON.stringify(jurisdiction)}`);
+            }
+        }
+    }
+};
+
+const assertJurisdictionsAreStrings = (config: Record<string, unknown>): void => {
+    assertSectionJurisdictions(config, "");
+
+    const environments = config["env"];
+
+    if (typeof environments === "object" && environments !== null) {
+        for (const [name, environment] of Object.entries(environments as Record<string, Record<string, unknown>>)) {
+            assertSectionJurisdictions(environment, `env.${name}.`);
+        }
+    }
+};
+
+/**
  * Replace the ids that name resources in the account the config was written for
  * — they mean nothing in the account being ejected to — with the command that
  * creates the replacement. Names (buckets, queues, database names) carry over:
@@ -285,6 +317,9 @@ interface EjectResult {
  * someone to mistake for a complete backup.
  */
 const runEject = async (ports: EjectPorts): Promise<EjectResult> => {
+    // Before the fetch and every write: a value that only fails once the README is built would leave the other files behind.
+    assertJurisdictionsAreStrings(ports.project.config as Record<string, unknown>);
+
     const { snapshot, ...target } = await ports.fetchPackage();
     const config = byoConfig(ports.project.config, target);
     // Alchemy resolves paths against the working directory, which the README
