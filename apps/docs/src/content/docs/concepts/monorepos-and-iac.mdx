@@ -235,7 +235,9 @@ through `AdoptPolicy.adopt(true)` (the in-program `alchemy deploy --adopt`), so
 resources wrangler already created are adopted, never re-created. KV is adopted by
 title, which wrangler does not record — the emitted source marks where to set it.
 State defaults to `localState()` (`.alchemy/`). `unsupported` names the sections
-it could not carry (service bindings, Hyperdrive, …).
+it could not carry (service bindings, Hyperdrive, …). The program needs the pinned
+`alchemy@2.0.0-beta.88`, and it skips the `lunora deploy` gates: see
+[Deploying with Alchemy](/docs/concepts/deploying-with-alchemy).
 
 ### Handing the requirements to your IaC program
 

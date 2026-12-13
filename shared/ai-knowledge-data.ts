@@ -264,6 +264,21 @@ export const DOC_TOPICS: ReadonlyArray<{
     },
     {
         headings: [
+            "Generating the program",
+            "Pick a shape",
+            "What the full program skips",
+            "Migrations after the deploy",
+            "Secrets",
+            "What the program cannot carry",
+            "Previews",
+            "Not verified",
+        ],
+        id: "concepts/deploying-with-alchemy",
+        summary: "Provisioning a Lunora app's Cloudflare resources with Alchemy 2, either resources only or through the generated program, and which `lunora…",
+        title: "Deploying with Alchemy",
+    },
+    {
+        headings: [
             "How ids are minted",
             "Typing a reference with v.id",
             "Reading and following ids",

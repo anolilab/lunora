@@ -7,12 +7,13 @@ const BASE: WranglerConfigShape = { main: "src/server/index.ts", name: "my-app" 
 
 describe("wranglerToAlchemy", () => {
     it("emits an Alchemy 2 stack program for a config with no bindings", () => {
-        expect.assertions(5);
+        expect.assertions(6);
 
         const { source, unsupported } = wranglerToAlchemy(BASE);
 
-        expect(source).toContain(`import { AdoptPolicy, localState, Stack } from "alchemy";`);
-        expect(source).toContain(`import * as Cloudflare from "alchemy/Cloudflare";`);
+        expect(source).toContain(`import { AdoptPolicy, Stack } from "alchemy";`);
+        expect(source).toContain(`import { localState } from "alchemy/State";`);
+        expect(source).toContain(`import * as Cloudflare from "@alchemy.run/cloudflare";`);
         expect(source).toContain(`    "my-app",\n    { providers: Cloudflare.providers(), state: localState() },`);
         expect(source).toContain(
             `const worker = yield* Cloudflare.Workers.Worker("Worker", {\n            name: "my-app",\n            main: "src/server/index.ts",\n        });`,
@@ -57,6 +58,77 @@ describe("wranglerToAlchemy", () => {
         expect(source).toContain(`Cloudflare.KV.Namespace("CACHE", { title: "CACHE" })`);
         expect(source).toMatch(/Adopted by title/u);
         expect(source).toContain("                FILES,\n");
+    });
+
+    it("carries a D1 and R2 jurisdiction, which cannot be changed once the resource exists", () => {
+        expect.assertions(3);
+
+        const { source, unsupported } = wranglerToAlchemy({
+            ...BASE,
+            d1_databases: [{ binding: "DB", database_name: "db", jurisdiction: "eu" }],
+            r2_buckets: [
+                { binding: "SHOTS", bucket_name: "shots", jurisdiction: "eu" },
+                { binding: "PLAIN", bucket_name: "plain" },
+            ],
+        });
+
+        expect(source).toContain(`Cloudflare.D1.Database("DB", { name: "db", jurisdiction: "eu" })`);
+        expect(source).toContain(`Cloudflare.R2.Bucket("SHOTS", { name: "shots", jurisdiction: "eu" })`);
+        expect(unsupported).toStrictEqual([]);
+    });
+
+    it("stops on a jurisdiction that is not a string rather than creating the resource in the default one", () => {
+        expect.assertions(2);
+
+        // What a hand-edited wrangler.jsonc can hold, which the config type does not.
+        const buckets = JSON.parse('{"r2_buckets":[{"binding":"SHOTS","bucket_name":"shots","jurisdiction":null}]}') as WranglerConfigShape;
+        const databases = JSON.parse('{"d1_databases":[{"binding":"DB","database_name":"db","jurisdiction":5}]}') as WranglerConfigShape;
+
+        expect(() => wranglerToAlchemy({ ...BASE, ...buckets })).toThrow('r2_buckets "SHOTS".jurisdiction must be a string, got null');
+        expect(() => wranglerToAlchemy({ ...BASE, ...databases })).toThrow('d1_databases "DB".jurisdiction must be a string, got 5');
+    });
+
+    it("reports a database that has a real id but no name, since adoption matches the name", () => {
+        expect.assertions(2);
+
+        const { source, unsupported } = wranglerToAlchemy({
+            ...BASE,
+            d1_databases: [
+                { binding: "DB", database_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d" },
+                { binding: "NAMED", database_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", database_name: "named-db" },
+                // Eject and `lunora init` leave a placeholder: no database exists yet, so there is nothing to mismatch.
+                { binding: "FRESH", database_id: "<create with: wrangler d1 create FRESH>" },
+            ],
+        });
+
+        expect(unsupported).toStrictEqual([`d1_databases "DB" (has a database_id but no database_name, so Alchemy would look for a database named "DB")`]);
+        expect(source).toContain(`Cloudflare.D1.Database("DB", { name: "DB" })`);
+    });
+
+    it("treats a blank database name as missing and keeps a multiline binding on one line", () => {
+        expect.assertions(3);
+
+        const { source, unsupported } = wranglerToAlchemy({
+            ...BASE,
+            d1_databases: [
+                { binding: "BLANK", database_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", database_name: "" },
+                { binding: "TWO\nLINES", database_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e" },
+            ],
+        });
+
+        expect(unsupported).toHaveLength(2);
+        expect(unsupported.some((entry) => entry.includes("\n"))).toBe(false);
+        expect(source).toContain(`Cloudflare.D1.Database("BLANK", { name: "BLANK" })`);
+    });
+
+    it("names the Alchemy version pair the program runs on", () => {
+        expect.assertions(3);
+
+        const { source } = wranglerToAlchemy(BASE);
+
+        expect(source).toContain("alchemy@2.0.0-beta.88");
+        expect(source).toContain("@alchemy.run/cloudflare@2.0.0-beta.88");
+        expect(source).toContain("effect@4.2.0");
     });
 
     it("binds the binding-only kinds as env descriptors", () => {

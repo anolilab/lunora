@@ -31,8 +31,11 @@
  *
  * Emitting text keeps this module pure and dependency-free. Alchemy is invoked
  * as a CLI against the generated file, so it only has to exist on the machine
- * that deploys (`alchemy@2.0.0-beta.79` with `effect@4.0.0-rc.117` is the
- * pinned pair the provision box runs).
+ * that deploys (`alchemy` and `@alchemy.run/cloudflare` at `2.0.0-beta.88`
+ * with `effect@4.2.0`: the pins the emitted header and the eject README name).
+ * The provision box pins its own, older pair; the Cloudflare provider moved
+ * out of `alchemy/Cloudflare` between the two, so the emitted imports follow
+ * the newer one.
  *
  * # Adoption, not re-creation
  *
@@ -75,7 +78,7 @@ interface WranglerConfigShape {
     browser?: { binding?: string };
     compatibility_date?: string;
     compatibility_flags?: ReadonlyArray<string>;
-    d1_databases?: ReadonlyArray<{ binding?: string; database_id?: string; database_name?: string }>;
+    d1_databases?: ReadonlyArray<{ binding?: string; database_id?: string; database_name?: string; jurisdiction?: string }>;
     durable_objects?: { bindings?: ReadonlyArray<WranglerDurableObjectBinding> };
     hyperdrive?: ReadonlyArray<{ binding?: string; id?: string }>;
     images?: { binding?: string };
@@ -86,7 +89,7 @@ interface WranglerConfigShape {
     name?: string;
     observability?: WranglerObservability;
     queues?: { consumers?: ReadonlyArray<WranglerQueueConsumer>; producers?: ReadonlyArray<{ binding?: string; queue?: string }> };
-    r2_buckets?: ReadonlyArray<{ binding?: string; bucket_name?: string }>;
+    r2_buckets?: ReadonlyArray<{ binding?: string; bucket_name?: string; jurisdiction?: string }>;
     tail_consumers?: ReadonlyArray<{ service?: string }>;
     triggers?: { crons?: ReadonlyArray<string> };
     vars?: Readonly<Record<string, unknown>>;
@@ -219,6 +222,25 @@ interface Emission {
     unsupported: string[];
 }
 
+/** A real D1 id. Eject and `lunora init` leave a `<create with: …>` placeholder there, which names no database yet. */
+const D1_DATABASE_ID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/iu;
+
+/**
+ * `wrangler.jsonc` is hand-edited, so the value is whatever JSON it holds. Dropping a malformed one would create the
+ * resource in the default jurisdiction, which cannot be changed afterwards, so it stops generation instead.
+ */
+const jurisdictionProp = (jurisdiction: unknown, resource: string): string => {
+    if (jurisdiction === undefined) {
+        return "";
+    }
+
+    if (typeof jurisdiction !== "string") {
+        throw new TypeError(`${resource}.jurisdiction must be a string, got ${JSON.stringify(jurisdiction)}`);
+    }
+
+    return `, jurisdiction: ${literal(jurisdiction)}`;
+};
+
 /** D1, R2, KV, Queue producers and Vectorize: declared by physical name so `read` adopts an existing one. */
 const emitProvisioned = (config: WranglerConfigShape, out: Emission): Map<string, string> => {
     const queueConsts = new Map<string, string>();
@@ -239,12 +261,34 @@ const emitProvisioned = (config: WranglerConfigShape, out: Emission): Map<string
         return name;
     };
 
+    // A jurisdiction cannot change after creation, and an R2 bucket name is unique only within
+    // its jurisdiction, so leaving it out would create (or adopt) the wrong resource.
     for (const d1 of config.d1_databases ?? []) {
-        declare(d1.binding, "D1.Database", `{ name: ${literal(d1.database_name ?? d1.binding)} }`);
+        // Adoption matches the physical name, which wrangler only records here as `database_name`. Without it (or with a
+        // blank one) the binding name stands in, and a database named differently would be created next to the real one
+        // or the wrong one adopted.
+        const named = d1.database_name !== undefined && d1.database_name !== "";
+
+        if (!named && D1_DATABASE_ID.test(String(d1.database_id)) && d1.binding !== undefined) {
+            // `JSON.stringify` keeps a hand-edited multiline binding on one line, since this lands in the eject README.
+            out.unsupported.push(
+                `d1_databases ${JSON.stringify(d1.binding)} (has a database_id but no database_name, so Alchemy would look for a database named ${JSON.stringify(d1.binding)})`,
+            );
+        }
+
+        declare(
+            d1.binding,
+            "D1.Database",
+            `{ name: ${literal(named ? d1.database_name : d1.binding)}${jurisdictionProp(d1.jurisdiction, `d1_databases ${JSON.stringify(d1.binding ?? "")}`)} }`,
+        );
     }
 
     for (const r2 of config.r2_buckets ?? []) {
-        declare(r2.binding, "R2.Bucket", `{ name: ${literal(r2.bucket_name ?? r2.binding)} }`);
+        declare(
+            r2.binding,
+            "R2.Bucket",
+            `{ name: ${literal(r2.bucket_name ?? r2.binding)}${jurisdictionProp(r2.jurisdiction, `r2_buckets ${JSON.stringify(r2.binding ?? "")}`)} }`,
+        );
     }
 
     for (const kv of config.kv_namespaces ?? []) {
@@ -561,13 +605,14 @@ const wranglerToAlchemy = (config: WranglerConfigShape): AlchemyTranslation => {
     const source = [
         "// GENERATED by @lunora/config from wrangler.jsonc — edit wrangler.jsonc and regenerate instead.",
         "//",
-        "// Deploy with Alchemy 2 (pinned: alchemy@2.0.0-beta.79, effect@4.0.0-rc.117):",
+        "// Deploy with Alchemy 2 (pinned: alchemy@2.0.0-beta.88, @alchemy.run/cloudflare@2.0.0-beta.88, effect@4.2.0):",
         "//   CLOUDFLARE_ACCOUNT_ID=… CLOUDFLARE_API_TOKEN=… npx alchemy deploy alchemy.run.ts --stage production",
         "// State is kept locally in .alchemy/ (localState); swap in Cloudflare.state() to keep it in your account.",
         "// Existing resources are adopted by name, never re-created (see AdoptPolicy.adopt below).",
         "",
-        `import { AdoptPolicy, localState, Stack } from "alchemy";`,
-        `import * as Cloudflare from "alchemy/Cloudflare";`,
+        `import { AdoptPolicy, Stack } from "alchemy";`,
+        `import { localState } from "alchemy/State";`,
+        `import * as Cloudflare from "@alchemy.run/cloudflare";`,
         `import { Effect } from "effect";`,
         "",
         "export default Stack(",

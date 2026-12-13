@@ -108,6 +108,61 @@ const verifiedSnapshot = (snapshot: ReadableStream<Uint8Array>): ReadableStream<
     );
 };
 
+const isObject = (value: unknown): value is object => typeof value === "object" && value !== null;
+
+const PLAIN_TOKEN = /^[\w.-]*$/u;
+
+/**
+ * A value from the config file that lands in a command the reader pastes into a shell. Anything but a plain token is
+ * quoted to stay one literal argument, so wrangler rejects it rather than the shell running it. The value is typed
+ * `unknown` because hand-edited JSONC need not hold a string there.
+ */
+const shellArgument = (value: unknown): string => {
+    const text = String(value);
+
+    return PLAIN_TOKEN.test(text) ? text : `'${text.replaceAll("'", String.raw`'\''`)}'`;
+};
+
+/** A jurisdiction cannot be changed after the resource exists, so the create command has to carry it. */
+const jurisdictionFlag = (jurisdiction: string | undefined): string => (jurisdiction === undefined ? "" : ` --jurisdiction=${shellArgument(jurisdiction)}`);
+
+/**
+ * The config is hand-edited JSONC, so a `jurisdiction` can be any JSON value. A scalar that is not a string would be
+ * written into the create commands and the program as a flag wrangler rejects (`--jurisdiction=null`), and an object
+ * would throw inside {@link jurisdictionFlag} while the output is being written, so both are rejected here, naming
+ * where they are.
+ */
+const assertSectionJurisdictions = (config: Record<string, unknown>, prefix: string): void => {
+    for (const section of ["d1_databases", "r2_buckets"]) {
+        const entries = config[section];
+
+        for (const [index, entry] of (Array.isArray(entries) ? entries : []).entries()) {
+            const jurisdiction = isObject(entry) ? (entry as Record<string, unknown>)["jurisdiction"] : undefined;
+
+            if (jurisdiction !== undefined && typeof jurisdiction !== "string") {
+                throw new TypeError(`${prefix}${section}[${String(index)}].jurisdiction must be a string, got ${JSON.stringify(jurisdiction)}`);
+            }
+        }
+    }
+};
+
+const assertJurisdictionsAreStrings = (config: Record<string, unknown>): void => {
+    assertSectionJurisdictions(config, "");
+
+    const environments = config["env"];
+
+    if (isObject(environments)) {
+        for (const [name, environment] of Object.entries(environments)) {
+            if (isObject(environment)) {
+                assertSectionJurisdictions(environment as Record<string, unknown>, `env.${name}.`);
+            }
+        }
+    }
+};
+
+/** A blank `database_name` falls back to the binding, as the Alchemy program does, so the command and the program name one database. */
+const databaseName = (name: string | undefined, binding: string | undefined): string => (name === undefined || name === "" ? (binding ?? "") : name);
+
 /**
  * Replace the ids that name resources in the account the config was written for
  * — they mean nothing in the account being ejected to — with the command that
@@ -117,14 +172,14 @@ const verifiedSnapshot = (snapshot: ReadableStream<Uint8Array>): ReadableStream<
 /** Per section: the id field, the preview id to drop, and the command that mints a new id. */
 const ID_PLACEHOLDERS: ReadonlyArray<{ command: (entry: Record<string, string | undefined>) => string; drop?: string; idKey: string; section: string }> = [
     {
-        command: (d1) => `wrangler d1 create ${d1["database_name"] ?? d1["binding"] ?? ""}`,
+        command: (d1) => `wrangler d1 create ${shellArgument(databaseName(d1["database_name"], d1["binding"]))}${jurisdictionFlag(d1["jurisdiction"])}`,
         drop: "preview_database_id",
         idKey: "database_id",
         section: "d1_databases",
     },
-    { command: (kv) => `wrangler kv namespace create ${kv["binding"] ?? ""}`, drop: "preview_id", idKey: "id", section: "kv_namespaces" },
+    { command: (kv) => `wrangler kv namespace create ${shellArgument(kv["binding"] ?? "")}`, drop: "preview_id", idKey: "id", section: "kv_namespaces" },
     {
-        command: (hyperdrive) => `wrangler hyperdrive create ${hyperdrive["binding"] ?? ""} --connection-string=<your database url>`,
+        command: (hyperdrive) => `wrangler hyperdrive create ${shellArgument(hyperdrive["binding"] ?? "")} --connection-string='<your database url>'`,
         idKey: "id",
         section: "hyperdrive",
     },
@@ -178,17 +233,58 @@ const rebasePaths = (config: WranglerConfigShape, configDirectory: string): Wran
     };
 };
 
-/** One `wrangler … create` line per resource the BYO account needs before `wrangler deploy`. */
-const createCommands = (config: WranglerConfigShape): string[] => [
-    ...(config.d1_databases ?? []).map((d1) => `wrangler d1 create ${d1.database_name ?? d1.binding ?? ""}`),
-    ...(config.kv_namespaces ?? []).map((kv) => `wrangler kv namespace create ${kv.binding ?? ""}`),
-    ...(config.r2_buckets ?? []).map((r2) => `wrangler r2 bucket create ${r2.bucket_name ?? r2.binding ?? ""}`),
-    ...[...new Set([...(config.queues?.producers ?? []), ...(config.queues?.consumers ?? [])].map((queue) => queue.queue))]
-        .filter((queue): queue is string => queue !== undefined)
-        .map((queue) => `wrangler queues create ${queue}`),
-    ...(config.vectorize ?? []).map((index) => `wrangler vectorize create ${index.index_name ?? index.binding ?? ""} --dimensions=<n> --metric=cosine`),
-    ...(config.hyperdrive ?? []).map((hyperdrive) => `wrangler hyperdrive create ${hyperdrive.binding ?? ""} --connection-string=<your database url>`),
+/** The entries of a hand-edited list that are objects: a `null` or a string in one would otherwise throw mid-write. */
+const entriesOf = <T extends object>(list: ReadonlyArray<T | null | undefined> | undefined): T[] =>
+    Array.isArray(list) ? list.filter((entry): entry is T => isObject(entry)) : [];
+
+/**
+ * The resources an account knows by name: the same name in two sections is one resource. A queue that is only a
+ * consumer's dead-letter destination still has to exist.
+ */
+const namedCommandsFor = (config: WranglerConfigShape): string[] => {
+    const queues = new Set([
+        ...entriesOf(config.queues?.producers).map((queue) => queue.queue),
+        ...entriesOf(config.queues?.consumers).flatMap((consumer) => [consumer.queue, consumer.dead_letter_queue]),
+    ]);
+
+    return [
+        ...entriesOf(config.d1_databases).map(
+            (d1) => `wrangler d1 create ${shellArgument(databaseName(d1.database_name, d1.binding))}${jurisdictionFlag(d1.jurisdiction)}`,
+        ),
+        ...entriesOf(config.r2_buckets).map(
+            (r2) => `wrangler r2 bucket create ${shellArgument(r2.bucket_name ?? r2.binding ?? "")}${jurisdictionFlag(r2.jurisdiction)}`,
+        ),
+        ...[...queues].filter((queue): queue is string => queue !== undefined).map((queue) => `wrangler queues create ${shellArgument(queue)}`),
+        // The placeholders are quoted so a pasted line is one valid shell command, which wrangler then rejects until it is filled in.
+        ...entriesOf(config.vectorize).map(
+            (index) => `wrangler vectorize create ${shellArgument(index.index_name ?? index.binding ?? "")} --dimensions='<n>' --metric=cosine`,
+        ),
+    ];
+};
+
+/** Created from the binding name, which two sections can both use for two different resources. */
+const bindingCommandsFor = (config: WranglerConfigShape): string[] => [
+    ...entriesOf(config.kv_namespaces).map((kv) => `wrangler kv namespace create ${shellArgument(kv.binding ?? "")}`),
+    ...entriesOf(config.hyperdrive).map(
+        (hyperdrive) => `wrangler hyperdrive create ${shellArgument(hyperdrive.binding ?? "")} --connection-string='<your database url>'`,
+    ),
 ];
+
+/**
+ * One `wrangler … create` line per resource the BYO account needs before `wrangler deploy`, from the top level and
+ * every wrangler environment: a bucket or queue declared only under `env` has no id placeholder in the ejected config
+ * to carry its command, so the README is the only place it appears. Named resources are listed once; a KV namespace
+ * or Hyperdrive config is one per section, since two environments that both bind `CACHE` have two namespaces.
+ */
+const createCommands = (config: WranglerConfigShape): string[] => {
+    const environments = (config as { env?: unknown }).env;
+    const environmentConfigs = isObject(environments)
+        ? Object.values(environments).filter((environment): environment is WranglerConfigShape => isObject(environment))
+        : [];
+    const sections = [config, ...environmentConfigs];
+
+    return [...new Set(sections.flatMap((section) => namedCommandsFor(section))), ...sections.flatMap((section) => bindingCommandsFor(section))];
+};
 
 const README = (target: EjectTarget, config: WranglerConfigShape, unsupported: ReadonlyArray<string>, outputDirectory: string): string => {
     const commands = createCommands(config);
@@ -228,7 +324,7 @@ project directory (where your \`wrangler.jsonc\` is), after \`lunora build\`, wi
 \`CLOUDFLARE_ACCOUNT_ID\` and \`CLOUDFLARE_API_TOKEN\` set for your account:
 
 \`\`\`bash
-npm install -D @effect/platform-node@4.0.0-rc.117 alchemy@2.0.0-beta.79 effect@4.0.0-rc.117
+npm install -D --save-exact @alchemy.run/cloudflare@2.0.0-beta.88 @effect/platform-node@4.2.0 alchemy@2.0.0-beta.88 effect@4.2.0
 npx alchemy deploy ${outputDirectory}/alchemy.run.ts --stage production
 \`\`\`
 
@@ -270,6 +366,9 @@ interface EjectResult {
  * someone to mistake for a complete backup.
  */
 const runEject = async (ports: EjectPorts): Promise<EjectResult> => {
+    // Before the fetch and every write: a value that only fails once the README is built would leave the other files behind.
+    assertJurisdictionsAreStrings(ports.project.config as Record<string, unknown>);
+
     const { snapshot, ...target } = await ports.fetchPackage();
     const config = byoConfig(ports.project.config, target);
     // Alchemy resolves paths against the working directory, which the README

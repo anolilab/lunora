@@ -101,6 +101,7 @@
         "---Operations---",
         "deployment",
         "concepts/monorepos-and-iac",
+        "concepts/deploying-with-alchemy",
         "concepts/environments",
         "production-checklist",
         "runaway-bill",

@@ -120,6 +120,27 @@ lunora preview delete 123             # Worker + every resource on its record
 - `lunora init --ci github|gitlab` scaffolds the deploy-on-PR and
   delete-on-close jobs.
 
+## Alchemy instead of wrangler
+
+`lunora cloud eject` writes an Alchemy 2 program generated from `wrangler.jsonc`
+(`wranglerToAlchemy`, `@lunora/config/cloudflare`), but only for a managed deployment; a
+self-hosted project generates it with the script on the docs page. Install the versions its header
+names (`alchemy` and `@alchemy.run/cloudflare` at `2.0.0-beta.88`, `effect@4.2.0`); it
+has been typechecked against them, not deployed. It runs none of the steps above: run
+`lunora prepare` first and build the framework client yourself. For an app with a
+client, the program also declares the Worker, so `alchemy deploy` deploys it too. To keep
+`lunora deploy` for the Worker, delete the `Worker` block and the queue consumers from the
+generated file first, and change its final `return { url: worker.url }`, so Alchemy provisions
+only the declared resources (D1, R2, KV, queues, Vectorize; delete any you want to leave to
+wrangler, before the first deploy: once Alchemy has created a resource, deleting its declaration plans
+its deletion, so add `.pipe(RemovalPolicy.retain())` and deploy that first, then read the next plan before approving).
+It does not deploy or bind sibling Workers (`services`). It reads the top level of `wrangler.jsonc` only, so resources under
+`env.<name>` are not translated, so a program for a named environment is not supported. Never use it for a preview
+stage (it adopts production's resources by name). It does not create Vectorize metadata
+indexes (`lunora doctor` lists the commands) or run `lunora deploy --migrate`'s SQL and
+data migrations.
+Read its `unsupported` list. See the docs page "Deploying with Alchemy".
+
 ## Preflight
 
 ```bash
