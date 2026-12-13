@@ -271,6 +271,32 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         self.assertEqual(failed_errors, [])
         self.assertEqual([error.code for error in joined_errors], ["NOT_IMPLEMENTED"])
 
+    def test_a_join_that_raises_after_reaching_the_socket_is_left(self):
+        client = _client()
+        written: list = []
+
+        def send(frame: dict) -> None:
+            written.append(frame)
+            if frame["type"] == "whisper_subscribe":
+                raise OSError("write timed out")
+
+        client.attach_socket(send)
+        with self.assertRaises(OSError):
+            client.whisper_subscribe("cursors", lambda _value: None)
+
+        self.assertEqual(written[-1], {"topic": "cursors", "type": "whisper_unsubscribe"})
+
+    def test_a_refusal_skips_a_listener_an_earlier_callback_closed(self):
+        client = _client()
+        heard: list = []
+        leaves: list = []
+        client.whisper_subscribe("cursors", lambda _value: None, lambda _error: leaves[0]())
+        leaves.append(client.whisper_subscribe("cursors", lambda _value: None, heard.append))
+
+        client.handle_frame({"code": "NOT_IMPLEMENTED", "error": {"code": "NOT_IMPLEMENTED", "message": "unsupported"}, "topic": "cursors", "type": "error"})
+
+        self.assertEqual(heard, [])
+
     def test_a_refusal_read_from_a_replaced_socket_reaches_nobody(self):
         for code in ("NOT_IMPLEMENTED", "TOO_MANY_WHISPER_TOPICS"):
             with self.subTest(code=code):

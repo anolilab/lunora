@@ -137,7 +137,8 @@ its topic) returns `False` instead of reaching the shard ahead of the join, whic
 A join that waited like this and then failed is logged, and the next listener on the topic
 writes it again and hears that join's own verdict, not a refusal the failed one got. A leave
 whose write raises may still have reached the shard, so the topic counts as left and the next
-listener on it writes the join again.
+listener on it writes the join again. A join whose write raises may have reached the shard too:
+the call raises without a room, and the topic's leave is written once no listener is left on it.
 
 ## Optimistic updates and offline writes
 

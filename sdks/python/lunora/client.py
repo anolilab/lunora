@@ -386,19 +386,22 @@ class SocketRunInProgressError(RuntimeError):
 class _WhisperRegistration:
     """One ``whisper_subscribe`` call's callbacks, so its unsubscribe removes exactly them."""
 
-    __slots__ = ("listener", "on_error")
+    __slots__ = ("active", "listener", "on_error")
 
     def __init__(self, listener: Callable[[Any], None], on_error: Optional[ErrorCallback]) -> None:
         self.listener = listener
         self.on_error = on_error
+        #: Cleared when the registration is removed, so a refusal already queued for it is dropped.
+        self.active = True
 
 
 class _WhisperMembership:
     """The membership frames one topic has had written on one attached socket.
 
-    ``joined`` is the last frame that went out (``True`` for a join); a join that raises leaves
-    it unchanged, and a leave that raises clears it, since the leave may have reached the shard
-    first. One writer at a time: a change made while ``writing`` is set only marks the topic, and
+    ``joined`` is the last frame that went out (``True`` for a join); a join that raises sets it
+    to ``None``, since the join may have reached the shard first, so the writer then writes
+    whichever frame the listeners left ask for; a leave that raises clears it for the same reason.
+    One writer at a time: a change made while ``writing`` is set only marks the topic, and
     that writer writes it once its own frame returns. ``failed`` stops the writer from repeating a
     join the socket refused until a listener change asks for it again.
     """
@@ -407,7 +410,7 @@ class _WhisperMembership:
 
     def __init__(self, generation: int) -> None:
         self.generation = generation
-        self.joined = False
+        self.joined: Optional[bool] = False
         self.writing = False
         self.failed = False
 
@@ -746,7 +749,8 @@ class LunoraClient:
         socket's ``NOT_IMPLEMENTED`` refusal of it is handed that refusal too;
         ``TOO_MANY_WHISPER_TOPICS`` reaches only the listeners registered when it arrives.
 
-        A join that raises takes its registration with it before the error propagates. A join
+        A join that raises takes its registration with it before the error propagates; since the
+        join may have reached the shard, a leave is written when no listener is left. A join
         written for a listener after its call returned (one that waited for a leave in flight) is
         logged when it fails, and the topic stays unjoined until the next listener on it, whose
         call writes the join again, or the next attach.
@@ -815,7 +819,7 @@ class LunoraClient:
             while True:
                 with self._lock:
                     joining = topic in self._whisper_listeners
-                    if self._attach_generation != generation or state.failed or joining == state.joined:
+                    if self._attach_generation != generation or (state.failed and joining) or joining == state.joined:
                         # Ends the turn in the critical section that found nothing to write, so a
                         # change made after it finds no writer and writes itself.
                         current = self._release_whisper_membership(topic, state)
@@ -834,11 +838,15 @@ class LunoraClient:
                             # The leave may have reached the shard before it raised, so the topic counts
                             # as left: the next listener writes the join, and a duplicate join is harmless.
                             state.joined = False
-                        elif first and registration is not None:
-                            # A listener change: the listeners left, if any, still need their join.
-                            self._drop_whisper_registration(topic, registration)
                         else:
-                            state.failed = True
+                            # The join may have reached the shard before it raised: unknown, so the
+                            # next turn writes a leave when no listener is left and a join otherwise.
+                            state.joined = None
+                            if first and registration is not None:
+                                # A listener change: the listeners left, if any, still need their join.
+                                self._drop_whisper_registration(topic, registration)
+                            else:
+                                state.failed = True
                     if not first:
                         _log.debug("lunora: whisper membership write for %r raised", topic, exc_info=True)
                     elif error is None:
@@ -902,6 +910,7 @@ class LunoraClient:
         listeners = self._whisper_listeners.get(topic)
         if listeners is None:
             return False
+        registration.active = False
         # By identity, never list.remove: that calls the callbacks' own __eq__ under the
         # lock, and two equal callbacks would let one subscription remove the other's.
         listeners[:] = [entry for entry in listeners if entry is not registration]
@@ -1880,10 +1889,11 @@ class LunoraClient:
             self._pending_retries.pop(sub_id, None)
         if frame.get("id") is None:
             # Each callback gets its own error, so one that edits it changes nothing another hears.
-            deferred.extend(partial(cb, SubscriptionError(message, code)) for cb in self._whisper_refused(frame.get("topic"), code, message, generation))
+            refused = self._whisper_refused(frame.get("topic"), code, message, generation)
+            deferred.extend(partial(self._deliver_whisper_refusal, entry, SubscriptionError(message, code)) for entry in refused)
         return {"kind": "error", "id": sub_id, "code": code, "message": message}
 
-    def _whisper_refused(self, topic: Any, code: Optional[str], message: str, generation: Optional[int]) -> list[ErrorCallback]:
+    def _whisper_refused(self, topic: Any, code: Optional[str], message: str, generation: Optional[int]) -> list[_WhisperRegistration]:
         # Whisper frames carry no id. The socket's authorization cap reaches every topic, whether or
         # not the frame names one; NOT_IMPLEMENTED reaches the topic it names, and is kept for the
         # listeners that join it later. A frame from a socket a newer attach or a detach has replaced
@@ -1899,7 +1909,14 @@ class LunoraClient:
                 self._whisper_refusals[topic] = (self._attach_generation, code, message)
         else:
             refused = []
-        return [entry.on_error for entry in refused if entry.on_error is not None]
+        return [entry for entry in refused if entry.on_error is not None]
+
+    def _deliver_whisper_refusal(self, registration: _WhisperRegistration, error: SubscriptionError) -> None:
+        # An earlier callback of the same frame may have closed this registration; it hears nothing after its close.
+        with self._lock:
+            active = registration.active
+        if active and registration.on_error is not None:
+            registration.on_error(error)
 
     def _advance(self, frame: dict, kind: str, deferred: list) -> dict:
         sub = self._subs.get(_frame_key(frame.get("id")))
