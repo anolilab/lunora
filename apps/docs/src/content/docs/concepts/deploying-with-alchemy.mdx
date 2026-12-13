@@ -47,9 +47,10 @@ for an app with a framework client (Vite, TanStack Start, SvelteKit, Nuxt, Astro
 program builds the client or its assets. Keep the resource declarations, delete the `Worker` block and the queue
 consumers from the generated file, and change the final `return` to hand back what you need, such as
 `return { databaseId: DB.databaseId }`. Paste that id into `wrangler.jsonc`, and do the same for every other binding
-that needs one: a KV namespace's `namespaceId`, for example, since a binding without it is not tied to the namespace
-Alchemy manages. Only the queues a producer binding or a
-Worker consumer names are declared: a queue that is only a dead-letter queue, or only read by an `http_pull`
+that needs one. For a KV namespace that is its `namespaceId`, but Alchemy adopts a namespace by title and the program
+uses the binding name as the title, so set the namespace's real title in the declaration first. Otherwise Alchemy looks
+up or creates a different namespace, and pasting its id would switch the app away from the data in the existing one.
+Only the queues a producer binding or a Worker consumer names are declared: a queue that is only a dead-letter queue, or only read by an `http_pull`
 consumer, is not, so create those yourself. A `Vectorize.Index` declaration, in either shape, only adopts an index that
 already exists: to create one fresh, add its `dimensions` and `metric` to the declaration (`wrangler.jsonc` does not
 carry them) or create it with wrangler first.
@@ -76,8 +77,10 @@ Two things about `lunora prepare` matter here:
 - It writes the bindings it reconciles into `wrangler.jsonc`, and it advances the committed schema baseline
   (`lunora/.lunora-schema.json`) as soon as it succeeds, before anything is deployed. The program holds the bindings it
   was generated with, so regenerate it from `wrangler.jsonc` after `prepare` (re-applying any edits you made). If the
-  Alchemy deploy then fails, restore the baseline with `git checkout lunora/.lunora-schema.json` so the next run's drift
-  check still measures against what is live.
+  Alchemy deploy then fails, put the baseline back as it was before `prepare` so the next run's drift check still
+  measures against what is live: copy the file aside before you run `prepare`, and restore that copy (on a first
+  deployment `prepare` creates the file, so remove it). Do not use `git checkout` for this: it discards any unstaged
+  edits to the file and leaves a newly created one in place.
 - It refuses the placeholder D1 `database_id`, and Alchemy only gives you the real id once it provisions. The program
   can only declare a database `wrangler.jsonc` already lists, so on a fresh app with `.global()` tables run
   `lunora prepare` once first: it adds the `DB` entry with a placeholder id and stops there. Then generate the program
