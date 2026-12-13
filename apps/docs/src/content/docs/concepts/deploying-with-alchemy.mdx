@@ -26,8 +26,8 @@ import { writeFileSync } from "node:fs";
 
 const { parsed } = readWranglerJsonc<WranglerConfigShape>("wrangler.jsonc");
 
-if (parsed === undefined) {
-    throw new Error("wrangler.jsonc did not parse");
+if (parsed === undefined || Array.isArray(parsed)) {
+    throw new Error("wrangler.jsonc did not parse to an object");
 }
 
 const { source, unsupported } = wranglerToAlchemy(parsed);

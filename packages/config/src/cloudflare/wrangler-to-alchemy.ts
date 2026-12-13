@@ -222,6 +222,9 @@ interface Emission {
     unsupported: string[];
 }
 
+/** A real D1 id. Eject and `lunora init` leave a `<create with: …>` placeholder there, which names no database yet. */
+const D1_DATABASE_ID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/iu;
+
 /**
  * `wrangler.jsonc` is hand-edited, so the value is whatever JSON it holds. Dropping a malformed one would create the
  * resource in the default jurisdiction, which cannot be changed afterwards, so it stops generation instead.
@@ -263,7 +266,7 @@ const emitProvisioned = (config: WranglerConfigShape, out: Emission): Map<string
     for (const d1 of config.d1_databases ?? []) {
         // Adoption matches the physical name, which wrangler only records here as `database_name`. Without it the binding
         // name stands in, and a database named differently would be created next to the real one or the wrong one adopted.
-        if (d1.database_name === undefined && d1.database_id !== undefined && d1.binding !== undefined) {
+        if (d1.database_name === undefined && D1_DATABASE_ID.test(String(d1.database_id)) && d1.binding !== undefined) {
             out.unsupported.push(
                 `d1_databases "${d1.binding}" (has a database_id but no database_name, so Alchemy would look for a database named "${d1.binding}")`,
             );

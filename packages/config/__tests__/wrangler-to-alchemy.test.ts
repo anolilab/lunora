@@ -88,14 +88,16 @@ describe("wranglerToAlchemy", () => {
         expect(() => wranglerToAlchemy({ ...BASE, ...databases })).toThrow('d1_databases "DB".jurisdiction must be a string, got 5');
     });
 
-    it("reports a database that has an id but no name, since adoption matches the name", () => {
+    it("reports a database that has a real id but no name, since adoption matches the name", () => {
         expect.assertions(2);
 
         const { source, unsupported } = wranglerToAlchemy({
             ...BASE,
             d1_databases: [
-                { binding: "DB", database_id: "abc123" },
-                { binding: "NAMED", database_id: "def456", database_name: "named-db" },
+                { binding: "DB", database_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d" },
+                { binding: "NAMED", database_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", database_name: "named-db" },
+                // Eject and `lunora init` leave a placeholder: no database exists yet, so there is nothing to mismatch.
+                { binding: "FRESH", database_id: "<create with: wrangler d1 create FRESH>" },
             ],
         });
 
@@ -104,12 +106,13 @@ describe("wranglerToAlchemy", () => {
     });
 
     it("names the Alchemy version pair the program runs on", () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const { source } = wranglerToAlchemy(BASE);
 
         expect(source).toContain("alchemy@2.0.0-beta.88");
         expect(source).toContain("@alchemy.run/cloudflare@2.0.0-beta.88");
+        expect(source).toContain("effect@4.2.0");
     });
 
     it("binds the binding-only kinds as env descriptors", () => {
