@@ -78,6 +78,26 @@ describe("readAppSecretDeclarations", () => {
     });
 });
 
+describe("a key marked both optional and generate", () => {
+    it("is minted, not optional", () => {
+        expect.assertions(2);
+
+        const root = mkdtempSync(join(tmpdir(), "lunora-app-secrets-both-"));
+
+        try {
+            writeFileSync(join(root, ".dev.vars.example"), ["# lunora:optional, generate", "BOTH_SECRET=", ""].join("\n"), "utf8");
+            writeFileSync(join(root, "lunora.config.ts"), "export default { env: { optional: ['BOTH_SECRET'] } };\n", "utf8");
+
+            const declared = readAppSecretDeclarations({ projectRoot: root });
+
+            expect(declared.optional.has("BOTH_SECRET")).toBe(false);
+            expect(declared.generate.has("BOTH_SECRET")).toBe(true);
+        } finally {
+            rmSync(root, { force: true, recursive: true });
+        }
+    });
+});
+
 describe("isUnfilledValue", () => {
     const optional = new Set(["SOMETHING_PREVIOUS"]);
 
@@ -112,5 +132,16 @@ describe("a key marked # lunora:generate", () => {
         const plan = planDevVariablesAugment({ exampleContent: example, existingContent: "", randomHex: () => "b".repeat(64) });
 
         expect(plan.generatedKeys).toStrictEqual(["ENGINE_SECRET"]);
+    });
+});
+
+describe("a package's key marked # lunora:optional", () => {
+    it("is not minted when .dev.vars is scaffolded from the example, and its neighbours still are", () => {
+        expect.assertions(1);
+
+        const example = ["# lunora:optional", "AUTH_SECRET=", "", "STORAGE_SIGNING_SECRET="].join("\n");
+        const plan = planDevVariablesScaffold({ devVarsExists: false, exampleContent: example, randomHex: () => "a".repeat(64) });
+
+        expect("generatedKeys" in plan && plan.generatedKeys).toStrictEqual(["STORAGE_SIGNING_SECRET"]);
     });
 });

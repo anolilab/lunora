@@ -168,13 +168,15 @@ const generatedSecretFor = (key: string, value: string, randomHex: (bytes: numbe
     isMintableSecretKey(key, value, mintable) && isPlaceholderValue(value) ? randomHex(SECRET_BYTES) : undefined;
 
 /**
- * `base` plus the keys the example marks `# lunora:generate`: an app's own secret that Lunora may mint like its packages' keys.
- * The marker is the app's statement that a random 32-byte hex is a valid value for that key.
+ * `base` plus the keys the example marks `# lunora:generate` (an app's own secret that Lunora may mint like its packages' keys: the
+ * marker is the app's statement that a random 32-byte hex is a valid value), minus the keys it marks `# lunora:optional` alone: an
+ * app that reads a package's secret under another name leaves the package's key empty on purpose, and minting one would hide that.
+ * A key marked both is minted.
  */
 const mintableWithMarked = (base: ReadonlySet<string>, exampleContent: string): ReadonlySet<string> => {
-    const { generate } = readDevVariableMarkers(exampleContent);
+    const { generate, optional } = readDevVariableMarkers(exampleContent);
 
-    return generate.size === 0 ? base : new Set([...base, ...generate]);
+    return new Set([...[...base].filter((key) => !optional.has(key)), ...generate]);
 };
 
 /** Mint a fresh strong secret value — 64 hex chars (32 bytes), like `openssl rand -hex 32`. */

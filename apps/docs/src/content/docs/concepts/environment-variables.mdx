@@ -218,6 +218,12 @@ kind of fact:
     value: `lunora dev` fills it, and `env generate` and the deploy gate mint it as
     they do `AUTH_SECRET`. Mark only a key your code accepts any random value for.
 
+    The same marker drops a key a package asks for when your app reads that secret
+    under another name. An app that passes `secret: env.BETTER_AUTH_SECRET` to
+    `@lunora/auth` never reads `AUTH_SECRET`, so mark `AUTH_SECRET` and `AUTH_URL`
+    `lunora:optional`: the deploy gate, `env diff`, `env generate` and `lunora dev`
+    then leave them alone. A key marked both `optional` and `generate` is minted.
+
     The marker is the whole comment line, names and commas only
     (`# lunora:optional, generate`). Put an explanation on its own comment line: a
     description comment may sit between the marker and the key, and a blank line ends

@@ -234,7 +234,7 @@ SOMETHING_PREVIOUS=
 WEBHOOK_SECRET=replace-with-openssl-rand-hex-32
 ```
 
-`lunora:optional` means env doctor, doctor and the gate do not call an empty value unfilled. `lunora:generate`
+`lunora:optional` means env doctor, doctor and the gate do not call an empty value unfilled. It also drops a package's key your app reads under another name (`AUTH_SECRET` when you pass `env.BETTER_AUTH_SECRET`): the gate, `env diff`, `env generate` and `lunora dev` skip it. `lunora:generate`
 means `lunora dev`, `env generate` and the deploy may mint a value. The marker is the whole comment line, names
 and commas only: put an explanation on its own comment line.
 
