@@ -20,7 +20,9 @@ program covers and what stays with `lunora deploy`.
 for an app with a framework client (Vite, TanStack Start, SvelteKit, Nuxt, Astro), because nothing in the generated
 program builds the client or its assets. Keep the resource declarations, delete the `Worker` block and the queue
 consumers from the generated file, and change the final `return` to hand back what you need, such as
-`return { databaseId: DB.databaseId }`. Paste that id into `wrangler.jsonc`.
+`return { databaseId: DB.databaseId }`. Paste that id into `wrangler.jsonc`. Only the queues a producer binding or a
+Worker consumer names are declared: a queue that is only a dead-letter queue, or only read by an `http_pull`
+consumer, is not, so create those yourself.
 
 **Full program.** Alchemy also deploys the Worker, through `main` as the source entry. Use this for a server-only
 app, and run the steps below first.
@@ -30,16 +32,24 @@ app, and run the steps below first.
 `lunora deploy` does more than call `wrangler deploy`. The generated program does none of these, so run them
 yourself:
 
-| `lunora deploy` step                                             | With the generated program                                                             |
-| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Codegen, schema-drift gate, binding reconcile, config validation | Run `lunora prepare` (and `lunora verify` for the type check) before `alchemy deploy`. |
-| Client build and assets                                          | Not produced. Build first, or use the resources-only shape.                            |
-| Secrets gate and secret upload                                   | Not carried. See "Not verified" below.                                                 |
-| Health check, `lunora link`, `--migrate`, schema baseline update | Not run. See "Migrations after the deploy" below.                                      |
-| Durable Object `migrations` tags                                 | Not emitted. See "Not verified" below.                                                 |
+| `lunora deploy` step                                             | With the generated program                                                               |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Codegen, schema-drift gate, binding reconcile, config validation | Run `lunora prepare` (and `lunora verify` for the type check) before `alchemy deploy`.   |
+| Client build and assets                                          | Not produced. Build first, or use the resources-only shape.                              |
+| Secrets gate and secret upload                                   | Not carried. Set them with `lunora env push` once the Worker exists; see "Not verified". |
+| Health check, `lunora link`, `--migrate`                         | Not run. See "Migrations after the deploy" below.                                        |
+| Durable Object `migrations` tags                                 | Not emitted. See "Not verified" below.                                                   |
 
-`lunora prepare` and `lunora deploy` refuse the placeholder D1 `database_id`. Alchemy gives you the real id only
-after it provisions, so run it first and paste the id into `wrangler.jsonc` before `lunora prepare`.
+Two things about `lunora prepare` matter here:
+
+- It writes the bindings it reconciles into `wrangler.jsonc`, and it advances the committed schema baseline
+  (`lunora/.lunora-schema.json`) as soon as it succeeds, before anything is deployed. The program holds the bindings it
+  was generated with, so regenerate it from `wrangler.jsonc` after `prepare` (re-applying any edits you made). If the
+  Alchemy deploy then fails, restore the baseline with `git checkout lunora/.lunora-schema.json` so the next run's drift
+  check still measures against what is live.
+- It refuses the placeholder D1 `database_id`, and Alchemy only gives you the real id once it provisions. On a fresh
+  project, run the resources-only version of the program first (no `Worker` block, since the Worker's source may import
+  files `prepare` generates), paste the id into `wrangler.jsonc`, then run `lunora prepare` and the full program.
 
 ## Migrations after the deploy
 
@@ -62,12 +72,19 @@ loses it from the Worker the program deploys. R2 and D1 `jurisdiction` are carri
 resource's jurisdiction cannot change after it is created; create such a resource with the same jurisdiction
 before you adopt it.
 
-Pass the parsed config, not the object `readWranglerJsonc` returns:
+Pass the parsed config, not the object `readWranglerJsonc` returns, and stop when it did not parse:
 
 ```ts
+import type { WranglerConfigShape } from "@lunora/config/cloudflare";
 import { readWranglerJsonc, wranglerToAlchemy } from "@lunora/config/cloudflare";
 
-const { source, unsupported } = wranglerToAlchemy(readWranglerJsonc("wrangler.jsonc").parsed ?? {});
+const { parsed } = readWranglerJsonc<WranglerConfigShape>("wrangler.jsonc");
+
+if (parsed === undefined) {
+    throw new Error("wrangler.jsonc did not parse");
+}
+
+const { source, unsupported } = wranglerToAlchemy(parsed);
 ```
 
 ## Previews
@@ -85,8 +102,10 @@ These depend on Alchemy behaviour that has not been run against a real account f
   wrangler deployed before. Check the first deploy against `wrangler.jsonc`'s `migrations`.
 - Whether secrets set with `lunora env push` or `wrangler secret put` survive an Alchemy deploy of the Worker. Check
   that a secret is still set after the first one.
-- Whether `AdoptPolicy.adopt(true)` is safe for a D1 database and an R2 bucket that later leave the program. Back up
-  first (`lunora backup`) before removing one from the program.
+- Whether `AdoptPolicy.adopt(true)` is safe for a D1 database and an R2 bucket that later leave the program. Take a
+  snapshot first with `lunora backup create --url <worker-url>` and check it, keeping it outside the resource you are
+  removing. Read [Backups](/docs/concepts/backups) for what a snapshot covers: it exports tables through the running
+  Worker, so it is not a copy of the D1 database, and objects in a bucket may need copying separately.
 - What the generated Worker does with `assets`.
 
 See also [Monorepos and external IaC](/docs/concepts/monorepos-and-iac) for running the pieces of `lunora deploy` as
