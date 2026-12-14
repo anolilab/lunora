@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -599,12 +601,10 @@ func TestARefusalReadBeforeAReattachReachesNobody(t *testing.T) {
 			client.AttachSocket(func(map[string]any) error { return nil }, nil)
 
 			client.mu.Lock()
-			handlers := client.whisperRefusedLocked("cursors", SubscriptionError{Code: code, Message: "refused"}, readUnder)
+			listeners := client.whisperRefusedLocked("cursors", SubscriptionError{Code: code, Message: "refused"}, readUnder)
 			client.mu.Unlock()
 
-			for _, handler := range handlers {
-				handler(SubscriptionError{Code: code, Message: "refused"})
-			}
+			deliverWhisperRefusal(client, listeners, SubscriptionError{Code: code, Message: "refused"})
 
 			client.WhisperSubscribe("cursors", func(any) {}, onError)
 
@@ -696,6 +696,79 @@ func TestARefusalSkipsAListenerAnEarlierOnErrorRemoved(t *testing.T) {
 		if len(secondErrors) != 0 {
 			t.Errorf("%s: a listener removed before its turn got %v, want nothing", code, secondErrors)
 		}
+	}
+}
+
+// TestARefusalOnErrorCanCloseItsOwnRoom pins that an onError closing its own room returns, and the room
+// hears nothing later.
+func TestARefusalOnErrorCanCloseItsOwnRoom(t *testing.T) {
+	client := NewClient("https://app.example", nil)
+	frame := []byte(`{"code":"TOO_MANY_WHISPER_TOPICS","error":{"code":"TOO_MANY_WHISPER_TOPICS","message":"cap reached"},"type":"error"}`)
+
+	var heard []string
+
+	var room *Room
+
+	room = client.ConnectRoom("cursors", func(any) {}, func(err SubscriptionError) {
+		heard = append(heard, err.Code)
+		room.Close()
+	})
+
+	for range 2 {
+		if _, err := client.HandleFrame(frame); err != nil {
+			t.Fatalf("handle frame: %v", err)
+		}
+	}
+
+	if want := []string{"TOO_MANY_WHISPER_TOPICS"}; !reflect.DeepEqual(heard, want) {
+		t.Errorf("a room its own onError closed heard %v, want %v", heard, want)
+	}
+}
+
+// TestACloseOnAnotherGoroutineWaitsForACheckedRefusal closes a room on another goroutine while its
+// refusal is between the registration check and onError. The close must not return before the callback
+// has run: once it has, the caller tears down what the callback uses. The dispatcher is held at that
+// point until the close is waiting for it, or has returned.
+func TestACloseOnAnotherGoroutineWaitsForACheckedRefusal(t *testing.T) {
+	client := NewClient("https://app.example", nil)
+	checked := make(chan struct{})
+	closeWaitingOrReturned := make(chan struct{})
+	closerDone := make(chan struct{})
+
+	var releaseOnce sync.Once
+
+	release := func() { releaseOnce.Do(func() { close(closeWaitingOrReturned) }) }
+
+	var closeReturned atomic.Bool
+
+	var heardAfterClose []bool
+
+	room := client.ConnectRoom("cursors", func(any) {}, func(SubscriptionError) {
+		heardAfterClose = append(heardAfterClose, closeReturned.Load())
+	})
+	client.whisperRefusalChecked = func() {
+		close(checked)
+		<-closeWaitingOrReturned
+	}
+	client.whisperLeaveAwaitingRefusal = release
+
+	go func() {
+		defer close(closerDone)
+
+		<-checked
+		room.Close()
+		closeReturned.Store(true)
+		release()
+	}()
+
+	if _, err := client.HandleFrame([]byte(`{"error":{"code":"TOO_MANY_WHISPER_TOPICS","message":"cap reached"},"type":"error"}`)); err != nil {
+		t.Fatalf("handle frame: %v", err)
+	}
+
+	<-closerDone
+
+	if want := []bool{false}; !reflect.DeepEqual(heardAfterClose, want) {
+		t.Errorf("a refusal checked before a close on another goroutine heard (after close) %v, want %v", heardAfterClose, want)
 	}
 }
 

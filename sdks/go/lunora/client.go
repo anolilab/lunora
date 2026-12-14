@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/url"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -228,6 +229,17 @@ type Client struct {
 	// listener is still registered without scanning the topic.
 	liveWhisperIDs map[int]struct{}
 	nextWhisperID  int
+	// refusalTurn is held by the goroutine fanning a whisper refusal out, so a leave made from inside
+	// a fan-out knows that any refusal callback still running is up its own stack.
+	refusalTurn sync.Mutex
+	// refusalsRunning holds, per whisper listener id, a channel closed once the refusal callback
+	// running for it returns. Guarded by mu.
+	refusalsRunning map[int]chan struct{}
+	// whisperRefusalChecked and whisperLeaveAwaitingRefusal are test seams, nil otherwise. The first
+	// runs between a refusal's registration check and its onError; the second when a leave finds a
+	// refusal callback running for its listener on another goroutine, just before it waits for it.
+	whisperRefusalChecked       func()
+	whisperLeaveAwaitingRefusal func()
 }
 
 // whisperRefusal is a topic's refusal and the attach generation of the socket that gave it.
@@ -715,37 +727,56 @@ func (c *Client) WhisperSubscribe(topic string, listener WhisperHandler, onError
 	}
 
 	return func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-
-		remaining := make([]whisperListener, 0, len(c.whispers[topic]))
-
-		for _, entry := range c.whispers[topic] {
-			if entry.id != id {
-				remaining = append(remaining, entry)
+		// A refusal callback another goroutine started before the listener was removed runs to its end
+		// before this returns. A leave made inside a fan-out cannot wait: the turn keeps every other
+		// goroutine out, so the callback still running is up this goroutine's stack, and it returns
+		// only after this leave does.
+		if running := c.leaveWhisper(topic, id); running != nil && !insideWhisperRefusal() {
+			if c.whisperLeaveAwaitingRefusal != nil {
+				c.whisperLeaveAwaitingRefusal()
 			}
-		}
 
-		if len(remaining) == len(c.whispers[topic]) {
-			return
-		}
-
-		delete(c.liveWhisperIDs, id)
-
-		if len(remaining) > 0 {
-			c.whispers[topic] = remaining
-
-			return
-		}
-
-		delete(c.whispers, topic)
-		delete(c.unjoined, topic)
-		delete(c.whisperRefusals, topic)
-
-		if c.send != nil {
-			_ = c.send(BuildWhisperUnsubscribeFrame(topic))
+			<-running
 		}
 	}
+}
+
+// leaveWhisper removes listener id from topic, sending whisper_unsubscribe for the topic's last
+// listener. It returns the channel of a refusal callback running for the listener, or nil.
+func (c *Client) leaveWhisper(topic string, id int) chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	running := c.refusalsRunning[id]
+	remaining := make([]whisperListener, 0, len(c.whispers[topic]))
+
+	for _, entry := range c.whispers[topic] {
+		if entry.id != id {
+			remaining = append(remaining, entry)
+		}
+	}
+
+	if len(remaining) == len(c.whispers[topic]) {
+		return running
+	}
+
+	delete(c.liveWhisperIDs, id)
+
+	if len(remaining) > 0 {
+		c.whispers[topic] = remaining
+
+		return running
+	}
+
+	delete(c.whispers, topic)
+	delete(c.unjoined, topic)
+	delete(c.whisperRefusals, topic)
+
+	if c.send != nil {
+		_ = c.send(BuildWhisperUnsubscribeFrame(topic))
+	}
+
+	return running
 }
 
 // markUnjoined records that a topic's join was not written, so the next listener on it sends the join
@@ -2203,7 +2234,7 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 			}
 		}
 
-		var whisperRefused []ErrorHandler
+		var whisperRefused []whisperListener
 		if frame["id"] == nil {
 			// pacedGeneration is the attach generation a socket's frame was read under, taken with its
 			// first lock; a re-attach since then makes it stale here. HandleFrame's frame is the attached
@@ -2229,9 +2260,7 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 			shape.onError(subscriptionError)
 		}
 
-		for _, onError := range whisperRefused {
-			notifyWhisperRefused(onError, subscriptionError)
-		}
+		deliverWhisperRefusal(c, whisperRefused, subscriptionError)
 
 		return kind, nil
 	case "complete":
@@ -2312,25 +2341,24 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 	}
 }
 
-// whisperRefusedLocked returns the onError handlers an id-less error frame reaches. Whisper frames carry
-// no id. The socket's authorization cap reaches every topic, whether or not the frame names one;
-// NOT_IMPLEMENTED reaches the topic it names, and is kept for the listeners that join it later. A frame
+// whisperRefusedLocked returns the listeners with an onError that an id-less error frame reaches. Whisper
+// frames carry no id. The socket's authorization cap reaches every topic, whether or not the frame names
+// one; NOT_IMPLEMENTED reaches the topic it names, and is kept for the listeners that join it later. A frame
 // from a socket a newer attach or a detach has replaced reaches nobody and is not kept: the listeners
 // registered now belong to the replacement (readUnder is the attach generation the frame was read
-// under: the frame is decoded outside c.mu). No other id-less error is a whisper verdict. Each handler
-// runs only if its listener is still registered when its turn comes, since an earlier handler may have
-// removed it. Caller holds c.mu.
-func (c *Client) whisperRefusedLocked(topic any, refusal SubscriptionError, readUnder int) []ErrorHandler {
+// under: the frame is decoded outside c.mu). No other id-less error is a whisper verdict. Caller holds
+// c.mu.
+func (c *Client) whisperRefusedLocked(topic any, refusal SubscriptionError, readUnder int) []whisperListener {
 	if readUnder != c.attachGeneration {
 		return nil
 	}
 
-	var handlers []ErrorHandler
+	var reached []whisperListener
 
 	add := func(entries []whisperListener) {
 		for _, entry := range entries {
 			if entry.onError != nil {
-				handlers = append(handlers, c.whisperOnErrorWhileListening(entry.id, entry.onError))
+				reached = append(reached, entry)
 			}
 		}
 	}
@@ -2352,19 +2380,96 @@ func (c *Client) whisperRefusedLocked(topic any, refusal SubscriptionError, read
 		}
 	}
 
-	return handlers
+	return reached
 }
 
-// whisperOnErrorWhileListening wraps onError so it runs only while listener id is still registered.
-// The check takes c.mu, so call the result without it.
-func (c *Client) whisperOnErrorWhileListening(id int, onError ErrorHandler) ErrorHandler {
-	return func(err SubscriptionError) {
-		c.mu.Lock()
-		_, listening := c.liveWhisperIDs[id]
+// deliverWhisperRefusal runs each listener's onError, in order, outside c.mu. Its frame on a goroutine's
+// stack is how insideWhisperRefusal tells a leave it was made from inside a fan-out, so it is never
+// inlined. A fan-out nested in one of its own callbacks already holds the turn up the stack.
+//
+//go:noinline
+func deliverWhisperRefusal(c *Client, listeners []whisperListener, refusal SubscriptionError) {
+	if len(listeners) == 0 {
+		return
+	}
+
+	switch {
+	case c.refusalTurn.TryLock():
+		defer c.refusalTurn.Unlock()
+	case !insideWhisperRefusal():
+		c.refusalTurn.Lock()
+		defer c.refusalTurn.Unlock()
+	}
+
+	for _, entry := range listeners {
+		c.deliverWhisperRefusalTo(entry, refusal)
+	}
+}
+
+// deliverWhisperRefusalTo runs entry's onError if it is still registered: an earlier handler, or another
+// goroutine, may have removed it. From the check until onError returns, the listener's leave waits on the
+// channel this records, so no leave can land in between and return first.
+func (c *Client) deliverWhisperRefusalTo(entry whisperListener, refusal SubscriptionError) {
+	c.mu.Lock()
+
+	if _, listening := c.liveWhisperIDs[entry.id]; !listening {
 		c.mu.Unlock()
 
-		if listening {
-			onError(err)
+		return
+	}
+
+	// A fan-out nested in this listener's own callback leaves the outer one's channel to close it.
+	if _, nested := c.refusalsRunning[entry.id]; !nested {
+		if c.refusalsRunning == nil {
+			c.refusalsRunning = map[int]chan struct{}{}
+		}
+
+		running := make(chan struct{})
+		c.refusalsRunning[entry.id] = running
+
+		defer func() {
+			c.mu.Lock()
+			delete(c.refusalsRunning, entry.id)
+			c.mu.Unlock()
+			close(running)
+		}()
+	}
+
+	c.mu.Unlock()
+
+	if c.whisperRefusalChecked != nil {
+		c.whisperRefusalChecked()
+	}
+
+	notifyWhisperRefused(entry.onError, refusal)
+}
+
+// insideWhisperRefusal reports whether deliverWhisperRefusal is on the calling goroutine's stack. Go has
+// no goroutine identity, so the dispatcher's own frame is the mark.
+func insideWhisperRefusal() bool {
+	dispatcher := runtime.FuncForPC(reflect.ValueOf(deliverWhisperRefusal).Pointer()).Entry()
+	callers := make([]uintptr, 32)
+
+	for {
+		if n := runtime.Callers(2, callers); n < len(callers) {
+			callers = callers[:n]
+
+			break
+		}
+
+		callers = make([]uintptr, 2*len(callers))
+	}
+
+	frames := runtime.CallersFrames(callers)
+
+	for {
+		frame, more := frames.Next()
+		if frame.Entry == dispatcher {
+			return true
+		}
+
+		if !more {
+			return false
 		}
 	}
 }
