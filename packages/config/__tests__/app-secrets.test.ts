@@ -65,6 +65,28 @@ describe("readAppSecretDeclarations", () => {
         expect([...readAppSecretDeclarations({ environment: "staging", projectRoot: root }).vars]).toStrictEqual(["STAGING_URL"]);
     });
 
+    // `vars` is plain text in the config, so it supplies a public setting once it has a value and never a credential.
+    it("counts only a usable, non-credential var as supplied", () => {
+        expect.assertions(1);
+
+        write(
+            "wrangler.jsonc",
+            JSON.stringify({
+                name: "app",
+                vars: {
+                    AUTH_SECRET: "a-real-looking-value",
+                    AUTH_URL: "https://app.acme.dev",
+                    BLANK_URL: "  ",
+                    LUNORA_ADMIN_TOKEN: "changeme",
+                    PORT: 8787,
+                    TEMPLATE_URL: "<your-url>",
+                },
+            }),
+        );
+
+        expect([...readAppSecretDeclarations({ projectRoot: root }).vars]).toStrictEqual(["AUTH_URL", "PORT"]);
+    });
+
     it("drops entries that are not names and survives a config it cannot parse", () => {
         expect.assertions(2);
 

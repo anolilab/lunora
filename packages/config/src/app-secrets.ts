@@ -14,6 +14,7 @@ import { readFileSync } from "node:fs";
 
 import { readProjectEnvOptional } from "@lunora/codegen";
 
+import { isSecretKeyName } from "../../../shared/secret-key";
 import { findWranglerFile, readWranglerJsonc } from "./cloudflare/wrangler-path";
 import { DEV_VARS_EXAMPLE_FILE, readDevVariableMarkers } from "./dev-variables-format";
 import type { LocalWorkerEnvOptions } from "./local-worker-env";
@@ -28,9 +29,24 @@ interface AppSecretDeclarations {
     optional: ReadonlySet<string>;
     /** `secrets.required` of the active wrangler scope: names the Worker needs on its target. */
     required: string[];
-    /** The names the active wrangler scope sets in `vars`: supplied to the Worker as plain values, so absent from its secret list. */
+    /** Names the active wrangler scope sets in `vars` to a usable value and that are not credentials: plain values, so absent from the secret list. */
     vars: ReadonlySet<string>;
 }
+
+const ANGLE_TEMPLATE = /^<[^>]+>$/u;
+
+/**
+ * Whether a `vars` entry stands in for a secret-store entry. A credential never does, whatever it holds: `vars` sit in the config
+ * in plain text, so a name like `LUNORA_ADMIN_TOKEN` there is a placeholder or a leak, and the gate must still ask for the real one.
+ * A public setting (`AUTH_URL`) does, once it has a value: an empty string or an `<angle>` template is the unset state.
+ */
+const suppliesPlainValue = (name: string, value: unknown): boolean => {
+    if (isSecretKeyName(name) || value === null || value === undefined) {
+        return false;
+    }
+
+    return typeof value !== "string" || (value.trim() !== "" && !ANGLE_TEMPLATE.test(value.trim()));
+};
 
 /** What the active wrangler scope declares: the `secrets.required` names (non-empty strings only) and the names of its `vars`. */
 const readWranglerScope = (projectRoot: string, environment: string | undefined): { required: string[]; vars: string[] } => {
@@ -54,7 +70,9 @@ const readWranglerScope = (projectRoot: string, environment: string | undefined)
 
     return {
         required: Array.isArray(required) ? required.filter((name): name is string => typeof name === "string" && name !== "") : [],
-        vars: scope.vars === null || scope.vars === undefined ? [] : Object.keys(scope.vars),
+        vars: Object.entries(scope.vars ?? {})
+            .filter(([name, value]) => suppliesPlainValue(name, value))
+            .map(([name]) => name),
     };
 };
 

@@ -90,6 +90,13 @@ const warnDevVariablesNotPushed = (cwd: string, logger: Logger, driver: DeployDr
 };
 
 /**
+ * The `vars` that stand in for a secret-store entry. With `CLOUDFLARE_ENV` set and no `--env`, wrangler checks the environment it
+ * names while these are the top level's, so they say nothing about that Worker.
+ */
+const suppliedByVariablesFor = (environment: string | undefined, variables: ReadonlySet<string>): ReadonlySet<string> =>
+    environment === undefined && (process.env["CLOUDFLARE_ENV"] ?? "") !== "" ? new Set<string>() : variables;
+
+/**
  * The secret keys this project requires on the deployed worker, by source: its packages', and the secret-typed local vars.
  * A named `environment` reads its own `.dev.vars.<name>` as well as the bare file, since `env set --env` declares keys there.
  */
@@ -144,7 +151,7 @@ const resolveRequiredSecretKeys = async (
         fromLocal: [...fromLocal].filter((key) => !fromPackages.includes(key) && !fromApp.includes(key)),
         fromPackages,
         mintableKeys: new Set([...mintableSecretKeysFor(packages), ...declared.generate]),
-        suppliedByVars: declared.vars,
+        suppliedByVars: suppliedByVariablesFor(environment, declared.vars),
     };
 };
 

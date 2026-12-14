@@ -496,13 +496,14 @@ const ambientCloudflareEnvironment = (cwd: string): string | undefined => {
         try {
             const value = parseDevVariableEntries(readFileSync(join(cwd, file), "utf8")).findLast((entry) => isCloudflareEnvKey(entry.key))?.value;
 
-            found = value === undefined || value === "" ? found : value;
+            // An empty assignment in a later file clears an earlier one, as wrangler's merge does; only the final value is read as unset.
+            found = value ?? found;
         } catch {
             // A file that is absent or unreadable names no environment, as wrangler skips it.
         }
     }
 
-    return found;
+    return found === "" ? undefined : found;
 };
 
 /**

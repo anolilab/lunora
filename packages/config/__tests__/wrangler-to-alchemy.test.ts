@@ -341,6 +341,16 @@ describe("wranglerToAlchemy", () => {
         expect(source).toContain("const binding_my_bucket =");
     });
 
+    // A module is strict, and strict mode refuses `const eval` and `const arguments`.
+    it.each(["eval", "arguments"])("does not declare a const named %s", (binding) => {
+        expect.assertions(2);
+
+        const { source } = wranglerToAlchemy({ ...BASE, kv_namespaces: [{ binding, id: "abc" }] });
+
+        expect(source).not.toContain(`const ${binding} =`);
+        expect(source).toContain(`const binding_${binding} =`);
+    });
+
     it("gives bindings that sanitise to the same identifier distinct consts", () => {
         expect.assertions(5);
 
