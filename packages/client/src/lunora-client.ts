@@ -564,8 +564,12 @@ interface WhisperRegistration {
 interface WhisperJoin {
     joined: boolean;
     pending: number;
-    /** The shard's refusal of this topic on the current socket, for listeners that join after it: they send no join of their own. */
-    refusal: ServerErrorMessage | undefined;
+
+    /**
+     * The shard's refusal of this topic, for listeners that join after it: they send no join of their own. It holds
+     * only while `socket`, the socket it came on, is still the connection's.
+     */
+    refusal: undefined | { frame: ServerErrorMessage; socket: WebSocket };
     waiters: WhisperWaiter[];
 }
 
@@ -7922,8 +7926,10 @@ class LunoraClient {
 
             registrations = [...(byTopic.get(topic) ?? [])].map((registration) => [topic, registration] as const);
 
-            if (registrations.length > 0) {
-                this.whisperJoinState(key, topic).refusal = message;
+            const source = this.connections.get(key)?.socket;
+
+            if (registrations.length > 0 && source !== undefined) {
+                this.whisperJoinState(key, topic).refusal = { frame: message, socket: source };
             }
         } else {
             return;
@@ -7967,19 +7973,26 @@ class LunoraClient {
             return;
         }
 
-        const socket = this.connections.get(key)?.socket;
-
-        queueMicrotask((): void => {
+        // Only the verdict of the socket still serving the topic: a demoted tab, a credential change or a reconnect
+        // has dropped or replaced the one it came on, and the next socket's join answers for itself.
+        const current = (): boolean => {
             const conn = this.connections.get(key);
 
-            // Still this socket's verdict: a close, a fresh join or a credential change in between drops or replaces it.
+            return conn?.socket === refusal.socket && conn.retired !== true;
+        };
+
+        if (!current()) {
+            return;
+        }
+
+        queueMicrotask((): void => {
+            // Re-checked: a close, a fresh join or a credential change may have come in between.
             if (
-                conn?.socket === socket &&
-                conn?.retired !== true &&
+                current() &&
                 this.whisperJoins.get(key)?.get(topic)?.refusal === refusal &&
                 this.whisperHandlers.get(key)?.get(topic)?.has(registration) === true
             ) {
-                fanSubscriptionError([onError], buildSubscriptionError(refusal));
+                fanSubscriptionError([onError], buildSubscriptionError(refusal.frame));
             }
         });
     }
