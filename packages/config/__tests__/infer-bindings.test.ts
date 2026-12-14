@@ -2789,6 +2789,15 @@ describe("the auth keys an app reads", () => {
         await expect(authKeys()).resolves.toStrictEqual(["BETTER_AUTH_SECRET", "AUTH_URL"]);
     });
 
+    // Help text or a message that quotes an option is a string, not an option.
+    it("ignores an option that only appears inside a string", async () => {
+        expect.assertions(1);
+
+        auth(['export const help = "createAuth({ secret: env.DOC_TOKEN, })";', "export const make = (env: Env) => createAuth(buildOptions(env));"].join("\n"));
+
+        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
     it("keeps both registry names when the file does not call createAuth, whatever else it reads", async () => {
         expect.assertions(1);
 

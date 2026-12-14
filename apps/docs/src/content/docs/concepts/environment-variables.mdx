@@ -198,7 +198,8 @@ kind of fact:
     `env generate` and the example file. Detection only trusts a single, literal name:
     two different names, a computed value, or `AUTH_SECRET` still mentioned elsewhere
     keep the registry's key. When it cannot tell, or the app does not need a package's
-    key at all, mark that key `lunora:optional` and the same commands leave it alone.
+    key at all, mark that key `lunora:optional` and the same commands leave it alone; then list the
+    key the app does read in `secrets.required`, so the gate still asks for it.
     A key marked both `optional` and `generate` is minted.
 
     The marker is the whole comment line, names and commas only

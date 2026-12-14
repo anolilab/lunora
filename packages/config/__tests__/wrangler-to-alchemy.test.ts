@@ -434,6 +434,14 @@ describe("wranglerToAlchemy", () => {
             expect(wranglerToAlchemy(config, { resourcesOnly: true }).unsupported).toContain("env");
         });
 
+        it("reports a Hyperdrive config, which no resource here covers", () => {
+            expect.assertions(1);
+
+            const config = { ...BASE, hyperdrive: [{ binding: "PG", id: "abc" }] } as unknown as WranglerConfigShape;
+
+            expect(wranglerToAlchemy(config, { resourcesOnly: true }).unsupported.join(" ")).toContain("hyperdrive");
+        });
+
         it("still stops on a malformed jurisdiction", () => {
             expect.assertions(1);
 

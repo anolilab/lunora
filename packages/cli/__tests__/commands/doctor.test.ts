@@ -559,6 +559,26 @@ describe("runDoctor", () => {
             expect(existsSync(join(workdir, ".dev.vars.staging"))).toBe(false);
         });
 
+        it("does not warn that .dev.vars is missing when the example lists only optional keys", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), ["# lunora:optional", "SOMETHING_PREVIOUS=", ""].join("\n"), "utf8");
+
+            await expect(codesOf({ strict: true })).resolves.toStrictEqual({ code: 0, codes: [] });
+        });
+
+        it("refuses an --env the env command would refuse, instead of checking nothing", async () => {
+            expect.assertions(1);
+
+            const { code } = await runExecute<DoctorOptions, DoctorData>(execute, {
+                commandName: "doctor",
+                cwd: workdir,
+                options: { env: "example", strict: true },
+            });
+
+            expect(code).toBe(2);
+        });
+
         it("does not call an empty optional key unfilled or missing, from the example marker or from env.optional", async () => {
             expect.assertions(1);
 

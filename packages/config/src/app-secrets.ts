@@ -17,7 +17,7 @@ import { readProjectEnvOptional } from "@lunora/codegen";
 import { findWranglerFile, readWranglerJsonc } from "./cloudflare/wrangler-path";
 import { DEV_VARS_EXAMPLE_FILE, readDevVariableMarkers } from "./dev-variables-format";
 import type { LocalWorkerEnvOptions } from "./local-worker-env";
-import { activeScope, activeWranglerEnvironment } from "./local-worker-env";
+import { activeScope } from "./local-worker-env";
 import join from "./path";
 import { isPlaceholderValue } from "./scaffold-dev-variables";
 
@@ -61,10 +61,14 @@ const readExampleMarkers = (projectRoot: string): ReturnType<typeof readDevVaria
     }
 };
 
-/** What the app declares about its secrets for `environment` (a wrangler environment name; absent, the one `CLOUDFLARE_ENV` selects, as wrangler reads it). */
+/**
+ * What the app declares about its secrets for `environment`, a wrangler environment name, or the top level when absent. Only an
+ * explicit `--env` selects one: the deploy, the local files it records minted values in and the commands it runs all follow `--env`,
+ * so reading `CLOUDFLARE_ENV` here alone would check one Worker and write to another.
+ */
 const readAppSecretDeclarations = (options: { environment?: string; projectRoot: string }): AppSecretDeclarations => {
     const markers = readExampleMarkers(options.projectRoot);
-    const required = wranglerRequiredSecrets(options.projectRoot, options.environment ?? activeWranglerEnvironment());
+    const required = wranglerRequiredSecrets(options.projectRoot, options.environment);
     // A key marked both is one the app wants minted, so `generate` wins. A name wrangler requires is never optional: wrangler
     // refuses a deploy that lacks it, so skipping it here would hide a failure the deploy then hits.
     const optional = [...markers.optional, ...readProjectEnvOptional(options.projectRoot)].filter(

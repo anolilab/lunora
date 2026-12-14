@@ -65,8 +65,9 @@ describe("readAppSecretDeclarations", () => {
         expect(readAppSecretDeclarations({ projectRoot: root }).required).toStrictEqual([]);
     });
 
-    it("reads the scope CLOUDFLARE_ENV selects when no environment is given, as wrangler does", () => {
-        expect.assertions(2);
+    // Only `--env` selects an environment: the deploy and the files it records minted values in follow it too.
+    it("does not read CLOUDFLARE_ENV, so every command checks the scope --env names", () => {
+        expect.assertions(1);
 
         write(
             "wrangler.jsonc",
@@ -75,9 +76,7 @@ describe("readAppSecretDeclarations", () => {
         vi.stubEnv("CLOUDFLARE_ENV", "production");
 
         try {
-            expect(readAppSecretDeclarations({ projectRoot: root }).required).toStrictEqual(["PROD_ONLY"]);
-            // An explicit environment still wins over the variable.
-            expect(readAppSecretDeclarations({ environment: "staging", projectRoot: root }).required).toStrictEqual(["TOP_LEVEL"]);
+            expect(readAppSecretDeclarations({ projectRoot: root }).required).toStrictEqual(["TOP_LEVEL"]);
         } finally {
             vi.unstubAllEnvs();
         }

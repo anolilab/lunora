@@ -44,7 +44,7 @@ import type { SourceFile } from "ts-morph";
 import { Project } from "ts-morph";
 
 import { AUTHORIZATION_SERVER_PREFIX, DEFAULT_AUTH_BASE_PATH, PROTECTED_RESOURCE_PREFIX } from "../../../shared/auth-base-path";
-import { withoutComments } from "../../../shared/code-only";
+import { codeOnly, withoutComments } from "../../../shared/code-only";
 import type { AgentIR } from "./agent-info";
 import { discoverAgentInfo } from "./agent-info";
 import type { ContainerIR } from "./container-info";
@@ -496,8 +496,10 @@ interface AuthOptionEvidence {
 
 /** What one file that imports `@lunora/auth` and calls `createAuth` says about `secret` and `baseURL`; nothing for any other file. */
 const authOptionEvidence = (source: string): Record<"baseURL" | "secret", AuthOptionEvidence> => {
-    const properties = AUTH_IMPORT.test(source) && CREATE_AUTH_CALL.test(source) ? [...source.matchAll(AUTH_OPTION_PROPERTY)] : [];
-    const reads = properties.length === 0 ? [] : [...source.matchAll(AUTH_ENV_OPTION)];
+    // The import is read with its string kept; everything else from the code alone, so help text or a message that quotes `secret: env.X` is no evidence.
+    const code = codeOnly(source);
+    const properties = AUTH_IMPORT.test(source) && CREATE_AUTH_CALL.test(code) ? [...code.matchAll(AUTH_OPTION_PROPERTY)] : [];
+    const reads = properties.length === 0 ? [] : [...code.matchAll(AUTH_ENV_OPTION)];
     const of = (option: string): AuthOptionEvidence => {
         return {
             names: reads.filter((read) => read[1] === option).map((read) => read[2] ?? ""),

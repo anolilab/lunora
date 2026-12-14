@@ -1120,6 +1120,26 @@ describe("lunora env", () => {
             expect(recorded.successes).toStrictEqual([]);
         });
 
+        // The gate asks for a secret-named key from the bare `.dev.vars` too, so diff does not report a match while the gate would refuse.
+        it("diff reports a key the bare .dev.vars requires and a named target lacks", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, ".dev.vars"), 'CUSTOM_API_KEY="local"\n', "utf8");
+            writeFileSync(join(workdir, ".dev.vars.staging"), 'STAGING_ONLY="x"\n', "utf8");
+
+            const { logger } = recordingLogger();
+            const result = await runEnvCommand({
+                cwd: workdir,
+                env: "staging",
+                logger,
+                secretLister: stubLister(["STAGING_ONLY", "LUNORA_ADMIN_TOKEN"]),
+                subcommand: "diff",
+            });
+
+            expect(result.data).toMatchObject({ missingRequired: ["CUSTOM_API_KEY"] });
+            expect(result.code).toBe(0);
+        });
+
         it("diff does not offer to push an optional key that is empty", async () => {
             expect.assertions(2);
 

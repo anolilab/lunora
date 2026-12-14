@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
 import type { WranglerConfigShape } from "@lunora/config/cloudflare";
 import { findWranglerFile, readWranglerJsonc, wranglerToAlchemy } from "@lunora/config/cloudflare";
@@ -74,7 +74,7 @@ const runAlchemyInit = (options: AlchemyInitOptions): AlchemyInitResult => {
     const outside = relative(cwd, target);
 
     // A program written outside the project would be read from a different working directory than the one Alchemy resolves paths against.
-    if (isAbsolute(out) || outside.startsWith("..")) {
+    if (isAbsolute(out) || outside === ".." || outside.startsWith(`..${sep}`)) {
         logger.error(`alchemy init: --out must stay inside the project, got "${out}"`);
 
         return { code: EXIT_CODE.USAGE };

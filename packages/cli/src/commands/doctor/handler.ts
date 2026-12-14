@@ -577,7 +577,10 @@ const checkDevVariables = (cwd: string, environment: string | undefined, finding
     const environmentFlag = environment === undefined ? "" : ` --env ${environment}`;
 
     if (!existsSync(devVariablesPath)) {
-        if (exampleKeys.length > 0) {
+        // An example of only optional keys needs no file: its keys may all be left out.
+        const { optional } = readAppSecretDeclarations({ environment, projectRoot: cwd });
+
+        if (exampleKeys.some((key) => !optional.has(key))) {
             findings.push({
                 code: "dev-vars-missing",
                 fix:
@@ -1162,6 +1165,13 @@ const runDoctorCommand = async (options: DoctorCommandOptions): Promise<DoctorRe
 
 /** `lunora doctor` handler (lazy-loaded via the command's `loader`). */
 const execute: CommandHandler<DoctorOptions> = defineHandler<DoctorOptions, DoctorData>(async ({ cwd, format, logger, options }) => {
+    // A name `lunora env` refuses (`example`, or one that is not a file name) has no `.dev.vars.<name>`, so the check would silently look at nothing.
+    if (options.env !== undefined && devVariablesFileFor(options.env) === undefined) {
+        logger.error(`doctor: --env "${options.env}" is not a usable environment name`);
+
+        return { code: EXIT_CODE.USAGE };
+    }
+
     // `--fix` reads and writes the bare `.dev.vars`; with `--env` the report would check one file while the fix changed another.
     if (options.fix === true && options.env !== undefined) {
         logger.error(
