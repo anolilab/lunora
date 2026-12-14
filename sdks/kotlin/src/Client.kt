@@ -644,6 +644,20 @@ class Client(
      */
     internal var whisperLeaveAwaitingRefusal: (() -> Unit)? = null
 
+    /**
+     * Test seam, null otherwise: runs when a refusal fan-out finds another thread holding [whisperRefusalTurn], just
+     * before it waits for it.
+     */
+    internal var whisperRefusalAwaitingTurn: (() -> Unit)? = null
+
+    /**
+     * Held around each whisper refusal fan-out, so this client's refusal callbacks never run at once. A callback closing
+     * another of its rooms then never finds that room's callback running: waiting for it there would deadlock two
+     * threads whose callbacks each close the other's room. Reentrant, for a fan-out nested in a callback. Never acquired
+     * with [lock] held.
+     */
+    private val whisperRefusalTurn = ReentrantLock()
+
     /** One token-expiry registration: its own object, so its handle removes only it. */
     private class TokenExpiredListener(val run: () -> Unit)
 
@@ -974,6 +988,43 @@ class Client(
         val leave = whisperSubscribe(topic, onError, listener)
 
         return Room({ message -> whisper(topic, message) }, leave)
+    }
+
+    /** Runs each refused listener's [WhisperListener.onError], in order, holding [whisperRefusalTurn]. Called without [lock]. */
+    private fun deliverWhisperRefusal(refused: List<WhisperListener>, error: SubscriptionError) {
+        if (refused.isEmpty()) return
+
+        if (!whisperRefusalTurn.tryLock()) {
+            whisperRefusalAwaitingTurn?.invoke()
+            whisperRefusalTurn.lock()
+        }
+
+        try {
+            for (listener in refused) {
+                // An earlier handler, or another thread, may have left this listener's room: it hears nothing
+                // once its close has returned. The check and the call share one hold of the listener's lock,
+                // which a leave waits for after clearing active, so no thread can leave in between and return
+                // first.
+                listener.refusalDelivery.lock()
+
+                try {
+                    if (synchronized(lock) { !listener.active }) continue
+
+                    whisperRefusalChecked?.invoke()
+
+                    try {
+                        listener.onError?.invoke(error)
+                    } catch (failure: Exception) {
+                        // The cap refusal reaches every joined topic: one handler must not keep it from the rest,
+                        // nor end the read loop.
+                    }
+                } finally {
+                    listener.refusalDelivery.unlock()
+                }
+            }
+        } finally {
+            whisperRefusalTurn.unlock()
+        }
     }
 
     /**
@@ -1949,28 +2000,7 @@ class Client(
 
                 for (handler in handlers) handler(error)
 
-                for (listener in refused) {
-                    // An earlier handler, or another thread, may have left this listener's room: it hears nothing
-                    // once its close has returned. The check and the call share one hold of the listener's lock,
-                    // which a leave waits for after clearing active, so no thread can leave in between and return
-                    // first.
-                    listener.refusalDelivery.lock()
-
-                    try {
-                        if (synchronized(lock) { !listener.active }) continue
-
-                        whisperRefusalChecked?.invoke()
-
-                        try {
-                            listener.onError?.invoke(error)
-                        } catch (failure: Exception) {
-                            // The cap refusal reaches every joined topic: one handler must not keep it from the rest,
-                            // nor end the read loop.
-                        }
-                    } finally {
-                        listener.refusalDelivery.unlock()
-                    }
-                }
+                deliverWhisperRefusal(refused, error)
             }
             "complete" -> {
                 // NON-DESTRUCTIVE, and that is the whole point: removing the

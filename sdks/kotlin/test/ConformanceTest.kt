@@ -4,6 +4,7 @@ import java.io.File
 import java.math.BigInteger
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /**
@@ -939,6 +940,46 @@ private fun closeOnAnotherThreadWaitsForACheckedRefusal() {
         heardAfterClose == listOf(false),
         "a refusal checked before a close on another thread must run before that close returns, got (heard after close) $heardAfterClose",
     )
+}
+
+/**
+ * Two threads deliver refusals for two rooms of one client, and each callback closes the other room. Run at once, each
+ * close would wait for the other room's callback, which waits on its own close. A callback goes on once the other
+ * delivery has reached its callback too, or is held off by the refusal turn, so the two overlap wherever the client
+ * lets them.
+ */
+private fun refusalsOnTwoThreadsClosingEachOthersRoomBothFinish() {
+    val client = Client("https://app.example")
+    val bothDelivering = CountDownLatch(2)
+    val heard = AtomicInteger()
+    val rooms = arrayOfNulls<Client.Room>(2)
+
+    client.attachSocket { }
+
+    for (index in 0..1) {
+        rooms[index] =
+            client.connectRoom(if (index == 0) "a" else "b", onError = {
+                heard.incrementAndGet()
+                bothDelivering.countDown()
+                bothDelivering.await()
+                rooms[1 - index]?.close()
+            }) { }
+    }
+
+    client.whisperRefusalAwaitingTurn = { bothDelivering.countDown() }
+
+    val deliveries =
+        listOf("room:a", "room:b").map { topic ->
+            thread {
+                client.handleFrame(
+                    Json.write(mapOf("error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"), "topic" to topic, "type" to "error")),
+                )
+            }
+        }
+
+    deliveries.forEach { it.join() }
+
+    check(heard.get() == 1, "the first refusal callback closes the other room before its refusal is checked, so one callback runs, got ${heard.get()}")
 }
 
 /**
@@ -2420,6 +2461,7 @@ fun main() {
     refusalReachesNoRoomAnEarlierHandlerClosed()
     refusalHandlerCanCloseItsOwnRoom()
     closeOnAnotherThreadWaitsForACheckedRefusal()
+    refusalsOnTwoThreadsClosingEachOthersRoomBothFinish()
     refusalQueuedDuringAFailedAttachIsNotReplayed()
     failedRejoinKeepsAReattachOfTheSameSender()
     roomClosedDuringAnEarlierRejoinIsNotRejoined()
