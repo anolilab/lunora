@@ -509,6 +509,10 @@ module Lunora
       # Id => query or shape unsubscribe that raised while queued behind an owed whisper leave. Its
       # close had returned, so each frame sent on the socket sends the oldest one first.
       @owed_unsubscribes = {}
+      # When +retry_due_subscriptions+ sends what is owed on a socket no frame has carried it on.
+      @owed_flush_at = nil
+      # The attached socket's writer state, which +retry_due_subscriptions+ sends owed frames through.
+      @attachment = nil
       @next_listener_id = 0
       @mutex = Mutex.new
     end
@@ -560,7 +564,7 @@ module Lunora
         # sender is not installed, so a detach the connect sender made stays in force.
         next nil unless @attach_generation == generation
 
-        attachment = Attachment.new(sender, generation, nil, [])
+        attachment = @attachment = Attachment.new(sender, generation, nil, [])
         @send = ->(frame) { write_frame(attachment, frame) }
         @was_ever_connected = true
         # A topic joined while connect was in flight is in this snapshot or sends
@@ -1092,10 +1096,16 @@ module Lunora
     # It also frees each slot of +resend_subscriptions+' pacing that has gone
     # unanswered past its deadline, and sends (and counts) the queued
     # re-subscribes that then fit. Those keep their resume cursor.
+    #
+    # Past the deadline +next_subscription_retry_at+ reports for them, it sends
+    # (without counting) the unsubscribes and whisper leaves owed because their write
+    # raised, which otherwise wait for the next frame sent on the socket.
     def retry_due_subscriptions(now = Lunora.monotonic_now)
-      sender, generation, batch = @mutex.synchronize do
-        next [nil, nil, []] if @send.nil?
+      sender, generation, batch, owed_on = @mutex.synchronize do
+        next [nil, nil, [], nil] if @send.nil?
 
+        flush = @owed_flush_at && @owed_flush_at <= now
+        @owed_flush_at = nil if flush
         due = @pending_retries.select { |_id, deadline| deadline <= now }.keys
         due.each { |id| @pending_retries.delete(id) }
         batch = due.filter_map do |id|
@@ -1106,10 +1116,11 @@ module Lunora
           entry[:epoch] = nil
           [id, Lunora.build_subscribe_frame(id, entry[:function_path], entry[:args])]
         end
-        [@send, @attach_generation, batch]
+        [@send, @attach_generation, batch, (@attachment if flush)]
       end
       return 0 if sender.nil?
 
+      flush_owed(owed_on) if owed_on
       sent = 0
       batch.each_with_index do |(id, frame), index|
         current, registered = @mutex.synchronize { [@attach_generation == generation, @subscriptions.key?(id)] }
@@ -1140,9 +1151,21 @@ module Lunora
       sent + pump_resubscribes(sender, generation, now, raise_errors: true)
     end
 
-    # The monotonic deadline of the earliest pending retry or paced re-subscribe,
-    # or nil when none is pending.
-    def next_subscription_retry_at = @mutex.synchronize { [*@pending_retries.values, *@resubscribe_slots.values].min }
+    # The monotonic deadline of the earliest pending retry, paced re-subscribe or owed
+    # frame, or nil when none is pending.
+    def next_subscription_retry_at
+      @mutex.synchronize do
+        if @owed_unsubscribes.empty? && @owed_whisper_leaves.empty?
+          @owed_flush_at = nil
+        else
+          # Owed frames ride ahead of the next frame sent. On a socket that stays idle they go out
+          # one ack window after this is first asked, so a write that keeps raising is not retried
+          # in a tight loop.
+          @owed_flush_at ||= Lunora.monotonic_now + RESUBSCRIBE_ACK_TIMEOUT
+        end
+        [*@pending_retries.values, *@resubscribe_slots.values, *@owed_flush_at].min
+      end
+    end
 
     private
 
@@ -1710,12 +1733,10 @@ module Lunora
         end
         unsubscribe = @owed_unsubscribes.shift&.last if @attach_generation == attachment.generation
         owed = @owed_whisper_leaves.first if @attach_generation == attachment.generation
-        if owed
-          attachment.draining = Thread.current
-          # A re-subscribe sent behind the leave is not out yet: a frame of the old stream handled
-          # meanwhile must not move its query's cursor.
-          hold_freeze(frame)
-        end
+        attachment.draining = Thread.current if owed
+        # A re-subscribe sent behind the leave or the unsubscribe is not out yet: a frame of the old
+        # stream handled meanwhile must not move its query's cursor.
+        hold_freeze(frame) if owed || unsubscribe
         owed
       end
       return false if topic == :unsent
@@ -1725,7 +1746,7 @@ module Lunora
         if unsubscribe
           send_owed_unsubscribe(attachment, unsubscribe)
           # Its sender call may have replaced the socket or dropped what +frame+ subscribes.
-          return false unless @mutex.synchronize { @attach_generation == attachment.generation && frame_still_wanted?(frame) }
+          return false unless @mutex.synchronize { still_to_send?(attachment, frame) }
         end
         attachment.sender.call(frame)
         return true
@@ -1758,13 +1779,10 @@ module Lunora
         break if later.nil?
 
         in_flight = later
-        if owed
-          send_owed_leave(owed, attachment)
-          break unless @mutex.synchronize { @attach_generation == attachment.generation }
-        end
-        if unsubscribe
-          send_owed_unsubscribe(attachment, unsubscribe)
-          wanted = @mutex.synchronize { frame_still_wanted?(later) if @attach_generation == attachment.generation }
+        if owed || unsubscribe
+          send_owed_leave(owed, attachment) if owed
+          send_owed_unsubscribe(attachment, unsubscribe) if unsubscribe
+          wanted = @mutex.synchronize { still_to_send?(attachment, later) if @attach_generation == attachment.generation }
           break if wanted.nil?
 
           in_flight = nil
@@ -1812,11 +1830,49 @@ module Lunora
         return nil
       end
 
-      lift_freeze(frame)
       # A leave that raised earlier in this queue may hold the slot this join needs, and likewise an
       # unsubscribe the slot a subscribe needs.
-      [frame, (@owed_whisper_leaves.first if frame["type"] == "whisper_subscribe"),
-       (@owed_unsubscribes.shift&.last if %w[subscribe shape_subscribe].include?(frame["type"]))]
+      owed = @owed_whisper_leaves.first if frame["type"] == "whisper_subscribe"
+      unsubscribe = @owed_unsubscribes.shift&.last if %w[subscribe shape_subscribe].include?(frame["type"])
+      lift_freeze(frame) unless owed || unsubscribe
+      [frame, owed, unsubscribe]
+    end
+
+    # Whether +frame+, held back while what goes ahead of it was sent, is still to be sent on
+    # +attachment+'s socket; lifts its freeze if so. Only now: a frame of the old stream handled while
+    # that write was under way must not move the cursor of a re-subscribe still waiting behind it.
+    # Runs with the lock held.
+    def still_to_send?(attachment, frame)
+      return false unless @attach_generation == attachment.generation && frame_still_wanted?(frame)
+
+      lift_freeze(frame)
+      true
+    end
+
+    # Send every owed unsubscribe and whisper leave on +attachment+'s socket. Skipped while a drain is
+    # under way: it sends what is owed ahead of its own frames.
+    def flush_owed(attachment)
+      count, topics = @mutex.synchronize do
+        next nil if attachment.draining || @attach_generation != attachment.generation
+
+        # A frame sent meanwhile queues behind these, as behind an owed leave.
+        attachment.draining = Thread.current
+        [@owed_unsubscribes.size, @owed_whisper_leaves.to_a]
+      end
+      return if count.nil?
+
+      begin
+        # Counted, not drained: one that raises is owed again, at the back.
+        count.times do
+          unsubscribe = @mutex.synchronize { @owed_unsubscribes.shift&.last if @attach_generation == attachment.generation }
+          break if unsubscribe.nil?
+
+          send_owed_unsubscribe(attachment, unsubscribe)
+        end
+        topics.each { |topic| send_owed_leave(topic, attachment) }
+      ensure
+        send_queued(attachment)
+      end
     end
 
     # [entry, was_poisoned] when +frame+ is the paced re-subscribe its query waits on, or nil. Runs

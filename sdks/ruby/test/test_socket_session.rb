@@ -986,6 +986,74 @@ class TestSocketSession < Minitest::Test
     assert_equal(%w[whisper_unsubscribe whisper unsubscribe unsubscribe subscribe], written.map { |frame| frame["type"] })
   end
 
+  def test_a_resend_queued_behind_an_owed_leave_stays_frozen_while_an_owed_unsubscribe_goes_ahead_of_it
+    written = []
+    frozen = []
+    client = owing_client(written, on_write: lambda do |owner, frame|
+      if frame == Lunora.build_whisper_unsubscribe_frame("cursors")
+        owner.resend_subscriptions
+      elsif frame == Lunora.build_unsubscribe_frame("gone:2")
+        id = owner.instance_variable_get(:@subscriptions).keys.first
+        frozen << owner.instance_variable_get(:@unsent_replays).include?(id)
+      end
+    end)
+    owed = client.instance_variable_get(:@owed_unsubscribes)
+    %w[gone:1 gone:2].each { |gone| owed[gone] = Lunora.build_unsubscribe_frame(gone) }
+    client.subscribe("messages:list", {}, ->(_value) {})
+
+    assert_equal [true], frozen, "the old stream's frames cannot move the cursor of a replay not yet sent"
+  end
+
+  def test_a_resend_sent_behind_an_owed_unsubscribe_stays_frozen_until_it_goes_out
+    frozen = []
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(lambda do |frame|
+      next unless frame == Lunora.build_unsubscribe_frame("gone")
+
+      id = client.instance_variable_get(:@subscriptions).keys.first
+      frozen << client.instance_variable_get(:@unsent_replays).include?(id)
+    end)
+    client.subscribe("messages:list", {}, ->(_value) {})
+    client.instance_variable_get(:@owed_unsubscribes)["gone"] = Lunora.build_unsubscribe_frame("gone")
+    client.resend_subscriptions
+
+    assert_equal [true], frozen
+    assert_empty client.instance_variable_get(:@unsent_replays), "the freeze lifts once the replay is sent"
+  end
+
+  def test_an_owed_unsubscribe_goes_out_at_its_retry_deadline_on_an_idle_socket
+    written = []
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(->(frame) { written << frame })
+    client.instance_variable_get(:@owed_unsubscribes)["gone"] = Lunora.build_unsubscribe_frame("gone")
+    written.clear
+
+    deadline = client.next_subscription_retry_at
+    refute_nil deadline, "an owed frame has a deadline"
+    client.retry_due_subscriptions(deadline - 0.001)
+    assert_empty written, "not before it"
+    client.retry_due_subscriptions(deadline)
+
+    assert_equal [Lunora.build_unsubscribe_frame("gone")], written
+    assert_nil client.next_subscription_retry_at, "nothing is owed any more"
+  end
+
+  def test_an_owed_leave_that_raises_at_its_retry_deadline_is_tried_again_at_the_next
+    written = []
+    client = owing_client(written, leave_failures: 2)
+
+    first = client.next_subscription_retry_at
+    client.retry_due_subscriptions(first)
+    assert_equal [Lunora.build_whisper_unsubscribe_frame("cursors")], written, "the leave was tried"
+    second = client.next_subscription_retry_at
+    refute_nil second, "it raised, so it is owed again"
+    assert_operator second, :>, first
+    client.retry_due_subscriptions(second)
+
+    assert_equal [Lunora.build_whisper_unsubscribe_frame("cursors")] * 2, written
+    assert_nil client.next_subscription_retry_at
+  end
+
   def test_a_resend_queued_behind_an_owed_leave_keeps_its_slot_past_its_ack_deadline
     written = []
     held = []
