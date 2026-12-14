@@ -149,15 +149,21 @@ const redact = (value: string): string => {
 
 const loadDevVariables = (devVariablesPath: string): Map<string, ParsedLine> => parseDevVariables(readDevVariablesRaw(devVariablesPath));
 
-/** The variables without development-only keys (the dev payment provider's signing secret): no deployed worker reads them. */
-const withoutDevelopmentOnlyKeys = (map: Map<string, ParsedLine>, logger: Logger): Map<string, ParsedLine> => {
-    const localOnly = [...map.keys()].filter((key) => DEVELOPMENT_ONLY_SECRET_KEYS.has(key));
+/**
+ * Whether `key` is development-only here: the dev payment provider's signing secret, which no deployed worker reads, unless the
+ * wrangler config lists it in `secrets.required`: then it is the app's own requirement, and the deploy gate asks for it.
+ */
+const isDevelopmentOnly = (key: string, required: ReadonlyArray<string>): boolean => DEVELOPMENT_ONLY_SECRET_KEYS.has(key) && !required.includes(key);
+
+/** The variables without development-only keys: no deployed worker reads them. */
+const withoutDevelopmentOnlyKeys = (map: Map<string, ParsedLine>, logger: Logger, required: ReadonlyArray<string>): Map<string, ParsedLine> => {
+    const localOnly = [...map.keys()].filter((key) => isDevelopmentOnly(key, required));
 
     if (localOnly.length > 0) {
         logger.info(`env push: skipping ${localOnly.join(", ")} (development only, never needed by a deployed worker)`);
     }
 
-    return new Map([...map].filter(([key]) => !DEVELOPMENT_ONLY_SECRET_KEYS.has(key)));
+    return new Map([...map].filter(([key]) => !isDevelopmentOnly(key, required)));
 };
 
 interface EnvContext {
@@ -479,7 +485,7 @@ const runEnvPush = async (context: EnvContext): Promise<EnvCommandResult> => {
     const declared = appSecrets(context);
     // An optional key left empty has nothing to upload (`wrangler secret put` refuses an empty value) and is not unfilled.
     const map = new Map(
-        [...withoutDevelopmentOnlyKeys(loadDevVariables(devVariablesPath), logger)].filter(
+        [...withoutDevelopmentOnlyKeys(loadDevVariables(devVariablesPath), logger, declared.required)].filter(
             ([key, entry]) => !isEmptyOptional(declared.optional, key, entry.value),
         ),
     );
@@ -601,7 +607,7 @@ const runEnvDiff = async (context: EnvContext): Promise<EnvCommandResult> => {
     // A development-only key never goes to the worker (env push skips it), so it is not drift; neither is an optional key left empty.
     const localKeys = new Set(
         [...loadDevVariables(devVariablesPath)]
-            .filter(([key, entry]) => !DEVELOPMENT_ONLY_SECRET_KEYS.has(key) && !isEmptyOptional(declared.optional, key, entry.value))
+            .filter(([key, entry]) => !isDevelopmentOnly(key, declared.required) && !isEmptyOptional(declared.optional, key, entry.value))
             .map(([key]) => key),
     );
     const remoteKeys = new Set(remote.names);
