@@ -529,13 +529,14 @@ const offerMissingSecrets = async (cwd: string, options: DeployCommandOptions, i
         return {};
     }
 
-    warnAmbientEnvironment(options);
-
     // A host with no secret store (celld) takes its secrets as `vars`, so the check
     // is against the projection's `vars`, not a remote list.
     if (driver.toolchain?.secretList === undefined) {
         return checkVariablesForSecrets(cwd, options, driver);
     }
+
+    // Only wrangler reads `CLOUDFLARE_ENV`: a host with no secret store has no such environment to name.
+    warnAmbientEnvironment(options);
 
     const { logger } = options;
     const environmentFlag = options.env === undefined ? "" : ` --env ${options.env}`;
