@@ -176,7 +176,7 @@ const PROGRAM_NAMES = ["AdoptPolicy", "Cloudflare", "Effect", "Stack", "localSta
  * noise.
  */
 const envEntry = (binding: string, value: string): string =>
-    isBareIdentifier(binding) && value === binding && binding !== "__proto__" ? `${binding},` : `${objectKey(binding)}: ${value},`;
+    isBareIdentifier(binding) && value === binding ? `${binding},` : `${objectKey(binding)}: ${value},`;
 
 /**
  * The set of Durable Object classes that use SQLite storage.
