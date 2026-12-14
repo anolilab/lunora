@@ -272,6 +272,10 @@ class LunoraClient {
   /// Topics whose join may have reached the attached socket's shard and whose leave threw. Each frame
   /// written on that socket writes the oldest one first; see [_writeFrame].
   final Set<String> _owedWhisperLeaves = <String>{};
+
+  /// Query and shape unsubscribes, by id, that threw while queued behind an owed whisper leave. Their
+  /// closes had returned, so each frame written on the socket writes the oldest one first.
+  final Map<String, Map<String, Object?>> _owedUnsubscribes = <String, Map<String, Object?>>{};
   final Map<String, _Subscription> _subscriptions = <String, _Subscription>{};
 
   /// The live-query retry hint's deadline per query subscription id, in milliseconds on [_retryClock].
@@ -334,6 +338,7 @@ class LunoraClient {
     _whisperMemberships.clear();
     // The server dropped the old socket's memberships with it.
     _owedWhisperLeaves.clear();
+    _owedUnsubscribes.clear();
     final attachGeneration = ++_attachGeneration;
     String? handle(String raw) => _handleFrame(raw, attachGeneration);
 
@@ -400,6 +405,7 @@ class LunoraClient {
     _discardHeldRuns();
     _whisperRefusals.clear();
     _owedWhisperLeaves.clear();
+    _owedUnsubscribes.clear();
 
     if (code == 4001) {
       _notifyTokenExpired();
@@ -567,6 +573,7 @@ class LunoraClient {
     _replayer.cancelRetries(all: true);
     _send = null;
     _owedWhisperLeaves.clear();
+    _owedUnsubscribes.clear();
     _subscriptions.clear();
     _pendingRetries.clear();
     _clearResubscribes();
@@ -1160,6 +1167,14 @@ class LunoraClient {
       return sent;
     }
 
+    for (final id in _unsentReplays) {
+      final deadline = _resubscribeSlots[id];
+
+      // Its replay still waits behind an owed whisper leave: no answer to it is late yet.
+      if (deadline != null && deadline <= now) {
+        _resubscribeSlots[id] = now + resubscribeAckTimeoutMs;
+      }
+    }
     _resubscribeSlots.removeWhere((_, deadline) => deadline <= now);
 
     return sent + _pumpResubscribes(sender, generation, notBeforeMs: now, raiseErrors: true);
@@ -1438,6 +1453,10 @@ class LunoraClient {
 
     final generation = attachment.generation;
 
+    if (generation == _attachGeneration && _owedUnsubscribes.isNotEmpty) {
+      _writeOwedUnsubscribe(attachment, _owedUnsubscribes.remove(_owedUnsubscribes.keys.first)!);
+    }
+
     if (generation != _attachGeneration || _owedWhisperLeaves.isEmpty) {
       attachment.sender(frame);
 
@@ -1598,6 +1617,17 @@ class LunoraClient {
       return;
     }
 
+    if (kind == 'unsubscribe' || kind == 'shape_unsubscribe') {
+      final id = frame['id']! as String;
+
+      // Its close has returned: the server would keep the subscription until the next reconnect.
+      if (!_subscriptions.containsKey(id) && !_shapeRegistry.isOpen(id)) {
+        _owedUnsubscribes[id] = frame;
+      }
+
+      return;
+    }
+
     if (kind == 'shape_subscribe') {
       // A shape has no retry of its own on a socket that stays open.
       try {
@@ -1654,6 +1684,17 @@ class LunoraClient {
         handler.onError(failure);
       } on Object {
         // Isolated as on the frame path: one throwing onError must not keep the failure from the rest.
+      }
+    }
+  }
+
+  /// Owed again when it throws, at the back; its own failure is not the frame's caller's.
+  void _writeOwedUnsubscribe(_Attachment attachment, Map<String, Object?> frame) {
+    try {
+      attachment.sender(frame);
+    } on Object {
+      if (attachment.generation == _attachGeneration) {
+        _owedUnsubscribes.putIfAbsent(frame['id']! as String, () => frame);
       }
     }
   }

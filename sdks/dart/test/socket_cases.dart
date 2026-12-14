@@ -1024,6 +1024,48 @@ void caseFrameForAQueuedResendKeepsItsSlot() {
   check(before.single != null && after.single == before.single, 'the slot is still held, before $before after $after');
 }
 
+/// A queued unsubscribe that throws is owed, and written before the next frame on the socket.
+void caseQueuedUnsubscribeThatThrowsIsWrittenFirst() {
+  final written = <Map<String, Object?>>[];
+  final closes = <LunoraUnsubscribe>[];
+  var raised = false;
+  // The second leave throws during subscribe, so the leave is still owed when the whisper goes out.
+  final client = _owingClient(written, leaveFailures: 2, onWrite: (client, frame) {
+    if (frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors' && closes.isNotEmpty) {
+      closes.removeLast()();
+    } else if (frame['type'] == 'unsubscribe' && !raised) {
+      raised = true;
+      throw StateError('unsubscribe failed');
+    }
+  });
+
+  closes.add(client.subscribe('messages:list', args: <String, Object?>{}, onData: (_) {}));
+  client.whisper('typing', 'hi');
+  written.clear();
+  client.whisper('typing', 'again');
+
+  equals(written.map((frame) => frame['type']).join(','), 'unsubscribe,whisper', 'the owed unsubscribe goes first');
+}
+
+/// The retry timer does not expire the slot of a replay still queued behind an owed leave.
+void caseQueuedResendKeepsItsSlotPastItsAckDeadline() {
+  final written = <Map<String, Object?>>[];
+  final before = <int?>[];
+  final after = <int?>[];
+  final client = _owingClient(written, onWrite: (client, frame) {
+    if (frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors') {
+      client.resendSubscriptions();
+      before.add(client.nextSubscriptionRetryAt);
+      client.retryDueSubscriptions(nowMs: client.retryClockMs + 3600000);
+      after.add(client.nextSubscriptionRetryAt);
+    }
+  });
+
+  client.subscribe('messages:list', args: <String, Object?>{}, onData: (_) {});
+
+  check(before.single != null && after.single != null, 'a replay not yet written keeps its slot, before $before after $after');
+}
+
 /// A queued shape subscribe that throws reaches the shape's onError.
 void caseQueuedShapeSubscribeThatThrowsReachesItsErrorCallback() {
   final written = <Map<String, Object?>>[];
