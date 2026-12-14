@@ -17,7 +17,7 @@
  * A `WORKER_ENV` the developer already declares — in `.dev.vars` or in the
  * wrangler config's `vars` — wins and is never overwritten.
  */
-import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { relative } from "node:path";
 
 import { devVariablesFileFor } from "../../../shared/dev-vars-file";
@@ -26,7 +26,8 @@ import type { WranglerConfig } from "./cloudflare/wrangler-config";
 // `assert-wrangler`, which imports `./log-badge` from this same package — a cycle
 // the bundler resolves to an undefined binding at runtime rather than an error.
 import { findWranglerFile, readWranglerJsonc } from "./cloudflare/wrangler-path";
-import { DEV_VARS_FILE, parseDevVariableEntries, wranglerDotenvFiles } from "./dev-variables-format";
+import { DEV_VARS_FILE, parseDevVariableEntries } from "./dev-variables-format";
+import type { WorkerEnvScope } from "./local-worker-env";
 import { activeScope, activeWranglerEnvironment, localEnvDirectory } from "./local-worker-env";
 import join from "./path";
 import { writeDevVariablesFileAtomically } from "./scaffold-dev-variables";
@@ -209,11 +210,14 @@ const scopeSharingFileWithOwnMarker = (
             return "top level";
         }
 
-        for (const [name, scope] of Object.entries(config.env ?? {})) {
+        // A parsed config can hold `null` for an environment; it declares nothing.
+        const environments: Record<string, WorkerEnvScope | null | undefined> = config.env ?? {};
+
+        for (const [name, scope] of Object.entries(environments)) {
             const own = devVariablesFileFor(name);
             const readsBase = own === undefined || own === DEV_VARS_FILE || !existsSync(join(directory, own));
 
-            if (name !== skip && readsBase && sets(scope.vars)) {
+            if (name !== skip && readsBase && sets(scope?.vars)) {
                 return `environment "${name}"`;
             }
         }
@@ -321,31 +325,16 @@ const alreadyDeclared = (active: WranglerScopeFacts, content: string, file: stri
 const writeFailedMessage = (shown: string, error: unknown): string =>
     `left ${DEV_WORKER_ENV_VAR} out of ${shown}: it could not be written (${error instanceof Error && "code" in error ? String(error.code) : "write failed"}). Declare it in \`vars\` of a wrangler config used only for local development instead.`;
 
-/** A `.env` file's text, or `""` when it cannot be read: only used to see whether it already sets the marker. */
-const readFileSafely = (path: string): string => {
-    try {
-        return lstatSync(path).isFile() ? readFileSync(path, "utf8") : "";
-    } catch {
-        return "";
-    }
-};
-
-/** Whether wrangler, finding no dev-vars file, would take bindings from the shell environment, as `resolveLocalWorkerEnv` decides it. */
-const readsShellEnvironment = (projectRoot: string, environment: string | undefined, setup: DevWorkerSetup): boolean =>
-    process.env["CLOUDFLARE_INCLUDE_PROCESS_ENV"]?.toLowerCase() === "true" ||
-    (activeScope(readSelectedWranglerConfig(projectRoot, setup), environment).secrets ?? undefined) !== undefined;
-
 /**
- * No dev-vars file where the worker reads one (a fresh checkout, a config in a sub-directory that `fillDevSecrets`,
- * which works on the project root, never fills): create one holding only the marker. Not when wrangler would read
- * `.env` files there instead: a `.dev.vars` hides every one of them, so the developer is told instead.
- * Created exclusively, so a file another writer has just made is never replaced.
+ * No dev-vars file where the worker reads one. Lunora does not create one: a new `.dev.vars` changes where wrangler takes
+ * every binding from (it hides the `.env` files and, with `CLOUDFLARE_INCLUDE_PROCESS_ENV` or a `secrets` block, the shell
+ * environment) for this scope and every other scope that falls back to it. It says how to declare the marker instead,
+ * unless the config or the launcher already does.
  */
-const createMarkerFile = (
+const reportMissingFile = (
     projectRoot: string,
-    directory: string,
     environment: string | undefined,
-    target: { file: string; path: string; shown: string },
+    shown: string,
     setup: DevWorkerSetup,
     info: (message: string) => void,
 ): void => {
@@ -353,54 +342,10 @@ const createMarkerFile = (
         return;
     }
 
-    // Without a dev-vars file wrangler may read the shell's environment instead (`CLOUDFLARE_INCLUDE_PROCESS_ENV`, or any
-    // `secrets` block); a new `.dev.vars` would cut every shell-provided binding off.
-    if (process.env["CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV"]?.toLowerCase() !== "false" && readsShellEnvironment(projectRoot, environment, setup)) {
-        if (process.env[DEV_WORKER_ENV_VAR] !== undefined) {
-            return;
-        }
-
-        info(
-            `${DEV_WORKER_ENV_VAR} is not set for the dev worker: there is no ${target.shown}, and creating one would stop wrangler from reading bindings from the shell environment. ` +
-                `Set ${DEV_WORKER_ENV_VAR}=${DEV_WORKER_ENV_VALUE} in the shell, or declare it in \`vars\` of a wrangler config used only for local development.`,
-        );
-
-        return;
-    }
-
-    const dotenv = wranglerDotenvFiles(environment).filter((name) => existsSync(join(directory, name)));
-
-    if (dotenv.length > 0) {
-        if (!dotenv.some((name) => declaresMarkerInFile(readFileSafely(join(directory, name))))) {
-            info(
-                `${DEV_WORKER_ENV_VAR} is not set for the dev worker: there is no ${target.shown}, and creating one would hide ${dotenv.join(", ")}, which wrangler reads instead. ` +
-                    `Add ${DEV_WORKER_ENV_VAR}=${DEV_WORKER_ENV_VALUE} to ${dotenv.at(-1) ?? ".env"}.`,
-            );
-        }
-
-        return;
-    }
-
-    const blocker = markerBlocker(projectRoot, directory, environment, target.file, target.shown, setup);
-
-    if (blocker !== undefined) {
-        info(blocker);
-
-        return;
-    }
-
-    try {
-        // `wx`: fails if the file appeared since it was looked for; owner-only, like every dev-vars writer.
-        writeFileSync(target.path, withMarkerAppended(""), { flag: "wx", mode: 0o600 });
-    } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) {
-            info(writeFailedMessage(target.shown, error));
-        }
-
-        return;
-    }
-
-    info(`created ${target.shown} with ${DEV_WORKER_ENV_VAR}=${DEV_WORKER_ENV_VALUE} so the dev worker runs in development mode`);
+    info(
+        `did not add ${DEV_WORKER_ENV_VAR} to the dev worker's env: there is no ${shown}, and creating one would change where wrangler reads the other bindings from. ` +
+            `If nothing else sets it (a \`.env\` file, the shell), declare ${DEV_WORKER_ENV_VAR}=${DEV_WORKER_ENV_VALUE} there or in \`vars\` of a wrangler config used only for local development.`,
+    );
 };
 
 const appendMarker = (path: string, content: string, shown: string, info: (message: string) => void): void => {
@@ -444,7 +389,7 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
     let state = inspectDevVariablesFile(path);
 
     if (state.kind === "gone") {
-        createMarkerFile(projectRoot, directory, environment, { file, path, shown }, setup, info);
+        reportMissingFile(projectRoot, environment, shown, setup, info);
 
         return;
     }
