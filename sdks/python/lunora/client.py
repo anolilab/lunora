@@ -419,9 +419,10 @@ class _WhisperMembership:
 class _Attachment:
     """One attached socket's sender, and the owed whisper leave being written on it.
 
-    ``draining`` is the thread writing that leave. A frame another thread writes on the socket
-    meanwhile waits for it, and one its own sender call writes is ``queued`` and written after it:
-    the shard caps the topics a socket may join, and the leave may hold the slot a join needs.
+    ``draining`` is the thread writing that leave, and then the frames it ``queued``. A frame another
+    thread writes on the socket meanwhile waits for it, and one its own sender calls write is queued
+    and written after it, in order: the shard caps the topics a socket may join, and the leave may
+    hold the slot a join needs.
     """
 
     __slots__ = ("draining", "generation", "queued", "send")
@@ -932,25 +933,83 @@ class LunoraClient:
             if attachment.generation == self._attach_generation and self._owed_whisper_leaves:
                 topic = next(iter(self._owed_whisper_leaves))
                 attachment.draining = me
-        queued: list[dict] = []
-        if topic is not None:
-            try:
-                self._write_owed_leave(topic, attachment)
-            finally:
+        if topic is None:
+            if waited:
                 with self._lock:
-                    attachment.draining = None
-                    queued, attachment.queued = attachment.queued, []
-                    self._owed_leave_written.notify_all()
-        if topic is not None or waited:
+                    if attachment.generation != self._attach_generation:
+                        return False
+            attachment.send(frame)
+            return True
+        try:
+            self._write_owed_leave(topic, attachment)
             with self._lock:
                 if attachment.generation != self._attach_generation:
                     return False
-        try:
+                if not attachment.queued:
+                    # Nothing to keep in order behind ``frame``, so writers need not wait for it.
+                    self._release_attachment(attachment)
             attachment.send(frame)
         finally:
-            # Their callers have returned, so a failure here is only logged.
-            _run_callbacks([partial(attachment.send, later) for later in queued], "frame written during an owed whisper leave")
+            self._write_queued(attachment)
         return True
+
+    def _write_queued(self, attachment: _Attachment) -> None:
+        """Write the frames queued during ``attachment``'s owed leave, then let other writers in.
+
+        Held until the queue is empty, so a frame written meanwhile queues behind them rather than
+        overtaking them. Stops at a retired socket: the next socket's resend carries what matters.
+        """
+
+        try:
+            while True:
+                with self._lock:
+                    if attachment.draining != threading.get_ident():
+                        return
+                    if not attachment.queued or attachment.generation != self._attach_generation:
+                        return
+                    later = attachment.queued.pop(0)
+                try:
+                    attachment.send(later)
+                except Exception:
+                    # Its caller has returned, so the failure is only logged, and its topic reconciled.
+                    _log.debug("lunora: frame written during an owed whisper leave raised", exc_info=True)
+                    self._queued_membership_failed(attachment, later)
+        finally:
+            with self._lock:
+                if attachment.draining == threading.get_ident():
+                    attachment.queued.clear()
+                    self._release_attachment(attachment)
+
+    def _release_attachment(self, attachment: _Attachment) -> None:
+        """Let writers waiting on ``attachment`` in. Runs with the lock held."""
+
+        attachment.draining = None
+        self._owed_leave_written.notify_all()
+
+    def _queued_membership_failed(self, attachment: _Attachment, frame: dict) -> None:
+        """Undo what the topic's writer recorded for a queued membership frame that raised.
+
+        Its writer counted it written. A join counts as failed, so whispers to the room are refused
+        until a listener writes it again; a leave is owed, as one that raised in its writer's turn.
+        A later frame of the topic still queued decides the membership instead.
+        """
+
+        kind = frame.get("type")
+        if kind not in ("whisper_subscribe", "whisper_unsubscribe"):
+            return
+        topic = frame["topic"]
+        with self._lock:
+            state = self._whisper_memberships.get(topic)
+            if state is None or state.generation != attachment.generation or self._attach_generation != attachment.generation:
+                return
+            if any(later.get("topic") == topic and later.get("type") in ("whisper_subscribe", "whisper_unsubscribe") for later in attachment.queued):
+                return
+            if kind == "whisper_subscribe":
+                state.joined = None
+                state.failed = True
+            else:
+                self._owed_whisper_leaves[topic] = None
+                state.joined = False
 
     def _write_owed_leave(self, topic: str, attachment: _Attachment) -> None:
         generation = attachment.generation
