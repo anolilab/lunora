@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /** The single endpoint every query/mutation/action posts to. */
 const val RPC_PATH: String = "/_lunora/rpc"
@@ -628,11 +629,24 @@ class Client(
         /** Cleared when it leaves its topic, by whatever path. Guarded by [lock]. */
         var active = true
 
-        /**
-         * Held while a refusal checks [active] and runs [onError]. Reentrant, so an [onError] can leave its own room.
-         * Never acquired with the client's lock held: a delivery takes that lock inside this one.
-         */
-        val refusalDelivery = ReentrantLock()
+        /** Guards [refusalsRunning]. Taken inside the client's lock when a refusal is counted, never the other way round. */
+        private val refusals = ReentrantLock()
+        private val refusalsDone = refusals.newCondition()
+
+        /** The refusal callbacks running for this listener, on any threads. */
+        private var refusalsRunning = 0
+
+        fun refusalStarted() = refusals.withLock { refusalsRunning++ }
+
+        fun refusalFinished() = refusals.withLock { if (--refusalsRunning == 0) refusalsDone.signalAll() }
+
+        /** Returns once no refusal callback is running for this listener, running [awaiting] first if one is. */
+        fun awaitRefusals(awaiting: (() -> Unit)?) {
+            if (refusals.withLock { refusalsRunning == 0 }) return
+
+            awaiting?.invoke()
+            refusals.withLock { while (refusalsRunning > 0) refusalsDone.awaitUninterruptibly() }
+        }
     }
 
     /** Test seam, null otherwise: runs between a whisper refusal's `active` check and its `onError`. */
@@ -645,18 +659,11 @@ class Client(
     internal var whisperLeaveAwaitingRefusal: (() -> Unit)? = null
 
     /**
-     * Test seam, null otherwise: runs when a refusal fan-out finds another thread holding [whisperRefusalTurn], just
-     * before it waits for it.
+     * How many of this client's refusal callbacks are running on the current thread, null for none. A leave made inside
+     * one does not wait for refusal callbacks on other threads: two callbacks that each close the other's room would
+     * wait for each other.
      */
-    internal var whisperRefusalAwaitingTurn: (() -> Unit)? = null
-
-    /**
-     * Held around each whisper refusal fan-out, so this client's refusal callbacks never run at once. A callback closing
-     * another of its rooms then never finds that room's callback running: waiting for it there would deadlock two
-     * threads whose callbacks each close the other's room. Reentrant, for a fan-out nested in a callback. Never acquired
-     * with [lock] held.
-     */
-    private val whisperRefusalTurn = ReentrantLock()
+    private val whisperRefusalDepth = ThreadLocal<Int>()
 
     /** One token-expiry registration: its own object, so its handle removes only it. */
     private class TokenExpiredListener(val run: () -> Unit)
@@ -899,14 +906,10 @@ class Client(
             }
 
             // A refusal callback another thread started before active was cleared runs to its end before this
-            // returns. Taken outside the client lock, which the callback may need; a callback leaving its own room
-            // already holds this lock, so it passes straight through.
-            if (!entry.refusalDelivery.tryLock()) {
-                whisperLeaveAwaitingRefusal?.invoke()
-                entry.refusalDelivery.lock()
-            }
-
-            entry.refusalDelivery.unlock()
+            // returns, unless this leave is made inside one of this client's refusal callbacks: a callback of its own
+            // room is up its own stack, and returns only after this leave does. Waited for outside the client lock,
+            // which the callback may need.
+            if (whisperRefusalDepth.get() == null) entry.awaitRefusals(whisperLeaveAwaitingRefusal)
         }
     }
 
@@ -990,40 +993,39 @@ class Client(
         return Room({ message -> whisper(topic, message) }, leave)
     }
 
-    /** Runs each refused listener's [WhisperListener.onError], in order, holding [whisperRefusalTurn]. Called without [lock]. */
-    private fun deliverWhisperRefusal(refused: List<WhisperListener>, error: SubscriptionError) {
-        if (refused.isEmpty()) return
+    /**
+     * Runs each refused listener's [WhisperListener.onError], in order. [generation] is the attach generation the
+     * listeners were selected under: once a newer attach has replaced that socket, its replacement rejoins every
+     * surviving listener and answers for itself. Called without [lock].
+     */
+    private fun deliverWhisperRefusal(refused: List<WhisperListener>, error: SubscriptionError, generation: Long) {
+        for (listener in refused) {
+            // An earlier handler, or another thread, may have left this listener's room: it hears nothing once its
+            // close has returned. The callback is counted under the same hold of the lock as the check, and a leave
+            // waits for the count after clearing active, so no thread can leave in between and return first.
+            val current = synchronized(lock) {
+                (listener.active && generation == attachGeneration).also { if (it) listener.refusalStarted() }
+            }
 
-        if (!whisperRefusalTurn.tryLock()) {
-            whisperRefusalAwaitingTurn?.invoke()
-            whisperRefusalTurn.lock()
-        }
+            if (!current) continue
 
-        try {
-            for (listener in refused) {
-                // An earlier handler, or another thread, may have left this listener's room: it hears nothing
-                // once its close has returned. The check and the call share one hold of the listener's lock,
-                // which a leave waits for after clearing active, so no thread can leave in between and return
-                // first.
-                listener.refusalDelivery.lock()
+            val depth = whisperRefusalDepth.get()
+
+            whisperRefusalDepth.set((depth ?: 0) + 1)
+
+            try {
+                whisperRefusalChecked?.invoke()
 
                 try {
-                    if (synchronized(lock) { !listener.active }) continue
-
-                    whisperRefusalChecked?.invoke()
-
-                    try {
-                        listener.onError?.invoke(error)
-                    } catch (failure: Exception) {
-                        // The cap refusal reaches every joined topic: one handler must not keep it from the rest,
-                        // nor end the read loop.
-                    }
-                } finally {
-                    listener.refusalDelivery.unlock()
+                    listener.onError?.invoke(error)
+                } catch (failure: Exception) {
+                    // The cap refusal reaches every joined topic: one handler must not keep it from the rest, nor
+                    // end the read loop.
                 }
+            } finally {
+                if (depth == null) whisperRefusalDepth.remove() else whisperRefusalDepth.set(depth)
+                listener.refusalFinished()
             }
-        } finally {
-            whisperRefusalTurn.unlock()
         }
     }
 
@@ -1977,7 +1979,10 @@ class Client(
                     frame["message"] as? String ?: envelope["message"] as? String ?: "subscription error",
                 )
                 val delay = retryAfterNanos(envelope)
+                var refusedUnder = 0L
                 val (handlers, refused) = synchronized(lock) {
+                    refusedUnder = attachGeneration
+
                     // Only a query subscription is re-run at the hint. A hint-less error ends
                     // it, so an earlier hint's retry for it is dropped too.
                     if (subscriptions.containsKey(id)) {
@@ -2000,7 +2005,7 @@ class Client(
 
                 for (handler in handlers) handler(error)
 
-                deliverWhisperRefusal(refused, error)
+                deliverWhisperRefusal(refused, error, refusedUnder)
             }
             "complete" -> {
                 // NON-DESTRUCTIVE, and that is the whole point: removing the

@@ -2,9 +2,10 @@ package dev.lunora
 
 import java.io.File
 import java.math.BigInteger
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /**
@@ -943,44 +944,78 @@ private fun closeOnAnotherThreadWaitsForACheckedRefusal() {
 }
 
 /**
- * Two threads deliver refusals for two rooms of one client, and each callback closes the other room. Run at once, each
- * close would wait for the other room's callback, which waits on its own close. A callback goes on once the other
- * delivery has reached its callback too, or is held off by the refusal turn, so the two overlap wherever the client
- * lets them.
+ * Two threads deliver refusals for two rooms of one client, and each callback, once the other has started, closes the
+ * other's room. A close made inside one of the client's refusal callbacks does not wait for the other room's callback,
+ * which waits on its own close: both deliveries return, and both rooms are left.
  */
 private fun refusalsOnTwoThreadsClosingEachOthersRoomBothFinish() {
     val client = Client("https://app.example")
-    val bothDelivering = CountDownLatch(2)
-    val heard = AtomicInteger()
+    val bothStarted = CountDownLatch(2)
+    val left = ConcurrentHashMap.newKeySet<Any?>()
     val rooms = arrayOfNulls<Client.Room>(2)
 
-    client.attachSocket { }
+    client.attachSocket { frame -> if (frame["type"] == "whisper_unsubscribe") left.add(frame["topic"]) }
 
     for (index in 0..1) {
         rooms[index] =
             client.connectRoom(if (index == 0) "a" else "b", onError = {
-                heard.incrementAndGet()
-                bothDelivering.countDown()
-                bothDelivering.await()
+                bothStarted.countDown()
+                bothStarted.await()
                 rooms[1 - index]?.close()
             }) { }
     }
 
-    client.whisperRefusalAwaitingTurn = { bothDelivering.countDown() }
-
-    val deliveries =
-        listOf("room:a", "room:b").map { topic ->
-            thread {
-                client.handleFrame(
-                    Json.write(mapOf("error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"), "topic" to topic, "type" to "error")),
-                )
-            }
-        }
+    val deliveries = listOf("room:a", "room:b").map { topic -> thread { client.handleFrame(notImplemented(topic)) } }
 
     deliveries.forEach { it.join() }
 
-    check(heard.get() == 1, "the first refusal callback closes the other room before its refusal is checked, so one callback runs, got ${heard.get()}")
+    check(left == setOf("room:a", "room:b"), "both rooms must be left once both callbacks have closed the other's, got $left")
 }
+
+/**
+ * Room a's refusal callback hands a refusal for room b to a worker thread and waits for it. The worker's delivery must
+ * not wait for a's callback to return.
+ */
+private fun refusalCallbackCanWaitForAWorkerHandlingAnotherRefusal() {
+    val client = Client("https://app.example")
+    val heard = Collections.synchronizedList(mutableListOf<String>())
+    val workerReturned = AtomicBoolean()
+
+    client.attachSocket { }
+    client.connectRoom("a", onError = {
+        heard.add("a")
+        thread {
+            client.handleFrame(notImplemented("room:b"))
+            workerReturned.set(true)
+        }.join()
+    }) { }
+    client.connectRoom("b", onError = { heard.add("b") }) { }
+    client.handleFrame(notImplemented("room:a"))
+
+    check(
+        heard == listOf("a", "b") && workerReturned.get(),
+        "both callbacks must run and the worker's delivery return, got $heard (worker returned ${workerReturned.get()})",
+    )
+}
+
+/**
+ * The first listener's refusal callback attaches a new socket. The second listener survives the reconnect and is
+ * rejoined by the new socket, so the old socket's refusal must not reach it.
+ */
+private fun refusalSkipsAListenerOnceANewSocketIsAttached() {
+    val client = Client("https://app.example")
+    val secondErrors = mutableListOf<String?>()
+
+    client.attachSocket { }
+    client.whisperSubscribe("cursors", onError = { client.attachSocket { } }) { }
+    client.whisperSubscribe("cursors", onError = { secondErrors.add(it.code) }) { }
+    client.handleFrame(notImplemented("cursors"))
+
+    check(secondErrors.isEmpty(), "a listener rejoined by a new socket must not hear the old socket's refusal, got $secondErrors")
+}
+
+private fun notImplemented(topic: String): String =
+    Json.write(mapOf("error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"), "topic" to topic, "type" to "error"))
 
 /**
  * A refusal the sender hands over during an attach whose rejoin then throws belongs to a socket that never came up:
@@ -2462,6 +2497,8 @@ fun main() {
     refusalHandlerCanCloseItsOwnRoom()
     closeOnAnotherThreadWaitsForACheckedRefusal()
     refusalsOnTwoThreadsClosingEachOthersRoomBothFinish()
+    refusalCallbackCanWaitForAWorkerHandlingAnotherRefusal()
+    refusalSkipsAListenerOnceANewSocketIsAttached()
     refusalQueuedDuringAFailedAttachIsNotReplayed()
     failedRejoinKeepsAReattachOfTheSameSender()
     roomClosedDuringAnEarlierRejoinIsNotRejoined()
