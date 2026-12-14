@@ -3507,6 +3507,7 @@ interface WranglerConfigShape {
         jurisdiction?: string;
     }>;
     tail_consumers?: ReadonlyArray<{
+        environment?: string;
         service?: string;
     }>;
     triggers?: {

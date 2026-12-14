@@ -222,6 +222,29 @@ describe("wranglerToAlchemy", () => {
         expect(source).toContain(`FLOW: Cloudflare.Workflows.Workflow("MyFlow", { className: "MyFlow" }),`);
     });
 
+    // Alchemy resolves a tail consumer to its script name alone, so an `environment` has nowhere to go: emitting the bare service
+    // would attach the production Worker where the config named another environment's.
+    it("reports a tail consumer that names an environment instead of attaching the wrong Worker", () => {
+        expect.assertions(3);
+
+        const { source, unsupported } = wranglerToAlchemy({
+            ...BASE,
+            tail_consumers: [{ service: "logs-worker" }, { environment: "staging", service: "audit-worker" }],
+        });
+
+        expect(source).toContain(`tailConsumers: ["logs-worker"],`);
+        expect(source).not.toContain("audit-worker");
+        expect(unsupported).toStrictEqual([`tail_consumers "audit-worker" (environment "staging": Alchemy 2 attaches a tail consumer by script name only)`]);
+    });
+
+    it("omits the tailConsumers prop when every entry names an environment", () => {
+        expect.assertions(1);
+
+        const { source } = wranglerToAlchemy({ ...BASE, tail_consumers: [{ environment: "staging", service: "audit-worker" }] });
+
+        expect(source).not.toContain("tailConsumers");
+    });
+
     it("reports every section it cannot carry over instead of dropping it silently", () => {
         expect.assertions(2);
 
@@ -332,6 +355,47 @@ describe("wranglerToAlchemy", () => {
         expect(source).toContain(`LIMITS: {"soft":1},`);
     });
 
+    // The value still lands in the program, so the report is the only place the operator learns it is in source control.
+    it("reports a var with a credential-shaped name without dropping or echoing its value", () => {
+        expect.assertions(4);
+
+        const { source, unsupported } = wranglerToAlchemy({
+            ...BASE,
+            vars: { API_TOKEN: "placeholder", LOG_LEVEL: "info", PUBLIC_KEY: "pk-1234" },
+        });
+
+        expect(source).toContain(`API_TOKEN: "placeholder",`);
+        expect(unsupported).toStrictEqual([
+            `vars "API_TOKEN" (credential-shaped name: its value was copied into the program's source, so set it as a secret instead)`,
+        ]);
+        expect(unsupported.join(" ")).not.toContain("placeholder");
+        expect(unsupported.join(" ")).not.toContain("LOG_LEVEL");
+    });
+
+    it("reports a var name that would break out of a line as one quoted line", () => {
+        expect.assertions(2);
+
+        const { unsupported } = wranglerToAlchemy({ ...BASE, vars: { "DB_PASSWORD_\nrm-rf_TOKEN": "x" } });
+
+        expect(unsupported).toHaveLength(1);
+        expect(unsupported[0]).not.toContain("\n");
+    });
+
+    it("reports an R2 entry with no bucket_name, since Alchemy would look for a bucket named after the binding", () => {
+        expect.assertions(2);
+
+        const { source, unsupported } = wranglerToAlchemy({
+            ...BASE,
+            r2_buckets: [{ binding: "FILES" }, { binding: "BLANK", bucket_name: "" }, { binding: "OK", bucket_name: "ok" }],
+        });
+
+        expect(source).toContain(`Cloudflare.R2.Bucket("FILES", { name: "FILES" })`);
+        expect(unsupported).toStrictEqual([
+            `r2_buckets "FILES" (no bucket_name, so Alchemy would look for a bucket named "FILES")`,
+            `r2_buckets "BLANK" (no bucket_name, so Alchemy would look for a bucket named "BLANK")`,
+        ]);
+    });
+
     it("quotes a binding name that is not a valid identifier", () => {
         expect.assertions(2);
 
@@ -428,6 +492,40 @@ describe("wranglerToAlchemy", () => {
 
             expect(source).toContain("return {};");
             expect(unsupported.join(" ")).toContain("has a database_id but no database_name");
+        });
+
+        it("reports the account_id the program does not read, since it selects the account through CLOUDFLARE_ACCOUNT_ID", () => {
+            expect.assertions(2);
+
+            const config = { ...WITH_RESOURCES, account_id: "acct-1" } as WranglerConfigShape;
+            const { unsupported } = wranglerToAlchemy(config, { resourcesOnly: true });
+
+            expect(unsupported).toStrictEqual([expect.stringContaining("account_id")]);
+            expect(unsupported.join(" ")).not.toContain("acct-1");
+        });
+
+        it("reports a queue only a consumer names, once, whatever the consumer type", () => {
+            expect.assertions(2);
+
+            const config = {
+                ...BASE,
+                queues: {
+                    consumers: [{ queue: "jobs" }, { queue: "inbox" }, { queue: "inbox", type: "http_pull" }, { queue: "inbox" }],
+                    producers: [{ binding: "JOBS", queue: "jobs" }],
+                },
+            } as WranglerConfigShape;
+            const { source, unsupported } = wranglerToAlchemy(config, { resourcesOnly: true });
+
+            expect(source).not.toContain(`"inbox"`);
+            expect(unsupported).toStrictEqual([`queues.consumers "inbox" (a queue only a consumer names is not declared here, so create it yourself)`]);
+        });
+
+        it("does not report a queue a producer binding without a queue name declares under its binding", () => {
+            expect.assertions(1);
+
+            const config = { ...BASE, queues: { consumers: [{ queue: "JOBS" }], producers: [{ binding: "JOBS" }] } } as WranglerConfigShape;
+
+            expect(wranglerToAlchemy(config, { resourcesOnly: true }).unsupported).toStrictEqual([]);
         });
 
         it("warns that the two shapes share state, so one is used per stage", () => {

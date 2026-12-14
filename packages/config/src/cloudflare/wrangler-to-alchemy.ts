@@ -59,6 +59,7 @@
  * emitted source saying to set the real one before deploying to an account
  * that already has the namespace.
  */
+import { isSecretKeyName } from "../../../../shared/secret-key";
 import type { WranglerObservability, WranglerObservabilityTraces, WranglerQueueConsumer } from "./wrangler-config";
 import { DEFAULT_OBSERVABILITY } from "./wrangler-config";
 
@@ -90,7 +91,7 @@ interface WranglerConfigShape {
     observability?: WranglerObservability;
     queues?: { consumers?: ReadonlyArray<WranglerQueueConsumer>; producers?: ReadonlyArray<{ binding?: string; queue?: string }> };
     r2_buckets?: ReadonlyArray<{ binding?: string; bucket_name?: string; jurisdiction?: string }>;
-    tail_consumers?: ReadonlyArray<{ service?: string }>;
+    tail_consumers?: ReadonlyArray<{ environment?: string; service?: string }>;
     triggers?: { crons?: ReadonlyArray<string> };
     vars?: Readonly<Record<string, unknown>>;
     vectorize?: ReadonlyArray<{ binding?: string; index_name?: string }>;
@@ -110,11 +111,12 @@ interface AlchemyTranslation {
     source: string;
 
     /**
-     * Sections present in `wrangler.jsonc` that this translation drops.
+     * What `wrangler.jsonc` holds that this translation drops, or carries only in part.
      *
      * Reported rather than silently omitted: a deploy that quietly loses a
      * service binding produces a worker whose `env.AUTH` is undefined at
-     * runtime, and nothing in the build says why.
+     * runtime, and nothing in the build says why. Entries that were carried with a caveat (a name Alchemy would have to
+     * guess, a credential copied into source) are listed too, because the operator has to act on them.
      */
     unsupported: ReadonlyArray<string>;
 }
@@ -274,14 +276,32 @@ const jurisdictionProp = (jurisdiction: unknown, resource: string): string => {
     return `, jurisdiction: ${literal(jurisdiction)}`;
 };
 
+/** Whether a config name is set: a blank one names nothing, so adoption would fall back to the binding. */
+const isNamed = (name: string | undefined): name is string => name !== undefined && name !== "";
+
 /**
  * How a D1 entry names its database. `guessed` is a real id with no name: adoption would look the database up by the binding name,
  * so the id Alchemy returned could name another one.
  */
 const d1Naming = (d1: { binding?: string; database_id?: unknown; database_name?: string }): { guessed: boolean; named: boolean } => {
-    const named = d1.database_name !== undefined && d1.database_name !== "";
+    const named = isNamed(d1.database_name);
 
     return { guessed: !named && D1_DATABASE_ID.test(String(d1.database_id)) && d1.binding !== undefined, named };
+};
+
+/** The bucket a wrangler entry names. Without one, Alchemy would look for a bucket named after the binding, which is said out loud. */
+const r2BucketName = (r2: { binding?: string; bucket_name?: string }, out: Emission): string | undefined => {
+    if (isNamed(r2.bucket_name)) {
+        return r2.bucket_name;
+    }
+
+    if (r2.binding !== undefined) {
+        out.unsupported.push(
+            `r2_buckets ${JSON.stringify(r2.binding)} (no bucket_name, so Alchemy would look for a bucket named ${JSON.stringify(r2.binding)})`,
+        );
+    }
+
+    return r2.binding;
 };
 
 /** D1, R2, KV, Queue producers and Vectorize: declared by physical name so `read` adopts an existing one. */
@@ -337,7 +357,7 @@ const emitProvisioned = (config: WranglerConfigShape, out: Emission): Map<string
         declare(
             r2.binding,
             "R2.Bucket",
-            `{ name: ${literal(r2.bucket_name ?? r2.binding)}${jurisdictionProp(r2.jurisdiction, `r2_buckets ${JSON.stringify(r2.binding ?? "")}`)} }`,
+            `{ name: ${literal(r2BucketName(r2, out))}${jurisdictionProp(r2.jurisdiction, `r2_buckets ${JSON.stringify(r2.binding ?? "")}`)} }`,
         );
     }
 
@@ -569,8 +589,38 @@ const emitObservability = (observability: WranglerObservability | undefined, out
     });
 };
 
+/**
+ * The services to attach as tail consumers. Alchemy resolves a consumer to its script name alone, so an entry that names an
+ * `environment` is reported instead: the bare service would attach a different Worker than the config named.
+ */
+const emitTailConsumers = (config: WranglerConfigShape, out: Emission): string[] => {
+    const services: string[] = [];
+
+    for (const consumer of config.tail_consumers ?? []) {
+        if (consumer.service === undefined) {
+            continue;
+        }
+
+        if (consumer.environment === undefined) {
+            services.push(consumer.service);
+        } else {
+            out.unsupported.push(
+                `tail_consumers ${JSON.stringify(consumer.service)} (environment ${JSON.stringify(consumer.environment)}: Alchemy 2 attaches a tail consumer by script name only)`,
+            );
+        }
+    }
+
+    return services;
+};
+
 /** The worker's props, one line each, omitting what the config does not set. */
-const workerProps = (config: WranglerConfigShape, workerName: string, env: ReadonlyArray<string>, observability: string | undefined): string[] => {
+const workerProps = (
+    config: WranglerConfigShape,
+    workerName: string,
+    env: ReadonlyArray<string>,
+    observability: string | undefined,
+    tailConsumers: ReadonlyArray<string>,
+): string[] => {
     const { assets } = config;
     const assetsProps =
         assets?.directory === undefined
@@ -590,7 +640,6 @@ const workerProps = (config: WranglerConfigShape, workerName: string, env: Reado
     })
         .filter(([, value]) => value !== undefined)
         .map(([key, value]) => `${key}: ${literal(value)}`);
-    const tailConsumers = (config.tail_consumers ?? []).flatMap((consumer) => (consumer.service === undefined ? [] : [consumer.service]));
 
     return [
         `name: ${literal(workerName)},`,
@@ -605,8 +654,27 @@ const workerProps = (config: WranglerConfigShape, workerName: string, env: Reado
     ].filter((line): line is string => line !== undefined);
 };
 
-/** What a resources-only program still leaves out of the resources it covers: a Hyperdrive config, and named environments. */
-const RESOURCE_ONLY_OMISSIONS = ["hyperdrive", "env"] as const;
+/** What a resources-only program still leaves out of the resources it covers: a Hyperdrive config, named environments, and the account the config names. */
+const RESOURCE_ONLY_OMISSIONS = ["hyperdrive", "env", "account_id"] as const;
+
+/** Why a section the full program quietly accepts is still worth saying in a resources-only one. */
+const RESOURCE_ONLY_REASONS: Readonly<Record<string, string>> = {
+    account_id: "account_id (the program selects the account through CLOUDFLARE_ACCOUNT_ID, so deploy it with that account's id)",
+};
+
+/**
+ * Queues a consumer names that no producer binding declares. The full program declares them for the consumer; resources-only has
+ * no consumer, so nothing creates or adopts them.
+ */
+const consumerOnlyQueues = (config: WranglerConfigShape): string[] => {
+    const declared = new Set(
+        (config.queues?.producers ?? []).flatMap((producer) => (producer.binding === undefined ? [] : [producer.queue ?? producer.binding])),
+    );
+
+    return [...new Set((config.queues?.consumers ?? []).flatMap((consumer) => (consumer.queue === undefined ? [] : [consumer.queue])))].filter(
+        (queue) => !declared.has(queue),
+    );
+};
 
 /** The `resourcesOnly` program: the resources, then the ids of those `wrangler.jsonc` records by id. */
 const resourcesOnlySource = (workerName: string, out: Emission): string =>
@@ -682,7 +750,13 @@ const wranglerToAlchemy = (config: WranglerConfigShape, options: AlchemyOptions 
 
         return {
             source: resourcesOnlySource(workerName, out),
-            unsupported: [...out.unsupported, ...omitted.map((field) => UNSUPPORTED_REASONS[field] ?? field)],
+            unsupported: [
+                ...out.unsupported,
+                ...consumerOnlyQueues(config).map(
+                    (queue) => `queues.consumers ${JSON.stringify(queue)} (a queue only a consumer names is not declared here, so create it yourself)`,
+                ),
+                ...omitted.map((field) => RESOURCE_ONLY_REASONS[field] ?? UNSUPPORTED_REASONS[field] ?? field),
+            ],
         };
     }
 
@@ -691,6 +765,13 @@ const wranglerToAlchemy = (config: WranglerConfigShape, options: AlchemyOptions 
     emitWorkflows(config, out);
 
     for (const [key, value] of Object.entries(config.vars ?? {})) {
+        // The name only: the report reaches CLI output, JSON and the eject README, and the value is the credential.
+        if (isSecretKeyName(key)) {
+            out.unsupported.push(
+                `vars ${JSON.stringify(key)} (credential-shaped name: its value was copied into the program's source, so set it as a secret instead)`,
+            );
+        }
+
         // `literal(value)`, not `literal(String(value))`: wrangler `vars` are
         // JSON, and Alchemy binds a non-string literal as a `json` binding, so a
         // numeric `"MAX": 5` stays a number on the deployed worker.
@@ -701,6 +782,7 @@ const wranglerToAlchemy = (config: WranglerConfigShape, options: AlchemyOptions 
     collectUnsupported(config, out);
 
     const observability = emitObservability(config.observability, out);
+    const tailConsumers = emitTailConsumers(config, out);
 
     const indent = (lines: ReadonlyArray<string>): string[] => lines.map((line) => `        ${line}`);
 
@@ -724,7 +806,7 @@ const wranglerToAlchemy = (config: WranglerConfigShape, options: AlchemyOptions 
         ...indent(out.resources),
         ...(out.resources.length === 0 ? [] : [""]),
         `        const worker = yield* Cloudflare.Workers.Worker("Worker", {`,
-        ...workerProps(config, workerName, out.env, observability).map((line) => `            ${line}`),
+        ...workerProps(config, workerName, out.env, observability, tailConsumers).map((line) => `            ${line}`),
         "        });",
         ...(out.post.length === 0 ? [] : ["", ...indent(out.post)]),
         "",

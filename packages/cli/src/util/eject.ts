@@ -295,7 +295,7 @@ const README = (target: EjectTarget, config: WranglerConfigShape, unsupported: R
     const gaps =
         unsupported.length === 0
             ? ""
-            : `\nThe Alchemy program does not carry these sections — bind them by hand, or use the wrangler path:\n\n${unsupported.map((entry) => `- ${entry}`).join("\n")}\n`;
+            : `\nThe Alchemy program does not carry these, or carries them with a caveat — bind them by hand, or use the wrangler path:\n\n${unsupported.map((entry) => `- ${entry}`).join("\n")}\n`;
 
     return `# Ejected: ${target.projectSlug}
 
