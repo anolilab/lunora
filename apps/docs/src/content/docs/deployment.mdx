@@ -240,8 +240,9 @@ paste, and a real value is never overwritten.
 You can also manage keys by hand: `lunora env set NAME VALUE`, `lunora env list`,
 or generate strong values explicitly with `lunora env generate` (see below). To
 check a `.dev.vars` against its example for missing keys, still-unset
-placeholders, and stray extras, run `lunora env doctor`; it exits non-zero when
-anything is actionable, so it works as a CI gate or a pre-`dev` sanity check.
+placeholders, and stray extras, run `lunora doctor`; its findings are warnings,
+so add `--strict` to exit non-zero on them and use it as a CI gate or a
+pre-`dev` sanity check.
 
 ### Generating strong secrets
 

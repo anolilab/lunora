@@ -381,7 +381,7 @@ describe("lunora env", () => {
             expect(result.code).toBe(EXIT_CODE.USAGE);
             expect(calls).toHaveLength(0);
             expect(recorded.errors.join("\n")).toContain("AUTH_SECRET");
-            expect(recorded.errors.join("\n")).toContain("env doctor");
+            expect(recorded.errors.join("\n")).toContain("lunora doctor");
         });
 
         it("push proceeds when every value is real (no placeholder regression)", async () => {
@@ -807,7 +807,7 @@ describe("lunora env", () => {
             const message = recorded.errors.join("\n");
 
             expect(result.code).toBe(EXIT_CODE.USAGE);
-            expect(message).toContain("lunora env doctor --env staging");
+            expect(message).toContain("lunora doctor --env staging");
             expect(message).toContain("lunora env generate --set --env staging");
             expect(message).toContain("lunora env set --env staging");
         });
@@ -826,7 +826,7 @@ describe("lunora env", () => {
             expect(result.code).toBe(EXIT_CODE.USAGE);
             expect(message).toContain("lunora env generate --set`");
             expect(message).toContain("lunora env set <KEY> <VALUE>");
-            expect(message).not.toMatch(/lunora env (?:doctor|generate --set|set) --env/u);
+            expect(message).not.toMatch(/lunora (?:env generate --set|env set|doctor) --env/u);
             expect(message).toContain("lunora env push --yes --env staging --from-dev-vars");
         });
 
@@ -1051,57 +1051,6 @@ describe("lunora env", () => {
         });
     });
 
-    describe("lunora env doctor", () => {
-        it("passes when .dev.vars covers the example with real values", async () => {
-            expect.assertions(2);
-
-            writeFileSync(join(workdir, ".dev.vars.example"), 'AUTH_SECRET="replace-me"\nAUTH_URL="x"\n', "utf8");
-            writeFileSync(join(workdir, ".dev.vars"), 'AUTH_SECRET="a-real-secret-value"\nAUTH_URL="http://localhost:5173"\n', "utf8");
-
-            const { logger, recorded } = recordingLogger();
-            const result = await runEnvCommand({ cwd: workdir, logger, subcommand: "doctor" });
-
-            expect(result.code).toBe(0);
-            expect(recorded.successes.join("\n")).toContain("looks good");
-        });
-
-        it("flags missing keys and unset placeholder values, exiting non-zero", async () => {
-            expect.assertions(3);
-
-            writeFileSync(join(workdir, ".dev.vars.example"), 'AUTH_SECRET="replace-me"\nAUTH_URL="x"\n', "utf8");
-            // AUTH_URL missing entirely; AUTH_SECRET present but still a placeholder.
-            writeFileSync(join(workdir, ".dev.vars"), 'AUTH_SECRET="replace-me"\n', "utf8");
-
-            const { logger, recorded } = recordingLogger();
-            const result = await runEnvCommand({ cwd: workdir, logger, subcommand: "doctor" });
-
-            expect(result.code).toBe(1);
-            expect(recorded.errors.join("\n")).toContain("AUTH_URL");
-            expect(recorded.errors.join("\n")).toContain("placeholder");
-        });
-
-        it("errors when .dev.vars is missing but an example exists", async () => {
-            expect.assertions(2);
-
-            writeFileSync(join(workdir, ".dev.vars.example"), 'AUTH_SECRET="replace-me"\n', "utf8");
-
-            const { logger, recorded } = recordingLogger();
-            const result = await runEnvCommand({ cwd: workdir, logger, subcommand: "doctor" });
-
-            expect(result.code).toBe(EXIT_CODE.NOT_FOUND);
-            expect(recorded.errors.join("\n")).toContain("is missing");
-        });
-
-        it("stays quiet (exit 0) when there is no example to check against", async () => {
-            expect.assertions(1);
-
-            const { logger } = recordingLogger();
-            const result = await runEnvCommand({ cwd: workdir, logger, subcommand: "doctor" });
-
-            expect(result.code).toBe(0);
-        });
-    });
-
     describe("diff", () => {
         const stubLister =
             (names: string[], ok = true) =>
@@ -1186,46 +1135,6 @@ describe("lunora env", () => {
     });
 
     describe("optional and declared secrets", () => {
-        it("doctor passes an empty optional key, from the example marker or from env.optional", async () => {
-            expect.assertions(2);
-
-            writeFileSync(join(workdir, ".dev.vars.example"), "# lunora:optional\nSOMETHING_PREVIOUS=\nOTHER_PREVIOUS=\nREAL_KEY=replace-me\n", "utf8");
-            writeFileSync(join(workdir, "lunora.config.ts"), "export default { env: { optional: ['OTHER_PREVIOUS'] } };\n", "utf8");
-            writeFileSync(join(workdir, ".dev.vars"), 'SOMETHING_PREVIOUS=""\nOTHER_PREVIOUS=""\nREAL_KEY="real-value"\n', "utf8");
-
-            const { logger, recorded } = recordingLogger();
-            const result = await runEnvCommand({ cwd: workdir, logger, subcommand: "doctor" });
-
-            expect(result.code).toBe(0);
-            expect(recorded.errors).toStrictEqual([]);
-        });
-
-        it("doctor still flags an optional key holding a placeholder, and an unmarked empty key", async () => {
-            expect.assertions(3);
-
-            writeFileSync(join(workdir, ".dev.vars.example"), "# lunora:optional\nSOMETHING_PREVIOUS=\nREQUIRED_KEY=\n", "utf8");
-            writeFileSync(join(workdir, ".dev.vars"), 'SOMETHING_PREVIOUS="changeme"\nREQUIRED_KEY=""\n', "utf8");
-
-            const { logger, recorded } = recordingLogger();
-            const result = await runEnvCommand({ cwd: workdir, logger, subcommand: "doctor" });
-
-            expect(result.code).toBe(1);
-            expect(recorded.errors.join("\n")).toContain("SOMETHING_PREVIOUS");
-            expect(recorded.errors.join("\n")).toContain("REQUIRED_KEY");
-        });
-
-        it("doctor does not call an optional key missing", async () => {
-            expect.assertions(1);
-
-            writeFileSync(join(workdir, ".dev.vars.example"), "# lunora:optional\nSOMETHING_PREVIOUS=\nREAL_KEY=x\n", "utf8");
-            writeFileSync(join(workdir, ".dev.vars"), 'REAL_KEY="real-value"\n', "utf8");
-
-            const { logger } = recordingLogger();
-            const result = await runEnvCommand({ cwd: workdir, logger, subcommand: "doctor" });
-
-            expect(result.code).toBe(0);
-        });
-
         it("push uploads the filled keys, skips an empty optional one, and warns about a required name the file lacks", async () => {
             expect.assertions(3);
 

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DEFAULT_TARGET, readProjectTarget } from "@lunora/codegen";
 import {
     D1_PLACEHOLDER_ID,
-    DEV_VARS_FILE,
+    DEV_VARS_EXAMPLE_FILE,
     discoverSchemaInfo,
     inferLunoraBindings,
     isPlaceholderValue,
@@ -32,6 +32,7 @@ import { checkArtifactsJurisdiction } from "../../util/artifacts-jurisdiction";
 import { nonEmpty } from "../../util/cloudflare-credentials";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
+import { devVariablesFileFor } from "../../util/dev-variables-file";
 import type { DurableObjectBudget } from "../../util/durable-object-budget";
 import { checkDurableObjectBudget } from "../../util/durable-object-budget";
 import type { Logger } from "../../util/logger";
@@ -84,7 +85,12 @@ const DOCTOR_CODES = [
     "declared-export-missing",
     "declared-export-ok",
     "declared-export-unchecked",
+    "dev-vars-extra",
+    "dev-vars-missing",
+    "dev-vars-missing-key",
     "dev-vars-missing-secret",
+    "dev-vars-ok",
+    "dev-vars-placeholder",
     "do-class-budget-full",
     "do-class-budget-near",
     "do-class-budget-ok",
@@ -139,6 +145,9 @@ interface DoctorResult {
 interface RunDoctorOptions {
     cwd?: string;
 
+    /** The wrangler environment whose `.dev.vars.<env>` is checked, as `lunora env --env <name>` reads it; the bare `.dev.vars` when absent. */
+    env?: string;
+
     /** Where the Cloudflare credentials for the account checks are read from (defaults to `process.env`). */
     environment?: Readonly<Record<string, string | undefined>>;
 
@@ -152,6 +161,9 @@ interface RunDoctorOptions {
     /** The `fetch` the account checks call the Cloudflare API with — injectable so tests stay offline. */
     fetch?: typeof globalThis.fetch;
     logger: Logger;
+
+    /** Exit 1 on a warning too, so a CI job can gate on `.dev.vars` and the other advisories. */
+    strict?: boolean;
 }
 
 /**
@@ -490,11 +502,92 @@ const checkEmailDestination = (parsed: WranglerConfig | undefined, findings: Fin
     }
 };
 
-/** `.dev.vars` secret-looking keys whose values are still placeholders → WARN. */
-const checkDevVariables = (cwd: string, findings: Finding[]): void => {
-    const devVariablesPath = join(cwd, DEV_VARS_FILE);
+/** What `.dev.vars` says against what `.dev.vars.example` lists: keys it lacks, placeholder values, strays. */
+const devVariablesFindings = (
+    file: string,
+    entries: ReadonlyArray<{ key: string; value: string }>,
+    exampleKeys: ReadonlyArray<string>,
+    optional: ReadonlySet<string>,
+    environmentFlag: string,
+): Finding[] => {
+    const present = new Set(entries.map((entry) => entry.key));
+    // An optional key may be left out or empty: it is the app's say, in the example or `env.optional`, that nothing needs it.
+    const missing = exampleKeys.filter((key) => !present.has(key) && !optional.has(key));
+    const unfilled = entries.filter((entry) => isUnfilledValue(entry.key, entry.value, optional)).map((entry) => entry.key);
+    const unfilledSecrets = unfilled.filter((key) => isSecretKeyName(key));
+    const unfilledOther = unfilled.filter((key) => !isSecretKeyName(key));
+    const exampleKeySet = new Set(exampleKeys);
+    const extra = exampleKeys.length === 0 ? [] : [...present].filter((key) => !exampleKeySet.has(key));
+    const findings: Finding[] = [];
+
+    if (missing.length > 0) {
+        findings.push({
+            code: "dev-vars-missing-key",
+            fix: `Add them with \`lunora env set${environmentFlag} <KEY> <VALUE>\`.`,
+            level: "warn",
+            message: `${file} lacks key(s) that ${DEV_VARS_EXAMPLE_FILE} lists: ${missing.join(", ")}.`,
+        });
+    }
+
+    if (unfilledSecrets.length > 0) {
+        findings.push({
+            code: "dev-vars-missing-secret",
+            fix: "Run `lunora dev` to auto-generate secrets, or fill them in by hand.",
+            level: "warn",
+            message: `${file} has unfilled secret value(s): ${unfilledSecrets.join(", ")}.`,
+        });
+    }
+
+    if (unfilledOther.length > 0) {
+        findings.push({
+            code: "dev-vars-placeholder",
+            fix: `Set them with \`lunora env set${environmentFlag} <KEY> <VALUE>\`.`,
+            level: "warn",
+            message: `${file} has placeholder value(s): ${unfilledOther.join(", ")}.`,
+        });
+    }
+
+    if (extra.length > 0) {
+        findings.push({
+            code: "dev-vars-extra",
+            level: "info",
+            message: `${file} sets key(s) that ${DEV_VARS_EXAMPLE_FILE} does not list: ${extra.join(", ")}.`,
+        });
+    }
+
+    if (exampleKeys.length > 0 && missing.length === 0 && unfilled.length === 0) {
+        findings.push({ code: "dev-vars-ok", level: "pass", message: `${file} covers ${DEV_VARS_EXAMPLE_FILE} (${String(present.size)} var(s)).` });
+    }
+
+    return findings;
+};
+
+/** `.dev.vars` against its `.dev.vars.example`: the file itself, keys it lacks, placeholder values, strays. Every finding is a WARN or INFO. */
+const checkDevVariables = (cwd: string, environment: string | undefined, findings: Finding[]): void => {
+    const file = devVariablesFileFor(environment);
+
+    if (file === undefined) {
+        return;
+    }
+
+    const examplePath = join(cwd, DEV_VARS_EXAMPLE_FILE);
+    const exampleKeys = existsSync(examplePath) ? parseDevVariableEntries(readFileSync(examplePath, "utf8")).map((entry) => entry.key) : [];
+    const devVariablesPath = join(cwd, file);
+    const environmentFlag = environment === undefined ? "" : ` --env ${environment}`;
 
     if (!existsSync(devVariablesPath)) {
+        if (exampleKeys.length > 0) {
+            findings.push({
+                code: "dev-vars-missing",
+                fix:
+                    environment === undefined
+                        ? "Run `lunora dev` to scaffold it, or `lunora env set <KEY> <VALUE>`."
+                        : `Create it with \`lunora env set --env ${environment} <KEY> <VALUE>\`.`,
+                level: "warn",
+                message: `${file} is missing; ${DEV_VARS_EXAMPLE_FILE} lists ${exampleKeys.join(", ")}.`,
+            });
+        }
+
         return;
     }
 
@@ -506,19 +599,9 @@ const checkDevVariables = (cwd: string, findings: Finding[]): void => {
         return;
     }
 
-    const { optional } = readAppSecretDeclarations({ projectRoot: cwd });
-    const unfilled = parseDevVariableEntries(content)
-        .filter((entry) => isSecretKeyName(entry.key) && isUnfilledValue(entry.key, entry.value, optional))
-        .map((entry) => entry.key);
+    const { optional } = readAppSecretDeclarations({ environment, projectRoot: cwd });
 
-    if (unfilled.length > 0) {
-        findings.push({
-            code: "dev-vars-missing-secret",
-            fix: "Run `lunora dev` to auto-generate secrets, or fill them in by hand.",
-            level: "warn",
-            message: `${DEV_VARS_FILE} has unfilled secret value(s): ${unfilled.join(", ")}.`,
-        });
-    }
+    findings.push(...devVariablesFindings(file, parseDevVariableEntries(content), exampleKeys, optional, environmentFlag));
 };
 
 /**
@@ -979,7 +1062,7 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
     checkR2Lifecycle(parsed, findings);
     checkObservabilitySampling(parsed, findings);
     checkQueryStringRedaction(parsed, findings);
-    checkDevVariables(cwd, findings);
+    checkDevVariables(cwd, options.env, findings);
     checkAdminToken(cwd, findings);
     checkVersionSkew(cwd, findings);
     checkVectorMetadataIndexes(cwd, findings);
@@ -1009,7 +1092,7 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
         summary[finding.level] += 1;
     }
 
-    const code = summary.fail > 0 ? 1 : 0;
+    const code = summary.fail > 0 || (options.strict === true && summary.warn > 0) ? 1 : 0;
 
     return { code, findings, ok: code === 0, summary };
 };
@@ -1017,7 +1100,7 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
 const LEVEL_LABEL: Record<FindingLevel, string> = { fail: "FAIL", info: "INFO", pass: "PASS", warn: "WARN" };
 
 /** Print the doctor report, then a one-line summary; routes FAIL→error, WARN→warn, else info. */
-const renderReport = (result: DoctorResult, logger: Logger): void => {
+const renderReport = (result: DoctorResult, logger: Logger, strict: boolean): void => {
     logger.info("lunora doctor — project preflight");
 
     for (const finding of result.findings) {
@@ -1040,6 +1123,8 @@ const renderReport = (result: DoctorResult, logger: Logger): void => {
 
     if (fails > 0) {
         logger.error(`${String(fails)} failure(s), ${String(warns)} warning(s).`);
+    } else if (warns > 0 && strict) {
+        logger.error(`0 failures, ${String(warns)} warning(s), which --strict counts as a failure.`);
     } else if (warns > 0) {
         logger.warn(`0 failures, ${String(warns)} warning(s).`);
     } else {
@@ -1069,7 +1154,7 @@ const runDoctorCommand = async (options: DoctorCommandOptions): Promise<DoctorRe
     const { logger } = options;
     const result = await runDoctor({ ...options, logger });
 
-    renderReport(result, logger);
+    renderReport(result, logger, options.strict === true);
 
     return result;
 };
@@ -1089,7 +1174,7 @@ const execute: CommandHandler<DoctorOptions> = defineHandler<DoctorOptions, Doct
         }
     }
 
-    const result = await runDoctorCommand({ cwd, format, logger });
+    const result = await runDoctorCommand({ cwd, env: options.env, format, logger, strict: options.strict });
 
     // `ok` is not in the document: the envelope's `code` already says whether
     // the preflight passed, and two fields answering that can disagree.

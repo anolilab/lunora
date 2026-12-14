@@ -23,7 +23,7 @@ lunora add <auth|email>                 # add a feature to the current project
 lunora view                             # open the Lunora studio in your browser
 lunora docs [section]                   # open the docs site in your browser
 lunora info [--format json] [--bindings] # versions + wrangler summary; --bindings for the manifest
-lunora doctor [--format <pretty|json>]  # preflight the project (bindings, placeholders, secrets)
+lunora doctor [--strict] [--format <pretty|json>]  # preflight the project (bindings, placeholders, secrets)
 lunora registry <add|list|view|build>   # component registry (add/list: --format json)
 lunora rules <install|check>            # install the AI agent skills into .agents/skills/
 
@@ -346,7 +346,8 @@ A read-only preflight over the current project. It reports pass / warn / fail fo
 - **D1 placeholders**: a `database_id` still left at the scaffold placeholder.
 - **Email destination**: a `send_email` binding whose `destination_address` is
   still a placeholder.
-- **`.dev.vars`**: secrets present but left with unfilled values.
+- **`.dev.vars`**: against `.dev.vars.example`, the keys it lacks, values left at a
+  placeholder, and stray extras. A key marked `# lunora:optional` may be empty.
 - **`LUNORA_ADMIN_TOKEN`**: whether it is set.
 - **Containers**: every container declared in your config is actually exported
   by the worker entry.
@@ -363,11 +364,14 @@ A read-only preflight over the current project. It reports pass / warn / fail fo
 lunora doctor
 lunora doctor --format json    # machine-readable; one JSON document on stdout
 lunora doctor --fix           # create placeholder D1 databases and mint missing .dev.vars secrets
+lunora doctor --strict        # exit non-zero on a warning too, such as an unfilled .dev.vars key
+lunora doctor --env staging   # check .dev.vars.staging instead of the bare .dev.vars
 ```
 
 Without `--fix` it writes nothing. With `--fix` it writes only the two things named
 above, and `--fix --dry-run` shows them first. It exits non-zero when any hard check
-fails, so it works as a CI gate. See [Debugging](/docs/concepts/debugging) for how to act on each finding.
+fails, so it works as a CI gate; `--strict` also exits non-zero on a warning, which
+is how a CI job gates on `.dev.vars` (it replaces `lunora env doctor`). See [Debugging](/docs/concepts/debugging) for how to act on each finding.
 
 #### Machine-readable output
 
@@ -426,7 +430,12 @@ prose is not. New codes are added over time; treat an unknown one as advisory.
 | `declared-export-missing`          | fail  | A declared container / workflow / agent is not exported by the worker entry.                                              |
 | `declared-export-ok`               | pass  | A declared container / workflow / agent is exported by the worker entry.                                                  |
 | `declared-export-unchecked`        | warn  | Binding inference failed, so the worker-entry export check could not run.                                                 |
+| `dev-vars-extra`                   | info  | `.dev.vars` sets keys that `.dev.vars.example` does not list.                                                             |
+| `dev-vars-missing`                 | warn  | `.dev.vars` is missing while `.dev.vars.example` lists keys.                                                              |
+| `dev-vars-missing-key`             | warn  | `.dev.vars` lacks keys that `.dev.vars.example` lists.                                                                    |
 | `dev-vars-missing-secret`          | warn  | `.dev.vars` has secret-looking keys left at placeholder values.                                                           |
+| `dev-vars-ok`                      | pass  | `.dev.vars` covers `.dev.vars.example` with no placeholder left.                                                          |
+| `dev-vars-placeholder`             | warn  | `.dev.vars` has non-secret keys left at placeholder values.                                                               |
 | `do-class-budget-full`             | warn  | The account is at the Workers Paid cap of 500 classes (warns: an account fact).                                           |
 | `do-class-budget-near`             | warn  | The account is within 10 classes of a Durable Object class cap (100 Free, 500 Paid).                                      |
 | `do-class-budget-ok`               | pass  | The account has room under the Durable Object class caps.                                                                 |
@@ -1794,7 +1803,7 @@ lunora env push              # upload to Cloudflare (prompts unless --yes)
 lunora env push --prod --yes # push .dev.vars.production to the production environment
 lunora env set --env staging FOO bar  # write .dev.vars.staging
 lunora env diff              # compare local .dev.vars keys against Cloudflare
-lunora env doctor            # validate .dev.vars against .dev.vars.example
+lunora doctor --strict       # validate .dev.vars against .dev.vars.example (and the rest of the preflight)
 ```
 
 `generate` mints cryptographically-strong values (32-byte hex). With no key it

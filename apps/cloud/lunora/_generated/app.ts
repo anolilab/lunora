@@ -1176,7 +1176,7 @@ interface LunoraConfig<Env extends object = object> {
     codegen?: { exclude?: string[]; lazyFunctions?: boolean };
     /** Host the shard, scheduler and shard registry in ONE Durable Object class (`merge: true`, plan 462) — before the first deploy only. A literal, for the same reason as `target`. */
     durableObjects?: { merge?: boolean };
-    /** Secrets the app declares. `optional` names keys that are empty on purpose (a rotation key): `lunora env doctor`, `lunora doctor` and the deploy gate treat an empty value as set, not as an unfilled placeholder. A `# lunora:optional` comment above the key in `.dev.vars.example` says the same. Literals, for the same reason as `target`. */
+    /** Secrets the app declares. `optional` names keys that are empty on purpose (a rotation key): `lunora doctor` and the deploy gate treat an empty value as set, not as an unfilled placeholder. A `# lunora:optional` comment above the key in `.dev.vars.example` says the same. Literals, for the same reason as `target`. */
     env?: { optional?: string[] };
     /** Opt into remote-binding dev without `--remote` or `LUNORA_REMOTE` on every run. A literal, for the same reason as `target`. */
     remote?: boolean;
