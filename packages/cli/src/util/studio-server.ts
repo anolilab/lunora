@@ -193,24 +193,31 @@ export const startStudioServer = async (options: StudioServerOptions): Promise<S
     let assets = loadStudioAssets(options.logger, import.meta.url);
     let assetsStamp = studioAssetsStamp(import.meta.url);
     // Re-rendered when `.dev.vars` changes, so a rotated admin token is never
-    // served stale. Each `/` request costs a `stat`.
-    const currentDocument = createStudioDocumentCache(options.cwd, async () =>
-        Buffer.from(
-            renderStudioHtml({
-                // The admin token grants full read/write over the local worker. Only embed
-                // it for a loopback bind: a non-loopback (LAN/0.0.0.0) bind would otherwise
-                // hand the token to any network client that GETs `/`.
-                adminToken: isLoopback ? resolveAdminToken(options.cwd) : undefined,
-                advisorProcedures: isLoopback,
-                basePath: "/",
-                dataEditable: isLoopback,
-                rulesInstalled: await probeAgentRulesInstalled(options.cwd),
-                runAsIdentity: isLoopback,
-                schemaEditable: isLoopback,
-                scriptSrc: "/studio.js",
-                styleHref: "/styles.css",
-            }),
-        ),
+    // served stale. Each `/` request costs a `stat`. The probe is awaited before
+    // the token is read, so a render that waited on it embeds the current token.
+    const currentDocument = createStudioDocumentCache(
+        options.cwd,
+        async () => {
+            const rulesInstalled = await probeAgentRulesInstalled(options.cwd);
+
+            return Buffer.from(
+                renderStudioHtml({
+                    // The admin token grants full read/write over the local worker. Only embed
+                    // it for a loopback bind: a non-loopback (LAN/0.0.0.0) bind would otherwise
+                    // hand the token to any network client that GETs `/`.
+                    adminToken: isLoopback ? resolveAdminToken(options.cwd) : undefined,
+                    advisorProcedures: isLoopback,
+                    basePath: "/",
+                    dataEditable: isLoopback,
+                    rulesInstalled,
+                    runAsIdentity: isLoopback,
+                    schemaEditable: isLoopback,
+                    scriptSrc: "/studio.js",
+                    styleHref: "/styles.css",
+                }),
+            );
+        },
+        options.logger,
     );
 
     const sendAsset = (request: IncomingMessage, response: ServerResponse, body: Buffer, contentType: string, fileName: string): void => {

@@ -1,4 +1,5 @@
 import { devVariablesStamp } from "./admin-token";
+import type { WarnLogger } from "./types";
 
 /**
  * Cache a studio host's rendered document, re-rendering it whenever `.dev.vars`
@@ -11,9 +12,10 @@ import { devVariablesStamp } from "./admin-token";
  * `render` reads the file, so a write landing between the two is seen as a
  * change on the next call rather than cached under the newer stamp. Requests
  * arriving during a render share it, and a render that fails is not kept, so the
- * next request tries again.
+ * next request tries again. The failure goes to `logger` once per render, since
+ * the requests that shared it are answered with a bare `500`.
  */
-const createStudioDocumentCache = <T>(root: string, render: () => Promise<T>): (() => Promise<T>) => {
+const createStudioDocumentCache = <T>(root: string, render: () => Promise<T>, logger?: WarnLogger): (() => Promise<T>) => {
     let document: Promise<T> | undefined;
     let documentStamp: string | undefined;
 
@@ -21,14 +23,17 @@ const createStudioDocumentCache = <T>(root: string, render: () => Promise<T>): (
         const stamp = devVariablesStamp(root);
 
         if (document === undefined || stamp !== documentStamp) {
-            const rendering = render();
+            // A renderer that throws before returning its promise still answers as a rejection.
+            const rendering = (async () => render())();
 
             documentStamp = stamp;
             document = rendering;
-            rendering.catch(() => {
+            rendering.catch((error: unknown) => {
                 if (document === rendering) {
                     document = undefined;
                 }
+
+                logger?.warnOnce?.(`[lunora] studio document failed to render: ${error instanceof Error ? error.message : String(error)}`);
             });
         }
 

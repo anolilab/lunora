@@ -4117,7 +4117,7 @@ const consumeStudioWrite: (path: string, now?: number) => boolean;
 ### `createStudioDocumentCache` (const)
 
 ```ts
-const createStudioDocumentCache: <T>(root: string, render: () => Promise<T>) => (() => Promise<T>);
+const createStudioDocumentCache: <T>(root: string, render: () => Promise<T>, logger?: WarnLogger) => (() => Promise<T>);
 ```
 
 ### `createStudioMiddleware` (const)

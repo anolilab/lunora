@@ -2,7 +2,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import createStudioDocumentCache from "../../src/studio-host/document-cache";
 
@@ -106,5 +106,40 @@ describe(createStudioDocumentCache, () => {
 
         await expect(current()).rejects.toThrow("token unreadable");
         await expect(current()).resolves.toBe("doc-2");
+    });
+
+    it("answers a renderer that throws before returning its promise with a rejection", async () => {
+        expect.assertions(2);
+
+        let renders = 0;
+        const current = createStudioDocumentCache(root, () => {
+            renders += 1;
+
+            if (renders === 1) {
+                throw new Error("token unreadable");
+            }
+
+            return Promise.resolve(`doc-${String(renders)}`);
+        });
+
+        await expect(current()).rejects.toThrow("token unreadable");
+        await expect(current()).resolves.toBe("doc-2");
+    });
+
+    it("reports a failed render to the logger once, however many requests shared it", async () => {
+        expect.assertions(1);
+
+        const warnOnce = vi.fn<(message: string) => void>();
+        const current = createStudioDocumentCache(
+            root,
+            async () => {
+                throw new Error("token unreadable");
+            },
+            { warnOnce },
+        );
+
+        await Promise.allSettled([current(), current()]);
+
+        expect(warnOnce.mock.calls).toStrictEqual([["[lunora] studio document failed to render: token unreadable"]]);
     });
 });

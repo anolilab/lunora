@@ -77,11 +77,6 @@ interface AgentRulesStatus {
     readonly present: ReadonlyArray<string>;
 }
 
-/**
- * Whether `<root>/.agents/skills/<name>/SKILL.md` is a file an agent can load: a directory at that path, or a
- * file the process may not read, is not.
- * A path that cannot be read (a permission error, a symlink loop) counts as missing, so one bad entry does not stop the scan or the dev server that runs it.
- */
 const skillFilePath = (projectRoot: string, name: string): string => join(projectRoot, AGENT_RULES_DIR, name, "SKILL.md");
 
 // Opening is the only probe Windows ACLs answer; an access check passes there on a file no one may read.
@@ -90,6 +85,11 @@ const skillFilePath = (projectRoot: string, name: string): string => join(projec
 // eslint-disable-next-line no-bitwise -- open(2) flags combine as a bit mask
 const skillOpenFlags = (): number => constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NONBLOCK);
 
+/**
+ * Whether `<root>/.agents/skills/<name>/SKILL.md` is a file an agent can load: a directory at that path, or a
+ * file the process may not read, is not.
+ * A path that cannot be read (a permission error, a symlink loop) counts as missing, so one bad entry does not stop the scan or the dev server that runs it.
+ */
 const hasSkillFile = (projectRoot: string, name: string): boolean => {
     try {
         const path = skillFilePath(projectRoot, name);

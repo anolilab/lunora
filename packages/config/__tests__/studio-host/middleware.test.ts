@@ -30,6 +30,20 @@ vi.mock(import("../../src/studio-host/assets"), async (importOriginal) => {
     };
 });
 
+/** Set to hold the skill probe of the next render until the test releases it. */
+const probe = vi.hoisted(() => {
+    return { gate: undefined as Promise<boolean> | undefined };
+});
+
+vi.mock(import("../../src/agent-rules"), async (importOriginal) => {
+    const actual = await importOriginal();
+
+    return {
+        ...actual,
+        probeAgentRulesInstalled: async (root: string) => probe.gate ?? actual.probeAgentRulesInstalled(root),
+    };
+});
+
 /* eslint-disable sonarjs/no-hardcoded-ip -- loopback/LAN fixtures for the bind and transport checks; no real connection is made */
 
 const roots: string[] = [];
@@ -132,6 +146,34 @@ describe(createStudioMiddleware, () => {
 
         expect(first.body()).toContain("tokenA");
         expect(second.body()).toContain("tokenB");
+    });
+
+    it("embeds the token current when the skill probe finishes, not when the render started", async () => {
+        expect.assertions(1);
+
+        const root = projectRoot();
+        const middleware = createStudioMiddleware({ isNonLoopbackBind: false, projectRoot: root });
+        const held = Promise.withResolvers<boolean>();
+
+        probe.gate = held.promise;
+
+        try {
+            // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=tokenA\n");
+
+            const captured = capture();
+
+            middleware(request("/__lunora"), captured.response, vi.fn<() => void>());
+
+            // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=tokenB\n");
+            held.resolve(false);
+            await captured.ended;
+
+            expect(captured.body()).toContain("tokenB");
+        } finally {
+            probe.gate = undefined;
+        }
     });
 
     it("matches the mount under a non-root base, as the dev server announces it", async () => {
