@@ -35,6 +35,7 @@ import { defineHandler } from "../../util/command";
 import { devVariablesFileFor } from "../../util/dev-variables-file";
 import type { DurableObjectBudget } from "../../util/durable-object-budget";
 import { checkDurableObjectBudget } from "../../util/durable-object-budget";
+import effectiveEnvironment from "../../util/effective-environment";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { OutputFormat } from "../../util/output-format";
@@ -1206,17 +1207,19 @@ const runDoctorCommand = async (options: DoctorCommandOptions): Promise<DoctorRe
 
 /** `lunora doctor` handler (lazy-loaded via the command's `loader`). */
 const execute: CommandHandler<DoctorOptions> = defineHandler<DoctorOptions, DoctorData>(async ({ cwd, format, logger, options }) => {
+    const environment = effectiveEnvironment(options.env, cwd);
+
     // A name `lunora env` refuses (`example`, or one that is not a file name) has no `.dev.vars.<name>`, so the check would silently look at nothing.
-    if (options.env !== undefined && devVariablesFileFor(options.env) === undefined) {
-        logger.error(`doctor: --env "${options.env}" is not a usable environment name`);
+    if (environment !== undefined && devVariablesFileFor(environment) === undefined) {
+        logger.error(`doctor: environment "${environment}" is not a usable name`);
 
         return { code: EXIT_CODE.USAGE };
     }
 
-    // `--fix` reads and writes the bare `.dev.vars`; with `--env` the report would check one file while the fix changed another.
-    if (options.fix === true && options.env !== undefined) {
+    // `--fix` reads and writes the bare `.dev.vars`; with an environment the report would check one file while the fix changed another.
+    if (options.fix === true && environment !== undefined) {
         logger.error(
-            "doctor: --fix works on the bare .dev.vars, so it cannot be combined with --env. Run `lunora doctor --env <name>` and `lunora doctor --fix` separately.",
+            "doctor: --fix works on the bare .dev.vars, so it cannot be combined with --env or CLOUDFLARE_ENV. Run `lunora doctor --env <name>` and `lunora doctor --fix` separately.",
         );
 
         return { code: EXIT_CODE.USAGE };
@@ -1235,7 +1238,7 @@ const execute: CommandHandler<DoctorOptions> = defineHandler<DoctorOptions, Doct
         }
     }
 
-    const result = await runDoctorCommand({ cwd, env: options.env, format, logger, strict: options.strict });
+    const result = await runDoctorCommand({ cwd, env: environment, format, logger, strict: options.strict });
 
     // `ok` is not in the document: the envelope's `code` already says whether
     // the preflight passed, and two fields answering that can disagree.

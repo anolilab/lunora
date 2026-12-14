@@ -9,7 +9,6 @@ import {
     resolveProjectTarget,
     resolveSchemaDirectory,
     secretSourcesFromBindings,
-    wranglerDotenvFiles,
 } from "@lunora/config";
 import {
     DEV_VARS_FILE,
@@ -30,6 +29,7 @@ import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { detectPackageManager, toolchainExecArgs } from "../../util/detect-package-manager";
 import { devVariablesFileFor, linkedDevVariablesFile, refuseUnsafeSecretFile, unconfirmedMintKeys } from "../../util/dev-variables-file";
+import effectiveEnvironment from "../../util/effective-environment";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { OutputFormat } from "../../util/output-format";
@@ -476,55 +476,6 @@ const warnRequiredMissing = async (context: EnvContext, missingRequired: Readonl
     }
 };
 
-/** Environment variable names are case-insensitive on Windows, so wrangler reads `cloudflare_env` there too; elsewhere that is another variable. */
-const isCloudflareEnvKey = (key: string): boolean => (process.platform === "win32" ? key.toUpperCase() === "CLOUDFLARE_ENV" : key === "CLOUDFLARE_ENV");
-
-/**
- * The environment wrangler would pick for itself: `CLOUDFLARE_ENV` from the process environment, else from the project's `.env` and
- * `.env.local`, which wrangler loads too (a later file wins). Empty means unset.
- */
-const ambientCloudflareEnvironment = (cwd: string): string | undefined => {
-    const fromProcess = process.env["CLOUDFLARE_ENV"];
-
-    if (fromProcess !== undefined && fromProcess !== "") {
-        return fromProcess;
-    }
-
-    let found: string | undefined;
-
-    for (const file of wranglerDotenvFiles()) {
-        try {
-            const value = parseDevVariableEntries(readFileSync(join(cwd, file), "utf8")).findLast((entry) => isCloudflareEnvKey(entry.key))?.value;
-
-            // An empty assignment in a later file clears an earlier one, as wrangler's merge does; only the final value is read as unset.
-            found = value ?? found;
-        } catch {
-            // A file that is absent or unreadable names no environment, as wrangler skips it.
-        }
-    }
-
-    return found === "" ? undefined : found;
-};
-
-/**
- * The refusal for a push with no `--env` while `CLOUDFLARE_ENV` is set, or `undefined` to go on. `wrangler secret put` follows that
- * variable, so the bare `.dev.vars` (a developer's local values) would land in the named Worker without anyone having asked for it.
- */
-const refuseAmbientPushTarget = (context: EnvContext): EnvCommandResult | undefined => {
-    const ambient = context.environment === undefined ? ambientCloudflareEnvironment(context.cwd) : undefined;
-
-    if (ambient === undefined) {
-        return undefined;
-    }
-
-    context.logger.error(
-        `env push: CLOUDFLARE_ENV=${ambient} is set (in the environment or a .env file) but no --env was given, so wrangler would upload the bare ${DEV_VARS_FILE} to the "${ambient}" Worker. ` +
-            `Pass --env ${ambient} to push ${String(devVariablesFileFor(ambient))}, or unset CLOUDFLARE_ENV to push to the top-level Worker.`,
-    );
-
-    return { code: EXIT_CODE.USAGE, descriptors: [] };
-};
-
 const runEnvPush = async (context: EnvContext): Promise<EnvCommandResult> => {
     const { devVariablesFile, devVariablesPath, environment, logger, options } = context;
 
@@ -534,8 +485,7 @@ const runEnvPush = async (context: EnvContext): Promise<EnvCommandResult> => {
         return { code: EXIT_CODE.USAGE, descriptors: [] };
     }
 
-    const missingSource =
-        refuseAmbientPushTarget(context) ?? refuseMissingPushSource(context) ?? refuseAliasedPushSource(context) ?? refuseUnconfirmedMints(context);
+    const missingSource = refuseMissingPushSource(context) ?? refuseAliasedPushSource(context) ?? refuseUnconfirmedMints(context);
 
     if (missingSource !== undefined) {
         return missingSource;
@@ -1000,7 +950,7 @@ const execute: CommandHandler<EnvOptions> = defineHandler<EnvOptions, EnvCommand
 
     return runEnvCommand({
         cwd,
-        env: options.env,
+        env: effectiveEnvironment(options.env, cwd),
         format,
         fromDevVars: options.fromDevVars === true,
         key: argument[1],

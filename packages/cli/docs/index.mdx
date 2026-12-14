@@ -1864,6 +1864,9 @@ lunora env diff              # compare local .dev.vars keys against Cloudflare
 lunora doctor --strict       # validate .dev.vars against .dev.vars.example (and the rest of the preflight)
 ```
 
+With no `--env`, `env`, `deploy` (Cloudflare target), `preview`, `verify` and `doctor` act on the environment
+`CLOUDFLARE_ENV` names, in the process environment or `.env` / `.env.local`, as wrangler does; `--env` wins over it.
+
 `generate` mints cryptographically-strong values (32-byte hex). With no key it
 mints every secret this project can generate locally (`AUTH_SECRET`, …); name
 one to mint only that. By default it **prints** `KEY=value` lines on stdout — so

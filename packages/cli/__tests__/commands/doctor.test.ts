@@ -559,6 +559,41 @@ describe("runDoctor", () => {
             expect(existsSync(join(workdir, ".dev.vars.staging"))).toBe(false);
         });
 
+        // Wrangler follows CLOUDFLARE_ENV, so the file it would load is the named one even when no --env is given.
+        it("checks the environment CLOUDFLARE_ENV names when no --env is given", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), "AUTH_URL=\n", "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), 'AUTH_URL="http://localhost:5173"\n', "utf8");
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+
+            try {
+                const { document } = await runExecute<DoctorOptions, DoctorData>(execute, { commandName: "doctor", cwd: workdir, options: { format: "json" } });
+                const codes = document?.data?.findings.map((finding) => finding.code) ?? [];
+
+                expect(codes).toContain("dev-vars-missing");
+                expect(codes).not.toContain("dev-vars-ok");
+            } finally {
+                vi.unstubAllEnvs();
+            }
+        });
+
+        it("refuses --fix while CLOUDFLARE_ENV names an environment, before writing anything", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, ".dev.vars"), 'OTHER="x"\n', "utf8");
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+
+            try {
+                const { code } = await runExecute<DoctorOptions, DoctorData>(execute, { commandName: "doctor", cwd: workdir, options: { fix: true } });
+
+                expect(code).toBe(2);
+                expect(readFileSync(join(workdir, ".dev.vars"), "utf8")).toBe('OTHER="x"\n');
+            } finally {
+                vi.unstubAllEnvs();
+            }
+        });
+
         it("reports an example it cannot read instead of aborting the report", async () => {
             expect.assertions(1);
 

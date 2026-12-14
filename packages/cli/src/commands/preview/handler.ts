@@ -22,6 +22,7 @@ import { nonEmpty, resolveCloudflareCredentials } from "../../util/cloudflare-cr
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { resolveTargetOrError } from "../../util/deploy-target-resolve";
+import effectiveEnvironment from "../../util/effective-environment";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { HealthFetch } from "../../util/health-probe";
 import type { Logger } from "../../util/logger";
@@ -1687,7 +1688,7 @@ const execute: CommandHandler<PreviewOptions> = defineHandler<PreviewOptions, Pr
     const result = await runPreviewCommand({
         cwd,
         dryRun: options.dryRun === true,
-        env: options.env,
+        env: effectiveEnvironment(options.env, cwd),
         format,
         headDir: options.headDir,
         logger,
