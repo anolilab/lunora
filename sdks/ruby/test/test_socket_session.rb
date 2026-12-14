@@ -940,6 +940,52 @@ class TestSocketSession < Minitest::Test
     assert_equal(%w[unsubscribe whisper], written.map { |frame| frame["type"] })
   end
 
+  def test_an_owed_unsubscribe_whose_send_replaces_the_socket_keeps_the_frame_off_it
+    written = []
+    closes = []
+    raised = false
+    replace = false
+    client = owing_client(written, leave_failures: 2, on_write: lambda do |owner, frame|
+      if frame == Lunora.build_whisper_unsubscribe_frame("cursors") && !closes.empty?
+        closes.pop.call
+      elsif frame["type"] == "unsubscribe" && !raised
+        raised = true
+        raise IOError, "unsubscribe failed"
+      elsif frame["type"] == "unsubscribe" && replace
+        replace = false
+        owner.attach_socket(->(_frame) {})
+      end
+    end)
+    closes << client.subscribe("messages:list", {}, ->(_value) {})
+    client.whisper("typing", "hi")
+    replace = true
+    written.clear
+
+    refute client.whisper("typing", "again"), "the whisper was not sent"
+    assert_equal(%w[unsubscribe], written.map { |frame| frame["type"] })
+  end
+
+  def test_a_drain_sends_an_owed_unsubscribe_before_a_queued_subscribe
+    written = []
+    closes = []
+    raised = false
+    client = owing_client(written, leave_failures: 2, on_write: lambda do |owner, frame|
+      if frame == Lunora.build_whisper_unsubscribe_frame("cursors") && !closes.empty?
+        closes.pop.call
+        owner.subscribe("messages:other", {}, ->(_value) {})
+      elsif frame["type"] == "unsubscribe" && !raised
+        raised = true
+        raise IOError, "unsubscribe failed"
+      end
+    end)
+    closes << client.subscribe("messages:list", {}, ->(_value) {})
+    written.clear
+
+    client.whisper("typing", "hi")
+
+    assert_equal(%w[whisper_unsubscribe whisper unsubscribe unsubscribe subscribe], written.map { |frame| frame["type"] })
+  end
+
   def test_a_resend_queued_behind_an_owed_leave_keeps_its_slot_past_its_ack_deadline
     written = []
     held = []

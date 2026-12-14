@@ -1722,7 +1722,11 @@ module Lunora
       return true if topic == :queued
 
       unless topic
-        send_owed_unsubscribe(attachment, unsubscribe) if unsubscribe
+        if unsubscribe
+          send_owed_unsubscribe(attachment, unsubscribe)
+          # Its sender call may have replaced the socket or dropped what +frame+ subscribes.
+          return false unless @mutex.synchronize { @attach_generation == attachment.generation && frame_still_wanted?(frame) }
+        end
         attachment.sender.call(frame)
         return true
       end
@@ -1750,13 +1754,23 @@ module Lunora
     def send_queued(attachment)
       in_flight = nil
       loop do
-        later, owed = @mutex.synchronize { next_queued(attachment) }
+        later, owed, unsubscribe = @mutex.synchronize { next_queued(attachment) }
         break if later.nil?
 
         in_flight = later
         if owed
           send_owed_leave(owed, attachment)
           break unless @mutex.synchronize { @attach_generation == attachment.generation }
+        end
+        if unsubscribe
+          send_owed_unsubscribe(attachment, unsubscribe)
+          wanted = @mutex.synchronize { frame_still_wanted?(later) if @attach_generation == attachment.generation }
+          break if wanted.nil?
+
+          in_flight = nil
+          next unless wanted
+
+          in_flight = later
         end
         begin
           attachment.sender.call(later)
@@ -1799,8 +1813,10 @@ module Lunora
       end
 
       lift_freeze(frame)
-      # A leave that raised earlier in this queue may hold the slot this join needs.
-      [frame, (@owed_whisper_leaves.first if frame["type"] == "whisper_subscribe")]
+      # A leave that raised earlier in this queue may hold the slot this join needs, and likewise an
+      # unsubscribe the slot a subscribe needs.
+      [frame, (@owed_whisper_leaves.first if frame["type"] == "whisper_subscribe"),
+       (@owed_unsubscribes.shift&.last if %w[subscribe shape_subscribe].include?(frame["type"]))]
     end
 
     # [entry, was_poisoned] when +frame+ is the paced re-subscribe its query waits on, or nil. Runs
