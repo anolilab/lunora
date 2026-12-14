@@ -108,3 +108,30 @@ describe("a standalone scheduler with an explicit Worker env", () => {
         );
     });
 });
+
+describe("a development scheduler next to a deployed worker in one isolate", () => {
+    let warn: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+        resetJurisdictionPinState();
+        warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        warn.mockRestore();
+        resetJurisdictionPinState();
+    });
+
+    it("still dispatches when its own env says development, whatever another worker recorded", async () => {
+        expect.assertions(2);
+
+        // A deployed app in the same isolate recorded its (strict) environment first.
+        recordRuntimeEnvironment({ WORKER_ENV: "production" });
+
+        const { namespace } = localRuntimeNamespace();
+
+        await expect(createScheduler({ env: { WORKER_ENV: "development" }, jurisdiction: "eu", namespace }).runAfter(1000, fnRef, {})).resolves.toBeDefined();
+        // Without an env of its own it follows the strictest policy recorded, and fails closed.
+        await expect(createScheduler({ jurisdiction: "eu", namespace }).runAfter(1000, fnRef, {})).rejects.toThrow(WORKERD_ERROR);
+    });
+});
