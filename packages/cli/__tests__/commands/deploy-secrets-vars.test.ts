@@ -225,6 +225,22 @@ describe("secrets gate and the app's own declarations", () => {
         expect(warnings[0]).toContain("Pass --env production");
     });
 
+    it("does not suggest --env on a host that has no wrangler environment to name", async () => {
+        expect.assertions(1);
+
+        vi.stubEnv("CLOUDFLARE_ENV", "production");
+
+        const warnings: string[] = [];
+
+        try {
+            await offerMissingSecrets(root, { logger: { ...logger, warn: (message) => warnings.push(message) } }, false, resolveDeployDriver("celld"));
+        } finally {
+            vi.unstubAllEnvs();
+        }
+
+        expect(warnings.join("\n")).not.toContain("CLOUDFLARE_ENV");
+    });
+
     it("refuses a deploy whose target lacks a secrets.required name", async () => {
         expect.assertions(2);
 
