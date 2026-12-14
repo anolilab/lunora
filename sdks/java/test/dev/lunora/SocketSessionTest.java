@@ -6,12 +6,14 @@ import static dev.lunora.ConformanceTest.fixture;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Socket-session cases: the {@code connect} frame and the credentials it carries, the close codes
@@ -50,6 +52,8 @@ final class SocketSessionTest {
         refusalHandlerCanCloseItsOwnRoom();
         closeOnAnotherThreadWaitsForACheckedRefusal();
         refusalsOnTwoThreadsClosingEachOthersRoomBothFinish();
+        refusalCallbackCanWaitForAWorkerHandlingAnotherRefusal();
+        refusalSkipsAListenerOnceANewSocketIsAttached();
         refusalQueuedDuringAFailedAttachIsNotReplayed();
         failedRejoinKeepsAReattachOfTheSameSender();
         failedJoinRefusalReachesNoRetry();
@@ -559,19 +563,25 @@ final class SocketSessionTest {
     }
 
     /**
-     * Two threads deliver refusals for two rooms of one client, and each callback closes the other
-     * room. Run at once, each close would wait for the other room's callback, which waits on its
-     * own close. A callback goes on once the other delivery has reached its callback too, or is
-     * held off by the refusal turn, so the two overlap wherever the client lets them.
+     * Two threads deliver refusals for two rooms of one client, and each callback, once the other
+     * has started, closes the other's room. A close made inside one of the client's refusal
+     * callbacks does not wait for the other room's callback, which waits on its own close: both
+     * deliveries return, and both rooms are left.
      */
     private static void refusalsOnTwoThreadsClosingEachOthersRoomBothFinish() {
         Client client = new Client("https://app.example", null);
-        CountDownLatch bothDelivering = new CountDownLatch(2);
-        AtomicInteger heard = new AtomicInteger();
+        CountDownLatch bothStarted = new CountDownLatch(2);
+        Set<Object> left = ConcurrentHashMap.newKeySet();
         Client.Room[] rooms = {null, null};
 
         client.clientId = "client-test";
-        client.attachSocket(frame -> {}, null);
+        client.attachSocket(
+                frame -> {
+                    if ("whisper_unsubscribe".equals(frame.get("type"))) {
+                        left.add(frame.get("topic"));
+                    }
+                },
+                null);
 
         for (int index = 0; index < 2; index++) {
             int other = 1 - index;
@@ -581,44 +591,103 @@ final class SocketSessionTest {
                             index == 0 ? "a" : "b",
                             value -> {},
                             error -> {
-                                heard.incrementAndGet();
-                                bothDelivering.countDown();
-                                await(bothDelivering);
+                                bothStarted.countDown();
+                                await(bothStarted);
                                 rooms[other].close();
                             });
         }
 
-        client.whisperRefusalAwaitingTurn = bothDelivering::countDown;
-
         List<Thread> deliveries = new ArrayList<>();
 
         for (String topic : List.of("room:a", "room:b")) {
-            Thread delivery =
-                    new Thread(
-                            () ->
-                                    client.handleFrame(
-                                            "{\"error\":{\"code\":\"NOT_IMPLEMENTED\",\"message\":"
-                                                    + "\"unsupported\"},\"topic\":\""
-                                                    + topic
-                                                    + "\",\"type\":\"error\"}"));
+            Thread delivery = new Thread(() -> client.handleFrame(notImplemented(topic)));
 
             deliveries.add(delivery);
             delivery.start();
         }
 
         for (Thread delivery : deliveries) {
-            try {
-                delivery.join();
-            } catch (InterruptedException interrupted) {
-                throw new AssertionError("interrupted joining a delivery", interrupted);
-            }
+            join(delivery);
         }
 
         check(
-                heard.get() == 1,
-                "the first refusal callback closes the other room before its refusal is checked,"
-                        + " so one callback runs, got "
-                        + heard.get());
+                left.equals(Set.of("room:a", "room:b")),
+                "both rooms must be left once both callbacks have closed the other's, got " + left);
+    }
+
+    /**
+     * Room a's refusal callback hands a refusal for room b to a worker thread and waits for it. The
+     * worker's delivery must not wait for a's callback to return.
+     */
+    private static void refusalCallbackCanWaitForAWorkerHandlingAnotherRefusal() {
+        Client client = new Client("https://app.example", null);
+        List<String> heard = Collections.synchronizedList(new ArrayList<>());
+        AtomicBoolean workerReturned = new AtomicBoolean();
+
+        client.clientId = "client-test";
+        client.attachSocket(frame -> {}, null);
+        client.connectRoom(
+                "a",
+                value -> {},
+                error -> {
+                    heard.add("a");
+
+                    Thread worker =
+                            new Thread(
+                                    () -> {
+                                        client.handleFrame(notImplemented("room:b"));
+                                        workerReturned.set(true);
+                                    });
+
+                    worker.start();
+                    join(worker);
+                });
+        client.connectRoom("b", value -> {}, error -> heard.add("b"));
+        client.handleFrame(notImplemented("room:a"));
+
+        check(
+                heard.equals(List.of("a", "b")) && workerReturned.get(),
+                "both callbacks must run and the worker's delivery return, got "
+                        + heard
+                        + " (worker returned "
+                        + workerReturned.get()
+                        + ")");
+    }
+
+    /**
+     * The first listener's refusal callback attaches a new socket. The second listener survives the
+     * reconnect and is rejoined by the new socket, so the old socket's refusal must not reach it.
+     */
+    private static void refusalSkipsAListenerOnceANewSocketIsAttached() {
+        Client client = new Client("https://app.example", null);
+        List<String> secondErrors = new ArrayList<>();
+
+        client.clientId = "client-test";
+        client.attachSocket(frame -> {}, null);
+        client.whisperSubscribe(
+                "cursors", value -> {}, error -> client.attachSocket(frame -> {}, null));
+        client.whisperSubscribe("cursors", value -> {}, error -> secondErrors.add(error.code()));
+        client.handleFrame(notImplemented("cursors"));
+
+        check(
+                secondErrors.isEmpty(),
+                "a listener rejoined by a new socket must not hear the old socket's refusal, got "
+                        + secondErrors);
+    }
+
+    private static String notImplemented(String topic) {
+        return "{\"error\":{\"code\":\"NOT_IMPLEMENTED\",\"message\":\"unsupported\"},"
+                + "\"topic\":\""
+                + topic
+                + "\",\"type\":\"error\"}";
+    }
+
+    private static void join(Thread thread) {
+        try {
+            thread.join();
+        } catch (InterruptedException interrupted) {
+            throw new AssertionError("interrupted joining a thread", interrupted);
+        }
     }
 
     private static void await(CountDownLatch latch) {
