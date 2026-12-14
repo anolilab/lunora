@@ -394,6 +394,40 @@ void caseDeferredJoinFailureSkipsARegistrationAnEarlierCallbackClosed() {
   check(heard.isEmpty, 'the closed registration hears nothing');
 }
 
+/// A deferred join failure reaches no registration opened after it, whose own join went through.
+void caseDeferredJoinFailureSkipsARegistrationOpenedAfterIt() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final heard = <String?>[];
+  LunoraUnsubscribe? closeWaiting;
+  var leaves = 0;
+  var joins = 0;
+
+  client.attachSocket((frame) {
+    if (frame['type'] == 'whisper_unsubscribe') {
+      leaves += 1;
+
+      if (leaves == 1) {
+        closeWaiting = client.whisperSubscribe('cursors', (_) {}, onError: (error) => heard.add(error.code));
+      } else if (leaves == 2) {
+        client.whisperSubscribe('cursors', (_) {}, onError: (error) => heard.add(error.code));
+      }
+    } else if (frame['type'] == 'whisper_subscribe') {
+      joins += 1;
+
+      // The deferred join, written for the waiting listener, which leaves before it fails.
+      if (joins == 2) {
+        closeWaiting!();
+
+        throw StateError('socket closed');
+      }
+    }
+  });
+  client.whisperSubscribe('cursors', (_) {})();
+
+  equals(joins, 3, 'the replacement writes its own join');
+  check(heard.isEmpty, 'the replacement hears nothing of the earlier join');
+}
+
 /// A join that throws after the sender attached a replacement socket, which
 /// rejoined the topic, leaves the topic on that socket: it has no listener left.
 void caseFailedJoinLeavesTheTopicAReplacementRejoined() {

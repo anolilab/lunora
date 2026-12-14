@@ -211,6 +211,7 @@ Future<void> main() async {
   await run(caseFailedJoinThatReachedTheSocketIsLeft);
   await run(caseRefusalSkipsARegistrationAnEarlierCallbackClosed);
   await run(caseDeferredJoinFailureSkipsARegistrationAnEarlierCallbackClosed);
+  await run(caseDeferredJoinFailureSkipsARegistrationOpenedAfterIt);
   await run(caseFailedJoinLeavesTheTopicAReplacementRejoined);
   await run(caseFailedLeaveAfterAFailedJoinRethrowsTheJoinError);
   await run(caseRefusalFromAReplacedSocketReachesNobody);

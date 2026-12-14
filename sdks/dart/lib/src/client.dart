@@ -1287,6 +1287,8 @@ class LunoraClient {
     Object? error;
     StackTrace? stack;
     Object? deferredJoinError;
+    // The registrations the failed join was written for: one opened during a later write gets its own join.
+    var deferredJoinTargets = const <LunoraErrorCallback>[];
     var first = true;
 
     try {
@@ -1328,6 +1330,7 @@ class LunoraClient {
           } else if (joining) {
             // A join written for listeners whose own calls returned: nobody else would hear of it.
             deferredJoinError = caught;
+            deferredJoinTargets = List<LunoraErrorCallback>.of(_whisperErrorCallbacks[topic] ?? const <LunoraErrorCallback>[]);
           }
         }
 
@@ -1345,7 +1348,7 @@ class LunoraClient {
     if (deferredJoinError != null && generation == _attachGeneration) {
       final failure = LunoraSubscriptionError(whisperJoinFailed, '$deferredJoinError');
 
-      for (final onError in List<LunoraErrorCallback>.of(_whisperErrorCallbacks[topic] ?? const <LunoraErrorCallback>[])) {
+      for (final onError in deferredJoinTargets) {
         // An earlier callback may have closed this registration; it hears nothing after its close.
         if (!_whisperErrorActive(topic, onError)) {
           continue;
