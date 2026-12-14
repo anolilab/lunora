@@ -4090,6 +4090,7 @@ interface StudioMiddlewareOptions extends LocalEndpointContext {
 
 ```ts
 interface WarnLogger {
+    error?: (message: string) => void;
     warnOnce?: (message: string) => void;
 }
 ```

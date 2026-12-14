@@ -12,9 +12,10 @@ import type { WarnLogger } from "./types";
  * `render` reads the file, so a write landing between the two is seen as a
  * change on the next call rather than cached under the newer stamp. Requests
  * arriving during a render share it, and a render that fails is not kept, so the
- * next request tries again. The failure, with its stack, goes to `logger` (or
- * `console.error` without one) once per render, since the requests that shared
- * it are answered with a bare `500`.
+ * next request tries again. The failure, with its stack, goes to `logger.error`
+ * (or `console.error` without one) once per render, since the requests that
+ * shared it are answered with a bare `500`. Not `warnOnce`: Vite's drops a
+ * message it has logged before, so a retry failing the same way would log nothing.
  */
 const createStudioDocumentCache = <T>(root: string, render: () => Promise<T>, logger?: WarnLogger): (() => Promise<T>) => {
     let document: Promise<T> | undefined;
@@ -36,11 +37,11 @@ const createStudioDocumentCache = <T>(root: string, render: () => Promise<T>, lo
 
                 const message = `[lunora] studio document failed to render: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`;
 
-                if (logger?.warnOnce === undefined) {
+                if (logger?.error === undefined) {
                     // eslint-disable-next-line no-console -- a host without a logger (Rsbuild) would otherwise show nothing beside a bare 500
                     console.error(message);
                 } else {
-                    logger.warnOnce(message);
+                    logger.error(message);
                 }
             });
         }

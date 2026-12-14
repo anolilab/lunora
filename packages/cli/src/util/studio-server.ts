@@ -487,7 +487,7 @@ export interface StudioServerOptions {
     /** Lazy function mode the host runs codegen with, forwarded to local source-edit endpoints. */
     lazyFunctions?: CodegenOptions["lazyFunctions"];
     /** One-time warning sink for a missing/unbuilt `@lunora/studio`. */
-    logger?: { warnOnce?: (message: string) => void };
+    logger?: { error?: (message: string) => void; warnOnce?: (message: string) => void };
     /** Port to listen on. */
     port: number;
     /** Origin of the `wrangler dev` worker, e.g. `http://localhost:8787`. */
