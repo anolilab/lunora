@@ -200,29 +200,46 @@ const scopeSharingFileWithOwnMarker = (
         return undefined;
     }
 
-    const config = readSelectedWranglerConfig(projectRoot, setup);
-
-    if (config === undefined) {
-        return undefined;
-    }
-
     const sets = (variables: Record<string, unknown> | null | undefined): boolean =>
         variables !== undefined && variables !== null && Object.hasOwn(variables, DEV_WORKER_ENV_VAR) && variables[DEV_WORKER_ENV_VAR] !== DEV_WORKER_ENV_VALUE;
 
-    if (environment !== undefined && sets(config.vars)) {
-        return "top level";
-    }
-
-    for (const [name, scope] of Object.entries(config.env ?? {})) {
-        const own = devVariablesFileFor(name);
-        const readsBase = own === undefined || own === DEV_VARS_FILE || !existsSync(join(directory, own));
-
-        if (name !== environment && readsBase && sets(scope.vars)) {
-            return `environment "${name}"`;
+    /** The scope of `config` that reads the base file and sets its own value, leaving out the running one (`skip`, and the top level unless `topLevelCounts`). */
+    const conflicting = (config: WranglerConfig, skip: string | undefined, topLevelCounts: boolean): string | undefined => {
+        if (topLevelCounts && sets(config.vars)) {
+            return "top level";
         }
+
+        for (const [name, scope] of Object.entries(config.env ?? {})) {
+            const own = devVariablesFileFor(name);
+            const readsBase = own === undefined || own === DEV_VARS_FILE || !existsSync(join(directory, own));
+
+            if (name !== skip && readsBase && sets(scope.vars)) {
+                return `environment "${name}"`;
+            }
+        }
+
+        return undefined;
+    };
+
+    const selected = readSelectedWranglerConfig(projectRoot, setup);
+    const fromSelected = selected === undefined ? undefined : conflicting(selected, environment, environment !== undefined);
+
+    if (fromSelected !== undefined) {
+        return `${fromSelected} of the wrangler config`;
     }
 
-    return undefined;
+    // A second config in the same directory (the default one beside a custom `configPath`) reads the same file too,
+    // every scope of it, since none of them is the run being set up.
+    const sibling = findWranglerFile(directory);
+
+    if (setup.configPath === undefined || sibling === undefined || sibling === setup.configPath) {
+        return undefined;
+    }
+
+    const siblingConfig = readSelectedWranglerConfig(projectRoot, { configPath: sibling });
+    const fromSibling = siblingConfig === undefined ? undefined : conflicting(siblingConfig, undefined, true);
+
+    return fromSibling === undefined ? undefined : `${fromSibling} of ${relative(projectRoot, sibling) || sibling}`;
 };
 
 /**
@@ -246,7 +263,7 @@ const markerBlocker = (
         const own = environment === undefined ? "top level" : `"${environment}" environment`;
 
         return (
-            `left ${DEV_WORKER_ENV_VAR} out of ${shown}: the ${sharer} of the wrangler config sets it in \`vars\`, and ${shown} is shared with runs of that scope, where the file's value would win over it. ` +
+            `left ${DEV_WORKER_ENV_VAR} out of ${shown}: the ${sharer} sets it in \`vars\`, and ${shown} is shared with runs of that scope, where the file's value would win over it. ` +
             `Declare it in the ${own}'s \`vars\` to choose its value.`
         );
     }
@@ -313,6 +330,11 @@ const readFileSafely = (path: string): string => {
     }
 };
 
+/** Whether wrangler, finding no dev-vars file, would take bindings from the shell environment, as `resolveLocalWorkerEnv` decides it. */
+const readsShellEnvironment = (projectRoot: string, environment: string | undefined, setup: DevWorkerSetup): boolean =>
+    process.env["CLOUDFLARE_INCLUDE_PROCESS_ENV"]?.toLowerCase() === "true" ||
+    (activeScope(readSelectedWranglerConfig(projectRoot, setup), environment).secrets ?? undefined) !== undefined;
+
 /**
  * No dev-vars file where the worker reads one (a fresh checkout, a config in a sub-directory that `fillDevSecrets`,
  * which works on the project root, never fills): create one holding only the marker. Not when wrangler would read
@@ -328,6 +350,21 @@ const createMarkerFile = (
     info: (message: string) => void,
 ): void => {
     if (wranglerScopeFacts(projectRoot, environment, setup).declaresMarker) {
+        return;
+    }
+
+    // Without a dev-vars file wrangler may read the shell's environment instead (`CLOUDFLARE_INCLUDE_PROCESS_ENV`, or any
+    // `secrets` block); a new `.dev.vars` would cut every shell-provided binding off.
+    if (process.env["CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV"]?.toLowerCase() !== "false" && readsShellEnvironment(projectRoot, environment, setup)) {
+        if (process.env[DEV_WORKER_ENV_VAR] !== undefined) {
+            return;
+        }
+
+        info(
+            `${DEV_WORKER_ENV_VAR} is not set for the dev worker: there is no ${target.shown}, and creating one would stop wrangler from reading bindings from the shell environment. ` +
+                `Set ${DEV_WORKER_ENV_VAR}=${DEV_WORKER_ENV_VALUE} in the shell, or declare it in \`vars\` of a wrangler config used only for local development.`,
+        );
+
         return;
     }
 

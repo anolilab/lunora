@@ -688,6 +688,40 @@ describe("ensureDevWorkerEnv", () => {
         expect(read(".dev.vars")).toMatch(MARKER);
     });
 
+    it("creates no file that would cut the worker off from the shell environment wrangler reads instead", () => {
+        expect.assertions(2);
+
+        vi.stubEnv("CLOUDFLARE_INCLUDE_PROCESS_ENV", "true");
+
+        ensureDevWorkerEnv(root, info);
+
+        expect(existsSync(join(root, ".dev.vars"))).toBe(false);
+        expect(info).toHaveBeenCalledWith(expect.stringContaining("bindings from the shell environment"));
+    });
+
+    it("creates no file when a `secrets` block makes wrangler read the shell environment", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "x", secrets: { required: ["WORKER_ENV"] } }));
+
+        ensureDevWorkerEnv(root, info);
+
+        expect(existsSync(join(root, ".dev.vars"))).toBe(false);
+    });
+
+    it("leaves the shared `.dev.vars` alone when the default config beside a custom one sets WORKER_ENV", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "x", vars: { WORKER_ENV: "production" } }));
+        writeFileSync(join(root, "wrangler.custom.jsonc"), JSON.stringify({ name: "x-custom" }));
+
+        ensureDevWorkerEnv(root, info, { configPath: join(root, "wrangler.custom.jsonc") });
+
+        expect(read(".dev.vars")).not.toMatch(/WORKER_ENV/u);
+        expect(info).toHaveBeenCalledWith(expect.stringContaining("top level of wrangler.jsonc sets it"));
+    });
+
     it("creates nothing when the launcher passes the marker as a `--var`", () => {
         expect.assertions(2);
 
