@@ -653,35 +653,152 @@ class TestSocketSession < Minitest::Test
     end
   end
 
-  def test_a_join_another_thread_makes_waits_for_the_owed_leave
+  def test_a_join_another_thread_makes_during_an_owed_leave_queues_behind_it
     written = []
     events = []
-    parked = Queue.new
-    joiner = nil
     client = owing_client(written, on_write: lambda do |owner, frame|
       events << [:sent, frame["type"]]
-      if frame["type"] == "whisper_unsubscribe"
-        joiner = Thread.new do
-          owner.whisper_subscribe("room:b") { |_value| nil }
-          parked << true
-        end
-        refute_nil parked.pop(timeout: 10), "the join neither went out nor waited"
-      end
+      # The leave's sender waits for a worker's call into the client, which must not wait for the
+      # leave in turn.
+      Thread.new { owner.whisper_subscribe("room:b") { |_value| nil } }.join if frame["type"] == "whisper_unsubscribe"
       events << [:returned, frame["type"]]
     end)
     events.clear
-    signalling = Class.new(ConditionVariable) do
-      define_method(:wait) do |mutex, timeout = nil|
-        parked << true
-        super(mutex, timeout)
-      end
-    end
-    client.instance_variable_set(:@owed_leave_sent, signalling.new)
 
     client.whisper("typing", "hi")
-    joiner.join
 
-    assert_operator events.index([:returned, "whisper_unsubscribe"]), :<, events.index([:sent, "whisper_subscribe"]), "the join waited for the leave"
+    assert_equal [[:sent, "whisper_unsubscribe"], [:returned, "whisper_unsubscribe"], [:sent, "whisper"], [:returned, "whisper"],
+                  [:sent, "whisper_subscribe"], [:returned, "whisper_subscribe"]], events
+  end
+
+  def test_a_whisper_sent_during_an_owed_leave_is_reported_unsent
+    written = []
+    results = []
+    client = owing_client(written, on_write: lambda do |owner, frame|
+      results << owner.whisper("typing", "inside") if frame == Lunora.build_whisper_unsubscribe_frame("cursors")
+    end)
+
+    client.whisper("typing", "hi")
+
+    assert_equal [false], results
+    refute_includes written, Lunora.build_whisper_frame("typing", "inside")
+  end
+
+  def test_a_queued_leave_that_raises_is_sent_again_before_the_next_queued_join
+    written = []
+    rooms = {}
+    raised = false
+    client = owing_client(written, leave_failures: 2, on_write: lambda do |owner, frame|
+      if frame == Lunora.build_whisper_unsubscribe_frame("cursors")
+        # At the shard's cap, room:x's leave frees the slot room:y's join needs.
+        rooms.delete("x").call
+        owner.whisper_subscribe("room:y") { |_value| nil }
+      elsif frame == Lunora.build_whisper_unsubscribe_frame("room:x") && !raised
+        raised = true
+        raise IOError, "leave failed"
+      end
+    end)
+    rooms["x"] = client.whisper_subscribe("room:x") { |_value| nil }
+    written.clear
+
+    client.whisper("typing", "hi")
+
+    assert_equal [Lunora.build_whisper_unsubscribe_frame("cursors"), Lunora.build_whisper_frame("typing", "hi"),
+                  Lunora.build_whisper_unsubscribe_frame("room:x"), Lunora.build_whisper_unsubscribe_frame("room:x"),
+                  Lunora.build_whisper_subscribe_frame("room:y")], written
+  end
+
+  def test_a_shape_closed_behind_its_queued_subscribe_is_not_subscribed
+    written = []
+    client = owing_client(written, on_write: lambda do |owner, frame|
+      owner.subscribe_shape("messages", {}, ->(_rows) {}).call if frame == Lunora.build_whisper_unsubscribe_frame("cursors")
+    end)
+
+    client.whisper("typing", "hi")
+
+    refute_includes written.map { |frame| frame["type"] }, "shape_subscribe"
+  end
+
+  def test_a_queued_resend_keeps_its_query_frozen_until_it_goes_out_and_after_it_raises
+    entry = fixture("ws-frames.json")["pageDeltaPoisonCases"].first
+    freeze = entry["steps"][0]["frame"]
+    later = entry["steps"][1]["frame"]
+    written = []
+    seen = []
+    armed = false
+    raised = false
+    client = owing_client(written, leave_failures: 2, on_write: lambda do |owner, frame|
+      if armed && frame == Lunora.build_whisper_unsubscribe_frame("cursors")
+        owner.resend_subscriptions
+        # The re-subscribe is still queued: the dropped change is still unapplied.
+        owner.handle_frame(JSON.generate(later))
+      elsif armed && frame["type"] == "subscribe" && !raised
+        raised = true
+        raise IOError, "subscribe failed"
+      end
+    end)
+    client.subscribe("messages:list", {}, ->(value) { seen << value }, ->(_error) {})
+    client.handle_frame(JSON.generate(entry["seedFrame"]))
+    client.handle_frame(JSON.generate(freeze))
+    armed = true
+    seen.clear
+
+    client.whisper("typing", "hi")
+    client.handle_frame(JSON.generate(later))
+
+    assert_empty seen, "the cursor stays frozen while the re-subscribe waits and after it raised"
+  end
+
+  def test_a_refusal_never_reaches_a_listener_after_another_thread_closed_it
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(->(_frame) {})
+    inner = client.instance_variable_get(:@mutex)
+    hook = nil
+    hooked = Object.new
+    hooked.define_singleton_method(:synchronize) do |&block|
+      inner.synchronize(&block)
+    ensure
+      callback = hook
+      callback&.call
+    end
+    client.instance_variable_set(:@mutex, hooked)
+    start = Queue.new
+    moved = Queue.new
+    closed = false
+    heard_after_close = []
+    leave_second = nil
+    closer = Thread.new do
+      start.pop
+      leave_second.call
+      closed = true
+      moved << true
+    end
+    client.whisper_subscribe("cursors", on_error: lambda { |_error|
+      # The next release of the client lock is the second listener's check that it is still open.
+      hook = lambda do
+        hook = nil
+        start << true
+        # Until the unsubscribe has returned, or is waiting for the delivery under way.
+        moved.pop
+      end
+    }) { |_value| nil }
+    leave_second = client.whisper_subscribe("cursors", on_error: ->(_error) { heard_after_close << closed }) { |_value| nil }
+    second = client.instance_variable_get(:@whispers)["cursors"][1]
+    if second.respond_to?(:delivering)
+      signalling = Class.new(Monitor) do
+        define_method(:synchronize) do |&block|
+          moved << true if Thread.current.equal?(closer)
+          super(&block)
+        end
+      end
+      second.delivering = signalling.new
+    end
+
+    client.handle_frame(JSON.generate({ "code" => "NOT_IMPLEMENTED", "error" => { "code" => "NOT_IMPLEMENTED", "message" => "unsupported" },
+                                        "topic" => "cursors", "type" => "error" }))
+    closer.join
+
+    refute_includes heard_after_close, true, "the callback started after the unsubscribe returned"
   end
 
   def test_a_replacement_socket_sends_its_own_owed_leave_while_the_old_one_sends
