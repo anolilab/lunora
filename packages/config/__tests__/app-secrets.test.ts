@@ -53,6 +53,18 @@ describe("readAppSecretDeclarations", () => {
         expect(readAppSecretDeclarations({ environment: "other", projectRoot: root }).required).toStrictEqual(["STRIPE_SECRET_KEY", "WEBHOOK_SECRET"]);
     });
 
+    it("lists the names the active scope sets in vars", () => {
+        expect.assertions(2);
+
+        write(
+            "wrangler.jsonc",
+            JSON.stringify({ env: { staging: { vars: { STAGING_URL: "x" } } }, name: "app", vars: { AUTH_URL: "https://app.acme.dev", LOG_LEVEL: "info" } }),
+        );
+
+        expect([...readAppSecretDeclarations({ projectRoot: root }).vars]).toStrictEqual(["AUTH_URL", "LOG_LEVEL"]);
+        expect([...readAppSecretDeclarations({ environment: "staging", projectRoot: root }).vars]).toStrictEqual(["STAGING_URL"]);
+    });
+
     it("drops entries that are not names and survives a config it cannot parse", () => {
         expect.assertions(2);
 

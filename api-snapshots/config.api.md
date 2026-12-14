@@ -116,6 +116,7 @@ interface AppSecretDeclarations {
     generate: ReadonlySet<string>;
     optional: ReadonlySet<string>;
     required: string[];
+    vars: ReadonlySet<string>;
 }
 ```
 

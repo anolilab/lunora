@@ -97,7 +97,7 @@ const resolveRequiredSecretKeys = async (
     cwd: string,
     cache: DiscoveryCache | undefined,
     environment?: string,
-): Promise<{ fromApp: string[]; fromLocal: string[]; fromPackages: string[]; mintableKeys: ReadonlySet<string> }> => {
+): Promise<{ fromApp: string[]; fromLocal: string[]; fromPackages: string[]; mintableKeys: ReadonlySet<string>; suppliedByVars: ReadonlySet<string> }> => {
     let packages: ReadonlyArray<string> = [];
 
     try {
@@ -144,6 +144,7 @@ const resolveRequiredSecretKeys = async (
         fromLocal: [...fromLocal].filter((key) => !fromPackages.includes(key) && !fromApp.includes(key)),
         fromPackages,
         mintableKeys: new Set([...mintableSecretKeysFor(packages), ...declared.generate]),
+        suppliedByVars: declared.vars,
     };
 };
 
@@ -556,8 +557,9 @@ const offerMissingSecrets = async (cwd: string, options: DeployCommandOptions, i
     }
 
     const remoteNames = new Set(remote.names);
-    const { fromApp, fromLocal, fromPackages, mintableKeys } = await resolveRequiredSecretKeys(cwd, options.discoveryCache, options.env);
-    const missing = [...fromPackages, ...fromApp, ...fromLocal].filter((key) => !remoteNames.has(key));
+    const { fromApp, fromLocal, fromPackages, mintableKeys, suppliedByVars } = await resolveRequiredSecretKeys(cwd, options.discoveryCache, options.env);
+    // A name the config sets in `vars` reaches the Worker as a plain value, so it is never in the secret list.
+    const missing = [...fromPackages, ...fromApp, ...fromLocal].filter((key) => !remoteNames.has(key) && !suppliedByVars.has(key));
 
     if (missing.length === 0) {
         return {};

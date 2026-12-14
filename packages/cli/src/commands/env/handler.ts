@@ -728,10 +728,10 @@ const runEnvDiff = async (context: EnvContext): Promise<EnvCommandResult> => {
     const remoteKeys = new Set(remote.names);
     // What the Worker needs (its packages' secrets and the wrangler `secrets.required` names) that the target lacks, whether or
     // not a local file carries it: the gate's list, so a key the deploy would refuse for shows up here first.
-    const { fromApp, fromLocal, fromPackages } = await resolveRequiredSecretKeys(context.cwd, undefined, context.environment);
+    const { fromApp, fromLocal, fromPackages, suppliedByVars } = await resolveRequiredSecretKeys(context.cwd, undefined, context.environment);
     // A local-required key is already reported as local only when this environment's file carries it; the gate also asks for the bare file's.
     const missingRequired = [...fromPackages, ...fromApp, ...fromLocal.filter((key) => !localKeys.has(key))]
-        .filter((key) => !remoteKeys.has(key))
+        .filter((key) => !remoteKeys.has(key) && !suppliedByVars.has(key))
         .toSorted((a, b) => a.localeCompare(b));
     const localOnly = [...localKeys].filter((key) => !remoteKeys.has(key)).toSorted((a, b) => a.localeCompare(b));
     const remoteOnly = remote.names.filter((name) => !localKeys.has(name));
