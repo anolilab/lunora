@@ -533,6 +533,118 @@ void caseRefusalFromAReplacedSocketReachesNobody() {
   }
 }
 
+/// A client whose `cursors` join threw after it was written, and whose corrective leave threw too.
+LunoraClient _owingClient(List<Map<String, Object?>> written, {int leaveFailures = 1, void Function(LunoraClient, Map<String, Object?>)? onWrite}) {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final failures = <String, int>{'whisper_subscribe': 1, 'whisper_unsubscribe': leaveFailures};
+
+  client.attachSocket((frame) {
+    written.add(frame);
+
+    final type = frame['type']! as String;
+
+    if ((failures[type] ?? 0) > 0) {
+      failures[type] = failures[type]! - 1;
+      throw StateError('$type failed');
+    }
+
+    onWrite?.call(client, frame);
+  });
+
+  Object? caught;
+
+  try {
+    client.whisperSubscribe('cursors', (_) {});
+  } on StateError catch (error) {
+    caught = error;
+  }
+
+  equals('$caught', 'Bad state: whisper_subscribe failed', "the caller hears its join's error");
+  equals(
+    canonical(written.map((frame) => frame['type']).toList()),
+    canonical(<Object?>['connect', 'whisper_subscribe', 'whisper_unsubscribe']),
+    'the join and its leave threw',
+  );
+  written.clear();
+
+  return client;
+}
+
+/// A leave that threw after a join that may have reached the shard is owed: the next frame on the
+/// socket writes it first, and one that throws again stays owed without stopping that frame.
+void caseOwedLeaveIsWrittenBeforeTheNextFrameOnTheSocket() {
+  final written = <Map<String, Object?>>[];
+  final client = _owingClient(written, leaveFailures: 2);
+
+  check(client.whisper('typing', 'first'), 'a frame whose owed leave threw is still written');
+  check(client.whisper('typing', 'second'), 'and the next one');
+  client.whisper('typing', 'third');
+
+  final leave = LunoraClient.buildWhisperUnsubscribeFrame('cursors');
+
+  equals(
+    canonical(written),
+    canonical(<Object?>[
+      leave,
+      LunoraClient.buildWhisperFrame('typing', 'first'),
+      leave,
+      LunoraClient.buildWhisperFrame('typing', 'second'),
+      LunoraClient.buildWhisperFrame('typing', 'third')
+    ]),
+    'the owed leave goes out ahead of the next frame, once it lands',
+  );
+}
+
+/// A join of an owed topic takes the owed leave back: it is never written after the join.
+void caseJoinSupersedesAnOwedLeave() {
+  final written = <Map<String, Object?>>[];
+  final client = _owingClient(written)..whisperSubscribe('cursors', (_) {});
+
+  client.whisper('typing', 'hi');
+
+  equals(
+    canonical(written),
+    canonical(<Object?>[LunoraClient.buildWhisperSubscribeFrame('cursors'), LunoraClient.buildWhisperFrame('typing', 'hi')]),
+    'the join, and no leave after it',
+  );
+}
+
+/// A join made by the sender while the owed leave is written follows that leave.
+void caseJoinMadeWhileAnOwedLeaveIsWrittenFollowsIt() {
+  final written = <Map<String, Object?>>[];
+  final client = _owingClient(written, onWrite: (client, frame) {
+    if (frame['type'] == 'whisper_unsubscribe') {
+      client.whisperSubscribe('cursors', (_) {});
+    }
+  });
+
+  client.whisper('typing', 'hi');
+
+  equals(
+    canonical(written),
+    canonical(<Object?>[
+      LunoraClient.buildWhisperUnsubscribeFrame('cursors'),
+      LunoraClient.buildWhisperSubscribeFrame('cursors'),
+      LunoraClient.buildWhisperFrame('typing', 'hi')
+    ]),
+    'the leave, then the join',
+  );
+}
+
+/// A new socket starts with no owed leaves: the server dropped the old socket's memberships.
+void caseNewSocketDropsTheOwedLeaves() {
+  final written = <Map<String, Object?>>[];
+  final client = _owingClient(written);
+  final replacement = <Map<String, Object?>>[];
+
+  client
+    ..attachSocket(replacement.add)
+    ..whisper('typing', 'hi');
+
+  equals(canonical(replacement.map((frame) => frame['type']).toList()), canonical(<Object?>['connect', 'whisper']), 'the new socket gets no owed leave');
+  check(written.isEmpty, 'nor does the old one');
+}
+
 /// A join that throws after a second listener joined the topic while it was
 /// written is sent again: that listener sent no join of its own.
 void caseFailedJoinIsRetriedForAListenerThatJoinedDuringIt() {

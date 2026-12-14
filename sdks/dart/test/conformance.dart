@@ -215,6 +215,10 @@ Future<void> main() async {
   await run(caseDeferredJoinFailureSkipsARegistrationOpenedAfterIt);
   await run(caseFailedJoinLeavesTheTopicAReplacementRejoined);
   await run(caseFailedLeaveAfterAFailedJoinRethrowsTheJoinError);
+  await run(caseOwedLeaveIsWrittenBeforeTheNextFrameOnTheSocket);
+  await run(caseJoinSupersedesAnOwedLeave);
+  await run(caseJoinMadeWhileAnOwedLeaveIsWrittenFollowsIt);
+  await run(caseNewSocketDropsTheOwedLeaves);
   await run(caseRefusalFromAReplacedSocketReachesNobody);
   await run(caseFailedJoinIsRetriedForAListenerThatJoinedDuringIt);
   await run(caseListenerJoiningDuringTheCompensatingLeaveEndsTheTopicJoined);

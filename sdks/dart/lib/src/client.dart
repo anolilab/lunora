@@ -267,6 +267,13 @@ class LunoraClient {
   /// What each topic's membership frames have done on the attached socket. See
   /// [_syncWhisperTopic].
   final Map<String, _WhisperMembership> _whisperMemberships = <String, _WhisperMembership>{};
+
+  /// Topics whose join may have reached the attached socket's shard and whose leave threw. The next
+  /// frame written on that socket writes each leave first; see [_writeFrame].
+  final Set<String> _owedWhisperLeaves = <String>{};
+
+  /// Set while owed leaves are written, so the frames they write do not write them again.
+  bool _writingOwedLeaves = false;
   final Map<String, _Subscription> _subscriptions = <String, _Subscription>{};
 
   /// The live-query retry hint's deadline per query subscription id, in milliseconds on [_retryClock].
@@ -320,6 +327,8 @@ class LunoraClient {
     _whisperRefusals.clear();
     // Nothing is joined on the new socket yet: the rejoins below join every topic.
     _whisperMemberships.clear();
+    // The server dropped the old socket's memberships with it.
+    _owedWhisperLeaves.clear();
     final attachGeneration = ++_attachGeneration;
     String? handle(String raw) => _handleFrame(raw, attachGeneration);
 
@@ -353,7 +362,7 @@ class LunoraClient {
       return handle;
     }
 
-    _send = sender;
+    _send = (frame) => _writeFrame(sender, attachGeneration, frame);
     _socketGeneration = credential;
 
     return handle;
@@ -383,6 +392,7 @@ class LunoraClient {
     _attachGeneration++;
     _discardHeldRuns();
     _whisperRefusals.clear();
+    _owedWhisperLeaves.clear();
 
     if (code == 4001) {
       _notifyTokenExpired();
@@ -549,6 +559,7 @@ class LunoraClient {
     _connectedShards.clear();
     _replayer.cancelRetries(all: true);
     _send = null;
+    _owedWhisperLeaves.clear();
     _subscriptions.clear();
     _pendingRetries.clear();
     _clearResubscribes();
@@ -1309,6 +1320,8 @@ class LunoraClient {
         if (joining) {
           // The refusal kept for an earlier join is not this one's verdict.
           _whisperRefusals.remove(topic);
+          // Taken before the join is written, which writes owed leaves ahead of itself.
+          _owedWhisperLeaves.remove(topic);
         }
 
         try {
@@ -1323,7 +1336,12 @@ class LunoraClient {
             state.failed = !first || registration == null;
           } else {
             // The leave may have reached the shard before it threw, so the topic counts as left: the
-            // next listener writes the join, and a duplicate join is harmless.
+            // next listener writes the join, and a duplicate join is harmless. After a join that may
+            // have reached it too, the leave is owed to the socket.
+            if (state.joined == null && generation == _attachGeneration) {
+              _owedWhisperLeaves.add(topic);
+            }
+
             state.joined = false;
           }
 
@@ -1386,6 +1404,47 @@ class LunoraClient {
     }
 
     Error.throwWithStackTrace(error, stack!);
+  }
+
+  /// Writes [frame] on the socket of attach [generation], each owed whisper leave first. An owed leave
+  /// that throws stays owed for the frame after, and [frame] is written anyway: its own outcome is its
+  /// caller's.
+  void _writeFrame(LunoraFrameSender sender, int generation, Map<String, Object?> frame) {
+    if (!_writingOwedLeaves && generation == _attachGeneration && _owedWhisperLeaves.isNotEmpty) {
+      _writingOwedLeaves = true;
+
+      try {
+        for (final topic in List<String>.of(_owedWhisperLeaves)) {
+          _writeOwedLeave(topic, sender, generation);
+        }
+      } finally {
+        _writingOwedLeaves = false;
+      }
+    }
+
+    sender(frame);
+  }
+
+  void _writeOwedLeave(String topic, LunoraFrameSender sender, int generation) {
+    if (generation != _attachGeneration || !_owedWhisperLeaves.remove(topic)) {
+      return;
+    }
+
+    var state = _whisperMemberships[topic];
+
+    if (state == null || state.generation != generation) {
+      state = _whisperMemberships[topic] = _WhisperMembership(generation);
+    }
+
+    // Unknown again, so the topic's writer writes the leave, or the join a listener added since asks
+    // for, in order with every other membership frame of the topic.
+    state.joined = null;
+
+    try {
+      _syncWhisperTopic(topic, sender, generation);
+    } on Object {
+      // A leave that threw again is owed again, for the next frame.
+    }
   }
 
   /// A topic whose last membership frame on the socket of attach [generation] differs from its
@@ -1972,7 +2031,8 @@ class _WhisperMembership {
 
   /// The last frame written for the topic, true for a join. A join that throws sets it to null, since
   /// the join may have reached the shard first, so the writer then writes whichever frame the
-  /// listeners left ask for; a leave that throws clears it for the same reason.
+  /// listeners left ask for; a leave that throws clears it for the same reason, and after an unknown
+  /// join leaves the topic in the client's owed leaves.
   bool? joined = false;
 
   /// Set while a writer is writing; a change made meanwhile is written by it.
