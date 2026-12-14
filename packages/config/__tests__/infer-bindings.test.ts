@@ -2824,6 +2824,142 @@ describe("the auth keys an app reads", () => {
         await expect(authKeys()).resolves.toStrictEqual(["AUTH_SECRET", "AUTH_URL"]);
     });
 
+    // The call is found by what the import binds, not by the spelling `createAuth`.
+    it.each([
+        [
+            "an aliased import",
+            'import { createAuth as make } from "@lunora/auth";\nexport const a = (env: Env) => make({ secret: env.BETTER_AUTH_SECRET, baseURL: env.BETTER_AUTH_URL });',
+        ],
+        [
+            "a namespace import",
+            'import * as lunoraAuth from "@lunora/auth";\nexport const a = (env: Env) => lunoraAuth.createAuth({ secret: env.BETTER_AUTH_SECRET, baseURL: env.BETTER_AUTH_URL });',
+        ],
+    ])("lists the names the app reads through %s", async (_name, source) => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, "lunora", "auth.ts"), `${source}\n`, "utf8");
+
+        await expect(authKeys()).resolves.toStrictEqual(["BETTER_AUTH_SECRET", "BETTER_AUTH_URL"]);
+    });
+
+    // A regex literal holding a backtick made the old scan open a template string there and blank the call that follows.
+    it("reads the call that follows a backtick inside a regex literal", async () => {
+        expect.assertions(1);
+
+        auth(
+            [
+                "const TICK = /`/u;",
+                "export const make = (env: Env) => createAuth({ secret: env.BETTER_AUTH_SECRET });",
+                "export const note = `closes the template the old scan opened at the regex`;",
+            ].join("\n"),
+        );
+
+        await expect(authKeys()).resolves.toStrictEqual(["BETTER_AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    it("reads a name through a destructured env, a const alias, a cast and a bracket read", async () => {
+        expect.assertions(1);
+
+        auth(
+            [
+                "export const make = (c: { env: Env }) => {",
+                "    const { BETTER_AUTH_SECRET: secret } = c.env;",
+                '    const url = c.env["BETTER_AUTH_URL"] as string;',
+                "    return createAuth({ secret, baseURL: url });",
+                "};",
+            ].join("\n"),
+        );
+
+        await expect(authKeys()).resolves.toStrictEqual(["BETTER_AUTH_SECRET", "BETTER_AUTH_URL"]);
+    });
+
+    it("reads a name destructured from env and passed straight through", async () => {
+        expect.assertions(1);
+
+        auth(
+            [
+                "export const make = (env: Env) => {",
+                "    const { BETTER_AUTH_SECRET } = env;",
+                "    return createAuth({ secret: BETTER_AUTH_SECRET });",
+                "};",
+            ].join("\n"),
+        );
+
+        await expect(authKeys()).resolves.toStrictEqual(["BETTER_AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    it("counts a mention of the registry's name that is code, not a comment", async () => {
+        expect.assertions(2);
+
+        auth(["// AUTH_SECRET is the old name", "export const make = (env: Env) => createAuth({ secret: env.BETTER_AUTH_SECRET });"].join("\n"));
+
+        await expect(authKeys()).resolves.toStrictEqual(["BETTER_AUTH_SECRET", "AUTH_URL"]);
+
+        auth(
+            ["export const make = (env: Env) => createAuth({ secret: env.BETTER_AUTH_SECRET });", 'export const old = (env: Env) => env["AUTH_SECRET"];'].join(
+                "\n",
+            ),
+        );
+
+        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
+    // A file that reaches `createAuth` by a lazy import, a require or a type-only import is still a file that sets auth options.
+    it.each([
+        ["a lazy import", 'const { createAuth } = await import("@lunora/auth");\nexport const b = (env: Env) => createAuth({ secret: getSecret(env) });'],
+        ["a require", 'const { createAuth } = require("@lunora/auth");\nexport const b = (env: Env) => createAuth({ secret: getSecret(env) });'],
+        [
+            "a type-only import beside a wrapper",
+            'import type { AuthOptions } from "@lunora/auth";\nexport const b = (env: Env, createAuth: (o: AuthOptions) => void) => createAuth({ secret: getSecret(env) });',
+        ],
+    ])("keeps AUTH_SECRET when another file sets a computed secret through %s", async (_name, other) => {
+        expect.assertions(1);
+
+        auth("export const a = (env: Env) => createAuth({ secret: env.ONE_SECRET });");
+        writeFileSync(join(root, "lunora", "other.ts"), `${other}\n`, "utf8");
+
+        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
+    // A name is a read of `env` only where the declaration is in scope at the use.
+    it.each([
+        ["a const in another function", "function f() { const s = env.ONE_SECRET; return s; }\nconst a = { secret: s };"],
+        ["a const in a block that has closed", "{ const s = env.ONE_SECRET; }\nconst a = { secret: s };"],
+        ["a parameter that shadows it", "const s = env.ONE_SECRET;\nconst make = (s: string) => ({ secret: s });"],
+    ])("keeps AUTH_SECRET for %s", async (_name, body) => {
+        expect.assertions(1);
+
+        auth(`declare const env: Env;\n${body}\nexport const make = () => createAuth({});`);
+
+        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
+    // Guard: the shape a handler most often has, `({ env }) => createAuth({ secret: env.X })`.
+    it("reads a name through a destructured env parameter", async () => {
+        expect.assertions(1);
+
+        auth("export const make = ({ env }: { env: Env }) => createAuth({ secret: env.BETTER_AUTH_SECRET });");
+
+        await expect(authKeys()).resolves.toStrictEqual(["BETTER_AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    // A wrong substitution drops a key the app needs, so anything ambiguous keeps the registry's name.
+    it.each([
+        ["a destructured name with a default", "const { BETTER_AUTH_SECRET = 'x' } = env; const a = { secret: BETTER_AUTH_SECRET };"],
+        ["a destructured rest", "const { ...rest } = env; const a = { secret: rest };"],
+        ["a name bound with let, which may be reassigned", "let s = env.BETTER_AUTH_SECRET; const a = { secret: s };"],
+        ["a name bound twice", "const s = env.ONE_SECRET; function f() { const s = env.TWO_SECRET; return s; } const a = { secret: s };"],
+        ["a destructuring of something other than env", "const { BETTER_AUTH_SECRET } = process; const a = { secret: BETTER_AUTH_SECRET };"],
+        ["a computed read", "const a = { secret: env[name] };"],
+        ["a defaulted bracket read", "const a = { secret: env['BETTER_AUTH_SECRET'] ?? '' };"],
+    ])("keeps AUTH_SECRET for %s", async (_name, body) => {
+        expect.assertions(1);
+
+        auth(`declare const env: Env;\ndeclare const name: string;\n${body}\nexport const make = () => createAuth({});`);
+
+        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
     // A wrong substitution drops a key the app needs, so anything ambiguous keeps the registry's name.
     it.each([
         ["two different names", "const a = { secret: env.ONE_SECRET }; const b = { secret: env.TWO_SECRET };"],

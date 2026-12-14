@@ -44,9 +44,11 @@ import type { SourceFile } from "ts-morph";
 import { Project } from "ts-morph";
 
 import { AUTHORIZATION_SERVER_PREFIX, DEFAULT_AUTH_BASE_PATH, PROTECTED_RESOURCE_PREFIX } from "../../../shared/auth-base-path";
-import { codeOnly, withoutComments } from "../../../shared/code-only";
+import { withoutComments } from "../../../shared/code-only";
 import type { AgentIR } from "./agent-info";
 import { discoverAgentInfo } from "./agent-info";
+import type { AuthEnvKeys } from "./auth-env-keys";
+import { authEnvKeys } from "./auth-env-keys";
 import type { ContainerIR } from "./container-info";
 import { discoverContainerInfo } from "./container-info";
 import { escapeRegExp } from "./dev-variables-format";
@@ -429,10 +431,6 @@ const AUTH_BASE_PATH_OPTION = /\b(authBasePath|basePath):\s*(["'`])(\/[^"'`$\s]*
 /** A value import of `@lunora/auth` or one of its subpaths. */
 const AUTH_IMPORT = /["']@lunora\/auth(?:\/[^"']*)?["']/u;
 
-/** The registry's own auth key names, as whole words: `BETTER_AUTH_SECRET` does not mention `AUTH_SECRET`. */
-const AUTH_SECRET_MENTION = /\bAUTH_SECRET\b/u;
-const AUTH_URL_MENTION = /\bAUTH_URL\b/u;
-
 /** Cheap pre-filter for {@link AUTH_BASE_PATH_OPTION}: `basePath` or `authBasePath` anywhere in the file. */
 const BASE_PATH_KEY = /[Bb]asePath/u;
 
@@ -466,99 +464,6 @@ const authBasePaths = (scannedFiles: ReadonlySet<string>): string[] => {
     }
 
     return found.size === 0 ? [DEFAULT_AUTH_BASE_PATH] : [...found].toSorted((a, b) => a.localeCompare(b));
-};
-
-/** An object property named `secret` or `baseURL`, whatever its value. */
-const AUTH_OPTION_PROPERTY = /(?<![\w$.])(secret|baseURL)\s*:/gu;
-
-/**
- * The same property read straight from the Worker's env: `secret: env.NAME` or `baseURL: this.env.NAME`, ended, across any whitespace, by `,` or `}`,
- * so `env.A ?? env.B` (on one line or the next), `env.A.trim()` and the like do not count as a plain read of `A`.
- */
-const AUTH_ENV_OPTION = /(?<![\w$.])(secret|baseURL)\s*:\s*(?:[\w$]+\.)*env\.([A-Za-z_]\w*)\s*(?=[,}])/gu;
-
-/** Cheap pre-filter for {@link AUTH_ENV_OPTION} and the registry's own names. */
-const AUTH_ENV_HINT = /secret\s*:|baseURL\s*:|AUTH_SECRET|AUTH_URL/u;
-
-/** A call to `createAuth`, without which a file's `secret:` is not evidence about the auth. */
-const CREATE_AUTH_CALL = /\bcreateAuth\s*[(<]/u;
-
-interface AuthEnvKeys {
-    secret?: string;
-    url?: string;
-}
-
-/** What the files that call `createAuth` say about one option: how many properties name it, and the env names read directly. */
-interface AuthOptionEvidence {
-    names: string[];
-    properties: number;
-}
-
-/** What one file that imports `@lunora/auth` and calls `createAuth` says about `secret` and `baseURL`; nothing for any other file. */
-const authOptionEvidence = (source: string): Record<"baseURL" | "secret", AuthOptionEvidence> => {
-    // The import is read with its string kept; everything else from the code alone, so help text or a message that quotes `secret: env.X` is no evidence.
-    const code = codeOnly(source);
-    const properties = AUTH_IMPORT.test(source) && CREATE_AUTH_CALL.test(code) ? [...code.matchAll(AUTH_OPTION_PROPERTY)] : [];
-    const reads = properties.length === 0 ? [] : [...code.matchAll(AUTH_ENV_OPTION)];
-    const of = (option: string): AuthOptionEvidence => {
-        return {
-            names: reads.filter((read) => read[1] === option).map((read) => read[2] ?? ""),
-            properties: properties.filter(([, property]) => property === option).length,
-        };
-    };
-
-    return { baseURL: of("baseURL"), secret: of("secret") };
-};
-
-/** Every file's evidence for one option, together. */
-const mergedEvidence = (all: ReadonlyArray<Record<"baseURL" | "secret", AuthOptionEvidence>>, option: "baseURL" | "secret"): AuthOptionEvidence => {
-    return { names: all.flatMap((evidence) => evidence[option].names), properties: all.reduce((total, evidence) => total + evidence[option].properties, 0) };
-};
-
-/** The one name an option reads, or `undefined` when a property of that name is not a plain `env.NAME`, or the names differ. */
-const soleEnvName = (evidence: AuthOptionEvidence): string | undefined => {
-    const [name] = evidence.names;
-
-    return name !== undefined && evidence.properties === evidence.names.length && evidence.names.every((other) => other === name) ? name : undefined;
-};
-
-/**
- * The env names the app hands `createAuth` as `secret` and `baseURL`, when they differ from the registry's `AUTH_SECRET` and
- * `AUTH_URL`: an app that passes `env.BETTER_AUTH_SECRET` never reads `AUTH_SECRET`, so the deploy gate must ask for the key it does read.
- *
- * Fails closed, since a wrong substitution drops a key the app needs and may mint another: every `secret:` (or `baseURL:`)
- * property in the files that import `@lunora/auth` and call `createAuth` must be a plain `env.NAME` read of the same name, and
- * no scanned file may mention the registry's own name. Two names, a computed or defaulted value, an option set in a file this
- * scan does not read, or `AUTH_SECRET` still referenced anywhere keeps the registry's key. The scan reads properties, not calls,
- * so an unrelated `secret:` in such a file counts against the substitution rather than for it. `baseURL` is trusted only once
- * `secret` resolved, since a file that reads its auth secret plainly is one whose options this scan understands.
- */
-const authEnvKeys = (scannedFiles: ReadonlySet<string>, usesAuth: boolean): AuthEnvKeys => {
-    if (!usesAuth) {
-        return {};
-    }
-
-    const evidence: Record<"baseURL" | "secret", AuthOptionEvidence>[] = [];
-    let mentionsSecret = false;
-    let mentionsUrl = false;
-
-    for (const file of scannedFiles) {
-        const code = readFileSync(file, "utf8");
-
-        if (AUTH_ENV_HINT.test(code)) {
-            const source = withoutComments(code);
-
-            mentionsSecret ||= AUTH_SECRET_MENTION.test(source);
-            mentionsUrl ||= AUTH_URL_MENTION.test(source);
-            evidence.push(authOptionEvidence(source));
-        }
-    }
-
-    const secretName = soleEnvName(mergedEvidence(evidence, "secret"));
-    const secret = mentionsSecret ? undefined : secretName;
-    const url = secretName === undefined || mentionsUrl ? undefined : soleEnvName(mergedEvidence(evidence, "baseURL"));
-
-    return { ...(secret === undefined ? {} : { secret }), ...(url === undefined ? {} : { url }) };
 };
 
 /**
@@ -1159,5 +1064,6 @@ const inferLunoraBindings = async (options: InferOptions): Promise<InferredBindi
     return withModuleResolutionCache(() => inferBindings(options));
 };
 
-export type { AuthEnvKeys, ExportedClasses, InferOptions, InferredAgent, InferredBindings, InferredContainer, InferredQueue, InferredWorkflow };
+export type { AuthEnvKeys } from "./auth-env-keys";
+export type { ExportedClasses, InferOptions, InferredAgent, InferredBindings, InferredContainer, InferredQueue, InferredWorkflow };
 export { inferExportedClasses, inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings };

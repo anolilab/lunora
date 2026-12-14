@@ -199,9 +199,13 @@ kind of fact:
     Lunora reads which env name your app passes to `@lunora/auth`. An app that passes
     `secret: env.BETTER_AUTH_SECRET` or `baseURL: env.BETTER_AUTH_URL` is asked for
     those keys instead of `AUTH_SECRET` and `AUTH_URL`, by the deploy gate, `env diff`,
-    `env generate` and the example file. Detection only trusts a single, literal name:
-    two different names, a computed value, or `AUTH_SECRET` still mentioned elsewhere
-    keep the registry's key. When it cannot tell, or the app does not need a package's
+    `env generate` and the example file. Detection reads the `createAuth` call from the
+    syntax tree, so an aliased import (`createAuth as make`), `auth.createAuth(...)` on a
+    namespace import, `env["NAME"]`, a cast, and a `const` bound from `env` (including
+    `const { NAME } = env`) all resolve. It only trusts a single, literal name: two
+    different names, a computed or defaulted value, an option set in a file under
+    neither `lunora/` nor `src/`, or `AUTH_SECRET` still mentioned in code or a string
+    elsewhere keep the registry's key. When it cannot tell, or the app does not need a package's
     key at all, mark that key `lunora:optional` and the same commands leave it alone (take it out of
     `secrets.required` first if it is listed there, since a name wrangler requires is never
     optional); then list the key the app does read in `secrets.required`, so the gate still asks
