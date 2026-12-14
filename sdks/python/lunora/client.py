@@ -423,10 +423,9 @@ class _WhisperMembership:
 class _Attachment:
     """One attached socket's sender, and the owed whisper leave being written on it.
 
-    ``draining`` is the thread writing that leave, and then the frames it ``queued``. A frame another
-    thread writes on the socket meanwhile waits for it, and one its own sender calls write is queued
-    and written after it, in order: the shard caps the topics a socket may join, and the leave may
-    hold the slot a join needs.
+    ``draining`` is the thread writing that leave, and then the frames ``queued`` behind it: a frame any
+    thread writes on the socket meanwhile is queued and written after it, in order, since the shard
+    caps the topics a socket may join and the leave may hold the slot a join needs.
     """
 
     __slots__ = ("draining", "generation", "queued", "send")
