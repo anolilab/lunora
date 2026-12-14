@@ -843,6 +843,21 @@ class TestSocketSession < Minitest::Test
     assert_equal %w[a b], heard
   end
 
+  def test_a_refusal_callback_waiting_on_a_refusal_of_the_same_listener_finishes
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(->(_frame) {})
+    heard = []
+    cap = JSON.generate({ "error" => { "code" => "TOO_MANY_WHISPER_TOPICS", "message" => "cap" }, "type" => "error" })
+    client.whisper_subscribe("room:a", on_error: lambda { |error|
+      heard << error.code
+      Thread.new { client.handle_frame(cap) }.join if heard.size == 1
+    }) { |_value| nil }
+
+    refuse(client, "room:a")
+
+    assert_equal %w[NOT_IMPLEMENTED TOO_MANY_WHISPER_TOPICS], heard
+  end
+
   def test_a_refusal_never_reaches_a_listener_after_its_socket_was_replaced
     client = Lunora::Client.new("https://app.example")
     client.attach_socket(->(_frame) {})
@@ -967,16 +982,7 @@ class TestSocketSession < Minitest::Test
       end
     }) { |_value| nil }
     leave_second = client.whisper_subscribe("cursors", on_error: ->(_error) { heard_after_close << closed }) { |_value| nil }
-    second = client.instance_variable_get(:@whispers)["cursors"][1]
-    if second.respond_to?(:delivering)
-      signalling = Class.new(Monitor) do
-        define_method(:synchronize) do |&block|
-          moved << true if Thread.current.equal?(closer)
-          super(&block)
-        end
-      end
-      second.delivering = signalling.new
-    end
+    client.instance_variable_set(:@whisper_leave_awaiting_refusal, -> { moved << true })
 
     client.handle_frame(JSON.generate({ "code" => "NOT_IMPLEMENTED", "error" => { "code" => "NOT_IMPLEMENTED", "message" => "unsupported" },
                                         "topic" => "cursors", "type" => "error" }))

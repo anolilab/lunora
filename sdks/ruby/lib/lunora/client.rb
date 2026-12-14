@@ -324,11 +324,11 @@ module Lunora
     private_constant :WhisperMembership
 
     # One +whisper_subscribe+ call. +active+ is cleared, under the lock, when it is removed, so a
-    # refusal already queued for it is dropped without searching its topic's list. +delivering+ is
-    # held while a refusal is delivered to it and taken by its unsubscribe once removed, so a
-    # callback not yet started when the unsubscribe returns never starts; reentrant, so the callback
-    # can unsubscribe it.
-    WhisperListener = Struct.new(:id, :listener, :on_error, :active, :delivering)
+    # refusal already queued for it is dropped without searching its topic's list. +running+ counts
+    # the refusal callbacks running for it, guarded by +@refusal_runs+; its unsubscribe waits for
+    # none, so a callback not yet started when the unsubscribe returns never starts. A count, not a
+    # lock: a callback may wait on a thread delivering it another refusal.
+    WhisperListener = Struct.new(:id, :listener, :on_error, :active, :running)
     private_constant :WhisperListener
 
     # One attached socket's sender, and the owed whisper leave being sent on it. +draining+ is the
@@ -462,6 +462,12 @@ module Lunora
       @unsent_replays = Set.new
       # Per client: the thread-local count +refusal_callbacks+ reads.
       @refusal_callbacks_key = :"lunora_refusal_callbacks_#{object_id}"
+      # Guards each WhisperListener's +running+; taken before +@mutex+, never with it held.
+      @refusal_runs = Monitor.new
+      @refusal_done = @refusal_runs.new_cond
+      # Test seam, nil otherwise: runs as an unsubscribe outside a refusal callback comes to wait for
+      # the refusal callbacks running for its listener, before it takes +@refusal_runs+.
+      @whisper_leave_awaiting_refusal = nil
       # Set while a +pump_resubscribes+ call drains the queue onto the socket of attach
       # generation +@resubscribe_pump_generation+.
       @resubscribe_pumping = false
@@ -629,7 +635,7 @@ module Lunora
         fresh = !@whispers.key?(topic)
         # A join that failed after its caller returned left the topic unjoined with listeners on it.
         joining = fresh || whisper_join_failed?(topic)
-        registration = WhisperListener.new(@next_listener_id, listener, on_error, true, Monitor.new)
+        registration = WhisperListener.new(@next_listener_id, listener, on_error, true, 0)
         (@whispers[topic] ||= []) << registration
         # A call that sends the join hears that join's verdict, not one an earlier join got.
         [@next_listener_id, (current_whisper_refusal(topic) unless joining), joining, @attach_generation, registration]
@@ -643,7 +649,7 @@ module Lunora
         # Waits out a refusal being delivered to it on another thread, except from inside one of this
         # client's refusal callbacks: two callbacks closing each other's rooms would wait on each
         # other. The callback already running then may still be running when this returns.
-        registration.delivering.synchronize { nil } unless refusal_callbacks.positive?
+        await_refusal_callbacks(registration) unless refusal_callbacks.positive?
         sync_whisper_topic(topic, generation) if generation
       end
     end
@@ -1811,17 +1817,32 @@ module Lunora
     # An earlier callback of the same frame, or another thread, may have closed +entry+; it hears
     # nothing after its close. Nor once another socket replaced the one that refused: the listener
     # has joined again on the replacement.
+    #
+    # Checked and counted in one hold of +@refusal_runs+, which an unsubscribe takes after clearing
+    # +active+: no unsubscribe can return between the check and the callback.
     def deliver_whisper_refusal(entry, error, generation)
-      entry.delivering.synchronize do
-        next unless @mutex.synchronize { entry.active && @attach_generation == generation }
+      counted = @refusal_runs.synchronize do
+        next false unless @mutex.synchronize { entry.active && @attach_generation == generation }
 
-        Thread.current.thread_variable_set(@refusal_callbacks_key, refusal_callbacks + 1)
-        begin
-          entry.on_error.call(error)
-        ensure
-          Thread.current.thread_variable_set(@refusal_callbacks_key, refusal_callbacks - 1)
+        entry.running += 1
+      end
+      return unless counted
+
+      Thread.current.thread_variable_set(@refusal_callbacks_key, refusal_callbacks + 1)
+      begin
+        entry.on_error.call(error)
+      ensure
+        Thread.current.thread_variable_set(@refusal_callbacks_key, refusal_callbacks - 1)
+        @refusal_runs.synchronize do
+          entry.running -= 1
+          @refusal_done.broadcast
         end
       end
+    end
+
+    def await_refusal_callbacks(registration)
+      @whisper_leave_awaiting_refusal&.call
+      @refusal_runs.synchronize { @refusal_done.wait_until { registration.running.zero? } }
     end
 
     # Freeze a queued re-subscribe's query again until the frame goes out. Runs with the lock held.
