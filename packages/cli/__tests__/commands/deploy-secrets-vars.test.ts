@@ -194,7 +194,7 @@ describe("secrets gate and the app's own declarations", () => {
 
     // The gate and the file a minted secret is recorded in follow `--env`; wrangler would also follow the variable.
     it("warns when CLOUDFLARE_ENV is set but the deploy has no --env", async () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         vi.stubEnv("CLOUDFLARE_ENV", "production");
 
@@ -223,6 +223,7 @@ describe("secrets gate and the app's own declarations", () => {
 
         expect(warnings).toHaveLength(1);
         expect(warnings[0]).toContain("Pass --env production");
+        expect(warnings[0]).toContain("top-level `secrets.required`");
     });
 
     it("does not suggest --env on a host that has no wrangler environment to name", async () => {

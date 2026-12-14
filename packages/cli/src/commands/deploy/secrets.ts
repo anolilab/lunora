@@ -503,7 +503,7 @@ const warnAmbientEnvironment = (options: DeployCommandOptions): void => {
 
     if (options.env === undefined && ambient !== undefined && ambient !== "") {
         options.logger.warn(
-            `CLOUDFLARE_ENV=${ambient} is set but this deploy has no --env, so the secrets gate checks the top-level Worker. Pass --env ${ambient} to check that environment.`,
+            `CLOUDFLARE_ENV=${ambient} is set but this deploy has no --env: wrangler targets the "${ambient}" environment, while the secrets gate reads the top-level \`secrets.required\`. Pass --env ${ambient} so the gate checks that environment's.`,
         );
     }
 };
