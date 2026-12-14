@@ -54,7 +54,7 @@ import { discoverIr } from "./discover-info";
 import type { DiscoveryCache } from "./discovery-cache";
 import { discoverFlagsInfo } from "./flags-info";
 import isWithinDirectory from "./is-within-directory";
-import { PACKAGE_SECRETS_REGISTRY } from "./package-secrets-registry";
+import { PACKAGE_SECRETS_REGISTRY, renameSource } from "./package-secrets-registry";
 import join from "./path";
 import type { QueueIR } from "./queue-info";
 import { discoverQueueInfo } from "./queue-info";
@@ -288,8 +288,15 @@ type InferredQueue = QueueIR;
 interface InferredBindings {
     /** Agents declared in `lunora/agents.ts` (exported or not — see {@link InferredAgent.exported}); reconciled into wrangler `exports`. */
     agents: InferredAgent[];
+
+    /**
+     * The env names the app passes to `createAuth` as `secret` and `baseURL` when they are not the registry's `AUTH_SECRET` and
+     * `AUTH_URL`: the keys the app actually reads. Empty when the source is ambiguous (see {@link authEnvKeys}).
+     */
+    authEnvKeys?: AuthEnvKeys;
     /** Containers declared in `lunora/containers.ts` (exported or not — see {@link InferredContainer.exported}). */
     containers: InferredContainer[];
+
     /** Durable Objects the worker entry exports → safe to bind. */
     durableObjects: DurableObjectSpec[];
 
@@ -315,6 +322,7 @@ interface InferredBindings {
     jurisdiction?: SchemaInfo["jurisdiction"];
     /** Schema declares a `.global()` table → needs the `DB` D1 binding. */
     needsD1: boolean;
+
     /** Queues declared in `lunora/queues.ts` → reconciled into `queues.producers[]` / `queues.consumers[]`. */
     queues: InferredQueue[];
 
@@ -332,6 +340,7 @@ interface InferredBindings {
     usesAiSearch: boolean;
     /** `@lunora/bindings/analytics` is imported or `ctx.analytics` read → self-describing `analytics_engine_datasets` binding (auto-writeable). */
     usesAnalytics: boolean;
+
     /** `@lunora/bindings/analytics-sql` is value-imported or `ctx.analyticsSql` read → self-describing `analytics` binding (`{ binding: ANALYTICS_SQL }`; auto-writeable, wrangler >= 4.145.0). */
     usesAnalyticsSql: boolean;
 
@@ -420,6 +429,10 @@ const AUTH_BASE_PATH_OPTION = /\b(authBasePath|basePath):\s*(["'`])(\/[^"'`$\s]*
 /** A value import of `@lunora/auth` or one of its subpaths. */
 const AUTH_IMPORT = /["']@lunora\/auth(?:\/[^"']*)?["']/u;
 
+/** The registry's own auth key names, as whole words: `BETTER_AUTH_SECRET` does not mention `AUTH_SECRET`. */
+const AUTH_SECRET_MENTION = /\bAUTH_SECRET\b/u;
+const AUTH_URL_MENTION = /\bAUTH_URL\b/u;
+
 /** Cheap pre-filter for {@link AUTH_BASE_PATH_OPTION}: `basePath` or `authBasePath` anywhere in the file. */
 const BASE_PATH_KEY = /[Bb]asePath/u;
 
@@ -453,6 +466,64 @@ const authBasePaths = (scannedFiles: ReadonlySet<string>): string[] => {
     }
 
     return found.size === 0 ? [DEFAULT_AUTH_BASE_PATH] : [...found].toSorted((a, b) => a.localeCompare(b));
+};
+
+/** `secret: env.NAME` or `baseURL: this.env.NAME`: an auth option read straight from the Worker's env. */
+const AUTH_ENV_OPTION = /\b(secret|baseURL):\s*(?:[\w$]+\.)*env\.([A-Za-z_]\w*)\b/gu;
+
+/** Cheap pre-filter for {@link AUTH_ENV_OPTION} and the registry's own names. */
+const AUTH_ENV_HINT = /secret:|baseURL:|AUTH_SECRET|AUTH_URL/u;
+
+interface AuthEnvKeys {
+    secret?: string;
+    url?: string;
+}
+
+/** The env names `secret:` and `baseURL:` read in a file that imports `@lunora/auth`, added to `found`. */
+const collectAuthEnvOptions = (source: string, found: { baseURL: Set<string>; secret: Set<string> }): void => {
+    if (!AUTH_IMPORT.test(source)) {
+        return;
+    }
+
+    for (const [, option, name] of source.matchAll(AUTH_ENV_OPTION)) {
+        found[option === "secret" ? "secret" : "baseURL"].add(name ?? "");
+    }
+};
+
+/**
+ * The env names the app hands `createAuth` as `secret` and `baseURL`, when they differ from the registry's `AUTH_SECRET` and
+ * `AUTH_URL`: an app that passes `env.BETTER_AUTH_SECRET` never reads `AUTH_SECRET`, so the deploy gate must ask for the key it does read.
+ *
+ * Fails closed, since a wrong substitution drops a key the app needs: a name counts only when every `secret:` (or `baseURL:`)
+ * in a file that imports `@lunora/auth` names the same one, and no scanned file mentions the registry's own name. Two names,
+ * a computed value, an option set in a file this scan does not read, or `AUTH_SECRET` still referenced anywhere leaves the
+ * registry's key in place.
+ */
+const authEnvKeys = (scannedFiles: ReadonlySet<string>, usesAuth: boolean): AuthEnvKeys => {
+    if (!usesAuth) {
+        return {};
+    }
+
+    const found = { baseURL: new Set<string>(), secret: new Set<string>() };
+    let mentionsSecret = false;
+    let mentionsUrl = false;
+
+    for (const file of scannedFiles) {
+        const code = readFileSync(file, "utf8");
+
+        if (AUTH_ENV_HINT.test(code)) {
+            const source = withoutComments(code);
+
+            mentionsSecret ||= AUTH_SECRET_MENTION.test(source);
+            mentionsUrl ||= AUTH_URL_MENTION.test(source);
+            collectAuthEnvOptions(source, found);
+        }
+    }
+
+    const [secret] = found.secret.size === 1 && !mentionsSecret ? found.secret : [];
+    const [url] = found.baseURL.size === 1 && !mentionsUrl ? found.baseURL : [];
+
+    return { ...(secret === undefined ? {} : { secret }), ...(url === undefined ? {} : { url }) };
 };
 
 /**
@@ -1003,6 +1074,7 @@ const inferBindings = (options: InferOptions): InferredBindings => {
         ...capabilities,
         usesEventLogClient: capabilities.usesEventLogClient || entryUsesClient,
         agents,
+        authEnvKeys: authEnvKeys(scannedFiles, capabilities.usesAuth),
         containers,
         durableObjects,
         flagshipBinding,
@@ -1032,10 +1104,13 @@ const inferBindings = (options: InferOptions): InferredBindings => {
  * flag-name order — followed by the configured `@lunora/notify` channels
  * ({@link SECRET_SOURCE_FLAGS}), keeping only sources that carry secrets.
  */
-const secretSourcesFromBindings = (bindings: InferredBindings): string[] =>
-    [...FLAG_PACKAGES, ...SECRET_SOURCE_FLAGS]
+const secretSourcesFromBindings = (bindings: InferredBindings): string[] => [
+    ...[...FLAG_PACKAGES, ...SECRET_SOURCE_FLAGS]
         .filter(([flag, source]) => bindings[flag] && PACKAGE_SECRETS_REGISTRY[source] !== undefined)
-        .map(([, source]) => source);
+        .map(([, source]) => source),
+    ...(bindings.authEnvKeys?.secret === undefined ? [] : [renameSource("@lunora/auth", "AUTH_SECRET", bindings.authEnvKeys.secret)]),
+    ...(bindings.authEnvKeys?.url === undefined ? [] : [renameSource("@lunora/auth", "AUTH_URL", bindings.authEnvKeys.url)]),
+];
 
 /**
  * Scan a Lunora project and report which Cloudflare bindings its code implies.
@@ -1049,5 +1124,5 @@ const inferLunoraBindings = async (options: InferOptions): Promise<InferredBindi
     return withModuleResolutionCache(() => inferBindings(options));
 };
 
-export type { ExportedClasses, InferOptions, InferredAgent, InferredBindings, InferredContainer, InferredQueue, InferredWorkflow };
+export type { AuthEnvKeys, ExportedClasses, InferOptions, InferredAgent, InferredBindings, InferredContainer, InferredQueue, InferredWorkflow };
 export { inferExportedClasses, inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings };
