@@ -1374,6 +1374,21 @@ describe("lunora env", () => {
             expect(recorded.warnings.join("\n")).toContain("wrangler secret put <KEY> --env staging");
         });
 
+        // The deploy gate enforces a development-only name that wrangler lists, so the push has to be able to upload it.
+        it("push uploads a development-only name that wrangler lists in secrets.required", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, "wrangler.jsonc"), '{ "name": "app", "secrets": { "required": ["LUNORA_DEV_PAYMENT_SECRET"] } }', "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), 'LUNORA_DEV_PAYMENT_SECRET="signing-value"\nREAL_KEY="real-value"\n', "utf8");
+
+            const { logger } = recordingLogger();
+            const { spawner } = createRecordingSpawner();
+            const result = await runEnvCommand({ cwd: workdir, logger, spawner, subcommand: "push", yes: true });
+
+            expect(result.data).toMatchObject({ pushed: ["LUNORA_DEV_PAYMENT_SECRET", "REAL_KEY"] });
+            expect(result.code).toBe(0);
+        });
+
         it("push warns about a required name even when the file has nothing to upload", async () => {
             expect.assertions(2);
 

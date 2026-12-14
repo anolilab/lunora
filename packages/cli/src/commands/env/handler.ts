@@ -151,20 +151,27 @@ const redact = (value: string): string => {
 const loadDevVariables = (devVariablesPath: string): Map<string, ParsedLine> => parseDevVariables(readDevVariablesRaw(devVariablesPath));
 
 /**
- * Whether an entry stays on this machine: a development-only key (the dev payment provider's signing secret) that no
- * deployed worker reads, or the development marker, which on a deployed worker would switch development-only behaviour on.
+ * Whether `key` is development-only here: the dev payment provider's signing secret, which no deployed worker reads, unless the
+ * wrangler config lists it in `secrets.required`: then it is the app's own requirement, and the deploy gate asks for it.
  */
-const isLocalOnly = ({ key, value }: ParsedLine): boolean => DEVELOPMENT_ONLY_SECRET_KEYS.has(key) || isDevelopmentMarker(key, value);
+const isDevelopmentOnly = (key: string, required: ReadonlyArray<string>): boolean => DEVELOPMENT_ONLY_SECRET_KEYS.has(key) && !required.includes(key);
+
+/**
+ * Whether an entry stays on this machine: a development-only key that no deployed worker reads, or the development marker, which on
+ * a deployed worker would switch development-only behaviour on.
+ */
+const isLocalOnly = ({ key, value }: ParsedLine, required: ReadonlyArray<string>): boolean =>
+    isDevelopmentOnly(key, required) || isDevelopmentMarker(key, value);
 
 /** The variables without the entries that stay on this machine, which no deployed worker should be sent. */
-const withoutDevelopmentOnlyKeys = (map: Map<string, ParsedLine>, logger: Logger): Map<string, ParsedLine> => {
-    const localOnly = [...map.values()].filter((entry) => isLocalOnly(entry)).map((entry) => entry.key);
+const withoutDevelopmentOnlyKeys = (map: Map<string, ParsedLine>, logger: Logger, required: ReadonlyArray<string>): Map<string, ParsedLine> => {
+    const localOnly = [...map.values()].filter((entry) => isLocalOnly(entry, required)).map((entry) => entry.key);
 
     if (localOnly.length > 0) {
         logger.info(`env push: skipping ${localOnly.join(", ")} (development only, never needed by a deployed worker)`);
     }
 
-    return new Map([...map].filter(([, entry]) => !isLocalOnly(entry)));
+    return new Map([...map].filter(([, entry]) => !isLocalOnly(entry, required)));
 };
 
 interface EnvContext {
@@ -486,7 +493,7 @@ const runEnvPush = async (context: EnvContext): Promise<EnvCommandResult> => {
     const declared = appSecrets(context);
     // An optional key left empty has nothing to upload (`wrangler secret put` refuses an empty value) and is not unfilled.
     const map = new Map(
-        [...withoutDevelopmentOnlyKeys(loadDevVariables(devVariablesPath), logger)].filter(
+        [...withoutDevelopmentOnlyKeys(loadDevVariables(devVariablesPath), logger, declared.required)].filter(
             ([key, entry]) => !isEmptyOptional(declared.optional, key, entry.value),
         ),
     );
@@ -668,7 +675,7 @@ const runEnvDiff = async (context: EnvContext): Promise<EnvCommandResult> => {
     // A development-only key never goes to the worker (env push skips it), so it is not drift; neither is an optional key left empty.
     const localKeys = new Set(
         [...loadDevVariables(devVariablesPath).values()]
-            .filter((entry) => !isLocalOnly(entry) && !isEmptyOptional(declared.optional, entry.key, entry.value))
+            .filter((entry) => !isLocalOnly(entry, declared.required) && !isEmptyOptional(declared.optional, entry.key, entry.value))
             .map((entry) => entry.key),
     );
     const remoteKeys = new Set(remote.names);
