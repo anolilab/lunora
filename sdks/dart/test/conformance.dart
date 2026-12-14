@@ -239,6 +239,9 @@ Future<void> main() async {
   await run(caseQueuedShapeSubscribeThatThrowsReachesItsErrorCallback);
   await run(caseQueuedUnsubscribeThatThrowsIsWrittenFirst);
   await run(caseQueuedResendKeepsItsSlotPastItsAckDeadline);
+  await run(caseOwedUnsubscribeThatReplacesTheSocketKeepsTheFrameOffIt);
+  await run(caseDrainWritesAnOwedUnsubscribeBeforeAQueuedSubscribe);
+  await run(caseQueuedJoinFailureStopsAtAReplacedSocket);
   await run(caseRefusalFromAReplacedSocketReachesNobody);
   await run(caseFailedJoinIsRetriedForAListenerThatJoinedDuringIt);
   await run(caseListenerJoiningDuringTheCompensatingLeaveEndsTheTopicJoined);

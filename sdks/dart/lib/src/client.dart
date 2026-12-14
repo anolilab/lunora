@@ -1455,6 +1455,11 @@ class LunoraClient {
 
     if (generation == _attachGeneration && _owedUnsubscribes.isNotEmpty) {
       _writeOwedUnsubscribe(attachment, _owedUnsubscribes.remove(_owedUnsubscribes.keys.first)!);
+
+      // Its sender call may have replaced the socket or dropped what [frame] subscribes.
+      if (generation != _attachGeneration || !_frameStillWanted(frame)) {
+        return false;
+      }
     }
 
     if (generation != _attachGeneration || _owedWhisperLeaves.isEmpty) {
@@ -1508,6 +1513,17 @@ class LunoraClient {
 
           if (attachment.generation != _attachGeneration) {
             break;
+          }
+        } else if ((later['type'] == 'subscribe' || later['type'] == 'shape_subscribe') && _owedUnsubscribes.isNotEmpty) {
+          // Likewise an unsubscribe that threw earlier, for the subscription slot this one needs.
+          _writeOwedUnsubscribe(attachment, _owedUnsubscribes.remove(_owedUnsubscribes.keys.first)!);
+
+          if (attachment.generation != _attachGeneration) {
+            break;
+          }
+
+          if (!_frameStillWanted(later)) {
+            continue;
           }
         }
 
@@ -1675,6 +1691,11 @@ class LunoraClient {
     final failure = LunoraSubscriptionError(whisperJoinFailed, '$caught');
 
     for (final handler in List<_WhisperErrorHandler>.of(_whisperErrorCallbacks[topic] ?? const <_WhisperErrorHandler>[])) {
+      // An earlier callback may have replaced the socket, whose rejoin answers for itself.
+      if (attachment.generation != _attachGeneration) {
+        return;
+      }
+
       // An earlier callback may have closed this registration; it hears nothing after its close.
       if (!handler.active) {
         continue;

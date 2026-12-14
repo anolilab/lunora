@@ -1047,6 +1047,90 @@ void caseQueuedUnsubscribeThatThrowsIsWrittenFirst() {
   equals(written.map((frame) => frame['type']).join(','), 'unsubscribe,whisper', 'the owed unsubscribe goes first');
 }
 
+/// An owed unsubscribe whose write replaces the socket keeps the frame behind it off that socket.
+void caseOwedUnsubscribeThatReplacesTheSocketKeepsTheFrameOffIt() {
+  final written = <Map<String, Object?>>[];
+  final closes = <LunoraUnsubscribe>[];
+  var raised = false;
+  var replace = false;
+  final client = _owingClient(written, leaveFailures: 2, onWrite: (client, frame) {
+    if (frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors' && closes.isNotEmpty) {
+      closes.removeLast()();
+    } else if (frame['type'] == 'unsubscribe' && !raised) {
+      raised = true;
+      throw StateError('unsubscribe failed');
+    } else if (frame['type'] == 'unsubscribe' && replace) {
+      replace = false;
+      client.attachSocket((_) {});
+    }
+  });
+
+  closes.add(client.subscribe('messages:list', args: <String, Object?>{}, onData: (_) {}));
+  client.whisper('typing', 'hi');
+  replace = true;
+  written.clear();
+
+  check(!client.whisper('typing', 'again'), 'the whisper was not written');
+  equals(written.map((frame) => frame['type']).join(','), 'unsubscribe', 'only the owed unsubscribe reached the old socket');
+}
+
+/// A drain writes an owed unsubscribe before a queued subscribe, which may need its slot.
+void caseDrainWritesAnOwedUnsubscribeBeforeAQueuedSubscribe() {
+  final written = <Map<String, Object?>>[];
+  final closes = <LunoraUnsubscribe>[];
+  var raised = false;
+  final client = _owingClient(written, leaveFailures: 2, onWrite: (client, frame) {
+    if (frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors' && closes.isNotEmpty) {
+      closes.removeLast()();
+      client.subscribe('messages:other', args: <String, Object?>{}, onData: (_) {});
+    } else if (frame['type'] == 'unsubscribe' && !raised) {
+      raised = true;
+      throw StateError('unsubscribe failed');
+    }
+  });
+
+  closes.add(client.subscribe('messages:list', args: <String, Object?>{}, onData: (_) {}));
+  written.clear();
+  client.whisper('typing', 'hi');
+
+  equals(written.map((frame) => frame['type']).join(','), 'whisper_unsubscribe,whisper,unsubscribe,unsubscribe,subscribe', 'the owed unsubscribe goes first');
+}
+
+/// A queued join's failure reaches no listener once an earlier listener's onError replaced the socket.
+void caseQueuedJoinFailureStopsAtAReplacedSocket() {
+  final written = <Map<String, Object?>>[];
+  final heard = <String?>[];
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final failures = <String, int>{'whisper_subscribe': 1, 'whisper_unsubscribe': 1, 'room:b': 1};
+
+  client.attachSocket((frame) {
+    written.add(frame);
+
+    final key = frame['type'] == 'whisper_subscribe' && frame['topic'] == 'room:b' ? 'room:b' : frame['type']! as String;
+
+    if ((failures[key] ?? 0) > 0) {
+      failures[key] = failures[key]! - 1;
+      throw StateError('$key failed');
+    }
+
+    if (frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors') {
+      client
+        ..whisperSubscribe('room:b', (_) {}, onError: (error) => client.attachSocket((_) {}))
+        ..whisperSubscribe('room:b', (_) {}, onError: (error) => heard.add(error.code));
+    }
+  });
+
+  try {
+    client.whisperSubscribe('cursors', (_) {});
+  } on StateError {
+    // The join and its corrective leave threw, so the leave is owed.
+  }
+
+  client.whisper('typing', 'hi');
+
+  check(heard.isEmpty, 'the second listener joined again on the replacement, heard $heard');
+}
+
 /// The retry timer does not expire the slot of a replay still queued behind an owed leave.
 void caseQueuedResendKeepsItsSlotPastItsAckDeadline() {
   final written = <Map<String, Object?>>[];
