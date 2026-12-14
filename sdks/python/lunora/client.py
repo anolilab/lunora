@@ -386,17 +386,17 @@ class SocketRunInProgressError(RuntimeError):
 class _WhisperRegistration:
     """One ``whisper_subscribe`` call's callbacks, so its unsubscribe removes exactly them."""
 
-    __slots__ = ("active", "delivering", "listener", "on_error")
+    __slots__ = ("active", "listener", "on_error", "running")
 
     def __init__(self, listener: Callable[[Any], None], on_error: Optional[ErrorCallback]) -> None:
         self.listener = listener
         self.on_error = on_error
         #: Cleared when the registration is removed, so a refusal already queued for it is dropped.
         self.active = True
-        #: Held while a refusal is delivered to it, and taken by its unsubscribe once removed, so a
-        #: callback not yet started when the unsubscribe returns never starts. Reentrant, so the
-        #: callback can unsubscribe it.
-        self.delivering = threading.RLock()
+        #: How many refusal callbacks are running for it, guarded by the client's ``_refusal_runs``. Its
+        #: unsubscribe waits for none, so a callback not yet started when the unsubscribe returns
+        #: never starts. A count, not a lock: a callback may wait on a thread delivering it another.
+        self.running = 0
 
 
 class _WhisperMembership:
@@ -631,6 +631,11 @@ class LunoraClient:
         #: ``depth`` is how many of this client's refusal callbacks the calling thread is inside; see
         #: :meth:`whisper_subscribe`'s unsubscribe.
         self._refusal_callbacks = threading.local()
+        #: Guards each registration's ``running``; taken before ``_lock``, never with it held.
+        self._refusal_runs = threading.Condition()
+        #: Test seam, None otherwise: runs as an unsubscribe outside a refusal callback comes to wait for
+        #: the refusal callbacks running for its registration, before it takes ``_refusal_runs``.
+        self._whisper_leave_awaiting_refusal: Optional[Callable[[], None]] = None
 
     # --- Socket lifecycle ---------------------------------------------------
 
@@ -824,8 +829,10 @@ class LunoraClient:
             # client's refusal callbacks: two callbacks closing each other's rooms would wait on each
             # other. The callback already running then may still be running when this returns.
             if not getattr(self._refusal_callbacks, "depth", 0):
-                with registration.delivering:
-                    pass
+                if self._whisper_leave_awaiting_refusal is not None:
+                    self._whisper_leave_awaiting_refusal()
+                with self._refusal_runs:
+                    self._refusal_runs.wait_for(lambda: registration.running == 0)
             if leaving:
                 self._sync_whisper_topic(topic, generation)
 
@@ -2188,17 +2195,23 @@ class LunoraClient:
         # An earlier callback of the same frame, or another thread, may have closed this registration;
         # it hears nothing after its close. Nor once another socket replaced the one that refused: the
         # registration has joined again on the replacement.
-        with registration.delivering:
+        # Checked and counted in one hold of ``_refusal_runs``, which an unsubscribe takes after clearing
+        # ``active``: no unsubscribe can return between the check and the callback.
+        with self._refusal_runs:
             with self._lock:
                 active = registration.active and generation == self._attach_generation
             if not active or registration.on_error is None:
                 return
-            callbacks = self._refusal_callbacks
-            callbacks.depth = getattr(callbacks, "depth", 0) + 1
-            try:
-                registration.on_error(error)
-            finally:
-                callbacks.depth -= 1
+            registration.running += 1
+        callbacks = self._refusal_callbacks
+        callbacks.depth = getattr(callbacks, "depth", 0) + 1
+        try:
+            registration.on_error(error)
+        finally:
+            callbacks.depth -= 1
+            with self._refusal_runs:
+                registration.running -= 1
+                self._refusal_runs.notify_all()
 
     def _advance(self, frame: dict, kind: str, deferred: list) -> dict:
         sub = self._subs.get(_frame_key(frame.get("id")))

@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from lunora.client import (
     LunoraClient,
+    SubscriptionError,
     build_connect_frame,
     build_whisper_frame,
     build_whisper_subscribe_frame,
@@ -57,24 +58,6 @@ class _ReleaseHookedLock:
         self._inner.release()
         if self.after_release is not None:
             self.after_release()
-
-
-class _SignallingRLock:
-    """A registration's delivery lock that sets ``waiting`` when ``thread`` comes to take it."""
-
-    def __init__(self, waiting: threading.Event) -> None:
-        self._inner = threading.RLock()
-        self.waiting = waiting
-        self.thread: Optional[threading.Thread] = None
-
-    def __enter__(self) -> _SignallingRLock:
-        if threading.current_thread() is self.thread:
-            self.waiting.set()
-        self._inner.acquire()
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        self._inner.release()
 
 
 class TestSocketSession(unittest.TestCase):
@@ -851,10 +834,7 @@ class TestSocketSessionBehaviour(unittest.TestCase):
 
         client.whisper_subscribe("cursors", lambda _value: None, arm)
         leave_second = client.whisper_subscribe("cursors", lambda _value: None, lambda _error: heard_after_close.append(closed.is_set()))
-        second = client._whisper_listeners["cursors"][1]
-        if hasattr(second, "delivering"):
-            second.delivering = _SignallingRLock(closer_moved)
-            second.delivering.thread = closer
+        client._whisper_leave_awaiting_refusal = closer_moved.set
 
         client.handle_frame({"code": "NOT_IMPLEMENTED", "error": {"code": "NOT_IMPLEMENTED", "message": "unsupported"}, "topic": "cursors", "type": "error"})
         closer.join()
@@ -947,6 +927,24 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         self._refuse(client, "room:a")
 
         self.assertEqual(heard, ["a", "b"])
+
+    def test_a_refusal_callback_waiting_on_a_refusal_of_the_same_listener_finishes(self):
+        client = _client()
+        client.attach_socket(lambda _frame: None)
+        heard: list = []
+
+        def on_error(error: SubscriptionError) -> None:
+            heard.append(error.code)
+            if len(heard) == 1:
+                worker = threading.Thread(target=client.handle_frame, args=({"error": {"code": "TOO_MANY_WHISPER_TOPICS", "message": "cap"}, "type": "error"},))
+                worker.start()
+                worker.join()
+
+        client.whisper_subscribe("room:a", lambda _value: None, on_error)
+
+        self._refuse(client, "room:a")
+
+        self.assertEqual(heard, ["NOT_IMPLEMENTED", "TOO_MANY_WHISPER_TOPICS"])
 
     def test_a_refusal_never_reaches_a_listener_after_its_socket_was_replaced(self):
         client = _client()
