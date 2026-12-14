@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -108,6 +108,29 @@ describe("ensureDevWorkerEnv while another writer saves the file", () => {
         expect(readFileSync(other, "utf8")).toBe(BASE_LINE);
         expect(info).toHaveBeenCalledTimes(1);
         expect(info).toHaveBeenCalledWith(expect.stringContaining("is a link to another file"));
+    });
+
+    it("says the file changed, not that it is a link, when an editor replaced it with another regular file mid-look, and writes nothing", () => {
+        expect.assertions(5);
+
+        const replacement = `${BASE_LINE}EDITED=by-an-editor\n`;
+
+        // The replacement is created while the old file still exists, so it has a different inode, then moved over it:
+        // exactly what an editor's "safe write" does between the helper's two looks.
+        concurrent.onRead = (count) => {
+            if (count === 2) {
+                writeFileSync(`${concurrent.target}.tmp`, replacement);
+                renameSync(`${concurrent.target}.tmp`, concurrent.target);
+            }
+        };
+
+        ensureDevWorkerEnv(root, info);
+
+        expect(readFileSync(concurrent.target, "utf8")).toBe(replacement);
+        expect(lstatSync(concurrent.target).isSymbolicLink()).toBe(false);
+        expect(info).toHaveBeenCalledTimes(1);
+        expect(info).toHaveBeenCalledWith(expect.stringContaining("changed while it was being looked at"));
+        expect(info).not.toHaveBeenCalledWith(expect.stringContaining("link"));
     });
 
     it("skips the marker, without throwing or recreating the file, when the file is removed after the first read", () => {

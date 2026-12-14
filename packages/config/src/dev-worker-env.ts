@@ -92,7 +92,7 @@ const devVariablesFileName = (projectRoot: string, environment: string | undefin
 };
 
 /** What a look at the dev-vars file found. */
-type DevVariablesFileState = { kind: "gone" } | { kind: "linked" } | { content: string; kind: "plain" };
+type DevVariablesFileState = { kind: "changed" } | { kind: "gone" } | { kind: "linked" } | { content: string; kind: "plain" };
 
 /**
  * Read the dev-vars file only if it is a regular, unlinked file, checking before and after the read that it is still the
@@ -112,16 +112,27 @@ const inspectDevVariablesFile = (path: string): DevVariablesFileState => {
         const content = readFileSync(path, "utf8");
         const after = lstatSync(path);
 
-        return after.isSymbolicLink() || after.nlink > 1 || after.ino !== before.ino || after.dev !== before.dev
-            ? { kind: "linked" }
-            : { content, kind: "plain" };
+        if (after.isSymbolicLink() || after.nlink > 1) {
+            return { kind: "linked" };
+        }
+
+        // Two regular, unlinked files, but not the same one: an editor or another tool replaced the file between the two looks.
+        // That is not a link, but the content just read may belong to the file that is gone, so it is not used either.
+        if (after.ino !== before.ino || after.dev !== before.dev) {
+            return { kind: "changed" };
+        }
+
+        return { content, kind: "plain" };
     } catch {
         return { kind: "gone" };
     }
 };
 
-const LINKED_MESSAGE = (file: string): string =>
-    `left ${DEV_WORKER_ENV_VAR} out of ${file}: it is a link to another file, and adding the marker would replace the link with a copy of that file's contents.`;
+/** Why the marker is left out of a file that could not be used, for the two states that are not "gone" or "plain". */
+const unusableMessage = (kind: "changed" | "linked", file: string): string =>
+    kind === "linked"
+        ? `left ${DEV_WORKER_ENV_VAR} out of ${file}: it is a link to another file, and adding the marker would replace the link with a copy of that file's contents.`
+        : `left ${DEV_WORKER_ENV_VAR} out of ${file}: the file changed while it was being looked at, so the marker was not written. It is added the next time the dev server starts.`;
 
 /**
  * Why the marker should not be written to `file` for this wrangler setup, or `undefined` when it should. Each reason says
@@ -184,8 +195,8 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
         return;
     }
 
-    if (state.kind === "linked") {
-        info(LINKED_MESSAGE(file));
+    if (state.kind === "linked" || state.kind === "changed") {
+        info(unusableMessage(state.kind, file));
 
         return;
     }
@@ -218,8 +229,8 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
             return;
         }
 
-        if (latest.kind === "linked") {
-            info(LINKED_MESSAGE(file));
+        if (latest.kind === "linked" || latest.kind === "changed") {
+            info(unusableMessage(latest.kind, file));
 
             return;
         }
