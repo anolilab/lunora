@@ -1426,39 +1426,89 @@ class LunoraClient {
       return true;
     }
 
-    var queued = const <Map<String, Object?>>[];
-
     attachment.draining = true;
 
     try {
       _writeOwedLeave(_owedWhisperLeaves.first, attachment.sender, generation);
-    } finally {
-      attachment.draining = false;
-      queued = List<Map<String, Object?>>.of(attachment.queued);
-      attachment.queued.clear();
-    }
 
-    if (generation != _attachGeneration) {
-      return false;
-    }
+      if (generation != _attachGeneration) {
+        return false;
+      }
 
-    final wanted = frame['type'] != 'subscribe' || _subscriptions.containsKey(frame['id']);
+      if (attachment.queued.isEmpty) {
+        // Nothing to keep in order behind [frame].
+        attachment.draining = false;
+      }
 
-    try {
+      final wanted = _frameStillWanted(frame);
+
       if (wanted) {
         attachment.sender(frame);
       }
+
+      return wanted;
     } finally {
-      for (final later in queued) {
+      _writeQueued(attachment);
+    }
+  }
+
+  /// Writes the frames queued during [attachment]'s owed leave. Held until the queue is empty, so a
+  /// frame written meanwhile queues behind them rather than overtaking them. Stops at a retired socket:
+  /// the next socket's resend carries what still matters.
+  void _writeQueued(_Attachment attachment) {
+    try {
+      while (attachment.draining && attachment.generation == _attachGeneration && attachment.queued.isNotEmpty) {
+        final later = attachment.queued.removeAt(0);
+
+        if (!_frameStillWanted(later)) {
+          continue;
+        }
+
         try {
           attachment.sender(later);
         } on Object {
-          // Its caller has returned, so there is no one left to hear it.
+          // Its caller has returned, so no one is left to hear it; its topic is reconciled instead.
+          _queuedMembershipFailed(attachment, later);
         }
       }
+    } finally {
+      attachment.draining = false;
+      attachment.queued.clear();
+    }
+  }
+
+  bool _frameStillWanted(Map<String, Object?> frame) => frame['type'] != 'subscribe' || _subscriptions.containsKey(frame['id']);
+
+  /// Undoes what the topic's writer recorded for a queued membership frame that threw: its writer
+  /// counted it written. A join counts as failed, so whispers to the room are refused until a listener
+  /// writes it again; a leave is owed, as one that threw in its writer's turn. A later frame of the
+  /// topic still queued decides the membership instead.
+  void _queuedMembershipFailed(_Attachment attachment, Map<String, Object?> frame) {
+    final kind = frame['type'];
+
+    if (kind != 'whisper_subscribe' && kind != 'whisper_unsubscribe') {
+      return;
     }
 
-    return wanted;
+    final topic = frame['topic']! as String;
+    final state = _whisperMemberships[topic];
+
+    if (state == null || state.generation != attachment.generation || attachment.generation != _attachGeneration) {
+      return;
+    }
+
+    if (attachment.queued.any((later) => later['topic'] == topic && (later['type'] == 'whisper_subscribe' || later['type'] == 'whisper_unsubscribe'))) {
+      return;
+    }
+
+    if (kind == 'whisper_subscribe') {
+      state
+        ..joined = null
+        ..failed = true;
+    } else {
+      _owedWhisperLeaves.add(topic);
+      state.joined = false;
+    }
   }
 
   void _writeOwedLeave(String topic, LunoraFrameSender sender, int generation) {
@@ -2065,9 +2115,9 @@ class _Attachment {
   final LunoraFrameSender sender;
   final int generation;
 
-  /// Set while an owed leave is written. A frame its sender call writes meanwhile is [queued] and
-  /// written after it: the shard caps the topics a socket may join, and the leave may hold the slot a
-  /// join needs.
+  /// Set while an owed leave is written, and then the frames it [queued]. A frame its sender calls write
+  /// meanwhile is queued and written after it, in order: the shard caps the topics a socket may join,
+  /// and the leave may hold the slot a join needs.
   bool draining = false;
   final List<Map<String, Object?>> queued = <Map<String, Object?>>[];
 }
