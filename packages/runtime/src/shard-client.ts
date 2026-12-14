@@ -46,7 +46,7 @@ import { decodeWire, encodeWire } from "@lunora/wire";
 import { encodeIdentityHeader, encodeUserIdHeader } from "../../../shared/identity-header";
 import { ORIGIN_PAYWALL_APPLIED, ORIGIN_PAYWALL_HEADER } from "../../../shared/origin-paywall";
 import type { DurableObjectJurisdiction, ShardNamespaceLike } from "./resolve-shard";
-import { applyJurisdiction, resolveShard } from "./resolve-shard";
+import { pinNamespace, resolveShard } from "./resolve-shard";
 
 /**
  * Structural mirror of `@lunora/client`'s `FunctionReference`, re-declared so this
@@ -198,7 +198,7 @@ const reconstructShardError = (error: { code: string; data?: unknown; message: s
  * See the module docs for the privilege model and the authorization caveat.
  */
 const createShardClient = (namespace: ShardNamespaceLike, options: ShardClientOptions = {}): ShardClient => {
-    const resolvedNamespace = applyJurisdiction(namespace, options.jurisdiction, options.env);
+    const resolvedNamespace = pinNamespace(namespace, options.jurisdiction, options.env);
     const system = options.system ?? true;
 
     const derive = (overrides: Partial<ShardClientOptions>): ShardClient => createShardClient(namespace, { ...options, ...overrides });

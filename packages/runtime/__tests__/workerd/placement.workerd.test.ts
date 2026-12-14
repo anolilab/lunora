@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetJurisdictionPinState } from "../../../../shared/jurisdiction-pin";
 import type { ShardNamespaceLike } from "../../src/resolve-shard";
-import { applyJurisdiction, resolveShard } from "../../src/resolve-shard";
+import { applyJurisdiction, pinNamespace, resolveShard } from "../../src/resolve-shard";
 
 const shardNamespace = (): ShardNamespaceLike => env.SHARD as unknown as ShardNamespaceLike;
 
@@ -70,7 +70,7 @@ describe("shard placement (workerd)", () => {
             async (workerEnv) => {
                 expect.assertions(3);
 
-                const pinned = applyJurisdiction(shardNamespace(), "eu", workerEnv);
+                const pinned = pinNamespace(shardNamespace(), "eu", workerEnv);
 
                 // The un-pinned namespace is what answers: a real dispatch reaches the real Durable Object.
                 const response = await probe(resolveShard(pinned, "jurisdiction-dev"));
@@ -86,7 +86,7 @@ describe("shard placement (workerd)", () => {
             (workerEnv) => {
                 expect.assertions(2);
 
-                expect(() => applyJurisdiction(shardNamespace(), "eu", workerEnv)).toThrow(/not implemented in workerd/i);
+                expect(() => pinNamespace(shardNamespace(), "eu", workerEnv)).toThrow(/not implemented in workerd/i);
                 expect(warn).not.toHaveBeenCalled();
             },
         );

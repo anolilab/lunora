@@ -56,6 +56,7 @@
 import { RELAY_SIGNATURE_HEADER, siblingSecretOf, signSiblingBody, stubByName, verifySiblingBody } from "@lunora/shard-engine";
 
 import { jsonResponse } from "../../../shared/json-response";
+import { recordRuntimeEnvironment } from "../../../shared/jurisdiction-pin";
 import { readBodyTextCapped } from "../../../shared/read-body-text-capped";
 import { shardRegistryFrame } from "../../../shared/shard-registry-frame";
 
@@ -512,10 +513,14 @@ const isRegistryNamespace = (binding: unknown): boolean =>
  * `LUNORA_RELAY_SECRET`, which only the host holds.
  */
 const hostedShardRegistry = (env: unknown, jurisdiction?: string): ShardRegistryRpc => {
+    // This entrypoint can serve a call (from a client worker, over a service binding) before the worker or a shard has
+    // run in this isolate, so it records the environment its jurisdiction pin is judged against.
+    recordRuntimeEnvironment(env);
+
     const registry = (): RegistryStub => {
         // The framework provisions the host's registry binding as `SHARD_REGISTRY`, so the entrypoint reads that name.
         const binding = typeof env === "object" && env !== null && "SHARD_REGISTRY" in env ? env.SHARD_REGISTRY : undefined;
-        const stub = stubByName(binding, SHARD_REGISTRY_DO_NAME, jurisdiction, env);
+        const stub = stubByName(binding, SHARD_REGISTRY_DO_NAME, jurisdiction);
 
         if (stub === undefined) {
             throw new Error("the shard registry entrypoint needs this worker's Durable Object namespace bound as SHARD_REGISTRY");

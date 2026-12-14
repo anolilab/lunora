@@ -56,7 +56,7 @@ const asSiblingNamespace = (value: unknown): SiblingNamespaceLike | undefined =>
  * way: `undefined` when the value is not a namespace or cannot express the
  * jurisdiction.
  */
-const stubByName = (value: unknown, name: string, jurisdiction?: string, env?: unknown): SiblingStub | undefined => {
+const stubByName = (value: unknown, name: string, jurisdiction?: string): SiblingStub | undefined => {
     const bound = asSiblingNamespace(value);
 
     if (bound === undefined) {
@@ -70,7 +70,7 @@ const stubByName = (value: unknown, name: string, jurisdiction?: string, env?: u
     if (jurisdiction !== undefined) {
         namespace =
             typeof bound.jurisdiction === "function"
-                ? asSiblingNamespace(pinToJurisdiction(bound, jurisdiction as PinJurisdiction, { env, label: "@lunora/shard-engine" }))
+                ? asSiblingNamespace(pinToJurisdiction(bound, jurisdiction as PinJurisdiction, { label: "@lunora/shard-engine" }))
                 : undefined;
     }
 
@@ -105,7 +105,7 @@ const stubByName = (value: unknown, name: string, jurisdiction?: string, env?: u
  * there `ctx.id.jurisdiction` is unset and nothing is applied.
  */
 const siblingStub = (env: unknown, binding: string | undefined, name: string, jurisdiction?: string): SiblingStub | undefined =>
-    binding === undefined ? undefined : stubByName((env as Record<string, unknown> | undefined)?.[binding], name, jurisdiction, env);
+    binding === undefined ? undefined : stubByName((env as Record<string, unknown> | undefined)?.[binding], name, jurisdiction);
 
 export type { SiblingStub };
 export { siblingStub, stubByName };

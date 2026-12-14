@@ -102,7 +102,7 @@ import type PROCEDURE_META from "./procedure-meta-key";
 import type { FanOutSpec, QueryCoordinator } from "./query-coordinator";
 import { createDefaultShardRegistry, createQueryCoordinator, refreshedShardHeaders, refreshShardHeadersPerCall } from "./query-coordinator";
 import type { DurableObjectJurisdiction, ResolvedShard, ShardNamespaceLike } from "./resolve-shard";
-import { applyJurisdiction, resolveShard } from "./resolve-shard";
+import { pinNamespace, resolveShard } from "./resolve-shard";
 import { createResourceAttributeResolver } from "./resource-detect";
 import type { RestInvoke, RestRateLimit } from "./rest-routes";
 import { buildRestRoutes } from "./rest-routes";
@@ -3324,8 +3324,8 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     // or fail). It is also recorded for the call sites downstream that have no `env`.
     recordRuntimeEnvironment(options.env);
 
-    const shardDO = applyJurisdiction(options.shardDO, options.jurisdiction, options.env, "shard");
-    const schedulerDO = options.schedulerDO === undefined ? undefined : applyJurisdiction(options.schedulerDO, options.jurisdiction, options.env, "scheduler");
+    const shardDO = pinNamespace(options.shardDO, options.jurisdiction, options.env, "shard");
+    const schedulerDO = options.schedulerDO === undefined ? undefined : pinNamespace(options.schedulerDO, options.jurisdiction, options.env, "scheduler");
     // Each voice agent is its own `VoiceSessionDO` namespace, and its thread
     // transcript lives in that object's storage — it needs the same pin.
     const voiceAgents =
@@ -3334,7 +3334,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
             : Object.fromEntries(
                   Object.entries(options.voiceAgents).map(([name, namespace]) => [
                       name,
-                      applyJurisdiction(namespace, options.jurisdiction, options.env, `voice agent ${name}`),
+                      pinNamespace(namespace, options.jurisdiction, options.env, `voice agent ${name}`),
                   ]),
               );
 
@@ -3506,7 +3506,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     const adminRevocations =
         options.adminRevocations === undefined
             ? undefined
-            : createAdminRevocations(applyJurisdiction(options.adminRevocations, options.jurisdiction, options.env, "admin revocations"), effectiveAdminToken);
+            : createAdminRevocations(pinNamespace(options.adminRevocations, options.jurisdiction, options.env, "admin revocations"), effectiveAdminToken);
 
     const adminTokenVerifier = createAdminTokenVerifier({
         listNames: async () => {

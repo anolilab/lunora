@@ -187,6 +187,18 @@ export interface ResolvedShard {
 }
 
 /**
+ * The pin behind `applyJurisdiction`, for the runtime's own call sites. They know the Worker's `env`, which tells a
+ * development runtime from a deployed one, and what the namespace is, which names it in the one warning. Not part of
+ * the public API: a caller without an `env` gets the isolate's recorded one.
+ */
+export const pinNamespace = (
+    namespace: ShardNamespaceLike,
+    jurisdiction: DurableObjectJurisdiction | undefined,
+    env?: unknown,
+    name?: string,
+): ShardNamespaceLike => pinToJurisdiction(namespace, jurisdiction, { env, label: name === undefined ? "@lunora/runtime" : `@lunora/runtime (${name})` });
+
+/**
  * Return a jurisdiction-restricted view of `namespace`, or `namespace`
  * unchanged when no jurisdiction is configured.
  *
@@ -203,13 +215,8 @@ export interface ResolvedShard {
  * `shared/jurisdiction-pin.ts` for the rule and the `LUNORA_JURISDICTION_STRICT`
  * opt-out.
  */
-export const applyJurisdiction = (
-    namespace: ShardNamespaceLike,
-    jurisdiction?: DurableObjectJurisdiction,
-    env?: unknown,
-    namespaceName?: string,
-): ShardNamespaceLike =>
-    pinToJurisdiction(namespace, jurisdiction, { env, label: namespaceName === undefined ? "@lunora/runtime" : `@lunora/runtime (${namespaceName})` });
+export const applyJurisdiction = (namespace: ShardNamespaceLike, jurisdiction?: DurableObjectJurisdiction): ShardNamespaceLike =>
+    pinNamespace(namespace, jurisdiction);
 
 /**
  * Look up a shard stub by name through the `@lunora/platform` `ShardDirectory`

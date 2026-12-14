@@ -1,6 +1,7 @@
 import { RELAY_SIGNATURE_HEADER, signSiblingBody } from "@lunora/shard-engine";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { resetJurisdictionPinState } from "../../../shared/jurisdiction-pin";
 import { shardRegistryFrame } from "../../../shared/shard-registry-frame";
 import { hostedShardRegistry, ShardRegistryDO } from "../src/shard-registry-do";
 
@@ -449,5 +450,40 @@ describe("hostedShardRegistry", () => {
 
         await expect(host.listShardKeys("messages")).resolves.toStrictEqual(["alpha"]);
         await expect(host.snapshot()).resolves.toStrictEqual({ messages: ["alpha"] });
+    });
+
+    it("judges the jurisdiction pin by its own env, since it can serve a call before anything else ran in the isolate", async () => {
+        expect.assertions(3);
+
+        resetJurisdictionPinState();
+
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const registry = new ShardRegistryDO(createFakeState(), ENV);
+        const view = {
+            get: () => {
+                return { fetch: async (url: string, init?: RequestInit) => registry.fetch(new Request(url, init)) };
+            },
+            idFromName: (name: string) => name,
+        };
+        const localRuntimeNamespace = {
+            ...view,
+            jurisdiction: () => {
+                throw new Error("Jurisdiction restrictions are not implemented in workerd.");
+            },
+        };
+
+        await expect(hostedShardRegistry({ ...ENV, SHARD_REGISTRY: localRuntimeNamespace, WORKER_ENV: "development" }, "eu").snapshot()).resolves.toStrictEqual(
+            {},
+        );
+
+        resetJurisdictionPinState();
+
+        await expect(hostedShardRegistry({ ...ENV, SHARD_REGISTRY: localRuntimeNamespace, WORKER_ENV: "production" }, "eu").snapshot()).rejects.toThrow(
+            "not implemented in workerd",
+        );
+        expect(warn).toHaveBeenCalledTimes(1);
+
+        warn.mockRestore();
+        resetJurisdictionPinState();
     });
 });

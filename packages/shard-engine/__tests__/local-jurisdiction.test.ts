@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resetJurisdictionPinState } from "../../../shared/jurisdiction-pin";
+import { recordRuntimeEnvironment, resetJurisdictionPinState } from "../../../shared/jurisdiction-pin";
 import { stubByName } from "../src/sibling-channel";
 
 const WORKERD_ERROR = "Jurisdiction restrictions are not implemented in workerd.";
@@ -33,14 +33,18 @@ describe("stubByName with a jurisdiction the local runtime cannot pin", () => {
     it("resolves the un-pinned sibling in development, warning once", () => {
         expect.assertions(2);
 
-        expect(stubByName(localRuntimeNamespace(), "registry", "eu", { WORKER_ENV: "development" })).toBe(stub);
+        recordRuntimeEnvironment({ WORKER_ENV: "development" });
+
+        expect(stubByName(localRuntimeNamespace(), "registry", "eu")).toBe(stub);
         expect(warn).toHaveBeenCalledTimes(1);
     });
 
     it("propagates the error when the worker is deployed", () => {
         expect.assertions(1);
 
-        expect(() => stubByName(localRuntimeNamespace(), "registry", "eu", { WORKER_ENV: "production" })).toThrow(WORKERD_ERROR);
+        recordRuntimeEnvironment({ WORKER_ENV: "production" });
+
+        expect(() => stubByName(localRuntimeNamespace(), "registry", "eu")).toThrow(WORKERD_ERROR);
     });
 
     it("still answers `undefined`, never the unrestricted binding, when the namespace has no `.jurisdiction()`", () => {
@@ -48,6 +52,8 @@ describe("stubByName with a jurisdiction the local runtime cannot pin", () => {
 
         const legacy = { get: () => stub, idFromName: (name: string) => name };
 
-        expect(stubByName(legacy, "registry", "eu", { WORKER_ENV: "development" })).toBeUndefined();
+        recordRuntimeEnvironment({ WORKER_ENV: "development" });
+
+        expect(stubByName(legacy, "registry", "eu")).toBeUndefined();
     });
 });
