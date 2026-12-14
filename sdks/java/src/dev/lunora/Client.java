@@ -694,6 +694,12 @@ public final class Client {
                             return handle;
                         }
 
+                        // A sender that closed this room during an earlier rejoin has left it on
+                        // this socket already.
+                        if (!whisperListeners.containsKey(topic)) {
+                            continue;
+                        }
+
                         whisperJoinAttempts.put(topic, new Object());
                         sender.send(buildWhisperSubscribeFrame(topic));
                     }

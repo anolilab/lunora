@@ -47,6 +47,7 @@ final class SocketSessionTest {
         refusalQueuedDuringAFailedAttachIsNotReplayed();
         failedRejoinKeepsAReattachOfTheSameSender();
         failedJoinRefusalReachesNoRetry();
+        roomClosedDuringAnEarlierRejoinIsNotRejoined();
     }
 
     /**
@@ -537,6 +538,36 @@ final class SocketSessionTest {
 
         check(client.online(), "the replacement attach must stay online");
         check(client.whisper("cursors", "hi"), "the replacement must still send");
+    }
+
+    /**
+     * A sender that closes a later room while an earlier one is rejoined has left that room: the
+     * attach must not join it again on the socket it was just left on.
+     */
+    private static void roomClosedDuringAnEarlierRejoinIsNotRejoined() {
+        Client client = new Client("https://app.example", null);
+        List<String> frames = new ArrayList<>();
+        Runnable[] closeSecond = {null};
+
+        client.clientId = "client-test";
+        client.whisperSubscribe("first", value -> {});
+        closeSecond[0] = client.whisperSubscribe("second", value -> {});
+        client.attachSocket(
+                frame -> {
+                    if (!"connect".equals(frame.get("type"))) {
+                        frames.add(frame.get("type") + " " + frame.get("topic"));
+                    }
+
+                    if ("whisper_subscribe".equals(frame.get("type"))
+                            && "first".equals(frame.get("topic"))) {
+                        closeSecond[0].run();
+                    }
+                },
+                null);
+
+        check(
+                frames.equals(List.of("whisper_subscribe first", "whisper_unsubscribe second")),
+                "a room closed during an earlier rejoin must not be rejoined, got " + frames);
     }
 
     /**
