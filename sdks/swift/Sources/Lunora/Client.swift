@@ -1629,13 +1629,6 @@ public final class LunoraClient {
         }
     }
 
-    /// Runs each whisper refusal handler, in order. Called without the client's lock.
-    private func deliverWhisperRefusal(_ handlers: [(LunoraSubscriptionError) -> Void], _ error: LunoraSubscriptionError) {
-        for handler in handlers {
-            handler(error)
-        }
-    }
-
     // MARK: - Inbound frames
 
     /// Applies one server frame and returns its type. Unknown types are ignored,
@@ -1892,12 +1885,8 @@ public final class LunoraClient {
                 return [subscriptions[id]?.onError, shapes[id]?.onError].compactMap { $0 }
             }
 
-            if id == nil {
-                deliverWhisperRefusal(handlers, error)
-            } else {
-                for handler in handlers {
-                    handler(error)
-                }
+            for handler in handlers {
+                handler(error)
             }
 
             return kind
