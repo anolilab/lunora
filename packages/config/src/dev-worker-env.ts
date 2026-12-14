@@ -19,6 +19,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 
+import { DEV_ENVIRONMENT_PATTERN } from "../../../shared/dev-environment";
 import type { WranglerConfig } from "./cloudflare/wrangler-config";
 // The concrete modules, not the `./cloudflare` barrel: that barrel pulls in
 // `assert-wrangler`, which imports `./log-badge` from this same package — a cycle
@@ -39,6 +40,15 @@ const DEV_WORKER_ENV_VAR = "WORKER_ENV";
 
 /** The value that flags a dev deployment. */
 const DEV_WORKER_ENV_VALUE = "development";
+
+/**
+ * Whether a dev-vars entry is a development marker: `WORKER_ENV` naming a dev or test environment.
+ *
+ * The tooling writes it to the dev-vars file the local worker reads, and that file is also what `lunora env push`
+ * uploads. A marker on a deployed worker turns on development-only behaviour there (mail capture, the dev payment
+ * provider, the local jurisdiction fallback), so nothing may ever push it.
+ */
+const isDevelopmentMarker = (key: string, value: string): boolean => key === DEV_WORKER_ENV_VAR && DEV_ENVIRONMENT_PATTERN.test(value.trim());
 
 /**
  * The `vars` block of whichever wrangler config the project has, for the active wrangler environment
@@ -98,4 +108,4 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
     info(`set ${DEV_WORKER_ENV_VAR}=${DEV_WORKER_ENV_VALUE} in ${file} so the dev worker runs in development mode`);
 };
 
-export { DEV_WORKER_ENV_VALUE, DEV_WORKER_ENV_VAR, ensureDevWorkerEnv };
+export { DEV_WORKER_ENV_VALUE, DEV_WORKER_ENV_VAR, ensureDevWorkerEnv, isDevelopmentMarker };

@@ -1,7 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { DEVELOPMENT_ONLY_SECRET_KEYS, inferLunoraBindings, resolveProjectTarget, resolveSchemaDirectory, secretSourcesFromBindings } from "@lunora/config";
+import {
+    DEVELOPMENT_ONLY_SECRET_KEYS,
+    inferLunoraBindings,
+    isDevelopmentMarker,
+    resolveProjectTarget,
+    resolveSchemaDirectory,
+    secretSourcesFromBindings,
+} from "@lunora/config";
 import {
     DEV_VARS_EXAMPLE_FILE,
     DEV_VARS_FILE,
@@ -142,15 +149,21 @@ const redact = (value: string): string => {
 
 const loadDevVariables = (devVariablesPath: string): Map<string, ParsedLine> => parseDevVariables(readDevVariablesRaw(devVariablesPath));
 
-/** The variables without development-only keys (the dev payment provider's signing secret): no deployed worker reads them. */
+/**
+ * Whether an entry stays on this machine: a development-only key (the dev payment provider's signing secret) that no
+ * deployed worker reads, or the development marker, which on a deployed worker would switch development-only behaviour on.
+ */
+const isLocalOnly = ({ key, value }: ParsedLine): boolean => DEVELOPMENT_ONLY_SECRET_KEYS.has(key) || isDevelopmentMarker(key, value);
+
+/** The variables without the entries that stay on this machine, which no deployed worker should be sent. */
 const withoutDevelopmentOnlyKeys = (map: Map<string, ParsedLine>, logger: Logger): Map<string, ParsedLine> => {
-    const localOnly = [...map.keys()].filter((key) => DEVELOPMENT_ONLY_SECRET_KEYS.has(key));
+    const localOnly = [...map.values()].filter((entry) => isLocalOnly(entry)).map((entry) => entry.key);
 
     if (localOnly.length > 0) {
         logger.info(`env push: skipping ${localOnly.join(", ")} (development only, never needed by a deployed worker)`);
     }
 
-    return new Map([...map].filter(([key]) => !DEVELOPMENT_ONLY_SECRET_KEYS.has(key)));
+    return new Map([...map].filter(([, entry]) => !isLocalOnly(entry)));
 };
 
 interface EnvContext {
@@ -538,7 +551,7 @@ const runEnvDiff = async (context: EnvContext): Promise<EnvCommandResult> => {
     }
 
     // A development-only key never goes to the worker (env push skips it), so it is not drift.
-    const localKeys = new Set([...loadDevVariables(devVariablesPath).keys()].filter((key) => !DEVELOPMENT_ONLY_SECRET_KEYS.has(key)));
+    const localKeys = new Set([...loadDevVariables(devVariablesPath).values()].filter((entry) => !isLocalOnly(entry)).map((entry) => entry.key));
     const remoteKeys = new Set(remote.names);
     const localOnly = [...localKeys].filter((key) => !remoteKeys.has(key)).toSorted((a, b) => a.localeCompare(b));
     const remoteOnly = remote.names.filter((name) => !localKeys.has(name));

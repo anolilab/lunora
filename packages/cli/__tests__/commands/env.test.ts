@@ -415,6 +415,49 @@ describe("lunora env", () => {
             expect(recorded.infos.join("\n")).toContain("LUNORA_DEV_PAYMENT_SECRET");
         });
 
+        it.each([
+            ['WORKER_ENV="development"', true],
+            ['WORKER_ENV="dev"', true],
+            ['WORKER_ENV="test"', true],
+            ['WORKER_ENV="production"', false],
+            ['WORKER_ENV="staging"', false],
+        ])("push never uploads a development marker, however it is spelled (%s)", async (line, skipped) => {
+            expect.assertions(3);
+
+            const { logger, recorded } = recordingLogger();
+
+            writeFileSync(join(workdir, ".dev.vars"), `REAL_KEY="a-real-value"\n${line}\n`, "utf8");
+
+            const { calls, spawner } = createRecordingSpawner();
+
+            const result = await runEnvCommand({ cwd: workdir, logger, spawner, subcommand: "push", yes: true });
+            const pushed = calls.map((call) => call.descriptor.args.slice(-3).join(" "));
+
+            expect(result.code).toBe(0);
+            expect(pushed.includes("secret put WORKER_ENV")).toBe(!skipped);
+            expect(recorded.infos.join("\n").includes("skipping WORKER_ENV")).toBe(skipped);
+        });
+
+        it("push --env sends a named environment's file without the development marker the tooling wrote into it", async () => {
+            expect.assertions(4);
+
+            const { logger } = recordingLogger();
+
+            writeFileSync(join(workdir, ".dev.vars.staging"), 'REAL_KEY="a-real-value"\nWORKER_ENV="development"\n', "utf8");
+
+            const { calls, spawner } = createRecordingSpawner();
+
+            const result = await runEnvCommand({ cwd: workdir, env: "staging", logger, spawner, subcommand: "push", yes: true });
+
+            expect(result.code).toBe(0);
+
+            const uploaded = calls.map((call) => call.descriptor.args.join(" "));
+
+            expect(uploaded).toHaveLength(1);
+            expect(uploaded.join("\n")).toContain("secret put REAL_KEY");
+            expect(uploaded.join("\n")).not.toContain("WORKER_ENV");
+        });
+
         it("push without --yes is refused", async () => {
             expect.assertions(3);
 
@@ -964,6 +1007,25 @@ describe("lunora env", () => {
             });
 
             expect(recorded.infos.join("\n")).not.toContain("LUNORA_DEV_PAYMENT_SECRET");
+        });
+
+        it("diff does not list the development marker as local drift to push", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, ".dev.vars"), 'WORKER_ENV="development"\n', "utf8");
+
+            const { logger, recorded } = recordingLogger();
+
+            await runEnvCommand({
+                cwd: workdir,
+                logger,
+                secretLister: async () => {
+                    return { names: [], ok: true };
+                },
+                subcommand: "diff",
+            });
+
+            expect(recorded.infos.join("\n")).not.toContain("WORKER_ENV");
         });
 
         it("diff --from-dev-vars suggests a push of the same bare file", async () => {

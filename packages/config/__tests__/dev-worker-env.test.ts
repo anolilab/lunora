@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ensureDevWorkerEnv } from "../src/dev-worker-env";
+import { ensureDevWorkerEnv, isDevelopmentMarker } from "../src/dev-worker-env";
 
 /** The marker line, with or without the quotes the writer puts around the value. */
 const MARKER = /^WORKER_ENV="?development"?$/mu;
@@ -105,5 +105,31 @@ describe("ensureDevWorkerEnv", () => {
         ensureDevWorkerEnv(root, info);
 
         expect(info).not.toHaveBeenCalled();
+    });
+});
+
+describe("isDevelopmentMarker", () => {
+    it.each([
+        ["WORKER_ENV", "development"],
+        ["WORKER_ENV", "dev"],
+        ["WORKER_ENV", "local"],
+        ["WORKER_ENV", " Development "],
+        ["WORKER_ENV", "test"],
+    ])("recognises %s=%s, which no deployed worker should be sent", (key, value) => {
+        expect.assertions(1);
+
+        expect(isDevelopmentMarker(key, value)).toBe(true);
+    });
+
+    it.each([
+        ["WORKER_ENV", "production"],
+        ["WORKER_ENV", "staging"],
+        ["WORKER_ENV", ""],
+        ["NODE_ENV", "development"],
+        ["AUTH_SECRET", "development"],
+    ])("leaves %s=%s alone", (key, value) => {
+        expect.assertions(1);
+
+        expect(isDevelopmentMarker(key, value)).toBe(false);
     });
 });

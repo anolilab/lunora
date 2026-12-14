@@ -1743,6 +1743,12 @@ const isCodegenDisabled: (value: string | undefined) => boolean;
 const isDevServerReady: (state: Pick<DevServerState, "readyAt"> | undefined) => boolean;
 ```
 
+### `isDevelopmentMarker` (const)
+
+```ts
+const isDevelopmentMarker: (key: string, value: string) => boolean;
+```
+
 ### `isInteractive` (const)
 
 ```ts
