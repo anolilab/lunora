@@ -471,6 +471,92 @@ describe("runDoctor", () => {
         expect(result.code).toBe(0);
     });
 
+    // What `lunora env doctor` checked, now part of the preflight: every finding is a warning, so the exit code only moves under --strict.
+    describe(".dev.vars against its example", () => {
+        const codesOf = async (options: { env?: string; strict?: boolean } = {}): Promise<{ code: number; codes: string[] }> => {
+            const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger, ...options });
+
+            return { code: result.code, codes: result.findings.map((finding) => finding.code).filter((code) => code.startsWith("dev-vars-")) };
+        };
+
+        beforeEach(() => {
+            seed(workdir, CLEAN_WRANGLER);
+        });
+
+        it("passes when .dev.vars covers the example with real values", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), 'AUTH_SECRET="replace-me"\nAUTH_URL="x"\n', "utf8");
+            // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+            writeFileSync(join(workdir, ".dev.vars"), 'AUTH_SECRET="a-real-secret-value"\nAUTH_URL="http://localhost:5173"\n', "utf8");
+
+            await expect(codesOf()).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-ok"] });
+        });
+
+        it("warns about a missing key and a placeholder value, and exits 1 only under --strict", async () => {
+            expect.assertions(3);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), 'AUTH_SECRET="replace-me"\nAUTH_URL="x"\n', "utf8");
+            // AUTH_URL missing entirely; AUTH_SECRET present but still a placeholder.
+            writeFileSync(join(workdir, ".dev.vars"), 'AUTH_SECRET="replace-me"\n', "utf8");
+
+            const lenient = await codesOf();
+
+            expect(lenient).toStrictEqual({ code: 0, codes: ["dev-vars-missing-key", "dev-vars-missing-secret"] });
+
+            const strict = await runDoctor({ cwd: workdir, logger: makeLogger().logger, strict: true });
+
+            expect(strict.code).toBe(1);
+            expect(strict.ok).toBe(false);
+        });
+
+        it("reports a placeholder on a key that is not secret-named, and a stray extra as info", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), 'LOG_LEVEL="replace-me"\n', "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), 'LOG_LEVEL="replace-me"\nSTRAY="x"\n', "utf8");
+
+            await expect(codesOf()).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-placeholder", "dev-vars-extra"] });
+        });
+
+        it("warns that .dev.vars is missing when the example lists keys, and stays quiet with no example", async () => {
+            expect.assertions(2);
+
+            await expect(codesOf()).resolves.toStrictEqual({ code: 0, codes: [] });
+
+            writeFileSync(join(workdir, ".dev.vars.example"), 'AUTH_SECRET="replace-me"\n', "utf8");
+
+            await expect(codesOf()).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-missing"] });
+        });
+
+        it("checks .dev.vars.<name> under --env, not the bare file", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), 'AUTH_URL="x"\n', "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), 'AUTH_URL="http://localhost:5173"\n', "utf8");
+
+            await expect(codesOf({ env: "staging" })).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-missing"] });
+
+            writeFileSync(join(workdir, ".dev.vars.staging"), 'AUTH_URL="https://staging.acme.dev"\n', "utf8");
+
+            await expect(codesOf({ env: "staging" })).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-ok"] });
+        });
+
+        it("does not call an empty optional key unfilled or missing, from the example marker or from env.optional", async () => {
+            expect.assertions(1);
+
+            writeFileSync(
+                join(workdir, ".dev.vars.example"),
+                ["# lunora:optional", "SOMETHING_PREVIOUS=", "", "OTHER_PREVIOUS=", "", "REAL_KEY=replace-me", ""].join("\n"),
+                "utf8",
+            );
+            writeFileSync(join(workdir, "lunora.config.ts"), "export default { env: { optional: ['OTHER_PREVIOUS'] } };\n", "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), ['SOMETHING_PREVIOUS=""', 'OTHER_PREVIOUS=""', 'REAL_KEY="real-value"', ""].join("\n"), "utf8");
+
+            await expect(codesOf()).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-ok"] });
+        });
+    });
+
     it("counts a .dev.vars LUNORA_ADMIN_TOKEN as set", async () => {
         expect.assertions(2);
 

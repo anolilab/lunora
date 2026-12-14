@@ -204,7 +204,7 @@ describe("planDevVariablesScaffold", () => {
                 devVarsExists: false,
                 // Neither key is in the registry, so neither is one Lunora can mint:
                 // a random value would be rejected by the provider at runtime AND
-                // would hide the gap from `lunora env doctor`.
+                // would hide the gap from `lunora doctor`.
                 exampleContent: 'OPENAI_API_KEY="<your-openai-api-key>"\nGITHUB_CLIENT_SECRET=""\nAUTH_SECRET="TODO"\n',
                 randomHex: fixedHex,
             }),
@@ -248,7 +248,7 @@ describe("planDevVariablesScaffold", () => {
         expect(plan.generatedKeys).toStrictEqual(["AUTH_SECRET"]);
         expect(plan.content).toContain('RESEND_API_KEY="<your-resend-api-key>"');
         expect(plan.content).toContain('STRIPE_SECRET_KEY="<your-stripe-secret-key>"');
-        // The provider placeholders remain detectable as unfilled by `lunora env doctor`.
+        // The provider placeholders remain detectable as unfilled by `lunora doctor`.
         expect(isPlaceholderValue("<your-resend-api-key>")).toBe(true);
     });
 

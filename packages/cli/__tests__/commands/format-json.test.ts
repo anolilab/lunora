@@ -142,27 +142,6 @@ describe("--format pretty|json is the one machine-readable flag", () => {
         expect(data?.keys).toStrictEqual(["A", "B"]);
     });
 
-    it("env doctor answers with the missing / placeholder / extra split", async () => {
-        expect.assertions(3);
-
-        writeFileSync(join(workdir, ".dev.vars.example"), "NEEDED=\n", "utf8");
-        writeFileSync(join(workdir, ".dev.vars"), 'OTHER="x"\n', "utf8");
-
-        const { code, document } = await runExecute<EnvOptions, EnvCommandData>(envExecute, {
-            argument: ["doctor"],
-            commandName: "env",
-            cwd: workdir,
-            options: { format: "json" },
-        });
-
-        expect(code).toBe(1);
-
-        const data = document?.data as { missing: string[]; ok: boolean } | undefined;
-
-        expect(data?.missing).toStrictEqual(["NEEDED"]);
-        expect(data?.ok).toBe(false);
-    });
-
     it("seed --dry-run carries the generated rows as an array instead of an NDJSON stream", async () => {
         expect.assertions(4);
 

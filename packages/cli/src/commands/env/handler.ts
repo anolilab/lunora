@@ -11,7 +11,6 @@ import {
     secretSourcesFromBindings,
 } from "@lunora/config";
 import {
-    DEV_VARS_EXAMPLE_FILE,
     DEV_VARS_FILE,
     DEV_VARS_KEY_PATTERN,
     generateSecretValue,
@@ -40,7 +39,7 @@ import { listRemoteSecrets } from "../../util/wrangler-secrets";
 import { resolveRequiredSecretKeys } from "../deploy/secrets";
 import type { EnvOptions } from "./index";
 
-type EnvSubcommand = "diff" | "doctor" | "generate" | "get" | "list" | "push" | "set" | "unset";
+type EnvSubcommand = "diff" | "generate" | "get" | "list" | "push" | "set" | "unset";
 
 interface EnvCommandOptions {
     cwd?: string;
@@ -103,7 +102,6 @@ interface EnvCommandOptions {
  */
 type EnvCommandData =
     | { both: string[]; localOnly: string[]; missingRequired: string[]; remoteOnly: string[]; subcommand: "diff" }
-    | { extra: string[]; missing: string[]; ok: boolean; placeholders: string[]; subcommand: "doctor" }
     | { file: string; keys: string[]; subcommand: "list" }
     | { key: string; removed: boolean; subcommand: "unset" }
     | { key: string; subcommand: "set" }
@@ -506,7 +504,7 @@ const runEnvPush = async (context: EnvContext): Promise<EnvCommandResult> => {
     if (placeholders.length > 0) {
         logger.error(
             `env push: refusing to upload placeholder value(s) for ${placeholders.join(", ")} in ${devVariablesFile} — ` +
-                `run \`lunora env doctor${environmentFlag}\` to review, and \`lunora env generate --set${environmentFlag}\` (or \`lunora env set${environmentFlag} <KEY> <VALUE>\`) ` +
+                `run \`lunora doctor${environmentFlag}\` to review, and \`lunora env generate --set${environmentFlag}\` (or \`lunora env set${environmentFlag} <KEY> <VALUE>\`) ` +
                 `to fill them, then ${rerun}.`,
         );
 
@@ -712,67 +710,6 @@ const runEnvDiff = async (context: EnvContext): Promise<EnvCommandResult> => {
 };
 
 /**
- * Validate `.dev.vars` against `.dev.vars.example`: report keys the example lists
- * but the file lacks (error), keys whose values still look like placeholders
- * (error), and keys present locally but absent from the example (info). Exits
- * non-zero when anything is actionable, so it can gate CI / a pre-dev check.
- */
-const runEnvDoctor = (context: EnvContext): EnvCommandResult => {
-    const { cwd, devVariablesFile, devVariablesPath, environment, logger } = context;
-    const examplePath = join(cwd, DEV_VARS_EXAMPLE_FILE);
-
-    if (!existsSync(examplePath)) {
-        logger.info(`env doctor: no ${DEV_VARS_EXAMPLE_FILE} to check against — nothing to validate.`);
-
-        return { code: 0, data: { extra: [], missing: [], ok: true, placeholders: [], subcommand: "doctor" }, descriptors: [] };
-    }
-
-    const exampleKeys = parseDevVariableEntries(readFileSync(examplePath, "utf8")).map((entry) => entry.key);
-    const current = loadDevVariables(devVariablesPath);
-
-    if (!existsSync(devVariablesPath)) {
-        logger.error(
-            environment === undefined
-                ? `env doctor: ${DEV_VARS_FILE} is missing. Run \`lunora dev\` to scaffold it, or \`lunora env set <KEY> <VALUE>\`.`
-                : `env doctor: ${devVariablesFile} is missing. Create it with \`lunora env set --env ${environment} <KEY> <VALUE>\`.`,
-        );
-        logger.info(`expected (from ${DEV_VARS_EXAMPLE_FILE}): ${exampleKeys.join(", ")}`);
-
-        return { code: EXIT_CODE.NOT_FOUND, descriptors: [] };
-    }
-
-    const { optional } = appSecrets(context);
-    // An optional key may be left out or empty: it is the app's say, in the example or `env.optional`, that nothing needs it.
-    const missing = exampleKeys.filter((key) => !current.has(key) && !optional.has(key));
-    const placeholders = [...current.values()].filter((entry) => isUnfilledValue(entry.key, entry.value, optional)).map((entry) => entry.key);
-    const exampleKeySet = new Set(exampleKeys);
-    const extra = [...current.keys()].filter((key) => !exampleKeySet.has(key));
-
-    for (const key of missing) {
-        logger.error(`missing: ${key} is in ${DEV_VARS_EXAMPLE_FILE} but not ${devVariablesFile}`);
-    }
-
-    for (const key of placeholders) {
-        logger.error(`unset: ${key} still has a placeholder value`);
-    }
-
-    for (const key of extra) {
-        logger.info(`extra: ${key} is set locally but not listed in ${DEV_VARS_EXAMPLE_FILE}`);
-    }
-
-    const ok = missing.length === 0 && placeholders.length === 0;
-    const data: EnvCommandData = { extra, missing, ok, placeholders, subcommand: "doctor" };
-
-    if (ok) {
-        logger.success(`env doctor: ${devVariablesFile} looks good (${String(current.size)} var(s)).`);
-
-        return { code: 0, data, descriptors: [] };
-    }
-
-    return { code: 1, data, descriptors: [] };
-};
-
-/**
  * Resolve the project's mintable secret keys (no explicit key given): the
  * locally-generatable secrets the project requires (core `LUNORA_ADMIN_TOKEN` +
  * the secret-typed vars of its installed `@lunora/*` packages), plus any
@@ -799,7 +736,7 @@ const resolveMintableKeys = async (context: EnvContext): Promise<string[]> => {
  * A minted value REPLACES whatever is there, and the old one is gone — every
  * session, signed URL and admin bearer issued under it stops verifying. With no
  * explicit key `env generate` unions the required secrets with every mintable key
- * already in `.dev.vars`, which is how "fill in the placeholders `env doctor`
+ * already in `.dev.vars`, which is how "fill in the placeholders `lunora doctor`
  * complained about" rotated live credentials nobody asked it to touch.
  */
 const partitionMintable = (
@@ -919,9 +856,6 @@ const dispatchEnvSubcommand = async (context: EnvContext): Promise<EnvCommandRes
         case "diff": {
             return runEnvDiff(context);
         }
-        case "doctor": {
-            return runEnvDoctor(context);
-        }
         case "generate": {
             return runEnvGenerate(context);
         }
@@ -982,7 +916,7 @@ const runEnvCommand = async (options: EnvCommandOptions): Promise<EnvCommandResu
     return dispatchEnvSubcommand(context);
 };
 
-const ENV_SUBCOMMANDS: ReadonlySet<string> = new Set(["diff", "doctor", "generate", "get", "list", "push", "set", "unset"]);
+const ENV_SUBCOMMANDS: ReadonlySet<string> = new Set(["diff", "generate", "get", "list", "push", "set", "unset"]);
 
 /** Narrow a raw argument to a known {@link EnvSubcommand}. */
 const isEnvSubcommand = (value: unknown): value is EnvSubcommand => typeof value === "string" && ENV_SUBCOMMANDS.has(value);
@@ -992,7 +926,7 @@ const execute: CommandHandler<EnvOptions> = defineHandler<EnvOptions, EnvCommand
     const sub = argument[0];
 
     if (!isEnvSubcommand(sub)) {
-        const message = `env: unknown subcommand "${sub ?? ""}" — expected list | get | set | unset | push | diff | doctor | generate`;
+        const message = `env: unknown subcommand "${sub ?? ""}" — expected list | get | set | unset | push | diff | generate`;
 
         logger.error(message);
 

@@ -363,7 +363,7 @@ const PACKAGE_SECRETS_REGISTRY: Readonly<Record<string, ReadonlyArray<SecretEntr
  * secret-LOOKING key nothing here declares (`OPENAI_API_KEY`, a project's own
  * `*_CLIENT_SECRET`) is provider-issued as far as Lunora knows: minting for it
  * writes a value the provider rejects at runtime and hides the gap from
- * `lunora env doctor`, whose job is to report it as unfilled.
+ * `lunora doctor`, whose job is to report it as unfilled.
  */
 const MINTABLE_SECRET_KEYS: ReadonlySet<string> = new Set([
     ...EXTRA_MINTABLE_SECRET_KEYS,

@@ -98,7 +98,7 @@ const MARKER_ENDS_ALPHANUMERIC = /[a-z0-9]$/u;
  * Whether an (already-unquoted) value looks like a fill-me-in placeholder —
  * empty, angle-bracketed, or containing a known marker — rather than a real
  * value. Used both when scaffolding (which values to regenerate) and by
- * `lunora env doctor` (which set values are still unfilled).
+ * `lunora doctor` (which set values are still unfilled).
  */
 const isPlaceholderValue = (value: string): boolean => {
     const normalised = value.trim().toLowerCase();
@@ -145,7 +145,7 @@ const DEFAULT_MINTABLE_KEYS: ReadonlySet<string> = new Set([...MINTABLE_SECRET_K
  * `GITHUB_CLIENT_SECRET`, a project's own `*_TOKEN`) is provider-issued as far
  * as Lunora knows, so minting for it would write a value the provider rejects at
  * runtime — over the developer's own half-filled `.dev.vars` — and hide the gap
- * from `lunora env doctor`, whose job is to report it as unfilled.
+ * from `lunora doctor`, whose job is to report it as unfilled.
  */
 const isMintableSecretKey = (key: string, value: string, mintable: ReadonlySet<string> = DEFAULT_MINTABLE_KEYS): boolean =>
     key === SHARD_RELAY_SECRET_KEY ? mintable.has(key) && (value.trim() === "" || value === SHARD_RELAY_HOST_PLACEHOLDER) : mintable.has(key);
@@ -161,7 +161,7 @@ const isMintableSecretKey = (key: string, value: string, mintable: ReadonlySet<s
  * provider-issued placeholders (e.g. `RESEND_API_KEY`, `STRIPE_SECRET_KEY`) and
  * every key outside the registry (`OPENAI_API_KEY`, a project's own
  * `*_CLIENT_SECRET`) are left verbatim so they stay detectable as unfilled by
- * `lunora env doctor` — minting a random value for one would be actively wrong
+ * `lunora doctor` — minting a random value for one would be actively wrong
  * (the provider would reject it) and would hide the misconfiguration.
  */
 const generatedSecretFor = (key: string, value: string, randomHex: (bytes: number) => string, mintable: ReadonlySet<string>): string | undefined =>
@@ -1141,7 +1141,7 @@ interface DevSecretsFillPlan {
  * freshly generated value, so a `lunora add`-scaffolded `.dev.vars` (which
  * writes each secret blank) becomes usable on `lunora dev` / `vite dev` without
  * the user running `openssl` by hand. A provider-issued key (`OPENAI_API_KEY`,
- * `STRIPE_SECRET_KEY`) is left verbatim so `lunora env doctor` can still report
+ * `STRIPE_SECRET_KEY`) is left verbatim so `lunora doctor` can still report
  * it as unfilled. Second, any {@link CORE_SECRETS} key absent from
  * the file is appended (generated) — notably `LUNORA_ADMIN_TOKEN`, which the
  * local Studio needs to call the worker's admin gate in dev (without it the
