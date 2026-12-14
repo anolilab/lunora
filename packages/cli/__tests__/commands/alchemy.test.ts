@@ -81,6 +81,9 @@ describe("lunora alchemy init", () => {
         ["there is no wrangler config", {}],
         ["the config does not parse", { "wrangler.jsonc": "{ not json" }],
         ["the Worker has no main entry", { "wrangler.jsonc": JSON.stringify({ name: "app" }) }],
+        ["the Worker's main is null", { "wrangler.jsonc": JSON.stringify({ main: null, name: "app" }) }],
+        ["the Worker's main is empty", { "wrangler.jsonc": JSON.stringify({ main: "", name: "app" }) }],
+        ["the Worker's main is not a string", { "wrangler.jsonc": JSON.stringify({ main: 7, name: "app" }) }],
     ])("refuses when %s, and writes nothing", (_name, files) => {
         expect.assertions(2);
 
