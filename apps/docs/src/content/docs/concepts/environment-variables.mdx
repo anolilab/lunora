@@ -126,6 +126,9 @@ Or push everything from your local `.dev.vars` at once:
 lunora env push --yes
 ```
 
+With `CLOUDFLARE_ENV` set, `lunora env push` needs `--env` too: wrangler would otherwise send the bare
+`.dev.vars` to that environment's Worker, so the push refuses and names the flag to pass.
+
 It skips development-only keys, such as the
 [dev payment provider](/docs/packages/payment/dev)'s signing secret: no deployed
 Worker reads them, so `lunora deploy` never requires them either.

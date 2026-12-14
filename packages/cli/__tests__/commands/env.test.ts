@@ -1210,6 +1210,44 @@ describe("lunora env", () => {
         });
 
         // The deploy gate enforces a development-only name that wrangler lists, so the push has to be able to upload it.
+        // `wrangler secret put` follows CLOUDFLARE_ENV, so the bare `.dev.vars` would reach a Worker nobody named.
+        it("push refuses when CLOUDFLARE_ENV is set and no --env names the target", async () => {
+            expect.assertions(3);
+
+            writeFileSync(join(workdir, ".dev.vars"), 'REAL_KEY="real-value"\n', "utf8");
+            vi.stubEnv("CLOUDFLARE_ENV", "production");
+
+            try {
+                const { logger, recorded } = recordingLogger();
+                const { calls, spawner } = createRecordingSpawner();
+                const result = await runEnvCommand({ cwd: workdir, logger, spawner, subcommand: "push", yes: true });
+
+                expect(result.code).toBe(EXIT_CODE.USAGE);
+                expect(calls).toHaveLength(0);
+                expect(recorded.errors.join("\n")).toContain("Pass --env production");
+            } finally {
+                vi.unstubAllEnvs();
+            }
+        });
+
+        it("push goes ahead under CLOUDFLARE_ENV when --env names the target", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, ".dev.vars.production"), 'REAL_KEY="real-value"\n', "utf8");
+            vi.stubEnv("CLOUDFLARE_ENV", "production");
+
+            try {
+                const { logger } = recordingLogger();
+                const { calls, spawner } = createRecordingSpawner();
+                const result = await runEnvCommand({ cwd: workdir, env: "production", logger, spawner, subcommand: "push", yes: true });
+
+                expect(result.code).toBe(0);
+                expect(calls).toHaveLength(1);
+            } finally {
+                vi.unstubAllEnvs();
+            }
+        });
+
         it("push uploads a development-only name that wrangler lists in secrets.required", async () => {
             expect.assertions(2);
 
