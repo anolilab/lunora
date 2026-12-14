@@ -409,6 +409,23 @@ describe("wranglerToAlchemy", () => {
             expect(wranglerToAlchemy(WITH_RESOURCES).unsupported).toContain("send_email");
         });
 
+        // The app already has that database's id; a lookup by a guessed name could hand back another one to paste over it.
+        it("returns no id for a database that has a real id but no name", () => {
+            expect.assertions(2);
+
+            const config = { ...BASE, d1_databases: [{ binding: "DB", database_id: "3f2c9a1e-8b47-4d65-9a1b-6c0e5d7f2a10" }] } as WranglerConfigShape;
+            const { source, unsupported } = wranglerToAlchemy(config, { resourcesOnly: true });
+
+            expect(source).toContain("return {};");
+            expect(unsupported.join(" ")).toContain("has a database_id but no database_name");
+        });
+
+        it("warns that the two shapes share state, so one is used per stage", () => {
+            expect.assertions(1);
+
+            expect(wranglerToAlchemy(WITH_RESOURCES, { resourcesOnly: true }).source).toContain("Use one shape per stage");
+        });
+
         it("still reports a named environment, whose resources are not translated in either shape", () => {
             expect.assertions(1);
 

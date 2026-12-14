@@ -468,43 +468,75 @@ const authBasePaths = (scannedFiles: ReadonlySet<string>): string[] => {
     return found.size === 0 ? [DEFAULT_AUTH_BASE_PATH] : [...found].toSorted((a, b) => a.localeCompare(b));
 };
 
-/** `secret: env.NAME` or `baseURL: this.env.NAME`: an auth option read straight from the Worker's env. */
-const AUTH_ENV_OPTION = /\b(secret|baseURL):\s*(?:[\w$]+\.)*env\.([A-Za-z_]\w*)\b/gu;
+/** An object property named `secret` or `baseURL`, whatever its value. */
+const AUTH_OPTION_PROPERTY = /(?<![\w$.])(secret|baseURL)\s*:/gu;
+
+/**
+ * The same property read straight from the Worker's env: `secret: env.NAME` or `baseURL: this.env.NAME`, ended by `,`, `}` or the line,
+ * so `env.A ?? env.B`, `env.A.trim()` and the like do not count as a plain read of `A`.
+ */
+const AUTH_ENV_OPTION = /(?<![\w$.])(secret|baseURL)\s*:\s*(?:[\w$]+\.)*env\.([A-Za-z_]\w*)[ \t]*(?=[,}\r\n]|$)/gu;
 
 /** Cheap pre-filter for {@link AUTH_ENV_OPTION} and the registry's own names. */
 const AUTH_ENV_HINT = /secret:|baseURL:|AUTH_SECRET|AUTH_URL/u;
+
+/** A call to `createAuth`, without which a file's `secret:` is not evidence about the auth. */
+const CREATE_AUTH_CALL = /\bcreateAuth\s*[(<]/u;
 
 interface AuthEnvKeys {
     secret?: string;
     url?: string;
 }
 
-/** The env names `secret:` and `baseURL:` read in a file that imports `@lunora/auth`, added to `found`. */
-const collectAuthEnvOptions = (source: string, found: { baseURL: Set<string>; secret: Set<string> }): void => {
-    if (!AUTH_IMPORT.test(source)) {
-        return;
-    }
+/** What the files that call `createAuth` say about one option: how many properties name it, and the env names read directly. */
+interface AuthOptionEvidence {
+    names: string[];
+    properties: number;
+}
 
-    for (const [, option, name] of source.matchAll(AUTH_ENV_OPTION)) {
-        found[option === "secret" ? "secret" : "baseURL"].add(name ?? "");
-    }
+/** What one file that imports `@lunora/auth` and calls `createAuth` says about `secret` and `baseURL`; nothing for any other file. */
+const authOptionEvidence = (source: string): Record<"baseURL" | "secret", AuthOptionEvidence> => {
+    const properties = AUTH_IMPORT.test(source) && CREATE_AUTH_CALL.test(source) ? [...source.matchAll(AUTH_OPTION_PROPERTY)] : [];
+    const reads = properties.length === 0 ? [] : [...source.matchAll(AUTH_ENV_OPTION)];
+    const of = (option: string): AuthOptionEvidence => {
+        return {
+            names: reads.filter((read) => read[1] === option).map((read) => read[2] ?? ""),
+            properties: properties.filter(([, property]) => property === option).length,
+        };
+    };
+
+    return { baseURL: of("baseURL"), secret: of("secret") };
+};
+
+/** Every file's evidence for one option, together. */
+const mergedEvidence = (all: ReadonlyArray<Record<"baseURL" | "secret", AuthOptionEvidence>>, option: "baseURL" | "secret"): AuthOptionEvidence => {
+    return { names: all.flatMap((evidence) => evidence[option].names), properties: all.reduce((total, evidence) => total + evidence[option].properties, 0) };
+};
+
+/** The one name an option reads, or `undefined` when a property of that name is not a plain `env.NAME`, or the names differ. */
+const soleEnvName = (evidence: AuthOptionEvidence): string | undefined => {
+    const [name] = evidence.names;
+
+    return name !== undefined && evidence.properties === evidence.names.length && evidence.names.every((other) => other === name) ? name : undefined;
 };
 
 /**
  * The env names the app hands `createAuth` as `secret` and `baseURL`, when they differ from the registry's `AUTH_SECRET` and
  * `AUTH_URL`: an app that passes `env.BETTER_AUTH_SECRET` never reads `AUTH_SECRET`, so the deploy gate must ask for the key it does read.
  *
- * Fails closed, since a wrong substitution drops a key the app needs: a name counts only when every `secret:` (or `baseURL:`)
- * in a file that imports `@lunora/auth` names the same one, and no scanned file mentions the registry's own name. Two names,
- * a computed value, an option set in a file this scan does not read, or `AUTH_SECRET` still referenced anywhere leaves the
- * registry's key in place.
+ * Fails closed, since a wrong substitution drops a key the app needs and may mint another: every `secret:` (or `baseURL:`)
+ * property in the files that import `@lunora/auth` and call `createAuth` must be a plain `env.NAME` read of the same name, and
+ * no scanned file may mention the registry's own name. Two names, a computed or defaulted value, an option set in a file this
+ * scan does not read, or `AUTH_SECRET` still referenced anywhere keeps the registry's key. The scan reads properties, not calls,
+ * so an unrelated `secret:` in such a file counts against the substitution rather than for it. `baseURL` is trusted only once
+ * `secret` resolved, since a file that reads its auth secret plainly is one whose options this scan understands.
  */
 const authEnvKeys = (scannedFiles: ReadonlySet<string>, usesAuth: boolean): AuthEnvKeys => {
     if (!usesAuth) {
         return {};
     }
 
-    const found = { baseURL: new Set<string>(), secret: new Set<string>() };
+    const evidence: Record<"baseURL" | "secret", AuthOptionEvidence>[] = [];
     let mentionsSecret = false;
     let mentionsUrl = false;
 
@@ -516,12 +548,13 @@ const authEnvKeys = (scannedFiles: ReadonlySet<string>, usesAuth: boolean): Auth
 
             mentionsSecret ||= AUTH_SECRET_MENTION.test(source);
             mentionsUrl ||= AUTH_URL_MENTION.test(source);
-            collectAuthEnvOptions(source, found);
+            evidence.push(authOptionEvidence(source));
         }
     }
 
-    const [secret] = found.secret.size === 1 && !mentionsSecret ? found.secret : [];
-    const [url] = found.baseURL.size === 1 && !mentionsUrl ? found.baseURL : [];
+    const secretName = soleEnvName(mergedEvidence(evidence, "secret"));
+    const secret = mentionsSecret ? undefined : secretName;
+    const url = secretName === undefined || mentionsUrl ? undefined : soleEnvName(mergedEvidence(evidence, "baseURL"));
 
     return { ...(secret === undefined ? {} : { secret }), ...(url === undefined ? {} : { url }) };
 };

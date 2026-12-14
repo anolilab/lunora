@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -540,6 +540,23 @@ describe("runDoctor", () => {
             writeFileSync(join(workdir, ".dev.vars.staging"), 'AUTH_URL="https://staging.acme.dev"\n', "utf8");
 
             await expect(codesOf({ env: "staging" })).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-ok"] });
+        });
+
+        // `--fix` writes the bare `.dev.vars`, so with `--env` the report would check one file while the fix changed another.
+        it("refuses --fix together with --env, before writing anything", async () => {
+            expect.assertions(3);
+
+            writeFileSync(join(workdir, ".dev.vars"), 'OTHER="x"\n', "utf8");
+
+            const { code } = await runExecute<DoctorOptions, DoctorData>(execute, {
+                commandName: "doctor",
+                cwd: workdir,
+                options: { env: "staging", fix: true },
+            });
+
+            expect(code).toBe(2);
+            expect(readFileSync(join(workdir, ".dev.vars"), "utf8")).toBe('OTHER="x"\n');
+            expect(existsSync(join(workdir, ".dev.vars.staging"))).toBe(false);
         });
 
         it("does not call an empty optional key unfilled or missing, from the example marker or from env.optional", async () => {

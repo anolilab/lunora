@@ -249,6 +249,16 @@ const jurisdictionProp = (jurisdiction: unknown, resource: string): string => {
     return `, jurisdiction: ${literal(jurisdiction)}`;
 };
 
+/**
+ * How a D1 entry names its database. `guessed` is a real id with no name: adoption would look the database up by the binding name,
+ * so the id Alchemy returned could name another one.
+ */
+const d1Naming = (d1: { binding?: string; database_id?: unknown; database_name?: string }): { guessed: boolean; named: boolean } => {
+    const named = d1.database_name !== undefined && d1.database_name !== "";
+
+    return { guessed: !named && D1_DATABASE_ID.test(String(d1.database_id)) && d1.binding !== undefined, named };
+};
+
 /** D1, R2, KV, Queue producers and Vectorize: declared by physical name so `read` adopts an existing one. */
 const emitProvisioned = (config: WranglerConfigShape, out: Emission): Map<string, string> => {
     const queueConsts = new Map<string, string>();
@@ -279,9 +289,9 @@ const emitProvisioned = (config: WranglerConfigShape, out: Emission): Map<string
         // Adoption matches the physical name, which wrangler only records here as `database_name`. Without it (or with a
         // blank one) the binding name stands in, and a database named differently would be created next to the real one
         // or the wrong one adopted.
-        const named = d1.database_name !== undefined && d1.database_name !== "";
+        const { guessed, named } = d1Naming(d1);
 
-        if (!named && D1_DATABASE_ID.test(String(d1.database_id)) && d1.binding !== undefined) {
+        if (guessed) {
             // `JSON.stringify` keeps a hand-edited multiline binding on one line, since this lands in the eject README.
             out.unsupported.push(
                 `d1_databases ${JSON.stringify(d1.binding)} (has a database_id but no database_name, so Alchemy would look for a database named ${JSON.stringify(d1.binding)})`,
@@ -293,7 +303,8 @@ const emitProvisioned = (config: WranglerConfigShape, out: Emission): Map<string
             "D1.Database",
             `{ name: ${literal(named ? d1.database_name : d1.binding)}${jurisdictionProp(d1.jurisdiction, `d1_databases ${JSON.stringify(d1.binding ?? "")}`)} }`,
             undefined,
-            "databaseId",
+            // The app already has this database's id, so there is none to paste back, and a guessed one must not replace it.
+            guessed ? undefined : "databaseId",
         );
     }
 
@@ -574,6 +585,8 @@ const resourcesOnlySource = (workerName: string, out: Emission): string =>
         "// Provision with Alchemy 2 (pinned: alchemy@2.0.0-beta.88, @alchemy.run/cloudflare@2.0.0-beta.88, effect@4.2.0):",
         "//   CLOUDFLARE_ACCOUNT_ID=… CLOUDFLARE_API_TOKEN=… npx alchemy deploy alchemy.run.ts --stage production",
         "// Paste the ids it prints into wrangler.jsonc (a D1 `database_id`, a KV `id`), then run `lunora deploy` as usual.",
+        "// Use one shape per stage: this program shares its stack name and state with the full one, so running it where the full",
+        "// program was deployed plans the Worker's deletion.",
         "// State is kept locally in .alchemy/ (localState); swap in Cloudflare.state() to keep it in your account.",
         "// Existing resources are adopted by name, never re-created (see AdoptPolicy.adopt below).",
         "",

@@ -2774,11 +2774,40 @@ describe("the auth keys an app reads", () => {
         expect(mintableSecretKeysFor(sources).has("BETTER_AUTH_SECRET") && !mintableSecretKeysFor(sources).has("AUTH_SECRET")).toBe(true);
     });
 
+    // The secret is plain, but an unrelated `baseURL` in the same file means the URL is not the auth's alone.
+    it("keeps AUTH_URL when another baseURL in the file reads a different name", async () => {
+        expect.assertions(1);
+
+        auth(
+            [
+                "const options = (env: Env) => ({ secret: env.BETTER_AUTH_SECRET, baseURL: env.BETTER_AUTH_URL });",
+                "const client = (env: Env) => ({ baseURL: env.API_URL });",
+                "export const make = (env: Env) => createAuth({ ...options(env) });",
+            ].join("\n"),
+        );
+
+        await expect(authKeys()).resolves.toStrictEqual(["BETTER_AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    it("keeps both registry names when the file does not call createAuth, whatever else it reads", async () => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(root, "lunora", "auth.ts"),
+            'import { handleAuthRequest } from "@lunora/auth";\nexport const x = [handleAuthRequest, { secret: env.SOMETHING_ELSE, baseURL: env.API_URL }];\n',
+            "utf8",
+        );
+
+        await expect(authKeys()).resolves.toStrictEqual(["AUTH_SECRET", "AUTH_URL"]);
+    });
+
     // A wrong substitution drops a key the app needs, so anything ambiguous keeps the registry's name.
     it.each([
         ["two different names", "const a = { secret: env.ONE_SECRET }; const b = { secret: env.TWO_SECRET };"],
         ["a computed value", "const a = { secret: getSecret(env) };"],
         ["no secret option at all", "export const make = () => createAuth({});"],
+        ["a defaulted value, whose first read is not the whole value", "const a = { secret: env.NEXT_AUTH_SECRET ?? env.CURRENT_AUTH_SECRET };"],
+        ["one plain read beside a computed one", "const a = { secret: env.ONE_SECRET }; const b = { secret: getSecret(env) };"],
         ["the registry's own name referenced elsewhere", "const a = { secret: env.OTHER_SECRET }; const legacy = env.AUTH_SECRET;"],
     ])("keeps AUTH_SECRET for %s", async (_name, body) => {
         expect.assertions(1);

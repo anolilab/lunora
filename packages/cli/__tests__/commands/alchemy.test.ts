@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -110,6 +110,41 @@ describe("lunora alchemy init", () => {
         expect(runAlchemyInit({ cwd: root, logger, out: "infra/stack/alchemy.run.ts" }).code).toBe(0);
         expect(existsSync(join(root, "infra", "stack", "alchemy.run.ts"))).toBe(true);
         expect(runAlchemyInit({ cwd: root, logger, out: "../elsewhere.ts" }).code).toBe(EXIT_CODE.USAGE);
+    });
+
+    // The path check is lexical, so a link in a parent folder or at the file would carry the write into another project.
+    it("refuses an output folder that is a link to a directory outside the project", () => {
+        expect.assertions(3);
+
+        const sibling = mkdtempSync(join(tmpdir(), "lunora-alchemy-sibling-"));
+
+        try {
+            writeFileSync(join(root, "wrangler.jsonc"), WRANGLER, "utf8");
+            symlinkSync(sibling, join(root, "infra"));
+
+            expect(runAlchemyInit({ cwd: root, force: true, logger, out: "infra/alchemy.run.ts" }).code).toBe(EXIT_CODE.USAGE);
+            expect(existsSync(join(sibling, "alchemy.run.ts"))).toBe(false);
+            expect(lines.errors.join("\n")).toContain("outside the project through a link");
+        } finally {
+            rmSync(sibling, { force: true, recursive: true });
+        }
+    });
+
+    it("does not replace a link at the output path, even with --force", () => {
+        expect.assertions(2);
+
+        const sibling = mkdtempSync(join(tmpdir(), "lunora-alchemy-target-"));
+
+        try {
+            writeFileSync(join(root, "wrangler.jsonc"), WRANGLER, "utf8");
+            writeFileSync(join(sibling, "other.ts"), "// theirs\n", "utf8");
+            symlinkSync(join(sibling, "other.ts"), join(root, "alchemy.run.ts"));
+
+            expect(runAlchemyInit({ cwd: root, force: true, logger }).code).toBe(EXIT_CODE.USAGE);
+            expect(readFileSync(join(sibling, "other.ts"), "utf8")).toBe("// theirs\n");
+        } finally {
+            rmSync(sibling, { force: true, recursive: true });
+        }
     });
 
     it("stops on a malformed jurisdiction instead of writing a program for the wrong one", () => {
