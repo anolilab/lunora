@@ -530,6 +530,39 @@ const fetchRemoteSecretNames = (context: EnvContext): Promise<ListRemoteSecretsR
 };
 
 /**
+ * A secret's value cannot be read back, so `env diff` cannot tell what is deployed. A CLI from before development markers
+ * were kept out of `env push` could have uploaded one, and a marker on a deployed worker turns development-only behaviour
+ * on. When the deployment has such a variable and the file has no deliberate value for it, say what to check. `env set` and
+ * `env unset` only edit the local file, so the way to replace the deployed value is to set it there and push.
+ */
+const warnUncheckedMarkers = ({
+    devVariablesFile,
+    localKeys,
+    logger,
+    pushHint,
+    remoteKeys,
+}: {
+    devVariablesFile: string;
+    localKeys: ReadonlySet<string>;
+    logger: Logger;
+    pushHint: string;
+    remoteKeys: ReadonlySet<string>;
+}): void => {
+    const unchecked = DEV_ENVIRONMENT_VARS.filter((name) => remoteKeys.has(name) && !localKeys.has(name));
+
+    if (unchecked.length === 0) {
+        return;
+    }
+
+    const single = unchecked.length === 1;
+
+    logger.warn(
+        `${unchecked.join(", ")} ${single ? "is a secret" : "are secrets"} on the deployment, and a secret's value cannot be read back, so this command cannot check whether it is a development marker an earlier version of this CLI uploaded. ` +
+            `If it is, set ${single ? "it" : "each"} to the value you want in ${devVariablesFile} (WORKER_ENV=production, for example) and run \`${pushHint}\` to replace the deployed value.`,
+    );
+};
+
+/**
  * Compare local `.dev.vars` keys against the deployed Worker's secret names:
  * keys only-local (need a `push`), only-remote (in Cloudflare but not local),
  * and in both. Informational — always exits 0.
@@ -555,7 +588,9 @@ const runEnvDiff = async (context: EnvContext): Promise<EnvCommandResult> => {
     // `push --from-dev-vars` refuses a key deploy generates, so the dev value is never the hint for one.
     const generated = context.options.fromDevVars === true ? await resolveMintableKeySet(context) : new Set<string>();
 
-    const pushHint = `lunora env push --yes${environmentFlag}${context.options.fromDevVars === true ? " --from-dev-vars" : ""}`;
+    // The same flags the diff ran with, so the printed push reads the file the diff read and targets the scope it checked.
+    const scopeFlags = `${context.options.fromDevVars === true ? " --from-dev-vars" : ""}${context.options.temporary === true ? " --temporary" : ""}`;
+    const pushHint = `lunora env push --yes${environmentFlag}${scopeFlags}`;
 
     for (const key of localOnly) {
         logger.info(
@@ -571,18 +606,7 @@ const runEnvDiff = async (context: EnvContext): Promise<EnvCommandResult> => {
 
     logger.info(`in both: ${String(both.length)} secret(s)`);
 
-    // A secret's value cannot be read back, so this cannot tell what is deployed. A CLI before development markers were
-    // kept out of `env push` could have uploaded one, and a marker on a deployed worker turns development-only behaviour
-    // on. When the deployment has such a variable and this file has no deliberate value for it, say what to check.
-    // `env set` and `env unset` only edit the local file, so the way to replace the deployed value is to set it here and push.
-    const unchecked = DEV_ENVIRONMENT_VARS.filter((name) => remoteKeys.has(name) && !localKeys.has(name));
-
-    if (unchecked.length > 0) {
-        logger.warn(
-            `${unchecked.join(", ")} ${unchecked.length === 1 ? "is a secret" : "are secrets"} on the deployment, and a secret's value cannot be read back, so this command cannot check whether it is a development marker an earlier version of this CLI uploaded. ` +
-                `If it is, set ${unchecked.length === 1 ? "it" : "each"} to the value you want in ${devVariablesFile} (WORKER_ENV=production, for example) and run \`lunora env push${environmentFlag}\` to replace the deployed value.`,
-        );
-    }
+    warnUncheckedMarkers({ devVariablesFile, localKeys, logger, pushHint, remoteKeys });
 
     if (localOnly.length === 0 && remoteOnly.length === 0) {
         logger.success("env diff: local and remote secret names match");

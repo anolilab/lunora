@@ -1038,7 +1038,12 @@ describe("lunora env", () => {
         });
 
         describe("diff and a WORKER_ENV secret already on the deployment", () => {
-            const diffAgainst = async (file: string, remoteNames: string[], environment?: string) => {
+            const diffAgainst = async (
+                file: string,
+                remoteNames: string[],
+                environment?: string,
+                extra: { fromDevVars?: boolean; temporary?: boolean } = {},
+            ) => {
                 writeFileSync(join(workdir, ".dev.vars"), file, "utf8");
 
                 const { logger, recorded } = recordingLogger();
@@ -1046,6 +1051,7 @@ describe("lunora env", () => {
                 await runEnvCommand({
                     cwd: workdir,
                     env: environment,
+                    ...extra,
                     logger,
                     secretLister: async () => {
                         return { names: remoteNames, ok: true };
@@ -1062,7 +1068,7 @@ describe("lunora env", () => {
                 const recorded = await diffAgainst('WORKER_ENV="development"\nREAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"]);
 
                 expect(recorded.warnings.join("\n")).toContain("cannot be read back");
-                expect(recorded.warnings.join("\n")).toContain("lunora env push");
+                expect(recorded.warnings.join("\n")).toContain("`lunora env push --yes`");
                 expect(recorded.warnings.join("\n")).not.toContain("env unset");
                 expect(recorded.warnings.join("\n")).toContain("cannot check whether it is a development marker");
             });
@@ -1084,7 +1090,19 @@ describe("lunora env", () => {
 
                 const recorded = await diffAgainst('REAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"], "production");
 
-                expect(recorded.warnings.join("\n")).toContain("lunora env push --env production");
+                expect(recorded.warnings.join("\n")).toContain("`lunora env push --yes --env production`");
+            });
+
+            it("prints the push command with the flags the diff ran with, so it reads the same file and scope", async () => {
+                expect.assertions(3);
+
+                const fromDevVars = await diffAgainst('REAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"], "production", { fromDevVars: true });
+                const temporary = await diffAgainst('REAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"], undefined, { temporary: true });
+                const both = await diffAgainst('REAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"], "staging", { fromDevVars: true, temporary: true });
+
+                expect(fromDevVars.warnings.join("\n")).toContain("`lunora env push --yes --env production --from-dev-vars`");
+                expect(temporary.warnings.join("\n")).toContain("`lunora env push --yes --temporary`");
+                expect(both.warnings.join("\n")).toContain("`lunora env push --yes --env staging --from-dev-vars --temporary`");
             });
 
             it("stays quiet when the file holds a deliberate WORKER_ENV, or the deployment has none", async () => {
