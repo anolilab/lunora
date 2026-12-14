@@ -652,7 +652,7 @@ const wranglerToAlchemy = (config: WranglerConfigShape, options: AlchemyOptions 
     const queueConsts = emitProvisioned(config, out);
 
     if (options.resourcesOnly === true) {
-        // What a resource-only program still leaves out: a Hyperdrive config and named environments. The Worker-only sections are not dropped here, since no Worker is emitted.
+        // The Worker-only sections are not listed as dropped here, since no Worker is emitted.
         const omitted = RESOURCE_ONLY_OMISSIONS.filter((field) => isPresent(Reflect.get(config, field)));
 
         return {
