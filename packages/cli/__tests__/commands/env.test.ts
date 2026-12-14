@@ -1068,19 +1068,34 @@ describe("lunora env", () => {
                 const recorded = await diffAgainst('WORKER_ENV="development"\nREAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"]);
 
                 expect(recorded.warnings.join("\n")).toContain("cannot be read back");
-                expect(recorded.warnings.join("\n")).toContain("`lunora env push --yes`");
+                expect(recorded.warnings.join("\n")).toContain("secret put WORKER_ENV");
                 expect(recorded.warnings.join("\n")).not.toContain("env unset");
                 expect(recorded.warnings.join("\n")).toContain("cannot check whether it is a development marker");
             });
 
             it("names every environment variable the deployment has and the file has no deliberate value for", async () => {
-                expect.assertions(2);
+                expect.assertions(4);
 
                 const recorded = await diffAgainst('NODE_ENV="development"\nREAL_KEY="x"\n', ["NODE_ENV", "CF_ENV", "WORKER_ENV", "REAL_KEY"]);
                 const warning = recorded.warnings.join("\n");
 
                 expect(warning).toContain("CF_ENV, NODE_ENV, WORKER_ENV are secrets");
-                expect(warning).toContain("lunora env push");
+                expect(warning).toContain("secret put CF_ENV");
+                expect(warning).toContain("secret put NODE_ENV");
+                expect(warning).toContain("secret put WORKER_ENV");
+            });
+
+            it("replaces only the marker, never the whole file: the suggested command is per key and warns off `env push`", async () => {
+                expect.assertions(4);
+
+                // The file holds a locally generated admin token that `env push` would upload over the live one.
+                const recorded = await diffAgainst('LUNORA_ADMIN_TOKEN="local-generated"\nREAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY", "LUNORA_ADMIN_TOKEN"]);
+                const warning = recorded.warnings.join("\n");
+
+                expect(warning).toContain("secret put WORKER_ENV");
+                expect(warning).not.toContain("secret put LUNORA_ADMIN_TOKEN");
+                expect(warning).toContain("Do not use `lunora env push` for this: it uploads every entry in .dev.vars");
+                expect(warning).not.toMatch(/run `lunora env push/u);
             });
 
             it("names the environment in the suggested command", async () => {
@@ -1090,19 +1105,19 @@ describe("lunora env", () => {
 
                 const recorded = await diffAgainst('REAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"], "production");
 
-                expect(recorded.warnings.join("\n")).toContain("`lunora env push --yes --env production`");
+                expect(recorded.warnings.join("\n")).toContain("secret put WORKER_ENV --env production");
             });
 
-            it("prints the push command with the flags the diff ran with, so it reads the same file and scope", async () => {
+            it("scopes the suggested command like the run: environment and temporary deployments", async () => {
                 expect.assertions(3);
 
-                const fromDevVars = await diffAgainst('REAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"], "production", { fromDevVars: true });
+                const named = await diffAgainst('REAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"], "production", { fromDevVars: true });
                 const temporary = await diffAgainst('REAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"], undefined, { temporary: true });
                 const both = await diffAgainst('REAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"], "staging", { fromDevVars: true, temporary: true });
 
-                expect(fromDevVars.warnings.join("\n")).toContain("`lunora env push --yes --env production --from-dev-vars`");
-                expect(temporary.warnings.join("\n")).toContain("`lunora env push --yes --temporary`");
-                expect(both.warnings.join("\n")).toContain("`lunora env push --yes --env staging --from-dev-vars --temporary`");
+                expect(named.warnings.join("\n")).toContain("secret put WORKER_ENV --env production");
+                expect(temporary.warnings.join("\n")).toContain("secret put WORKER_ENV --temporary");
+                expect(both.warnings.join("\n")).toContain("secret put WORKER_ENV --env staging --temporary");
             });
 
             it("stays quiet when the file holds a deliberate WORKER_ENV, or the deployment has none", async () => {

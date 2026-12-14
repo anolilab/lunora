@@ -529,23 +529,41 @@ const fetchRemoteSecretNames = (context: EnvContext): Promise<ListRemoteSecretsR
     });
 };
 
+/** The command that sets ONE secret on the deploy target, in the project's package manager, scoped like the run; `undefined` when the target has no secret store. */
+const secretPutCommand = (context: EnvContext, key: string): string | undefined => {
+    const secretPut = resolveDeployDriver(resolveProjectTarget(context.cwd)).toolchain?.secretPut;
+
+    if (secretPut === undefined) {
+        return undefined;
+    }
+
+    const exec = toolchainExecArgs(
+        detectPackageManager(context.cwd),
+        secretPut({ environment: context.environment, key, temporary: context.options.temporary }),
+    );
+
+    return [exec.command, ...exec.args].join(" ");
+};
+
 /**
  * A secret's value cannot be read back, so `env diff` cannot tell what is deployed. A CLI from before development markers
  * were kept out of `env push` could have uploaded one, and a marker on a deployed worker turns development-only behaviour
  * on. When the deployment has such a variable and the file has no deliberate value for it, say what to check. `env set` and
- * `env unset` only edit the local file, so the way to replace the deployed value is to set it there and push.
+ * `env unset` only edit the local file, and `env push` uploads EVERY entry in the file (a locally generated admin token
+ * included, which would replace the live one), so the way to replace just the deployed value is one `secret put` per key.
  */
 const warnUncheckedMarkers = ({
     devVariablesFile,
     localKeys,
     logger,
-    pushHint,
+    putCommand,
     remoteKeys,
 }: {
     devVariablesFile: string;
     localKeys: ReadonlySet<string>;
     logger: Logger;
-    pushHint: string;
+    /** The command that sets one secret on the target, or `undefined` for a target with no secret store. */
+    putCommand: (key: string) => string | undefined;
     remoteKeys: ReadonlySet<string>;
 }): void => {
     const unchecked = DEV_ENVIRONMENT_VARS.filter((name) => remoteKeys.has(name) && !localKeys.has(name));
@@ -555,10 +573,19 @@ const warnUncheckedMarkers = ({
     }
 
     const single = unchecked.length === 1;
+    const commands = unchecked.map((name) => putCommand(name)).filter((command): command is string => command !== undefined);
+    const subject = single ? "that secret" : "those secrets";
+    let replace = `replace ${single ? "it" : "each"} with your deploy target's secret command`;
+
+    if (commands.length > 0) {
+        const printed = commands.map((command) => `\`${command}\``).join(" and ");
+
+        replace = `replace only ${subject} with ${printed} (it asks for the value: enter a production value, not a development one)`;
+    }
 
     logger.warn(
         `${unchecked.join(", ")} ${single ? "is a secret" : "are secrets"} on the deployment, and a secret's value cannot be read back, so this command cannot check whether it is a development marker an earlier version of this CLI uploaded. ` +
-            `If it is, set ${single ? "it" : "each"} to the value you want in ${devVariablesFile} (WORKER_ENV=production, for example) and run \`${pushHint}\` to replace the deployed value.`,
+            `If it is, ${replace}. Do not use \`lunora env push\` for this: it uploads every entry in ${devVariablesFile}, including secrets you did not mean to replace.`,
     );
 };
 
@@ -606,7 +633,7 @@ const runEnvDiff = async (context: EnvContext): Promise<EnvCommandResult> => {
 
     logger.info(`in both: ${String(both.length)} secret(s)`);
 
-    warnUncheckedMarkers({ devVariablesFile, localKeys, logger, pushHint, remoteKeys });
+    warnUncheckedMarkers({ devVariablesFile, localKeys, logger, putCommand: (key) => secretPutCommand(context, key), remoteKeys });
 
     if (localOnly.length === 0 && remoteOnly.length === 0) {
         logger.success("env diff: local and remote secret names match");
