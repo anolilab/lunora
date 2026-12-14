@@ -251,6 +251,24 @@ describe("secrets gate and the app's own declarations", () => {
         await expect(gate(core)).resolves.toStrictEqual({ error: expect.stringContaining("LUNORA_DEV_PAYMENT_SECRET") });
     });
 
+    // A public URL set in `vars` is a plain value, never in `wrangler secret list`.
+    it("counts a name the config sets in vars as supplied", async () => {
+        expect.assertions(2);
+
+        mkdirSync(join(root, "lunora"), { recursive: true });
+        writeFileSync(join(root, "lunora", "auth.ts"), 'import "@lunora/auth";\n', "utf8");
+
+        const withoutAuthUrl = requiredSecrets(["@lunora/auth"])
+            .map((entry) => entry.key)
+            .filter((key) => key !== "AUTH_URL");
+
+        await expect(gate(withoutAuthUrl)).resolves.toStrictEqual({ error: expect.stringContaining("AUTH_URL") });
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "app", vars: { AUTH_URL: "https://app.acme.dev" } }), "utf8");
+
+        await expect(gate(withoutAuthUrl)).resolves.toStrictEqual({});
+    });
+
     it("refuses a deploy whose target lacks a secrets.required name", async () => {
         expect.assertions(2);
 

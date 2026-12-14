@@ -28,14 +28,16 @@ interface AppSecretDeclarations {
     optional: ReadonlySet<string>;
     /** `secrets.required` of the active wrangler scope: names the Worker needs on its target. */
     required: string[];
+    /** The names the active wrangler scope sets in `vars`: supplied to the Worker as plain values, so absent from its secret list. */
+    vars: ReadonlySet<string>;
 }
 
-/** The `secrets.required` names of the active wrangler scope, ignoring anything that is not a non-empty string. */
-const wranglerRequiredSecrets = (projectRoot: string, environment: string | undefined): string[] => {
+/** What the active wrangler scope declares: the `secrets.required` names (non-empty strings only) and the names of its `vars`. */
+const readWranglerScope = (projectRoot: string, environment: string | undefined): { required: string[]; vars: string[] } => {
     const wranglerPath = findWranglerFile(projectRoot);
 
     if (wranglerPath === undefined) {
-        return [];
+        return { required: [], vars: [] };
     }
 
     let parsed: ReturnType<typeof readWranglerJsonc<LocalWorkerEnvOptions["config"]>>["parsed"];
@@ -44,12 +46,16 @@ const wranglerRequiredSecrets = (projectRoot: string, environment: string | unde
         ({ parsed } = readWranglerJsonc<LocalWorkerEnvOptions["config"]>(wranglerPath));
     } catch {
         // A config that cannot be read is the validator's to report; the gate falls back to the package-derived keys.
-        return [];
+        return { required: [], vars: [] };
     }
 
-    const { required } = activeScope(parsed, environment).secrets ?? {};
+    const scope = activeScope(parsed, environment);
+    const { required } = scope.secrets ?? {};
 
-    return Array.isArray(required) ? required.filter((name): name is string => typeof name === "string" && name !== "") : [];
+    return {
+        required: Array.isArray(required) ? required.filter((name): name is string => typeof name === "string" && name !== "") : [],
+        vars: scope.vars === null || scope.vars === undefined ? [] : Object.keys(scope.vars),
+    };
 };
 
 /** The example's markers, none when the file is absent or cannot be read: a broken example is for the doctor to report, not for a deploy to die on. */
@@ -68,7 +74,7 @@ const readExampleMarkers = (projectRoot: string): ReturnType<typeof readDevVaria
  */
 const readAppSecretDeclarations = (options: { environment?: string; projectRoot: string }): AppSecretDeclarations => {
     const markers = readExampleMarkers(options.projectRoot);
-    const required = wranglerRequiredSecrets(options.projectRoot, options.environment);
+    const { required, vars } = readWranglerScope(options.projectRoot, options.environment);
     // A key marked both is one the app wants minted, so `generate` wins. A name wrangler requires is never optional: wrangler
     // refuses a deploy that lacks it, so skipping it here would hide a failure the deploy then hits.
     const optional = [...markers.optional, ...readProjectEnvOptional(options.projectRoot)].filter(
@@ -79,6 +85,7 @@ const readAppSecretDeclarations = (options: { environment?: string; projectRoot:
         generate: markers.generate,
         optional: new Set(optional),
         required,
+        vars: new Set(vars),
     };
 };
 
