@@ -112,6 +112,11 @@ framework-specific failures and render a fix hint in the overlay:
 - a row that exceeds the storage engine's size limit (`lunora-row-too-big`)
 - runtime unique-constraint and optimistic-concurrency (`ConflictError`) conflicts
 
+A `LunoraError` that reaches the overlay from the browser also shows its docs
+link: the error's own `docsUrl`, or its code's section of the
+[error reference](/docs/errors). The browser half is a dev-only `index.html`
+script, so production bundles carry none of it.
+
 Pass an options object to forward overlay configuration, including your own
 `solutionFinders`, which run alongside Lunora's (each error resolves to the
 highest-`priority` finder that recognises it):

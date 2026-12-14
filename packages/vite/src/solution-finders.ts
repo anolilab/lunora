@@ -1,5 +1,6 @@
 import { findLunoraSolution } from "@lunora/codegen";
 
+import { overlayDocumentationUrlFor } from "./overlay-documentation-link";
 import type { OverlayPluginOptions } from "./types";
 
 /**
@@ -51,8 +52,18 @@ const lunoraSolutionFinder: SolutionFinder = {
     handle: (error: NormalizedError): Promise<Solution | undefined> => {
         const message = typeof error.message === "string" ? error.message : "";
         const solution = findLunoraSolution(message);
+        const documentationUrl = overlayDocumentationUrlFor(message);
 
-        return Promise.resolve(solution ? { body: solution.body, header: solution.header } : undefined);
+        if (documentationUrl === undefined) {
+            return Promise.resolve(solution ? { body: solution.body, header: solution.header } : undefined);
+        }
+
+        const documentationLine = `**Docs:** <${documentationUrl}>`;
+
+        return Promise.resolve({
+            body: solution ? `${solution.body}\n\n${documentationLine}` : documentationLine,
+            header: solution?.header,
+        });
     },
     name: "lunora",
     priority: 100,

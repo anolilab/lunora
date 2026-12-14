@@ -29,6 +29,7 @@ import { createPluginContext, frameworkDetectPlugin } from "./framework-detect-p
 import localAiBinding from "./local-ai-binding";
 import localHyperdrive from "./local-hyperdrive";
 import logStreamPlugin from "./log-stream-plugin";
+import { overlayDocumentationLinkPlugin } from "./overlay-documentation-link";
 import { proxyCheckPlugin } from "./proxy-check-plugin";
 import { remoteBindingsPlugin } from "./remote-bindings-plugin";
 import serviceWorkersPlugin from "./service-workers";
@@ -230,7 +231,7 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     }
 
     if (resolved.overlay !== false) {
-        plugins.push(errorOverlayPlugin(resolved.overlay));
+        plugins.push(errorOverlayPlugin(resolved.overlay), overlayDocumentationLinkPlugin(resolved.overlay.forwardedConsoleMethods ?? ["error"]));
     }
 
     // Docker runs the dev containers for whoever started them, so tailing their
