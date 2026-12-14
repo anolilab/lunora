@@ -971,7 +971,7 @@ class LunoraClient:
                 except Exception:
                     # Its caller has returned, so the failure is only logged, and its topic reconciled.
                     _log.debug("lunora: frame written during an owed whisper leave raised", exc_info=True)
-                    self._queued_membership_failed(attachment, later)
+                    self._queued_frame_failed(attachment, later)
         finally:
             with self._lock:
                 if attachment.draining == threading.get_ident():
@@ -984,29 +984,40 @@ class LunoraClient:
         attachment.draining = None
         self._owed_leave_written.notify_all()
 
-    def _queued_membership_failed(self, attachment: _Attachment, frame: dict) -> None:
-        """Undo what the topic's writer recorded for a queued membership frame that raised.
+    def _queued_frame_failed(self, attachment: _Attachment, frame: dict) -> None:
+        """Undo what the writer of a queued frame that raised recorded: it counted the frame written.
 
-        Its writer counted it written. A join counts as failed, so whispers to the room are refused
-        until a listener writes it again; a leave is owed, as one that raised in its writer's turn.
-        A later frame of the topic still queued decides the membership instead.
+        A query's subscribe is due for retry, as one whose own write raised. A join counts as failed,
+        so whispers to the room are refused until a listener writes it again; a leave is owed, as one
+        that raised in its writer's turn. A later frame of the topic still queued decides the
+        membership instead.
         """
 
         kind = frame.get("type")
-        if kind not in ("whisper_subscribe", "whisper_unsubscribe"):
-            return
-        topic = frame["topic"]
         with self._lock:
-            state = self._whisper_memberships.get(topic)
-            if state is None or state.generation != attachment.generation or self._attach_generation != attachment.generation:
+            if self._attach_generation != attachment.generation:
                 return
+            if kind == "subscribe":
+                if frame["id"] in self._subs:
+                    # A slot it held would otherwise wait out the ack deadline of a frame never sent.
+                    self._resubscribe_slots.pop(frame["id"], None)
+                    self._pending_retries.setdefault(frame["id"], time.monotonic())
+                return
+            if kind not in ("whisper_subscribe", "whisper_unsubscribe"):
+                return
+            topic = frame["topic"]
             if any(later.get("topic") == topic and later.get("type") in ("whisper_subscribe", "whisper_unsubscribe") for later in attachment.queued):
+                return
+            if kind == "whisper_unsubscribe":
+                # Owed even when the writer has dropped the topic's record with its last listener.
+                self._owed_whisper_leaves[topic] = None
+            state = self._whisper_memberships.get(topic)
+            if state is None or state.generation != attachment.generation:
                 return
             if kind == "whisper_subscribe":
                 state.joined = None
                 state.failed = True
             else:
-                self._owed_whisper_leaves[topic] = None
                 state.joined = False
 
     def _write_owed_leave(self, topic: str, attachment: _Attachment) -> None:

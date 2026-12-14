@@ -631,24 +631,13 @@ class TestSocketSessionBehaviour(unittest.TestCase):
 
     def test_a_queued_join_that_raises_counts_as_failed_and_the_next_listener_writes_it_again(self):
         written: list = []
-        raise_join = [True]
 
         def on_write(client: LunoraClient, frame: dict) -> None:
             if frame == build_whisper_unsubscribe_frame("cursors"):
                 client.whisper_subscribe("room:b", lambda _value: None)
 
         client = self._owing_client(written, on_write=on_write)
-        attachment = client._send.args[0]
-        original = attachment.send
-
-        def raising_send(frame: dict) -> None:
-            if frame == build_whisper_subscribe_frame("room:b") and raise_join[0]:
-                raise_join[0] = False
-                written.append(frame)
-                raise OSError("join failed")
-            original(frame)
-
-        attachment.send = raising_send
+        self._raise_once(client, written, lambda frame: frame == build_whisper_subscribe_frame("room:b"))
         client.whisper("typing", "hi")
 
         self.assertFalse(client.whisper("room:b", "x"), "the room is not joined")
@@ -656,6 +645,56 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         client.whisper_subscribe("room:b", lambda _value: None)
         self.assertEqual(written, [build_whisper_subscribe_frame("room:b")], "the next listener writes the join again")
         self.assertTrue(client.whisper("room:b", "x"))
+
+    def _raise_once(self, client: LunoraClient, written: list, failing: Callable[[dict], bool]) -> None:
+        """Make the attached socket raise, once, on the first frame ``failing`` picks."""
+
+        attachment = client._send.args[0]
+        original = attachment.send
+        armed = [True]
+
+        def send(frame: dict) -> None:
+            if armed[0] and failing(frame):
+                armed[0] = False
+                written.append(frame)
+                raise OSError(frame["type"] + " failed")
+            original(frame)
+
+        attachment.send = send
+
+    def test_a_queued_leave_that_raises_for_a_closed_room_is_owed(self):
+        written: list = []
+        rooms: list = []
+
+        def on_write(client: LunoraClient, frame: dict) -> None:
+            if frame == build_whisper_unsubscribe_frame("cursors"):
+                rooms.append(client.whisper_subscribe("room:b", lambda _value: None))
+            elif frame["type"] == "whisper" and rooms:
+                rooms.pop()()
+
+        client = self._owing_client(written, on_write=on_write)
+        self._raise_once(client, written, lambda frame: frame == build_whisper_unsubscribe_frame("room:b"))
+        client.whisper("typing", "hi")
+        del written[:]
+
+        client.whisper("typing", "again")
+
+        self.assertEqual(written, [build_whisper_unsubscribe_frame("room:b"), build_whisper_frame("typing", encode_wire("again"))])
+
+    def test_a_queued_query_subscribe_that_raises_is_due_for_retry(self):
+        written: list = []
+
+        def on_write(client: LunoraClient, frame: dict) -> None:
+            if frame == build_whisper_unsubscribe_frame("cursors"):
+                client.subscribe("messages:list", {}, lambda _value: None)
+
+        client = self._owing_client(written, on_write=on_write)
+        self._raise_once(client, written, lambda frame: frame["type"] == "subscribe")
+        client.whisper("typing", "hi")
+        del written[:]
+
+        self.assertEqual(client.retry_due_subscriptions(), 1)
+        self.assertEqual([frame["type"] for frame in written], ["subscribe"], "the query is subscribed again")
 
     def test_queued_frames_stop_at_a_socket_the_frame_before_them_retired(self):
         for retiring in ("whisper", "whisper_subscribe"):
