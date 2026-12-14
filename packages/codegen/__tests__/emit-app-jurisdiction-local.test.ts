@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 
 import { resetAppJurisdiction } from "../../../shared/app-jurisdiction";
 import { resetJurisdictionPinState } from "../../../shared/jurisdiction-pin";
+import { createShardClient } from "../../runtime/src/shard-client";
 import { emitApp } from "../src/emit-app";
 import baseOptions from "./emit-app-options";
 
@@ -159,5 +160,94 @@ describe("the generated worker of an app that declares a jurisdiction, on a runt
         expect(log).toContain("shard");
         expect(warn).not.toHaveBeenCalled();
         await expect(response.json()).resolves.toStrictEqual({ result: null });
+    });
+});
+
+/** Ids carry the jurisdiction view they came from, as Durable Object ids do, and every stub opened is recorded. */
+const idRecordingNamespace = (stubIds: string[], pinnedTo: string[]) => {
+    const view = (label: string) => {
+        return {
+            get: (id: unknown) => {
+                return {
+                    fetch: async () => {
+                        stubIds.push(String(id));
+
+                        return Response.json({ result: null });
+                    },
+                };
+            },
+            idFromName: (name: string) => `${label}:${name}`,
+        };
+    };
+
+    return {
+        ...view("global"),
+        jurisdiction: (jurisdiction: string) => {
+            pinnedTo.push(jurisdiction);
+
+            return view(jurisdiction);
+        },
+    };
+};
+
+describe("a hand-written client in an app whose schema declares a jurisdiction", () => {
+    beforeEach(() => {
+        resetAppJurisdiction();
+    });
+
+    afterEach(() => {
+        resetAppJurisdiction();
+    });
+
+    const serveThroughGeneratedWorker = async (source: string, stubIds: string[], pinnedTo: string[]): Promise<void> => {
+        const { defineApp } = await load(source);
+        const app = defineApp()
+            .shard(() => idRecordingNamespace(stubIds, pinnedTo))
+            .build();
+
+        await app.fetch(request(), { LUNORA_ADMIN_TOKEN: "admin", WORKER_ENV: "production" }, context);
+    };
+
+    it("resolves the same Durable Object id as the generated worker", async () => {
+        expect.assertions(3);
+
+        const workerIds: string[] = [];
+        const clientIds: string[] = [];
+
+        await serveThroughGeneratedWorker(emitApp({ ...baseOptions, jurisdiction: "eu" }), workerIds, []);
+        // The bundle declared the app's jurisdiction at module scope, as every isolate loading the generated worker does.
+        await createShardClient(idRecordingNamespace(clientIds, []), { shardKey: "__root__" }).call("messages:list", {});
+
+        expect(workerIds).toContain("eu:__root__");
+        expect(clientIds).toStrictEqual(["eu:__root__"]);
+        expect(workerIds.filter((id) => id.endsWith("__root__"))).toStrictEqual(clientIds);
+    });
+
+    it("still addresses the un-pinned id when the caller opts out with `jurisdiction: false`", async () => {
+        expect.assertions(2);
+
+        const clientIds: string[] = [];
+        const pinnedTo: string[] = [];
+
+        await serveThroughGeneratedWorker(emitApp({ ...baseOptions, jurisdiction: "eu" }), [], []);
+        await createShardClient(idRecordingNamespace(clientIds, pinnedTo), { jurisdiction: false, shardKey: "__root__" }).call("messages:list", {});
+
+        expect(clientIds).toStrictEqual(["global:__root__"]);
+        expect(pinnedTo).toStrictEqual([]);
+    });
+
+    it("agrees with the generated worker on the un-pinned id when the schema declares none", async () => {
+        expect.assertions(3);
+
+        const workerIds: string[] = [];
+        const clientIds: string[] = [];
+        const pinnedTo: string[] = [];
+
+        await serveThroughGeneratedWorker(emitApp({ ...baseOptions }), workerIds, pinnedTo);
+        await createShardClient(idRecordingNamespace(clientIds, pinnedTo), { shardKey: "__root__" }).call("messages:list", {});
+
+        expect(workerIds).toContain("global:__root__");
+        expect(clientIds).toStrictEqual(["global:__root__"]);
+        expect(pinnedTo).toStrictEqual([]);
     });
 });
