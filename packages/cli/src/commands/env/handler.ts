@@ -476,6 +476,9 @@ const warnRequiredMissing = async (context: EnvContext, missingRequired: Readonl
     }
 };
 
+/** Environment variable names are case-insensitive on Windows, so wrangler reads `cloudflare_env` there too; elsewhere that is another variable. */
+const isCloudflareEnvKey = (key: string): boolean => (process.platform === "win32" ? key.toUpperCase() === "CLOUDFLARE_ENV" : key === "CLOUDFLARE_ENV");
+
 /**
  * The environment wrangler would pick for itself: `CLOUDFLARE_ENV` from the process environment, else from the project's `.env` and
  * `.env.local`, which wrangler loads too (a later file wins). Empty means unset.
@@ -491,7 +494,7 @@ const ambientCloudflareEnvironment = (cwd: string): string | undefined => {
 
     for (const file of wranglerDotenvFiles()) {
         try {
-            const value = parseDevVariableEntries(readFileSync(join(cwd, file), "utf8")).findLast((entry) => entry.key === "CLOUDFLARE_ENV")?.value;
+            const value = parseDevVariableEntries(readFileSync(join(cwd, file), "utf8")).findLast((entry) => isCloudflareEnvKey(entry.key))?.value;
 
             found = value === undefined || value === "" ? found : value;
         } catch {

@@ -1413,6 +1413,31 @@ describe("lunora env", () => {
             expect(recorded.errors.join("\n")).toContain("Pass --env production");
         });
 
+        // Windows treats variable names as case-insensitive, and wrangler follows; on other platforms another case is another variable.
+        it.each([
+            ["win32", true],
+            ["linux", false],
+        ])("push reads a differently cased CLOUDFLARE_ENV key from .env on %s: %s", async (platform, refuses) => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, ".dev.vars"), 'REAL_KEY="real-value"\n', "utf8");
+            writeFileSync(join(workdir, ".env"), "cloudflare_env=production\n", "utf8");
+
+            const original = Object.getOwnPropertyDescriptor(process, "platform");
+
+            Object.defineProperty(process, "platform", { value: platform });
+
+            try {
+                const { logger } = recordingLogger();
+                const { spawner } = createRecordingSpawner();
+                const result = await runEnvCommand({ cwd: workdir, logger, spawner, subcommand: "push", yes: true });
+
+                expect(result.code === EXIT_CODE.USAGE).toBe(refuses);
+            } finally {
+                Object.defineProperty(process, "platform", original ?? { value: platform });
+            }
+        });
+
         it("push goes ahead under CLOUDFLARE_ENV when --env names the target", async () => {
             expect.assertions(2);
 
