@@ -161,6 +161,15 @@ describe("lunora alchemy init", () => {
         expect(readFileSync(join(root, "keep.ts"), "utf8")).toBe("// keep\n");
     });
 
+    it("does not replace the wrangler config it reads, even with --force", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, "wrangler.jsonc"), WRANGLER, "utf8");
+
+        expect(runAlchemyInit({ cwd: root, force: true, logger, out: "wrangler.jsonc" }).code).toBe(EXIT_CODE.USAGE);
+        expect(readFileSync(join(root, "wrangler.jsonc"), "utf8")).toBe(WRANGLER);
+    });
+
     it("allows a file name that merely starts with two dots", () => {
         expect.assertions(2);
 

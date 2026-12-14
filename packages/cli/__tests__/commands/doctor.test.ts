@@ -567,6 +567,15 @@ describe("runDoctor", () => {
             await expect(codesOf()).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-example-unreadable"] });
         });
 
+        it("reports a .dev.vars it cannot read instead of passing it", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), "AUTH_SECRET=\n", "utf8");
+            mkdirSync(join(workdir, ".dev.vars"));
+
+            await expect(codesOf()).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-unreadable"] });
+        });
+
         it("points a named environment's unfilled secret at the commands that edit that file", async () => {
             expect.assertions(2);
 

@@ -93,6 +93,7 @@ const DOCTOR_CODES = [
     "dev-vars-missing-secret",
     "dev-vars-ok",
     "dev-vars-placeholder",
+    "dev-vars-unreadable",
     "do-class-budget-full",
     "do-class-budget-near",
     "do-class-budget-ok",
@@ -631,7 +632,15 @@ const checkDevVariables = (cwd: string, environment: string | undefined, finding
 
     try {
         content = readFileSync(devVariablesPath, "utf8");
-    } catch {
+    } catch (error: unknown) {
+        // Passing here would let `--strict` succeed on a file nothing was checked in.
+        findings.push({
+            code: "dev-vars-unreadable",
+            fix: `Make ${file} a readable file.`,
+            level: "warn",
+            message: `${file} could not be read (${(error as NodeJS.ErrnoException).code ?? "read failed"}), so it was not checked.`,
+        });
+
         return;
     }
 
