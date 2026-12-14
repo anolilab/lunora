@@ -450,6 +450,92 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         else:
             self.fail("the failed join must reach the caller")
 
+    def _owing_client(self, written: list, leave_failures: int = 1) -> LunoraClient:
+        """A client whose ``cursors`` join raised after it was sent, and whose corrective leave raised."""
+
+        client = _client()
+        failures = {"whisper_subscribe": 1, "whisper_unsubscribe": leave_failures}
+
+        def send(frame: dict) -> None:
+            written.append(frame)
+            if failures.get(frame["type"]):
+                failures[frame["type"]] -= 1
+                raise OSError(frame["type"] + " failed")
+
+        client.attach_socket(send)
+        with self.assertRaises(OSError) as raised:
+            client.whisper_subscribe("cursors", lambda _value: None)
+        self.assertEqual(str(raised.exception), "whisper_subscribe failed", "the caller hears its join's error")
+        self.assertEqual([frame["type"] for frame in written], ["connect", "whisper_subscribe", "whisper_unsubscribe"])
+        del written[:]
+        return client
+
+    def test_an_owed_leave_is_written_before_the_next_frame_on_the_socket(self):
+        written: list = []
+        client = self._owing_client(written, leave_failures=2)
+
+        # The owed leave raises again: it stays owed, and the frame is written anyway.
+        self.assertTrue(client.whisper("typing", "first"))
+        self.assertTrue(client.whisper("typing", "second"))
+        client.whisper("typing", "third")
+
+        leave = build_whisper_unsubscribe_frame("cursors")
+        self.assertEqual(
+            written,
+            [
+                leave,
+                build_whisper_frame("typing", encode_wire("first")),
+                leave,
+                build_whisper_frame("typing", encode_wire("second")),
+                build_whisper_frame("typing", encode_wire("third")),
+            ],
+        )
+
+    def test_a_join_supersedes_an_owed_leave(self):
+        written: list = []
+        client = self._owing_client(written)
+
+        client.whisper_subscribe("cursors", lambda _value: None)
+        client.whisper("typing", "hi")
+
+        self.assertEqual(written, [build_whisper_subscribe_frame("cursors"), build_whisper_frame("typing", encode_wire("hi"))])
+
+    def test_a_join_made_while_an_owed_leave_is_written_follows_it(self):
+        client = _client()
+        written: list = []
+        failures = {"whisper_subscribe": 1, "whisper_unsubscribe": 1}
+
+        def send(frame: dict) -> None:
+            written.append(frame)
+            if failures.get(frame["type"]):
+                failures[frame["type"]] -= 1
+                raise OSError(frame["type"] + " failed")
+            if frame["type"] == "whisper_unsubscribe":
+                client.whisper_subscribe("cursors", lambda _value: None)
+
+        client.attach_socket(send)
+        with self.assertRaises(OSError):
+            client.whisper_subscribe("cursors", lambda _value: None)
+        del written[:]
+
+        client.whisper("typing", "hi")
+
+        self.assertEqual(
+            written,
+            [build_whisper_unsubscribe_frame("cursors"), build_whisper_subscribe_frame("cursors"), build_whisper_frame("typing", encode_wire("hi"))],
+        )
+
+    def test_a_new_socket_drops_the_owed_leaves(self):
+        written: list = []
+        client = self._owing_client(written)
+        replacement: list = []
+
+        client.attach_socket(replacement.append)
+        client.whisper("typing", "hi")
+
+        self.assertEqual([frame["type"] for frame in replacement], ["connect", "whisper"])
+        self.assertEqual(written, [])
+
     def test_a_failed_join_is_retried_for_a_listener_that_joined_while_it_was_written(self):
         client = _client()
         written: list = []

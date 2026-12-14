@@ -400,7 +400,8 @@ class _WhisperMembership:
 
     ``joined`` is the last frame that went out (``True`` for a join); a join that raises sets it
     to ``None``, since the join may have reached the shard first, so the writer then writes
-    whichever frame the listeners left ask for; a leave that raises clears it for the same reason.
+    whichever frame the listeners left ask for; a leave that raises clears it for the same reason,
+    and after an unknown join leaves the topic in the client's owed leaves.
     One writer at a time: a change made while ``writing`` is set only marks the topic, and
     that writer writes it once its own frame returns. ``failed`` stops the writer from repeating a
     join the socket refused until a listener change asks for it again.
@@ -530,6 +531,11 @@ class LunoraClient:
         #: What each topic's membership frames have done on the attached socket. See
         #: :meth:`_sync_whisper_topic`.
         self._whisper_memberships: dict[str, _WhisperMembership] = {}
+        #: Topics whose join may have reached the attached socket's shard and whose leave raised.
+        #: The next frame written on that socket writes each leave first; see :meth:`_write_frame`.
+        self._owed_whisper_leaves: set[str] = set()
+        #: Set while owed leaves are written, so the frames they write do not write them again.
+        self._writing_owed_leaves = False
         #: Admin ticket, the only WS credential that rides ``?token=``.
         self.ws_ticket = ws_ticket
         #: Minted PER INSTANCE when not given, from the same helper that mints
@@ -641,6 +647,8 @@ class LunoraClient:
             attach_generation = self._attach_generation
             # Nothing is joined on the new socket yet: the loop below joins every topic.
             self._whisper_memberships.clear()
+            # The server dropped the old socket's memberships with it.
+            self._owed_whisper_leaves.clear()
             # The previous socket's run will not finish, and a failed connect below must not keep it either.
             for sub in self._subs.values():
                 sub.discard_run()
@@ -650,7 +658,7 @@ class LunoraClient:
             # sender is not installed, so a detach the connect sender made stays in force.
             if attach_generation != self._attach_generation:
                 return attach_generation
-            self._send = send
+            self._send = partial(self._write_frame, send, attach_generation)
             self._was_ever_connected = True
             topics = list(self._whisper_listeners)
         for topic in topics:
@@ -686,6 +694,7 @@ class LunoraClient:
             self._pending_retries.clear()
             self._clear_resubscribes()
             self._whisper_refusals.clear()
+            self._owed_whisper_leaves.clear()
             # The cursor never moved for a held run, so the next resend replays it whole.
             for sub in self._subs.values():
                 sub.discard_run()
@@ -827,6 +836,8 @@ class LunoraClient:
                     if joining:
                         # The refusal kept for an earlier join is not this one's verdict.
                         self._whisper_refusals.pop(topic, None)
+                        # Taken before the join is written, which writes owed leaves ahead of itself.
+                        self._owed_whisper_leaves.discard(topic)
                 frame = build_whisper_subscribe_frame(topic) if joining else build_whisper_unsubscribe_frame(topic)
                 try:
                     sender(frame)
@@ -837,6 +848,9 @@ class LunoraClient:
                         if not joining:
                             # The leave may have reached the shard before it raised, so the topic counts
                             # as left: the next listener writes the join, and a duplicate join is harmless.
+                            # After a join that may have reached it too, the leave is owed to the socket.
+                            if state.joined is None and self._attach_generation == generation:
+                                self._owed_whisper_leaves.add(topic)
                             state.joined = False
                         else:
                             # The join may have reached the shard before it raised: unknown, so the
@@ -869,6 +883,42 @@ class LunoraClient:
             except Exception:
                 _log.debug("lunora: whisper membership write for %r raised", topic, exc_info=True)
         raise error
+
+    def _write_frame(self, send: Callable[[dict], None], generation: int, frame: dict) -> None:
+        """Write ``frame`` on the socket of attach ``generation``, each owed whisper leave first.
+
+        An owed leave that raises stays owed for the frame after, and ``frame`` is written anyway:
+        its own outcome is its caller's.
+        """
+
+        with self._lock:
+            owed = [] if self._writing_owed_leaves or generation != self._attach_generation else list(self._owed_whisper_leaves)
+            if owed:
+                self._writing_owed_leaves = True
+        if owed:
+            try:
+                for topic in owed:
+                    self._write_owed_leave(topic, generation)
+            finally:
+                with self._lock:
+                    self._writing_owed_leaves = False
+        send(frame)
+
+    def _write_owed_leave(self, topic: str, generation: int) -> None:
+        with self._lock:
+            if topic not in self._owed_whisper_leaves or self._attach_generation != generation:
+                return
+            self._owed_whisper_leaves.discard(topic)
+            state = self._whisper_memberships.get(topic)
+            if state is None or state.generation != generation:
+                state = self._whisper_memberships[topic] = _WhisperMembership(generation)
+            # Unknown again, so the topic's writer writes the leave, or the join a listener added
+            # since asks for, in order with every other membership frame of the topic.
+            state.joined = None
+        try:
+            self._sync_whisper_topic(topic, generation)
+        except Exception:
+            _log.debug("lunora: owed whisper leave for %r raised", topic, exc_info=True)
 
     def _release_whisper_membership(self, topic: str, state: _WhisperMembership) -> int:
         """End a writer's turn; returns the attach generation now. Runs with the lock held."""
