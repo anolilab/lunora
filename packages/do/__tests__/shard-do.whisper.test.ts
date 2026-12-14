@@ -452,6 +452,37 @@ describe("shardDO whisper authorization", () => {
         expect(shard.calls).toHaveLength(1);
     });
 
+    it("records no membership for a join its leave overtook while the verdict was out", async () => {
+        expect.assertions(2);
+
+        const a = new FakeSocket({ subs: {}, userId: "user-a" });
+        const b = new FakeSocket({ subs: {}, userId: "user-b" });
+        const verdict = Promise.withResolvers<boolean>();
+        const shard = makeAuthorizedShard([a, b], ["whisper:authorize"], {
+            "whisper:authorize": (event) => (event.userId === "user-a" ? verdict.promise : true),
+        });
+
+        const join = sendTo(shard, a, { topic: "room:r1", type: "whisper_subscribe" });
+
+        await vi.waitFor(() => {
+            if (shard.calls.length === 0) {
+                throw new Error("authorizer not reached yet");
+            }
+        });
+
+        // The leave is not authorized, so it runs to its end while the join still waits.
+        await sendTo(shard, a, { topic: "room:r1", type: "whisper_unsubscribe" });
+        verdict.resolve(true);
+        await join;
+
+        await sendTo(shard, b, { topic: "room:r1", type: "whisper_subscribe" });
+        await sendTo(shard, b, { data: { x: 1 }, topic: "room:r1", type: "whisper" });
+
+        // The join is still answered, so the client's pending count settles, but the room never had `a`.
+        expect(a.frames).toStrictEqual([{ topic: "room:r1", type: "whisper_subscribed" }]);
+        expect(a.closes).toHaveLength(0);
+    });
+
     it("passes the topic, action and verified identity to the authorizer", async () => {
         expect.assertions(2);
 

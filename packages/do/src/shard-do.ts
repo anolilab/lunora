@@ -3117,6 +3117,13 @@ abstract class ShardDO {
     /** The room-join admission bucket, kept apart from `whisperBuckets` so message traffic cannot starve joins. */
     private readonly roomJoinBuckets = new WeakMap<ShardSocketLike, { last: number; tokens: number }>();
 
+    /**
+     * The newest join per socket and topic still awaiting its authorizer. A leave is not authorized, so
+     * it can overtake that join: it clears the entry, and the join then records no membership the client
+     * has already left.
+     */
+    private readonly pendingWhisperJoins = new WeakMap<ShardSocketLike, Map<string, symbol>>();
+
     /** Per-socket, per-topic membership change counter; see `membershipEpoch`. */
     private readonly membershipEpochs = new WeakMap<ShardSocketLike, Map<string, number>>();
 
@@ -9734,14 +9741,32 @@ abstract class ShardDO {
 
         if (typeof topic === "string" && topic.length > 0) {
             const join = envelope.type === "whisper_subscribe";
+            const pendingJoins = socketMap(this.pendingWhisperJoins, ws);
 
             // Only a JOIN is authorized. Leaving a topic is always permitted —
             // an app that revokes access mid-session must not also strand the
             // client subscribed to something it can no longer leave.
-            if (join && !(await this.authorizeWhisper(ws, topic, "subscribe"))) {
-                this.acknowledgeLiveJoin(ws, topic);
+            if (join) {
+                const pending = Symbol(topic);
 
-                return;
+                pendingJoins.set(topic, pending);
+
+                const allowed = await this.authorizeWhisper(ws, topic, "subscribe");
+                // A later join or leave of this topic overtook the verdict: it holds the client's
+                // current intent, so this join is answered but records nothing.
+                const overtaken = pendingJoins.get(topic) !== pending;
+
+                if (!overtaken) {
+                    pendingJoins.delete(topic);
+                }
+
+                if (!allowed || overtaken) {
+                    this.acknowledgeLiveJoin(ws, topic);
+
+                    return;
+                }
+            } else {
+                pendingJoins.delete(topic);
             }
 
             // A room join runs the room's mutation, so it takes the same admission as
