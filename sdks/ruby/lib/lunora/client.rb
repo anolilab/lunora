@@ -328,11 +328,15 @@ module Lunora
     private_constant :WhisperListener
 
     # One attached socket's sender, and the owed whisper leave being sent on it. +draining+ is the
-    # thread sending that leave. A frame another thread sends on the socket meanwhile waits for
-    # it, and one its own sender call sends is +queued+ and sent after it: the shard caps the
-    # topics a socket may join, and the leave may hold the slot a join needs.
+    # thread sending that leave, and then the frames it +queued+. A frame another thread sends on
+    # the socket meanwhile waits for it, and one its own sender calls send is queued and sent after
+    # it, in order: the shard caps the topics a socket may join, and the leave may hold the slot a
+    # join needs.
     Attachment = Struct.new(:sender, :generation, :draining, :queued)
     private_constant :Attachment
+
+    MEMBERSHIP_FRAMES = %w[whisper_subscribe whisper_unsubscribe].freeze
+    private_constant :MEMBERSHIP_FRAMES
 
     # The bearer token every RPC carries; the next call picks up a new one.
     #
@@ -1656,34 +1660,90 @@ module Lunora
       return true if claim == :queued
 
       topic, waited = claim
-      queued = []
-      if topic
-        begin
-          send_owed_leave(topic, attachment)
-        ensure
-          queued = @mutex.synchronize do
-            attachment.draining = nil
-            @owed_leave_sent.broadcast
-            attachment.queued.slice!(0..)
-          end
+      unless topic
+        if waited
+          current, wanted = @mutex.synchronize { [@attach_generation == attachment.generation, frame_still_wanted?(frame)] }
+          return false unless current
+          return false unless wanted
         end
-      end
-      wanted = true
-      if topic || waited
-        current, wanted = @mutex.synchronize { [@attach_generation == attachment.generation, frame_still_wanted?(frame)] }
-        return false unless current
+        attachment.sender.call(frame)
+        return true
       end
       begin
+        send_owed_leave(topic, attachment)
+        current, wanted = @mutex.synchronize do
+          held = [@attach_generation == attachment.generation, frame_still_wanted?(frame)]
+          # Nothing to keep in order behind +frame+, so writers need not wait for it.
+          release_attachment(attachment) if held.first && attachment.queued.empty?
+          held
+        end
+        return false unless current
+
         attachment.sender.call(frame) if wanted
+        wanted
       ensure
-        # Their callers have returned, so a failure here is dropped.
-        queued.each do |later|
+        send_queued(attachment)
+      end
+    end
+
+    # Send the frames queued during +attachment+'s owed leave, then let other writers in. Held until
+    # the queue is empty, so a frame sent meanwhile queues behind them rather than overtaking them.
+    # Stops at a retired socket: the next socket's resend carries what still matters.
+    def send_queued(attachment)
+      loop do
+        later = @mutex.synchronize do
+          next nil unless attachment.draining.equal?(Thread.current) && @attach_generation == attachment.generation
+
+          frame = attachment.queued.shift
+          frame = attachment.queued.shift until frame.nil? || frame_still_wanted?(frame)
+          frame
+        end
+        break if later.nil?
+
+        begin
           attachment.sender.call(later)
         rescue StandardError
-          nil
+          # Its caller has returned, so the failure is dropped, and its topic reconciled.
+          queued_membership_failed(attachment, later)
         end
       end
-      wanted
+    ensure
+      @mutex.synchronize do
+        if attachment.draining.equal?(Thread.current)
+          attachment.queued.clear
+          release_attachment(attachment)
+        end
+      end
+    end
+
+    # Let writers waiting on +attachment+ in. Runs with the lock held.
+    def release_attachment(attachment)
+      attachment.draining = nil
+      @owed_leave_sent.broadcast
+    end
+
+    # Undo what the topic's writer recorded for a queued membership frame that raised: its writer
+    # counted it sent. A join counts as failed, so whispers to the room are refused until a listener
+    # sends it again; a leave is owed, as one that raised in its writer's turn. A later frame of the
+    # topic still queued decides the membership instead.
+    def queued_membership_failed(attachment, frame)
+      kind = frame["type"]
+      return unless MEMBERSHIP_FRAMES.include?(kind)
+
+      topic = frame["topic"]
+      @mutex.synchronize do
+        state = @whisper_memberships[topic]
+        next if state.nil? || state.generation != attachment.generation || @attach_generation != attachment.generation
+        next if attachment.queued.any? { |later| later["topic"] == topic && MEMBERSHIP_FRAMES.include?(later["type"]) }
+
+        if kind == "whisper_subscribe"
+          state.joined = nil
+          state.failed = true
+        else
+          @owed_whisper_leaves << topic
+          state.joined = false
+        end
+      end
     end
 
     # :queued when +frame+ is sent from inside +attachment+'s own owed leave, or else

@@ -550,6 +550,69 @@ class TestSocketSession < Minitest::Test
                   [:sent, "whisper_subscribe"], [:returned, "whisper_subscribe"]], events
   end
 
+  def test_a_room_closed_behind_its_queued_join_is_left_after_it
+    written = []
+    rooms = []
+    client = owing_client(written, on_write: lambda do |owner, frame|
+      if frame == Lunora.build_whisper_unsubscribe_frame("cursors")
+        rooms << owner.whisper_subscribe("room:b") { |_value| nil }
+      elsif frame["type"] == "whisper" && !rooms.empty?
+        rooms.pop.call
+      end
+    end)
+
+    client.whisper("typing", "hi")
+
+    assert_equal [Lunora.build_whisper_unsubscribe_frame("cursors"), Lunora.build_whisper_frame("typing", "hi"),
+                  Lunora.build_whisper_subscribe_frame("room:b"), Lunora.build_whisper_unsubscribe_frame("room:b")], written,
+                 "the leave follows the join it undoes"
+  end
+
+  def test_a_queued_join_that_raises_counts_as_failed_and_the_next_listener_sends_it_again
+    client = Lunora::Client.new("https://app.example")
+    written = []
+    failures = { "whisper_subscribe" => 1, "whisper_unsubscribe" => 1, "room:b" => 1 }
+    client.attach_socket(lambda do |frame|
+      written << frame
+      key = frame == Lunora.build_whisper_subscribe_frame("room:b") ? "room:b" : frame["type"]
+      if failures.fetch(key, 0).positive?
+        failures[key] -= 1
+        raise IOError, "#{key} failed"
+      end
+      client.whisper_subscribe("room:b") { |_value| nil } if frame == Lunora.build_whisper_unsubscribe_frame("cursors")
+    end)
+    assert_raises(IOError) { client.whisper_subscribe("cursors") { |_value| nil } }
+    client.whisper("typing", "hi")
+
+    refute client.whisper("room:b", "x"), "the room is not joined"
+    written.clear
+    client.whisper_subscribe("room:b") { |_value| nil }
+    assert_equal [Lunora.build_whisper_subscribe_frame("room:b")], written, "the next listener sends the join again"
+    assert client.whisper("room:b", "x")
+  end
+
+  def test_queued_frames_stop_at_a_socket_the_frame_before_them_retired
+    %w[whisper whisper_subscribe].each do |retiring|
+      written = []
+      replacement = []
+      client = owing_client(written, on_write: lambda do |owner, frame|
+        if frame == Lunora.build_whisper_unsubscribe_frame("cursors")
+          owner.whisper_subscribe("room:b") { |_value| nil }
+          owner.whisper("typing", "queued")
+        elsif frame["type"] == retiring && replacement.empty?
+          owner.attach_socket(->(sent) { replacement << sent })
+        end
+      end)
+
+      client.whisper("typing", "hi")
+
+      kept = retiring == "whisper" ? 2 : written.index(Lunora.build_whisper_subscribe_frame("room:b")) + 1
+      assert_equal kept, written.size, "nothing after the frame retiring it (#{retiring}) reaches the old socket"
+      refute_includes written, Lunora.build_whisper_frame("typing", "queued")
+      assert_includes replacement, Lunora.build_whisper_subscribe_frame("room:b"), "the new socket joins the room itself"
+    end
+  end
+
   def test_a_join_another_thread_makes_waits_for_the_owed_leave
     written = []
     events = []
