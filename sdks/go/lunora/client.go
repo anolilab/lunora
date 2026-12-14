@@ -2444,12 +2444,21 @@ func (c *Client) deliverWhisperRefusalTo(entry whisperListener, refusal Subscrip
 	notifyWhisperRefused(entry.onError, refusal)
 }
 
-// insideWhisperRefusal reports whether deliverWhisperRefusal is on the calling goroutine's stack. Go has
-// no goroutine identity, so the dispatcher's own frame is the mark.
-func insideWhisperRefusal() bool {
-	dispatcher := runtime.FuncForPC(reflect.ValueOf(deliverWhisperRefusal).Pointer()).Entry()
-	callers := make([]uintptr, 32)
+// whisperRefusalDispatcher is deliverWhisperRefusal's entry PC, resolved once. Set in init: as a variable
+// initializer it would depend on itself through deliverWhisperRefusal.
+var whisperRefusalDispatcher uintptr
 
+func init() {
+	whisperRefusalDispatcher = runtime.FuncForPC(reflect.ValueOf(deliverWhisperRefusal).Pointer()).Entry()
+}
+
+// insideWhisperRefusal reports whether deliverWhisperRefusal is on the calling goroutine's stack. Go has
+// no goroutine identity, so the dispatcher's own frame is the mark. Only the two contended paths call it:
+// a leave that finds a refusal callback running for its listener, and a fan-out that finds the turn held.
+func insideWhisperRefusal() bool {
+	var buffer [64]uintptr
+
+	callers := buffer[:]
 	for {
 		if n := runtime.Callers(2, callers); n < len(callers) {
 			callers = callers[:n]
@@ -2460,11 +2469,9 @@ func insideWhisperRefusal() bool {
 		callers = make([]uintptr, 2*len(callers))
 	}
 
-	frames := runtime.CallersFrames(callers)
-
-	for {
+	for frames := runtime.CallersFrames(callers); ; {
 		frame, more := frames.Next()
-		if frame.Entry == dispatcher {
+		if frame.Entry == whisperRefusalDispatcher {
 			return true
 		}
 
