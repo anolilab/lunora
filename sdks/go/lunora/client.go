@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -229,9 +230,11 @@ type Client struct {
 	// listener is still registered without scanning the topic.
 	liveWhisperIDs map[int]struct{}
 	nextWhisperID  int
-	// refusalTurn is held by the goroutine fanning a whisper refusal out, so a leave made from inside
-	// a fan-out knows that any refusal callback still running is up its own stack.
-	refusalTurn sync.Mutex
+	// refusalTurn is held by the goroutine fanning a whisper refusal out, and refusalTurnOwner is that
+	// goroutine's id while it does, 0 otherwise. While the turn is held no other goroutine runs this
+	// client's refusal callbacks, so a leave made on the owner finds only callbacks up its own stack.
+	refusalTurn      sync.Mutex
+	refusalTurnOwner atomic.Uint64
 	// refusalsRunning holds, per whisper listener id, a channel closed once the refusal callback
 	// running for it returns. Guarded by mu.
 	refusalsRunning map[int]chan struct{}
@@ -728,10 +731,9 @@ func (c *Client) WhisperSubscribe(topic string, listener WhisperHandler, onError
 
 	return func() {
 		// A refusal callback another goroutine started before the listener was removed runs to its end
-		// before this returns. A leave made inside a fan-out cannot wait: the turn keeps every other
-		// goroutine out, so the callback still running is up this goroutine's stack, and it returns
-		// only after this leave does.
-		if running := c.leaveWhisper(topic, id); running != nil && !insideWhisperRefusal() {
+		// before this returns. A leave made on the goroutine holding this client's refusal turn cannot
+		// wait: the callback still running is up its own stack, and returns only after this leave does.
+		if running := c.leaveWhisper(topic, id); running != nil && c.refusalTurnOwner.Load() != goroutineID() {
 			if c.whisperLeaveAwaitingRefusal != nil {
 				c.whisperLeaveAwaitingRefusal()
 			}
@@ -2260,7 +2262,7 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 			shape.onError(subscriptionError)
 		}
 
-		deliverWhisperRefusal(c, whisperRefused, subscriptionError)
+		c.deliverWhisperRefusal(whisperRefused, subscriptionError)
 
 		return kind, nil
 	case "complete":
@@ -2383,22 +2385,21 @@ func (c *Client) whisperRefusedLocked(topic any, refusal SubscriptionError, read
 	return reached
 }
 
-// deliverWhisperRefusal runs each listener's onError, in order, outside c.mu. Its frame on a goroutine's
-// stack is how insideWhisperRefusal tells a leave it was made from inside a fan-out, so it is never
-// inlined. A fan-out nested in one of its own callbacks already holds the turn up the stack.
-//
-//go:noinline
-func deliverWhisperRefusal(c *Client, listeners []whisperListener, refusal SubscriptionError) {
+// deliverWhisperRefusal runs each listener's onError, in order, outside c.mu, holding c's refusal turn.
+// A fan-out nested in one of the turn owner's own callbacks runs inside the outer one's turn.
+func (c *Client) deliverWhisperRefusal(listeners []whisperListener, refusal SubscriptionError) {
 	if len(listeners) == 0 {
 		return
 	}
 
-	switch {
-	case c.refusalTurn.TryLock():
-		defer c.refusalTurn.Unlock()
-	case !insideWhisperRefusal():
+	if self := goroutineID(); c.refusalTurnOwner.Load() != self {
 		c.refusalTurn.Lock()
-		defer c.refusalTurn.Unlock()
+		c.refusalTurnOwner.Store(self)
+
+		defer func() {
+			c.refusalTurnOwner.Store(0)
+			c.refusalTurn.Unlock()
+		}()
 	}
 
 	for _, entry := range listeners {
@@ -2444,41 +2445,26 @@ func (c *Client) deliverWhisperRefusalTo(entry whisperListener, refusal Subscrip
 	notifyWhisperRefused(entry.onError, refusal)
 }
 
-// whisperRefusalDispatcher is deliverWhisperRefusal's entry PC, resolved once. Set in init: as a variable
-// initializer it would depend on itself through deliverWhisperRefusal.
-var whisperRefusalDispatcher uintptr
+// goroutineID returns the calling goroutine's id, read from the "goroutine N [...]" header runtime.Stack
+// writes first: Go exposes no goroutine identity, and the refusal turn needs to know its owner exactly,
+// since a goroutine running another client's fan-out is no owner of this one's. Ids start at 1.
+func goroutineID() uint64 {
+	var buffer [64]byte
 
-func init() {
-	whisperRefusalDispatcher = runtime.FuncForPC(reflect.ValueOf(deliverWhisperRefusal).Pointer()).Entry()
-}
+	header := buffer[:runtime.Stack(buffer[:], false)]
+	header = header[len("goroutine "):]
 
-// insideWhisperRefusal reports whether deliverWhisperRefusal is on the calling goroutine's stack. Go has
-// no goroutine identity, so the dispatcher's own frame is the mark. Only the two contended paths call it:
-// a leave that finds a refusal callback running for its listener, and a fan-out that finds the turn held.
-func insideWhisperRefusal() bool {
-	var buffer [64]uintptr
+	var id uint64
 
-	callers := buffer[:]
-	for {
-		if n := runtime.Callers(2, callers); n < len(callers) {
-			callers = callers[:n]
-
+	for _, digit := range header {
+		if digit < '0' || digit > '9' {
 			break
 		}
 
-		callers = make([]uintptr, 2*len(callers))
+		id = id*10 + uint64(digit-'0')
 	}
 
-	for frames := runtime.CallersFrames(callers); ; {
-		frame, more := frames.Next()
-		if frame.Entry == whisperRefusalDispatcher {
-			return true
-		}
-
-		if !more {
-			return false
-		}
-	}
+	return id
 }
 
 // notifyWhisperRefused isolates one onError's panic. A refusal can reach every joined topic, so one

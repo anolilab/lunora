@@ -604,7 +604,7 @@ func TestARefusalReadBeforeAReattachReachesNobody(t *testing.T) {
 			listeners := client.whisperRefusedLocked("cursors", SubscriptionError{Code: code, Message: "refused"}, readUnder)
 			client.mu.Unlock()
 
-			deliverWhisperRefusal(client, listeners, SubscriptionError{Code: code, Message: "refused"})
+			client.deliverWhisperRefusal(listeners, SubscriptionError{Code: code, Message: "refused"})
 
 			client.WhisperSubscribe("cursors", func(any) {}, onError)
 
@@ -769,6 +769,63 @@ func TestACloseOnAnotherGoroutineWaitsForACheckedRefusal(t *testing.T) {
 
 	if want := []bool{false}; !reflect.DeepEqual(heardAfterClose, want) {
 		t.Errorf("a refusal checked before a close on another goroutine heard (after close) %v, want %v", heardAfterClose, want)
+	}
+}
+
+// TestAnotherClientsRefusalCallbackWaitsForACheckedRefusal closes a room of client b from client a's
+// refusal callback while b's refusal is between the registration check and onError on another
+// goroutine. Being inside a's fan-out says nothing about b's: the close must wait for b's callback
+// like any other close from outside it.
+func TestAnotherClientsRefusalCallbackWaitsForACheckedRefusal(t *testing.T) {
+	a := NewClient("https://app.example", nil)
+	b := NewClient("https://app.example", nil)
+	checked := make(chan struct{})
+	closeWaitingOrReturned := make(chan struct{})
+	bDone := make(chan struct{})
+
+	var releaseOnce sync.Once
+
+	release := func() { releaseOnce.Do(func() { close(closeWaitingOrReturned) }) }
+
+	var closeReturned atomic.Bool
+
+	var heardAfterClose []bool
+
+	room := b.ConnectRoom("cursors", func(any) {}, func(SubscriptionError) {
+		heardAfterClose = append(heardAfterClose, closeReturned.Load())
+	})
+	b.whisperRefusalChecked = func() {
+		close(checked)
+		<-closeWaitingOrReturned
+	}
+	b.whisperLeaveAwaitingRefusal = release
+
+	a.ConnectRoom("typing", func(any) {}, func(SubscriptionError) {
+		room.Close()
+		closeReturned.Store(true)
+		release()
+	})
+
+	frame := []byte(`{"error":{"code":"TOO_MANY_WHISPER_TOPICS","message":"cap reached"},"type":"error"}`)
+
+	go func() {
+		defer close(bDone)
+
+		if _, err := b.HandleFrame(frame); err != nil {
+			t.Errorf("handle frame on b: %v", err)
+		}
+	}()
+
+	<-checked
+
+	if _, err := a.HandleFrame(frame); err != nil {
+		t.Fatalf("handle frame on a: %v", err)
+	}
+
+	<-bDone
+
+	if want := []bool{false}; !reflect.DeepEqual(heardAfterClose, want) {
+		t.Errorf("b's refusal checked before a's callback closed its room heard (after close) %v, want %v", heardAfterClose, want)
 	}
 }
 
