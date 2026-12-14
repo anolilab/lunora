@@ -1554,10 +1554,9 @@ class LunoraClient {
 
       final paced = _pacedResend(frame);
 
-      // A slot it held would otherwise wait out the ack deadline of a frame never sent.
-      _releaseResubscribeSlot(id);
-
       if (paced == null) {
+        // A slot it held would otherwise wait out the ack deadline of a frame never sent.
+        _releaseResubscribeSlot(id);
         _pendingRetries.putIfAbsent(id, () => _retryClock.elapsedMilliseconds);
 
         return;
@@ -1569,6 +1568,9 @@ class LunoraClient {
         paced.entry.poisoned = true;
       }
 
+      // Its slot is held one more ack window rather than freed: nothing else pumps the line on a
+      // socket that stays open, and the slot's deadline is the retry [nextSubscriptionRetryAt] reports.
+      _resubscribeSlots[id] = _retryClock.elapsedMilliseconds + resubscribeAckTimeoutMs;
       _resubscribeQueue.insert(0, id);
 
       return;
@@ -1810,7 +1812,9 @@ class LunoraClient {
     final id = parsed['id'];
     final pacedSender = _send;
     final pacedGeneration = _attachGeneration;
-    final released = id is String && _releaseResubscribeSlot(id);
+    // Except a slot held by a replay still queued after its write threw: the frame answers the stream
+    // the replay never reached, and freeing the slot would let that frame thaw the query.
+    final released = id is String && !_resubscribeQueue.contains(id) && _releaseResubscribeSlot(id);
 
     try {
       return _dispatch(parsed);

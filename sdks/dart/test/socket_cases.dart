@@ -937,6 +937,32 @@ void caseQueuedResendKeepsItsQueryFrozen() {
   equals(seen.length, 0, 'the cursor stays frozen while the re-subscribe waits and after it threw');
 }
 
+/// A queued paced re-subscribe that throws keeps a retry deadline, and the retry at it sends it again.
+void caseQueuedResendThatThrowsIsRetried() {
+  final written = <Map<String, Object?>>[];
+  var armed = false;
+  var raised = false;
+  final client = _owingClient(written, leaveFailures: 2, onWrite: (client, frame) {
+    if (armed && frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors') {
+      client.resendSubscriptions();
+    } else if (armed && frame['type'] == 'subscribe' && !raised) {
+      raised = true;
+      throw StateError('subscribe failed');
+    }
+  });
+
+  client.subscribe('messages:list', args: <String, Object?>{}, onData: (_) {});
+  armed = true;
+  client.whisper('typing', 'hi');
+
+  final deadline = client.nextSubscriptionRetryAt;
+  check(deadline != null, 'the failed re-subscribe reports when to try again');
+  written.clear();
+  client.retryDueSubscriptions(nowMs: deadline);
+
+  equals(written.map((frame) => frame['type']).toList().join(','), 'subscribe', 'the retry sent it again');
+}
+
 /// Frames queued behind an owed leave stop at a socket the frame before them retired: the new
 /// socket's resend carries the room's join.
 void caseQueuedFramesStopAtARetiredSocket() {
