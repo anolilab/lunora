@@ -23,6 +23,7 @@ import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -234,6 +235,18 @@ public final class Client {
      * Guarded by {@link #lock}.
      */
     private final Map<String, Object> whisperJoinAttempts = new HashMap<>();
+
+    /**
+     * Test seam, null otherwise: runs between a whisper refusal's {@code active} check and its
+     * {@code onError}, on the thread delivering the refusal.
+     */
+    Runnable whisperRefusalChecked;
+
+    /**
+     * Test seam, null otherwise: runs when a whisper leave finds a refusal callback running on its
+     * registration on another thread, just before it waits for that callback.
+     */
+    Runnable whisperLeaveAwaitingRefusal;
 
     /** The ephemeral admin ticket, sent as {@code ?token=} on the socket URL by {@link #wsUrl}. */
     private volatile Supplier<String> wsTicketProvider;
@@ -942,30 +955,39 @@ public final class Client {
             synchronized (lock) {
                 List<WhisperRegistration> listeners = whisperListeners.get(topic);
 
-                if (listeners == null || !listeners.contains(registration)) {
-                    return;
-                }
+                if (listeners != null && listeners.contains(registration)) {
+                    if (listeners.size() > 1) {
+                        listeners.remove(registration);
+                    } else {
+                        if (sender != null) {
+                            sender.send(buildWhisperUnsubscribeFrame(topic));
+                        }
 
-                if (listeners.size() > 1) {
-                    listeners.remove(registration);
+                        whisperListeners.remove(topic);
+                        unjoinedTopics.remove(topic);
+                        whisperRefusals.remove(topic);
+                        whisperJoinAttempts.remove(topic);
+                    }
+
                     registration.active = false;
-
-                    return;
                 }
-
-                if (sender != null) {
-                    sender.send(buildWhisperUnsubscribeFrame(topic));
-                }
-
-                whisperListeners.remove(topic);
-                unjoinedTopics.remove(topic);
-                whisperRefusals.remove(topic);
-                whisperJoinAttempts.remove(topic);
-                registration.active = false;
             }
         } finally {
             applyHeldFrames();
         }
+
+        // A refusal callback another thread started before active was cleared runs to its end
+        // before this returns. Taken outside the client lock, which the callback may need; a
+        // callback leaving its own room already holds this lock, so it passes straight through.
+        if (!registration.refusalDelivery.tryLock()) {
+            if (whisperLeaveAwaitingRefusal != null) {
+                whisperLeaveAwaitingRefusal.run();
+            }
+
+            registration.refusalDelivery.lock();
+        }
+
+        registration.refusalDelivery.unlock();
     }
 
     /**
@@ -1100,6 +1122,13 @@ public final class Client {
 
         /** Cleared when it leaves its topic, by whatever path. Guarded by {@link Client#lock}. */
         boolean active = true;
+
+        /**
+         * Held while a refusal checks {@link #active} and runs {@link #onError}. Reentrant, so an
+         * {@code onError} can leave its own room. Never acquired with {@link Client#lock} held: a
+         * delivery takes that lock inside this one.
+         */
+        final ReentrantLock refusalDelivery = new ReentrantLock();
 
         WhisperRegistration(Consumer<Object> listener, Consumer<SubscriptionError> onError) {
             super(listener);
@@ -2491,20 +2520,32 @@ public final class Client {
                 }
 
                 for (WhisperRegistration registration : refused) {
-                    // An earlier handler may have left this registration's room: it hears nothing
-                    // once its close has returned.
-                    synchronized (lock) {
-                        if (!registration.active) {
-                            continue;
-                        }
-                    }
+                    // An earlier handler, or another thread, may have left this registration's
+                    // room: it hears nothing once its close has returned. The check and the call
+                    // share one hold of the registration's lock, which a leave waits for after
+                    // clearing active, so no thread can leave in between and return first.
+                    registration.refusalDelivery.lock();
 
                     try {
-                        registration.onError.accept(error);
-                    } catch (Exception ignored) {
-                        // The cap refusal reaches every joined topic: one handler must not keep it
-                        // from the rest, nor end the socket reader. A Kotlin callback can raise a
-                        // checked exception too.
+                        synchronized (lock) {
+                            if (!registration.active) {
+                                continue;
+                            }
+                        }
+
+                        if (whisperRefusalChecked != null) {
+                            whisperRefusalChecked.run();
+                        }
+
+                        try {
+                            registration.onError.accept(error);
+                        } catch (Exception ignored) {
+                            // The cap refusal reaches every joined topic: one handler must not keep
+                            // it from the rest, nor end the socket reader. A Kotlin callback can
+                            // raise a checked exception too.
+                        }
+                    } finally {
+                        registration.refusalDelivery.unlock();
                     }
                 }
             }

@@ -9,6 +9,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Socket-session cases: the {@code connect} frame and the credentials it carries, the close codes
@@ -44,6 +46,8 @@ final class SocketSessionTest {
         supersededAttachStopsWritingJoins();
         heldRefusalReachesNoMembershipJoinedAfterIt();
         refusalReachesNoRoomAnEarlierHandlerClosed();
+        refusalHandlerCanCloseItsOwnRoom();
+        closeOnAnotherThreadWaitsForACheckedRefusal();
         refusalQueuedDuringAFailedAttachIsNotReplayed();
         failedRejoinKeepsAReattachOfTheSameSender();
         failedJoinRefusalReachesNoRetry();
@@ -470,6 +474,94 @@ final class SocketSessionTest {
         check(
                 heard.isEmpty(),
                 "a room closed by an earlier handler must hear nothing, got " + heard);
+    }
+
+    /** A refusal handler that closes its own room returns, and the room hears nothing later. */
+    private static void refusalHandlerCanCloseItsOwnRoom() {
+        Client client = new Client("https://app.example", null);
+        List<String> heard = new ArrayList<>();
+        Client.Room[] cursors = {null};
+        String cap =
+                "{\"error\":{\"code\":\"TOO_MANY_WHISPER_TOPICS\",\"message\":"
+                        + "\"cap reached\"},\"type\":\"error\"}";
+
+        client.clientId = "client-test";
+        client.attachSocket(frame -> {}, null);
+        cursors[0] =
+                client.connectRoom(
+                        "cursors",
+                        value -> {},
+                        error -> {
+                            heard.add(error.code());
+                            cursors[0].close();
+                        });
+        client.handleFrame(cap);
+        client.handleFrame(cap);
+
+        check(
+                heard.equals(List.of("TOO_MANY_WHISPER_TOPICS")),
+                "a room its own handler closed must hear only that refusal, got " + heard);
+    }
+
+    /**
+     * A room closed on another thread while its refusal is between the active check and onError.
+     * The close must not return before the callback has run: once it has, the caller tears down
+     * what the callback uses. The dispatcher is held at that point until the close is waiting for
+     * it, or has returned.
+     */
+    private static void closeOnAnotherThreadWaitsForACheckedRefusal() {
+        Client client = new Client("https://app.example", null);
+        CountDownLatch checked = new CountDownLatch(1);
+        CountDownLatch closeWaitingOrReturned = new CountDownLatch(1);
+        AtomicBoolean closeReturned = new AtomicBoolean();
+        List<Boolean> heardAfterClose = new ArrayList<>();
+        Client.Room[] cursors = {null};
+
+        client.clientId = "client-test";
+        client.attachSocket(frame -> {}, null);
+        cursors[0] =
+                client.connectRoom(
+                        "cursors", value -> {}, error -> heardAfterClose.add(closeReturned.get()));
+        client.whisperRefusalChecked =
+                () -> {
+                    checked.countDown();
+                    await(closeWaitingOrReturned);
+                };
+        client.whisperLeaveAwaitingRefusal = closeWaitingOrReturned::countDown;
+
+        Thread closer =
+                new Thread(
+                        () -> {
+                            await(checked);
+                            cursors[0].close();
+                            closeReturned.set(true);
+                            closeWaitingOrReturned.countDown();
+                        });
+
+        closer.start();
+        client.handleFrame(
+                "{\"error\":{\"code\":\"TOO_MANY_WHISPER_TOPICS\",\"message\":"
+                        + "\"cap reached\"},\"type\":\"error\"}");
+
+        try {
+            closer.join();
+        } catch (InterruptedException interrupted) {
+            throw new AssertionError("interrupted joining the closer", interrupted);
+        }
+
+        check(
+                heardAfterClose.equals(List.of(false)),
+                "a refusal checked before a close on another thread must run before that close"
+                        + " returns, got (heard after close) "
+                        + heardAfterClose);
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException interrupted) {
+            throw new AssertionError("interrupted waiting for a milestone", interrupted);
+        }
     }
 
     /**
