@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, linkSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -187,6 +187,151 @@ describe("ensureDevWorkerEnv", () => {
 
             expect(read(".dev.vars.staging")).not.toMatch(/WORKER_ENV/u);
             expect(info).toHaveBeenCalledWith(expect.stringContaining("`secrets` block"));
+        });
+    });
+
+    describe("two wrangler configs in one directory, and the one the launcher runs", () => {
+        /** The default config filters the marker out; the one the launcher selects does not. */
+        const writeConfigs = (selected: object): string => {
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "x", secrets: { required: ["LUNORA_ADMIN_TOKEN"] } }));
+            writeFileSync(join(root, "wrangler.dev.jsonc"), JSON.stringify(selected));
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+
+            return join(root, "wrangler.dev.jsonc");
+        };
+
+        it("adds the marker when only the unused default config has a secrets block", () => {
+            expect.assertions(2);
+
+            const configPath = writeConfigs({ name: "x-dev" });
+
+            ensureDevWorkerEnv(root, info, { configPath });
+
+            expect(read(".dev.vars")).toMatch(MARKER);
+            expect(info).toHaveBeenCalledWith(expect.stringContaining("set WORKER_ENV"));
+        });
+
+        it("still refuses when the selected config is the one with the secrets block", () => {
+            expect.assertions(2);
+
+            const configPath = writeConfigs({ name: "x-dev", secrets: { required: ["LUNORA_ADMIN_TOKEN"] } });
+
+            ensureDevWorkerEnv(root, info, { configPath });
+
+            expect(read(".dev.vars")).not.toMatch(/WORKER_ENV/u);
+            expect(info).toHaveBeenCalledWith(expect.stringContaining("`secrets` block"));
+        });
+
+        it("judges the default config when the launcher selected none", () => {
+            expect.assertions(2);
+
+            writeConfigs({ name: "x-dev" });
+
+            ensureDevWorkerEnv(root, info);
+
+            expect(read(".dev.vars")).not.toMatch(/WORKER_ENV/u);
+            expect(info).toHaveBeenCalledWith(expect.stringContaining("`secrets` block"));
+        });
+
+        it("takes the selected config's `vars` as the declaration, not the default config's", () => {
+            expect.assertions(2);
+
+            const configPath = writeConfigs({ name: "x-dev", vars: { WORKER_ENV: "development" } });
+
+            ensureDevWorkerEnv(root, info, { configPath });
+
+            expect(read(".dev.vars")).toBe("LUNORA_ADMIN_TOKEN=abc\n");
+            expect(info).not.toHaveBeenCalled();
+        });
+
+        it("treats a selected config that is missing or unreadable as saying nothing", () => {
+            expect.assertions(3);
+
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "x", secrets: { required: ["LUNORA_ADMIN_TOKEN"] } }));
+            mkdirSync(join(root, "wrangler.dir.jsonc"));
+
+            expect(() => {
+                ensureDevWorkerEnv(root, info, { configPath: join(root, "wrangler.dir.jsonc") });
+            }).not.toThrow();
+            expect(read(".dev.vars")).toMatch(MARKER);
+
+            rmSync(join(root, ".dev.vars"));
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+            ensureDevWorkerEnv(root, info, { configPath: join(root, "missing.jsonc") });
+
+            expect(read(".dev.vars")).toMatch(MARKER);
+        });
+
+        it("counts a `--var` the launcher passes as declared, and writes nothing", () => {
+            expect.assertions(2);
+
+            const configPath = writeConfigs({ name: "x-dev", secrets: { required: ["LUNORA_ADMIN_TOKEN"] } });
+
+            ensureDevWorkerEnv(root, info, { configPath, vars: { WORKER_ENV: "development" } });
+
+            expect(read(".dev.vars")).toBe("LUNORA_ADMIN_TOKEN=abc\n");
+            expect(info).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("a marker already in the dev-vars file under a `secrets` block", () => {
+        const withMarker = ["LUNORA_ADMIN_TOKEN=abc", ["WORKER_ENV", "development"].join("="), ""].join("\n");
+
+        it("says it will not reach the Worker, and leaves the file unchanged", () => {
+            expect.assertions(4);
+
+            writeFileSync(join(root, ".dev.vars"), withMarker);
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "x", secrets: { required: ["LUNORA_ADMIN_TOKEN"] } }));
+
+            ensureDevWorkerEnv(root, info);
+
+            expect(read(".dev.vars")).toBe(withMarker);
+            expect(info).toHaveBeenCalledTimes(1);
+            expect(info).toHaveBeenCalledWith(expect.stringContaining("is in .dev.vars but will not reach the Worker"));
+            expect(String(info.mock.calls[0]?.[0])).toContain("used only for local development");
+        });
+
+        it.each([
+            ["lists it in secrets.required", { name: "x", secrets: { required: ["WORKER_ENV"] } }],
+            ["declares it in vars", { name: "x", secrets: { required: [] }, vars: { WORKER_ENV: "development" } }],
+            ["has no secrets block", { name: "x" }],
+        ])("stays silent when the scope %s", (_name, config) => {
+            expect.assertions(2);
+
+            writeFileSync(join(root, ".dev.vars"), "WORKER_ENV=development\n");
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify(config));
+
+            ensureDevWorkerEnv(root, info);
+
+            expect(read(".dev.vars")).toBe("WORKER_ENV=development\n");
+            expect(info).not.toHaveBeenCalled();
+        });
+
+        it("judges the named environment's own secrets block", () => {
+            expect.assertions(2);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+            writeFileSync(join(root, ".dev.vars.staging"), "WORKER_ENV=development\n");
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ env: { staging: { secrets: { required: ["OTHER"] } } }, name: "x" }));
+
+            ensureDevWorkerEnv(root, info);
+
+            expect(read(".dev.vars.staging")).toBe("WORKER_ENV=development\n");
+            expect(info).toHaveBeenCalledWith(expect.stringContaining("is in .dev.vars.staging but will not reach the Worker"));
+        });
+
+        it("judges the selected config, not the default one", () => {
+            expect.assertions(2);
+
+            writeFileSync(join(root, ".dev.vars"), "WORKER_ENV=development\n");
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "x", secrets: { required: ["OTHER"] } }));
+            writeFileSync(join(root, "wrangler.dev.jsonc"), JSON.stringify({ name: "x-dev" }));
+
+            ensureDevWorkerEnv(root, info, { configPath: join(root, "wrangler.dev.jsonc") });
+
+            expect(read(".dev.vars")).toBe("WORKER_ENV=development\n");
+            expect(info).not.toHaveBeenCalled();
         });
     });
 

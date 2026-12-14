@@ -41,6 +41,18 @@ const DEV_WORKER_ENV_VAR = "WORKER_ENV";
 /** The value that flags a dev deployment. */
 const DEV_WORKER_ENV_VALUE = "development";
 
+/**
+ * What the launcher knows about the worker it starts. Without it the helper reads the project's default wrangler config,
+ * which is the wrong file when the launcher runs another one from the same directory (`@cloudflare/vite-plugin`'s
+ * `configPath`, a dev sidecar config).
+ */
+interface DevWorkerSetup {
+    /** The wrangler config the dev worker runs; the project's default config when omitted. */
+    configPath?: string;
+    /** `--var` values the launcher starts the worker with; they win over the config's `vars` and over the dev-vars file. */
+    vars?: Readonly<Record<string, string>>;
+}
+
 /** What the active wrangler scope (an `env.<name>` block, else the top level) says about the local env. */
 interface WranglerScopeFacts {
     /** The scope declares `WORKER_ENV` in its `vars`. */
@@ -49,20 +61,30 @@ interface WranglerScopeFacts {
     secretsFilterDropsMarker: boolean;
 }
 
-/**
- * What the wrangler config says about `WORKER_ENV` for one scope. `vars` is not inherited by an `env.<name>` block,
- * so a named environment is judged by its own block and the top level by itself. A project with no (or an unparseable)
- * config says nothing.
- */
-const wranglerScopeFacts = (projectRoot: string, environment: string | undefined): WranglerScopeFacts => {
-    const wranglerPath = findWranglerFile(projectRoot);
+/** The wrangler config the dev worker runs: the one the launcher selected, else the project's default one. `undefined` when it is missing or unreadable. */
+const readSelectedWranglerConfig = (projectRoot: string, setup: DevWorkerSetup): WranglerConfig | undefined => {
+    const wranglerPath = setup.configPath ?? findWranglerFile(projectRoot);
 
-    if (wranglerPath === undefined) {
-        return { declaresMarker: false, secretsFilterDropsMarker: false };
+    if (wranglerPath === undefined || !existsSync(wranglerPath)) {
+        return undefined;
     }
 
-    const scope = activeScope(readWranglerJsonc<WranglerConfig>(wranglerPath).parsed, environment);
-    const declaresMarker = DEV_WORKER_ENV_VAR in (scope.vars ?? {});
+    try {
+        return readWranglerJsonc<WranglerConfig>(wranglerPath).parsed;
+    } catch {
+        // A config that cannot be read is the validator's to report; the marker is advice, never a reason to stop the dev server.
+        return undefined;
+    }
+};
+
+/**
+ * What the wrangler config the worker runs says about `WORKER_ENV` for one scope. `vars` is not inherited by an
+ * `env.<name>` block, so a named environment is judged by its own block and the top level by itself. A project with no
+ * (or an unparseable) config says nothing, and a `--var` the launcher passes counts as declared.
+ */
+const wranglerScopeFacts = (projectRoot: string, environment: string | undefined, setup: DevWorkerSetup): WranglerScopeFacts => {
+    const scope = activeScope(readSelectedWranglerConfig(projectRoot, setup), environment);
+    const declaresMarker = DEV_WORKER_ENV_VAR in (scope.vars ?? {}) || Object.hasOwn(setup.vars ?? {}, DEV_WORKER_ENV_VAR);
     const required = Array.isArray(scope.secrets?.required) ? scope.secrets.required : [];
 
     // Wrangler keeps a key loaded from a dev-vars file only if the scope has no `secrets` block, or the key is a
@@ -147,18 +169,27 @@ const unusableMessage = (kind: "changed" | "irregular" | "linked", file: string)
     return `left ${DEV_WORKER_ENV_VAR} out of ${file}: the file changed while it was being looked at, so the marker was not written. It is added the next time the dev server starts.`;
 };
 
+/** Why a file-sourced marker never reaches the worker under a `secrets` block. */
+const SECRETS_FILTER_REASON = (file: string): string =>
+    `the active wrangler config has a \`secrets\` block, which drops keys from ${file} that are not in \`vars\` or \`secrets.required\`.`;
+
+/** What to do about it. */
+const SECRETS_FILTER_ADVICE =
+    `Declare ${DEV_WORKER_ENV_VAR} in \`vars\` of a wrangler config used only for local development (not the one you deploy, and not in \`secrets.required\`, which would make it a secret the deployment must have), ` +
+    `or run \`lunora dev\`, which passes it as a dev-only binding, so the dev worker runs in development mode.`;
+
 /**
  * Why the marker should not be written to `file` for this wrangler setup, or `undefined` when it should. Each reason says
  * what to do instead.
  */
-const markerBlocker = (projectRoot: string, environment: string | undefined, file: string): string | undefined => {
-    const active = wranglerScopeFacts(projectRoot, environment);
+const markerBlocker = (projectRoot: string, environment: string | undefined, file: string, setup: DevWorkerSetup): string | undefined => {
+    const active = wranglerScopeFacts(projectRoot, environment, setup);
 
     // The base `.dev.vars` is shared with every run, named or not. A named run that falls back to it must not write a
     // marker there when the base config sets `WORKER_ENV` itself: a later base run would read the file's value instead
     // of the one the developer configured (the file wins over `vars`), possibly turning a production setting into
     // development.
-    if (environment !== undefined && file === DEV_VARS_FILE && wranglerScopeFacts(projectRoot, undefined).declaresMarker) {
+    if (environment !== undefined && file === DEV_VARS_FILE && wranglerScopeFacts(projectRoot, undefined, setup).declaresMarker) {
         return (
             `left ${DEV_WORKER_ENV_VAR} out of ${file}: the base wrangler config sets it, and ${file} is shared with runs that do not use the "${environment}" environment. ` +
             `Declare it in the "${environment}" environment's \`vars\` to choose its value.`
@@ -168,11 +199,7 @@ const markerBlocker = (projectRoot: string, environment: string | undefined, fil
     // A `secrets` block makes wrangler drop file-sourced keys it does not list, so a marker written to the file would
     // never reach the worker. Say so instead of reporting success.
     if (active.secretsFilterDropsMarker) {
-        return (
-            `${DEV_WORKER_ENV_VAR} was not added to ${file}: the active wrangler config has a \`secrets\` block, which drops keys from ${file} that are not in \`vars\` or \`secrets.required\`. ` +
-            `Declare ${DEV_WORKER_ENV_VAR} in \`vars\` of a wrangler config used only for local development (not the one you deploy, and not in \`secrets.required\`, which would make it a secret the deployment must have), ` +
-            `or run \`lunora dev\`, which passes it as a dev-only binding, so the dev worker runs in development mode.`
-        );
+        return `${DEV_WORKER_ENV_VAR} was not added to ${file}: ${SECRETS_FILTER_REASON(file)} ${SECRETS_FILTER_ADVICE}`;
     }
 
     return undefined;
@@ -198,11 +225,33 @@ const withMarkerAppended = (content: string): string => {
 };
 
 /**
- * Top up the dev-vars file the worker reads (`.dev.vars`, or `.dev.vars.<env>` for the active wrangler environment)
- * with the dev-environment flag unless the project already declares it (in that file, or in the active
- * environment's wrangler `vars`).
+ * Whether the marker is already declared, so there is nothing to add. A marker in the file is left as it is, but a
+ * `secrets` block makes wrangler drop it, and the worker then runs without it exactly as if it were absent: that is
+ * reported instead of being treated as in effect.
  */
-const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void): void => {
+const alreadyDeclared = (active: WranglerScopeFacts, content: string, file: string, info: (message: string) => void): boolean => {
+    if (active.declaresMarker) {
+        return true;
+    }
+
+    if (!declaresMarkerInFile(content)) {
+        return false;
+    }
+
+    if (active.secretsFilterDropsMarker) {
+        info(`${DEV_WORKER_ENV_VAR} is in ${file} but will not reach the Worker: ${SECRETS_FILTER_REASON(file)} ${SECRETS_FILTER_ADVICE}`);
+    }
+
+    return true;
+};
+
+/**
+ * Top up the dev-vars file the worker reads (`.dev.vars`, or `.dev.vars.<env>` for the active wrangler environment)
+ * with the dev-environment flag unless the project already declares it (in that file, in the active environment's
+ * wrangler `vars`, or as a `--var` the launcher passes). The wrangler config judged is the one the launcher says the
+ * worker runs (`setup.configPath`), else the project's default one.
+ */
+const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void, setup: DevWorkerSetup = {}): void => {
     const environment = activeWranglerEnvironment();
     const file = devVariablesFileName(projectRoot, environment);
 
@@ -229,11 +278,11 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
         return;
     }
 
-    if (declaresMarkerInFile(state.content) || wranglerScopeFacts(projectRoot, environment).declaresMarker) {
+    if (alreadyDeclared(wranglerScopeFacts(projectRoot, environment, setup), state.content, file, info)) {
         return;
     }
 
-    const blocker = markerBlocker(projectRoot, environment, file);
+    const blocker = markerBlocker(projectRoot, environment, file, setup);
 
     if (blocker !== undefined) {
         info(blocker);
