@@ -1640,7 +1640,7 @@ const ensureDevVariablesExample: (cwd: string, packageNames: ReadonlyArray<strin
 ### `ensureDevWorkerEnv` (const)
 
 ```ts
-const ensureDevWorkerEnv: (projectRoot: string, info: (message: string) => void) => void;
+const ensureDevWorkerEnv: (projectRoot: string, info: (message: string) => void, setup?: DevWorkerSetup) => void;
 ```
 
 ### `ensureGitignoreEntries` (const)
@@ -4301,6 +4301,15 @@ type Config = Record<string, unknown>;
 
 ```ts
 type CrossOriginOpenerPolicy = "same-origin" | "same-origin-allow-popups" | "unsafe-none";
+```
+
+### `DevWorkerSetup` (interface)
+
+```ts
+interface DevWorkerSetup {
+    configPath?: string;
+    vars?: Readonly<Record<string, string>>;
+}
 ```
 
 ### `DockerLogStream` (interface)
