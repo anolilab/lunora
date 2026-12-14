@@ -1,0 +1,123 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { runAlchemyInit } from "../../src/commands/alchemy/handler";
+import { EXIT_CODE } from "../../src/util/exit-code";
+import type { Logger } from "../../src/util/logger";
+
+const WRANGLER = JSON.stringify({
+    d1_databases: [{ binding: "DB", database_name: "app-db" }],
+    main: "lunora/server.ts",
+    name: "app",
+    r2_buckets: [{ binding: "FILES", bucket_name: "files" }],
+    send_email: [{ name: "SEND_EMAIL" }],
+});
+
+describe("lunora alchemy init", () => {
+    let root: string;
+    const lines: { errors: string[]; infos: string[] } = { errors: [], infos: [] };
+    const logger: Logger = {
+        error: (message) => lines.errors.push(message),
+        info: (message) => lines.infos.push(message),
+        success: (message) => lines.infos.push(message),
+        warn: (message) => lines.infos.push(message),
+    };
+
+    beforeEach(() => {
+        root = mkdtempSync(join(tmpdir(), "lunora-alchemy-init-"));
+        lines.errors.length = 0;
+        lines.infos.length = 0;
+    });
+
+    afterEach(() => {
+        rmSync(root, { force: true, recursive: true });
+    });
+
+    it("writes the full program from the project's wrangler.jsonc and says what it left out", () => {
+        expect.assertions(5);
+
+        writeFileSync(join(root, "wrangler.jsonc"), WRANGLER, "utf8");
+
+        const result = runAlchemyInit({ cwd: root, logger });
+        const program = readFileSync(join(root, "alchemy.run.ts"), "utf8");
+
+        expect(result.code).toBe(0);
+        expect(program).toContain("Cloudflare.Workers.Worker");
+        expect(program).toContain('Cloudflare.D1.Database("DB"');
+        expect(result.data?.unsupported).toContain("send_email");
+        expect(lines.infos.join("\n")).toContain("not carried over: send_email");
+    });
+
+    it("writes the resources only, with the ids to paste back and no Worker", () => {
+        expect.assertions(4);
+
+        writeFileSync(join(root, "wrangler.jsonc"), WRANGLER, "utf8");
+
+        const result = runAlchemyInit({ cwd: root, logger, resourcesOnly: true });
+        const program = readFileSync(join(root, "alchemy.run.ts"), "utf8");
+
+        expect(result.data).toStrictEqual({ file: "alchemy.run.ts", resourcesOnly: true, unsupported: [] });
+        expect(program).toContain('return { "DB": DB.databaseId };');
+        expect(program).not.toContain("Workers.Worker");
+        expect(lines.infos.join("\n")).toContain("nothing from wrangler.jsonc was left out");
+    });
+
+    it("refuses to replace an existing program without --force", () => {
+        expect.assertions(4);
+
+        writeFileSync(join(root, "wrangler.jsonc"), WRANGLER, "utf8");
+        writeFileSync(join(root, "alchemy.run.ts"), "// mine\n", "utf8");
+
+        expect(runAlchemyInit({ cwd: root, logger }).code).toBe(EXIT_CODE.USAGE);
+        expect(readFileSync(join(root, "alchemy.run.ts"), "utf8")).toBe("// mine\n");
+        expect(runAlchemyInit({ cwd: root, force: true, logger }).code).toBe(0);
+        expect(readFileSync(join(root, "alchemy.run.ts"), "utf8")).toContain("Stack(");
+    });
+
+    it.each([
+        ["there is no wrangler config", {}],
+        ["the config does not parse", { "wrangler.jsonc": "{ not json" }],
+        ["the Worker has no main entry", { "wrangler.jsonc": JSON.stringify({ name: "app" }) }],
+    ])("refuses when %s, and writes nothing", (_name, files) => {
+        expect.assertions(2);
+
+        for (const [file, content] of Object.entries(files)) {
+            writeFileSync(join(root, file), content, "utf8");
+        }
+
+        expect(runAlchemyInit({ cwd: root, logger }).code).toBe(EXIT_CODE.USAGE);
+        expect(existsSync(join(root, "alchemy.run.ts"))).toBe(false);
+    });
+
+    // The Worker program needs an entry; a resources-only one never names it.
+    it("does not need a main entry for a resources-only program", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ d1_databases: [{ binding: "DB", database_name: "db" }], name: "app" }), "utf8");
+
+        expect(runAlchemyInit({ cwd: root, logger, resourcesOnly: true }).code).toBe(0);
+    });
+
+    it("writes to --out inside the project, creating the folder, and refuses a path outside it", () => {
+        expect.assertions(3);
+
+        writeFileSync(join(root, "wrangler.jsonc"), WRANGLER, "utf8");
+        mkdirSync(join(root, "infra"), { recursive: true });
+
+        expect(runAlchemyInit({ cwd: root, logger, out: "infra/stack/alchemy.run.ts" }).code).toBe(0);
+        expect(existsSync(join(root, "infra", "stack", "alchemy.run.ts"))).toBe(true);
+        expect(runAlchemyInit({ cwd: root, logger, out: "../elsewhere.ts" }).code).toBe(EXIT_CODE.USAGE);
+    });
+
+    it("stops on a malformed jurisdiction instead of writing a program for the wrong one", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ main: "a.ts", name: "app", r2_buckets: [{ binding: "FILES", jurisdiction: 3 }] }), "utf8");
+
+        expect(() => runAlchemyInit({ cwd: root, logger })).toThrow(/jurisdiction must be a string/u);
+        expect(existsSync(join(root, "alchemy.run.ts"))).toBe(false);
+    });
+});

@@ -58,6 +58,7 @@ const COMMANDS: readonly [
     "preview",
     "link",
     "cloudflare",
+    "alchemy",
     "logs",
     "run",
     "insights",
