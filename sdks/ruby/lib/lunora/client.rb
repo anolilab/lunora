@@ -1833,8 +1833,8 @@ module Lunora
     # Drop the paced re-subscribe slots whose ack deadline has passed, except one whose replay still
     # waits behind an owed whisper leave: no answer to it is late yet. Runs with the lock held.
     def expire_resubscribe_slots(now)
-      @resubscribe_slots.each_key do |id|
-        @resubscribe_slots[id] = now + RESUBSCRIBE_ACK_TIMEOUT if @unsent_replays.include?(id)
+      @resubscribe_slots.each do |id, deadline|
+        @resubscribe_slots[id] = now + RESUBSCRIBE_ACK_TIMEOUT if deadline <= now && @unsent_replays.include?(id)
       end
       @resubscribe_slots.delete_if { |_id, deadline| deadline <= now }
     end
