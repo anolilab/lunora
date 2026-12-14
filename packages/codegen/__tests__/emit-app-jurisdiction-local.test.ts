@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import type { Plugin } from "esbuild";
 import { build } from "esbuild";
@@ -23,7 +23,7 @@ import baseOptions from "./emit-app-options";
 const WORKERD_ERROR = "Jurisdiction restrictions are not implemented in workerd.";
 
 const scratch = mkdtempSync(join(tmpdir(), "lunora-emit-app-jurisdiction-"));
-const runtimeEntry = new URL("../../runtime/src/index.ts", import.meta.url).pathname;
+const runtimeEntry = fileURLToPath(new URL("../../runtime/src/index.ts", import.meta.url));
 
 const STUBS: Record<string, string> = {
     "./crons.js": "export const LUNORA_CRONS = [];",

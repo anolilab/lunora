@@ -3324,7 +3324,12 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     // or fail). It is also recorded for the call sites downstream that have no `env`.
     recordRuntimeEnvironment(options.env);
 
-    const shardDO = pinNamespace(options.shardDO, options.jurisdiction, options.env, "shard");
+    // Whether the shard pin was skipped (the local runtime cannot pin): then nothing is pinned, so placement hints apply.
+    let shardPinSkipped = false;
+
+    const shardDO = pinNamespace(options.shardDO, options.jurisdiction, options.env, "shard", () => {
+        shardPinSkipped = true;
+    });
     const schedulerDO = options.schedulerDO === undefined ? undefined : pinNamespace(options.schedulerDO, options.jurisdiction, options.env, "scheduler");
     // Each voice agent is its own `VoiceSessionDO` namespace, and its thread
     // transcript lives in that object's storage — it needs the same pin.
@@ -3365,9 +3370,13 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
      * jurisdiction already constrains placement to the region that matters. So
      * residency wins, and the operator is told once rather than left to wonder
      * why `shardRegion` reads as ignored.
+     *
+     * The exception is a development runtime that skipped the pin: nothing is
+     * pinned there, a plain namespace accepts a hint (see `placement.workerd.test.ts`),
+     * and claiming a residency pin would be false, so the hint goes through.
      */
     const placementUnderResidency = (locationHint: RegionHint | undefined): RegionHint | undefined => {
-        if (locationHint === undefined || options.jurisdiction === undefined) {
+        if (locationHint === undefined || options.jurisdiction === undefined || shardPinSkipped) {
             return locationHint;
         }
 

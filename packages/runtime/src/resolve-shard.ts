@@ -196,7 +196,9 @@ export const pinNamespace = (
     jurisdiction: DurableObjectJurisdiction | undefined,
     env?: unknown,
     name?: string,
-): ShardNamespaceLike => pinToJurisdiction(namespace, jurisdiction, { env, label: name === undefined ? "@lunora/runtime" : `@lunora/runtime (${name})` });
+    onSkip?: () => void,
+): ShardNamespaceLike =>
+    pinToJurisdiction(namespace, jurisdiction, { env, label: name === undefined ? "@lunora/runtime" : `@lunora/runtime (${name})`, onSkip });
 
 /**
  * Return a jurisdiction-restricted view of `namespace`, or `namespace`

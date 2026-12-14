@@ -158,6 +158,29 @@ describe("pinToJurisdiction", () => {
         });
     });
 
+    describe("the skip callback", () => {
+        it("fires once when the development fallback is taken", () => {
+            expect.assertions(1);
+
+            const onSkip = vi.fn<() => void>();
+
+            pinToJurisdiction(throwingNamespace(), "eu", { ...label, env: { WORKER_ENV: "development" }, onSkip });
+
+            expect(onSkip).toHaveBeenCalledTimes(1);
+        });
+
+        it("does not fire when the pin is applied, or when the error is rethrown", () => {
+            expect.assertions(2);
+
+            const onSkip = vi.fn<() => void>();
+
+            pinToJurisdiction(pinningNamespace(), "eu", { ...label, env: { WORKER_ENV: "development" }, onSkip });
+
+            expect(() => pinToJurisdiction(throwingNamespace(), "eu", { ...label, env: { WORKER_ENV: "production" }, onSkip })).toThrow(WORKERD_ERROR);
+            expect(onSkip).not.toHaveBeenCalled();
+        });
+    });
+
     describe("a namespace whose runtime can pin", () => {
         it.each([
             ["development", { WORKER_ENV: "development" }],
@@ -247,6 +270,44 @@ describe("pinToJurisdiction", () => {
             const namespace = throwingNamespace();
 
             expect(pinToJurisdiction(namespace, "eu", { ...label, env: { WORKER_ENV: "development" } })).toBe(namespace);
+        });
+
+        it("only tightens: a later development record never relaxes a deployed one", () => {
+            expect.assertions(1);
+
+            recordRuntimeEnvironment({ WORKER_ENV: "production" });
+            recordRuntimeEnvironment({ WORKER_ENV: "development" });
+
+            expect(() => pinToJurisdiction(throwingNamespace(), "eu", label)).toThrow(WORKERD_ERROR);
+        });
+
+        it("only tightens: a later non-strict record never relaxes a strict one", () => {
+            expect.assertions(1);
+
+            recordRuntimeEnvironment({ WORKER_ENV: "development", [JURISDICTION_STRICT_VAR]: "1" });
+            recordRuntimeEnvironment({ WORKER_ENV: "development" });
+
+            expect(() => pinToJurisdiction(throwingNamespace(), "eu", label)).toThrow(WORKERD_ERROR);
+        });
+
+        it("tightens the other way too: a deployed record after a development one makes the isolate strict", () => {
+            expect.assertions(1);
+
+            recordRuntimeEnvironment({ WORKER_ENV: "development" });
+            recordRuntimeEnvironment({ WORKER_ENV: "production" });
+
+            expect(() => pinToJurisdiction(throwingNamespace(), "eu", label)).toThrow(WORKERD_ERROR);
+        });
+
+        it("keeps the fallback when every record names development", () => {
+            expect.assertions(1);
+
+            recordRuntimeEnvironment({ WORKER_ENV: "development" });
+            recordRuntimeEnvironment({ NODE_ENV: "test", WORKER_ENV: "test" });
+
+            const namespace = throwingNamespace();
+
+            expect(pinToJurisdiction(namespace, "eu", label)).toBe(namespace);
         });
 
         it.each([undefined, null, "development", 1])("records nothing for %j, so the isolate stays strict", (value) => {

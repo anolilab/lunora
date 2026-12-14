@@ -80,13 +80,23 @@ const describeEnvironment = (env: unknown): RuntimeEnvironment => ({
 
 /**
  * Remember this isolate's environment for the call sites that have no `env` in hand.
- * A Worker's `env` does not change within an isolate, so the latest record wins.
+ *
+ * The record only ever tightens. A Worker's `env` does not change within an isolate, but a host can build several
+ * workers in one (a test pool, a composed app), and a later development worker must not relax the policy a strict or
+ * deployed one set: an env-less call site cannot tell whose pin it is making, so it follows the strictest of them. A
+ * call site that has its own `env` passes it and is judged by that alone.
+ *
  * Anything that is not an object records nothing, which leaves the isolate strict.
  */
 const recordRuntimeEnvironment = (env: unknown): void => {
-    if (typeof env === "object" && env !== null) {
-        slot[ENVIRONMENT_KEY] = describeEnvironment(env);
+    if (typeof env !== "object" || env === null) {
+        return;
     }
+
+    const next = describeEnvironment(env);
+    const previous = slot[ENVIRONMENT_KEY] as RuntimeEnvironment | undefined;
+
+    slot[ENVIRONMENT_KEY] = previous === undefined ? next : { development: previous.development && next.development, strict: previous.strict || next.strict };
 };
 
 const currentEnvironment = (env: unknown): RuntimeEnvironment =>
@@ -97,6 +107,8 @@ interface PinOptions {
     env?: unknown;
     /** Who is pinning, as the package name or what the namespace is: `@lunora/scheduler`, `SHARD`. Names the warning and the error. */
     label: string;
+    /** Called when the development fallback is taken, so the caller can tell a skipped pin from an applied one. */
+    onSkip?: () => void;
 }
 
 /** The namespace shape this needs: an optional `.jurisdiction()` returning the same type. */
@@ -147,6 +159,7 @@ const pinToJurisdiction = <Namespace extends PinnableNamespace<Namespace>>(
         }
 
         noticeSkipped(options.label, jurisdiction);
+        options.onSkip?.();
 
         return namespace;
     }

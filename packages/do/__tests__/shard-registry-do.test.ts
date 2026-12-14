@@ -453,7 +453,7 @@ describe("hostedShardRegistry", () => {
     });
 
     it("judges the jurisdiction pin by its own env, since it can serve a call before anything else ran in the isolate", async () => {
-        expect.assertions(3);
+        expect.assertions(5);
 
         resetJurisdictionPinState();
 
@@ -472,15 +472,16 @@ describe("hostedShardRegistry", () => {
             },
         };
 
-        await expect(hostedShardRegistry({ ...ENV, SHARD_REGISTRY: localRuntimeNamespace, WORKER_ENV: "development" }, "eu").snapshot()).resolves.toStrictEqual(
-            {},
-        );
+        // Handles built from different environments coexist in one isolate with nothing reset between them: each is
+        // judged by its own env, in whatever order they are used, never by what another handle left behind.
+        const development = hostedShardRegistry({ ...ENV, SHARD_REGISTRY: localRuntimeNamespace, WORKER_ENV: "development" }, "eu");
+        const deployed = hostedShardRegistry({ ...ENV, SHARD_REGISTRY: localRuntimeNamespace, WORKER_ENV: "production" }, "eu");
+        const strict = hostedShardRegistry({ ...ENV, LUNORA_JURISDICTION_STRICT: "1", SHARD_REGISTRY: localRuntimeNamespace, WORKER_ENV: "development" }, "eu");
 
-        resetJurisdictionPinState();
-
-        await expect(hostedShardRegistry({ ...ENV, SHARD_REGISTRY: localRuntimeNamespace, WORKER_ENV: "production" }, "eu").snapshot()).rejects.toThrow(
-            "not implemented in workerd",
-        );
+        await expect(development.snapshot()).resolves.toStrictEqual({});
+        await expect(deployed.snapshot()).rejects.toThrow("not implemented in workerd");
+        await expect(strict.snapshot()).rejects.toThrow("not implemented in workerd");
+        await expect(development.snapshot()).resolves.toStrictEqual({});
         expect(warn).toHaveBeenCalledTimes(1);
 
         warn.mockRestore();

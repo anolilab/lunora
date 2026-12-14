@@ -4,6 +4,7 @@ import { resetJurisdictionPinState } from "../../../shared/jurisdiction-pin";
 import type { ExecutionContextLike } from "../src/create-worker";
 import { createWorker } from "../src/create-worker";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
+import { createShardClient } from "../src/shard-client";
 
 /**
  * A worker for an app that declares `.jurisdiction("eu")`, run in each environment
@@ -199,5 +200,116 @@ describe("createWorker with a declared jurisdiction", () => {
                 expect(warn).not.toHaveBeenCalled();
             },
         );
+    });
+});
+
+describe("placement hints with a declared jurisdiction", () => {
+    let warn: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+        resetJurisdictionPinState();
+        warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        warn.mockRestore();
+        resetJurisdictionPinState();
+    });
+
+    /** A shard namespace that records the placement hint every stub was resolved with. */
+    const hintRecordingNamespace = (pins: boolean): { hints: unknown[]; namespace: ShardNamespaceLike } => {
+        const hints: unknown[] = [];
+        const plain: ShardNamespaceLike = {
+            get: () => {
+                return { fetch: async () => Response.json({ result: null }) };
+            },
+            getByName: (_name, options) => {
+                hints.push(options?.locationHint);
+
+                return { fetch: async () => Response.json({ result: null }) };
+            },
+            idFromName: (name) => name,
+        };
+        const namespace: ShardNamespaceLike = {
+            ...plain,
+            jurisdiction: () => {
+                if (!pins) {
+                    throw new Error(WORKERD_ERROR);
+                }
+
+                return plain;
+            },
+        };
+
+        return { hints, namespace };
+    };
+
+    /** The placement warnings logged so far. */
+    const placementWarnings = (): string[] =>
+        warn.mock.calls.map((call: unknown[]) => String(call[0])).filter((line: string) => line.includes("pins placement"));
+
+    const serveOnce = async (namespace: ShardNamespaceLike, env: Record<string, unknown>): Promise<void> => {
+        const worker = createWorker({ allowUnauthenticatedShardAccess: true, env, jurisdiction: "eu", shardDO: namespace, shardRegion: () => "weur" });
+
+        await worker.fetch(
+            new Request("https://app.example/_lunora/rpc", {
+                body: JSON.stringify({ args: {}, functionPath: "messages:list", shardKey: "org_1" }),
+                headers: { "content-type": "application/json" },
+                method: "POST",
+            }),
+            env,
+            fakeContext,
+        );
+    };
+
+    it("sends the hint, and does not claim a residency pin, when development skipped the pin", async () => {
+        expect.assertions(2);
+
+        const { hints, namespace } = hintRecordingNamespace(false);
+
+        await serveOnce(namespace, { WORKER_ENV: "development" });
+
+        expect(hints).toStrictEqual(["weur"]);
+        expect(placementWarnings()).toStrictEqual([]);
+    });
+
+    it("still drops the hint, and says so, when the pin was applied", async () => {
+        expect.assertions(2);
+
+        const { hints, namespace } = hintRecordingNamespace(true);
+
+        await serveOnce(namespace, { WORKER_ENV: "production" });
+
+        expect(hints).toStrictEqual([undefined]);
+        expect(placementWarnings()).toHaveLength(1);
+    });
+});
+
+describe("several workers in one isolate", () => {
+    let warn: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+        resetJurisdictionPinState();
+        warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        warn.mockRestore();
+        resetJurisdictionPinState();
+    });
+
+    it("never lets a later development worker relax the policy of an earlier deployed one", () => {
+        expect.assertions(3);
+
+        const log: string[] = [];
+        const pinned = createWorker({ env: { WORKER_ENV: "production" }, jurisdiction: "eu", shardDO: pinningNamespace("shard", log, []) });
+
+        // A development worker in the same isolate falls back, as it should for itself...
+        const development = createWorker({ env: { WORKER_ENV: "development" }, jurisdiction: "eu", shardDO: localRuntimeNamespace("shard", log) });
+
+        // ...but a call site with no env of its own now follows the strictest policy recorded, so it fails closed.
+        expect(pinned).toBeDefined();
+        expect(development).toBeDefined();
+        expect(() => createShardClient(localRuntimeNamespace("client", log), { jurisdiction: "eu", shardKey: "org_1" })).toThrow(WORKERD_ERROR);
     });
 });
