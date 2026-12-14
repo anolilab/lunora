@@ -60,7 +60,7 @@ describe("lunora alchemy init", () => {
         const program = readFileSync(join(root, "alchemy.run.ts"), "utf8");
 
         expect(result.data).toStrictEqual({ file: "alchemy.run.ts", resourcesOnly: true, unsupported: [] });
-        expect(program).toContain('return { "DB": DB.databaseId };');
+        expect(program).toContain("return { DB: DB.databaseId };");
         expect(program).not.toContain("Workers.Worker");
         expect(lines.infos.join("\n")).toContain("nothing from wrangler.jsonc was left out");
     });

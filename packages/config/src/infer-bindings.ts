@@ -472,13 +472,13 @@ const authBasePaths = (scannedFiles: ReadonlySet<string>): string[] => {
 const AUTH_OPTION_PROPERTY = /(?<![\w$.])(secret|baseURL)\s*:/gu;
 
 /**
- * The same property read straight from the Worker's env: `secret: env.NAME` or `baseURL: this.env.NAME`, ended by `,`, `}` or the line,
- * so `env.A ?? env.B`, `env.A.trim()` and the like do not count as a plain read of `A`.
+ * The same property read straight from the Worker's env: `secret: env.NAME` or `baseURL: this.env.NAME`, ended, across any whitespace, by `,` or `}`,
+ * so `env.A ?? env.B` (on one line or the next), `env.A.trim()` and the like do not count as a plain read of `A`.
  */
-const AUTH_ENV_OPTION = /(?<![\w$.])(secret|baseURL)\s*:\s*(?:[\w$]+\.)*env\.([A-Za-z_]\w*)[ \t]*(?=[,}\r\n]|$)/gu;
+const AUTH_ENV_OPTION = /(?<![\w$.])(secret|baseURL)\s*:\s*(?:[\w$]+\.)*env\.([A-Za-z_]\w*)\s*(?=[,}])/gu;
 
 /** Cheap pre-filter for {@link AUTH_ENV_OPTION} and the registry's own names. */
-const AUTH_ENV_HINT = /secret:|baseURL:|AUTH_SECRET|AUTH_URL/u;
+const AUTH_ENV_HINT = /secret\s*:|baseURL\s*:|AUTH_SECRET|AUTH_URL/u;
 
 /** A call to `createAuth`, without which a file's `secret:` is not evidence about the auth. */
 const CREATE_AUTH_CALL = /\bcreateAuth\s*[(<]/u;

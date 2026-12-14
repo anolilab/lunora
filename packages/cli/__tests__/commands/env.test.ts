@@ -1355,6 +1355,25 @@ describe("lunora env", () => {
             expect(recorded.warnings.join("\n")).toContain("wrangler secret put <KEY> --env staging");
         });
 
+        it("push --from-dev-vars points the file hint at the bare .dev.vars, and the wrangler hint at the environment", async () => {
+            expect.assertions(2);
+
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                '{ "name": "app", "env": { "staging": { "secrets": { "required": ["WEBHOOK_SECRET"] } } } }',
+                "utf8",
+            );
+            writeFileSync(join(workdir, ".dev.vars"), 'REAL_KEY="real-value"\n', "utf8");
+
+            const { logger, recorded } = recordingLogger();
+            const { spawner } = createRecordingSpawner();
+
+            await runEnvCommand({ cwd: workdir, env: "staging", fromDevVars: true, logger, spawner, subcommand: "push", yes: true });
+
+            expect(recorded.warnings.join("\n")).toContain("lunora env set <KEY> <VALUE>");
+            expect(recorded.warnings.join("\n")).toContain("wrangler secret put <KEY> --env staging");
+        });
+
         it("push warns about a required name even when the file has nothing to upload", async () => {
             expect.assertions(2);
 

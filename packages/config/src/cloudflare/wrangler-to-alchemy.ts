@@ -138,10 +138,32 @@ const literal = (value: unknown): string =>
  */
 const SAFE_IDENTIFIER = /^[A-Z_a-z][\w$]*$/u;
 
+/** Words an identifier cannot be, so `const class = …` or a shorthand `default,` would not parse. A property key may still be one. */
+const RESERVED_WORDS: ReadonlySet<string> = new Set(
+    "await break case catch class const continue debugger default delete do else enum export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield".split(
+        " ",
+    ),
+);
+
 const isSafeIdentifier = (name: string): boolean => SAFE_IDENTIFIER.test(name);
 
+/** Whether `name` can stand as a local const or a shorthand property: well-formed, and not a reserved word. */
+const isBareIdentifier = (name: string): boolean => isSafeIdentifier(name) && !RESERVED_WORDS.has(name);
+
 /** The local const an emitted resource would bind to; distinct names can map to the same one (see `Emission.claim`). */
-const localName = (binding: string): string => (isSafeIdentifier(binding) ? binding : `binding_${binding.replaceAll(/\W/gu, "_")}`);
+const localName = (binding: string): string => (isBareIdentifier(binding) ? binding : `binding_${binding.replaceAll(/\W/gu, "_")}`);
+
+/**
+ * An object key for `binding`. `__proto__` is computed: written as a plain key it sets the object's prototype instead of adding a
+ * property, so the binding would be lost.
+ */
+const objectKey = (binding: string): string => {
+    if (binding === "__proto__") {
+        return `[${literal(binding)}]`;
+    }
+
+    return isSafeIdentifier(binding) ? binding : literal(binding);
+};
 
 /** Names the emitted program declares itself, which a resource const must not shadow or redeclare. */
 const PROGRAM_NAMES = ["AdoptPolicy", "Cloudflare", "Effect", "Stack", "localState", "worker"];
@@ -153,15 +175,8 @@ const PROGRAM_NAMES = ["AdoptPolicy", "Cloudflare", "Effect", "Stack", "localSta
  * the generated file gets read by humans debugging a deploy, and `DB: DB` is
  * noise.
  */
-const envEntry = (binding: string, value: string): string => {
-    const safe = isSafeIdentifier(binding);
-
-    if (safe && value === binding) {
-        return `${binding},`;
-    }
-
-    return `${safe ? binding : literal(binding)}: ${value},`;
-};
+const envEntry = (binding: string, value: string): string =>
+    isBareIdentifier(binding) && value === binding && binding !== "__proto__" ? `${binding},` : `${objectKey(binding)}: ${value},`;
 
 /**
  * The set of Durable Object classes that use SQLite storage.
@@ -284,7 +299,7 @@ const emitProvisioned = (config: WranglerConfigShape, out: Emission): Map<string
         out.env.push(envEntry(binding, name));
 
         if (idProperty !== undefined) {
-            out.ids.push(`${literal(binding)}: ${name}.${idProperty}`);
+            out.ids.push(`${objectKey(binding)}: ${name}.${idProperty}`);
         }
 
         return name;

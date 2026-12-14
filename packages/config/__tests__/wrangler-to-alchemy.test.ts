@@ -395,7 +395,7 @@ describe("wranglerToAlchemy", () => {
             expect(source).toContain(`Cloudflare.D1.Database("DB", { name: "app-db" })`);
             expect(source).toContain(`Cloudflare.R2.Bucket("FILES", { name: "files" })`);
             expect(source).toContain(`Cloudflare.Queues.Queue("JOBS", { name: "jobs" })`);
-            expect(source).toContain(`return { "DB": DB.databaseId, "CACHE": CACHE.namespaceId };`);
+            expect(source).toContain(`return { DB: DB.databaseId, CACHE: CACHE.namespaceId };`);
             expect(source).not.toContain("Workers.Worker");
             expect(source).not.toContain("Queues.Consumer");
             expect(source).toContain("resources only");
@@ -488,6 +488,26 @@ describe("wranglerToAlchemy", () => {
             expect(source).not.toMatch(/[\u2028\u2029]/u);
             expect(source).toContain(String.raw`// "Plain\u2028throw new Error('class')"`);
             expect(source).toContain(String.raw`// Workflow "x\u2029throw new Error('workflow')"`);
+        });
+
+        it("keeps a __proto__ binding as an own key, and a reserved word as a valid local name", () => {
+            expect.assertions(4);
+
+            const { source } = wranglerToAlchemy(
+                {
+                    ...BASE,
+                    d1_databases: [
+                        { binding: "__proto__", database_name: "data" },
+                        { binding: "class", database_name: "classes" },
+                    ],
+                },
+                { resourcesOnly: true },
+            );
+
+            expect(source).toContain('["__proto__"]: __proto__.databaseId');
+            expect(source).toContain("const binding_class = yield* Cloudflare.D1.Database");
+            expect(source).not.toMatch(/\bconst class\b/u);
+            expect(source).toContain("class: binding_class.databaseId");
         });
 
         it("quotes a setting that is not the number or boolean it should be", () => {
