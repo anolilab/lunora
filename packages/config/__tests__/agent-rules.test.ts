@@ -10,12 +10,19 @@ import { AGENT_RULES_DIR, AGENT_RULES_HINT_ENV, claimAgentRulesHint, detectAgent
 const unreadable = vi.hoisted(() => new Set<string>());
 // A path that turns into something else between the stat and the open, injected as the path actually opened.
 const swapped = vi.hoisted(() => new Map<string, string>());
+// The paths given to `statSync`, so a probe that must not block can be shown to make no such call.
+const syncStats = vi.hoisted(() => [] as string[]);
 
 vi.mock(import("node:fs"), async (importOriginal) => {
     const actual = await importOriginal();
 
     return {
         ...actual,
+        statSync: ((...args: Parameters<typeof actual.statSync>) => {
+            syncStats.push(String(args[0]));
+
+            return actual.statSync(...args);
+        }) as typeof actual.statSync,
         openSync: (...args: Parameters<typeof actual.openSync>): number => {
             if (unreadable.has(String(args[0]))) {
                 throw Object.assign(new Error(`EACCES: permission denied, open '${String(args[0])}'`), { code: "EACCES" });
@@ -46,6 +53,7 @@ describe("detectAgentRules", () => {
     afterEach(() => {
         unreadable.clear();
         swapped.clear();
+        syncStats.length = 0;
         rmSync(workdir, { force: true, recursive: true });
     });
 
@@ -165,13 +173,15 @@ describe(probeAgentRulesInstalled, () => {
     });
 
     it("leaves the synchronous filesystem calls alone", async () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         installSkill("lunora");
+        syncStats.length = 0;
         // A path the sync probe may not open: only an async probe still finds the file.
         unreadable.add(join(workdir, AGENT_RULES_DIR, "lunora", "SKILL.md"));
 
         await expect(probeAgentRulesInstalled(workdir)).resolves.toBe(true);
+        expect(syncStats).toStrictEqual([]);
     });
 });
 

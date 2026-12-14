@@ -127,7 +127,7 @@ describe(createStudioDocumentCache, () => {
     });
 
     it("reports a failed render to the logger once, however many requests shared it", async () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         const warnOnce = vi.fn<(message: string) => void>();
         const current = createStudioDocumentCache(
@@ -140,6 +140,27 @@ describe(createStudioDocumentCache, () => {
 
         await Promise.allSettled([current(), current()]);
 
-        expect(warnOnce.mock.calls).toStrictEqual([["[lunora] studio document failed to render: token unreadable"]]);
+        expect(warnOnce).toHaveBeenCalledTimes(1);
+        // The stack, not only the message: the response is a bare 500, so this is the only trace of where it failed.
+        expect(warnOnce.mock.calls[0]?.[0]).toMatch(/^\[lunora\] studio document failed to render: Error: token unreadable\n\s+at /u);
+    });
+
+    it("reports a failed render on the console for a host that supplies no logger", async () => {
+        expect.assertions(2);
+
+        const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+        try {
+            const current = createStudioDocumentCache(root, async () => {
+                throw new Error("token unreadable");
+            });
+
+            await Promise.allSettled([current(), current()]);
+
+            expect(error).toHaveBeenCalledTimes(1);
+            expect(String(error.mock.calls[0]?.[0])).toContain("Error: token unreadable");
+        } finally {
+            error.mockRestore();
+        }
     });
 });
