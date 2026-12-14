@@ -119,7 +119,11 @@ interface AlchemyTranslation {
     unsupported: ReadonlyArray<string>;
 }
 
-/** JSON-encode for embedding in emitted source. */
+/**
+ * JSON-encode for embedding in emitted source. Every config value that reaches the program goes through here, comments included:
+ * `wrangler.jsonc` is data from whoever last edited it, so a value is never spliced in raw, where a newline or a quote could end a
+ * comment or a string and start code.
+ */
 const literal = (value: unknown): string => JSON.stringify(value);
 
 /**
@@ -386,7 +390,7 @@ const emitDurableObjects = (config: WranglerConfigShape, out: Emission): void =>
         // KV-backed class this Worker hosts needs saying out loud.
         if (durableObject.script_name === undefined && !sqlite.has(durableObject.class_name)) {
             out.env.push(
-                `// ${durableObject.class_name} is KV-backed in wrangler.jsonc; Alchemy 2 keeps an existing class as-is but creates a new one SQLite-backed.`,
+                `// ${literal(durableObject.class_name)} is KV-backed in wrangler.jsonc; Alchemy 2 keeps an existing class as-is but creates a new one SQLite-backed.`,
             );
         }
 
@@ -411,7 +415,7 @@ const emitWorkflows = (config: WranglerConfigShape, out: Emission): void => {
 
         // Alchemy names a Workflow `<script>-<class>-<hash>`, not wrangler's `name`.
         if (workflow.name !== undefined) {
-            out.env.push(`// Workflow "${workflow.name}": Alchemy 2 registers it under its own derived name, so instances of the old one stay there.`);
+            out.env.push(`// Workflow ${literal(workflow.name)}: Alchemy 2 registers it under its own derived name, so instances of the old one stay there.`);
         }
 
         out.env.push(envEntry(workflow.binding, `Cloudflare.Workflows.Workflow(${literal(className)}, { className: ${literal(className)}${scriptName} })`));
@@ -456,7 +460,7 @@ const emitConsumers = (config: WranglerConfigShape, queueConsts: Map<string, str
             `queueId: ${queueConst}.queueId`,
             "scriptName: worker.workerName",
             consumer.dead_letter_queue === undefined ? undefined : `deadLetterQueue: ${literal(consumer.dead_letter_queue)}`,
-            settings.length === 0 ? undefined : `settings: { ${settings.map(([key, value]) => `${key}: ${String(value)}`).join(", ")} }`,
+            settings.length === 0 ? undefined : `settings: { ${settings.map(([key, value]) => `${key}: ${literal(value)}`).join(", ")} }`,
         ].filter((prop): prop is string => prop !== undefined);
 
         out.post.push(`yield* Cloudflare.Queues.Consumer(${literal(`${consumer.queue}-consumer`)}, { ${props.join(", ")} });`);
@@ -527,20 +531,20 @@ const emitObservability = (observability: WranglerObservability | undefined, out
     const { logs, traces } = observability;
 
     return objectLiteral({
-        enabled: String(enabled),
+        enabled: literal(enabled),
         headSamplingRate: observability.head_sampling_rate === undefined ? undefined : literal(observability.head_sampling_rate),
         logs:
             logs === undefined
                 ? undefined
                 : objectLiteral({
-                      enabled: String(logs.enabled ?? enabled),
-                      invocationLogs: String(logs.invocation_logs ?? true),
+                      enabled: literal(logs.enabled ?? enabled),
+                      invocationLogs: literal(logs.invocation_logs ?? true),
                       ...observabilityChannel(logs),
                   }),
         traces:
             traces === undefined
                 ? undefined
-                : objectLiteral({ enabled: traces.enabled === undefined ? undefined : String(traces.enabled), ...observabilityChannel(traces) }),
+                : objectLiteral({ enabled: traces.enabled === undefined ? undefined : literal(traces.enabled), ...observabilityChannel(traces) }),
     });
 };
 
@@ -574,7 +578,7 @@ const workerProps = (config: WranglerConfigShape, workerName: string, env: Reado
         compatibility.length === 0 ? undefined : `compatibility: { ${compatibility.join(", ")} },`,
         config.triggers?.crons === undefined || config.triggers.crons.length === 0 ? undefined : `crons: ${literal(config.triggers.crons)},`,
         tailConsumers.length === 0 ? undefined : `tailConsumers: ${literal(tailConsumers)},`,
-        config.workers_dev === undefined ? undefined : `workersDev: ${String(config.workers_dev)},`,
+        config.workers_dev === undefined ? undefined : `workersDev: ${literal(config.workers_dev)},`,
         observability === undefined ? undefined : `observability: ${observability},`,
         env.length === 0 ? undefined : `env: {\n                ${env.join("\n                ")}\n            },`,
     ].filter((line): line is string => line !== undefined);

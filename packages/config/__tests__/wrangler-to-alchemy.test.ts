@@ -166,7 +166,7 @@ describe("wranglerToAlchemy", () => {
 
         // eslint-disable-next-line no-secrets/no-secrets -- emitted Alchemy source, not a credential
         expect(source).toContain(`SHARD: Cloudflare.Workers.DurableObject("SHARD", { className: "ShardDO" }),`);
-        expect(source).toMatch(/PlainDO is KV-backed/u);
+        expect(source).toMatch(/"PlainDO" is KV-backed/u);
         // eslint-disable-next-line no-secrets/no-secrets -- emitted Alchemy source, not a credential
         expect(source).toContain(`OTHER: Cloudflare.Workers.DurableObject("OTHER", { className: "OtherDO", scriptName: "other-worker" }),`);
         expect(unsupported).toStrictEqual([]);
@@ -454,6 +454,41 @@ describe("wranglerToAlchemy", () => {
             expect.assertions(1);
 
             expect(wranglerToAlchemy(BASE, { resourcesOnly: true }).source).toContain("return {};");
+        });
+    });
+
+    // `wrangler.jsonc` is data from whoever last edited it: no value may end a comment or a string and start code in the program.
+    describe("config values that try to break out of the program", () => {
+        const sourceLinesStartingWith = (source: string, word: string): string[] => source.split("\n").filter((line) => line.trimStart().startsWith(word));
+
+        it("keeps a value in a comment on that comment's line", () => {
+            expect.assertions(3);
+
+            const { source } = wranglerToAlchemy({
+                ...BASE,
+                durable_objects: { bindings: [{ class_name: "Plain\nthrow new Error('class')", name: "PLAIN" }] },
+                workflows: [{ binding: "FLOW", class_name: "Flow", name: "x\nthrow new Error('workflow')" }],
+            });
+
+            expect(sourceLinesStartingWith(source, "throw")).toStrictEqual([]);
+            expect(source).toContain(String.raw`// Workflow "x\nthrow new Error('workflow')"`);
+            expect(source).toContain(String.raw`// "Plain\nthrow new Error('class')"`);
+        });
+
+        it("quotes a setting that is not the number or boolean it should be", () => {
+            expect.assertions(3);
+
+            const config = {
+                ...BASE,
+                observability: { enabled: "true, evil: process.exit(1)" },
+                queues: { consumers: [{ max_batch_size: "1, evil: process.exit(1)", queue: "jobs" }], producers: [{ binding: "JOBS", queue: "jobs" }] },
+                workers_dev: "false); process.exit(1" as unknown as boolean,
+            } as unknown as WranglerConfigShape;
+            const { source } = wranglerToAlchemy(config);
+
+            expect(source).toContain('batchSize: "1, evil: process.exit(1)"');
+            expect(source).toContain('workersDev: "false); process.exit(1"');
+            expect(source).toContain('enabled: "true, evil: process.exit(1)"');
         });
     });
 });
