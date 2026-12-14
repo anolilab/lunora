@@ -378,16 +378,16 @@ const answerLostClaim = async (claim: ClaimDevServerStateResult, logger: Logger,
  * Extracted from `runDevCommand` because that function is at the repo's
  * cognitive-complexity ceiling, and startup orchestration keeps being added.
  */
-const emitDevBindingManifest = (options: {
+const emitDevBindingManifest = async (options: {
     cwd: string;
     destination: string | undefined;
     logger: Logger;
     plan: DevCommandPlan;
-}): { error?: string; written?: string } => {
+}): Promise<{ error?: string; written?: string }> => {
     const { cwd, destination, logger, plan } = options;
     const requested = destination !== undefined;
     const target = destination ?? DEV_BINDINGS_FILE;
-    const result = writeBindingManifestFile({
+    const result = await writeBindingManifestFile({
         destination: target,
         dev: {
             // Only where the CLI owns the port. On the Vite flavors
@@ -829,7 +829,7 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
         // in here — the manifest is written once and readiness arrives later, so
         // it names `.lunora/dev.json` rather than shipping a `ready: false` that
         // never changes.
-        const emitted = emitDevBindingManifest({ cwd, destination: options.emitBindings, logger, plan });
+        const emitted = await emitDevBindingManifest({ cwd, destination: options.emitBindings, logger, plan });
 
         // Fatal, unlike most of dev's best-effort startup: the flag exists
         // because something else is waiting on this file, and starting the server

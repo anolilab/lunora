@@ -23,7 +23,7 @@ import { isDockerAvailable } from "../../util/docker";
 import type { ExitCode } from "../../util/exit-code";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
-import { isUnfinishedD1Id } from "../doctor/fix";
+import { d1IdVariable, isUnfinishedD1Id } from "../doctor/fix";
 import type { DeployCommandOptions } from "./types";
 
 interface WranglerD1Entry {
@@ -300,9 +300,10 @@ const checkD1Placeholder = (
     }
 
     const blocked = `${command} blocked: the "${placeholder.binding ?? "<unnamed>"}" D1 binding has a placeholder database_id ("${placeholder.database_id ?? ""}")`;
+    // A service's own config (`configPath`) is not filled from the environment: its database is its own, and the variable is per binding name.
     const remedy =
         configPath === undefined
-            ? "Run `lunora doctor --fix` to create the database and write its id into wrangler.jsonc, or run `wrangler d1 create <name>` and paste the id in yourself."
+            ? `Set ${d1IdVariable(placeholder.binding ?? "")} to the database's id (an IaC program's output works), run \`lunora doctor --fix\` to create the database, or run \`wrangler d1 create <name>\` and paste the id in yourself.`
             : `Run \`wrangler d1 create <name>\` and put the returned database_id in ${configPath}.`;
     const message =
         target === "celld"

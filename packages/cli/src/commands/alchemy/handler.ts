@@ -9,6 +9,7 @@ import { defineHandler } from "../../util/command";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import isInsideDirectory from "../../util/path-containment";
+import { d1IdVariable } from "../doctor/fix";
 import type { AlchemyOptions } from "./index";
 
 const DEFAULT_OUTPUT = "alchemy.run.ts";
@@ -52,6 +53,17 @@ const readProjectConfig = (cwd: string, resourcesOnly: boolean): { config: Wrang
     return !resourcesOnly && (typeof parsed.main !== "string" || parsed.main === "")
         ? { problem: "wrangler.jsonc has no `main` entry (a non-empty string), which the Worker in the program needs" }
         : { config: parsed };
+};
+
+/** Where the ids Alchemy returns go: each D1 id into its variable, and any other id (a KV namespace's) into wrangler.jsonc. */
+const resourceIdHint = (config: WranglerConfigShape): string => {
+    const variables = (config.d1_databases ?? []).flatMap((database) =>
+        typeof database.binding === "string" && database.binding !== "" ? [d1IdVariable(database.binding)] : [],
+    );
+
+    return variables.length === 0
+        ? "the ids it returns pasted into wrangler.jsonc"
+        : `${variables.join(", ")} set to the D1 ids it returns (any other id it returns goes into wrangler.jsonc)`;
 };
 
 /** The deepest directory of `path` that exists, resolved through links: where a write into it would really land. */
@@ -156,7 +168,7 @@ const runAlchemyInit = (options: AlchemyInitOptions): AlchemyInitResult => {
     reportUnsupported(logger, unsupported);
     logger.info(
         resourcesOnly
-            ? "alchemy init: next, deploy it with Alchemy, paste the ids it returns into wrangler.jsonc, then run `lunora deploy` as usual"
+            ? `alchemy init: next, deploy it with Alchemy, then run \`lunora deploy\` as usual with ${resourceIdHint(read.config)}`
             : "alchemy init: this program deploys the Worker itself and skips what `lunora deploy` does around it; see Deploying with Alchemy in the docs",
     );
 

@@ -73,11 +73,14 @@ const NON_VARIABLE_CHARACTER = /[^A-Za-z0-9]/gu;
 const connectionStringVariable = (binding: string): string => `LUNORA_${binding.replaceAll(NON_VARIABLE_CHARACTER, "_").toUpperCase()}_URL`;
 
 /** Two bindings whose names differ only in punctuation read one variable and map to one config name. */
-const sharedVariable = (bindings: ReadonlyArray<string>): { bindings: string[]; variable: string } | undefined => {
+const sharedVariable = (
+    bindings: ReadonlyArray<string>,
+    variableOf: (binding: string) => string = connectionStringVariable,
+): { bindings: string[]; variable: string } | undefined => {
     const seen = new Map<string, string>();
 
     for (const binding of bindings) {
-        const variable = connectionStringVariable(binding);
+        const variable = variableOf(binding);
         const other = seen.get(variable);
 
         if (other !== undefined) {
@@ -718,4 +721,4 @@ const hasHyperdrivePlaceholder = (cwd: string, environment: string | undefined, 
     scanPlaceholders(cwd, environment, configPath) !== undefined;
 
 export type { ProvisionHyperdriveOptions };
-export { connectionStringVariable, generatedConfigPath, hasHyperdrivePlaceholder, provisionDeployHyperdrive, provisionHyperdrive };
+export { connectionStringVariable, generatedConfigPath, hasHyperdrivePlaceholder, provisionDeployHyperdrive, provisionHyperdrive, sharedVariable };

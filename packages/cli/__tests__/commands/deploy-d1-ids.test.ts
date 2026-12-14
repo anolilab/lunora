@@ -1,0 +1,211 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { parse as parseJsonc } from "jsonc-parser";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import applySuppliedD1Ids from "../../src/commands/deploy/d1-ids";
+import { d1IdVariable, suppliedD1Id } from "../../src/commands/doctor/fix";
+import type { Logger } from "../../src/util/logger";
+
+const PLACEHOLDER = "<replace-with-d1-create-id>";
+const FIRST = "11111111-1111-4111-8111-111111111111";
+const SECOND = "22222222-2222-4222-8222-222222222222";
+
+const recorder = (): { errors: string[]; infos: string[]; logger: Logger; warns: string[] } => {
+    const warns: string[] = [];
+    const errors: string[] = [];
+    const infos: string[] = [];
+
+    return {
+        errors,
+        infos,
+        logger: { error: (message) => errors.push(message), info: (message) => infos.push(message), success: () => {}, warn: (message) => warns.push(message) },
+        warns,
+    };
+};
+
+const idsOf = (path: string, key = "d1_databases"): string[] =>
+    ((parseJsonc(readFileSync(path, "utf8")) as Record<string, { database_id: string }[]>)[key] ?? []).map((entry) => entry.database_id);
+
+describe("d1 database_id supplied through the environment", () => {
+    let root: string;
+    let config: string;
+
+    beforeEach(() => {
+        root = mkdtempSync(join(tmpdir(), "lunora-d1-ids-"));
+        config = join(root, "wrangler.jsonc");
+    });
+
+    afterEach(() => {
+        rmSync(root, { force: true, recursive: true });
+    });
+
+    const write = (value: unknown): void => {
+        writeFileSync(config, JSON.stringify(value, undefined, 4), "utf8");
+    };
+
+    it("names the variable after the binding, upper-cased, with punctuation as an underscore", () => {
+        expect.assertions(2);
+
+        expect(d1IdVariable("DB")).toBe("LUNORA_D1_ID_DB");
+        expect(d1IdVariable("audit-log.db")).toBe("LUNORA_D1_ID_AUDIT_LOG_DB");
+    });
+
+    it.each([
+        ["unset", {}],
+        ["blank", { LUNORA_D1_ID_DB: "  " }],
+        ["a template", { LUNORA_D1_ID_DB: "<paste-me>" }],
+        ["a replace-me stand-in", { LUNORA_D1_ID_DB: "REPLACE_WITH_ID" }],
+    ])("does not count a variable that is %s as supplying an id", (_name, environment) => {
+        expect.assertions(1);
+
+        expect(suppliedD1Id(environment, "DB")).toBeUndefined();
+    });
+
+    it("writes the id of each binding into its own entry, and leaves a binding without a variable alone", () => {
+        expect.assertions(3);
+
+        write({
+            d1_databases: [
+                { binding: "DB", database_id: PLACEHOLDER, database_name: "app" },
+                { binding: "ANALYTICS", database_id: PLACEHOLDER, database_name: "analytics" },
+            ],
+        });
+
+        const { errors, infos, logger } = recorder();
+        const error = applySuppliedD1Ids({ command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger });
+
+        expect(error).toBeUndefined();
+        expect(idsOf(config)).toStrictEqual([FIRST, PLACEHOLDER]);
+        expect([errors, infos]).toStrictEqual([[], [`D1 binding "DB": database_id set from LUNORA_D1_ID_DB`]]);
+    });
+
+    it("lets the supplied id win over a different real id already in the file, and says so", () => {
+        expect.assertions(3);
+
+        // A stage that deployed earlier left its own id behind; keeping it would bind this stage's Worker to that database.
+        write({ d1_databases: [{ binding: "DB", database_id: FIRST, database_name: "app" }] });
+
+        const { logger, warns } = recorder();
+
+        applySuppliedD1Ids({ command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: SECOND }, logger });
+
+        expect(idsOf(config)).toStrictEqual([SECOND]);
+        expect(warns).toHaveLength(1);
+        expect(warns[0]).toContain("LUNORA_D1_ID_DB replaced the database_id");
+    });
+
+    it("writes nothing and says nothing when the file already holds the supplied id", () => {
+        expect.assertions(3);
+
+        write({ d1_databases: [{ binding: "DB", database_id: FIRST, database_name: "app" }] });
+
+        const before = readFileSync(config, "utf8");
+        const { infos, logger, warns } = recorder();
+
+        applySuppliedD1Ids({ command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger });
+
+        expect(readFileSync(config, "utf8")).toBe(before);
+        expect(infos).toStrictEqual([]);
+        expect(warns).toStrictEqual([]);
+    });
+
+    it("writes into the --env block that is deployed, and not the top level", () => {
+        expect.assertions(2);
+
+        write({
+            d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }],
+            env: { staging: { d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app-staging" }] } },
+        });
+
+        const { logger } = recorder();
+
+        applySuppliedD1Ids({ command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger, wranglerEnvironment: "staging" });
+
+        const parsed = parseJsonc(readFileSync(config, "utf8")) as {
+            d1_databases: { database_id: string }[];
+            env: { staging: { d1_databases: { database_id: string }[] } };
+        };
+
+        expect(parsed.env.staging.d1_databases[0]?.database_id).toBe(FIRST);
+        expect(parsed.d1_databases[0]?.database_id).toBe(PLACEHOLDER);
+    });
+
+    it("refuses two bindings that would read the same variable, and writes nothing", () => {
+        expect.assertions(3);
+
+        write({
+            d1_databases: [
+                { binding: "MY_DB", database_id: PLACEHOLDER, database_name: "a" },
+                { binding: "my-db", database_id: PLACEHOLDER, database_name: "b" },
+            ],
+        });
+
+        const { errors, logger } = recorder();
+        const error = applySuppliedD1Ids({ command: "prepare", cwd: root, environment: { LUNORA_D1_ID_MY_DB: FIRST }, logger });
+
+        expect(error).toMatch(/^prepare blocked: .*LUNORA_D1_ID_MY_DB/u);
+        expect(errors).toStrictEqual([error]);
+        expect(idsOf(config)).toStrictEqual([PLACEHOLDER, PLACEHOLDER]);
+    });
+
+    it("warns about a variable that names no binding, so a typo is not mistaken for a missing id", () => {
+        expect.assertions(2);
+
+        write({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }] });
+
+        const { logger, warns } = recorder();
+
+        applySuppliedD1Ids({ command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DBB: FIRST }, logger });
+
+        expect(warns).toHaveLength(1);
+        expect(warns[0]).toContain("LUNORA_D1_ID_DBB");
+    });
+
+    it("also writes the generated copy a framework build left, when it was built for the deployed environment", () => {
+        expect.assertions(2);
+
+        write({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }] });
+        mkdirSync(join(root, ".wrangler", "deploy"), { recursive: true });
+        mkdirSync(join(root, "dist"), { recursive: true });
+        writeFileSync(join(root, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/wrangler.json" }), "utf8");
+        writeFileSync(join(root, "dist", "wrangler.json"), JSON.stringify({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER }] }), "utf8");
+
+        const { logger } = recorder();
+
+        applySuppliedD1Ids({ command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, generated: { built: undefined }, logger });
+
+        expect(idsOf(config)).toStrictEqual([FIRST]);
+        expect(idsOf(join(root, "dist", "wrangler.json"))).toStrictEqual([FIRST]);
+    });
+
+    it("leaves a generated copy built for another environment alone, and says so", () => {
+        expect.assertions(3);
+
+        write({
+            d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }],
+            env: { staging: { d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app-staging" }] } },
+        });
+        mkdirSync(join(root, ".wrangler", "deploy"), { recursive: true });
+        mkdirSync(join(root, "dist"), { recursive: true });
+        writeFileSync(join(root, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/wrangler.json" }), "utf8");
+        writeFileSync(join(root, "dist", "wrangler.json"), JSON.stringify({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER }] }), "utf8");
+
+        const { logger, warns } = recorder();
+
+        applySuppliedD1Ids({
+            command: "deploy",
+            cwd: root,
+            environment: { LUNORA_D1_ID_DB: FIRST },
+            generated: { built: "production" },
+            logger,
+            wranglerEnvironment: "staging",
+        });
+
+        expect(idsOf(join(root, "dist", "wrangler.json"))).toStrictEqual([PLACEHOLDER]);
+        expect(warns).toHaveLength(1);
+        expect(warns[0]).toContain('made for "production", not "staging"');
+    });
+});

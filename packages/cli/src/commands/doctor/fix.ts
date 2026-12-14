@@ -46,6 +46,22 @@ const isUnfinishedD1Id = (databaseId: string): boolean => isTemplateD1Id(databas
  */
 const isD1PlaceholderId = (databaseId: string): boolean => isUnfinishedD1Id(databaseId);
 
+const D1_ID_VARIABLE_PREFIX = "LUNORA_D1_ID_";
+const NON_VARIABLE_CHARACTER = /[^A-Za-z0-9]/gu;
+
+/** The environment variable that supplies one D1 binding's `database_id`: `DB` reads `LUNORA_D1_ID_DB`, `my-db` reads `LUNORA_D1_ID_MY_DB`. */
+const d1IdVariable = (binding: string): string => `${D1_ID_VARIABLE_PREFIX}${binding.replaceAll(NON_VARIABLE_CHARACTER, "_").toUpperCase()}`;
+
+/**
+ * The `database_id` the environment supplies for `binding`, or `undefined` when its variable is unset, blank or itself a
+ * stand-in. A stand-in must not count as supplied, or it would be written over the placeholder and pass the gate.
+ */
+const suppliedD1Id = (environment: NodeJS.ProcessEnv, binding: string): string | undefined => {
+    const value = environment[d1IdVariable(binding)]?.trim();
+
+    return value === undefined || isUnfinishedD1Id(value) ? undefined : value;
+};
+
 const LINE_BREAK = /\r?\n/u;
 
 interface WranglerRunnerResult {
@@ -255,10 +271,33 @@ const fixD1Placeholders = async (options: DoctorFixOptions, result: DoctorFixRes
 
     const runner = options.runner ?? defaultRunner;
     const text = readFileSync(options.configPath, "utf8");
-    const placeholders = placeholdersIn(text, (readProjectTarget(options.cwd) ?? DEFAULT_TARGET) === "celld");
+    const celld = (readProjectTarget(options.cwd) ?? DEFAULT_TARGET) === "celld";
+    const placeholders = placeholdersIn(text, celld);
     let edited = text;
 
     for (const placeholder of placeholders) {
+        // An id the environment supplies is the database's identity, so there is nothing to look up or create. celld takes its id from the file.
+        const supplied = celld ? undefined : suppliedD1Id(process.env, placeholder.binding);
+
+        // One variable names one database, so it cannot fill the same binding in the top level and an environment, or in two environments.
+        if (supplied !== undefined && placeholders.filter(({ binding }) => binding === placeholder.binding).length > 1) {
+            result.skipped.push(
+                `D1 "${placeholder.binding}" has a placeholder in more than one environment, and ${d1IdVariable(placeholder.binding)} names a single database, so it is not written. Run \`lunora deploy --env <name>\` with it set, which fills only that environment, or set each database_id yourself.`,
+            );
+
+            continue;
+        }
+
+        if (supplied !== undefined) {
+            edited = applyEdits(
+                edited,
+                modify(edited, [...placeholder.path, "database_id"], supplied, { formattingOptions: { eol: "\n", insertSpaces: true, tabSize: 4 } }),
+            );
+            result.applied.push(`${placeholder.binding}: database_id set from ${d1IdVariable(placeholder.binding)}`);
+
+            continue;
+        }
+
         if (placeholder.name === undefined) {
             result.skipped.push(`D1 "${placeholder.binding}" has no database_name, so there is no database to create or reuse.`);
 
@@ -442,5 +481,5 @@ const applyDoctorFixes = async (options: DoctorFixOptions): Promise<DoctorFixRes
     return result;
 };
 
-export { applyDoctorFixes, isD1PlaceholderId, isUnfinishedD1Id };
+export { applyDoctorFixes, D1_ID_VARIABLE_PREFIX, d1IdVariable, isD1PlaceholderId, isUnfinishedD1Id, suppliedD1Id };
 export type { DoctorFixOptions, DoctorFixResult };

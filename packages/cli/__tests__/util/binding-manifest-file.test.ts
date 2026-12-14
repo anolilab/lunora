@@ -18,7 +18,7 @@ describe(writeBindingManifestFile, () => {
         rmSync(projectRoot, { force: true, recursive: true });
     });
 
-    it("warns about a binding name that is not a string on an unasked (quiet) write", () => {
+    it("warns about a binding name that is not a string on an unasked (quiet) write", async () => {
         expect.assertions(2);
 
         // The dev manifest is written unasked, and `quiet` mutes the `unknown`
@@ -31,7 +31,7 @@ describe(writeBindingManifestFile, () => {
             success: vi.fn<Logger["success"]>(),
             warn: vi.fn<Logger["warn"]>(),
         };
-        const result = writeBindingManifestFile({ destination: "manifest.json", logger, projectRoot, quiet: true });
+        const result = await writeBindingManifestFile({ destination: "manifest.json", logger, projectRoot, quiet: true });
 
         expect(result).toStrictEqual({});
         expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("r2_buckets.binding"));
