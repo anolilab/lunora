@@ -147,6 +147,15 @@ describe("lunora alchemy init", () => {
         }
     });
 
+    it("allows a file name that merely starts with two dots", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, "wrangler.jsonc"), WRANGLER, "utf8");
+
+        expect(runAlchemyInit({ cwd: root, logger, out: "..alchemy.run.ts" }).code).toBe(0);
+        expect(existsSync(join(root, "..alchemy.run.ts"))).toBe(true);
+    });
+
     it("stops on a malformed jurisdiction instead of writing a program for the wrong one", () => {
         expect.assertions(2);
 

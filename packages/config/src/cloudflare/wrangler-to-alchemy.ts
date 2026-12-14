@@ -463,10 +463,13 @@ const emitConsumers = (config: WranglerConfigShape, queueConsts: Map<string, str
     }
 };
 
+/** A config section that holds something: not absent and not an empty list. */
+const isPresent = (value: unknown): boolean => value !== undefined && !(Array.isArray(value) && value.length === 0);
+
 /** Everything present in the config that no emitter above consumed. */
 const collectUnsupported = (config: WranglerConfigShape, out: Emission): void => {
     for (const [field, value] of Object.entries(config)) {
-        if (HANDLED_FIELDS.has(field) || value === undefined || (Array.isArray(value) && value.length === 0)) {
+        if (HANDLED_FIELDS.has(field) || !isPresent(value)) {
             continue;
         }
 
@@ -577,6 +580,9 @@ const workerProps = (config: WranglerConfigShape, workerName: string, env: Reado
     ].filter((line): line is string => line !== undefined);
 };
 
+/** What a resources-only program still leaves out of the resources it covers: a Hyperdrive config, and named environments. */
+const RESOURCE_ONLY_OMISSIONS = ["hyperdrive", "env"] as const;
+
 /** The `resourcesOnly` program: the resources, then the ids of those `wrangler.jsonc` records by id. */
 const resourcesOnlySource = (workerName: string, out: Emission): string =>
     [
@@ -646,8 +652,13 @@ const wranglerToAlchemy = (config: WranglerConfigShape, options: AlchemyOptions 
     const queueConsts = emitProvisioned(config, out);
 
     if (options.resourcesOnly === true) {
-        // Named environments are not translated in either shape, and the Worker-only sections are not dropped here, since no Worker is emitted.
-        return { source: resourcesOnlySource(workerName, out), unsupported: Object.hasOwn(config, "env") ? [...out.unsupported, "env"] : out.unsupported };
+        // What a resource-only program still leaves out: a Hyperdrive config and named environments. The Worker-only sections are not dropped here, since no Worker is emitted.
+        const omitted = RESOURCE_ONLY_OMISSIONS.filter((field) => isPresent(Reflect.get(config, field)));
+
+        return {
+            source: resourcesOnlySource(workerName, out),
+            unsupported: [...out.unsupported, ...omitted.map((field) => UNSUPPORTED_REASONS[field] ?? field)],
+        };
     }
 
     emitBindingOnly(config, out);
