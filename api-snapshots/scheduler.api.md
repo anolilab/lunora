@@ -231,7 +231,7 @@ interface IntervalSchedule {
 interface LunoraSchedulerOptions {
     env?: unknown;
     instanceName?: string;
-    jurisdiction?: DurableObjectJurisdiction;
+    jurisdiction?: DurableObjectJurisdiction | false;
     namespace: DurableObjectNamespaceLike;
     primaryInstanceName?: string;
 }
