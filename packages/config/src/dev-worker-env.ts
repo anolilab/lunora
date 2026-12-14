@@ -25,7 +25,7 @@ import type { WranglerConfig } from "./cloudflare/wrangler-config";
 // `assert-wrangler`, which imports `./log-badge` from this same package — a cycle
 // the bundler resolves to an undefined binding at runtime rather than an error.
 import { findWranglerFile, readWranglerJsonc } from "./cloudflare/wrangler-path";
-import { DEV_VARS_FILE, parseDevVariableEntries, upsertDevVariableLine } from "./dev-variables-format";
+import { DEV_VARS_FILE, parseDevVariableEntries } from "./dev-variables-format";
 import { activeScope, activeWranglerEnvironment } from "./local-worker-env";
 import join from "./path";
 import { writeDevVariablesFileAtomically } from "./scaffold-dev-variables";
@@ -184,6 +184,20 @@ const MAX_WRITE_ATTEMPTS = 3;
 const declaresMarkerInFile = (content: string): boolean => parseDevVariableEntries(content).some((entry) => entry.key === DEV_WORKER_ENV_VAR);
 
 /**
+ * `content` with the marker on a line of its own at the end, after a newline if the file does not end with one.
+ *
+ * Appends and never rewrites: the caller has just parsed the whole file and found no top-level binding, so there is
+ * nothing to replace. A line scan (`upsertDevVariableLine`) would have to decide which lines are bindings, and a line inside
+ * a quoted multi-line secret (a private key, say) can read as `WORKER_ENV=...` on its own; replacing it would alter the
+ * credential and leave the worker with no marker at all. Existing lines are left byte for byte as they were.
+ */
+const withMarkerAppended = (content: string): string => {
+    const separator = content === "" || content.endsWith("\n") ? "" : "\n";
+
+    return `${content}${separator}${DEV_WORKER_ENV_VAR}="${DEV_WORKER_ENV_VALUE}"\n`;
+};
+
+/**
  * Top up the dev-vars file the worker reads (`.dev.vars`, or `.dev.vars.<env>` for the active wrangler environment)
  * with the dev-environment flag unless the project already declares it (in that file, or in the active
  * environment's wrangler `vars`).
@@ -252,7 +266,7 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
         if (latest.content === state.content) {
             // The same atomic, owner-only write every other `.dev.vars` writer uses — a
             // torn write here would take the developer's secrets with it.
-            writeDevVariablesFileAtomically(path, upsertDevVariableLine(state.content, DEV_WORKER_ENV_VAR, DEV_WORKER_ENV_VALUE));
+            writeDevVariablesFileAtomically(path, withMarkerAppended(state.content));
 
             info(`set ${DEV_WORKER_ENV_VAR}=${DEV_WORKER_ENV_VALUE} in ${file} so the dev worker runs in development mode`);
 

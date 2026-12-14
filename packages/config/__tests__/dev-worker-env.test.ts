@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { isDevelopmentEnvironment, isDevelopmentMarker } from "../../../shared/dev-environment";
+import { parseDevVariableEntries } from "../src/dev-variables-format";
 import { ensureDevWorkerEnv } from "../src/dev-worker-env";
 
 /** The marker line, with or without the quotes the writer puts around the value. */
@@ -234,6 +235,56 @@ describe("ensureDevWorkerEnv", () => {
             expect(info).toHaveBeenCalledTimes(1);
             expect(info).toHaveBeenCalledWith(expect.stringContaining("not a regular file"));
             expect(read(".dev.vars")).not.toMatch(/WORKER_ENV/u);
+        });
+    });
+
+    describe("a quoted multi-line secret that contains a WORKER_ENV= line", () => {
+        // The inner line is part of the secret's value, not a binding. The whole-file parse sees no top-level WORKER_ENV, so the
+        // marker has to be appended, and the secret left byte for byte as it was.
+        const secret = ['PRIVATE_KEY="-----BEGIN KEY-----', "WORKER_ENV=inside-the-secret", '-----END KEY-----"'].join("\n");
+
+        it("appends the marker to a named environment's file and leaves the secret intact", () => {
+            expect.assertions(5);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+            writeFileSync(join(root, ".dev.vars.staging"), `${secret}\nOTHER=1\n`);
+
+            ensureDevWorkerEnv(root, info);
+
+            const written = read(".dev.vars.staging");
+            const entries = Object.fromEntries(parseDevVariableEntries(written).map((entry) => [entry.key, entry.value]));
+
+            expect(written.startsWith(`${secret}\nOTHER=1\n`)).toBe(true);
+            expect(entries["PRIVATE_KEY"]).toContain("WORKER_ENV=inside-the-secret");
+            expect(entries["WORKER_ENV"]).toBe("development");
+            expect(Object.keys(entries)).toStrictEqual(["PRIVATE_KEY", "OTHER", "WORKER_ENV"]);
+            expect(info).toHaveBeenCalledWith(expect.stringContaining("in .dev.vars.staging"));
+        });
+
+        it("adds a newline separator first when the file does not end with one", () => {
+            expect.assertions(3);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+            writeFileSync(join(root, ".dev.vars.staging"), secret);
+
+            ensureDevWorkerEnv(root, info);
+
+            const written = read(".dev.vars.staging");
+
+            expect(written.startsWith(`${secret}\n`)).toBe(true);
+            expect(written).toMatch(MARKER);
+            expect(parseDevVariableEntries(written).find((entry) => entry.key === "PRIVATE_KEY")?.value).toContain("WORKER_ENV=inside-the-secret");
+        });
+
+        it("still recognises a real top-level binding that follows the secret, and writes nothing", () => {
+            expect.assertions(2);
+
+            writeFileSync(join(root, ".dev.vars"), `${secret}\nWORKER_ENV=staging\n`);
+
+            ensureDevWorkerEnv(root, info);
+
+            expect(read(".dev.vars")).toBe(`${secret}\nWORKER_ENV=staging\n`);
+            expect(info).not.toHaveBeenCalled();
         });
     });
 
