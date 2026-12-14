@@ -210,6 +210,7 @@ Future<void> main() async {
   await run(caseFailedJoinTakesItsRegistrationWithIt);
   await run(caseFailedJoinThatReachedTheSocketIsLeft);
   await run(caseRefusalSkipsARegistrationAnEarlierCallbackClosed);
+  await run(caseRefusalSkipsRegistrationsOfAClientAnEarlierCallbackClosed);
   await run(caseDeferredJoinFailureSkipsARegistrationAnEarlierCallbackClosed);
   await run(caseDeferredJoinFailureSkipsARegistrationOpenedAfterIt);
   await run(caseFailedJoinLeavesTheTopicAReplacementRejoined);

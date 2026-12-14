@@ -375,6 +375,23 @@ void caseRefusalSkipsARegistrationAnEarlierCallbackClosed() {
   check(heard.isEmpty, 'the closed registration hears nothing');
 }
 
+/// A refusal reaches no registration of a client an earlier callback of the same frame closed.
+void caseRefusalSkipsRegistrationsOfAClientAnEarlierCallbackClosed() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final heard = <String?>[];
+
+  client
+    ..whisperSubscribe('cursors', (_) {}, onError: (_) => client.close())
+    ..whisperSubscribe('typing', (_) {}, onError: (error) => heard.add(error.code))
+    ..handleFrame(jsonEncode(<String, Object?>{
+      'code': 'TOO_MANY_WHISPER_TOPICS',
+      'error': <String, Object?>{'code': 'TOO_MANY_WHISPER_TOPICS', 'message': 'cap reached'},
+      'type': 'error',
+    }));
+
+  check(heard.isEmpty, 'a registration the close dropped hears nothing');
+}
+
 /// A deferred join failure reaches no registration an earlier callback closed.
 void caseDeferredJoinFailureSkipsARegistrationAnEarlierCallbackClosed() {
   final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
