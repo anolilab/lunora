@@ -968,12 +968,14 @@ class LunoraClient:
                 # A re-subscribe written behind the leave is not out yet: a frame of the old stream
                 # handled meanwhile must not move its query's cursor.
                 self._hold_freeze(frame)
-        if unsubscribe is not None:
-            self._write_owed_unsubscribe(attachment, unsubscribe)
         if topic is None:
+            if unsubscribe is not None:
+                self._write_owed_unsubscribe(attachment, unsubscribe)
             attachment.send(frame)
             return True
         try:
+            if unsubscribe is not None:
+                self._write_owed_unsubscribe(attachment, unsubscribe)
             self._write_owed_leave(topic, attachment)
             with self._lock:
                 if attachment.generation != self._attach_generation or not self._frame_still_wanted(frame):
