@@ -122,6 +122,26 @@ describe("pinToJurisdiction", () => {
             expect(warn).not.toHaveBeenCalled();
         });
 
+        it.each([`${WORKERD_ERROR} (details)`, `adapter failed: ${WORKERD_ERROR}`, WORKERD_ERROR.toLowerCase(), WORKERD_ERROR.replace(/\.$/u, "")])(
+            "rethrows an error that only contains the workerd message, even in development: %s",
+            (message) => {
+                expect.assertions(2);
+
+                const namespace = throwingNamespace(message);
+
+                expect(() => pinToJurisdiction(namespace, "eu", { ...label, env: { WORKER_ENV: "development" } })).toThrow(message);
+                expect(warn).not.toHaveBeenCalled();
+            },
+        );
+
+        it("tolerates whitespace around the exact workerd message", () => {
+            expect.assertions(1);
+
+            const namespace = throwingNamespace(`${WORKERD_ERROR}\n`);
+
+            expect(pinToJurisdiction(namespace, "eu", { ...label, env: { WORKER_ENV: "development" } })).toBe(namespace);
+        });
+
         it("rethrows a thrown value that is not an Error", () => {
             expect.assertions(1);
 

@@ -92,30 +92,43 @@ namespace it pins:
     [lunora] jurisdiction("eu") was not applied to @lunora/runtime: the local runtime does not implement jurisdictions, so every Durable Object namespace runs un-pinned in development. A deployed Worker still pins, and fails if it cannot. Set LUNORA_JURISDICTION_STRICT=1 to fail here instead.
     ```
 
-3. Every other case throws, as before. **A deployed Worker never runs un-pinned**:
-   the same error there, an unrelated error from a runtime that does implement the
-   pin, and a namespace with no `.jurisdiction()` method all fail.
+3. Every other case throws, as before: the same error without a development
+   marker, an error that only contains that message, an unrelated error from a
+   runtime that does implement the pin, and a namespace with no `.jurisdiction()`
+   method all fail. The message is matched in full, not as a substring.
 
 "Development" is what the rest of Lunora already means by it: at least one of
 `CF_ENV`, `ENVIRONMENT`, `NODE_ENV` or `WORKER_ENV` is set, and every one that is
 set names a dev or test environment (`development`, `dev`, `local`, `localhost`,
 `test`). A Worker that sets none of them is production, so a missing variable
-fails closed, and a production deploy that still carries a stray
-`NODE_ENV=development` stays production.
+fails closed. A variable that names a non-development environment
+(`WORKER_ENV=production`) overrides a stray `NODE_ENV=development`; a lone
+development marker is enough to turn the fallback on, though, because the fallback
+cannot tell a deployed Worker from a local one by anything but these variables.
 
-| How the app runs                                              | Environment                                                                           | Behaviour                                                 |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `lunora dev`                                                  | `--var WORKER_ENV:development`                                                        | skips the pin, logs once                                  |
-| Vite or Rspack dev server                                     | `WORKER_ENV=development` written to `.dev.vars` at startup                            | skips the pin, logs once                                  |
-| Vitest workers pool (`@cloudflare/vitest-plugin`)             | none until you set one: add `"vars": { "WORKER_ENV": "test" }` to its wrangler config | throws until you set it, then skips the pin and logs once |
-| `lunoraTest` (`@lunora/testing`) and other in-memory tests    | no Durable Object namespace is involved                                               | nothing to pin, nothing logged                            |
-| `lunora prepare` / `lunora deploy` smoke check                | loads the generated modules; does not build the worker                                | nothing to pin                                            |
-| `lunora deploy`, `lunora preview deploy`, any deployed Worker | no development variable                                                               | pins, or throws if it cannot                              |
+<Callout type="info">
+    A deployment that must never skip the pin should say so: set `WORKER_ENV=production` on it (a non-development marker wins over any stray development one),
+    or `LUNORA_JURISDICTION_STRICT=1`, which turns the fallback off outright.
+</Callout>
+
+| How the app runs                                              | Environment                                                                                                                                                 | Behaviour                                                 |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `lunora dev`                                                  | `--var WORKER_ENV:development`                                                                                                                              | skips the pin, logs once                                  |
+| Vite or Rspack dev server                                     | `WORKER_ENV=development` written at startup to the dev-vars file the worker reads (`.dev.vars`, or `.dev.vars.<env>` when a wrangler environment is active) | skips the pin, logs once                                  |
+| Vitest workers pool (`@cloudflare/vitest-plugin`)             | none until you set one: add `"vars": { "WORKER_ENV": "test" }` to its wrangler config                                                                       | throws until you set it, then skips the pin and logs once |
+| `lunoraTest` (`@lunora/testing`) and other in-memory tests    | no Durable Object namespace is involved                                                                                                                     | nothing to pin, nothing logged                            |
+| `lunora prepare` / `lunora deploy` smoke check                | loads the generated modules; does not build the worker                                                                                                      | nothing to pin                                            |
+| `lunora deploy`, `lunora preview deploy`, any deployed Worker | no development variable                                                                                                                                     | pins, or throws if it cannot                              |
 
 Set `LUNORA_JURISDICTION_STRICT=1` (a var, or in `.dev.vars`) to turn the local
 skip off, so an unpinnable namespace throws in development too. Use it to catch a
 pin that cannot be honoured early, or when your workerd implements jurisdictions
 and you want a regression to be loud.
+
+**If you worked around this yourself**, remove the workaround when you adopt the
+fallback. Code that replaces `namespace.jurisdiction()` with a function returning the
+same namespace hides the error the fallback and strict mode both look for, so strict
+mode cannot see it, and nothing is logged.
 
 <Callout type="warn">
     **Jurisdictions are not enforced locally.** Locally every namespace is the un-pinned one, so a Durable Object name resolves to the same object whether or

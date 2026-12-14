@@ -229,6 +229,7 @@ interface IntervalSchedule {
 
 ```ts
 interface LunoraSchedulerOptions {
+    env?: unknown;
     instanceName?: string;
     jurisdiction?: DurableObjectJurisdiction;
     namespace: DurableObjectNamespaceLike;
@@ -499,6 +500,7 @@ interface SchedulerEnv {
 
 ```ts
 interface SchedulerHostOptions {
+    env?: unknown;
     instanceName?: string;
     jurisdiction?: "eu" | "fedramp" | "us";
     namespace: Parameters<typeof createScheduler>[0]["namespace"];

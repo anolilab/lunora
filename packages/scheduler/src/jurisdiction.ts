@@ -13,7 +13,7 @@ import type { DurableObjectJurisdiction, DurableObjectNamespaceLike } from "./ty
  * The one exception is the local development runtime, which cannot pin at all
  * and throws "not implemented" instead; see `shared/jurisdiction-pin.ts`.
  */
-const applyJurisdiction = (namespace: DurableObjectNamespaceLike, jurisdiction?: DurableObjectJurisdiction): DurableObjectNamespaceLike =>
-    pinToJurisdiction(namespace, jurisdiction, { label: "@lunora/scheduler" });
+const applyJurisdiction = (namespace: DurableObjectNamespaceLike, jurisdiction?: DurableObjectJurisdiction, env?: unknown): DurableObjectNamespaceLike =>
+    pinToJurisdiction(namespace, jurisdiction, { env, label: "@lunora/scheduler" });
 
 export default applyJurisdiction;

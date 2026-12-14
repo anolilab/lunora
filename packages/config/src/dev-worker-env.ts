@@ -17,7 +17,7 @@
  * A `WORKER_ENV` the developer already declares — in `.dev.vars` or in the
  * wrangler config's `vars` — wins and is never overwritten.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 import type { WranglerConfig } from "./cloudflare/wrangler-config";
 // The concrete modules, not the `./cloudflare` barrel: that barrel pulls in
@@ -25,6 +25,7 @@ import type { WranglerConfig } from "./cloudflare/wrangler-config";
 // the bundler resolves to an undefined binding at runtime rather than an error.
 import { findWranglerFile, readWranglerJsonc } from "./cloudflare/wrangler-path";
 import { DEV_VARS_FILE, parseDevVariableEntries, upsertDevVariableLine } from "./dev-variables-format";
+import { activeScope, activeWranglerEnvironment } from "./local-worker-env";
 import join from "./path";
 import { writeDevVariablesFileAtomically } from "./scaffold-dev-variables";
 
@@ -39,23 +40,40 @@ const DEV_WORKER_ENV_VAR = "WORKER_ENV";
 /** The value that flags a dev deployment. */
 const DEV_WORKER_ENV_VALUE = "development";
 
-/** The `vars` block of whichever wrangler config the project has, or `{}` (none, or unparseable). */
-const wranglerVariables = (projectRoot: string): Record<string, unknown> => {
+/**
+ * The `vars` block of whichever wrangler config the project has, for the active wrangler environment
+ * (`vars` is not inherited by an `env.<name>` block), or `{}` (none, or unparseable).
+ */
+const wranglerVariables = (projectRoot: string, environment: string | undefined): Record<string, unknown> => {
     const wranglerPath = findWranglerFile(projectRoot);
 
     if (wranglerPath === undefined) {
         return {};
     }
 
-    return readWranglerJsonc<WranglerConfig>(wranglerPath).parsed?.vars ?? {};
+    return activeScope(readWranglerJsonc<WranglerConfig>(wranglerPath).parsed, environment).vars ?? {};
 };
 
 /**
- * Top up `.dev.vars` with the dev-environment flag unless the project already
- * declares it (in `.dev.vars` itself, or in the wrangler config's `vars`).
+ * The dev-vars file the dev worker reads. Wrangler loads `.dev.vars.<env>` INSTEAD of `.dev.vars` when a wrangler
+ * environment is active (`CLOUDFLARE_ENV`) and that file exists, so a marker written to `.dev.vars` alone would never
+ * reach the worker.
+ */
+const devVariablesFileName = (projectRoot: string, environment: string | undefined): string => {
+    const named = environment === undefined ? undefined : `${DEV_VARS_FILE}.${environment}`;
+
+    return named !== undefined && existsSync(join(projectRoot, named)) ? named : DEV_VARS_FILE;
+};
+
+/**
+ * Top up the dev-vars file the worker reads (`.dev.vars`, or `.dev.vars.<env>` for the active wrangler environment)
+ * with the dev-environment flag unless the project already declares it (in that file, or in the active
+ * environment's wrangler `vars`).
  */
 const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void): void => {
-    const path = join(projectRoot, DEV_VARS_FILE);
+    const environment = activeWranglerEnvironment();
+    const file = devVariablesFileName(projectRoot, environment);
+    const path = join(projectRoot, file);
     let content: string;
 
     try {
@@ -66,7 +84,10 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
         return;
     }
 
-    if (parseDevVariableEntries(content).some((entry) => entry.key === DEV_WORKER_ENV_VAR) || DEV_WORKER_ENV_VAR in wranglerVariables(projectRoot)) {
+    if (
+        parseDevVariableEntries(content).some((entry) => entry.key === DEV_WORKER_ENV_VAR) ||
+        DEV_WORKER_ENV_VAR in wranglerVariables(projectRoot, environment)
+    ) {
         return;
     }
 
@@ -74,7 +95,7 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
     // torn write here would take the developer's secrets with it.
     writeDevVariablesFileAtomically(path, upsertDevVariableLine(content, DEV_WORKER_ENV_VAR, DEV_WORKER_ENV_VALUE));
 
-    info(`set ${DEV_WORKER_ENV_VAR}=${DEV_WORKER_ENV_VALUE} in ${DEV_VARS_FILE} so the dev worker runs in development mode`);
+    info(`set ${DEV_WORKER_ENV_VAR}=${DEV_WORKER_ENV_VALUE} in ${file} so the dev worker runs in development mode`);
 };
 
 export { DEV_WORKER_ENV_VALUE, DEV_WORKER_ENV_VAR, ensureDevWorkerEnv };

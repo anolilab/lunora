@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { recordRuntimeEnvironment, resetJurisdictionPinState } from "../../../shared/jurisdiction-pin";
 import { createShardDirectory } from "../src/cloudflare-host";
+import { createWorkerPlatform } from "../src/platform";
 
 const WORKERD_ERROR = "Jurisdiction restrictions are not implemented in workerd.";
 
@@ -87,5 +88,42 @@ describe("the Cloudflare shard directory's jurisdiction view", () => {
         recordRuntimeEnvironment({ WORKER_ENV: "production" });
 
         expect(() => jurisdictionView(createNamespace(false).namespace, "eu")).toThrow(WORKERD_ERROR);
+    });
+});
+
+describe("the Cloudflare worker platform's shard directory, built from the Worker's env alone", () => {
+    let warn: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+        resetJurisdictionPinState();
+        warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        warn.mockRestore();
+        resetJurisdictionPinState();
+    });
+
+    // Nothing has recorded an environment in this isolate: the composition root has to pass its own.
+    const directoryFor = (workerEnv: Record<string, unknown>, namespace: never) => createWorkerPlatform({ ...workerEnv, SHARD: namespace }).directory("SHARD");
+
+    it("falls back to the un-pinned namespace in development", () => {
+        expect.assertions(3);
+
+        const { ids, namespace } = createNamespace(false);
+        const view = directoryFor({ WORKER_ENV: "development" }, namespace).jurisdiction?.("eu");
+
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(view === undefined ? undefined : resolveShard(view, "shard-1")).toBeDefined();
+        expect(ids).toStrictEqual(["global:shard-1"]);
+    });
+
+    it.each([
+        ["a deployed worker", { WORKER_ENV: "production" }],
+        ["development with strict mode on", { LUNORA_JURISDICTION_STRICT: "1", WORKER_ENV: "development" }],
+    ])("throws the runtime's error for %s", (_name, workerEnv) => {
+        expect.assertions(1);
+
+        expect(() => directoryFor(workerEnv, createNamespace(false).namespace).jurisdiction?.("eu")).toThrow(WORKERD_ERROR);
     });
 });

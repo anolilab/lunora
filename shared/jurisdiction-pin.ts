@@ -53,8 +53,12 @@ type PinJurisdiction = "eu" | "fedramp" | "us";
 /** The env var that turns the development fallback off, so an unpinnable namespace throws everywhere. */
 const JURISDICTION_STRICT_VAR = "LUNORA_JURISDICTION_STRICT";
 
-/** The message workerd's open-source build throws from `namespace.jurisdiction(...)`. */
-const UNSUPPORTED_IN_WORKERD = /Jurisdiction restrictions are not implemented in workerd/iu;
+/**
+ * The message workerd's open-source build throws from `namespace.jurisdiction(...)`, matched in full and case-sensitively:
+ * an error that merely contains the phrase (an adapter wrapping it, a different failure) is not this error and must
+ * not be swallowed.
+ */
+const UNSUPPORTED_IN_WORKERD = /^Jurisdiction restrictions are not implemented in workerd\.$/u;
 
 interface RuntimeEnvironment {
     /** `env` names a development environment. */
@@ -138,7 +142,7 @@ const pinToJurisdiction = <Namespace extends PinnableNamespace<Namespace>>(
     } catch (error) {
         const { development, strict } = currentEnvironment(options.env);
 
-        if (!development || strict || !(error instanceof Error) || !UNSUPPORTED_IN_WORKERD.test(error.message)) {
+        if (!development || strict || !(error instanceof Error) || !UNSUPPORTED_IN_WORKERD.test(error.message.trim())) {
             throw error;
         }
 

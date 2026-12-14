@@ -759,8 +759,11 @@ const createSocketHost = (state: DurableObjectState): SocketHost => {
  * `jurisdiction` narrows placement for data-residency regimes. A jurisdiction
  * the runtime doesn't recognize throws rather than silently placing the shard
  * anywhere — the contract requires callers to fail closed.
+ *
+ * `env` is the Worker's environment, read only to tell the local runtime (which cannot
+ * pin, so runs un-pinned in development with one logged line) from a deployed one.
  */
-const createShardDirectory = (namespace: DurableObjectNamespace): ShardDirectory => {
+const createShardDirectory = (namespace: DurableObjectNamespace, env?: unknown): ShardDirectory => {
     /**
      * `DurableObjectStub.fetch` is declared over workers-types' own `Request` /
      * `RequestInfo`, while the zero-dependency `ShardStub` is declared over the
@@ -792,7 +795,7 @@ const createShardDirectory = (namespace: DurableObjectNamespace): ShardDirectory
         // The local runtime cannot pin and throws "not implemented"; development skips the pin, a deployed worker rethrows.
         // See `shared/jurisdiction-pin.ts`.
         jurisdiction: (jurisdiction: ShardJurisdiction) =>
-            createShardDirectory(pinToJurisdiction(namespace, jurisdiction as PinJurisdiction, { label: "@lunora/platform-cloudflare" })),
+            createShardDirectory(pinToJurisdiction(namespace, jurisdiction as PinJurisdiction, { env, label: "@lunora/platform-cloudflare" }), env),
     };
 
     return directory;

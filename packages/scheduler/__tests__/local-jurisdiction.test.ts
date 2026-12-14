@@ -69,3 +69,42 @@ describe("createScheduler with a jurisdiction the local runtime cannot pin", () 
         await expect(createScheduler({ jurisdiction: "eu", namespace }).runAfter(1000, fnRef, {})).rejects.toThrow(WORKERD_ERROR);
     });
 });
+
+describe("a standalone scheduler with an explicit Worker env", () => {
+    let warn: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+        resetJurisdictionPinState();
+        warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        warn.mockRestore();
+        resetJurisdictionPinState();
+    });
+
+    // Nothing has recorded an environment in this isolate, so the option is all the scheduler has.
+    it("schedules un-pinned in development, for both a default and a named instance", async () => {
+        expect.assertions(2);
+
+        const { namespace } = localRuntimeNamespace();
+        const env = { WORKER_ENV: "development" };
+
+        await expect(createScheduler({ env, jurisdiction: "eu", namespace }).runAfter(1000, fnRef, {})).resolves.toBeDefined();
+        await expect(createScheduler({ env, instanceName: "tenant-1", jurisdiction: "eu", namespace }).runAfter(1000, fnRef, {})).resolves.toBeDefined();
+    });
+
+    it.each([
+        ["a deployed worker", { WORKER_ENV: "production" }],
+        ["development with strict mode on", { LUNORA_JURISDICTION_STRICT: "1", WORKER_ENV: "development" }],
+    ])("throws the runtime's error for %s", async (_name, env) => {
+        expect.assertions(2);
+
+        const { namespace } = localRuntimeNamespace();
+
+        await expect(createScheduler({ env, jurisdiction: "eu", namespace }).runAfter(1000, fnRef, {})).rejects.toThrow(WORKERD_ERROR);
+        await expect(createScheduler({ env, instanceName: "tenant-1", jurisdiction: "eu", namespace }).runAfter(1000, fnRef, {})).rejects.toThrow(
+            WORKERD_ERROR,
+        );
+    });
+});
