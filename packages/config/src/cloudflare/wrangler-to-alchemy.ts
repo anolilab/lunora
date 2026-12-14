@@ -123,7 +123,8 @@ interface AlchemyTranslation {
  * JSON-encode for embedding in emitted source. Every config value that reaches the program goes through here, comments included:
  * `wrangler.jsonc` is data from whoever last edited it, so a value is never spliced in raw, where a newline or a quote could end a
  * comment or a string and start code. U+2028 and U+2029 are escaped on top of JSON's own rules: JSON leaves them raw, and
- * JavaScript ends a `//` comment at either.
+ * JavaScript ends a `//` comment at either. `JSON.stringify(undefined)` is `undefined` at runtime, whatever its type says, and
+ * interpolated into the program it reads `undefined`, which is what this keeps returning for it.
  */
 const literal = (value: unknown): string =>
     (JSON.stringify(value) as string | undefined)?.replaceAll("\u2028", String.raw`\u2028`).replaceAll("\u2029", String.raw`\u2029`) ?? "undefined";
