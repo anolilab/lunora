@@ -164,7 +164,8 @@ const generatedSecretFor = (key: string, value: string, randomHex: (bytes: numbe
  * `base` plus the keys the example marks `# lunora:generate` (an app's own secret that Lunora may mint like its packages' keys: the
  * marker is the app's statement that a random 32-byte hex is a valid value), minus the keys it marks `# lunora:optional` alone: an
  * app that reads a package's secret under another name leaves the package's key empty on purpose, and minting one would hide that.
- * A key marked both is minted.
+ * Only the example's markers count here: this module is part of `@lunora/config/cli`, which must not load codegen, the reader of
+ * `env.optional`. A key marked both is minted.
  */
 const mintableWithMarked = (base: ReadonlySet<string>, exampleContent: string): ReadonlySet<string> => {
     const { generate, optional } = readDevVariableMarkers(exampleContent);

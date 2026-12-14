@@ -9,7 +9,6 @@ import {
     inferLunoraBindings,
     isMintableSecretKey,
     isPlaceholderValue,
-    isUnfilledValue,
     mintableSecretKeysFor,
     parseDevVariableEntries,
     readAppSecretDeclarations,
@@ -359,16 +358,22 @@ const keysToMint = (
         }),
     );
 
+    const { generate, optional } = readAppSecretDeclarations({ projectRoot: cwd });
+
     // The same resolver doctor uses for `admin-token-missing`, so an admin token
     // already exported in the environment is not shadowed by a second one in .dev.vars.
-    if (resolveAdminBearer({ cwd }).source === undefined && !realKeys.has("LUNORA_ADMIN_TOKEN")) {
+    if (resolveAdminBearer({ cwd }).source === undefined && !realKeys.has("LUNORA_ADMIN_TOKEN") && !optional.has("LUNORA_ADMIN_TOKEN")) {
         minted.push("LUNORA_ADMIN_TOKEN");
     }
 
-    const { generate, optional } = readAppSecretDeclarations({ projectRoot: cwd });
-
     for (const entry of entries) {
-        if (!isSecretKeyName(entry.key) || !isUnfilledValue(entry.key, entry.value, optional) || realKeys.has(entry.key)) {
+        // An optional key is left as the app wrote it, empty or not; `# lunora:generate` lets a key past the secret-name check.
+        if (
+            optional.has(entry.key) ||
+            (!isSecretKeyName(entry.key) && !generate.has(entry.key)) ||
+            !isPlaceholderValue(entry.value) ||
+            realKeys.has(entry.key)
+        ) {
             continue;
         }
 

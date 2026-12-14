@@ -362,7 +362,7 @@ const previewSecrets = async (
         values[key] = value;
     }
 
-    const { fromApp, fromLocal, fromPackages, mintableKeys } = await resolveRequiredSecretKeys(cwd, undefined);
+    const { fromApp, fromLocal, fromPackages, mintableKeys } = await resolveRequiredSecretKeys(cwd, undefined, options.env);
 
     for (const key of [...fromPackages, ...fromApp, ...fromLocal, ADMIN_TOKEN_KEY]) {
         if (values[key] === undefined && (mintableKeys.has(key) || key === ADMIN_TOKEN_KEY)) {

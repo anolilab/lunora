@@ -205,7 +205,10 @@ kind of fact:
     ```
 
     It must be an array of string literals. Codegen refuses any other value, and a
-    list it cannot read is warned about and treated as empty.
+    list it cannot read is warned about and treated as empty. The dev scaffolding
+    (`lunora dev`, the Vite and Rspack plugins) reads only the example file, so to
+    keep it from filling an optional key with a generated value, mark that key in
+    `.dev.vars.example` too.
 
 ## Accessing `env` inside your app
 

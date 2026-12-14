@@ -1242,6 +1242,30 @@ describe("lunora env", () => {
             expect(recorded.warnings.join("\n")).toContain("WEBHOOK_SECRET");
         });
 
+        it("push warns about a required name even when the file has nothing to upload", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, "wrangler.jsonc"), '{ "name": "app", "secrets": { "required": ["WEBHOOK_SECRET"] } }', "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), "", "utf8");
+
+            const { logger, recorded } = recordingLogger();
+            const result = await runEnvCommand({ cwd: workdir, logger, subcommand: "push", yes: true });
+
+            expect(result.code).toBe(0);
+            expect(recorded.warnings.join("\n")).toContain("WEBHOOK_SECRET");
+        });
+
+        it("generate mints a # lunora:generate key that no local file or wrangler list names", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), "# lunora:generate\nAPP_TOKEN=\n", "utf8");
+
+            const { logger } = recordingLogger();
+            const result = await runEnvCommand({ cwd: workdir, logger, subcommand: "generate" });
+
+            expect(result.data !== undefined && "secrets" in result.data ? result.data.secrets.map((entry) => entry.key) : []).toContain("APP_TOKEN");
+        });
+
         it("generate does not mint a package's key the example marks # lunora:optional", async () => {
             expect.assertions(2);
 
