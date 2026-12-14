@@ -1702,8 +1702,8 @@ module Lunora
         begin
           attachment.sender.call(later)
         rescue StandardError
-          # Its caller has returned, so the failure is dropped, and its topic reconciled.
-          queued_membership_failed(attachment, later)
+          # Its caller has returned, so the failure is dropped, and what its writer recorded undone.
+          queued_frame_failed(attachment, later)
         end
       end
     ensure
@@ -1721,25 +1721,38 @@ module Lunora
       @owed_leave_sent.broadcast
     end
 
-    # Undo what the topic's writer recorded for a queued membership frame that raised: its writer
-    # counted it sent. A join counts as failed, so whispers to the room are refused until a listener
-    # sends it again; a leave is owed, as one that raised in its writer's turn. A later frame of the
-    # topic still queued decides the membership instead.
-    def queued_membership_failed(attachment, frame)
+    # Undo what the writer of a queued frame that raised recorded: it counted the frame sent. A
+    # query's subscribe is due for retry, as one whose own send raised. A join counts as failed, so
+    # whispers to the room are refused until a listener sends it again; a leave is owed, as one that
+    # raised in its writer's turn. A later frame of the topic still queued decides the membership
+    # instead.
+    def queued_frame_failed(attachment, frame)
       kind = frame["type"]
-      return unless MEMBERSHIP_FRAMES.include?(kind)
-
-      topic = frame["topic"]
       @mutex.synchronize do
-        state = @whisper_memberships[topic]
-        next if state.nil? || state.generation != attachment.generation || @attach_generation != attachment.generation
+        next unless @attach_generation == attachment.generation
+
+        if kind == "subscribe"
+          next unless @subscriptions.key?(frame["id"])
+
+          # A slot it held would otherwise wait out the ack deadline of a frame never sent.
+          @resubscribe_slots.delete(frame["id"])
+          @pending_retries[frame["id"]] ||= Lunora.monotonic_now
+          next
+        end
+        next unless MEMBERSHIP_FRAMES.include?(kind)
+
+        topic = frame["topic"]
         next if attachment.queued.any? { |later| later["topic"] == topic && MEMBERSHIP_FRAMES.include?(later["type"]) }
+
+        # Owed even when the writer has dropped the topic's record with its last listener.
+        @owed_whisper_leaves << topic if kind == "whisper_unsubscribe"
+        state = @whisper_memberships[topic]
+        next if state.nil? || state.generation != attachment.generation
 
         if kind == "whisper_subscribe"
           state.joined = nil
           state.failed = true
         else
-          @owed_whisper_leaves << topic
           state.joined = false
         end
       end

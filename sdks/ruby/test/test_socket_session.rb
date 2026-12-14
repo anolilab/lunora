@@ -591,6 +591,46 @@ class TestSocketSession < Minitest::Test
     assert client.whisper("room:b", "x")
   end
 
+  def test_a_queued_leave_that_raises_for_a_closed_room_is_owed
+    written = []
+    rooms = []
+    raised = false
+    client = owing_client(written, on_write: lambda do |owner, frame|
+      if frame == Lunora.build_whisper_unsubscribe_frame("cursors")
+        rooms << owner.whisper_subscribe("room:b") { |_value| nil }
+      elsif frame["type"] == "whisper" && !rooms.empty?
+        rooms.pop.call
+      elsif frame == Lunora.build_whisper_unsubscribe_frame("room:b") && !raised
+        raised = true
+        raise IOError, "leave failed"
+      end
+    end)
+    client.whisper("typing", "hi")
+    written.clear
+
+    client.whisper("typing", "again")
+
+    assert_equal [Lunora.build_whisper_unsubscribe_frame("room:b"), Lunora.build_whisper_frame("typing", "again")], written
+  end
+
+  def test_a_queued_query_subscribe_that_raises_is_due_for_retry
+    written = []
+    raised = false
+    client = owing_client(written, on_write: lambda do |owner, frame|
+      if frame == Lunora.build_whisper_unsubscribe_frame("cursors")
+        owner.subscribe("messages:list", {}, ->(_value) {})
+      elsif frame["type"] == "subscribe" && !raised
+        raised = true
+        raise IOError, "subscribe failed"
+      end
+    end)
+    client.whisper("typing", "hi")
+    written.clear
+
+    assert_equal 1, client.retry_due_subscriptions
+    assert_equal(%w[subscribe], written.map { |frame| frame["type"] }, "the query is subscribed again")
+  end
+
   def test_queued_frames_stop_at_a_socket_the_frame_before_them_retired
     %w[whisper whisper_subscribe].each do |retiring|
       written = []
