@@ -645,6 +645,137 @@ void caseNewSocketDropsTheOwedLeaves() {
   check(written.isEmpty, 'nor does the old one');
 }
 
+/// Each frame writes at most one owed leave, the oldest, and one that throws again goes to the back:
+/// a room that keeps failing costs each frame one write and starves no other owed leave.
+void caseEachFrameWritesOneOwedLeaveInTurn() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final written = <Map<String, Object?>>[];
+
+  client.attachSocket((frame) {
+    written.add(frame);
+
+    final type = frame['type']! as String;
+
+    // Every join, and every leave of the three topics, keeps throwing.
+    if (type == 'whisper_subscribe' || type == 'whisper_unsubscribe') {
+      throw StateError('$type failed');
+    }
+  });
+
+  for (final topic in <String>['a', 'b', 'c']) {
+    try {
+      client.whisperSubscribe(topic, (_) {});
+    } on StateError {
+      // Expected: the join and its leave threw, so the leave is owed.
+    }
+  }
+
+  written.clear();
+
+  for (final word in <String>['one', 'two', 'three']) {
+    client.whisper('typing', word);
+  }
+
+  equals(
+    canonical(written.map((frame) => frame['type']).toList()),
+    canonical(<Object?>['whisper_unsubscribe', 'whisper', 'whisper_unsubscribe', 'whisper', 'whisper_unsubscribe', 'whisper']),
+    'one owed leave per frame',
+  );
+  equals(
+    canonical((<Object?>[for (var index = 0; index < written.length; index += 2) written[index]['topic']])..sort((a, b) => '$a'.compareTo('$b'))),
+    canonical(<Object?>['a', 'b', 'c']),
+    'every owed leave gets its turn',
+  );
+}
+
+/// A frame whose owed leave's sender replaced the socket is not handed to the retired sender.
+void caseFrameWhoseOwedLeaveReplacedTheSocketIsNotWrittenOnIt() {
+  final written = <Map<String, Object?>>[];
+  final replacement = <Map<String, Object?>>[];
+  final client = _owingClient(written, onWrite: (client, frame) {
+    if (frame['type'] == 'whisper_unsubscribe') {
+      client.attachSocket(replacement.add);
+    }
+  });
+
+  check(!client.whisper('typing', 'hi'), 'the frame was not written');
+  equals(canonical(written), canonical(<Object?>[LunoraClient.buildWhisperUnsubscribeFrame('cursors')]), 'the retired socket got only the leave');
+  equals(canonical(replacement.map((frame) => frame['type']).toList()), canonical(<Object?>['connect']), 'nor did the new one get it');
+}
+
+/// A frame the owed leave's own sender call writes goes out after that leave returns: the shard caps
+/// a socket's topics, and the leave may hold the slot a join needs.
+void caseFrameWrittenFromInsideAnOwedLeaveFollowsIt() {
+  final written = <Map<String, Object?>>[];
+  final events = <String>[];
+  final client = _owingClient(written, onWrite: (client, frame) {
+    events.add('written ${frame['type']}');
+
+    if (frame['type'] == 'whisper_unsubscribe') {
+      client.whisperSubscribe('room:b', (_) {});
+    }
+
+    events.add('returned ${frame['type']}');
+  });
+
+  events.clear();
+  client.whisper('typing', 'hi');
+
+  equals(
+    canonical(events),
+    canonical(<Object?>[
+      'written whisper_unsubscribe',
+      'returned whisper_unsubscribe',
+      'written whisper',
+      'returned whisper',
+      'written whisper_subscribe',
+      'returned whisper_subscribe',
+    ]),
+    'the join waits for the leave',
+  );
+}
+
+/// A socket attached while an old one writes its owed leave writes its own owed leave too.
+void caseReplacementSocketWritesItsOwnOwedLeaveWhileTheOldOneWrites() {
+  final written = <Map<String, Object?>>[];
+  final replacement = <Map<String, Object?>>[];
+  final failures = <String, int>{'whisper_subscribe': 1, 'whisper_unsubscribe': 1};
+
+  void replacementSender(Map<String, Object?> frame) {
+    replacement.add(frame);
+
+    final type = frame['type']! as String;
+
+    if ((failures[type] ?? 0) > 0) {
+      failures[type] = failures[type]! - 1;
+      throw StateError('$type failed');
+    }
+  }
+
+  _owingClient(written, onWrite: (client, frame) {
+    if (frame['type'] != 'whisper_unsubscribe') {
+      return;
+    }
+
+    client.attachSocket(replacementSender);
+
+    try {
+      client.whisperSubscribe('other', (_) {});
+    } on StateError {
+      // Expected: the join and its leave threw on the new socket, so it owes the leave.
+    }
+
+    replacement.clear();
+    client.whisper('typing', 'new');
+  }).whisper('typing', 'old');
+
+  equals(
+    canonical(replacement),
+    canonical(<Object?>[LunoraClient.buildWhisperUnsubscribeFrame('other'), LunoraClient.buildWhisperFrame('typing', 'new')]),
+    "the new socket's owed leave goes out ahead of its frame",
+  );
+}
+
 /// A join that throws after a second listener joined the topic while it was
 /// written is sent again: that listener sent no join of its own.
 void caseFailedJoinIsRetriedForAListenerThatJoinedDuringIt() {

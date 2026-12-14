@@ -236,7 +236,8 @@ class LunoraClient {
   /// The socket URL — see [LunoraTransport.wsUrl].
   String wsUrl({String? shardKey, String? ticket}) => transport.wsUrl(shardKey: shardKey, ticket: ticket);
 
-  LunoraFrameSender? _send;
+  /// The attached socket's writer; false when it wrote nothing, see [_writeFrame].
+  bool Function(Map<String, Object?> frame)? _send;
   String? _sessionToken;
 
   /// Bumped whenever the session credential changes. A socket records the
@@ -268,12 +269,9 @@ class LunoraClient {
   /// [_syncWhisperTopic].
   final Map<String, _WhisperMembership> _whisperMemberships = <String, _WhisperMembership>{};
 
-  /// Topics whose join may have reached the attached socket's shard and whose leave threw. The next
-  /// frame written on that socket writes each leave first; see [_writeFrame].
+  /// Topics whose join may have reached the attached socket's shard and whose leave threw. Each frame
+  /// written on that socket writes the oldest one first; see [_writeFrame].
   final Set<String> _owedWhisperLeaves = <String>{};
-
-  /// Set while owed leaves are written, so the frames they write do not write them again.
-  bool _writingOwedLeaves = false;
   final Map<String, _Subscription> _subscriptions = <String, _Subscription>{};
 
   /// The live-query retry hint's deadline per query subscription id, in milliseconds on [_retryClock].
@@ -362,7 +360,9 @@ class LunoraClient {
       return handle;
     }
 
-    _send = (frame) => _writeFrame(sender, attachGeneration, frame);
+    final attachment = _Attachment(sender, attachGeneration);
+
+    _send = (frame) => _writeFrame(attachment, frame);
     _socketGeneration = credential;
 
     return handle;
@@ -1406,23 +1406,59 @@ class LunoraClient {
     Error.throwWithStackTrace(error, stack!);
   }
 
-  /// Writes [frame] on the socket of attach [generation], each owed whisper leave first. An owed leave
-  /// that throws stays owed for the frame after, and [frame] is written anyway: its own outcome is its
-  /// caller's.
-  void _writeFrame(LunoraFrameSender sender, int generation, Map<String, Object?> frame) {
-    if (!_writingOwedLeaves && generation == _attachGeneration && _owedWhisperLeaves.isNotEmpty) {
-      _writingOwedLeaves = true;
+  /// Writes [frame] on [attachment]'s socket, the oldest owed whisper leave first. One owed leave per
+  /// frame, so a leave that keeps throwing costs each frame one write; it stays owed and [frame] is
+  /// written anyway, its own outcome being its caller's. Returns false, writing nothing, when the
+  /// leave's sender call replaced, detached or closed the socket (the next socket's resend carries what
+  /// still matters), or dropped the query [frame] subscribes.
+  bool _writeFrame(_Attachment attachment, Map<String, Object?> frame) {
+    if (attachment.draining) {
+      attachment.queued.add(frame);
 
-      try {
-        for (final topic in List<String>.of(_owedWhisperLeaves)) {
-          _writeOwedLeave(topic, sender, generation);
+      return true;
+    }
+
+    final generation = attachment.generation;
+
+    if (generation != _attachGeneration || _owedWhisperLeaves.isEmpty) {
+      attachment.sender(frame);
+
+      return true;
+    }
+
+    var queued = const <Map<String, Object?>>[];
+
+    attachment.draining = true;
+
+    try {
+      _writeOwedLeave(_owedWhisperLeaves.first, attachment.sender, generation);
+    } finally {
+      attachment.draining = false;
+      queued = List<Map<String, Object?>>.of(attachment.queued);
+      attachment.queued.clear();
+    }
+
+    if (generation != _attachGeneration) {
+      return false;
+    }
+
+    final wanted = frame['type'] != 'subscribe' || _subscriptions.containsKey(frame['id']);
+
+    try {
+      if (wanted) {
+        attachment.sender(frame);
+      }
+    } finally {
+      for (final later in queued) {
+        try {
+          attachment.sender(later);
+        } on Object {
+          // Its caller has returned, so there is no one left to hear it.
         }
-      } finally {
-        _writingOwedLeaves = false;
       }
     }
 
-    sender(frame);
+    return wanted;
   }
 
   void _writeOwedLeave(String topic, LunoraFrameSender sender, int generation) {
@@ -1523,9 +1559,7 @@ class LunoraClient {
       return false;
     }
 
-    sender(buildWhisperFrame(topic, data));
-
-    return true;
+    return sender(buildWhisperFrame(topic, data));
   }
 
   /// Whether [topic] has listeners but no join written on the attached socket. A
@@ -2021,6 +2055,21 @@ class _WhisperErrorHandler {
   /// Cleared when the registration is removed, so a refusal already being fanned out skips it
   /// without searching the topic's list.
   bool active = true;
+}
+
+/// One attached socket's sender, and the owed whisper leave being written on it, for
+/// [LunoraClient._writeFrame].
+class _Attachment {
+  _Attachment(this.sender, this.generation);
+
+  final LunoraFrameSender sender;
+  final int generation;
+
+  /// Set while an owed leave is written. A frame its sender call writes meanwhile is [queued] and
+  /// written after it: the shard caps the topics a socket may join, and the leave may hold the slot a
+  /// join needs.
+  bool draining = false;
+  final List<Map<String, Object?>> queued = <Map<String, Object?>>[];
 }
 
 /// One topic's membership on one attached socket, for [LunoraClient._syncWhisperTopic].

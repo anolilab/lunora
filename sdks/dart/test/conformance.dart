@@ -94,6 +94,7 @@ Future<void> main() async {
   await run(caseSubscriptionRetryIgnoresShapeErrors);
   await run(caseSubscriptionRetryClampedToMaxRetryAfter);
   await run(caseSubscriptionRetryFailedWriteKeepsUnsentRetriesDue);
+  await run(caseSubscriptionRetryCancelledByAnOwedLeaveIsNotSent);
   await run(caseSubscriptionRetryDetachMidBatchStopsRetries);
   await run(caseSubscriptionRetryDeadlineIsOnThePublicClock);
   await run(caseSubscriptionRetryKeptByAnUndecodableDelta);
@@ -219,6 +220,10 @@ Future<void> main() async {
   await run(caseJoinSupersedesAnOwedLeave);
   await run(caseJoinMadeWhileAnOwedLeaveIsWrittenFollowsIt);
   await run(caseNewSocketDropsTheOwedLeaves);
+  await run(caseEachFrameWritesOneOwedLeaveInTurn);
+  await run(caseFrameWhoseOwedLeaveReplacedTheSocketIsNotWrittenOnIt);
+  await run(caseFrameWrittenFromInsideAnOwedLeaveFollowsIt);
+  await run(caseReplacementSocketWritesItsOwnOwedLeaveWhileTheOldOneWrites);
   await run(caseRefusalFromAReplacedSocketReachesNobody);
   await run(caseFailedJoinIsRetriedForAListenerThatJoinedDuringIt);
   await run(caseListenerJoiningDuringTheCompensatingLeaveEndsTheTopicJoined);
