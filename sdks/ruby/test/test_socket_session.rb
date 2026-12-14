@@ -749,6 +749,102 @@ class TestSocketSession < Minitest::Test
     assert_empty seen, "the cursor stays frozen while the re-subscribe waits and after it raised"
   end
 
+  def test_a_queued_resend_that_raises_is_sent_again_at_the_retry_deadline
+    written = []
+    armed = false
+    raised = false
+    client = owing_client(written, leave_failures: 2, on_write: lambda do |owner, frame|
+      if armed && frame == Lunora.build_whisper_unsubscribe_frame("cursors")
+        owner.resend_subscriptions
+      elsif armed && frame["type"] == "subscribe" && !raised
+        raised = true
+        raise IOError, "subscribe failed"
+      end
+    end)
+    client.subscribe("messages:list", {}, ->(_value) {})
+    armed = true
+    client.whisper("typing", "hi")
+
+    deadline = client.next_subscription_retry_at
+    refute_nil deadline, "the failed re-subscribe reports when to try again"
+    written.clear
+    client.retry_due_subscriptions(deadline)
+
+    assert_equal(%w[subscribe], written.map { |frame| frame["type"] })
+  end
+
+  def test_a_subscribe_made_as_the_drain_finds_its_queue_empty_is_sent
+    written = []
+    hook = nil
+    client = owing_client(written, on_write: lambda do |owner, frame|
+      next unless frame["type"] == "whisper"
+
+      # The next release of the client lock is the drain's look at its queue.
+      hook = lambda do
+        hook = nil
+        Thread.new { owner.subscribe("messages:list", {}, ->(_value) {}) }.join
+      end
+    end)
+    inner = client.instance_variable_get(:@mutex)
+    hooked = Object.new
+    hooked.define_singleton_method(:synchronize) do |&block|
+      inner.synchronize(&block)
+    ensure
+      callback = hook
+      callback&.call
+    end
+    client.instance_variable_set(:@mutex, hooked)
+    written.clear
+
+    client.whisper("typing", "hi")
+
+    assert_includes written.map { |frame| frame["type"] }, "subscribe", "the subscribe reached the socket"
+  end
+
+  def test_refusal_callbacks_closing_each_others_rooms_on_two_threads_both_finish
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(->(_frame) {})
+    a_in = Queue.new
+    b_arrived = Queue.new
+    leaves = {}
+    leaves["a"] = client.whisper_subscribe("room:a", on_error: lambda { |_error|
+      a_in << true
+      # Until b's refusal is delivered too, or waits for its turn.
+      b_arrived.pop
+      leaves["b"].call
+    }) { |_value| nil }
+    leaves["b"] = client.whisper_subscribe("room:b", on_error: lambda { |_error|
+      b_arrived << true
+      a_in.pop
+      leaves["a"].call
+    }) { |_value| nil }
+    refuse = lambda do |topic|
+      client.handle_frame(JSON.generate({ "code" => "NOT_IMPLEMENTED", "error" => { "code" => "NOT_IMPLEMENTED", "message" => "unsupported" },
+                                          "topic" => topic, "type" => "error" }))
+    end
+    if client.instance_variable_defined?(:@refusal_turn)
+      signalling = Class.new(Monitor) do
+        define_method(:synchronize) do |&block|
+          b_arrived << true if Thread.current[:second_refusal]
+          super(&block)
+        end
+      end
+      client.instance_variable_set(:@refusal_turn, signalling.new)
+    end
+    first = Thread.new { refuse.call("room:a") }
+    a_in.pop
+    a_in << true
+    second = Thread.new do
+      Thread.current[:second_refusal] = true
+      refuse.call("room:b")
+    end
+    first.join
+    second.join
+
+    # a's callback closed b before b's turn came, so b heard nothing and a stays open.
+    assert_equal %w[room:a], client.instance_variable_get(:@whispers).keys, "both deliveries returned"
+  end
+
   def test_a_refusal_never_reaches_a_listener_after_another_thread_closed_it
     client = Lunora::Client.new("https://app.example")
     client.attach_socket(->(_frame) {})

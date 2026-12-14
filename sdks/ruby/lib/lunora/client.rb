@@ -498,6 +498,9 @@ module Lunora
       @owed_whisper_leaves = Set.new
       @next_listener_id = 0
       @mutex = Mutex.new
+      # Held while a whisper refusal is delivered; never taken with +@mutex+ held. Reentrant, for a
+      # frame handled inside a refusal callback.
+      @refusal_turn = Monitor.new
     end
 
     # Open the subscription channel on a freshly opened socket, and mark the
@@ -1259,11 +1262,19 @@ module Lunora
     # the front of the queue, or nothing would ever send it on a socket that stays open.
     # A replaced socket's resend owns the queue by then, so nothing happens once the
     # generation has moved on. Runs with the lock held.
-    def restore_unsent_resubscribe(id, entry, was_poisoned, generation)
+    #
+    # With +hold_slot+, for a queued frame that raised after its writer returned, the slot is held
+    # one more ack window instead: nothing else pumps the line then, and the slot's deadline is the
+    # retry +next_subscription_retry_at+ reports.
+    def restore_unsent_resubscribe(id, entry, was_poisoned, generation, hold_slot: false)
       return unless @attach_generation == generation
 
       entry[:poisoned] = true if was_poisoned
-      @resubscribe_slots.delete(id)
+      if hold_slot
+        @resubscribe_slots[id] = Lunora.monotonic_now + RESUBSCRIBE_ACK_TIMEOUT
+      else
+        @resubscribe_slots.delete(id)
+      end
       @resubscribe_queue.unshift(id) if @subscriptions[id].equal?(entry)
     end
 
@@ -1297,7 +1308,9 @@ module Lunora
         # socket's re-subscribe still holds.
         next nil unless generation.nil? || @attach_generation == generation
 
-        released = release_resubscribe_slot(frame["id"])
+        # Except a slot held by a replay still queued after its send raised: the frame answers the
+        # stream the replay never reached, and freeing the slot would let that frame thaw the query.
+        released = !@resubscribe_queue.include?(frame["id"]) && release_resubscribe_slot(frame["id"])
         sender = @send
         current = @attach_generation
         dispatch(frame, deferred)
@@ -1534,8 +1547,12 @@ module Lunora
           deferred << lambda do
             # An earlier callback of the same frame, or another thread, may have closed this listener;
             # it hears nothing after its close.
-            entry.delivering.synchronize do
-              entry.on_error.call(SubscriptionError.new(error.code&.dup, error.message.dup)) if @mutex.synchronize { entry.active }
+            # One refusal callback at a time per client, so a callback that closes another of its rooms
+            # never waits for that room's callback in turn.
+            @refusal_turn.synchronize do
+              entry.delivering.synchronize do
+                entry.on_error.call(SubscriptionError.new(error.code&.dup, error.message.dup)) if @mutex.synchronize { entry.active }
+              end
             end
           end
         end
@@ -1708,11 +1725,20 @@ module Lunora
     def send_queued(attachment)
       loop do
         later, owed = @mutex.synchronize do
-          next nil unless attachment.draining.equal?(Thread.current) && @attach_generation == attachment.generation
+          next nil unless attachment.draining.equal?(Thread.current)
 
-          frame = attachment.queued.shift
-          frame = attachment.queued.shift until frame.nil? || frame_still_wanted?(frame)
-          next nil if frame.nil?
+          frame = nil
+          if @attach_generation == attachment.generation
+            frame = attachment.queued.shift
+            frame = attachment.queued.shift until frame.nil? || frame_still_wanted?(frame)
+          end
+          if frame.nil?
+            # Released in the critical section that found nothing left to send, so a frame queued
+            # after it finds no drain and is sent by its own caller.
+            attachment.queued.clear
+            attachment.draining = nil
+            next nil
+          end
 
           lift_freeze(frame)
           # A leave that raised earlier in this queue may hold the slot this join needs.
@@ -1732,12 +1758,16 @@ module Lunora
         end
       end
     ensure
-      @mutex.synchronize do
-        if attachment.draining.equal?(Thread.current)
-          attachment.queued.clear
-          attachment.draining = nil
-        end
+      dropped = @mutex.synchronize do
+        next [] unless attachment.draining.equal?(Thread.current)
+
+        # Left by an exception: this drain sends nothing more of what other callers queued.
+        attachment.draining = nil
+        frames = attachment.queued
+        attachment.queued = []
+        frames
       end
+      dropped.each { |frame| queued_frame_failed(attachment, frame) }
     end
 
     # [entry, was_poisoned] when +frame+ is the paced re-subscribe its query waits on, or nil. Runs
@@ -1779,7 +1809,7 @@ module Lunora
           entry, was_poisoned = paced_resend(frame)
           if entry
             @paced_resends.delete(frame["id"])
-            restore_unsent_resubscribe(frame["id"], entry, was_poisoned, attachment.generation)
+            restore_unsent_resubscribe(frame["id"], entry, was_poisoned, attachment.generation, hold_slot: true)
           else
             # A slot it held would otherwise wait out the ack deadline of a frame never sent.
             @resubscribe_slots.delete(frame["id"])
