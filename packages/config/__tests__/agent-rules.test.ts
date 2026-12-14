@@ -35,6 +35,23 @@ vi.mock(import("node:fs"), async (importOriginal) => {
     };
 });
 
+// Refused async opens, kept apart from `unreadable` so a test can tell the two probes apart.
+const unreadableAsync = vi.hoisted(() => new Set<string>());
+vi.mock(import("node:fs/promises"), async (importOriginal) => {
+    const actual = await importOriginal();
+
+    return {
+        ...actual,
+        open: async (...args: Parameters<typeof actual.open>) => {
+            if (unreadableAsync.has(String(args[0]))) {
+                throw Object.assign(new Error(`EACCES: permission denied, open '${String(args[0])}'`), { code: "EACCES" });
+            }
+
+            return actual.open(...args);
+        },
+    };
+});
+
 let workdir: string;
 
 /** Write `<workdir>/.agents/skills/<name>/SKILL.md`. */
@@ -52,6 +69,7 @@ describe("detectAgentRules", () => {
 
     afterEach(() => {
         unreadable.clear();
+        unreadableAsync.clear();
         swapped.clear();
         syncStats.length = 0;
         rmSync(workdir, { force: true, recursive: true });
@@ -170,6 +188,15 @@ describe(probeAgentRulesInstalled, () => {
         installSkill("lunora");
 
         await expect(probeAgentRulesInstalled(workdir)).resolves.toBe(true);
+    });
+
+    it("counts a router skill it may not open as not installed", async () => {
+        expect.assertions(1);
+
+        installSkill("lunora");
+        unreadableAsync.add(join(workdir, AGENT_RULES_DIR, "lunora", "SKILL.md"));
+
+        await expect(probeAgentRulesInstalled(workdir)).resolves.toBe(false);
     });
 
     it("leaves the synchronous filesystem calls alone", async () => {
