@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Socket-session cases: the {@code connect} frame and the credentials it carries, the close codes
@@ -48,6 +49,7 @@ final class SocketSessionTest {
         refusalReachesNoRoomAnEarlierHandlerClosed();
         refusalHandlerCanCloseItsOwnRoom();
         closeOnAnotherThreadWaitsForACheckedRefusal();
+        refusalsOnTwoThreadsClosingEachOthersRoomBothFinish();
         refusalQueuedDuringAFailedAttachIsNotReplayed();
         failedRejoinKeepsAReattachOfTheSameSender();
         failedJoinRefusalReachesNoRetry();
@@ -554,6 +556,69 @@ final class SocketSessionTest {
                 "a refusal checked before a close on another thread must run before that close"
                         + " returns, got (heard after close) "
                         + heardAfterClose);
+    }
+
+    /**
+     * Two threads deliver refusals for two rooms of one client, and each callback closes the other
+     * room. Run at once, each close would wait for the other room's callback, which waits on its
+     * own close. A callback goes on once the other delivery has reached its callback too, or is
+     * held off by the refusal turn, so the two overlap wherever the client lets them.
+     */
+    private static void refusalsOnTwoThreadsClosingEachOthersRoomBothFinish() {
+        Client client = new Client("https://app.example", null);
+        CountDownLatch bothDelivering = new CountDownLatch(2);
+        AtomicInteger heard = new AtomicInteger();
+        Client.Room[] rooms = {null, null};
+
+        client.clientId = "client-test";
+        client.attachSocket(frame -> {}, null);
+
+        for (int index = 0; index < 2; index++) {
+            int other = 1 - index;
+
+            rooms[index] =
+                    client.connectRoom(
+                            index == 0 ? "a" : "b",
+                            value -> {},
+                            error -> {
+                                heard.incrementAndGet();
+                                bothDelivering.countDown();
+                                await(bothDelivering);
+                                rooms[other].close();
+                            });
+        }
+
+        client.whisperRefusalAwaitingTurn = bothDelivering::countDown;
+
+        List<Thread> deliveries = new ArrayList<>();
+
+        for (String topic : List.of("room:a", "room:b")) {
+            Thread delivery =
+                    new Thread(
+                            () ->
+                                    client.handleFrame(
+                                            "{\"error\":{\"code\":\"NOT_IMPLEMENTED\",\"message\":"
+                                                    + "\"unsupported\"},\"topic\":\""
+                                                    + topic
+                                                    + "\",\"type\":\"error\"}"));
+
+            deliveries.add(delivery);
+            delivery.start();
+        }
+
+        for (Thread delivery : deliveries) {
+            try {
+                delivery.join();
+            } catch (InterruptedException interrupted) {
+                throw new AssertionError("interrupted joining a delivery", interrupted);
+            }
+        }
+
+        check(
+                heard.get() == 1,
+                "the first refusal callback closes the other room before its refusal is checked,"
+                        + " so one callback runs, got "
+                        + heard.get());
     }
 
     private static void await(CountDownLatch latch) {
