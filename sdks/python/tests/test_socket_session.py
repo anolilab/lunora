@@ -861,6 +861,87 @@ class TestSocketSessionBehaviour(unittest.TestCase):
 
         self.assertNotIn(True, heard_after_close, "the callback started after the unsubscribe returned")
 
+    def test_a_queued_resend_that_raises_is_sent_again_at_the_retry_deadline(self):
+        written: list = []
+
+        def on_write(client: LunoraClient, frame: dict) -> None:
+            if frame == build_whisper_unsubscribe_frame("cursors"):
+                client.resend_subscriptions()
+
+        client = self._owing_client(written, leave_failures=2, on_write=on_write)
+        client.subscribe("messages:list", {}, lambda _value: None)
+        self._raise_once(client, written, lambda frame: frame["type"] == "subscribe")
+        client.whisper("typing", "hi")
+
+        deadline = client.next_subscription_retry_at()
+        self.assertIsNotNone(deadline, "the failed re-subscribe reports when to try again")
+        del written[:]
+        client.retry_due_subscriptions(deadline)
+
+        self.assertEqual([frame["type"] for frame in written], ["subscribe"])
+
+    def test_a_subscribe_made_as_the_drain_finds_its_queue_empty_is_written(self):
+        written: list = []
+        lock = _ReleaseHookedLock()
+
+        def subscribe_from_another_thread() -> None:
+            lock.after_release = None
+            worker = threading.Thread(target=lambda: client.subscribe("messages:list", {}, lambda _value: None))
+            worker.start()
+            worker.join()
+
+        def on_write(_client: LunoraClient, frame: dict) -> None:
+            if frame["type"] == "whisper":
+                # The next release of the client lock is the drain's look at its queue.
+                lock.after_release = subscribe_from_another_thread
+
+        client = self._owing_client(written, on_write=on_write)
+        client._lock = lock
+        del written[:]
+
+        client.whisper("typing", "hi")
+
+        self.assertIn("subscribe", [frame["type"] for frame in written], "the subscribe reached the socket")
+
+    def test_refusal_callbacks_closing_each_others_rooms_on_two_threads_both_finish(self):
+        client = _client()
+        client.attach_socket(lambda _frame: None)
+        a_in = threading.Event()
+        b_arrived = threading.Event()
+        leaves: dict = {}
+
+        def on_a(_error: object) -> None:
+            a_in.set()
+            # Until b's refusal is delivered too, or waits for its turn.
+            b_arrived.wait()
+            leaves["b"]()
+
+        def on_b(_error: object) -> None:
+            b_arrived.set()
+            a_in.wait()
+            leaves["a"]()
+
+        leaves["a"] = client.whisper_subscribe("room:a", lambda _value: None, on_a)
+        leaves["b"] = client.whisper_subscribe("room:b", lambda _value: None, on_b)
+
+        def refuse(topic: str) -> None:
+            client.handle_frame({"code": "NOT_IMPLEMENTED", "error": {"code": "NOT_IMPLEMENTED", "message": "unsupported"}, "topic": topic, "type": "error"})
+
+        first = threading.Thread(target=refuse, args=("room:a",))
+        second = threading.Thread(target=refuse, args=("room:b",))
+        if hasattr(client, "_refusal_turn"):
+            turn = _SignallingRLock(b_arrived)
+            turn.thread = second
+            client._refusal_turn = turn
+        first.start()
+        a_in.wait()
+        second.start()
+        first.join()
+        second.join()
+
+        # a's callback closed b before b's turn came, so b heard nothing and a stays open.
+        self.assertEqual(list(client._whisper_listeners), ["room:a"], "both deliveries returned")
+
     def test_a_queued_resend_keeps_its_query_frozen_until_it_goes_out_and_after_it_raises(self):
         case = load("ws-frames.json")["pageDeltaPoisonCases"][0]
         freeze, later = case["steps"][0]["frame"], case["steps"][1]["frame"]
