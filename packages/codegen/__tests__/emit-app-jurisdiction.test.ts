@@ -25,7 +25,7 @@ describe("emitApp — schema jurisdiction", () => {
 
         const output = emitApp({ ...baseOptions, hasScheduler: true, jurisdiction: "eu" });
 
-        expect(output).toContain('createScheduler({ jurisdiction: "eu", namespace })');
+        expect(output).toContain('createScheduler({ jurisdiction: "eu", ...{ env }, namespace })');
     });
 
     it("leaves ctx.scheduler un-pinned when no jurisdiction is declared", () => {
