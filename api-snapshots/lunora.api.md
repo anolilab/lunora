@@ -501,6 +501,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `LockLease` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `LockRunOptions` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -6260,6 +6264,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `LockDatabase` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockLease` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
