@@ -327,6 +327,13 @@ module Lunora
     WhisperListener = Struct.new(:id, :listener, :on_error, :active)
     private_constant :WhisperListener
 
+    # One attached socket's sender, and the owed whisper leave being sent on it. +draining+ is the
+    # thread sending that leave. A frame another thread sends on the socket meanwhile waits for
+    # it, and one its own sender call sends is +queued+ and sent after it: the shard caps the
+    # topics a socket may join, and the leave may hold the slot a join needs.
+    Attachment = Struct.new(:sender, :generation, :draining, :queued)
+    private_constant :Attachment
+
     # The bearer token every RPC carries; the next call picks up a new one.
     #
     # Nothing flushes on its own when it changes: call +flush_offline_queue+
@@ -477,12 +484,12 @@ module Lunora
       # +sync_whisper_topic+.
       @whisper_memberships = {}
       # Topics whose join may have reached the attached socket's shard and whose leave raised.
-      # The next frame sent on that socket sends each leave first; see +write_frame+.
+      # Each frame sent on that socket sends the oldest one first; see +write_frame+.
       @owed_whisper_leaves = Set.new
-      # Set while owed leaves are sent, so the frames they send do not send them again.
-      @writing_owed_leaves = false
       @next_listener_id = 0
       @mutex = Mutex.new
+      # Signalled when an owed whisper leave has been sent; see +write_frame+.
+      @owed_leave_sent = ConditionVariable.new
     end
 
     # Open the subscription channel on a freshly opened socket, and mark the
@@ -531,7 +538,8 @@ module Lunora
         # sender is not installed, so a detach the connect sender made stays in force.
         next nil unless @attach_generation == generation
 
-        @send = ->(frame) { write_frame(sender, generation, frame) }
+        attachment = Attachment.new(sender, generation, nil, [])
+        @send = ->(frame) { write_frame(attachment, frame) }
         @was_ever_connected = true
         # A topic joined while connect was in flight is in this snapshot or sends
         # its own join, because @send is set in the same critical section.
@@ -629,12 +637,11 @@ module Lunora
     # yet sent on the attached socket (it waits for a leave in flight, follows a
     # reconnect, or failed): the shard drops a room message from a socket that has
     # not joined the room.
-    def whisper(topic, data) # rubocop:disable Naming/PredicateMethod -- a send verb: the boolean reports whether a socket took it
+    def whisper(topic, data)
       sender = @mutex.synchronize { @send unless topic.start_with?("room:") && whisper_join_pending?(topic) }
       return false if sender.nil?
 
       sender.call(Lunora.build_whisper_frame(topic, data))
-      true
     end
 
     # Join the room +name+ (the topic "room:<name>"). A room is never
@@ -1543,9 +1550,11 @@ module Lunora
     # The first send is this caller's own, and its error propagates once the topic is put right;
     # a later one is made on behalf of other changes, so its error is dropped. When the first send
     # is listener +id+'s join, a failure takes +id+ with it.
-    def sync_whisper_topic(topic, generation, id = nil)
+    def sync_whisper_topic(topic, generation, id = nil, via: nil)
       sender, state = claim_whisper_membership(topic, generation)
       return if sender.nil?
+
+      sender = via || sender
 
       error = nil
       first = true
@@ -1637,27 +1646,72 @@ module Lunora
       e
     end
 
-    # Send +frame+ on the socket of attach +generation+, each owed whisper leave first. An owed
-    # leave that raises stays owed for the frame after, and +frame+ is sent anyway: its own
-    # outcome is its caller's.
-    def write_frame(sender, generation, frame)
-      owed = @mutex.synchronize do
-        next [] if @writing_owed_leaves || @attach_generation != generation
+    # Send +frame+ on +attachment+'s socket, the oldest owed whisper leave first. One owed leave per
+    # frame, so a leave that keeps raising costs each frame one send; it stays owed and +frame+ is
+    # sent anyway, its own outcome being its caller's. Returns false, sending nothing, when the
+    # socket was replaced or detached while the leave was sent (the next socket's resend carries
+    # what still matters), or when +frame+ subscribes a query the leave's sender call dropped.
+    def write_frame(attachment, frame)
+      claim = claim_owed_leave(attachment, frame)
+      return true if claim == :queued
 
-        @writing_owed_leaves = !@owed_whisper_leaves.empty?
-        @owed_whisper_leaves.to_a
-      end
-      unless owed.empty?
+      topic, waited = claim
+      queued = []
+      if topic
         begin
-          owed.each { |topic| send_owed_leave(topic, generation) }
+          send_owed_leave(topic, attachment)
         ensure
-          @mutex.synchronize { @writing_owed_leaves = false }
+          queued = @mutex.synchronize do
+            attachment.draining = nil
+            @owed_leave_sent.broadcast
+            attachment.queued.slice!(0..)
+          end
         end
       end
-      sender.call(frame)
+      wanted = true
+      if topic || waited
+        current, wanted = @mutex.synchronize { [@attach_generation == attachment.generation, frame_still_wanted?(frame)] }
+        return false unless current
+      end
+      begin
+        attachment.sender.call(frame) if wanted
+      ensure
+        # Their callers have returned, so a failure here is dropped.
+        queued.each do |later|
+          attachment.sender.call(later)
+        rescue StandardError
+          nil
+        end
+      end
+      wanted
     end
 
-    def send_owed_leave(topic, generation)
+    # :queued when +frame+ is sent from inside +attachment+'s own owed leave, or else
+    # [the owed topic this call sends first, whether it waited for another thread's].
+    def claim_owed_leave(attachment, frame)
+      @mutex.synchronize do
+        if attachment.draining.equal?(Thread.current)
+          attachment.queued << frame
+          next :queued
+        end
+        waited = false
+        while attachment.draining && @attach_generation == attachment.generation
+          waited = true
+          @owed_leave_sent.wait(@mutex)
+        end
+        topic = @owed_whisper_leaves.first if @attach_generation == attachment.generation
+        attachment.draining = Thread.current if topic
+        [topic, waited]
+      end
+    end
+
+    # Runs with the lock held.
+    def frame_still_wanted?(frame)
+      frame["type"] != "subscribe" || @subscriptions.key?(frame["id"])
+    end
+
+    def send_owed_leave(topic, attachment)
+      generation = attachment.generation
       owed = @mutex.synchronize do
         next false unless @owed_whisper_leaves.include?(topic) && @attach_generation == generation
 
@@ -1669,7 +1723,8 @@ module Lunora
         state.joined = nil
         true
       end
-      sync_whisper_topic(topic, generation) if owed
+      # Straight to the socket: through @send it would queue behind itself.
+      sync_whisper_topic(topic, generation, via: attachment.sender) if owed
     rescue StandardError
       nil
     end
