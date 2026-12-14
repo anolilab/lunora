@@ -99,8 +99,9 @@ const runAlchemyInit = (options: AlchemyInitOptions): AlchemyInitResult => {
 
     const existing = lstatSync(target, { throwIfNoEntry: false });
 
-    if (existing !== undefined && (existing.isSymbolicLink() || !existing.isFile())) {
-        logger.error(`alchemy init: ${out} is a link or not a regular file, so it is not replaced`);
+    // A second name for the same file (a hard link) would be truncated along with this one.
+    if (existing !== undefined && (existing.isSymbolicLink() || !existing.isFile() || existing.nlink > 1)) {
+        logger.error(`alchemy init: ${out} is a link, shared with another name, or not a regular file, so it is not replaced`);
 
         return { code: EXIT_CODE.USAGE };
     }

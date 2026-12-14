@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -145,6 +145,17 @@ describe("lunora alchemy init", () => {
         } finally {
             rmSync(sibling, { force: true, recursive: true });
         }
+    });
+
+    it("does not replace a file that has a second name, even with --force", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, "wrangler.jsonc"), WRANGLER, "utf8");
+        writeFileSync(join(root, "keep.ts"), "// keep\n", "utf8");
+        linkSync(join(root, "keep.ts"), join(root, "alchemy.run.ts"));
+
+        expect(runAlchemyInit({ cwd: root, force: true, logger }).code).toBe(EXIT_CODE.USAGE);
+        expect(readFileSync(join(root, "keep.ts"), "utf8")).toBe("// keep\n");
     });
 
     it("allows a file name that merely starts with two dots", () => {
