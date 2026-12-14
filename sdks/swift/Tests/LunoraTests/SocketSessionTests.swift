@@ -382,6 +382,62 @@ extension ConformanceTests {
         }
     }
 
+    func testARefusalHandlerCanCloseItsOwnRoom() throws {
+        let client = LunoraClient(url: "https://app.example")
+        let cap = #"{"error":{"code":"TOO_MANY_WHISPER_TOPICS","message":"cap reached"},"type":"error"}"#
+        var heard: [String?] = []
+        var cursors: LunoraRoom?
+
+        cursors = client.connectRoom(
+            "cursors",
+            { _ in },
+            onError: { error in
+                heard.append(error.code)
+                cursors?.close()
+            }
+        )
+        client.handleFrame(cap)
+        client.handleFrame(cap)
+
+        XCTAssertEqual(heard, ["TOO_MANY_WHISPER_TOPICS"], "a room its own handler closed hears only that refusal")
+    }
+
+    /// A room closed on another thread while its refusal is between the registration check and
+    /// `onError`. The close must not return before the callback has run: once it has, the caller
+    /// tears down what the callback uses. The dispatcher is held at that point until the close is
+    /// waiting for it, or has returned.
+    func testACloseOnAnotherThreadWaitsForACheckedRefusal() throws {
+        let client = LunoraClient(url: "https://app.example")
+        let checked = DispatchSemaphore(value: 0)
+        let closeWaitingOrReturned = DispatchSemaphore(value: 0)
+        let closerDone = DispatchSemaphore(value: 0)
+        let closeReturned = LockedFlag()
+        var heardAfterClose: [Bool] = []
+
+        let cursors = client.connectRoom("cursors", { _ in }, onError: { _ in heardAfterClose.append(closeReturned.value) })
+        client.whisperRefusalChecked = {
+            checked.signal()
+            closeWaitingOrReturned.wait()
+        }
+        client.whisperLeaveAwaitingRefusal = { closeWaitingOrReturned.signal() }
+
+        Thread {
+            checked.wait()
+            cursors.close()
+            closeReturned.set()
+            closeWaitingOrReturned.signal()
+            closerDone.signal()
+        }.start()
+        client.handleFrame(#"{"error":{"code":"TOO_MANY_WHISPER_TOPICS","message":"cap reached"},"type":"error"}"#)
+        closerDone.wait()
+
+        XCTAssertEqual(
+            heardAfterClose,
+            [false],
+            "a refusal checked before a close on another thread must run before that close returns"
+        )
+    }
+
     func testTheTopicCapRefusalReachesEveryTopicUntilItIsLeft() throws {
         let client = LunoraClient(url: "https://app.example")
         var cursorErrors: [String?] = []
@@ -450,5 +506,23 @@ extension ConformanceTests {
             XCTAssertEqual(frameTypes(sent), expectedTypes)
             XCTAssertEqual(sent.dropFirst().compactMap { $0["topic"] as? String }, rejoin)
         }
+    }
+}
+
+/// A flag one thread sets and another reads.
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var raised = false
+
+    var value: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return raised
+    }
+
+    func set() {
+        lock.lock()
+        defer { lock.unlock() }
+        raised = true
     }
 }

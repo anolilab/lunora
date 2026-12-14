@@ -214,7 +214,7 @@ public final class LunoraClient {
 
     /// Topic to its listeners, oldest first. A topic is present exactly while it
     /// has a listener, and is joined with the server exactly then.
-    private var whispers: [String: [(id: Int, listener: (Any) -> Void, onError: ((LunoraSubscriptionError) -> Void)?)]] = [:]
+    private var whispers: [String: [WhisperListener]] = [:]
     /// The refusal each joined topic got, with the attachment of the socket that gave it.
     /// A later listener on the topic sends no join of its own, so it would never hear the
     /// verdict without it.
@@ -223,6 +223,22 @@ public final class LunoraClient {
     /// still registered without scanning the topic.
     private var liveWhisperIDs: Set<Int> = []
     private var nextListenerID = 0
+
+    /// One `whisperSubscribe` registration. `refusalDelivery` is held while a refusal checks
+    /// that the listener is still registered and runs its `onError`; recursive, so an `onError`
+    /// can leave its own room. It is never acquired with the client's lock held: a delivery
+    /// takes that lock inside it.
+    private typealias WhisperListener = (
+        id: Int, listener: (Any) -> Void, onError: ((LunoraSubscriptionError) -> Void)?, refusalDelivery: NSRecursiveLock
+    )
+
+    /// Test seam, nil otherwise: runs between a whisper refusal's registration check and its
+    /// `onError`.
+    var whisperRefusalChecked: (() -> Void)?
+
+    /// Test seam, nil otherwise: runs when a whisper leave finds a refusal callback running on
+    /// its listener on another thread, just before it waits for that callback.
+    var whisperLeaveAwaitingRefusal: (() -> Void)?
 
     /// Internal rather than private: the offline-capable write path is an
     /// extension in `Submit.swift`, and a Swift extension in another file sees a
@@ -1431,12 +1447,13 @@ public final class LunoraClient {
         _ listener: @escaping (Any) -> Void,
         onError: ((LunoraSubscriptionError) -> Void)?
     ) -> LunoraUnsubscribe {
+        let refusalDelivery = NSRecursiveLock()
         let (id, refusal) = withLock { () -> (Int, LunoraSubscriptionError?) in
             nextListenerID += 1
             let id = nextListenerID
             let joining = whispers[topic] == nil
 
-            whispers[topic, default: []].append((id, listener, onError))
+            whispers[topic, default: []].append((id, listener, onError, refusalDelivery))
             liveWhisperIDs.insert(id)
 
             if joining { send?(LunoraClient.buildWhisperSubscribeFrame(topic: topic)) }
@@ -1463,6 +1480,17 @@ public final class LunoraClient {
                 self.whisperRefusals.removeValue(forKey: topic)
                 self.send?(LunoraClient.buildWhisperUnsubscribeFrame(topic: topic))
             }
+
+            // A refusal callback another thread started before the listener was removed runs to
+            // its end before this returns. Taken outside the client lock, which the callback may
+            // need; a callback leaving its own room already holds this lock, so it passes straight
+            // through.
+            if !refusalDelivery.try() {
+                self.whisperLeaveAwaitingRefusal?()
+                refusalDelivery.lock()
+            }
+
+            refusalDelivery.unlock()
         }
     }
 
@@ -1520,16 +1548,20 @@ public final class LunoraClient {
     }
 
     /// Wraps each listener's `onError` so it runs only while that listener is still registered.
-    /// The check takes the lock, so call the results without it.
-    private func whisperOnErrorsWhileListening(
-        _ listeners: [(id: Int, listener: (Any) -> Void, onError: ((LunoraSubscriptionError) -> Void)?)]
-    ) -> [(LunoraSubscriptionError) -> Void] {
+    /// The check takes the lock, so call the results without it. The check and the call share one
+    /// hold of the listener's `refusalDelivery`, which a leave waits for after removing it, so no
+    /// thread can leave in between and return first.
+    private func whisperOnErrorsWhileListening(_ listeners: [WhisperListener]) -> [(LunoraSubscriptionError) -> Void] {
         listeners.compactMap { entry in
             guard let onError = entry.onError else { return nil }
 
             return { [weak self] error in
+                entry.refusalDelivery.lock()
+                defer { entry.refusalDelivery.unlock() }
+
                 guard let self, self.withLock({ self.liveWhisperIDs.contains(entry.id) }) else { return }
 
+                self.whisperRefusalChecked?()
                 onError(error)
             }
         }

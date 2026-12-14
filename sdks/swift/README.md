@@ -112,7 +112,8 @@ non-room topic sent to, since a room send is authorized on each message and take
 resets them), which every joined topic receives. Joins past the 64-topic membership limit are
 dropped without an error. A listener that joins a topic after this socket's `NOT_IMPLEMENTED`
 refusal of it is handed that refusal too; `TOO_MANY_WHISPER_TOPICS` reaches only the listeners
-registered when it arrives.
+registered when it arrives. Leaving waits for a refusal another thread is already handing the
+listener, so none reaches it once the leave has returned, and an `onError` may leave its own room.
 
 `attachSocket` and the whisper paths write to the socket while holding the client's lock,
 so a sender on those paths, and any socket-library callback that fires during `send` or
