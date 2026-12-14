@@ -844,6 +844,99 @@ void caseQueuedQuerySubscribeThatThrowsIsDueForRetry() {
   equals(canonical(written.map((frame) => frame['type']).toList()), canonical(<Object?>['subscribe']), 'the query is subscribed again');
 }
 
+/// A whisper written from inside an owed leave is reported unsent rather than queued: it is ephemeral.
+void caseWhisperWrittenDuringAnOwedLeaveIsReportedUnsent() {
+  final written = <Map<String, Object?>>[];
+  final results = <bool>[];
+  final client = _owingClient(written, onWrite: (client, frame) {
+    if (frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors') {
+      results.add(client.whisper('typing', 'inside'));
+    }
+  });
+
+  client.whisper('typing', 'hi');
+
+  equals(canonical(results), canonical(<Object?>[false]), 'the whisper was not sent');
+  equals(written.where((frame) => frame['type'] == 'whisper').length, 1, 'only the frame that wrote the leave went out');
+}
+
+/// A queued leave that throws is written again before the next queued join: at the shard's cap, it
+/// holds the slot that join needs.
+void caseQueuedLeaveThatThrowsIsWrittenAgainBeforeTheNextQueuedJoin() {
+  final written = <Map<String, Object?>>[];
+  final rooms = <String, LunoraUnsubscribe>{};
+  var raised = false;
+  final client = _owingClient(written, leaveFailures: 2, onWrite: (client, frame) {
+    if (frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors') {
+      rooms.remove('x')!();
+      client.whisperSubscribe('room:y', (_) {});
+    } else if (frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'room:x' && !raised) {
+      raised = true;
+      throw StateError('leave failed');
+    }
+  });
+
+  rooms['x'] = client.whisperSubscribe('room:x', (_) {});
+  written.clear();
+  client.whisper('typing', 'hi');
+
+  equals(
+    canonical(written.map((frame) => '${frame['type']} ${frame['topic']}').toList()),
+    canonical(
+        <Object?>['whisper_unsubscribe cursors', 'whisper typing', 'whisper_unsubscribe room:x', 'whisper_unsubscribe room:x', 'whisper_subscribe room:y']),
+    'the leave goes out again before the join',
+  );
+}
+
+/// A shape closed behind its queued subscribe is not subscribed.
+void caseShapeClosedBehindItsQueuedSubscribeIsNotSubscribed() {
+  final written = <Map<String, Object?>>[];
+  final client = _owingClient(written, onWrite: (client, frame) {
+    if (frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors') {
+      client.subscribeShape('messages')();
+    }
+  });
+
+  client.whisper('typing', 'hi');
+
+  check(written.every((frame) => frame['type'] != 'shape_subscribe'), 'no shape_subscribe went out');
+}
+
+/// A paced re-subscribe queued behind an owed leave keeps its query frozen while it waits and after
+/// it throws, so a later delta cannot move the cursor past the dropped change.
+void caseQueuedResendKeepsItsQueryFrozen() {
+  final testCase = objectList(fixture('ws-frames.json')['pageDeltaPoisonCases']).first;
+  final steps = objectList(testCase['steps']);
+  final later = jsonEncode(steps[1]['frame']);
+  final written = <Map<String, Object?>>[];
+  final seen = <Object?>[];
+  var armed = false;
+  var raised = false;
+  final client = _owingClient(written, leaveFailures: 2, onWrite: (client, frame) {
+    if (armed && frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors') {
+      // The re-subscribe is still queued: the dropped change is still unapplied.
+      client
+        ..resendSubscriptions()
+        ..handleFrame(later);
+    } else if (armed && frame['type'] == 'subscribe' && !raised) {
+      raised = true;
+      throw StateError('subscribe failed');
+    }
+  });
+
+  client
+    ..subscribe('messages:list', args: <String, Object?>{}, onData: seen.add)
+    ..handleFrame(jsonEncode(testCase['seedFrame']))
+    ..handleFrame(jsonEncode(steps[0]['frame']));
+  armed = true;
+  seen.clear();
+  client
+    ..whisper('typing', 'hi')
+    ..handleFrame(later);
+
+  equals(seen.length, 0, 'the cursor stays frozen while the re-subscribe waits and after it threw');
+}
+
 /// Frames queued behind an owed leave stop at a socket the frame before them retired: the new
 /// socket's resend carries the room's join.
 void caseQueuedFramesStopAtARetiredSocket() {

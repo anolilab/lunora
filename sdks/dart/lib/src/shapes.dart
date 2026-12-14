@@ -80,6 +80,9 @@ class ShapeRegistry {
   /// How many views are open.
   int get length => _shapes.length;
 
+  /// Whether the view [id] is open.
+  bool isOpen(String id) => _shapes.containsKey(id);
+
   static Map<String, Object?> buildSubscribeFrame(String id, String name, {Object? args, Object? sinceCheckpoint, Object? sinceEpoch}) {
     final shape = <String, Object?>{'name': name};
 
