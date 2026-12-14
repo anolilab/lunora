@@ -224,6 +224,15 @@ describe("secrets gate and the app's own declarations", () => {
         await expect(gate([...core, "STAGING_ONLY"], false, { env: "staging" })).resolves.toStrictEqual({});
     });
 
+    it("does not require a secrets.required name the app also marks optional", async () => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "app", secrets: { required: ["WEBHOOK_SECRET"] } }), "utf8");
+        writeFileSync(join(root, ".dev.vars.example"), ["# lunora:optional", "WEBHOOK_SECRET=", ""].join("\n"), "utf8");
+
+        await expect(gate(core)).resolves.toStrictEqual({});
+    });
+
     it("offers a required name the example marks # lunora:generate for minting, and leaves an unmarked one to wrangler", async () => {
         expect.assertions(2);
 

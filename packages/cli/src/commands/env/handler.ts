@@ -489,6 +489,8 @@ const runEnvPush = async (context: EnvContext): Promise<EnvCommandResult> => {
         ),
     );
 
+    warnRequiredNotInFile(context, declared, map);
+
     if (map.size === 0) {
         logger.warn(`${devVariablesFile}: nothing to push (empty)`);
 
@@ -527,8 +529,6 @@ const runEnvPush = async (context: EnvContext): Promise<EnvCommandResult> => {
             return { code: EXIT_CODE.USAGE, descriptors: [] };
         }
     }
-
-    warnRequiredNotInFile(context, declared, map);
 
     const spawner = options.spawner ?? defaultSpawner;
     const cwd = options.cwd ?? process.cwd();
@@ -789,7 +789,7 @@ const resolveMintableKeys = async (context: EnvContext): Promise<string[]> => {
     const localFiles = context.devVariablesFile === DEV_VARS_FILE ? [context.devVariablesPath] : [join(context.cwd, DEV_VARS_FILE), context.devVariablesPath];
     const fromLocal = localFiles.flatMap((path) => [...loadDevVariables(path).keys()]).filter((key) => mintable.has(key));
 
-    return [...new Set([...fromPackages, ...fromLocal])].filter((key) => !declared.optional.has(key));
+    return [...new Set([...fromPackages, ...fromLocal, ...declared.generate])].filter((key) => !declared.optional.has(key));
 };
 
 /**
