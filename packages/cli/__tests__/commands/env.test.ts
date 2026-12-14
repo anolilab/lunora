@@ -1248,6 +1248,21 @@ describe("lunora env", () => {
             expect(recorded.errors.join("\n")).toContain("Pass --env production");
         });
 
+        it("push treats an empty CLOUDFLARE_ENV in a later .env file as unset", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, ".dev.vars"), 'REAL_KEY="real-value"\n', "utf8");
+            writeFileSync(join(workdir, ".env"), "CLOUDFLARE_ENV=production\n", "utf8");
+            writeFileSync(join(workdir, ".env.local"), "CLOUDFLARE_ENV=\n", "utf8");
+
+            const { logger } = recordingLogger();
+            const { calls, spawner } = createRecordingSpawner();
+            const result = await runEnvCommand({ cwd: workdir, logger, spawner, subcommand: "push", yes: true });
+
+            expect(result.code).toBe(0);
+            expect(calls).toHaveLength(1);
+        });
+
         // Windows treats variable names as case-insensitive, and wrangler follows; on other platforms another case is another variable.
         it.each([
             ["win32", true],

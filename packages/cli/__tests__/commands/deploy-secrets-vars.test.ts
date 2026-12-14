@@ -269,6 +269,49 @@ describe("secrets gate and the app's own declarations", () => {
         await expect(gate(withoutAuthUrl)).resolves.toStrictEqual({});
     });
 
+    // A credential in `vars` is a placeholder or a leak, never the stored secret the Worker is required to have.
+    it("does not count a credential set in vars as supplied", async () => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "app", vars: { LUNORA_ADMIN_TOKEN: "placeholder-token-value" } }), "utf8");
+
+        await expect(gate(core.filter((key) => key !== "LUNORA_ADMIN_TOKEN"))).resolves.toStrictEqual({ error: expect.stringContaining("LUNORA_ADMIN_TOKEN") });
+    });
+
+    it("does not count an empty var as supplied", async () => {
+        expect.assertions(1);
+
+        mkdirSync(join(root, "lunora"), { recursive: true });
+        writeFileSync(join(root, "lunora", "auth.ts"), 'import "@lunora/auth";\n', "utf8");
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "app", vars: { AUTH_URL: "" } }), "utf8");
+
+        const withoutAuthUrl = requiredSecrets(["@lunora/auth"])
+            .map((entry) => entry.key)
+            .filter((key) => key !== "AUTH_URL");
+
+        await expect(gate(withoutAuthUrl)).resolves.toStrictEqual({ error: expect.stringContaining("AUTH_URL") });
+    });
+
+    // Wrangler checks the named Worker, so the top level's vars say nothing about it.
+    it("does not count a top-level var when CLOUDFLARE_ENV names another environment", async () => {
+        expect.assertions(1);
+
+        mkdirSync(join(root, "lunora"), { recursive: true });
+        writeFileSync(join(root, "lunora", "auth.ts"), 'import "@lunora/auth";\n', "utf8");
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "app", vars: { AUTH_URL: "https://app.acme.dev" } }), "utf8");
+        vi.stubEnv("CLOUDFLARE_ENV", "production");
+
+        const withoutAuthUrl = requiredSecrets(["@lunora/auth"])
+            .map((entry) => entry.key)
+            .filter((key) => key !== "AUTH_URL");
+
+        try {
+            await expect(gate(withoutAuthUrl)).resolves.toStrictEqual({ error: expect.stringContaining("AUTH_URL") });
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
     it("refuses a deploy whose target lacks a secrets.required name", async () => {
         expect.assertions(2);
 

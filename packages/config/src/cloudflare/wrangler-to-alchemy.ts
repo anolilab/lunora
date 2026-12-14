@@ -138,9 +138,12 @@ const literal = (value: unknown): string =>
  */
 const SAFE_IDENTIFIER = /^[A-Z_a-z][\w$]*$/u;
 
-/** Words an identifier cannot be, so `const class = …` or a shorthand `default,` would not parse. A property key may still be one. */
+/**
+ * Words an identifier cannot be, so `const class = …` or a shorthand `default,` would not parse. A property key may still be one.
+ * `eval` and `arguments` are in: a module is strict, and strict mode forbids declaring either.
+ */
 const RESERVED_WORDS: ReadonlySet<string> = new Set(
-    "await break case catch class const continue debugger default delete do else enum export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield".split(
+    "arguments await break case catch class const continue debugger default delete do else enum eval export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield".split(
         " ",
     ),
 );
