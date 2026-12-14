@@ -1466,9 +1466,9 @@ class LunoraClient {
 
         try {
           attachment.sender(later);
-        } on Object {
-          // Its caller has returned, so no one is left to hear it; its topic is reconciled instead.
-          _queuedMembershipFailed(attachment, later);
+        } on Object catch (caught) {
+          // Its caller has returned, so what its writer recorded is undone instead.
+          _queuedFrameFailed(attachment, later, caught);
         }
       }
     } finally {
@@ -1479,35 +1479,76 @@ class LunoraClient {
 
   bool _frameStillWanted(Map<String, Object?> frame) => frame['type'] != 'subscribe' || _subscriptions.containsKey(frame['id']);
 
-  /// Undoes what the topic's writer recorded for a queued membership frame that threw: its writer
-  /// counted it written. A join counts as failed, so whispers to the room are refused until a listener
-  /// writes it again; a leave is owed, as one that threw in its writer's turn. A later frame of the
-  /// topic still queued decides the membership instead.
-  void _queuedMembershipFailed(_Attachment attachment, Map<String, Object?> frame) {
+  /// Undoes what the writer of a queued frame that threw recorded: it counted the frame written. A
+  /// query's subscribe is due for retry, as one whose own write threw. A join counts as failed, so
+  /// whispers to the room are refused until a listener writes it again, and the topic's listeners
+  /// hear [whisperJoinFailed]; a leave is owed, as one that threw in its writer's turn. A later frame
+  /// of the topic still queued decides the membership instead.
+  void _queuedFrameFailed(_Attachment attachment, Map<String, Object?> frame, Object caught) {
     final kind = frame['type'];
 
-    if (kind != 'whisper_subscribe' && kind != 'whisper_unsubscribe') {
+    if (attachment.generation != _attachGeneration) {
+      return;
+    }
+
+    if (kind == 'subscribe') {
+      final id = frame['id']! as String;
+
+      if (_subscriptions.containsKey(id)) {
+        // A slot it held would otherwise wait out the ack deadline of a frame never sent.
+        _releaseResubscribeSlot(id);
+        _pendingRetries.putIfAbsent(id, () => _retryClock.elapsedMilliseconds);
+      }
+
+      return;
+    }
+
+    bool membership(Map<String, Object?> later) => later['type'] == 'whisper_subscribe' || later['type'] == 'whisper_unsubscribe';
+
+    if (!membership(frame)) {
       return;
     }
 
     final topic = frame['topic']! as String;
+
+    if (attachment.queued.any((later) => later['topic'] == topic && membership(later))) {
+      return;
+    }
+
+    if (kind == 'whisper_unsubscribe') {
+      // Owed even when the writer has dropped the topic's record with its last listener.
+      _owedWhisperLeaves.add(topic);
+    }
+
     final state = _whisperMemberships[topic];
 
-    if (state == null || state.generation != attachment.generation || attachment.generation != _attachGeneration) {
+    if (state == null || state.generation != attachment.generation) {
       return;
     }
 
-    if (attachment.queued.any((later) => later['topic'] == topic && (later['type'] == 'whisper_subscribe' || later['type'] == 'whisper_unsubscribe'))) {
-      return;
-    }
-
-    if (kind == 'whisper_subscribe') {
-      state
-        ..joined = null
-        ..failed = true;
-    } else {
-      _owedWhisperLeaves.add(topic);
+    if (kind == 'whisper_unsubscribe') {
       state.joined = false;
+
+      return;
+    }
+
+    state
+      ..joined = null
+      ..failed = true;
+
+    final failure = LunoraSubscriptionError(whisperJoinFailed, '$caught');
+
+    for (final handler in List<_WhisperErrorHandler>.of(_whisperErrorCallbacks[topic] ?? const <_WhisperErrorHandler>[])) {
+      // An earlier callback may have closed this registration; it hears nothing after its close.
+      if (!handler.active) {
+        continue;
+      }
+
+      try {
+        handler.onError(failure);
+      } on Object {
+        // Isolated as on the frame path: one throwing onError must not keep the failure from the rest.
+      }
     }
   }
 
