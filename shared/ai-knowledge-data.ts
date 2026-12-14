@@ -290,7 +290,13 @@ export const DOC_TOPICS: ReadonlyArray<{
         title: "Document IDs",
     },
     {
-        headings: ["Locally: .dev.vars", "In production: secrets and vars", "Accessing env inside your app", "The rule: never commit secrets"],
+        headings: [
+            "Locally: .dev.vars",
+            "In production: secrets and vars",
+            "Declaring your app's own secrets",
+            "Accessing env inside your app",
+            "The rule: never commit secrets",
+        ],
         id: "concepts/environment-variables",
         summary: "Configure secrets and vars — .dev.vars locally, wrangler secrets in production, env bindings inside functions.",
         title: "Environment variables",
