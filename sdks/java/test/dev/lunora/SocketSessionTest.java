@@ -45,6 +45,8 @@ final class SocketSessionTest {
         heldRefusalReachesNoMembershipJoinedAfterIt();
         refusalReachesNoRoomAnEarlierHandlerClosed();
         refusalQueuedDuringAFailedAttachIsNotReplayed();
+        failedRejoinKeepsAReattachOfTheSameSender();
+        failedJoinRefusalReachesNoRetry();
     }
 
     /**
@@ -503,6 +505,88 @@ final class SocketSessionTest {
         check(
                 lateErrors.isEmpty(),
                 "a failed attach's refusal must not be replayed, got " + lateErrors);
+    }
+
+    /**
+     * A sender that reattaches itself during a rejoin, then fails that rejoin, has installed a
+     * replacement: the failed attach must not take the replacement's sender with it.
+     */
+    private static void failedRejoinKeepsAReattachOfTheSameSender() {
+        Client client = new Client("https://app.example", null);
+        Client.FrameSender[] socket = {null};
+        boolean[] reattached = {false};
+
+        client.clientId = "client-test";
+        client.whisperSubscribe("cursors", value -> {});
+        socket[0] =
+                frame -> {
+                    if ("whisper_subscribe".equals(frame.get("type")) && !reattached[0]) {
+                        reattached[0] = true;
+                        client.attachSocket(socket[0], null);
+
+                        throw new IllegalStateException("socket closed");
+                    }
+                };
+
+        try {
+            client.attachSocket(socket[0], null);
+            check(false, "the failed rejoin must surface to the caller");
+        } catch (IllegalStateException expected) {
+            // The original rejoin's write failed, as the sender reported.
+        }
+
+        check(client.online(), "the replacement attach must stay online");
+        check(client.whisper("cursors", "hi"), "the replacement must still send");
+    }
+
+    /**
+     * A join that hands over a refusal and then throws, with another listener left on the topic, is
+     * retried by an enclosing sender callback before the held refusal is applied. The retry gets
+     * its own verdict: the failed attempt's reaches neither its listeners nor a later one.
+     */
+    private static void failedJoinRefusalReachesNoRetry() {
+        Client client = new Client("https://app.example", null);
+        List<String> heard = new ArrayList<>();
+        boolean[] nested = {false};
+        boolean[] failJoin = {true};
+
+        client.clientId = "client-test";
+        client.attachSocket(
+                frame -> {
+                    if (!"whisper_subscribe".equals(frame.get("type"))) {
+                        return;
+                    }
+
+                    if ("outer".equals(frame.get("topic")) && !nested[0]) {
+                        nested[0] = true;
+
+                        try {
+                            client.whisperSubscribe("cursors", value -> {}, error -> {});
+                        } catch (IllegalStateException expected) {
+                            // The nested join failed; retry it below.
+                        }
+
+                        client.whisperSubscribe(
+                                "cursors", value -> {}, error -> heard.add("retry"));
+                    } else if ("cursors".equals(frame.get("topic")) && failJoin[0]) {
+                        failJoin[0] = false;
+                        client.handleFrame(
+                                "{\"error\":{\"code\":\"NOT_IMPLEMENTED\",\"message\":"
+                                        + "\"unsupported\"},\"topic\":\"cursors\","
+                                        + "\"type\":\"error\"}");
+                        client.whisperSubscribe(
+                                "cursors", value -> {}, error -> heard.add("other"));
+
+                        throw new IllegalStateException("socket closed");
+                    }
+                },
+                null);
+        client.whisperSubscribe("outer", value -> {});
+        client.whisperSubscribe("cursors", value -> {}, error -> heard.add("late"));
+
+        check(
+                heard.isEmpty(),
+                "a failed join's refusal must reach no retry or later listener, got " + heard);
     }
 
     /** A closed room refuses sends, even while another listener keeps its topic joined. */

@@ -227,6 +227,14 @@ public final class Client {
 
     private record WhisperRefusal(long generation, SubscriptionError error) {}
 
+    /**
+     * Each topic's latest join write, as an identity: replaced before every join write and dropped
+     * when one fails. A held topic refusal reaches only the attempt it arrived during, since a
+     * failed join can leave listeners on the same list for a retry that gets its own verdict.
+     * Guarded by {@link #lock}.
+     */
+    private final Map<String, Object> whisperJoinAttempts = new HashMap<>();
+
     /** The ephemeral admin ticket, sent as {@code ?token=} on the socket URL by {@link #wsUrl}. */
     private volatile Supplier<String> wsTicketProvider;
 
@@ -686,20 +694,18 @@ public final class Client {
                             return handle;
                         }
 
+                        whisperJoinAttempts.put(topic, new Object());
                         sender.send(buildWhisperSubscribeFrame(topic));
                     }
 
                     unjoinedTopics.clear();
                 } catch (Throwable failure) {
-                    if (this.sender == sender) {
-                        this.sender = null;
-                    }
-
                     // Retired before the finally applies its held frames, so a refusal the sender
                     // handed over during this failed attach is neither delivered nor kept for a
                     // listener added while offline. A replacement a reentrant sender attached is
-                    // left alone.
+                    // left alone, even one that reattached this same sender.
                     if (generation == this.attachGeneration) {
+                        this.sender = null;
                         this.attachGeneration++;
                         whisperRefusals.clear();
                     }
@@ -838,6 +844,10 @@ public final class Client {
                     // can hand the client that answer before it returns.
                     whisperRefusals.remove(topic);
 
+                    Object attempt = new Object();
+
+                    whisperJoinAttempts.put(topic, attempt);
+
                     // Any Throwable: a sender written in Kotlin can throw a checked exception,
                     // which
                     // must take this registration with it as an unchecked one does.
@@ -848,6 +858,7 @@ public final class Client {
                         if (written) {
                             unjoinedTopics.remove(topic);
                         } else {
+                            whisperJoinAttempts.remove(topic, attempt);
                             rollBackWhisperJoin(topic, registration, generation);
                         }
                     }
@@ -889,6 +900,8 @@ public final class Client {
             return;
         }
 
+        registration.active = false;
+
         if (!listeners.isEmpty()) {
             if (generation == attachGeneration) {
                 unjoinedTopics.add(topic);
@@ -900,6 +913,7 @@ public final class Client {
         whisperListeners.remove(topic);
         unjoinedTopics.remove(topic);
         whisperRefusals.remove(topic);
+        whisperJoinAttempts.remove(topic);
 
         if (generation != attachGeneration && sender != null) {
             try {
@@ -928,6 +942,7 @@ public final class Client {
 
                 if (listeners.size() > 1) {
                     listeners.remove(registration);
+                    registration.active = false;
 
                     return;
                 }
@@ -939,6 +954,8 @@ public final class Client {
                 whisperListeners.remove(topic);
                 unjoinedTopics.remove(topic);
                 whisperRefusals.remove(topic);
+                whisperJoinAttempts.remove(topic);
+                registration.active = false;
             }
         } finally {
             applyHeldFrames();
@@ -955,8 +972,8 @@ public final class Client {
      * frame's cap refusal reaches only the {@code registeredOnArrival} still registered, and its
      * {@code NOT_IMPLEMENTED} only a topic membership that has lasted since it arrived ({@code
      * joinedOnArrival} holds each topic's listener list then; a last leave drops that list, and a
-     * fresh join starts another). No other id-less error is a whisper verdict. Caller holds {@link
-     * #lock}.
+     * fresh join starts another) and answers the join attempt in {@code attemptsOnArrival}. No
+     * other id-less error is a whisper verdict. Caller holds {@link #lock}.
      */
     private void addWhisperRefusalHandlers(
             Object topic,
@@ -964,6 +981,7 @@ public final class Client {
             long generation,
             Set<WhisperRegistration> registeredOnArrival,
             Map<String, List<WhisperRegistration>> joinedOnArrival,
+            Map<String, Object> attemptsOnArrival,
             List<WhisperRegistration> handlers) {
         if (generation != -1 && generation != attachGeneration) {
             return;
@@ -981,7 +999,8 @@ public final class Client {
             }
         } else if ("NOT_IMPLEMENTED".equals(error.code()) && topic instanceof String name) {
             if (joinedOnArrival != null
-                    && joinedOnArrival.get(name) != whisperListeners.get(name)) {
+                    && (joinedOnArrival.get(name) != whisperListeners.get(name)
+                            || attemptsOnArrival.get(name) != whisperJoinAttempts.get(name))) {
                 return;
             }
 
@@ -997,17 +1016,6 @@ public final class Client {
                 handlers.add(registration);
             }
         }
-    }
-
-    /** Whether {@code registration} is still registered on a topic. Caller holds {@link #lock}. */
-    private boolean whisperRegistered(WhisperRegistration registration) {
-        for (List<WhisperRegistration> listeners : whisperListeners.values()) {
-            if (listeners.contains(registration)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**
@@ -1083,6 +1091,9 @@ public final class Client {
     /** A {@link #whisperSubscribe} registration, with the {@code onError} it was made with. */
     private static final class WhisperRegistration extends Registration<Consumer<Object>> {
         final Consumer<SubscriptionError> onError;
+
+        /** Cleared when it leaves its topic, by whatever path. Guarded by {@link Client#lock}. */
+        boolean active = true;
 
         WhisperRegistration(Consumer<Object> listener, Consumer<SubscriptionError> onError) {
             super(listener);
@@ -2125,20 +2136,22 @@ public final class Client {
      * or, when it is -1, from whichever socket is attached.
      */
     private String handleFrame(String raw, long generation) {
-        return handleFrame(raw, generation, null, null);
+        return handleFrame(raw, generation, null, null, null);
     }
 
     /**
      * {@link #handleFrame(String, long)}, with the whisper registrations a held frame found when it
      * arrived, or null for one applied as it arrives. A cap refusal reaches only those, and a topic
-     * refusal only a topic still on the listener list in {@code joinedOnArrival}.
+     * refusal only a topic still on the listener list in {@code joinedOnArrival} and the join
+     * attempt in {@code attemptsOnArrival}.
      */
     @SuppressWarnings("unchecked")
     private String handleFrame(
             String raw,
             long generation,
             Set<WhisperRegistration> registeredOnArrival,
-            Map<String, List<WhisperRegistration>> joinedOnArrival) {
+            Map<String, List<WhisperRegistration>> joinedOnArrival,
+            Map<String, Object> attemptsOnArrival) {
         if ("lunora-ping".equals(raw) || "lunora-pong".equals(raw)) {
             return null;
         }
@@ -2154,9 +2167,10 @@ public final class Client {
             long readUnder = generation == -1 ? attachGeneration : generation;
             Set<WhisperRegistration> registered = new HashSet<>();
             Map<String, List<WhisperRegistration>> joined = new HashMap<>(whisperListeners);
+            Map<String, Object> attempts = new HashMap<>(whisperJoinAttempts);
 
             whisperListeners.values().forEach(registered::addAll);
-            heldFrames.get().add(() -> handleFrame(raw, readUnder, registered, joined));
+            heldFrames.get().add(() -> handleFrame(raw, readUnder, registered, joined, attempts));
 
             return null;
         }
@@ -2461,6 +2475,7 @@ public final class Client {
                                 generation,
                                 registeredOnArrival,
                                 joinedOnArrival,
+                                attemptsOnArrival,
                                 refused);
                     }
                 }
@@ -2473,7 +2488,7 @@ public final class Client {
                     // An earlier handler may have left this registration's room: it hears nothing
                     // once its close has returned.
                     synchronized (lock) {
-                        if (!whisperRegistered(registration)) {
+                        if (!registration.active) {
                             continue;
                         }
                     }
