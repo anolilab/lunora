@@ -605,6 +605,8 @@ class LunoraClient:
         #: frame queued behind an owed whisper leave keeps the freeze until it goes out; see
         #: :meth:`_write_frame`.
         self._paced_resends: dict[str, tuple[dict, bool]] = {}
+        # Ids whose paced re-subscribe waits behind an owed whisper leave, not yet handed to the socket.
+        self._unsent_replays: set[str] = set()
         self._shapes: dict[str, _ShapeSubscription] = {}
         self._poke_buffers: dict[str, dict] = {}
         self._next_sub_id = 0
@@ -626,9 +628,9 @@ class LunoraClient:
         # subscription. Walking `self._subs` while another thread inserts raises
         # `RuntimeError: dictionary changed size during iteration` outright.
         self._lock = threading.Lock()
-        #: Held while a whisper refusal is delivered; see :meth:`_deliver_whisper_refusal`. Never taken
-        #: with ``_lock`` held.
-        self._refusal_turn = threading.RLock()
+        #: ``depth`` is how many of this client's refusal callbacks the calling thread is inside; see
+        #: :meth:`whisper_subscribe`'s unsubscribe.
+        self._refusal_callbacks = threading.local()
 
     # --- Socket lifecycle ---------------------------------------------------
 
@@ -818,9 +820,12 @@ class LunoraClient:
                 registered[0] = False
                 leaving = self._drop_whisper_registration(topic, registration)
                 generation = self._attach_generation
-            # Waits out a refusal being delivered to it on another thread.
-            with registration.delivering:
-                pass
+            # Waits out a refusal being delivered to it on another thread, except from inside one of this
+            # client's refusal callbacks: two callbacks closing each other's rooms would wait on each
+            # other. The callback already running then may still be running when this returns.
+            if not getattr(self._refusal_callbacks, "depth", 0):
+                with registration.delivering:
+                    pass
             if leaving:
                 self._sync_whisper_topic(topic, generation)
 
@@ -945,6 +950,9 @@ class LunoraClient:
             if attachment.generation == self._attach_generation and self._owed_whisper_leaves:
                 topic = next(iter(self._owed_whisper_leaves))
                 attachment.draining = threading.get_ident()
+                # A re-subscribe written behind the leave is not out yet: a frame of the old stream
+                # handled meanwhile must not move its query's cursor.
+                self._hold_freeze(frame)
         if topic is None:
             attachment.send(frame)
             return True
@@ -953,6 +961,7 @@ class LunoraClient:
             with self._lock:
                 if attachment.generation != self._attach_generation or not self._frame_still_wanted(frame):
                     return False
+                self._lift_freeze(frame)
             attachment.send(frame)
         finally:
             self._write_queued(attachment)
@@ -967,8 +976,10 @@ class LunoraClient:
 
         me = threading.get_ident()
         dropped: list[dict] = []
+        later: Optional[dict] = None
         try:
             while True:
+                later = None
                 owed = None
                 with self._lock:
                     if attachment.draining != me:
@@ -993,15 +1004,18 @@ class LunoraClient:
                             return
                 try:
                     attachment.send(later)
-                except Exception:
+                except Exception as error:
                     # Its caller has returned, so the failure is only logged, and its topic reconciled.
                     _log.debug("lunora: frame written during an owed whisper leave raised", exc_info=True)
-                    self._queued_frame_failed(attachment, later)
+                    self._queued_frame_failed(attachment, later, error)
         finally:
             with self._lock:
                 if attachment.draining == me:
-                    # Left by an exception: this drain writes nothing more of what other callers queued.
+                    # Left by an exception, a cancellation included: this drain writes nothing more of
+                    # what other callers queued, nor the frame it held when interrupted.
                     dropped, attachment.queued = attachment.queued, []
+                    if later is not None:
+                        dropped.insert(0, later)
                     attachment.draining = None
             for frame in dropped:
                 self._queued_frame_failed(attachment, frame)
@@ -1032,26 +1046,38 @@ class LunoraClient:
         """Freeze a queued re-subscribe's query again until the frame goes out. Runs with the lock held."""
 
         paced = self._paced_resend(frame)
-        if paced is not None and paced[1]:
-            paced[0].poisoned = True
+        if paced is not None:
+            self._unsent_replays.add(frame["id"])
+            if paced[1]:
+                paced[0].poisoned = True
 
     def _lift_freeze(self, frame: dict) -> None:
         """Lift the freeze :meth:`_hold_freeze` put back, as ``frame`` goes out. Runs with the lock held."""
 
         paced = self._paced_resend(frame)
-        if paced is not None and paced[1]:
-            paced[0].poisoned = False
+        if paced is not None:
+            self._unsent_replays.discard(frame["id"])
+            if paced[1]:
+                paced[0].poisoned = False
 
-    def _queued_frame_failed(self, attachment: _Attachment, frame: dict) -> None:
+    def _queued_frame_failed(self, attachment: _Attachment, frame: dict, cause: Optional[BaseException] = None) -> None:
         """Undo what the writer of a queued frame that raised recorded: it counted the frame written.
 
         A query's subscribe is due for retry, as one whose own write raised. A join counts as failed,
         so whispers to the room are refused until a listener writes it again; a leave is owed, as one
         that raised in its writer's turn. A later frame of the topic still queued decides the
-        membership instead.
+        membership instead. A shape's error callbacks hear it, since a shape has no retry of its own
+        on a socket that stays open.
         """
 
         kind = frame.get("type")
+        if kind == "shape_subscribe":
+            with self._lock:
+                shape = self._shapes.get(frame["id"]) if self._attach_generation == attachment.generation else None
+                callbacks = list(shape.error_callbacks) if shape is not None else []
+            message = f"shape subscribe was not written: {cause}" if cause is not None else "shape subscribe was not written"
+            _run_callbacks([partial(callback, SubscriptionError(message, None)) for callback in callbacks], "shape error callback")
+            return
         with self._lock:
             if self._attach_generation != attachment.generation:
                 return
@@ -1069,6 +1095,7 @@ class LunoraClient:
                 # on a socket that stays open, and the slot's deadline is the retry the caller arms from
                 # next_subscription_retry_at.
                 del self._paced_resends[frame["id"]]
+                self._unsent_replays.discard(frame["id"])
                 if paced[1]:
                     paced[0].poisoned = True
                 self._resubscribe_slots[frame["id"]] = time.monotonic() + RESUBSCRIBE_ACK_TIMEOUT
@@ -1578,6 +1605,7 @@ class LunoraClient:
                 self._subs.pop(sub_id, None)
                 self._pending_retries.pop(sub_id, None)
                 self._paced_resends.pop(sub_id, None)
+                self._unsent_replays.discard(sub_id)
                 sender = self._send
                 # Its frame will never be answered now, so the slot it holds goes to the next one.
                 batch = self._take_resubscribes(time.monotonic()) if self._resubscribe_slots.pop(sub_id, None) is not None else []
@@ -1728,6 +1756,7 @@ class LunoraClient:
         self._resubscribe_queue = []
         self._resubscribe_slots.clear()
         self._paced_resends.clear()
+        self._unsent_replays.clear()
 
     def _take_resubscribes(self, now: float) -> list:
         """Build the queued re-subscribes that fit in the free slots and claim a slot for each. Runs with the lock held.
@@ -1908,9 +1937,9 @@ class LunoraClient:
         # its ack. Releasing here rather than per type keeps an unanticipated frame from
         # stalling the drain.
         frame_id = _frame_key(frame.get("id"))
-        # Except a slot held by a replay still queued after its write raised: the frame answers the
-        # stream the replay never reached, and freeing the slot would let that frame thaw the query.
-        releasable = frame_id is not None and frame_id not in self._resubscribe_queue
+        # Except a slot held by a replay not yet on the socket, waiting its turn after its write raised or
+        # queued behind an owed whisper leave: the frame answers the stream the replay never reached.
+        releasable = frame_id is not None and frame_id not in self._resubscribe_queue and frame_id not in self._unsent_replays
         if releasable and self._resubscribe_slots.pop(frame_id, None) is not None and self._send is not None:
             batch = self._take_resubscribes(time.monotonic())
             if batch:
@@ -2134,7 +2163,7 @@ class LunoraClient:
         if frame.get("id") is None:
             # Each callback gets its own error, so one that edits it changes nothing another hears.
             refused = self._whisper_refused(frame.get("topic"), code, message, generation)
-            deferred.extend(partial(self._deliver_whisper_refusal, entry, SubscriptionError(message, code)) for entry in refused)
+            deferred.extend(partial(self._deliver_whisper_refusal, entry, SubscriptionError(message, code), self._attach_generation) for entry in refused)
         return {"kind": "error", "id": sub_id, "code": code, "message": message}
 
     def _whisper_refused(self, topic: Any, code: Optional[str], message: str, generation: Optional[int]) -> list[_WhisperRegistration]:
@@ -2155,16 +2184,21 @@ class LunoraClient:
             refused = []
         return [entry for entry in refused if entry.on_error is not None]
 
-    def _deliver_whisper_refusal(self, registration: _WhisperRegistration, error: SubscriptionError) -> None:
+    def _deliver_whisper_refusal(self, registration: _WhisperRegistration, error: SubscriptionError, generation: int) -> None:
         # An earlier callback of the same frame, or another thread, may have closed this registration;
-        # it hears nothing after its close.
-        # One refusal callback at a time per client, so a callback that closes another of its rooms never
-        # waits for that room's callback in turn. Reentrant, for a frame handled inside a callback.
-        with self._refusal_turn, registration.delivering:
+        # it hears nothing after its close. Nor once another socket replaced the one that refused: the
+        # registration has joined again on the replacement.
+        with registration.delivering:
             with self._lock:
-                active = registration.active
-            if active and registration.on_error is not None:
+                active = registration.active and generation == self._attach_generation
+            if not active or registration.on_error is None:
+                return
+            callbacks = self._refusal_callbacks
+            callbacks.depth = getattr(callbacks, "depth", 0) + 1
+            try:
                 registration.on_error(error)
+            finally:
+                callbacks.depth -= 1
 
     def _advance(self, frame: dict, kind: str, deferred: list) -> dict:
         sub = self._subs.get(_frame_key(frame.get("id")))
