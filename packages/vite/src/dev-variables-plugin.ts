@@ -169,7 +169,11 @@ const devVariablesPlugin = (
             if (scaffold.status !== "unreadable") {
                 const secretSources = await secretSourcesOrUndefined(options.projectRoot, options.schemaDir, info);
                 fillDevSecrets({ cwd: options.projectRoot, info, secretSources });
-                ensureDevWorkerEnv(options.projectRoot, info);
+                // Judge the wrangler config the worker runs (the Cloudflare plugin's `configPath`, a framework's dev sidecar),
+                // not whichever default config sits beside it: a `secrets` block in the unused one would otherwise decide.
+                const { configPath: workerConfigPath, vars } = devEnvCheckOptions(options, { configPath, withheld: [] });
+
+                ensureDevWorkerEnv(options.projectRoot, info, { configPath: workerConfigPath, vars });
             }
 
             // `console`: a startup notice, before Vite's logger is wired up.

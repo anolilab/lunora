@@ -147,6 +147,54 @@ describe("devVariablesPlugin", () => {
         expect(readFileSync(join(dir, ".dev.vars"), "utf8")).toMatch(/WORKER_ENV="staging"/u);
     });
 
+    describe("which wrangler config decides whether the marker can reach the worker", () => {
+        /** The default config drops file-sourced keys that are not listed; the other one does not. */
+        const writeTwoConfigs = (): void => {
+            writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify({ name: "app", secrets: { required: ["LUNORA_ADMIN_TOKEN"] } }), "utf8");
+            writeFileSync(join(dir, "wrangler.custom.jsonc"), JSON.stringify({ name: "app-custom" }), "utf8");
+            writeFileSync(join(dir, ".dev.vars"), "AUTH_SECRET=\n", "utf8");
+        };
+
+        it("judges the config the Cloudflare plugin runs, not the default one beside it", async () => {
+            expect.assertions(1);
+
+            writeTwoConfigs();
+            vi.spyOn(console, "info").mockImplementation(() => {});
+
+            await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: join(dir, "wrangler.custom.jsonc") }));
+
+            expect(readFileSync(join(dir, ".dev.vars"), "utf8")).toMatch(/WORKER_ENV="development"/u);
+        });
+
+        it("judges the default config when no other one is selected", async () => {
+            expect.assertions(2);
+
+            writeTwoConfigs();
+
+            const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+            await runHooks(devVariablesPlugin(RESOLVED(dir)));
+
+            expect(readFileSync(join(dir, ".dev.vars"), "utf8")).not.toContain("WORKER_ENV");
+            expect(info.mock.calls.some(([line]) => String(line).includes("`secrets` block"))).toBe(true);
+        });
+
+        it("counts the framework sidecar's `--var` as the declaration, so it writes no marker and warns of none", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(dir, "wrangler.dev.jsonc"), JSON.stringify({ name: "app-dev", secrets: { required: ["LUNORA_ADMIN_TOKEN"] } }), "utf8");
+            writeFileSync(join(dir, "package.json"), JSON.stringify({ devDependencies: { "@sveltejs/kit": "^2.0.0" } }), "utf8");
+            writeFileSync(join(dir, ".dev.vars"), "AUTH_SECRET=\n", "utf8");
+
+            const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+            await runHooks(devVariablesPlugin(RESOLVED(dir)));
+
+            expect(readFileSync(join(dir, ".dev.vars"), "utf8")).not.toContain("WORKER_ENV");
+            expect(info.mock.calls.some(([line]) => String(line).includes("`secrets` block"))).toBe(false);
+        });
+    });
+
     /** A self-contained stand-in for a `defineEnv` contract requiring `keys`, carrying its brand (no `@lunora/server` import to resolve from a temp dir). */
     const writeEnvContract = (keys: string[]): void => {
         mkdirSync(join(dir, "lunora"), { recursive: true });
