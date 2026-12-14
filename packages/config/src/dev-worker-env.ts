@@ -91,8 +91,72 @@ const devVariablesFileName = (projectRoot: string, environment: string | undefin
     return named !== DEV_VARS_FILE && existsSync(join(projectRoot, named)) ? named : DEV_VARS_FILE;
 };
 
+/** What a look at the dev-vars file found. */
+type DevVariablesFileState = { kind: "gone" } | { kind: "linked" } | { content: string; kind: "plain" };
+
+/**
+ * Read the dev-vars file only if it is a regular, unlinked file, checking before and after the read that it is still the
+ * same one. The marker is written by replacing the file atomically, which turns a link into a regular copy of the linked
+ * file's contents; `lunora env push` recognises a named file that is a link to another and refuses to send it, but would
+ * not recognise the copy and would upload it. A file that is gone (or goes while it is being looked at) is a file with
+ * nothing to top up, never an error: the marker is optional.
+ */
+const inspectDevVariablesFile = (path: string): DevVariablesFileState => {
+    try {
+        const before = lstatSync(path);
+
+        if (before.isSymbolicLink() || before.nlink > 1) {
+            return { kind: "linked" };
+        }
+
+        const content = readFileSync(path, "utf8");
+        const after = lstatSync(path);
+
+        return after.isSymbolicLink() || after.nlink > 1 || after.ino !== before.ino || after.dev !== before.dev
+            ? { kind: "linked" }
+            : { content, kind: "plain" };
+    } catch {
+        return { kind: "gone" };
+    }
+};
+
+const LINKED_MESSAGE = (file: string): string =>
+    `left ${DEV_WORKER_ENV_VAR} out of ${file}: it is a link to another file, and adding the marker would replace the link with a copy of that file's contents.`;
+
+/**
+ * Why the marker should not be written to `file` for this wrangler setup, or `undefined` when it should. Each reason says
+ * what to do instead.
+ */
+const markerBlocker = (projectRoot: string, environment: string | undefined, file: string): string | undefined => {
+    const active = wranglerScopeFacts(projectRoot, environment);
+
+    // The base `.dev.vars` is shared with every run, named or not. A named run that falls back to it must not write a
+    // marker there when the base config sets `WORKER_ENV` itself: a later base run would read the file's value instead
+    // of the one the developer configured (the file wins over `vars`), possibly turning a production setting into
+    // development.
+    if (environment !== undefined && file === DEV_VARS_FILE && wranglerScopeFacts(projectRoot, undefined).declaresMarker) {
+        return (
+            `left ${DEV_WORKER_ENV_VAR} out of ${file}: the base wrangler config sets it, and ${file} is shared with runs that do not use the "${environment}" environment. ` +
+            `Declare it in the "${environment}" environment's \`vars\` to choose its value.`
+        );
+    }
+
+    // A `secrets` block makes wrangler drop file-sourced keys it does not list, so a marker written to the file would
+    // never reach the worker. Say so instead of reporting success.
+    if (active.secretsFilterDropsMarker) {
+        return (
+            `${DEV_WORKER_ENV_VAR} was not added to ${file}: the active wrangler config has a \`secrets\` block, which drops keys from ${file} that are not in \`vars\` or \`secrets.required\`. ` +
+            `Declare ${DEV_WORKER_ENV_VAR} there (or run \`lunora dev\`, which passes it as a dev-only binding) so the dev worker runs in development mode.`
+        );
+    }
+
+    return undefined;
+};
+
 /** How many times the file may change under the helper before it gives up and leaves the marker out. */
 const MAX_WRITE_ATTEMPTS = 3;
+
+const declaresMarkerInFile = (content: string): boolean => parseDevVariableEntries(content).some((entry) => entry.key === DEV_WORKER_ENV_VAR);
 
 /**
  * Top up the dev-vars file the worker reads (`.dev.vars`, or `.dev.vars.<env>` for the active wrangler environment)
@@ -112,89 +176,65 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
     }
 
     const path = join(projectRoot, file);
-    let content: string;
+    let state = inspectDevVariablesFile(path);
 
-    try {
-        content = readFileSync(path, "utf8");
-    } catch {
-        // No `.dev.vars` (a project with no secrets at all): `fillDevSecrets`
-        // creates one whenever there is anything to write, so nothing to top up.
+    // No `.dev.vars` (a project with no secrets at all): `fillDevSecrets` creates one whenever there is anything to
+    // write, so nothing to top up.
+    if (state.kind === "gone") {
         return;
     }
 
-    // The write replaces the file atomically, which turns a link into a regular file holding a copy. `lunora env push`
-    // recognises a named file that is a link to another one and refuses to send it; after the copy it would not, and
-    // would upload the copied values. So a linked file is never rewritten.
-    const stat = lstatSync(path);
-
-    if (stat.isSymbolicLink() || stat.nlink > 1) {
-        info(
-            `left ${DEV_WORKER_ENV_VAR} out of ${file}: it is a link to another file, and adding the marker would replace the link with a copy of that file's contents.`,
-        );
+    if (state.kind === "linked") {
+        info(LINKED_MESSAGE(file));
 
         return;
     }
 
-    const active = wranglerScopeFacts(projectRoot, environment);
-
-    if (parseDevVariableEntries(content).some((entry) => entry.key === DEV_WORKER_ENV_VAR) || active.declaresMarker) {
+    if (declaresMarkerInFile(state.content) || wranglerScopeFacts(projectRoot, environment).declaresMarker) {
         return;
     }
 
-    // The base `.dev.vars` is shared with every run, named or not. A named run that falls back to it must not write a
-    // marker there when the base config sets `WORKER_ENV` itself: a later base run would read the file's value instead
-    // of the one the developer configured (the file wins over `vars`), possibly turning a production setting into
-    // development.
-    if (environment !== undefined && file === DEV_VARS_FILE && wranglerScopeFacts(projectRoot, undefined).declaresMarker) {
-        info(
-            `left ${DEV_WORKER_ENV_VAR} out of ${file}: the base wrangler config sets it, and ${file} is shared with runs that do not use the "${environment}" environment. ` +
-                `Declare it in the "${environment}" environment's \`vars\` to choose its value.`,
-        );
+    const blocker = markerBlocker(projectRoot, environment, file);
 
-        return;
-    }
-
-    // A `secrets` block makes wrangler drop file-sourced keys it does not list, so a marker written to the file would
-    // never reach the worker. Say so instead of reporting success.
-    if (active.secretsFilterDropsMarker) {
-        info(
-            `${DEV_WORKER_ENV_VAR} was not added to ${file}: the active wrangler config has a \`secrets\` block, which drops keys from ${file} that are not in \`vars\` or \`secrets.required\`. ` +
-                `Declare ${DEV_WORKER_ENV_VAR} there (or run \`lunora dev\`, which passes it as a dev-only binding) so the dev worker runs in development mode.`,
-        );
+    if (blocker !== undefined) {
+        info(blocker);
 
         return;
     }
 
     // Another writer (`lunora env set`, an editor) can save the file between the read above and this write, and the
-    // write replaces the whole file, so a stale snapshot would silently drop what it saved. The file is read again right
-    // before the write and the marker is added to what is there now; a file that keeps changing is left alone. A write
-    // that lands in the instant between that read and the rename is the one window left, as for every dev-vars writer.
-    let snapshot = content;
-
+    // write replaces the whole file, so a stale snapshot would silently drop what it saved. The file is inspected again
+    // right before the write and the marker is added to what is there now; a file that keeps changing is left alone, and
+    // one that has become a link or gone is not touched. A write that lands in the instant between that inspection and
+    // the rename is the one window left, as for every dev-vars writer.
     for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt += 1) {
-        if (parseDevVariableEntries(snapshot).some((entry) => entry.key === DEV_WORKER_ENV_VAR)) {
+        if (declaresMarkerInFile(state.content)) {
             return;
         }
 
-        let latest: string;
+        const latest = inspectDevVariablesFile(path);
 
-        try {
-            latest = readFileSync(path, "utf8");
-        } catch {
+        if (latest.kind === "gone") {
             return;
         }
 
-        if (latest === snapshot) {
+        if (latest.kind === "linked") {
+            info(LINKED_MESSAGE(file));
+
+            return;
+        }
+
+        if (latest.content === state.content) {
             // The same atomic, owner-only write every other `.dev.vars` writer uses — a
             // torn write here would take the developer's secrets with it.
-            writeDevVariablesFileAtomically(path, upsertDevVariableLine(snapshot, DEV_WORKER_ENV_VAR, DEV_WORKER_ENV_VALUE));
+            writeDevVariablesFileAtomically(path, upsertDevVariableLine(state.content, DEV_WORKER_ENV_VAR, DEV_WORKER_ENV_VALUE));
 
             info(`set ${DEV_WORKER_ENV_VAR}=${DEV_WORKER_ENV_VALUE} in ${file} so the dev worker runs in development mode`);
 
             return;
         }
 
-        snapshot = latest;
+        state = latest;
     }
 
     info(`left ${DEV_WORKER_ENV_VAR} out of ${file}: the file kept changing while it was being read.`);

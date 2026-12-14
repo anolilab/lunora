@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -85,6 +85,45 @@ describe("ensureDevWorkerEnv while another writer saves the file", () => {
         expect(readFileSync(concurrent.target, "utf8")).not.toMatch(/WORKER_ENV/u);
         expect(info).toHaveBeenCalledTimes(1);
         expect(info).toHaveBeenCalledWith(expect.stringContaining("kept changing"));
+    });
+
+    it("never replaces a file that became a link between the reads, and leaves the link and its target intact", () => {
+        expect.assertions(4);
+
+        const other = join(root, "shared.vars");
+
+        writeFileSync(other, BASE_LINE);
+
+        // The second inspection is the one right before the write: the file has become a link to another file by then.
+        concurrent.onRead = (count) => {
+            if (count === 2) {
+                rmSync(concurrent.target);
+                symlinkSync(other, concurrent.target);
+            }
+        };
+
+        ensureDevWorkerEnv(root, info);
+
+        expect(lstatSync(concurrent.target).isSymbolicLink()).toBe(true);
+        expect(readFileSync(other, "utf8")).toBe(BASE_LINE);
+        expect(info).toHaveBeenCalledTimes(1);
+        expect(info).toHaveBeenCalledWith(expect.stringContaining("is a link to another file"));
+    });
+
+    it("skips the marker, without throwing or recreating the file, when the file is removed after the first read", () => {
+        expect.assertions(3);
+
+        concurrent.onRead = (count) => {
+            if (count === 2) {
+                rmSync(concurrent.target);
+            }
+        };
+
+        expect(() => {
+            ensureDevWorkerEnv(root, info);
+        }).not.toThrow();
+        expect(existsSync(concurrent.target)).toBe(false);
+        expect(info).not.toHaveBeenCalled();
     });
 
     it("writes straight away when nothing else touches the file", () => {
