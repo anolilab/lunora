@@ -17,9 +17,8 @@
  * A `WORKER_ENV` the developer already declares — in `.dev.vars` or in the
  * wrangler config's `vars` — wins and is never overwritten.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 
-import { DEV_ENVIRONMENT_PATTERN } from "../../../shared/dev-environment";
 import type { WranglerConfig } from "./cloudflare/wrangler-config";
 // The concrete modules, not the `./cloudflare` barrel: that barrel pulls in
 // `assert-wrangler`, which imports `./log-badge` from this same package — a cycle
@@ -40,15 +39,6 @@ const DEV_WORKER_ENV_VAR = "WORKER_ENV";
 
 /** The value that flags a dev deployment. */
 const DEV_WORKER_ENV_VALUE = "development";
-
-/**
- * Whether a dev-vars entry is a development marker: `WORKER_ENV` naming a dev or test environment.
- *
- * The tooling writes it to the dev-vars file the local worker reads, and that file is also what `lunora env push`
- * uploads. A marker on a deployed worker turns on development-only behaviour there (mail capture, the dev payment
- * provider, the local jurisdiction fallback), so nothing may ever push it.
- */
-const isDevelopmentMarker = (key: string, value: string): boolean => key === DEV_WORKER_ENV_VAR && DEV_ENVIRONMENT_PATTERN.test(value.trim());
 
 /** What the active wrangler scope (an `env.<name>` block, else the top level) says about the local env. */
 interface WranglerScopeFacts {
@@ -112,6 +102,19 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
         return;
     }
 
+    // The write replaces the file atomically, which turns a link into a regular file holding a copy. `lunora env push`
+    // recognises a named file that is a link to another one and refuses to send it; after the copy it would not, and
+    // would upload the copied values. So a linked file is never rewritten.
+    const stat = lstatSync(path);
+
+    if (stat.isSymbolicLink() || stat.nlink > 1) {
+        info(
+            `left ${DEV_WORKER_ENV_VAR} out of ${file}: it is a link to another file, and adding the marker would replace the link with a copy of that file's contents.`,
+        );
+
+        return;
+    }
+
     const active = wranglerScopeFacts(projectRoot, environment);
 
     if (parseDevVariableEntries(content).some((entry) => entry.key === DEV_WORKER_ENV_VAR) || active.declaresMarker) {
@@ -149,4 +152,4 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
     info(`set ${DEV_WORKER_ENV_VAR}=${DEV_WORKER_ENV_VALUE} in ${file} so the dev worker runs in development mode`);
 };
 
-export { DEV_WORKER_ENV_VALUE, DEV_WORKER_ENV_VAR, ensureDevWorkerEnv, isDevelopmentMarker };
+export { DEV_WORKER_ENV_VALUE, DEV_WORKER_ENV_VAR, ensureDevWorkerEnv };

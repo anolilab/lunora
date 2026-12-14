@@ -43,4 +43,15 @@ const nonDevelopmentEnvironment = (env: unknown): [name: string, value: string] 
  */
 const isDevelopmentEnvironment = (env: unknown): boolean => setEnvironmentValues(env).length > 0 && nonDevelopmentEnvironment(env) === undefined;
 
-export { DEV_ENVIRONMENT_PATTERN, DEV_ENVIRONMENT_VARS, isDevelopmentEnvironment, nonDevelopmentEnvironment, setEnvironmentValues };
+/**
+ * Whether a dev-vars entry is a development marker: `WORKER_ENV` naming a dev or test environment, matched exactly as
+ * {@link isDevelopmentEnvironment} matches it (the value is not trimmed, so a value that would rule development out at
+ * runtime is never mistaken for a marker).
+ *
+ * The tooling writes the marker to the dev-vars file the local worker reads, and that file is also what `lunora env push`
+ * uploads. A marker on a deployed worker turns on development-only behaviour there (mail capture, the dev payment
+ * provider, the local jurisdiction fallback), so nothing may ever push it.
+ */
+const isDevelopmentMarker = (key: string, value: string): boolean => key === "WORKER_ENV" && DEV_ENVIRONMENT_PATTERN.test(value);
+
+export { DEV_ENVIRONMENT_PATTERN, DEV_ENVIRONMENT_VARS, isDevelopmentEnvironment, isDevelopmentMarker, nonDevelopmentEnvironment, setEnvironmentValues };

@@ -1,14 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import {
-    DEVELOPMENT_ONLY_SECRET_KEYS,
-    inferLunoraBindings,
-    isDevelopmentMarker,
-    resolveProjectTarget,
-    resolveSchemaDirectory,
-    secretSourcesFromBindings,
-} from "@lunora/config";
+import { DEVELOPMENT_ONLY_SECRET_KEYS, inferLunoraBindings, resolveProjectTarget, resolveSchemaDirectory, secretSourcesFromBindings } from "@lunora/config";
 import {
     DEV_VARS_EXAMPLE_FILE,
     DEV_VARS_FILE,
@@ -24,6 +17,7 @@ import {
     writeDevVariablesFileAtomically,
 } from "@lunora/config/cli";
 
+import { isDevelopmentMarker } from "../../../../../shared/dev-environment";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { detectPackageManager, toolchainExecArgs } from "../../util/detect-package-manager";
@@ -576,6 +570,16 @@ const runEnvDiff = async (context: EnvContext): Promise<EnvCommandResult> => {
     }
 
     logger.info(`in both: ${String(both.length)} secret(s)`);
+
+    // A secret's value cannot be read back, so this cannot tell what is deployed. A CLI before the development marker
+    // was kept out of `env push` could have uploaded it, and a marker on a deployed worker turns development-only
+    // behaviour on. When the deployment has `WORKER_ENV` and this file has no deliberate value for it, say what to check.
+    if (remoteKeys.has("WORKER_ENV") && !localKeys.has("WORKER_ENV")) {
+        logger.warn(
+            `WORKER_ENV is a secret on the deployment, and a secret's value cannot be read back, so this command cannot check whether it is a development marker an earlier version of this CLI uploaded. ` +
+                `If it is, remove it with \`lunora env unset WORKER_ENV${environmentFlag}\` and set the value you want (WORKER_ENV=production, for example).`,
+        );
+    }
 
     if (localOnly.length === 0 && remoteOnly.length === 0) {
         logger.success("env diff: local and remote secret names match");

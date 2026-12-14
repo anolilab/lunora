@@ -11,7 +11,6 @@ import {
     DEVELOPMENT_ONLY_SECRET_KEYS,
     generateSecretValue,
     inferLunoraBindings,
-    isDevelopmentMarker,
     isPlaceholderValue,
     mintableSecretKeysFor,
     parseDevVariableEntries,
@@ -23,6 +22,7 @@ import {
 } from "@lunora/config";
 import { join } from "@visulima/path";
 
+import { isDevelopmentMarker } from "../../../../../shared/dev-environment";
 import { isSecretKeyName } from "../../../../../shared/secret-key";
 import { detectPackageManager, toolchainExecArgs } from "../../util/detect-package-manager";
 import {

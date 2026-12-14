@@ -1,10 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ensureDevWorkerEnv, isDevelopmentMarker } from "../src/dev-worker-env";
+import { isDevelopmentEnvironment, isDevelopmentMarker } from "../../../shared/dev-environment";
+import { ensureDevWorkerEnv } from "../src/dev-worker-env";
 
 /** The marker line, with or without the quotes the writer puts around the value. */
 const MARKER = /^WORKER_ENV="?development"?$/mu;
@@ -169,6 +170,49 @@ describe("ensureDevWorkerEnv", () => {
         });
     });
 
+    describe("a dev-vars file that is a link", () => {
+        it("is not replaced by a copy when it is a symlink, and the link stays intact", () => {
+            expect.assertions(4);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+            symlinkSync(join(root, ".dev.vars"), join(root, ".dev.vars.staging"));
+
+            ensureDevWorkerEnv(root, info);
+
+            expect(lstatSync(join(root, ".dev.vars.staging")).isSymbolicLink()).toBe(true);
+            expect(read(".dev.vars")).not.toMatch(/WORKER_ENV/u);
+            expect(info).toHaveBeenCalledTimes(1);
+            expect(info).toHaveBeenCalledWith(expect.stringContaining("is a link to another file"));
+        });
+
+        it("is not rewritten when it is a hard link, so the other name keeps the same file", () => {
+            expect.assertions(3);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+            linkSync(join(root, ".dev.vars"), join(root, ".dev.vars.staging"));
+
+            ensureDevWorkerEnv(root, info);
+
+            expect(lstatSync(join(root, ".dev.vars.staging")).ino).toBe(lstatSync(join(root, ".dev.vars")).ino);
+            expect(read(".dev.vars.staging")).not.toMatch(/WORKER_ENV/u);
+            expect(info).toHaveBeenCalledWith(expect.stringContaining("is a link to another file"));
+        });
+
+        it("is not rewritten when the base `.dev.vars` itself is a link", () => {
+            expect.assertions(2);
+
+            writeFileSync(join(root, "shared.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+            symlinkSync(join(root, "shared.vars"), join(root, ".dev.vars"));
+
+            ensureDevWorkerEnv(root, info);
+
+            expect(lstatSync(join(root, ".dev.vars")).isSymbolicLink()).toBe(true);
+            expect(read("shared.vars")).not.toMatch(/WORKER_ENV/u);
+        });
+    });
+
     it("does nothing when there is no dev-vars file at all", () => {
         expect.assertions(1);
 
@@ -183,7 +227,7 @@ describe("isDevelopmentMarker", () => {
         ["WORKER_ENV", "development"],
         ["WORKER_ENV", "dev"],
         ["WORKER_ENV", "local"],
-        ["WORKER_ENV", " Development "],
+        ["WORKER_ENV", "Development"],
         ["WORKER_ENV", "test"],
     ])("recognises %s=%s, which no deployed worker should be sent", (key, value) => {
         expect.assertions(1);
@@ -195,11 +239,35 @@ describe("isDevelopmentMarker", () => {
         ["WORKER_ENV", "production"],
         ["WORKER_ENV", "staging"],
         ["WORKER_ENV", ""],
+        ["WORKER_ENV", " development "],
+        ["WORKER_ENV", "development\n"],
         ["NODE_ENV", "development"],
         ["AUTH_SECRET", "development"],
     ])("leaves %s=%s alone", (key, value) => {
         expect.assertions(1);
 
         expect(isDevelopmentMarker(key, value)).toBe(false);
+    });
+});
+
+describe("isDevelopmentMarker against the runtime's own rule", () => {
+    it.each([
+        "development",
+        "dev",
+        "local",
+        "localhost",
+        "test",
+        "Development",
+        "TEST",
+        "production",
+        "staging",
+        "",
+        " development ",
+        "development\n",
+        "devel",
+    ])("agrees with isDevelopmentEnvironment for WORKER_ENV=%j", (value) => {
+        expect.assertions(1);
+
+        expect(isDevelopmentMarker("WORKER_ENV", value)).toBe(isDevelopmentEnvironment({ WORKER_ENV: value }));
     });
 });
