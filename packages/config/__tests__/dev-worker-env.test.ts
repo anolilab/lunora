@@ -275,6 +275,128 @@ describe("ensureDevWorkerEnv", () => {
         });
     });
 
+    describe("a wrangler config in a sub-directory, whose dev-vars files wrangler reads beside it", () => {
+        const sub = "apps/web";
+
+        /** A config in `sub` with its own dev-vars file, and a different `.dev.vars` in the project root that the worker never reads. */
+        const writeSub = (config?: object): string => {
+            mkdirSync(join(root, sub), { recursive: true });
+            writeFileSync(join(root, sub, "wrangler.jsonc"), JSON.stringify(config ?? { name: "web" }));
+            writeFileSync(join(root, sub, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=root\n");
+
+            return join(root, sub, "wrangler.jsonc");
+        };
+
+        it("adds the marker to the file beside the config, and leaves the project root's alone", () => {
+            expect.assertions(3);
+
+            const configPath = writeSub();
+
+            ensureDevWorkerEnv(root, info, { configPath });
+
+            expect(read(`${sub}/.dev.vars`)).toMatch(MARKER);
+            expect(read(".dev.vars")).toBe("LUNORA_ADMIN_TOKEN=root\n");
+            expect(info).toHaveBeenCalledWith(expect.stringContaining(`in ${sub}/.dev.vars so the dev worker`));
+        });
+
+        it("writes to the project root when no config was selected", () => {
+            expect.assertions(2);
+
+            writeSub();
+
+            ensureDevWorkerEnv(root, info);
+
+            expect(read(".dev.vars")).toMatch(MARKER);
+            expect(read(`${sub}/.dev.vars`)).toBe("LUNORA_ADMIN_TOKEN=abc\n");
+        });
+
+        it("writes nothing when the config's directory has no dev-vars file, whatever the root has", () => {
+            expect.assertions(2);
+
+            const configPath = writeSub();
+
+            rmSync(join(root, sub, ".dev.vars"));
+            ensureDevWorkerEnv(root, info, { configPath });
+
+            expect(existsSync(join(root, sub, ".dev.vars"))).toBe(false);
+            expect(read(".dev.vars")).toBe("LUNORA_ADMIN_TOKEN=root\n");
+        });
+
+        it("takes the named environment's file from the config's directory, not the root's", () => {
+            expect.assertions(4);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+
+            const configPath = writeSub();
+
+            writeFileSync(join(root, sub, ".dev.vars.staging"), "LUNORA_ADMIN_TOKEN=def\n");
+            writeFileSync(join(root, ".dev.vars.staging"), "LUNORA_ADMIN_TOKEN=rs\n");
+
+            ensureDevWorkerEnv(root, info, { configPath });
+
+            expect(read(`${sub}/.dev.vars.staging`)).toMatch(MARKER);
+            expect(read(`${sub}/.dev.vars`)).toBe("LUNORA_ADMIN_TOKEN=abc\n");
+            expect(read(".dev.vars.staging")).toBe("LUNORA_ADMIN_TOKEN=rs\n");
+            expect(read(".dev.vars")).toBe("LUNORA_ADMIN_TOKEN=root\n");
+        });
+
+        it("falls back to the config directory's `.dev.vars` when it has no file for the named environment, even if the root has one", () => {
+            expect.assertions(2);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+
+            const configPath = writeSub();
+
+            writeFileSync(join(root, ".dev.vars.staging"), "LUNORA_ADMIN_TOKEN=rs\n");
+
+            ensureDevWorkerEnv(root, info, { configPath });
+
+            expect(read(`${sub}/.dev.vars`)).toMatch(MARKER);
+            expect(read(".dev.vars.staging")).toBe("LUNORA_ADMIN_TOKEN=rs\n");
+        });
+
+        it("judges the secrets allowlist of that same config, and names the file it left alone", () => {
+            expect.assertions(3);
+
+            const configPath = writeSub({ name: "web", secrets: { required: ["LUNORA_ADMIN_TOKEN"] } });
+
+            ensureDevWorkerEnv(root, info, { configPath });
+
+            expect(read(`${sub}/.dev.vars`)).toBe("LUNORA_ADMIN_TOKEN=abc\n");
+            expect(info).toHaveBeenCalledTimes(1);
+            expect(info).toHaveBeenCalledWith(expect.stringContaining(`was not added to ${sub}/.dev.vars: `));
+        });
+
+        it("reports a marker the config's `secrets` block drops, naming the file beside the config", () => {
+            expect.assertions(2);
+
+            const configPath = writeSub({ name: "web", secrets: { required: ["LUNORA_ADMIN_TOKEN"] } });
+
+            const marked = ["LUNORA_ADMIN_TOKEN=abc", ["WORKER_ENV", "development"].join("="), ""].join("\n");
+
+            writeFileSync(join(root, sub, ".dev.vars"), marked);
+            ensureDevWorkerEnv(root, info, { configPath });
+
+            expect(read(`${sub}/.dev.vars`)).toBe(marked);
+            expect(info).toHaveBeenCalledWith(expect.stringContaining(`is in ${sub}/.dev.vars but will not reach the Worker`));
+        });
+
+        it("still refuses a file beside the config that is a link", () => {
+            expect.assertions(3);
+
+            const configPath = writeSub();
+
+            rmSync(join(root, sub, ".dev.vars"));
+            symlinkSync(join(root, ".dev.vars"), join(root, sub, ".dev.vars"));
+            ensureDevWorkerEnv(root, info, { configPath });
+
+            expect(lstatSync(join(root, sub, ".dev.vars")).isSymbolicLink()).toBe(true);
+            expect(read(".dev.vars")).toBe("LUNORA_ADMIN_TOKEN=root\n");
+            expect(info).toHaveBeenCalledWith(expect.stringContaining(`out of ${sub}/.dev.vars: it is a link`));
+        });
+    });
+
     describe("a marker already in the dev-vars file under a `secrets` block", () => {
         const withMarker = ["LUNORA_ADMIN_TOKEN=abc", ["WORKER_ENV", "development"].join("="), ""].join("\n");
 

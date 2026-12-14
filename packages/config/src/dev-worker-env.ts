@@ -18,6 +18,7 @@
  * wrangler config's `vars` — wins and is never overwritten.
  */
 import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { relative } from "node:path";
 
 import { devVariablesFileFor } from "../../../shared/dev-vars-file";
 import type { WranglerConfig } from "./cloudflare/wrangler-config";
@@ -26,7 +27,7 @@ import type { WranglerConfig } from "./cloudflare/wrangler-config";
 // the bundler resolves to an undefined binding at runtime rather than an error.
 import { findWranglerFile, readWranglerJsonc } from "./cloudflare/wrangler-path";
 import { DEV_VARS_FILE, parseDevVariableEntries } from "./dev-variables-format";
-import { activeScope, activeWranglerEnvironment } from "./local-worker-env";
+import { activeScope, activeWranglerEnvironment, localEnvDirectory } from "./local-worker-env";
 import join from "./path";
 import { writeDevVariablesFileAtomically } from "./scaffold-dev-variables";
 
@@ -100,17 +101,19 @@ const wranglerScopeFacts = (projectRoot: string, environment: string | undefined
  * environment is active (`CLOUDFLARE_ENV`) and that file exists, so a marker written to `.dev.vars` alone would never
  * reach the worker.
  *
+ * `directory` is where wrangler reads it: beside the config the worker runs, else the project root.
+ *
  * `undefined` when the environment name cannot name a dev-vars file (a path, or the reserved `example`): the name comes
  * from the shell, so it never reaches a path unchecked, and the caller then touches no file.
  */
-const devVariablesFileName = (projectRoot: string, environment: string | undefined): string | undefined => {
+const devVariablesFileName = (directory: string, environment: string | undefined): string | undefined => {
     const named = devVariablesFileFor(environment);
 
     if (named === undefined) {
         return undefined;
     }
 
-    return named !== DEV_VARS_FILE && existsSync(join(projectRoot, named)) ? named : DEV_VARS_FILE;
+    return named !== DEV_VARS_FILE && existsSync(join(directory, named)) ? named : DEV_VARS_FILE;
 };
 
 /** What a look at the dev-vars file found. */
@@ -179,10 +182,11 @@ const SECRETS_FILTER_ADVICE =
     `or run \`lunora dev\`, which passes it as a dev-only binding, so the dev worker runs in development mode.`;
 
 /**
- * Why the marker should not be written to `file` for this wrangler setup, or `undefined` when it should. Each reason says
+ * Why the marker should not be written to `file` (shown to the developer as `shown`, which says where it is when it is
+ * not in the project root) for this wrangler setup, or `undefined` when it should. Each reason says
  * what to do instead.
  */
-const markerBlocker = (projectRoot: string, environment: string | undefined, file: string, setup: DevWorkerSetup): string | undefined => {
+const markerBlocker = (projectRoot: string, environment: string | undefined, file: string, shown: string, setup: DevWorkerSetup): string | undefined => {
     const active = wranglerScopeFacts(projectRoot, environment, setup);
 
     // The base `.dev.vars` is shared with every run, named or not. A named run that falls back to it must not write a
@@ -191,7 +195,7 @@ const markerBlocker = (projectRoot: string, environment: string | undefined, fil
     // development.
     if (environment !== undefined && file === DEV_VARS_FILE && wranglerScopeFacts(projectRoot, undefined, setup).declaresMarker) {
         return (
-            `left ${DEV_WORKER_ENV_VAR} out of ${file}: the base wrangler config sets it, and ${file} is shared with runs that do not use the "${environment}" environment. ` +
+            `left ${DEV_WORKER_ENV_VAR} out of ${shown}: the base wrangler config sets it, and ${shown} is shared with runs that do not use the "${environment}" environment. ` +
             `Declare it in the "${environment}" environment's \`vars\` to choose its value.`
         );
     }
@@ -199,7 +203,7 @@ const markerBlocker = (projectRoot: string, environment: string | undefined, fil
     // A `secrets` block makes wrangler drop file-sourced keys it does not list, so a marker written to the file would
     // never reach the worker. Say so instead of reporting success.
     if (active.secretsFilterDropsMarker) {
-        return `${DEV_WORKER_ENV_VAR} was not added to ${file}: ${SECRETS_FILTER_REASON(file)} ${SECRETS_FILTER_ADVICE}`;
+        return `${DEV_WORKER_ENV_VAR} was not added to ${shown}: ${SECRETS_FILTER_REASON(shown)} ${SECRETS_FILTER_ADVICE}`;
     }
 
     return undefined;
@@ -246,14 +250,18 @@ const alreadyDeclared = (active: WranglerScopeFacts, content: string, file: stri
 };
 
 /**
- * Top up the dev-vars file the worker reads (`.dev.vars`, or `.dev.vars.<env>` for the active wrangler environment)
+ * Top up the dev-vars file the worker reads (`.dev.vars`, or `.dev.vars.<env>` for the active wrangler environment),
+ * beside the wrangler config the launcher runs (`setup.configPath`), else in the project root,
  * with the dev-environment flag unless the project already declares it (in that file, in the active environment's
  * wrangler `vars`, or as a `--var` the launcher passes). The wrangler config judged is the one the launcher says the
  * worker runs (`setup.configPath`), else the project's default one.
  */
 const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void, setup: DevWorkerSetup = {}): void => {
     const environment = activeWranglerEnvironment();
-    const file = devVariablesFileName(projectRoot, environment);
+    // Wrangler reads the dev-vars files beside the config it runs, so that is where the marker goes: the config the
+    // launcher selected, else the project root.
+    const directory = localEnvDirectory({ configPath: setup.configPath, projectRoot });
+    const file = devVariablesFileName(directory, environment);
 
     if (file === undefined) {
         info(
@@ -263,7 +271,8 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
         return;
     }
 
-    const path = join(projectRoot, file);
+    const path = join(directory, file);
+    const shown = relative(projectRoot, path) || file;
     let state = inspectDevVariablesFile(path);
 
     // No `.dev.vars` (a project with no secrets at all): `fillDevSecrets` creates one whenever there is anything to
@@ -273,16 +282,16 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
     }
 
     if (state.kind === "linked" || state.kind === "changed" || state.kind === "irregular") {
-        info(unusableMessage(state.kind, file));
+        info(unusableMessage(state.kind, shown));
 
         return;
     }
 
-    if (alreadyDeclared(wranglerScopeFacts(projectRoot, environment, setup), state.content, file, info)) {
+    if (alreadyDeclared(wranglerScopeFacts(projectRoot, environment, setup), state.content, shown, info)) {
         return;
     }
 
-    const blocker = markerBlocker(projectRoot, environment, file, setup);
+    const blocker = markerBlocker(projectRoot, environment, file, shown, setup);
 
     if (blocker !== undefined) {
         info(blocker);
@@ -307,7 +316,7 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
         }
 
         if (latest.kind === "linked" || latest.kind === "changed" || latest.kind === "irregular") {
-            info(unusableMessage(latest.kind, file));
+            info(unusableMessage(latest.kind, shown));
 
             return;
         }
@@ -317,7 +326,7 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
             // torn write here would take the developer's secrets with it.
             writeDevVariablesFileAtomically(path, withMarkerAppended(state.content));
 
-            info(`set ${DEV_WORKER_ENV_VAR}=${DEV_WORKER_ENV_VALUE} in ${file} so the dev worker runs in development mode`);
+            info(`set ${DEV_WORKER_ENV_VAR}=${DEV_WORKER_ENV_VALUE} in ${shown} so the dev worker runs in development mode`);
 
             return;
         }
@@ -325,7 +334,7 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
         state = latest;
     }
 
-    info(`left ${DEV_WORKER_ENV_VAR} out of ${file}: the file kept changing while it was being read.`);
+    info(`left ${DEV_WORKER_ENV_VAR} out of ${shown}: the file kept changing while it was being read.`);
 };
 
 export { DEV_WORKER_ENV_VALUE, DEV_WORKER_ENV_VAR, ensureDevWorkerEnv };
