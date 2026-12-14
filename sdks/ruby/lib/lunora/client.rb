@@ -321,6 +321,11 @@ module Lunora
     WhisperMembership = Struct.new(:generation, :joined, :writing, :failed)
     private_constant :WhisperMembership
 
+    # One +whisper_subscribe+ call. +active+ is cleared, under the lock, when it is removed, so a
+    # refusal already queued for it is dropped without searching its topic's list.
+    WhisperListener = Struct.new(:id, :listener, :on_error, :active)
+    private_constant :WhisperListener
+
     # The bearer token every RPC carries; the next call picks up a new one.
     #
     # Nothing flushes on its own when it changes: call +flush_offline_queue+
@@ -595,7 +600,7 @@ module Lunora
         fresh = !@whispers.key?(topic)
         # A join that failed after its caller returned left the topic unjoined with listeners on it.
         joining = fresh || whisper_join_failed?(topic)
-        (@whispers[topic] ||= []) << [@next_listener_id, listener, on_error]
+        (@whispers[topic] ||= []) << WhisperListener.new(@next_listener_id, listener, on_error, true)
         # A call that sends the join hears that join's verdict, not one an earlier join got.
         [@next_listener_id, (current_whisper_refusal(topic) unless joining), joining, @attach_generation]
       end
@@ -1494,11 +1499,10 @@ module Lunora
       end
       # Each whisper onError gets its own error, so one that edits it changes nothing another hears.
       if id.nil?
-        whisper_refused(frame["topic"], error).each do |refused_topic, entry|
+        whisper_refused(frame["topic"], error).each do |entry|
           deferred << lambda do
             # An earlier callback of the same frame may have closed this listener; it hears nothing after its close.
-            active = @mutex.synchronize { @whispers.fetch(refused_topic, []).any? { |listener| listener.equal?(entry) } }
-            entry[2].call(SubscriptionError.new(error.code&.dup, error.message.dup)) if active
+            entry.on_error.call(SubscriptionError.new(error.code&.dup, error.message.dup)) if @mutex.synchronize { entry.active }
           end
         end
       end
@@ -1653,9 +1657,11 @@ module Lunora
     # listener. Returns whether it was the last. Runs with the lock held.
     def leave_whisper_topic(topic, id) # rubocop:disable Naming/PredicateMethod -- removes the listener; the boolean says it was the last
       listeners = @whispers.fetch(topic, [])
-      return false unless listeners.any? { |entry| entry.first == id }
+      leaving = listeners.find { |entry| entry.id == id }
+      return false if leaving.nil?
 
-      remaining = listeners.reject { |entry| entry.first == id }
+      leaving.active = false
+      remaining = listeners.reject { |entry| entry.equal?(leaving) }
       unless remaining.empty?
         @whispers[topic] = remaining
         return false
@@ -1669,19 +1675,19 @@ module Lunora
     # Whisper frames carry no id. The socket's authorization cap reaches every topic,
     # whether or not the frame names one; NOT_IMPLEMENTED reaches the topic it names,
     # and is kept, as frozen copies, for the listeners that join it later. No other
-    # id-less error is a whisper verdict. Returns the [topic, listener] pairs with an
-    # +on_error+. Runs with the lock held, on a frame of the attached socket.
+    # id-less error is a whisper verdict. Returns the listeners with an +on_error+.
+    # Runs with the lock held, on a frame of the attached socket.
     def whisper_refused(topic, error)
       entries = if error.code == "TOO_MANY_WHISPER_TOPICS"
-                  @whispers.flat_map { |name, listeners| listeners.map { |entry| [name, entry] } }
+                  @whispers.values.flatten(1)
                 elsif error.code == "NOT_IMPLEMENTED" && topic.is_a?(String)
                   listeners = @whispers.fetch(topic, [])
                   @whisper_refusals[topic] = [@attach_generation, error.code.dup.freeze, error.message.dup.freeze] unless listeners.empty?
-                  listeners.map { |entry| [topic, entry] }
+                  listeners
                 else
                   []
                 end
-      entries.select { |(_, entry)| entry[2] }
+      entries.select(&:on_error)
     end
 
     # A +complete+ frame cancels the subscription WITHOUT dropping it.
@@ -1717,7 +1723,7 @@ module Lunora
         return kind
       end
 
-      listeners.each { |entry| deferred << -> { entry[1].call(value) } }
+      listeners.each { |entry| deferred << -> { entry.listener.call(value) } }
       kind
     end
 
