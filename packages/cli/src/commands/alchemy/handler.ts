@@ -1,0 +1,119 @@
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative } from "node:path";
+
+import type { WranglerConfigShape } from "@lunora/config/cloudflare";
+import { findWranglerFile, readWranglerJsonc, wranglerToAlchemy } from "@lunora/config/cloudflare";
+
+import type { CommandHandler } from "../../util/command";
+import { defineHandler } from "../../util/command";
+import { EXIT_CODE } from "../../util/exit-code";
+import type { Logger } from "../../util/logger";
+import type { AlchemyOptions } from "./index";
+
+const DEFAULT_OUTPUT = "alchemy.run.ts";
+
+interface AlchemyInitOptions {
+    cwd?: string;
+    /** Replace the output file when it exists. */
+    force?: boolean;
+    logger: Logger;
+    /** The program's path, relative to the project. */
+    out?: string;
+    resourcesOnly?: boolean;
+}
+
+interface AlchemyInitData {
+    file: string;
+    resourcesOnly: boolean;
+    unsupported: ReadonlyArray<string>;
+}
+
+interface AlchemyInitResult {
+    code: number;
+    data?: AlchemyInitData;
+}
+
+/** The parsed wrangler config, or the reason there is none, so the program is never generated from an empty stand-in. */
+const readProjectConfig = (cwd: string, resourcesOnly: boolean): { config: WranglerConfigShape } | { problem: string } => {
+    const wranglerPath = findWranglerFile(cwd);
+
+    if (wranglerPath === undefined) {
+        return { problem: "no wrangler.jsonc found in the project" };
+    }
+
+    const { parsed } = readWranglerJsonc<WranglerConfigShape>(wranglerPath);
+
+    if (parsed === undefined || Array.isArray(parsed)) {
+        return { problem: `${wranglerPath} did not parse to a config object` };
+    }
+
+    // The Worker program points at the entry; a resources-only one never names it.
+    return !resourcesOnly && parsed.main === undefined
+        ? { problem: "wrangler.jsonc has no `main` entry, which the Worker in the program needs" }
+        : { config: parsed };
+};
+
+const runAlchemyInit = (options: AlchemyInitOptions): AlchemyInitResult => {
+    const cwd = options.cwd ?? process.cwd();
+    const { logger } = options;
+    const resourcesOnly = options.resourcesOnly === true;
+    const out = options.out ?? DEFAULT_OUTPUT;
+    const target = join(cwd, out);
+    const outside = relative(cwd, target);
+
+    // A program written outside the project would be read from a different working directory than the one Alchemy resolves paths against.
+    if (isAbsolute(out) || outside.startsWith("..")) {
+        logger.error(`alchemy init: --out must stay inside the project, got "${out}"`);
+
+        return { code: EXIT_CODE.USAGE };
+    }
+
+    const read = readProjectConfig(cwd, resourcesOnly);
+
+    if ("problem" in read) {
+        logger.error(`alchemy init: ${read.problem}`);
+
+        return { code: EXIT_CODE.USAGE };
+    }
+
+    if (existsSync(target) && options.force !== true) {
+        logger.error(`alchemy init: ${out} already exists. Re-run with --force to replace it, or --out to write another file.`);
+
+        return { code: EXIT_CODE.USAGE };
+    }
+
+    const { source, unsupported } = wranglerToAlchemy(read.config, { resourcesOnly });
+
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, source, "utf8");
+
+    logger.success(`alchemy init: wrote ${out}${resourcesOnly ? " (resources only)" : ""}`);
+
+    // Always said, even when empty: a binding the program drops reaches the Worker as an undefined `env` entry.
+    logger.info(
+        unsupported.length === 0 ? "alchemy init: nothing from wrangler.jsonc was left out" : `alchemy init: not carried over: ${unsupported.join(", ")}`,
+    );
+    logger.info(
+        resourcesOnly
+            ? "alchemy init: next, deploy it with Alchemy, paste the ids it returns into wrangler.jsonc, then run `lunora deploy` as usual"
+            : "alchemy init: this program deploys the Worker itself and skips what `lunora deploy` does around it; see Deploying with Alchemy in the docs",
+    );
+
+    return { code: 0, data: { file: out, resourcesOnly, unsupported } };
+};
+
+/** `lunora alchemy` handler (lazy-loaded via the command's `loader`). */
+const execute: CommandHandler<AlchemyOptions> = defineHandler<AlchemyOptions, AlchemyInitData>(({ argument, cwd, logger, options }) => {
+    const [subcommand] = argument;
+
+    if (subcommand !== "init") {
+        logger.error(`alchemy: unknown subcommand "${subcommand ?? ""}" — expected init`);
+
+        return { code: EXIT_CODE.USAGE };
+    }
+
+    return runAlchemyInit({ cwd, force: options.force === true, logger, out: options.out, resourcesOnly: options.resourcesOnly === true });
+});
+
+export { execute, runAlchemyInit };
+export type { AlchemyInitData, AlchemyInitOptions, AlchemyInitResult };

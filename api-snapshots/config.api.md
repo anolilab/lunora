@@ -2689,6 +2689,14 @@ Re-exported from `@lunora/config` — signature tracked in that section.
 
 ## `@lunora/config/cloudflare`
 
+### `AlchemyOptions` (interface)
+
+```ts
+interface AlchemyOptions {
+    resourcesOnly?: boolean;
+}
+```
+
 ### `AlchemyTranslation` (interface)
 
 ```ts
@@ -3910,7 +3918,7 @@ const wranglerCodegenInputs: (projectRoot: string, target?: string) => WranglerC
 ### `wranglerToAlchemy` (const)
 
 ```ts
-const wranglerToAlchemy: (config: WranglerConfigShape) => AlchemyTranslation;
+const wranglerToAlchemy: (config: WranglerConfigShape, options?: AlchemyOptions) => AlchemyTranslation;
 ```
 
 ### `writeAssetHeaders` (const)

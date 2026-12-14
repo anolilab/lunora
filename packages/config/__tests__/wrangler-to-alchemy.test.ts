@@ -374,4 +374,61 @@ describe("wranglerToAlchemy", () => {
 
         expect([(source.match(/PUBLIC_URL:/gu) ?? []).length, (source.match(/SECRET_KEY:/gu) ?? []).length]).toStrictEqual([1, 1]);
     });
+
+    describe("resourcesOnly", () => {
+        const WITH_RESOURCES: WranglerConfigShape = {
+            ...BASE,
+            d1_databases: [{ binding: "DB", database_name: "app-db" }],
+            durable_objects: { bindings: [{ class_name: "ShardDO", name: "SHARD" }] },
+            kv_namespaces: [{ binding: "CACHE", id: "kv-id" }],
+            queues: { consumers: [{ queue: "jobs" }], producers: [{ binding: "JOBS", queue: "jobs" }] },
+            r2_buckets: [{ binding: "FILES", bucket_name: "files" }],
+            send_email: [{ name: "SEND_EMAIL" }],
+            vars: { LOG_LEVEL: "info" },
+        } as WranglerConfigShape;
+
+        it("declares the provisioned resources and returns the ids wrangler.jsonc needs, with no Worker or consumer", () => {
+            expect.assertions(8);
+
+            const { source } = wranglerToAlchemy(WITH_RESOURCES, { resourcesOnly: true });
+
+            expect(source).toContain(`Cloudflare.D1.Database("DB", { name: "app-db" })`);
+            expect(source).toContain(`Cloudflare.R2.Bucket("FILES", { name: "files" })`);
+            expect(source).toContain(`Cloudflare.Queues.Queue("JOBS", { name: "jobs" })`);
+            expect(source).toContain(`return { "DB": DB.databaseId, "CACHE": CACHE.namespaceId };`);
+            expect(source).not.toContain("Workers.Worker");
+            expect(source).not.toContain("Queues.Consumer");
+            expect(source).toContain("resources only");
+            expect(source).toContain(".pipe(AdoptPolicy.adopt(true))");
+        });
+
+        it("does not report a Worker-only section as dropped, since no Worker is emitted", () => {
+            expect.assertions(2);
+
+            expect(wranglerToAlchemy(WITH_RESOURCES, { resourcesOnly: true }).unsupported).toStrictEqual([]);
+            expect(wranglerToAlchemy(WITH_RESOURCES).unsupported).toContain("send_email");
+        });
+
+        it("still reports a named environment, whose resources are not translated in either shape", () => {
+            expect.assertions(1);
+
+            const config = { ...WITH_RESOURCES, env: { staging: {} } } as WranglerConfigShape;
+
+            expect(wranglerToAlchemy(config, { resourcesOnly: true }).unsupported).toContain("env");
+        });
+
+        it("still stops on a malformed jurisdiction", () => {
+            expect.assertions(1);
+
+            const config = { ...BASE, r2_buckets: [{ binding: "FILES", jurisdiction: 3 }] } as unknown as WranglerConfigShape;
+
+            expect(() => wranglerToAlchemy(config, { resourcesOnly: true })).toThrow(/jurisdiction must be a string/u);
+        });
+
+        it("returns an empty object for a config that provisions nothing", () => {
+            expect.assertions(1);
+
+            expect(wranglerToAlchemy(BASE, { resourcesOnly: true }).source).toContain("return {};");
+        });
+    });
 });

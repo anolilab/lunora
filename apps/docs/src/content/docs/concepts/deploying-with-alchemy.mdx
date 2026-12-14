@@ -15,30 +15,24 @@ description: Provisioning a Lunora app's Cloudflare resources with Alchemy 2, ei
 
 ## Generating the program
 
-`lunora cloud eject` writes one, but only for a managed deployment you are leaving. For a project you host yourself,
-generate it from your own `wrangler.jsonc` with a script, and stop when the file does not parse (an empty config would
-give a program unrelated to your app). Add `@lunora/config` to the project first so the import resolves:
+Run it from the project directory:
 
-```ts
-import type { WranglerConfigShape } from "@lunora/config/cloudflare";
-import { readWranglerJsonc, wranglerToAlchemy } from "@lunora/config/cloudflare";
-import { writeFileSync } from "node:fs";
-
-const { parsed } = readWranglerJsonc<WranglerConfigShape>("wrangler.jsonc");
-
-if (parsed === undefined || Array.isArray(parsed) || parsed.main === undefined) {
-    throw new Error("wrangler.jsonc did not parse to an object with a `main` entry");
-}
-
-const { source, unsupported } = wranglerToAlchemy(parsed);
-
-writeFileSync("alchemy.run.ts", source);
-console.log(unsupported.length === 0 ? "nothing dropped" : `not carried: ${unsupported.join(", ")}`);
+```bash
+lunora alchemy init --resources-only   # the resources; lunora deploy keeps shipping the Worker
+lunora alchemy init                    # the resources and the Worker
 ```
 
-Pass the parsed config, not the object `readWranglerJsonc` returns. The translator reads the top level only. Resources
-declared under `env.<name>` are not translated, and `env` appears in the list the script prints, so generating a program
-for a named wrangler environment is not supported: the program is always for the top-level Worker.
+It reads your own `wrangler.jsonc`, writes `alchemy.run.ts` (`--out <file>` picks another path inside the project) and
+refuses to replace an existing file without `--force`. It stops when the config is missing or does not parse, so an
+empty config never gives a program unrelated to your app, and, for the full program, when there is no `main` entry. Every
+run lists what the program does not carry over, so a binding it drops is not found out at runtime. `--format json`
+returns that list as `data.unsupported`. `lunora cloud eject` writes the full program too, but only for a managed
+deployment you are leaving.
+
+The command calls `wranglerToAlchemy` from `@lunora/config/cloudflare`, which you can also call yourself with
+`{ resourcesOnly: true }`. The translator reads the top level only. Resources declared under `env.<name>` are not
+translated, and `env` appears in the list the command prints, so generating a program for a named wrangler environment is
+not supported: the program is always for the top-level Worker.
 
 ## Pick a shape
 
@@ -49,20 +43,19 @@ goes with its data), not a handoff to wrangler. To hand one over, add `.pipe(Rem
 (`RemovalPolicy` is exported by `alchemy`) and deploy that, then delete the declaration and read the next plan before
 you approve it. Use this
 for an app with a framework client (Vite, TanStack Start, SvelteKit, Nuxt, Astro), because nothing in the generated
-program builds the client or its assets. Keep the resource declarations, delete the `Worker` block and the queue
-consumers from the generated file, and change the final `return` to hand back what you need, such as
-`return { databaseId: DB.databaseId }`. Paste that id into `wrangler.jsonc`, and do the same for every other binding
+program builds the client or its assets. Generate it with `lunora alchemy init --resources-only`: the program has no `Worker` block and no queue consumers, and returns the ids
+it created (`{ "DB": DB.databaseId }`). Paste that id into `wrangler.jsonc`, and do the same for every other binding
 that needs one. For a KV namespace that is its `namespaceId`, but Alchemy adopts a namespace by title and the program
 uses the binding name as the title, so set the namespace's real title in the declaration first. Otherwise Alchemy looks
 up or creates a different namespace, and pasting its id would switch the app away from the data in the existing one.
-Only the queues a producer binding or a Worker consumer names are declared: a queue that is only a dead-letter queue, or only read by an `http_pull`
-consumer, is not, so create those yourself. A `Vectorize.Index` declaration, in either shape, only adopts an index that
+Only the queues a producer binding names are declared here (the full program also declares the ones a Worker consumer names): a queue that is only a
+dead-letter queue, or only read by a consumer, is not, so create those yourself. A `Vectorize.Index` declaration, in either shape, only adopts an index that
 already exists: to create one fresh, add its `dimensions` and `metric` to the declaration (`wrangler.jsonc` does not
 carry them) or create it with wrangler first.
 
 **Full program.** Alchemy also deploys the Worker, through `main` as the source entry. Use this for a server-only
 app, and run the steps below first. It does not deploy sibling Workers or bind them: an app that calls
-`ctx.services` loses those bindings (`services` is in the list the script prints).
+`ctx.services` loses those bindings (`services` is in the list `lunora alchemy init` prints).
 
 ## What the full program skips
 
@@ -89,10 +82,9 @@ Two things about `lunora prepare` matter here:
   edits to the file and leaves a newly created one in place.
 - It refuses the placeholder D1 `database_id`, and Alchemy only gives you the real id once it provisions. The program
   can only declare a database `wrangler.jsonc` already lists, so on a fresh app with `.global()` tables run
-  `lunora prepare` once first: it adds the `DB` entry with a placeholder id and stops there. Then generate the program
-  with the script above, delete its `Worker` block (the Worker's source may import files `prepare` generates) and run
-  that resources-only version, paste the id into `wrangler.jsonc`, run `lunora prepare` again, regenerate the program
-  and deploy it in full.
+  `lunora prepare` once first: it adds the `DB` entry with a placeholder id and stops there. Then generate the
+  program with `lunora alchemy init --resources-only` and run it, paste the id into `wrangler.jsonc`, run `lunora prepare` again,
+  then regenerate with `lunora alchemy init --force` and deploy it in full.
 
 ## Migrations after the deploy
 
@@ -132,7 +124,7 @@ secrets. Whether an Alchemy deploy of the Worker keeps secrets set this way is u
 
 ## What the program cannot carry
 
-`wranglerToAlchemy` returns `unsupported`, the sections it dropped; the script above prints it, and `lunora cloud eject`
+`wranglerToAlchemy` returns `unsupported`, the sections it dropped; `lunora alchemy init` prints it, and `lunora cloud eject`
 prints it and puts it in the README. Read that list: an app that reads `CF_VERSION_METADATA`, `SEND_EMAIL` or a rate-limit binding
 loses it from the Worker the program deploys. A D1 entry that has a `database_id` but no `database_name` is listed
 too: Alchemy adopts a database by its name, so without one the program looks for a database named after the binding.

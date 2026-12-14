@@ -62,6 +62,8 @@ lunora deploy [--env <name>]            # codegen, validate wrangler, then wrang
               [--prebuilt] [--dry-run]  #   --dry-run validates + bundles, never publishes
               [--temporary]             #   --temporary deploys with no account (~60min, then claim)
               [--health-check]          #   --health-check probes /_lunora/health/ready after deploying
+lunora alchemy init [--resources-only]  # write an Alchemy 2 program (alchemy.run.ts) from wrangler.jsonc
+               [--out <file>] [--force]
 lunora preview deploy <name>            # isolated copy: own Worker, Durable Objects, D1, KV, R2
                [--seed] [--secret <KEY>] [--var <KEY=VALUE>] [--dry-run]
 lunora preview list | delete <name> [--env <name>]  # previews on record (--env: that environment's account)
@@ -91,7 +93,7 @@ lunora cloudflare ai-gateway [--id <id>] [--env <name>]  # create/reuse an AI Ga
 lunora logs [worker]                    # stream live Worker logs via wrangler tail
             [--format <pretty|json>]    #   [--status <s>] [--search <q>] [--env <n>]
 lunora migrate <generate|create|up|down|status> [name|id] [--format json]
-lunora env <list|get|set|unset|push|diff|doctor> [--format json]
+lunora env <list|get|set|unset|generate|push|diff> [--format json]
 lunora export [--out <file>] [--tables <t1,t2>] [--url <u>] [--token <tok>]
               [--format json]           #   json needs --out <file>
 lunora import <file> [--table <name>] [--batch-size n] [--mode <m>] [--dry-run] [--format json]
@@ -151,7 +153,7 @@ failed before producing one, and `error` is absent on success. Read `code` (or
 the process exit status, which is the same number — see
 [CLI exit codes](/docs/exit-codes)) before reaching for either.
 
-Commands with the flag: `add`, `advisor`, `analyze`, `backup`, `build`,
+Commands with the flag: `add`, `advisor`, `alchemy`, `analyze`, `backup`, `build`,
 `cloudflare` (every tool), `codegen`, `deploy`, `doctor`, `env`, `eval`,
 `export`, `import`, `info`, `insights`, `introspect`, `logs`, `migrate`,
 `registry`, `run`, `seed`, `verify`.
@@ -1420,6 +1422,25 @@ window, not retained memory. Set `upload_source_maps: true` in the wrangler
 config so TypeScript function names are not mangled; the command warns if it
 is missing. The same capture is available from the dashboard's Observability
 tab (Flamegraph).
+
+### `lunora alchemy`
+
+Write an [Alchemy 2](https://alchemy.run) program for the project's own `wrangler.jsonc`:
+
+```bash
+lunora alchemy init --resources-only   # D1, R2, KV, queues, Vectorize; lunora deploy keeps shipping the Worker
+lunora alchemy init                    # the resources and the Worker (not for an app with a framework client)
+lunora alchemy init --out infra/alchemy.run.ts --force
+```
+
+`init` writes `alchemy.run.ts` (or `--out`, which must stay inside the project) and
+refuses to replace an existing file without `--force`. It stops when `wrangler.jsonc` is
+missing or does not parse, and, without `--resources-only`, when it has no `main` entry.
+With `--resources-only` the program leaves out the Worker and the queue consumers and
+returns the ids `wrangler.jsonc` records (a D1 `database_id`, a KV `id`), so you paste
+them in and run `lunora deploy` as usual. Every run lists what the program does not
+carry over; `--format json` returns that list as `data.unsupported`. What the full
+program skips of `lunora deploy` is in [Deploying with Alchemy](/docs/concepts/deploying-with-alchemy).
 
 ### `lunora cloud`
 
