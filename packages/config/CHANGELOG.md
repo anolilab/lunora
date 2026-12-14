@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.488](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.487...@lunora/config@1.0.0-alpha.488) (2026-12-14)
+
+- fix!: close the remaining whisper refusal and join gaps (#1880)
+
 ## @lunora/config [1.0.0-alpha.487](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.486...@lunora/config@1.0.0-alpha.487) (2026-12-13)
 
 - fix(config)!: carry jurisdiction and current-beta imports into the Alchemy program (#1877)
