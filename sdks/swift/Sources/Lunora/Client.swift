@@ -219,6 +219,9 @@ public final class LunoraClient {
     /// A later listener on the topic sends no join of its own, so it would never hear the
     /// verdict without it.
     private var whisperRefusals: [String: (attachment: Int, error: LunoraSubscriptionError)] = [:]
+    /// The id of every registered whisper listener, so a refusal checks that its listener is
+    /// still registered without scanning the topic.
+    private var liveWhisperIDs: Set<Int> = []
     private var nextListenerID = 0
 
     /// Internal rather than private: the offline-capable write path is an
@@ -1434,6 +1437,7 @@ public final class LunoraClient {
             let joining = whispers[topic] == nil
 
             whispers[topic, default: []].append((id, listener, onError))
+            liveWhisperIDs.insert(id)
 
             if joining { send?(LunoraClient.buildWhisperSubscribeFrame(topic: topic)) }
 
@@ -1450,6 +1454,7 @@ public final class LunoraClient {
 
             self.withLock {
                 self.whispers[topic]?.removeAll { $0.id == id }
+                self.liveWhisperIDs.remove(id)
 
                 // Not empty, or already gone: nothing to leave, and a second call is a no-op.
                 guard self.whispers[topic]?.isEmpty == true else { return }
@@ -1504,27 +1509,26 @@ public final class LunoraClient {
         guard readUnder == nil || readUnder == socketAttachment else { return [] }
 
         if error.code == "TOO_MANY_WHISPER_TOPICS" {
-            return whispers.flatMap { topic, listeners in whisperOnErrorsWhileListening(topic, listeners) }
+            return whispers.values.flatMap(whisperOnErrorsWhileListening)
         }
 
         guard error.code == "NOT_IMPLEMENTED", let topic = topic as? String, let listeners = whispers[topic] else { return [] }
 
         whisperRefusals[topic] = (socketAttachment, error)
 
-        return whisperOnErrorsWhileListening(topic, listeners)
+        return whisperOnErrorsWhileListening(listeners)
     }
 
-    /// Wraps each listener's `onError` so it runs only while that listener is still on `topic`.
+    /// Wraps each listener's `onError` so it runs only while that listener is still registered.
     /// The check takes the lock, so call the results without it.
     private func whisperOnErrorsWhileListening(
-        _ topic: String,
         _ listeners: [(id: Int, listener: (Any) -> Void, onError: ((LunoraSubscriptionError) -> Void)?)]
     ) -> [(LunoraSubscriptionError) -> Void] {
         listeners.compactMap { entry in
             guard let onError = entry.onError else { return nil }
 
             return { [weak self] error in
-                guard let self, self.withLock({ self.whispers[topic]?.contains { $0.id == entry.id } == true }) else { return }
+                guard let self, self.withLock({ self.liveWhisperIDs.contains(entry.id) }) else { return }
 
                 onError(error)
             }

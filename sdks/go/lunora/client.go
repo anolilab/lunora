@@ -224,7 +224,10 @@ type Client struct {
 	// socket that gave it. A later listener on the topic sends no join of its own, so it would never
 	// hear the verdict without it.
 	whisperRefusals map[string]whisperRefusal
-	nextWhisperID   int
+	// liveWhisperIDs holds the id of every registered whisper listener, so a refusal checks that its
+	// listener is still registered without scanning the topic.
+	liveWhisperIDs map[int]struct{}
+	nextWhisperID  int
 }
 
 // whisperRefusal is a topic's refusal and the attach generation of the socket that gave it.
@@ -679,10 +682,15 @@ func (c *Client) WhisperSubscribe(topic string, listener WhisperHandler, onError
 			c.whispers = map[string][]whisperListener{}
 		}
 
+		if c.liveWhisperIDs == nil {
+			c.liveWhisperIDs = map[int]struct{}{}
+		}
+
 		c.nextWhisperID++
 		id := c.nextWhisperID
 		joining := len(c.whispers[topic]) == 0 || c.unjoined[topic]
 		c.whispers[topic] = append(c.whispers[topic], whisperListener{id: id, handle: listener, onError: onError})
+		c.liveWhisperIDs[id] = struct{}{}
 
 		// The join is written under the lock, in the order the listener state changes, so a leave
 		// cannot overtake it. A join that fails is retried by the next listener on the topic.
@@ -721,6 +729,8 @@ func (c *Client) WhisperSubscribe(topic string, listener WhisperHandler, onError
 		if len(remaining) == len(c.whispers[topic]) {
 			return
 		}
+
+		delete(c.liveWhisperIDs, id)
 
 		if len(remaining) > 0 {
 			c.whispers[topic] = remaining
@@ -2317,21 +2327,21 @@ func (c *Client) whisperRefusedLocked(topic any, refusal SubscriptionError, read
 
 	var handlers []ErrorHandler
 
-	add := func(name string, entries []whisperListener) {
+	add := func(entries []whisperListener) {
 		for _, entry := range entries {
 			if entry.onError != nil {
-				handlers = append(handlers, c.whisperOnErrorWhileListening(name, entry.id, entry.onError))
+				handlers = append(handlers, c.whisperOnErrorWhileListening(entry.id, entry.onError))
 			}
 		}
 	}
 
 	if refusal.Code == "TOO_MANY_WHISPER_TOPICS" {
-		for name, entries := range c.whispers {
-			add(name, entries)
+		for _, entries := range c.whispers {
+			add(entries)
 		}
 	} else if name, ok := topic.(string); ok && refusal.Code == "NOT_IMPLEMENTED" {
 		listeners := c.whispers[name]
-		add(name, listeners)
+		add(listeners)
 
 		if len(listeners) > 0 {
 			if c.whisperRefusals == nil {
@@ -2345,20 +2355,12 @@ func (c *Client) whisperRefusedLocked(topic any, refusal SubscriptionError, read
 	return handlers
 }
 
-// whisperOnErrorWhileListening wraps onError so it runs only while listener id is still on topic. The
-// check takes c.mu, so call the result without it.
-func (c *Client) whisperOnErrorWhileListening(topic string, id int, onError ErrorHandler) ErrorHandler {
+// whisperOnErrorWhileListening wraps onError so it runs only while listener id is still registered.
+// The check takes c.mu, so call the result without it.
+func (c *Client) whisperOnErrorWhileListening(id int, onError ErrorHandler) ErrorHandler {
 	return func(err SubscriptionError) {
 		c.mu.Lock()
-		listening := false
-
-		for _, entry := range c.whispers[topic] {
-			if entry.id == id {
-				listening = true
-
-				break
-			}
-		}
+		_, listening := c.liveWhisperIDs[id]
 		c.mu.Unlock()
 
 		if listening {
