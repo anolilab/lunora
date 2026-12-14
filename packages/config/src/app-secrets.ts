@@ -45,7 +45,9 @@ const suppliesPlainValue = (name: string, value: unknown): boolean => {
         return false;
     }
 
-    return typeof value !== "string" || (value.trim() !== "" && !ANGLE_TEMPLATE.test(value.trim()));
+    const text = typeof value === "string" ? value.trim() : undefined;
+
+    return text === undefined || (text !== "" && !ANGLE_TEMPLATE.test(text));
 };
 
 /** What the active wrangler scope declares: the `secrets.required` names (non-empty strings only) and the names of its `vars`. */
