@@ -244,8 +244,11 @@ schema, functions, and runtime signal.
 - **Security**: _Review admin gates, credentials, and log redaction_, the
   security-category findings.
 - **RLS Policies**: _Inspect row-level-security policies and roles, per table._
-- **Permissions**: _Inspect access policies per table, and probe a function as
-  any identity._
+- **Permissions**: _Inspect access policies per table, explain an RLS decision,
+  and probe a function as any identity._ The Explain form asks what a
+  procedure's policies decide for a caller, an operation and, optionally, a
+  row. Only the policies run, so it needs no loopback-dev gate, unlike the
+  probe.
 - **Performance**: _Surface slow functions, error spikes, and cache problems._
   Runtime insights derived from each shard's durable metrics; findings deep-link
   to the fix (e.g. the Schema page to add a missing index).

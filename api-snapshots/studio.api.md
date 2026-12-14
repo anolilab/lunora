@@ -30,6 +30,7 @@ const ADMIN_FUNCTIONS: {
     readonly describeTable: "__lunora_admin__:describeTable";
     readonly describeTables: "__lunora_admin__:describeTables";
     readonly dropOutboxEntry: "__lunora_admin__:dropOutboxEntry";
+    readonly explainAccess: "__lunora_admin__:explainAccess";
     readonly explainIssue: "__lunora_admin__:explainIssue";
     readonly exportShard: "__lunora_admin__:exportShard";
     readonly facetColumn: "__lunora_admin__:facetColumn";
@@ -1886,6 +1887,18 @@ const MESSAGE_IDS: readonly [
     "Errored",
     "The call failed for a reason that is not an access verdict, so it says nothing about the policy.",
     "Probing…",
+    "Filtered",
+    "rls() step {step}",
+    "No policy for this table and operation ran.",
+    "policy #{index}",
+    "Claims, row and next row must each be a JSON object or left empty.",
+    "Empty for the anonymous caller",
+    "Identity claims (JSON)",
+    "Row (JSON, optional)",
+    "Row after the update (JSON, optional)",
+    "Explain this",
+    "Explain a decision",
+    "Ask what the deployment's RLS policies decide for a caller. Only the policies run: no function is called and no row is read.",
     "Set `runAsIdentity` to forge an identity and probe access.",
     "Dev only: runs the selected function as this user over the admin gate so you can test auth and RLS.",
     "Inspect access policies per table, and probe a function as any identity.",

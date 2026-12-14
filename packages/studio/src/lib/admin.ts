@@ -63,6 +63,7 @@ export const ADMIN_FUNCTIONS = {
     describeTable: "__lunora_admin__:describeTable",
     describeTables: "__lunora_admin__:describeTables",
     dropOutboxEntry: "__lunora_admin__:dropOutboxEntry",
+    explainAccess: "__lunora_admin__:explainAccess",
     explainIssue: "__lunora_admin__:explainIssue",
     exportShard: "__lunora_admin__:exportShard",
     facetColumn: "__lunora_admin__:facetColumn",
@@ -563,6 +564,25 @@ export interface RlsRoleMetadata {
     name: string;
     /** Permission names this role grants. */
     permissions: string[];
+}
+
+/** One policy's part in an explained decision, mirroring `@lunora/server`'s `PolicyEvaluation`. */
+export interface RlsPolicyEvaluation {
+    decision?: unknown;
+    /** Position in the step's policy list; policies carry no name. */
+    index: number;
+    reason: string;
+    verdict: "abstain" | "allow" | "deny" | "filter";
+}
+
+/** Payload of a `__lunora_admin__:explainAccess` call, mirroring `@lunora/server`'s `ProcedureAccessExplanation`. */
+export interface AccessExplanationResult {
+    allowed: boolean;
+    decision: "allow" | "deny" | "filter";
+    filter?: unknown;
+    reason: string;
+    /** One explanation per `.use(rls(...))` step, in chain order. */
+    steps: { decision: "allow" | "deny" | "filter"; evaluated: RlsPolicyEvaluation[]; reason: string }[];
 }
 
 /** Payload of a `__lunora_admin__:rlsPolicies` call, mirroring `@lunora/do`'s `RlsPoliciesResult`. */

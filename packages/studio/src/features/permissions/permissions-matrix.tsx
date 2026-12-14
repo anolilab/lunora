@@ -110,6 +110,9 @@ const buildRows = (policies: RlsPolicyMetadata[], maskColumns: MaskColumnMetadat
 };
 
 interface PermissionsMatrixProps {
+    /** Seed the explainer with a covered cell's procedure, table and operation. Omitted ⇒ no explain links. */
+    readonly onExplain?: (table: string, operation: RlsOperation, functionPath: string) => void;
+
     /**
      * Invoked when an operator clicks a covered cell's "Probe this" affordance,
      * prefilled with the cell's table + operation + the covering procedure's
@@ -132,7 +135,7 @@ interface PermissionsMatrixProps {
  * closure that is never serialized, so this surfaces only the shape of the
  * configuration for auditing.
  */
-export const PermissionsMatrix = ({ onProbe }: PermissionsMatrixProps = {}): ReactElement => {
+export const PermissionsMatrix = ({ onExplain, onProbe }: PermissionsMatrixProps = {}): ReactElement => {
     const t = useT();
 
     // Live policy channel: each codegen-triggered push refreshes the grid's
@@ -228,6 +231,20 @@ export const PermissionsMatrix = ({ onProbe }: PermissionsMatrixProps = {}): Rea
                                                             variant="ghost"
                                                         >
                                                             {t("Probe this")}
+                                                        </Button>
+                                                    )}
+                                                    {onExplain !== undefined && (
+                                                        <Button
+                                                            className="h-auto justify-start p-0 text-[11px]"
+                                                            data-testid={`pm-explain-${row.table}-${operation}`}
+                                                            onClick={() => {
+                                                                onExplain(row.table, operation, cell.path ?? "");
+                                                            }}
+                                                            size="xs"
+                                                            type="button"
+                                                            variant="ghost"
+                                                        >
+                                                            {t("Explain this")}
                                                         </Button>
                                                     )}
                                                 </span>

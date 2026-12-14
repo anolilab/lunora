@@ -5,6 +5,7 @@ import { Card, CardContent } from "../../components/ui/card";
 import { useT } from "../../i18n/i18n-context";
 import type { RlsOperation } from "../../lib/admin";
 import type { FunctionDescriptor } from "../../lib/types";
+import { AccessExplainer } from "./access-explainer";
 import { PermissionsMatrix } from "./permissions-matrix";
 import { PermissionsPlayground } from "./permissions-playground";
 import PolicyScaffolder from "./policy-scaffolder";
@@ -29,8 +30,8 @@ interface PermissionsPanelProps {
 }
 
 /**
- * The Permissions page: a read-only {@link PermissionsMatrix} above a live
- * {@link PermissionsPlayground}. Clicking a covered cell's "Probe this"
+ * The Permissions page: a read-only {@link PermissionsMatrix} above an
+ * {@link AccessExplainer} and a live {@link PermissionsPlayground}. Clicking a covered cell's "Probe this"
  * affordance seeds the playground with that cell's covering procedure so the
  * operator can immediately run it under a chosen identity.
  *
@@ -41,6 +42,7 @@ interface PermissionsPanelProps {
 export const PermissionsPanel = ({ functions, runAsIdentity = false, schemaEditable = false }: PermissionsPanelProps = {}): ReactElement => {
     const t = useT();
     const [prefill, setPrefill] = useState<{ functionPath: string; nonce: number } | undefined>(undefined);
+    const [explainSeed, setExplainSeed] = useState<{ functionPath: string; nonce: number; operation: RlsOperation; table: string } | undefined>(undefined);
 
     // The matrix surfaces the covering procedure's REGISTRY PATH per cell
     // (`<file>:<function>`); "Probe this" seeds the playground with it. The bare
@@ -57,13 +59,35 @@ export const PermissionsPanel = ({ functions, runAsIdentity = false, schemaEdita
         }
     };
 
+    // Remounting the explainer on each click (its `key`) starts the form from the cell, even when
+    // the same cell is clicked again after an edit.
+    const onExplain = (table: string, operation: RlsOperation, functionPath: string): void => {
+        setExplainSeed((previous) => {
+            return { functionPath, nonce: (previous?.nonce ?? 0) + 1, operation, table };
+        });
+    };
+
     return (
         <div className="flex flex-col gap-8" data-testid="lunora-permissions">
             <section className="flex flex-col gap-3">
                 <header className="border-b border-border px-4 py-3">
                     <span className="font-mono text-[11px] tracking-wide text-muted-foreground uppercase">{t("Permissions")}</span>
                 </header>
-                <PermissionsMatrix onProbe={onProbe} />
+                <PermissionsMatrix onExplain={onExplain} onProbe={onProbe} />
+            </section>
+
+            <section className="flex flex-col gap-3">
+                <Card className="gap-0 py-0">
+                    <header className="border-b border-border px-4 py-3">
+                        <span className="font-mono text-[11px] tracking-wide text-muted-foreground uppercase">{t("Explain a decision")}</span>
+                    </header>
+                    <CardContent className="px-4 py-4">
+                        <p className="mb-3 text-sm text-muted-foreground">
+                            {t("Ask what the deployment's RLS policies decide for a caller. Only the policies run: no function is called and no row is read.")}
+                        </p>
+                        <AccessExplainer initial={explainSeed} key={explainSeed?.nonce ?? 0} />
+                    </CardContent>
+                </Card>
             </section>
 
             <section className="flex flex-col gap-3">
