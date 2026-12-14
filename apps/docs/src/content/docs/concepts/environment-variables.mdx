@@ -126,8 +126,9 @@ Or push everything from your local `.dev.vars` at once:
 lunora env push --yes
 ```
 
-With `CLOUDFLARE_ENV` set (in the environment, or in `.env` or `.env.local`), `lunora env push` needs `--env` too: wrangler would otherwise send the bare
-`.dev.vars` to that environment's Worker, so the push refuses and names the flag to pass.
+Wrangler follows `CLOUDFLARE_ENV` (in the environment, or in `.env` or `.env.local`), so `lunora deploy` (Cloudflare target), `env`, `preview`,
+`verify` and `doctor` do too: with no `--env`, they act on the environment it names, and an explicit `--env` wins. A Lunora command that read only the flag
+would check, and record minted secrets for, a different Worker than the one wrangler then deploys to.
 
 It skips development-only keys, such as the
 [dev payment provider](/docs/packages/payment/dev)'s signing secret: no deployed

@@ -6,11 +6,14 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { runEnvCommand } from "../../src/commands/env/handler";
+import type { EnvCommandData } from "../../src/commands/env/handler";
+import { execute, runEnvCommand } from "../../src/commands/env/handler";
+import type { EnvOptions } from "../../src/commands/env/index";
 import { UNCONFIRMED_MINT_MARKER } from "../../src/util/dev-variables-file";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
 import { createRecordingSpawner } from "../../src/util/spawn";
+import { runExecute } from "../helpers/execute";
 
 interface Recorded {
     errors: string[];
@@ -1210,97 +1213,23 @@ describe("lunora env", () => {
         });
 
         // The deploy gate enforces a development-only name that wrangler lists, so the push has to be able to upload it.
-        // `wrangler secret put` follows CLOUDFLARE_ENV, so the bare `.dev.vars` would reach a Worker nobody named.
-        it("push refuses when CLOUDFLARE_ENV is set and no --env names the target", async () => {
-            expect.assertions(3);
-
-            writeFileSync(join(workdir, ".dev.vars"), 'REAL_KEY="real-value"\n', "utf8");
-            vi.stubEnv("CLOUDFLARE_ENV", "production");
-
-            try {
-                const { logger, recorded } = recordingLogger();
-                const { calls, spawner } = createRecordingSpawner();
-                const result = await runEnvCommand({ cwd: workdir, logger, spawner, subcommand: "push", yes: true });
-
-                expect(result.code).toBe(EXIT_CODE.USAGE);
-                expect(calls).toHaveLength(0);
-                expect(recorded.errors.join("\n")).toContain("Pass --env production");
-            } finally {
-                vi.unstubAllEnvs();
-            }
-        });
-
-        // Wrangler loads CLOUDFLARE_ENV from the project's `.env` files as well as from the process environment.
-        it("push refuses when a .env file sets CLOUDFLARE_ENV and no --env names the target", async () => {
-            expect.assertions(3);
-
-            writeFileSync(join(workdir, ".dev.vars"), 'REAL_KEY="real-value"\n', "utf8");
-            writeFileSync(join(workdir, ".env"), "CLOUDFLARE_ENV=staging\n", "utf8");
-            writeFileSync(join(workdir, ".env.local"), "CLOUDFLARE_ENV=production\n", "utf8");
-
-            const { logger, recorded } = recordingLogger();
-            const { calls, spawner } = createRecordingSpawner();
-            const result = await runEnvCommand({ cwd: workdir, logger, spawner, subcommand: "push", yes: true });
-
-            expect(result.code).toBe(EXIT_CODE.USAGE);
-            expect(calls).toHaveLength(0);
-            // `.env.local` loads after `.env`, so it is the one that wins.
-            expect(recorded.errors.join("\n")).toContain("Pass --env production");
-        });
-
-        it("push treats an empty CLOUDFLARE_ENV in a later .env file as unset", async () => {
-            expect.assertions(2);
-
-            writeFileSync(join(workdir, ".dev.vars"), 'REAL_KEY="real-value"\n', "utf8");
-            writeFileSync(join(workdir, ".env"), "CLOUDFLARE_ENV=production\n", "utf8");
-            writeFileSync(join(workdir, ".env.local"), "CLOUDFLARE_ENV=\n", "utf8");
-
-            const { logger } = recordingLogger();
-            const { calls, spawner } = createRecordingSpawner();
-            const result = await runEnvCommand({ cwd: workdir, logger, spawner, subcommand: "push", yes: true });
-
-            expect(result.code).toBe(0);
-            expect(calls).toHaveLength(1);
-        });
-
-        // Windows treats variable names as case-insensitive, and wrangler follows; on other platforms another case is another variable.
-        it.each([
-            ["win32", true],
-            ["linux", false],
-        ])("push reads a differently cased CLOUDFLARE_ENV key from .env on %s: %s", async (platform, refuses) => {
+        // Wrangler follows CLOUDFLARE_ENV, so the command acts on that environment's file without being told.
+        it("acts on the environment CLOUDFLARE_ENV names when no --env is given", async () => {
             expect.assertions(1);
 
-            writeFileSync(join(workdir, ".dev.vars"), 'REAL_KEY="real-value"\n', "utf8");
-            writeFileSync(join(workdir, ".env"), "cloudflare_env=production\n", "utf8");
-
-            const original = Object.getOwnPropertyDescriptor(process, "platform");
-
-            Object.defineProperty(process, "platform", { value: platform });
+            writeFileSync(join(workdir, ".dev.vars"), 'DEV_ONLY="x"\n', "utf8");
+            writeFileSync(join(workdir, ".dev.vars.staging"), 'STAGING_ONLY="y"\n', "utf8");
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
 
             try {
-                const { logger } = recordingLogger();
-                const { spawner } = createRecordingSpawner();
-                const result = await runEnvCommand({ cwd: workdir, logger, spawner, subcommand: "push", yes: true });
+                const { document } = await runExecute<EnvOptions, EnvCommandData>(execute, {
+                    argument: ["list"],
+                    commandName: "env",
+                    cwd: workdir,
+                    options: { format: "json" },
+                });
 
-                expect(result.code === EXIT_CODE.USAGE).toBe(refuses);
-            } finally {
-                Object.defineProperty(process, "platform", original ?? { value: platform });
-            }
-        });
-
-        it("push goes ahead under CLOUDFLARE_ENV when --env names the target", async () => {
-            expect.assertions(2);
-
-            writeFileSync(join(workdir, ".dev.vars.production"), 'REAL_KEY="real-value"\n', "utf8");
-            vi.stubEnv("CLOUDFLARE_ENV", "production");
-
-            try {
-                const { logger } = recordingLogger();
-                const { calls, spawner } = createRecordingSpawner();
-                const result = await runEnvCommand({ cwd: workdir, env: "production", logger, spawner, subcommand: "push", yes: true });
-
-                expect(result.code).toBe(0);
-                expect(calls).toHaveLength(1);
+                expect(document?.data).toStrictEqual({ file: ".dev.vars.staging", keys: ["STAGING_ONLY"], subcommand: "list" });
             } finally {
                 vi.unstubAllEnvs();
             }

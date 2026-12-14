@@ -87,13 +87,6 @@ const warnDevVariablesNotPushed = (cwd: string, logger: Logger, driver: DeployDr
 };
 
 /**
- * The `vars` that stand in for a secret-store entry. With `CLOUDFLARE_ENV` set and no `--env`, wrangler checks the environment it
- * names while these are the top level's, so they say nothing about that Worker.
- */
-const suppliedByVariablesFor = (environment: string | undefined, variables: ReadonlySet<string>): ReadonlySet<string> =>
-    environment === undefined && (process.env["CLOUDFLARE_ENV"] ?? "") !== "" ? new Set<string>() : variables;
-
-/**
  * The secret keys this project requires on the deployed worker, by source: its packages', and the secret-typed local vars.
  * A named `environment` reads its own `.dev.vars.<name>` as well as the bare file, since `env set --env` declares keys there.
  */
@@ -148,7 +141,7 @@ const resolveRequiredSecretKeys = async (
         fromLocal: [...fromLocal].filter((key) => !fromPackages.includes(key) && !fromApp.includes(key)),
         fromPackages,
         mintableKeys: new Set([...mintableSecretKeysFor(packages), ...declared.generate]),
-        suppliedByVars: suppliedByVariablesFor(environment, declared.vars),
+        suppliedByVars: declared.vars,
     };
 };
 
@@ -501,20 +494,6 @@ const unrecordableMintError = (cwd: string, environment: string | undefined, min
 };
 
 /**
- * Wrangler would deploy to the environment `CLOUDFLARE_ENV` names, but every check here, and the file a minted secret is recorded in,
- * follows `--env`: say so rather than check one Worker and write for another.
- */
-const warnAmbientEnvironment = (options: DeployCommandOptions): void => {
-    const ambient = process.env["CLOUDFLARE_ENV"];
-
-    if (options.env === undefined && ambient !== undefined && ambient !== "") {
-        options.logger.warn(
-            `CLOUDFLARE_ENV=${ambient} is set but this deploy has no --env: wrangler targets the "${ambient}" environment, while the secrets gate reads the top-level \`secrets.required\`. Pass --env ${ambient} so the gate checks that environment's.`,
-        );
-    }
-};
-
-/**
  * Before a live deploy, detect required secrets that are NOT yet set on the
  * target worker and resolve them. INTERACTIVE: offer to generate + push the
  * mintable secrets (`AUTH_SECRET`, `LUNORA_ADMIN_TOKEN`, …) in place and flag
@@ -542,7 +521,6 @@ const offerMissingSecrets = async (cwd: string, options: DeployCommandOptions, i
     }
 
     // Only wrangler reads `CLOUDFLARE_ENV`: a host with no secret store has no such environment to name.
-    warnAmbientEnvironment(options);
 
     const { logger } = options;
     const environmentFlag = options.env === undefined ? "" : ` --env ${options.env}`;

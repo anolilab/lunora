@@ -47,6 +47,7 @@ import { deploysAsContainer, resolveDeployTargetOrError, resolveRunnableTargetOr
 import { detectPackageManager, toolchainExecArgs } from "../../util/detect-package-manager";
 import { isDockerAvailable } from "../../util/docker";
 import { checkDurableObjectBudget } from "../../util/durable-object-budget";
+import effectiveEnvironment from "../../util/effective-environment";
 import type { ExitCode } from "../../util/exit-code";
 import { EXIT_CODE } from "../../util/exit-code";
 import { runLazySmokeLoad } from "../../util/lazy-smoke-load";
@@ -1971,6 +1972,9 @@ const runDeployCommand = async (options: DeployCommandOptions): Promise<DeployCo
 /** `lunora deploy` handler (lazy-loaded via the command's `loader`). */
 const execute: CommandHandler<DeployOptions> = defineHandler<DeployOptions, DeployCommandData>(async ({ cwd: workingDirectory, format, logger, options }) => {
     const cwd = projectRootFor(workingDirectory, options.root);
+    const { target } = resolveDeployTargetOrError(cwd, options.target);
+    // Only wrangler follows `CLOUDFLARE_ENV`: a container or celld deploy has no environment, and refuses `--env`.
+    const environment = target === "cloudflare" ? effectiveEnvironment(options.env, cwd) : options.env;
 
     const result = await runDeployCommand({
         allowOpenShards: options.allowOpenShards === true,
@@ -1981,7 +1985,7 @@ const execute: CommandHandler<DeployOptions> = defineHandler<DeployOptions, Depl
         lazyFunctions: resolveLazyFunctions(options.lazyFunctions),
         cwd,
         dryRun: options.dryRun === true,
-        env: options.env,
+        env: environment,
         format,
         healthCheck: options.healthCheck === true,
         image: options.image,
@@ -1994,9 +1998,7 @@ const execute: CommandHandler<DeployOptions> = defineHandler<DeployOptions, Depl
         // production-linked checkout must not silently supply its URL to a
         // `--env staging --migrate` run (see resolveWorkerUrl's env guard).
         // A container deploy has no worker to migrate and refuses `--migrate-url`, so only the flag itself reaches it.
-        migrateUrl: deploysAsContainer(resolveDeployTargetOrError(cwd, options.target).target ?? "")
-            ? options.migrateUrl
-            : resolveWorkerUrl({ cwd, env: options.env, url: options.migrateUrl }),
+        migrateUrl: deploysAsContainer(target ?? "") ? options.migrateUrl : resolveWorkerUrl({ cwd, env: environment, url: options.migrateUrl }),
         migrateAllowDestructive: options.migrateAllowDestructive === true,
         migrateYes: options.migrateYes === true,
         preview: options.preview === true,
