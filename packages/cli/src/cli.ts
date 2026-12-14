@@ -37,6 +37,7 @@ import { previewCommand } from "./commands/preview";
 import { profileCommand } from "./commands/profile";
 import { registryCommand } from "./commands/registry/command";
 import { resetCommand } from "./commands/reset";
+import { rlsCommand } from "./commands/rls";
 import { rulesCommand } from "./commands/rules";
 import { runCommand } from "./commands/run";
 import { sdkCommand } from "./commands/sdk";
@@ -68,6 +69,7 @@ const COMMANDS = [
     "logs",
     "run",
     "insights",
+    "rls",
     "profile",
     "reset",
     "migrate",
@@ -114,6 +116,7 @@ const CLI_COMMANDS = [
     logsCommand,
     runCommand,
     insightsCommand,
+    rlsCommand,
     profileCommand,
     resetCommand,
     migrateCommand,

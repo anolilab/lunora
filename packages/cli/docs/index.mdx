@@ -1731,6 +1731,28 @@ Targeting production takes `--url`, or `--prod` with a production link (see
 [Sharding](/docs/concepts/sharding) for what to do about a write-conflict
 hot-spot, and [Performance](/docs/concepts/observability) for the latency side.
 
+### `lunora rls explain`
+
+Asks a **running** worker whether row-level security lets a caller run an
+operation on a table through a procedure, and prints the decision (allow, deny,
+or the filter reads are narrowed to), its reason, and what each policy decided.
+It runs the procedure's policies only: the procedure itself never runs and no
+stored row is read.
+
+```bash
+lunora rls explain --function docs:list --table docs --operation read --user ada
+lunora rls explain --function docs:remove --table docs --operation delete \
+  --user ada --claims '{"roles":["admin"]}' --row '{"ownerId":"bob"}'
+lunora rls explain --function docs:list --table docs --operation read --format json
+```
+
+`--user` omitted explains the anonymous caller. `--claims` are the identity
+claims a policy reads; a `roles` (or `role`) claim sets `auth.roles`. For a
+read, `--row` judges one row; without it you get the filter. For a write it is
+the inserted or pre-write row, and `--next-row` is an update's post-image.
+Policies see no `ctx` value an upstream middleware would set. Targeting
+production works as for [`lunora insights`](#lunora-insights).
+
 ### `lunora profile`
 
 Captures an on-demand CPU or heap profile from a **running Node-target** app and
