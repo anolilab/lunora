@@ -289,6 +289,9 @@ class LunoraClient {
   /// queued behind an owed whisper leave keeps the freeze until it goes out; see [_writeFrame].
   final Map<String, ({Map<String, Object?> frame, bool wasPoisoned})> _pacedResends = <String, ({Map<String, Object?> frame, bool wasPoisoned})>{};
 
+  /// Ids whose paced re-subscribe waits behind an owed whisper leave, not yet handed to the socket.
+  final Set<String> _unsentReplays = <String>{};
+
   /// Marks a [_pumpResubscribes] call draining the queue onto the socket of attach generation
   /// [_resubscribePumpGeneration].
   bool _resubscribePumping = false;
@@ -813,6 +816,7 @@ class LunoraClient {
     return () {
       _pendingRetries.remove(id);
       _pacedResends.remove(id);
+      _unsentReplays.remove(id);
 
       if (_subscriptions.remove(id) == null) {
         return;
@@ -948,6 +952,7 @@ class LunoraClient {
     _resubscribeQueue.clear();
     _resubscribeSlots.clear();
     _pacedResends.clear();
+    _unsentReplays.clear();
   }
 
   /// Frees the slot [id]'s re-subscribe holds, and reports whether it held one.
@@ -1440,6 +1445,9 @@ class LunoraClient {
     }
 
     attachment.draining = true;
+    // A re-subscribe written behind the leave is not out yet: a frame of the old stream handled
+    // meanwhile must not move its query's cursor.
+    _holdFreeze(frame);
 
     try {
       _writeOwedLeave(_owedWhisperLeaves.first, attachment.sender, generation);
@@ -1451,6 +1459,7 @@ class LunoraClient {
       final wanted = _frameStillWanted(frame);
 
       if (wanted) {
+        _liftFreeze(frame);
         attachment.sender(frame);
       }
 
@@ -1518,7 +1527,13 @@ class LunoraClient {
   void _holdFreeze(Map<String, Object?> frame) {
     final paced = _pacedResend(frame);
 
-    if (paced != null && paced.wasPoisoned) {
+    if (paced == null) {
+      return;
+    }
+
+    _unsentReplays.add(frame['id']! as String);
+
+    if (paced.wasPoisoned) {
       paced.entry.poisoned = true;
     }
   }
@@ -1527,7 +1542,13 @@ class LunoraClient {
   void _liftFreeze(Map<String, Object?> frame) {
     final paced = _pacedResend(frame);
 
-    if (paced != null && paced.wasPoisoned) {
+    if (paced == null) {
+      return;
+    }
+
+    _unsentReplays.remove(frame['id']);
+
+    if (paced.wasPoisoned) {
       paced.entry.poisoned = false;
     }
   }
@@ -1563,6 +1584,7 @@ class LunoraClient {
       }
 
       _pacedResends.remove(id);
+      _unsentReplays.remove(id);
 
       if (paced.wasPoisoned) {
         paced.entry.poisoned = true;
@@ -1572,6 +1594,17 @@ class LunoraClient {
       // socket that stays open, and the slot's deadline is the retry [nextSubscriptionRetryAt] reports.
       _resubscribeSlots[id] = _retryClock.elapsedMilliseconds + resubscribeAckTimeoutMs;
       _resubscribeQueue.insert(0, id);
+
+      return;
+    }
+
+    if (kind == 'shape_subscribe') {
+      // A shape has no retry of its own on a socket that stays open.
+      try {
+        _shapeRegistry.reportError(frame['id']! as String, LunoraSubscriptionError(null, 'shape subscribe was not written: $caught'));
+      } on Object {
+        // Isolated as on the frame path: a throwing onError must not end the drain.
+      }
 
       return;
     }
@@ -1812,9 +1845,9 @@ class LunoraClient {
     final id = parsed['id'];
     final pacedSender = _send;
     final pacedGeneration = _attachGeneration;
-    // Except a slot held by a replay still queued after its write threw: the frame answers the stream
-    // the replay never reached, and freeing the slot would let that frame thaw the query.
-    final released = id is String && !_resubscribeQueue.contains(id) && _releaseResubscribeSlot(id);
+    // Except a slot held by a replay not yet on the socket, waiting its turn after its write threw or
+    // queued behind an owed whisper leave: the frame answers the stream the replay never reached.
+    final released = id is String && !_resubscribeQueue.contains(id) && !_unsentReplays.contains(id) && _releaseResubscribeSlot(id);
 
     try {
       return _dispatch(parsed);

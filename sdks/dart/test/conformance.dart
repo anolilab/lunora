@@ -234,6 +234,9 @@ Future<void> main() async {
   await run(caseShapeClosedBehindItsQueuedSubscribeIsNotSubscribed);
   await run(caseQueuedResendKeepsItsQueryFrozen);
   await run(caseQueuedResendThatThrowsIsRetried);
+  await run(caseResendBehindAnOwedLeaveKeepsItsCursor);
+  await run(caseFrameForAQueuedResendKeepsItsSlot);
+  await run(caseQueuedShapeSubscribeThatThrowsReachesItsErrorCallback);
   await run(caseRefusalFromAReplacedSocketReachesNobody);
   await run(caseFailedJoinIsRetriedForAListenerThatJoinedDuringIt);
   await run(caseListenerJoiningDuringTheCompensatingLeaveEndsTheTopicJoined);
