@@ -438,38 +438,37 @@ extension ConformanceTests {
         )
     }
 
-    /// Two threads deliver refusals for two rooms of one client, and each callback closes the other
-    /// room. Run at once, each close would wait for the other room's callback, which waits on its
-    /// own close. A callback goes on once the other delivery has reached its callback too, or is
-    /// held off by the refusal turn, so the two overlap wherever the client lets them.
+    /// Two threads deliver refusals for two rooms of one client, and each callback, once the other
+    /// has started, closes the other's room. A close made inside one of the client's refusal
+    /// callbacks does not wait for the other room's callback, which waits on its own close: both
+    /// deliveries return, and both rooms are left.
     func testRefusalsOnTwoThreadsClosingEachOthersRoomBothFinish() throws {
         let client = LunoraClient(url: "https://app.example")
-        let bothDelivering = Latch(count: 2)
-        let heard = LockedCounter()
+        let bothStarted = Latch(count: 2)
+        let left = LockedList()
         var rooms: [LunoraRoom?] = [nil, nil]
+
+        _ = client.attachSocket({ frame in
+            if frame["type"] as? String == "whisper_unsubscribe", let topic = frame["topic"] as? String { left.append(topic) }
+        })
 
         for index in 0..<2 {
             rooms[index] = client.connectRoom(
                 index == 0 ? "a" : "b",
                 { _ in },
                 onError: { _ in
-                    heard.increment()
-                    bothDelivering.countDown()
-                    bothDelivering.wait()
+                    bothStarted.countDown()
+                    bothStarted.wait()
                     rooms[1 - index]?.close()
                 }
             )
         }
 
-        client.whisperRefusalAwaitingTurn = { bothDelivering.countDown() }
-
         let finished = ["room:a", "room:b"].map { topic in
             let done = DispatchSemaphore(value: 0)
 
             Thread {
-                client.handleFrame(
-                    #"{"error":{"code":"NOT_IMPLEMENTED","message":"unsupported"},"topic":"\#(topic)","type":"error"}"#
-                )
+                client.handleFrame(notImplemented(topic))
                 done.signal()
             }.start()
 
@@ -480,7 +479,53 @@ extension ConformanceTests {
             done.wait()
         }
 
-        XCTAssertEqual(heard.value, 1, "the first refusal callback closes the other room before its refusal is checked")
+        XCTAssertEqual(left.values.sorted(), ["room:a", "room:b"], "both rooms are left once both callbacks closed the other's")
+    }
+
+    /// Room a's refusal callback hands a refusal for room b to a worker thread and waits for it.
+    /// The worker's delivery must not wait for a's callback to return.
+    func testARefusalCallbackCanWaitForAWorkerHandlingAnotherRefusal() throws {
+        let client = LunoraClient(url: "https://app.example")
+        let heard = LockedList()
+        let workerReturned = LockedFlag()
+
+        _ = client.connectRoom(
+            "a",
+            { _ in },
+            onError: { _ in
+                heard.append("a")
+
+                let done = DispatchSemaphore(value: 0)
+
+                Thread {
+                    client.handleFrame(notImplemented("room:b"))
+                    workerReturned.set()
+                    done.signal()
+                }.start()
+                done.wait()
+            }
+        )
+        _ = client.connectRoom("b", { _ in }, onError: { _ in heard.append("b") })
+        client.handleFrame(notImplemented("room:a"))
+
+        XCTAssertEqual(heard.values, ["a", "b"])
+        XCTAssertTrue(workerReturned.value, "the worker's delivery returns")
+    }
+
+    /// The first listener's refusal callback attaches a new socket. The second listener survives
+    /// the reconnect and is rejoined by the new socket, so the old socket's refusal must not
+    /// reach it.
+    func testARefusalSkipsAListenerOnceANewSocketIsAttached() throws {
+        let client = LunoraClient(url: "https://app.example")
+        var secondErrors: [String?] = []
+        let ignore: (Any) -> Void = { _ in }
+
+        _ = client.attachSocket({ _ in })
+        _ = client.whisperSubscribe("cursors", ignore) { _ in _ = client.attachSocket({ _ in }) }
+        _ = client.whisperSubscribe("cursors", ignore) { secondErrors.append($0.code) }
+        client.handleFrame(notImplemented("cursors"))
+
+        XCTAssertTrue(secondErrors.isEmpty, "a listener rejoined by a new socket heard the old socket's refusal: \(secondErrors)")
     }
 
     func testTheTopicCapRefusalReachesEveryTopicUntilItIsLeft() throws {
@@ -577,21 +622,25 @@ private final class Latch: @unchecked Sendable {
     }
 }
 
-/// A count several threads raise.
-private final class LockedCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var count = 0
+private func notImplemented(_ topic: String) -> String {
+    #"{"error":{"code":"NOT_IMPLEMENTED","message":"unsupported"},"topic":"\#(topic)","type":"error"}"#
+}
 
-    var value: Int {
+/// Strings several threads append.
+private final class LockedList: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [String] = []
+
+    var values: [String] {
         lock.lock()
         defer { lock.unlock() }
-        return count
+        return items
     }
 
-    func increment() {
+    func append(_ item: String) {
         lock.lock()
         defer { lock.unlock() }
-        count += 1
+        items.append(item)
     }
 }
 
