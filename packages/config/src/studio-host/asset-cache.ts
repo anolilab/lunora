@@ -207,15 +207,33 @@ const sendStudioAsset = (
 };
 
 /**
- * Send the studio's SPA document. It embeds the admin token, so it is
- * `no-store` — not merely revalidated — and carries no ETag: a cached `304` for
- * a token-bearing document would be its own bug.
+ * Send the studio's SPA document once it has rendered, or a `500` if the render
+ * failed. It embeds the admin token, so it is `no-store` — not merely
+ * revalidated — and carries no ETag: a cached `304` for a token-bearing document
+ * would be its own bug.
  */
-const sendStudioDocument = (response: ServerResponse, body: Buffer | string): void => {
-    response.statusCode = 200;
-    response.setHeader("Cache-Control", "no-store");
-    response.setHeader("Content-Type", "text/html; charset=utf-8");
-    response.end(body);
+const sendStudioDocument = (response: ServerResponse, document: Promise<Buffer | string>): void => {
+    const send = async (): Promise<void> => {
+        let body: Buffer | string;
+
+        try {
+            body = await document;
+        } catch {
+            response.statusCode = 500;
+            response.end();
+
+            return;
+        }
+
+        response.statusCode = 200;
+        response.setHeader("Cache-Control", "no-store");
+        response.setHeader("Content-Type", "text/html; charset=utf-8");
+        response.end(body);
+    };
+
+    send().catch(() => {
+        // `send` answers on both paths; this only keeps a throwing `end` from floating unhandled.
+    });
 };
 
 export { applyStudioAssetCache, sendStudioAsset, sendStudioDocument };

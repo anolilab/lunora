@@ -10,6 +10,7 @@ export {
     claimAgentRulesHint,
     detectAgentRules,
     LUNORA_SKILL_NAMES,
+    probeAgentRulesInstalled,
     ROOT_SKILL_NAME,
 } from "./agent-rules";
 export type { MarkedApiSpec } from "./api-spec-marker";

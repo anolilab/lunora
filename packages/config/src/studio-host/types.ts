@@ -55,6 +55,7 @@ export interface StudioHtmlConfig {
 
 /** Minimal logger surface both Vite's `Logger` and the CLI's logger satisfy. */
 export interface WarnLogger {
+    error?: (message: string) => void;
     warnOnce?: (message: string) => void;
 }
 

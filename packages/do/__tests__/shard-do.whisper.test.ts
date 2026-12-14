@@ -405,6 +405,21 @@ class AuthorizedShard extends ShardDO {
     }
 }
 
+/** An authorized shard whose first whisper authorization throws rather than answering. */
+class ThrowingAuthorizedShard extends AuthorizedShard {
+    private failed = false;
+
+    protected override lifecycleHookPaths(event: string): ReadonlyArray<string> {
+        if (event === "whisper" && !this.failed) {
+            this.failed = true;
+
+            throw new Error("authorizer manifest unavailable");
+        }
+
+        return super.lifecycleHookPaths(event);
+    }
+}
+
 const makeAuthorizedShard = (
     sockets: FakeSocket[],
     paths: string[],
@@ -450,6 +465,89 @@ describe("shardDO whisper authorization", () => {
 
         expect(a.frames).toStrictEqual([{ topic: "room:r1", type: "whisper_subscribed" }]);
         expect(shard.calls).toHaveLength(1);
+    });
+
+    it("records no membership for a join its leave overtook while the verdict was out", async () => {
+        expect.assertions(2);
+
+        const a = new FakeSocket({ subs: {}, userId: "user-a" });
+        const b = new FakeSocket({ subs: {}, userId: "user-b" });
+        const verdict = Promise.withResolvers<boolean>();
+        const shard = makeAuthorizedShard([a, b], ["whisper:authorize"], {
+            "whisper:authorize": (event) => (event.userId === "user-a" ? verdict.promise : true),
+        });
+
+        const join = sendTo(shard, a, { topic: "room:r1", type: "whisper_subscribe" });
+
+        await vi.waitFor(() => {
+            if (shard.calls.length === 0) {
+                throw new Error("authorizer not reached yet");
+            }
+        });
+
+        // The leave is not authorized, so it runs to its end while the join still waits.
+        await sendTo(shard, a, { topic: "room:r1", type: "whisper_unsubscribe" });
+        verdict.resolve(true);
+        await join;
+
+        await sendTo(shard, b, { topic: "room:r1", type: "whisper_subscribe" });
+        await sendTo(shard, b, { data: { x: 1 }, topic: "room:r1", type: "whisper" });
+
+        // The join is still answered, so the client's pending count settles, but the room never had `a`.
+        expect(a.frames).toStrictEqual([{ topic: "room:r1", type: "whisper_subscribed" }]);
+        expect(a.closes).toHaveLength(0);
+    });
+
+    it("keeps a pending join's marker for its repeat, so the first join still records the membership", async () => {
+        expect.assertions(3);
+
+        const a = new FakeSocket({ subs: {}, userId: "user-a" });
+        const verdict = Promise.withResolvers<boolean>();
+        const shard = makeAuthorizedShard([a], ["whisper:authorize"], { "whisper:authorize": () => verdict.promise });
+        const markers = (): Map<string, symbol> | undefined =>
+            (shard as unknown as { pendingWhisperJoins: WeakMap<object, Map<string, symbol>> }).pendingWhisperJoins.get(a);
+
+        const first = sendTo(shard, a, { topic: "room:r1", type: "whisper_subscribe" });
+
+        await vi.waitFor(() => {
+            if (shard.calls.length === 0) {
+                throw new Error("authorizer not reached yet");
+            }
+        });
+
+        const marker = markers()?.get("room:r1");
+        // A repeat with no leave between asks for the same membership: replacing the marker would make the
+        // first join stand down, and a room message dispatched between the two would find no membership.
+        const repeat = sendTo(shard, a, { topic: "room:r1", type: "whisper_subscribe" });
+
+        // Every continuation the repeat queued has run once the event loop turns: it is waiting on the same verdict.
+        await new Promise((resolve) => {
+            setImmediate(resolve);
+        });
+
+        expect(marker).toBeDefined();
+        expect(markers()?.get("room:r1")).toBe(marker);
+
+        verdict.resolve(true);
+        await Promise.all([first, repeat]);
+
+        expect(markers()?.has("room:r1") ?? false).toBe(false);
+    });
+
+    it("releases a join's pending marker when its authorization throws", async () => {
+        expect.assertions(1);
+
+        const a = new FakeSocket({ subs: {}, userId: "user-a" });
+        const shard = new ThrowingAuthorizedShard(
+            { acceptWebSocket() {}, getWebSockets: () => [a], storage: { sql: {} } } as unknown as ShardDOState,
+            ["whisper:authorize"],
+            { "whisper:authorize": () => true },
+        );
+
+        await sendTo(shard, a, { topic: "room:r1", type: "whisper_subscribe" }).catch(() => undefined);
+
+        // One marker per failed join would otherwise stay for the socket's life.
+        expect((shard as unknown as { pendingWhisperJoins: WeakMap<object, Map<string, symbol>> }).pendingWhisperJoins.get(a)?.size ?? 0).toBe(0);
     });
 
     it("passes the topic, action and verified identity to the authorizer", async () => {

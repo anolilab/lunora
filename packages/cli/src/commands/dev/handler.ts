@@ -443,6 +443,9 @@ const startStudioBestEffort = async (
             lazyFunctions: resolveLazyFunctions(options.lazyFunctions),
             cwd,
             logger: {
+                error: (message) => {
+                    logger.error(message);
+                },
                 warnOnce: (message) => {
                     logger.warn(message);
                 },

@@ -39,6 +39,32 @@ class TestSubscriptionRetry < Minitest::Test
     [client, sent]
   end
 
+  def test_a_retry_an_owed_leaves_sender_cancels_is_not_sent
+    client = Lunora::Client.new("https://app.example", client_id: "client-test")
+    sent = []
+    failures = { "whisper_subscribe" => 1, "whisper_unsubscribe" => 1 }
+    unsubscribe = nil
+    client.attach_socket(lambda do |frame|
+      sent << frame
+      if failures.fetch(frame["type"], 0).positive?
+        failures[frame["type"]] -= 1
+        raise IOError, "#{frame["type"]} failed"
+      end
+      unsubscribe.call if frame["type"] == "whisper_unsubscribe"
+    end)
+    unsubscribe = client.subscribe("messages:list", { "channel" => "general" }, ->(_value) {})
+    client.handle_frame(JSON.generate(retry_fixture["seedFrame"]))
+    client.handle_frame(JSON.generate(retry_fixture["hintFrame"]))
+    deadline = client.next_subscription_retry_at
+    # The join and its leave raise, so the leave is owed to the next frame: the retry.
+    assert_raises(IOError) { client.whisper_subscribe("cursors") { |_value| nil } }
+    sent.clear
+
+    client.retry_due_subscriptions(deadline)
+
+    assert_equal(%w[whisper_unsubscribe unsubscribe], sent.map { |frame| frame["type"] }, "no subscribe follows the unsubscribe")
+  end
+
   def test_a_cold_retry_is_sent_once_at_the_hint
     client, sent = subscribed_client
 

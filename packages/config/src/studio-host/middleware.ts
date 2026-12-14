@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import { detectAgentRules } from "../agent-rules";
+import { probeAgentRulesInstalled } from "../agent-rules";
 import { resolveAdminToken } from "./admin-token";
 import { ADVISOR_PROCEDURES_ENDPOINT, handleAdvisorProceduresRequest } from "./advisor-procedures-handler";
 import { sendStudioAsset, sendStudioDocument } from "./asset-cache";
@@ -102,21 +102,29 @@ const createStudioMiddleware = (options: StudioMiddlewareOptions): ((request: In
 
     // The basepath is fixed, but the admin token the document embeds is not, so
     // the cache re-renders it when `.dev.vars` changes.
-    const currentDocument = createStudioDocumentCache(projectRoot, () =>
-        renderStudioHtml({
-            adminToken: resolveAdminToken(projectRoot),
-            advisorProcedures: true,
-            basePath: STUDIO_PATH,
-            // Loopback-only dev route (it 403s on a non-loopback bind), so the
-            // developer owns the data — let them edit rows, run-as a user, and edit
-            // the schema by default.
-            dataEditable: true,
-            rulesInstalled: detectAgentRules(projectRoot).installed,
-            runAsIdentity: true,
-            schemaEditable: true,
-            scriptSrc: STUDIO_SCRIPT_PATH,
-            styleHref: STUDIO_STYLE_PATH,
-        }),
+    // The probe is awaited before the token is read, so a render that waited on it embeds the token
+    // current when it finishes, not one a rotation replaced meanwhile.
+    const currentDocument = createStudioDocumentCache(
+        projectRoot,
+        async () => {
+            const rulesInstalled = await probeAgentRulesInstalled(projectRoot);
+
+            return renderStudioHtml({
+                adminToken: resolveAdminToken(projectRoot),
+                advisorProcedures: true,
+                basePath: STUDIO_PATH,
+                // Loopback-only dev route (it 403s on a non-loopback bind), so the
+                // developer owns the data — let them edit rows, run-as a user, and edit
+                // the schema by default.
+                dataEditable: true,
+                rulesInstalled,
+                runAsIdentity: true,
+                schemaEditable: true,
+                scriptSrc: STUDIO_SCRIPT_PATH,
+                styleHref: STUDIO_STYLE_PATH,
+            });
+        },
+        logger,
     );
 
     // Serve a static studio asset — the compiled stylesheet, the `studio.js`
