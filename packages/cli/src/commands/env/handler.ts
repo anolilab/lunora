@@ -475,6 +475,25 @@ const warnRequiredMissing = async (context: EnvContext, missingRequired: Readonl
     }
 };
 
+/**
+ * The refusal for a push with no `--env` while `CLOUDFLARE_ENV` is set, or `undefined` to go on. `wrangler secret put` follows that
+ * variable, so the bare `.dev.vars` (a developer's local values) would land in the named Worker without anyone having asked for it.
+ */
+const refuseAmbientPushTarget = (context: EnvContext): EnvCommandResult | undefined => {
+    const ambient = process.env["CLOUDFLARE_ENV"];
+
+    if (context.environment !== undefined || ambient === undefined || ambient === "") {
+        return undefined;
+    }
+
+    context.logger.error(
+        `env push: CLOUDFLARE_ENV=${ambient} is set but no --env was given, so wrangler would upload the bare ${DEV_VARS_FILE} to the "${ambient}" Worker. ` +
+            `Pass --env ${ambient} to push ${String(devVariablesFileFor(ambient))}, or unset CLOUDFLARE_ENV to push to the top-level Worker.`,
+    );
+
+    return { code: EXIT_CODE.USAGE, descriptors: [] };
+};
+
 const runEnvPush = async (context: EnvContext): Promise<EnvCommandResult> => {
     const { devVariablesFile, devVariablesPath, environment, logger, options } = context;
 
@@ -484,7 +503,8 @@ const runEnvPush = async (context: EnvContext): Promise<EnvCommandResult> => {
         return { code: EXIT_CODE.USAGE, descriptors: [] };
     }
 
-    const missingSource = refuseMissingPushSource(context) ?? refuseAliasedPushSource(context) ?? refuseUnconfirmedMints(context);
+    const missingSource =
+        refuseAmbientPushTarget(context) ?? refuseMissingPushSource(context) ?? refuseAliasedPushSource(context) ?? refuseUnconfirmedMints(context);
 
     if (missingSource !== undefined) {
         return missingSource;
