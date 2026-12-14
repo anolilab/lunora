@@ -62,18 +62,20 @@ const installSkill = (name: string): void => {
     writeFileSync(join(directory, "SKILL.md"), `# ${name}\n`, "utf8");
 };
 
+const resetWorkdir = (): void => {
+    unreadable.clear();
+    unreadableAsync.clear();
+    swapped.clear();
+    syncStats.length = 0;
+    rmSync(workdir, { force: true, recursive: true });
+};
+
 describe("detectAgentRules", () => {
     beforeEach(() => {
         workdir = mkdtempSync(join(tmpdir(), "lunora-agent-rules-"));
     });
 
-    afterEach(() => {
-        unreadable.clear();
-        unreadableAsync.clear();
-        swapped.clear();
-        syncStats.length = 0;
-        rmSync(workdir, { force: true, recursive: true });
-    });
+    afterEach(resetWorkdir);
 
     it("reports not installed for an empty project", () => {
         expect.assertions(3);
@@ -171,9 +173,7 @@ describe(probeAgentRulesInstalled, () => {
         workdir = mkdtempSync(join(tmpdir(), "lunora-agent-rules-"));
     });
 
-    afterEach(() => {
-        rmSync(workdir, { force: true, recursive: true });
-    });
+    afterEach(resetWorkdir);
 
     it("reports the router skill installed only when its SKILL.md is a file", async () => {
         expect.assertions(3);
