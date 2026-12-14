@@ -428,10 +428,11 @@ export interface LunoraSchedulerOptions {
     /**
      * Pin the SchedulerDO (durable timers + cron state) to a Cloudflare
      * data-residency jurisdiction. Pass the same value as the worker's
-     * `jurisdiction` so scheduled state co-resides with app data. Omit for the
-     * un-pinned global namespace.
+     * `jurisdiction` so scheduled state co-resides with app data. Omit it to follow the
+     * jurisdiction the app declared on its schema (none declared: the un-pinned global
+     * namespace); `false` keeps the un-pinned namespace even then.
      */
-    jurisdiction?: DurableObjectJurisdiction;
+    jurisdiction?: DurableObjectJurisdiction | false;
 
     /**
      * Binding to the `SchedulerDO` durable object namespace.

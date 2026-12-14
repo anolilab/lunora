@@ -89,8 +89,16 @@ interface ShardClientOptions {
      * environment the worker already recorded.
      */
     env?: unknown;
-    /** Pin the DO namespace to a data-residency jurisdiction, exactly as the worker does. */
-    jurisdiction?: DurableObjectJurisdiction;
+
+    /**
+     * The data-residency jurisdiction the DO namespace is pinned to. Omit it to follow the
+     * jurisdiction the app declared on its schema (`.jurisdiction("eu")`), so this client reaches the
+     * same objects as the generated worker; pass a value to pin to that one instead; pass `false`
+     * to address the un-pinned namespace even though the app declared a jurisdiction (an app that
+     * still holds data there). With no declared jurisdiction and no option the namespace is used
+     * as is.
+     */
+    jurisdiction?: DurableObjectJurisdiction | false;
     /** Default shard key for calls that don't pass one. See {@link ShardClient.forShard}. */
     shardKey?: string;
 

@@ -128,9 +128,10 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
     /**
      * Data-residency jurisdiction the app's DOs are pinned to (codegen passes the
      * schema's `.jurisdiction("…")`). Used to pin the best-effort lifecycle report
-     * to the same region as the root shard. `undefined` ⇒ un-pinned.
+     * to the same region as the root shard. `undefined` ⇒ the jurisdiction the app declared
+     * (none declared: un-pinned); `false` ⇒ un-pinned regardless.
      */
-    private readonly lunoraJurisdiction?: DurableObjectJurisdiction;
+    private readonly lunoraJurisdiction?: DurableObjectJurisdiction | false;
     /** Default port the readiness probes target when a check omits its own `port`. */
     private readonly lunoraDefaultPort?: number;
     /** Hard-cap lifetime in whole seconds (from the `hardTimeout` config), or `undefined`. */
@@ -168,7 +169,7 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
         env: Env,
         definition: ContainerDefinition,
         exportName?: string,
-        jurisdiction?: DurableObjectJurisdiction,
+        jurisdiction?: DurableObjectJurisdiction | false,
     ) {
         const declaredEnv = resolveContainerEnvVariables(definition, env as Record<string, unknown>, exportName);
 

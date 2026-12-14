@@ -45,11 +45,29 @@
  * so keep it dependency-free (relative imports of other `shared/` files only). A
  * consumer must drop `outDir`/`rootDir` from its `tsconfig.json` (TS6059).
  */
+import { getAppJurisdiction } from "./app-jurisdiction";
 import { isDevelopmentEnvironment } from "./dev-environment";
 import { isEnvEnabled } from "./env-flag";
 
 /** Cloudflare Durable Object data-residency jurisdiction (widening union). */
 type PinJurisdiction = "eu" | "fedramp" | "us";
+
+/**
+ * The jurisdiction an app-level client pins to: the caller's own value when it passes one, else the one
+ * the app declared on its schema (the generated worker records it with `declareAppJurisdiction`).
+ *
+ * - a jurisdiction string: that one, always. An explicit option wins over the declaration.
+ * - `false`: none. The un-pinned namespace, for an app that already holds data there and wants to keep
+ *   addressing it. The only way to opt out of the declared default.
+ * - `undefined`: the declared one, or none when the app declared none.
+ *
+ * Only for callers that choose a namespace by hand (`createShardClient`, a hand-written worker, the
+ * scheduler and container clients). The generated worker always passes its jurisdiction explicitly, and
+ * DO-backed auth never follows the declaration: pinning it moves users into a new, empty object, which
+ * the schema must acknowledge (`{ pinAuth: true }`).
+ */
+const resolveJurisdiction = (explicit: PinJurisdiction | false | undefined): PinJurisdiction | undefined =>
+    explicit === false ? undefined : (explicit ?? getAppJurisdiction());
 
 /** The env var that turns the development fallback off, so an unpinnable namespace throws everywhere. */
 const JURISDICTION_STRICT_VAR = "LUNORA_JURISDICTION_STRICT";
@@ -185,5 +203,5 @@ const resetJurisdictionPinState = (): void => {
     delete slot[NOTICE_KEY];
 };
 
-export { JURISDICTION_STRICT_VAR, pinToJurisdiction, recordRuntimeEnvironment, resetJurisdictionPinState };
+export { JURISDICTION_STRICT_VAR, pinToJurisdiction, recordRuntimeEnvironment, resetJurisdictionPinState, resolveJurisdiction };
 export type { PinJurisdiction, PinOptions };

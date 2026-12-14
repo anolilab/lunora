@@ -402,6 +402,25 @@ refused with `GLOBAL_TRANSACTION_UNSUPPORTED` rather than written statement by s
 **Migration:** wrap the driver you pass in a function, and give `.global()` stores a
 pool (or a postgres.js client) rather than one connection.
 
+### `@lunora/runtime`: hand-written clients follow the schema's jurisdiction
+
+`createShardClient`, a hand-written `createWorker` / `createLunoraHandler`,
+`createDynamicShardRegistry`, `createScheduler`, `ctx.containers` and the queue
+capture sink now default to the jurisdiction the schema declares with
+`.jurisdiction("…")`. They used to default to the un-pinned namespace, so on a pinned
+app a hand-written client reached different Durable Objects than the generated worker.
+An explicit `jurisdiction` still wins, and `jurisdiction: false` keeps the un-pinned
+namespace.
+
+Only an app that declares a jurisdiction **and** has such a client without a
+`jurisdiction` option is affected. Rows those clients wrote before the upgrade stay in
+the un-pinned objects and are not visible through the new default.
+
+**Migration:** pass `jurisdiction: false` to keep addressing the un-pinned namespace,
+or copy the rows across with your own code, then drop the option. Lunora has no tool
+that moves shard rows between the two. The full text is in
+[Hand-written clients](/docs/concepts/data-residency#hand-written-clients).
+
 ## Recommended (non-breaking) follow-ups
 
 - **Enforce ephemeral WS admin tokens.** The worker can now reject the raw

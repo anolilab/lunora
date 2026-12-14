@@ -146,6 +146,9 @@ exactly like an end-user RPC.
     check your worker's `authorizeShard` does.
 </Callout>
 
+If your schema declares `.jurisdiction("eu")`, the client is pinned to it without an option, so it reaches the same objects as the worker. Pass
+`jurisdiction: false` to keep addressing the un-pinned namespace. See [Hand-written clients](/docs/concepts/data-residency#hand-written-clients).
+
 ## Dev proxy: two silent failures
 
 If Vite serves your app and proxies `/_lunora` to a separately-running worker, two
