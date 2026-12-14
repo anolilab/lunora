@@ -108,7 +108,7 @@ cannot tell a deployed Worker from a local one by anything but these variables.
 
 <Callout type="info">
     A deployment that must never skip the pin should say so: set `WORKER_ENV=production` on it (a non-development marker wins over any stray development one),
-    or `LUNORA_JURISDICTION_STRICT=1`, which turns the fallback off outright.
+    or declare `LUNORA_JURISDICTION_STRICT=1` in the `vars` of the config you deploy, which turns the fallback off outright.
 </Callout>
 
 | How the app runs                                              | Environment                                                                                                                                                 | Behaviour                                                 |
@@ -132,11 +132,16 @@ and no other environment variable that says otherwise also captures outgoing mai
 The line is logged once per isolate, not once per process: a worker and a container lifecycle handler run in separate isolates, so each logs it once.
 
 If your wrangler config has a `secrets` block, wrangler keeps only the keys from a dev-vars file that are a `var` or listed in `secrets.required`, and drops the rest.
-That applies to `WORKER_ENV` and to `LUNORA_JURISDICTION_STRICT` alike, so the file value never reaches the worker unless the key is declared. Declare it in `vars`
-of a wrangler config that only local development uses, never in the config you deploy. Do not list a development marker in `secrets.required` of a config you
-deploy: `lunora env push` never uploads a development marker, so the deployment would lack a secret wrangler requires, and wrangler would refuse to deploy. The
-startup helper says so instead of reporting that it added the marker. `lunora dev` is not affected, since it passes the marker as a dev-only binding, so prefer it
-when one config serves both.
+That applies to both variables, so a value in the file reaches the worker only when its key is declared. The two are declared in different places:
+
+- **`WORKER_ENV=development` (the development marker) belongs in local configuration only.** Declare it in `vars` of a wrangler config that only local development
+  uses, never in the config you deploy. Do not list it in `secrets.required` of a config you deploy: `lunora env push` never uploads a development marker, so the
+  deployment would lack a secret wrangler requires, and wrangler would refuse to deploy. The startup helper reports a marker that wrangler would drop, whether it
+  found the marker in the file or was about to add it, instead of reporting that it added it. `lunora dev` is not affected, since it passes the marker as a dev-only
+  binding, so prefer it when one config serves both.
+- **`LUNORA_JURISDICTION_STRICT=1` is not a development marker, and it belongs in the config you deploy** when a deployment must never skip the pin. Declare it in
+  `vars` of that config (a plain var, not a secret), where it takes effect without any dev-vars file. Put it in a local configuration or `.dev.vars` too, if you
+  want development to be strict.
 
 **If you worked around this yourself**, remove the workaround when you adopt the
 fallback. Code that replaces `namespace.jurisdiction()` with a function returning the
