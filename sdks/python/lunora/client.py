@@ -971,6 +971,10 @@ class LunoraClient:
         if topic is None:
             if unsubscribe is not None:
                 self._write_owed_unsubscribe(attachment, unsubscribe)
+                # Its sender call may have replaced the socket or dropped what ``frame`` subscribes.
+                with self._lock:
+                    if attachment.generation != self._attach_generation or not self._frame_still_wanted(frame):
+                        return False
             attachment.send(frame)
             return True
         try:
@@ -1000,6 +1004,7 @@ class LunoraClient:
             while True:
                 later = None
                 owed = None
+                unsubscribe = None
                 with self._lock:
                     if attachment.draining != me:
                         return
@@ -1016,11 +1021,21 @@ class LunoraClient:
                     if later["type"] == "whisper_subscribe" and self._owed_whisper_leaves:
                         # A leave that raised earlier in this queue may hold the slot this join needs.
                         owed = next(iter(self._owed_whisper_leaves))
+                    elif later["type"] in ("subscribe", "shape_subscribe") and self._owed_unsubscribes:
+                        # Likewise an unsubscribe that raised earlier, for the subscription this one needs.
+                        unsubscribe = self._owed_unsubscribes.pop(next(iter(self._owed_unsubscribes)))
                 if owed is not None:
                     self._write_owed_leave(owed, attachment)
                     with self._lock:
                         if attachment.generation != self._attach_generation:
                             return
+                if unsubscribe is not None:
+                    self._write_owed_unsubscribe(attachment, unsubscribe)
+                    with self._lock:
+                        if attachment.generation != self._attach_generation:
+                            return
+                        if not self._frame_still_wanted(later):
+                            continue
                 try:
                     attachment.send(later)
                 except Exception as error:

@@ -1025,6 +1025,46 @@ class TestSocketSessionBehaviour(unittest.TestCase):
 
         self.assertEqual([frame["type"] for frame in written], ["unsubscribe", "whisper"])
 
+    def test_an_owed_unsubscribe_whose_write_replaces_the_socket_keeps_the_frame_off_it(self):
+        written: list = []
+        closes: list = []
+        replace: list = []
+
+        def on_write(client: LunoraClient, frame: dict) -> None:
+            if frame == build_whisper_unsubscribe_frame("cursors") and closes:
+                closes.pop()()
+            elif frame["type"] == "unsubscribe" and replace:
+                replace.pop()
+                client.attach_socket(lambda _frame: None)
+
+        client = self._owing_client(written, leave_failures=2, on_write=on_write)
+        closes.append(client.subscribe("messages:list", {}, lambda _value: None))
+        self._raise_once(client, written, lambda frame: frame["type"] == "unsubscribe")
+        client.whisper("typing", "hi")
+        replace.append(True)
+        del written[:]
+
+        self.assertFalse(client.whisper("typing", "again"), "the whisper was not written")
+        self.assertEqual([frame["type"] for frame in written], ["unsubscribe"])
+
+    def test_a_drain_writes_an_owed_unsubscribe_before_a_queued_subscribe(self):
+        written: list = []
+        closes: list = []
+
+        def on_write(client: LunoraClient, frame: dict) -> None:
+            if frame == build_whisper_unsubscribe_frame("cursors") and closes:
+                closes.pop()()
+                client.subscribe("messages:other", {}, lambda _value: None)
+
+        client = self._owing_client(written, leave_failures=2, on_write=on_write)
+        closes.append(client.subscribe("messages:list", {}, lambda _value: None))
+        self._raise_once(client, written, lambda frame: frame["type"] == "unsubscribe")
+        del written[:]
+
+        client.whisper("typing", "hi")
+
+        self.assertEqual([frame["type"] for frame in written], ["whisper_unsubscribe", "whisper", "unsubscribe", "unsubscribe", "subscribe"])
+
     def test_a_resend_queued_behind_an_owed_leave_keeps_its_slot_past_its_ack_deadline(self):
         written: list = []
         held: list = []
