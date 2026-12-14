@@ -50,18 +50,36 @@ const DEV_WORKER_ENV_VALUE = "development";
  */
 const isDevelopmentMarker = (key: string, value: string): boolean => key === DEV_WORKER_ENV_VAR && DEV_ENVIRONMENT_PATTERN.test(value.trim());
 
+/** What the active wrangler scope (an `env.<name>` block, else the top level) says about the local env. */
+interface WranglerScopeFacts {
+    /** The scope declares `WORKER_ENV` in its `vars`. */
+    declaresMarker: boolean;
+    /** The scope has a `secrets` block that would drop a file-sourced `WORKER_ENV`: it is neither in `vars` nor in `secrets.required`. */
+    secretsFilterDropsMarker: boolean;
+}
+
 /**
- * The `vars` block of whichever wrangler config the project has, for the active wrangler environment
- * (`vars` is not inherited by an `env.<name>` block), or `{}` (none, or unparseable).
+ * What the wrangler config says about `WORKER_ENV` for one scope. `vars` is not inherited by an `env.<name>` block,
+ * so a named environment is judged by its own block and the top level by itself. A project with no (or an unparseable)
+ * config says nothing.
  */
-const wranglerVariables = (projectRoot: string, environment: string | undefined): Record<string, unknown> => {
+const wranglerScopeFacts = (projectRoot: string, environment: string | undefined): WranglerScopeFacts => {
     const wranglerPath = findWranglerFile(projectRoot);
 
     if (wranglerPath === undefined) {
-        return {};
+        return { declaresMarker: false, secretsFilterDropsMarker: false };
     }
 
-    return activeScope(readWranglerJsonc<WranglerConfig>(wranglerPath).parsed, environment).vars ?? {};
+    const scope = activeScope(readWranglerJsonc<WranglerConfig>(wranglerPath).parsed, environment);
+    const declaresMarker = DEV_WORKER_ENV_VAR in (scope.vars ?? {});
+    const required = Array.isArray(scope.secrets?.required) ? scope.secrets.required : [];
+
+    // Wrangler keeps a key loaded from a dev-vars file only if the scope has no `secrets` block, or the key is a
+    // `var` or listed in `secrets.required`; anything else in the file never reaches the worker.
+    return {
+        declaresMarker,
+        secretsFilterDropsMarker: scope.secrets !== undefined && scope.secrets !== null && !declaresMarker && !required.includes(DEV_WORKER_ENV_VAR),
+    };
 };
 
 /**
@@ -94,10 +112,33 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
         return;
     }
 
-    if (
-        parseDevVariableEntries(content).some((entry) => entry.key === DEV_WORKER_ENV_VAR) ||
-        DEV_WORKER_ENV_VAR in wranglerVariables(projectRoot, environment)
-    ) {
+    const active = wranglerScopeFacts(projectRoot, environment);
+
+    if (parseDevVariableEntries(content).some((entry) => entry.key === DEV_WORKER_ENV_VAR) || active.declaresMarker) {
+        return;
+    }
+
+    // The base `.dev.vars` is shared with every run, named or not. A named run that falls back to it must not write a
+    // marker there when the base config sets `WORKER_ENV` itself: a later base run would read the file's value instead
+    // of the one the developer configured (the file wins over `vars`), possibly turning a production setting into
+    // development.
+    if (environment !== undefined && file === DEV_VARS_FILE && wranglerScopeFacts(projectRoot, undefined).declaresMarker) {
+        info(
+            `left ${DEV_WORKER_ENV_VAR} out of ${file}: the base wrangler config sets it, and ${file} is shared with runs that do not use the "${environment}" environment. ` +
+                `Declare it in the "${environment}" environment's \`vars\` to choose its value.`,
+        );
+
+        return;
+    }
+
+    // A `secrets` block makes wrangler drop file-sourced keys it does not list, so a marker written to the file would
+    // never reach the worker. Say so instead of reporting success.
+    if (active.secretsFilterDropsMarker) {
+        info(
+            `${DEV_WORKER_ENV_VAR} was not added to ${file}: the active wrangler config has a \`secrets\` block, which drops keys from ${file} that are not in \`vars\` or \`secrets.required\`. ` +
+                `Declare ${DEV_WORKER_ENV_VAR} there (or run \`lunora dev\`, which passes it as a dev-only binding) so the dev worker runs in development mode.`,
+        );
+
         return;
     }
 

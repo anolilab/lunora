@@ -99,6 +99,76 @@ describe("ensureDevWorkerEnv", () => {
         expect(read(".dev.vars.staging")).toMatch(MARKER);
     });
 
+    describe("the base `.dev.vars` shared with runs that use no named environment", () => {
+        it("is not given a marker by a named run when the base config sets WORKER_ENV itself", () => {
+            expect.assertions(3);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ env: { staging: { vars: {} } }, name: "x", vars: { WORKER_ENV: "production" } }));
+
+            ensureDevWorkerEnv(root, info);
+
+            expect(read(".dev.vars")).not.toMatch(/WORKER_ENV/u);
+            expect(info).toHaveBeenCalledTimes(1);
+            expect(info).toHaveBeenCalledWith(expect.stringContaining("shared with runs that do not use"));
+        });
+
+        it("is still topped up by a named run when the base config does not set WORKER_ENV", () => {
+            expect.assertions(1);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ env: { staging: { vars: {} } }, name: "x", vars: { OTHER: "1" } }));
+
+            ensureDevWorkerEnv(root, info);
+
+            expect(read(".dev.vars")).toMatch(MARKER);
+        });
+    });
+
+    describe("a wrangler `secrets` block, which drops file-sourced keys it does not list", () => {
+        it.each([
+            ["a top-level secrets block with no list", { name: "x", secrets: { required: ["LUNORA_ADMIN_TOKEN"] } }],
+            ["an empty secrets block", { name: "x", secrets: {} }],
+        ])("does not claim to add the marker under %s, and says how to declare it", (_name, config) => {
+            expect.assertions(3);
+
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify(config));
+
+            ensureDevWorkerEnv(root, info);
+
+            expect(read(".dev.vars")).not.toMatch(/WORKER_ENV/u);
+            expect(info).toHaveBeenCalledTimes(1);
+            expect(info).toHaveBeenCalledWith(expect.stringContaining("`secrets` block"));
+        });
+
+        it("writes the marker when the secrets block lists it", () => {
+            expect.assertions(1);
+
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "x", secrets: { required: ["LUNORA_ADMIN_TOKEN", "WORKER_ENV"] } }));
+
+            ensureDevWorkerEnv(root, info);
+
+            expect(read(".dev.vars")).toMatch(MARKER);
+        });
+
+        it("judges a named environment by its own secrets block", () => {
+            expect.assertions(2);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+            writeFileSync(join(root, ".dev.vars.staging"), "LUNORA_ADMIN_TOKEN=def\n");
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ env: { staging: { secrets: { required: ["LUNORA_ADMIN_TOKEN"] } } }, name: "x" }));
+
+            ensureDevWorkerEnv(root, info);
+
+            expect(read(".dev.vars.staging")).not.toMatch(/WORKER_ENV/u);
+            expect(info).toHaveBeenCalledWith(expect.stringContaining("`secrets` block"));
+        });
+    });
+
     it("does nothing when there is no dev-vars file at all", () => {
         expect.assertions(1);
 

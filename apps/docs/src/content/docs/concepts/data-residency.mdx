@@ -125,6 +125,11 @@ skip off, so an unpinnable namespace throws in development too. Use it to catch 
 pin that cannot be honoured early, or when your workerd implements jurisdictions
 and you want a regression to be loud.
 
+If your wrangler config has a `secrets` block, wrangler keeps only the keys from a dev-vars file that are a `var` or listed in `secrets.required`, and drops the rest.
+That applies to `WORKER_ENV` and to `LUNORA_JURISDICTION_STRICT` alike: declare the one you rely on in `vars` or `secrets.required`, or the file value never
+reaches the worker. The startup helper says so instead of reporting that it added the marker. `lunora dev` is not affected, since it passes the marker as a
+dev-only binding.
+
 **If you worked around this yourself**, remove the workaround when you adopt the
 fallback. Code that replaces `namespace.jurisdiction()` with a function returning the
 same namespace hides the error the fallback and strict mode both look for, so strict
