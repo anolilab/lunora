@@ -88,9 +88,9 @@ const readExampleMarkers = (projectRoot: string): ReturnType<typeof readDevVaria
 };
 
 /**
- * What the app declares about its secrets for `environment`, a wrangler environment name, or the top level when absent. Only an
- * explicit `--env` selects one: the deploy, the local files it records minted values in and the commands it runs all follow `--env`,
- * so reading `CLOUDFLARE_ENV` here alone would check one Worker and write to another.
+ * What the app declares about its secrets for `environment`, a wrangler environment name, or the top level when absent. The caller
+ * passes the environment its command resolved (the `--env` flag, else `CLOUDFLARE_ENV`), so this never reads the variable itself:
+ * a second reading could disagree with the one the command already acted on.
  */
 const readAppSecretDeclarations = (options: { environment?: string; projectRoot: string }): AppSecretDeclarations => {
     const markers = readExampleMarkers(options.projectRoot);
