@@ -128,7 +128,9 @@ authorized on each message and takes none; a reconnect resets them), which every
 receives. Joins past the 64-topic membership limit are dropped without an error. A listener that
 joins a topic after this socket's `NOT_IMPLEMENTED` refusal of it is handed that refusal too;
 `TOO_MANY_WHISPER_TOPICS` reaches only the listeners registered when it arrives. A topic's
-callbacks go when its registration does.
+callbacks go when its registration does: an unsubscribe waits for a refusal another thread is
+already handing it, so none reaches it once the unsubscribe has returned, and an `on_error` may
+unsubscribe its own registration.
 
 A topic's join waits for a leave of it that is still being written, so a room opened as the
 previous one on its topic closes can return before its join goes out. Until that join is
