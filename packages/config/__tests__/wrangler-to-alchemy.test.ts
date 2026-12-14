@@ -475,6 +475,21 @@ describe("wranglerToAlchemy", () => {
             expect(source).toContain(String.raw`// "Plain\nthrow new Error('class')"`);
         });
 
+        // JSON leaves U+2028 and U+2029 raw, and JavaScript ends a `//` comment at either of them.
+        it("escapes the line separators JSON leaves raw, so a name cannot end its comment", () => {
+            expect.assertions(3);
+
+            const { source } = wranglerToAlchemy({
+                ...BASE,
+                durable_objects: { bindings: [{ class_name: "Plain\u2028throw new Error('class')", name: "PLAIN" }] },
+                workflows: [{ binding: "FLOW", class_name: "Flow", name: "x\u2029throw new Error('workflow')" }],
+            });
+
+            expect(source).not.toMatch(/[\u2028\u2029]/u);
+            expect(source).toContain(String.raw`// "Plain\u2028throw new Error('class')"`);
+            expect(source).toContain(String.raw`// Workflow "x\u2029throw new Error('workflow')"`);
+        });
+
         it("quotes a setting that is not the number or boolean it should be", () => {
             expect.assertions(3);
 

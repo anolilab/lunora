@@ -492,6 +492,20 @@ const unrecordableMintError = (cwd: string, environment: string | undefined, min
 };
 
 /**
+ * Wrangler would deploy to the environment `CLOUDFLARE_ENV` names, but every check here, and the file a minted secret is recorded in,
+ * follows `--env`: say so rather than check one Worker and write for another.
+ */
+const warnAmbientEnvironment = (options: DeployCommandOptions): void => {
+    const ambient = process.env["CLOUDFLARE_ENV"];
+
+    if (options.env === undefined && ambient !== undefined && ambient !== "") {
+        options.logger.warn(
+            `CLOUDFLARE_ENV=${ambient} is set but this deploy has no --env, so the secrets gate checks the top-level Worker. Pass --env ${ambient} to check that environment.`,
+        );
+    }
+};
+
+/**
  * Before a live deploy, detect required secrets that are NOT yet set on the
  * target worker and resolve them. INTERACTIVE: offer to generate + push the
  * mintable secrets (`AUTH_SECRET`, `LUNORA_ADMIN_TOKEN`, …) in place and flag
@@ -511,6 +525,8 @@ const offerMissingSecrets = async (cwd: string, options: DeployCommandOptions, i
     if (options.dryRun === true || options.isolatedPreview === true) {
         return {};
     }
+
+    warnAmbientEnvironment(options);
 
     // A host with no secret store (celld) takes its secrets as `vars`, so the check
     // is against the projection's `vars`, not a remote list.
