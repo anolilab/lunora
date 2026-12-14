@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { requiredSecrets, resolveDeployDriver } from "@lunora/config";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { offerMissingSecrets, warnDevVariablesNotPushed } from "../../src/commands/deploy/secrets";
 import type { Logger } from "../../src/util/logger";
@@ -191,6 +191,39 @@ describe("secrets gate and the app's own declarations", () => {
             interactive,
             resolveDeployDriver("cloudflare"),
         );
+
+    // The gate and the file a minted secret is recorded in follow `--env`; wrangler would also follow the variable.
+    it("warns when CLOUDFLARE_ENV is set but the deploy has no --env", async () => {
+        expect.assertions(2);
+
+        vi.stubEnv("CLOUDFLARE_ENV", "production");
+
+        const warnings: string[] = [];
+
+        try {
+            await offerMissingSecrets(
+                root,
+                { logger: { ...logger, warn: (message) => warnings.push(message) }, secretLister: () => Promise.resolve({ names: core, ok: true }) },
+                false,
+                resolveDeployDriver("cloudflare"),
+            );
+            await offerMissingSecrets(
+                root,
+                {
+                    env: "production",
+                    logger: { ...logger, warn: (message) => warnings.push(message) },
+                    secretLister: () => Promise.resolve({ names: core, ok: true }),
+                },
+                false,
+                resolveDeployDriver("cloudflare"),
+            );
+        } finally {
+            vi.unstubAllEnvs();
+        }
+
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toContain("Pass --env production");
+    });
 
     it("refuses a deploy whose target lacks a secrets.required name", async () => {
         expect.assertions(2);

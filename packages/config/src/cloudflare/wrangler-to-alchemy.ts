@@ -122,9 +122,11 @@ interface AlchemyTranslation {
 /**
  * JSON-encode for embedding in emitted source. Every config value that reaches the program goes through here, comments included:
  * `wrangler.jsonc` is data from whoever last edited it, so a value is never spliced in raw, where a newline or a quote could end a
- * comment or a string and start code.
+ * comment or a string and start code. U+2028 and U+2029 are escaped on top of JSON's own rules: JSON leaves them raw, and
+ * JavaScript ends a `//` comment at either.
  */
-const literal = (value: unknown): string => JSON.stringify(value);
+const literal = (value: unknown): string =>
+    (JSON.stringify(value) as string | undefined)?.replaceAll("\u2028", String.raw`\u2028`).replaceAll("\u2029", String.raw`\u2029`) ?? "undefined";
 
 /**
  * Whether a binding name can be emitted as a bare object key / identifier.
