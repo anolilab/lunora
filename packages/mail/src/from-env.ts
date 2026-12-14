@@ -143,10 +143,12 @@ const createCaptureSink = (env: MailEnv, rootShard: string = DEFAULT_ROOT_SHARD,
                 return { id: "uncaptured" };
             }
 
-            // Outside the best-effort catch: a jurisdiction that contradicts the
-            // app's, or a binding that cannot be pinned, is a residency
-            // misconfiguration, and the send must fail rather than report a
-            // success-shaped id for mail that was never recorded.
+            // Outside the best-effort catch, on purpose. A jurisdiction that contradicts the app's, or a binding
+            // that cannot be pinned in a deployed Worker, is a residency misconfiguration: the send must fail
+            // rather than report a success-shaped id for mail that was never recorded. The one case that does not
+            // fail is a development runtime that cannot pin at all (workerd): `applyJurisdiction` then returns the
+            // un-pinned namespace and logs one line (see `shared/jurisdiction-pin.ts`), so captured mail is
+            // recorded there instead.
             const shard = applyJurisdiction(binding, jurisdiction, env);
 
             // Best-effort: a send must never fail for lack of somewhere to record.

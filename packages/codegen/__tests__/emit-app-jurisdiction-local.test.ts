@@ -108,7 +108,7 @@ describe("the generated worker of an app that declares a jurisdiction, on a runt
     });
 
     it("serves un-pinned in development, with one logged line", async () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const { defineApp } = await load(emitApp({ ...baseOptions, jurisdiction: "eu" }));
         const log: string[] = [];
@@ -119,7 +119,9 @@ describe("the generated worker of an app that declares a jurisdiction, on a runt
 
         const response = await app.fetch(request(), env, context);
 
-        expect(response.status).toBeLessThan(500);
+        // The shard answered the dispatch and the worker returned its result: a client error would not do.
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ result: null });
         expect(log).toContain("shard");
         expect(warn).toHaveBeenCalledTimes(1);
     });
@@ -142,7 +144,7 @@ describe("the generated worker of an app that declares a jurisdiction, on a runt
     });
 
     it("is unchanged for an app that declares none: the namespace is never asked to pin", async () => {
-        expect.assertions(2);
+        expect.assertions(4);
 
         const { defineApp } = await load(emitApp({ ...baseOptions }));
         const log: string[] = [];
@@ -152,7 +154,10 @@ describe("the generated worker of an app that declares a jurisdiction, on a runt
 
         const response = await app.fetch(request(), { LUNORA_ADMIN_TOKEN: "admin", WORKER_ENV: "production" }, context);
 
-        expect(response.status).toBeLessThan(500);
+        expect(response.status).toBe(200);
+        // The shard handled the request, so a 200 from somewhere else (a route that never dispatched) would not pass.
+        expect(log).toContain("shard");
         expect(warn).not.toHaveBeenCalled();
+        await expect(response.json()).resolves.toStrictEqual({ result: null });
     });
 });

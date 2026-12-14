@@ -3324,13 +3324,18 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     // or fail). It is also recorded for the call sites downstream that have no `env`.
     recordRuntimeEnvironment(options.env);
 
+    // A worker that was given no `env` is judged strict, as `WorkerOptions.env` says. Passing `undefined` would let the pin
+    // fall back to the isolate's record, so a worker built earlier in the same isolate with a development `env` could
+    // make this one skip a pin it was never told it may skip. An empty `env` names no environment, which is strict.
+    const pinEnvironment = options.env ?? {};
+
     // Whether the shard pin was skipped (the local runtime cannot pin): then nothing is pinned, so placement hints apply.
     let shardPinSkipped = false;
 
-    const shardDO = pinNamespace(options.shardDO, options.jurisdiction, options.env, "shard", () => {
+    const shardDO = pinNamespace(options.shardDO, options.jurisdiction, pinEnvironment, "shard", () => {
         shardPinSkipped = true;
     });
-    const schedulerDO = options.schedulerDO === undefined ? undefined : pinNamespace(options.schedulerDO, options.jurisdiction, options.env, "scheduler");
+    const schedulerDO = options.schedulerDO === undefined ? undefined : pinNamespace(options.schedulerDO, options.jurisdiction, pinEnvironment, "scheduler");
     // Each voice agent is its own `VoiceSessionDO` namespace, and its thread
     // transcript lives in that object's storage — it needs the same pin.
     const voiceAgents =
@@ -3339,7 +3344,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
             : Object.fromEntries(
                   Object.entries(options.voiceAgents).map(([name, namespace]) => [
                       name,
-                      pinNamespace(namespace, options.jurisdiction, options.env, `voice agent ${name}`),
+                      pinNamespace(namespace, options.jurisdiction, pinEnvironment, `voice agent ${name}`),
                   ]),
               );
 
@@ -3515,7 +3520,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     const adminRevocations =
         options.adminRevocations === undefined
             ? undefined
-            : createAdminRevocations(pinNamespace(options.adminRevocations, options.jurisdiction, options.env, "admin revocations"), effectiveAdminToken);
+            : createAdminRevocations(pinNamespace(options.adminRevocations, options.jurisdiction, pinEnvironment, "admin revocations"), effectiveAdminToken);
 
     const adminTokenVerifier = createAdminTokenVerifier({
         listNames: async () => {

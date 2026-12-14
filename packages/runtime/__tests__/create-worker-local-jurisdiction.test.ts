@@ -298,6 +298,22 @@ describe("several workers in one isolate", () => {
         resetJurisdictionPinState();
     });
 
+    it("judges a worker given no `env` as strict, never by an earlier worker's development record", () => {
+        expect.assertions(3);
+
+        const log: string[] = [];
+
+        // An earlier worker in the same isolate was told it is in development and falls back, as it should.
+        const development = createWorker({ env: { WORKER_ENV: "development" }, jurisdiction: "eu", shardDO: localRuntimeNamespace("first", log) });
+
+        // A later one was told nothing: `WorkerOptions.env` says its pin is then strict, whatever the isolate recorded.
+        expect(development).toBeDefined();
+        expect(() => createWorker({ jurisdiction: "eu", shardDO: localRuntimeNamespace("second", log) })).toThrow(WORKERD_ERROR);
+        expect(() =>
+            createWorker({ jurisdiction: "eu", schedulerDO: localRuntimeNamespace("scheduler", log), shardDO: pinningNamespace("shard", log, []) }),
+        ).toThrow(WORKERD_ERROR);
+    });
+
     it("never lets a later development worker relax the policy of an earlier deployed one", () => {
         expect.assertions(3);
 

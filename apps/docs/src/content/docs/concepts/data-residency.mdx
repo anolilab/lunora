@@ -115,7 +115,7 @@ cannot tell a deployed Worker from a local one by anything but these variables.
 | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
 | `lunora dev`                                                  | `--var WORKER_ENV:development`                                                                                                                              | skips the pin, logs once                                  |
 | Vite or Rspack dev server                                     | `WORKER_ENV=development` written at startup to the dev-vars file the worker reads (`.dev.vars`, or `.dev.vars.<env>` when a wrangler environment is active) | skips the pin, logs once                                  |
-| Vitest workers pool (`@cloudflare/vitest-plugin`)             | none until you set one: add `"vars": { "WORKER_ENV": "test" }` to its wrangler config                                                                       | throws until you set it, then skips the pin and logs once |
+| Vitest workers pool (`@cloudflare/vitest-plugin`)             | none until you set one: add `"vars": { "WORKER_ENV": "test" }` to a wrangler config that only the workers pool uses (see below)                             | throws until you set it, then skips the pin and logs once |
 | `lunoraTest` (`@lunora/testing`) and other in-memory tests    | no Durable Object namespace is involved                                                                                                                     | nothing to pin, nothing logged                            |
 | `lunora prepare` / `lunora deploy` smoke check                | loads the generated modules; does not build the worker                                                                                                      | nothing to pin                                            |
 | `lunora deploy`, `lunora preview deploy`, any deployed Worker | no development variable                                                                                                                                     | pins, or throws if it cannot                              |
@@ -124,6 +124,10 @@ Set `LUNORA_JURISDICTION_STRICT=1` (a var, or in `.dev.vars`) to turn the local
 skip off, so an unpinnable namespace throws in development too. Use it to catch a
 pin that cannot be honoured early, or when your workerd implements jurisdictions
 and you want a regression to be loud.
+
+**Keep the test marker out of the config you deploy.** Put `WORKER_ENV=test` in a wrangler config that only the workers pool reads, for example a
+`wrangler.test.jsonc` passed to `cloudflareTest({ wrangler: { configPath: "./wrangler.test.jsonc" } })`. A deployed Worker that carries a development marker
+and no other environment variable that says otherwise also captures outgoing mail instead of delivering it, besides being eligible for the local fallback.
 
 If your wrangler config has a `secrets` block, wrangler keeps only the keys from a dev-vars file that are a `var` or listed in `secrets.required`, and drops the rest.
 That applies to `WORKER_ENV` and to `LUNORA_JURISDICTION_STRICT` alike: declare the one you rely on in `vars` or `secrets.required`, or the file value never
