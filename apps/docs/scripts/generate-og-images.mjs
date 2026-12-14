@@ -1,11 +1,9 @@
 /**
  * Renders every generated social card to `public/og/**.png` before `vite build`.
  *
- * This runs in Node rather than in the Worker on purpose. satori >= 0.33 lays
- * text out with HarfBuzz, whose emscripten loader compiles wasm from bytes at
- * runtime, which workerd forbids; the last release that ran there (0.32) has an
- * SVG escaping advisory (GHSA-wx4j-mvgx-mqwp). Every card's input is known at
- * build time, so the images ship as static assets instead.
+ * This runs in Node rather than in the Worker on purpose. Every card's input is
+ * known at build time, so the images ship as static assets and the Worker skips
+ * both the render CPU and the wasm engines `@lunora/og` would add to it.
  *
  * Run with `node --experimental-strip-types`: the page data and the path helper
  * are imported from the app's own TypeScript so the cards and the `og:image`
