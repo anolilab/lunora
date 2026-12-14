@@ -685,6 +685,8 @@ class Client(
                     for (topic in whisperTopics.keys.toList()) {
                         // A sender that detaches or re-attaches during a write supersedes this attach.
                         if (generation != attachGeneration) return handle
+                        // A sender that closed this room during an earlier rejoin has left it on this socket already.
+                        if (topic !in whisperTopics) continue
                         whisperJoinAttempts[topic] = Any()
                         sender(buildWhisperSubscribeFrame(topic))
                     }

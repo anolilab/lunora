@@ -943,6 +943,32 @@ private fun failedRejoinKeepsAReattachOfTheSameSender() {
 }
 
 /**
+ * A sender that closes a later room while an earlier one is rejoined has left that room: the attach must not join it
+ * again on the socket it was just left on, nor keep a join attempt for it.
+ */
+private fun roomClosedDuringAnEarlierRejoinIsNotRejoined() {
+    val client = Client("https://app.example")
+    val frames = mutableListOf<String>()
+
+    client.whisperSubscribe("first") { }
+    val closeSecond = client.whisperSubscribe("second") { }
+
+    client.attachSocket { frame ->
+        if (frame["type"] != "connect") frames.add("${frame["type"]} ${frame["topic"]}")
+        if (frame["type"] == "whisper_subscribe" && frame["topic"] == "first") closeSecond()
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    val attempts = Client::class.java.getDeclaredField("whisperJoinAttempts").apply { isAccessible = true }.get(client) as Map<String, Any>
+
+    check(
+        frames == listOf("whisper_subscribe first", "whisper_unsubscribe second"),
+        "a room closed during an earlier rejoin must not be rejoined, got $frames",
+    )
+    check("second" !in attempts, "a closed room must hold no join attempt, got ${attempts.keys}")
+}
+
+/**
  * A join that hands over a refusal and then throws, with another listener left on the topic, is retried by an
  * enclosing sender callback before the held refusal is applied. The retry gets its own verdict: the failed attempt's
  * reaches neither its listeners nor a later one.
@@ -2335,6 +2361,7 @@ fun main() {
     refusalReachesNoRoomAnEarlierHandlerClosed()
     refusalQueuedDuringAFailedAttachIsNotReplayed()
     failedRejoinKeepsAReattachOfTheSameSender()
+    roomClosedDuringAnEarlierRejoinIsNotRejoined()
     failedJoinRefusalReachesNoRetry()
     rpcRequestBodies()
     rpcResponses()
