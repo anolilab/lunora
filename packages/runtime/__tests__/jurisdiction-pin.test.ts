@@ -105,6 +105,17 @@ describe("pinToJurisdiction", () => {
             expect(warn).not.toHaveBeenCalled();
         });
 
+        it.each([
+            ["the JSON number 1", 1],
+            ["the JSON boolean true", true],
+        ])("propagates the error in development when strict mode is %s from wrangler `vars`", (_name, value) => {
+            expect.assertions(1);
+
+            const env = { WORKER_ENV: "development", [JURISDICTION_STRICT_VAR]: value };
+
+            expect(() => pinToJurisdiction(throwingNamespace(), "eu", { ...label, env })).toThrow(WORKERD_ERROR);
+        });
+
         it("skips the pin in development when strict mode is explicitly off", () => {
             expect.assertions(1);
 

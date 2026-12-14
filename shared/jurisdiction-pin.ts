@@ -81,9 +81,15 @@ interface PinSlots {
 
 const slot = globalThis as unknown as PinSlots;
 
+/**
+ * `LUNORA_JURISDICTION_STRICT` as a string (`"1"`, `"true"`, …, the shared flag spellings) or as the JSON `1` / `true`
+ * a wrangler `vars` block can hold: a strict flag that is ignored would let a pin fall back silently.
+ */
+const isStrictFlag = (value: unknown): boolean => value === true || value === 1 || isEnvEnabled(value);
+
 const describeEnvironment = (env: unknown): RuntimeEnvironment => ({
     development: isDevelopmentEnvironment(env),
-    strict: isEnvEnabled((env as Record<string, unknown> | null | undefined)?.[JURISDICTION_STRICT_VAR]),
+    strict: isStrictFlag((env as Record<string, unknown> | null | undefined)?.[JURISDICTION_STRICT_VAR]),
 });
 
 /**
