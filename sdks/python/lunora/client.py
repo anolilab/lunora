@@ -963,9 +963,7 @@ class LunoraClient:
         try:
             while True:
                 with self._lock:
-                    if attachment.draining != threading.get_ident():
-                        return
-                    if not attachment.queued or attachment.generation != self._attach_generation:
+                    if attachment.draining != threading.get_ident() or not attachment.queued or attachment.generation != self._attach_generation:
                         return
                     later = attachment.queued.pop(0)
                 try:

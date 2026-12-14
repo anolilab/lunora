@@ -1663,8 +1663,7 @@ module Lunora
       unless topic
         if waited
           current, wanted = @mutex.synchronize { [@attach_generation == attachment.generation, frame_still_wanted?(frame)] }
-          return false unless current
-          return false unless wanted
+          return false unless current && wanted
         end
         attachment.sender.call(frame)
         return true
