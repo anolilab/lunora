@@ -918,6 +918,43 @@ class TestSocketSession < Minitest::Test
     assert_equal [true], held, "the old stream's frame does not answer a replay never sent"
   end
 
+  def test_a_queued_unsubscribe_that_raises_is_sent_before_the_next_frame
+    written = []
+    closes = []
+    raised = false
+    # The second leave raises during subscribe, so the leave is still owed when the whisper goes out.
+    client = owing_client(written, leave_failures: 2, on_write: lambda do |_owner, frame|
+      if frame == Lunora.build_whisper_unsubscribe_frame("cursors") && !closes.empty?
+        closes.pop.call
+      elsif frame["type"] == "unsubscribe" && !raised
+        raised = true
+        raise IOError, "unsubscribe failed"
+      end
+    end)
+    closes << client.subscribe("messages:list", {}, ->(_value) {})
+    client.whisper("typing", "hi")
+    written.clear
+
+    client.whisper("typing", "again")
+
+    assert_equal(%w[unsubscribe whisper], written.map { |frame| frame["type"] })
+  end
+
+  def test_a_resend_queued_behind_an_owed_leave_keeps_its_slot_past_its_ack_deadline
+    written = []
+    held = []
+    client = owing_client(written, on_write: lambda do |owner, frame|
+      next unless frame == Lunora.build_whisper_unsubscribe_frame("cursors")
+
+      owner.resend_subscriptions
+      owner.retry_due_subscriptions(Lunora.monotonic_now + 3600)
+      held << owner.instance_variable_get(:@resubscribe_slots).key?(owner.instance_variable_get(:@subscriptions).keys.first)
+    end)
+    client.subscribe("messages:list", {}, ->(_value) {})
+
+    assert_equal [true], held, "a replay not yet sent has no answer to wait for"
+  end
+
   def test_a_queued_shape_subscribe_that_raises_reaches_its_error_callback
     written = []
     errors = []

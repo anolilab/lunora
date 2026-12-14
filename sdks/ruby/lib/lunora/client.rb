@@ -506,6 +506,9 @@ module Lunora
       # Topics whose join may have reached the attached socket's shard and whose leave raised.
       # Each frame sent on that socket sends the oldest one first; see +write_frame+.
       @owed_whisper_leaves = Set.new
+      # Id => query or shape unsubscribe that raised while queued behind an owed whisper leave. Its
+      # close had returned, so each frame sent on the socket sends the oldest one first.
+      @owed_unsubscribes = {}
       @next_listener_id = 0
       @mutex = Mutex.new
     end
@@ -544,6 +547,7 @@ module Lunora
         @whisper_memberships.clear
         # The server dropped the old socket's memberships with it.
         @owed_whisper_leaves.clear
+        @owed_unsubscribes.clear
         @socket_generation = @credential_generation
         [@attach_generation,
          Lunora.build_connect_frame(@client_id, context, token: @session_token, caps: [Delta::PAGE_DELTA_CAPABILITY])]
@@ -585,6 +589,7 @@ module Lunora
         clear_resubscribes
         @whisper_refusals.clear
         @owed_whisper_leaves.clear
+        @owed_unsubscribes.clear
         expiry_notified_by_close?(close_code, reason)
       end
 
@@ -702,6 +707,7 @@ module Lunora
         clear_resubscribes
         discard_held_runs
         @owed_whisper_leaves.clear
+        @owed_unsubscribes.clear
         [@offline_queue.clear, @streams.slice!(0..)]
       end
 
@@ -1126,7 +1132,7 @@ module Lunora
       current = @mutex.synchronize do
         next false unless @attach_generation == generation
 
-        @resubscribe_slots.delete_if { |_id, deadline| deadline <= now }
+        expire_resubscribe_slots(now)
         true
       end
       return sent unless current
@@ -1693,6 +1699,7 @@ module Lunora
     # sent (the next socket's resend carries what still matters), or when the leave's sender call
     # dropped what +frame+ subscribes.
     def write_frame(attachment, frame)
+      unsubscribe = nil
       topic = @mutex.synchronize do
         if attachment.draining
           next :unsent if frame["type"] == "whisper"
@@ -1701,6 +1708,7 @@ module Lunora
           hold_freeze(frame)
           next :queued
         end
+        unsubscribe = @owed_unsubscribes.shift&.last if @attach_generation == attachment.generation
         owed = @owed_whisper_leaves.first if @attach_generation == attachment.generation
         if owed
           attachment.draining = Thread.current
@@ -1714,10 +1722,12 @@ module Lunora
       return true if topic == :queued
 
       unless topic
+        send_owed_unsubscribe(attachment, unsubscribe) if unsubscribe
         attachment.sender.call(frame)
         return true
       end
       begin
+        send_owed_unsubscribe(attachment, unsubscribe) if unsubscribe
         send_owed_leave(topic, attachment)
         sendable = @mutex.synchronize do
           next false unless @attach_generation == attachment.generation && frame_still_wanted?(frame)
@@ -1803,6 +1813,32 @@ module Lunora
       [entry, paced[1]] if paced && entry && paced[0].equal?(frame)
     end
 
+    def owe_unsubscribe(attachment, frame)
+      @mutex.synchronize do
+        next unless @attach_generation == attachment.generation
+        next if @subscriptions.key?(frame["id"]) || @shapes.key?(frame["id"])
+
+        @owed_unsubscribes[frame["id"]] = frame
+      end
+    end
+
+    # Owed again when it raises, at the back; its own failure is not the frame's caller's.
+    def send_owed_unsubscribe(attachment, frame)
+      attachment.sender.call(frame)
+    rescue Exception => e # rubocop:disable Lint/RescueException -- re-raised below unless a StandardError
+      @mutex.synchronize { @owed_unsubscribes[frame["id"]] ||= frame if @attach_generation == attachment.generation }
+      raise unless e.is_a?(StandardError)
+    end
+
+    # Drop the paced re-subscribe slots whose ack deadline has passed, except one whose replay still
+    # waits behind an owed whisper leave: no answer to it is late yet. Runs with the lock held.
+    def expire_resubscribe_slots(now)
+      @resubscribe_slots.each_key do |id|
+        @resubscribe_slots[id] = now + RESUBSCRIBE_ACK_TIMEOUT if @unsent_replays.include?(id)
+      end
+      @resubscribe_slots.delete_if { |_id, deadline| deadline <= now }
+    end
+
     def shape_frame_failed(attachment, frame, cause)
       handler = @mutex.synchronize { @shapes[frame["id"]]&.fetch(:on_error, nil) if @attach_generation == attachment.generation }
       return unless handler
@@ -1873,6 +1909,7 @@ module Lunora
     def queued_frame_failed(attachment, frame, cause = nil)
       kind = frame["type"]
       return shape_frame_failed(attachment, frame, cause) if kind == "shape_subscribe"
+      return owe_unsubscribe(attachment, frame) if %w[unsubscribe shape_unsubscribe].include?(kind)
 
       @mutex.synchronize do
         next unless @attach_generation == attachment.generation
