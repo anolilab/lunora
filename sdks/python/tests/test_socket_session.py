@@ -13,6 +13,7 @@ import json
 import os
 import sys
 import threading
+import time
 import traceback
 import unittest
 from functools import partial
@@ -1004,6 +1005,40 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         client.whisper("typing", "hi")
 
         self.assertEqual(held, [True], "the old stream's frame does not answer a replay never written")
+
+    def test_a_queued_unsubscribe_that_raises_is_written_before_the_next_frame(self):
+        written: list = []
+        closes: list = []
+
+        def on_write(_client: LunoraClient, frame: dict) -> None:
+            if frame == build_whisper_unsubscribe_frame("cursors") and closes:
+                closes.pop()()
+
+        # The second leave raises during subscribe, so the leave is still owed when the whisper goes out.
+        client = self._owing_client(written, leave_failures=2, on_write=on_write)
+        closes.append(client.subscribe("messages:list", {}, lambda _value: None))
+        self._raise_once(client, written, lambda frame: frame["type"] == "unsubscribe")
+        client.whisper("typing", "hi")
+        del written[:]
+
+        client.whisper("typing", "again")
+
+        self.assertEqual([frame["type"] for frame in written], ["unsubscribe", "whisper"])
+
+    def test_a_resend_queued_behind_an_owed_leave_keeps_its_slot_past_its_ack_deadline(self):
+        written: list = []
+        held: list = []
+
+        def on_write(client: LunoraClient, frame: dict) -> None:
+            if frame == build_whisper_unsubscribe_frame("cursors"):
+                client.resend_subscriptions()
+                client.retry_due_subscriptions(time.monotonic() + 3600)
+                held.append(next(iter(client._subs)) in client._resubscribe_slots)
+
+        client = self._owing_client(written, on_write=on_write)
+        client.subscribe("messages:list", {}, lambda _value: None)
+
+        self.assertEqual(held, [True], "a replay not yet written has no answer to wait for")
 
     def test_a_queued_shape_subscribe_that_raises_reaches_its_error_callback(self):
         written: list = []
