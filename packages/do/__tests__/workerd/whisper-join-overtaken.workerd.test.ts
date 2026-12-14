@@ -4,7 +4,7 @@
  * socket while the join's authorizer is still out.
  */
 import { env, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 const TOPIC = "cursors";
 
@@ -60,6 +60,17 @@ describe("whisper join overtaken by its leave (workerd)", () => {
 
         const stub = newStub();
         const socket = await open(stub);
+
+        // Releases a verdict a failed milestone left held, so the join handler does not outlive the test.
+        onTestFinished(async () => {
+            try {
+                await runInDurableObject(stub, (instance) => {
+                    instance.releaseWhisperVerdict(false);
+                });
+            } finally {
+                socket.ws.close();
+            }
+        });
 
         await runInDurableObject(stub, (instance) => {
             instance.holdWhisperVerdict();

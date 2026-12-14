@@ -498,6 +498,42 @@ describe("shardDO whisper authorization", () => {
         expect(a.closes).toHaveLength(0);
     });
 
+    it("keeps a pending join's marker for its repeat, so the first join still records the membership", async () => {
+        expect.assertions(3);
+
+        const a = new FakeSocket({ subs: {}, userId: "user-a" });
+        const verdict = Promise.withResolvers<boolean>();
+        const shard = makeAuthorizedShard([a], ["whisper:authorize"], { "whisper:authorize": () => verdict.promise });
+        const markers = (): Map<string, symbol> | undefined =>
+            (shard as unknown as { pendingWhisperJoins: WeakMap<object, Map<string, symbol>> }).pendingWhisperJoins.get(a);
+
+        const first = sendTo(shard, a, { topic: "room:r1", type: "whisper_subscribe" });
+
+        await vi.waitFor(() => {
+            if (shard.calls.length === 0) {
+                throw new Error("authorizer not reached yet");
+            }
+        });
+
+        const marker = markers()?.get("room:r1");
+        // A repeat with no leave between asks for the same membership: replacing the marker would make the
+        // first join stand down, and a room message dispatched between the two would find no membership.
+        const repeat = sendTo(shard, a, { topic: "room:r1", type: "whisper_subscribe" });
+
+        // Every continuation the repeat queued has run once the event loop turns: it is waiting on the same verdict.
+        await new Promise((resolve) => {
+            setImmediate(resolve);
+        });
+
+        expect(marker).toBeDefined();
+        expect(markers()?.get("room:r1")).toBe(marker);
+
+        verdict.resolve(true);
+        await Promise.all([first, repeat]);
+
+        expect(markers()?.has("room:r1") ?? false).toBe(false);
+    });
+
     it("releases a join's pending marker when its authorization throws", async () => {
         expect.assertions(1);
 

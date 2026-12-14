@@ -3118,9 +3118,9 @@ abstract class ShardDO {
     private readonly roomJoinBuckets = new WeakMap<ShardSocketLike, { last: number; tokens: number }>();
 
     /**
-     * The newest join per socket and topic still awaiting its authorizer. A leave is not authorized, so
-     * it can overtake that join: it clears the entry, and the join then records no membership the client
-     * has already left.
+     * The joins per socket and topic still awaiting their authorizer, as one marker until a leave. A leave
+     * is not authorized, so it can overtake them: it clears the entry, and they then record no membership
+     * the client has already left.
      */
     private readonly pendingWhisperJoins = new WeakMap<ShardSocketLike, Map<string, symbol>>();
 
@@ -9747,7 +9747,8 @@ abstract class ShardDO {
             // an app that revokes access mid-session must not also strand the
             // client subscribed to something it can no longer leave.
             if (join) {
-                const pending = Symbol(topic);
+                // A repeated join shares the pending one's marker: only a leave changes the client's intent.
+                const pending = pendingJoins.get(topic) ?? Symbol(topic);
 
                 pendingJoins.set(topic, pending);
 
