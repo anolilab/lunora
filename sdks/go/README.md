@@ -120,7 +120,13 @@ room send is authorized on each message and takes none; a reconnect resets them)
 joined topic receives. Joins past the 64-topic membership limit are dropped without an error. A
 listener that joins a topic after this socket's `NOT_IMPLEMENTED` refusal of it is handed that
 refusal too; `TOO_MANY_WHISPER_TOPICS` reaches only the listeners registered when it arrives. A
-topic's `onError` goes when its listener does.
+topic's `onError` goes when its listener does: an unsubscribe waits for a refusal another goroutine
+is already handing it, so none reaches it once the unsubscribe has returned, and an `onError` may
+unsubscribe its own listener. An unsubscribe made inside one of the client's refusal callbacks does
+not wait, so two callbacks may close each other's rooms; the other callback may still be running
+when it returns. A refusal reaches no listener once another socket has replaced the one that sent
+it. An `onError` must not wait for another goroutine that closes one of the same client's rooms:
+that close waits for the `onError` to return.
 
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (the handler returns the frame's type). Each new socket attaches (which sends `connect`

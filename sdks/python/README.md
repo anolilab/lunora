@@ -128,7 +128,14 @@ authorized on each message and takes none; a reconnect resets them), which every
 receives. Joins past the 64-topic membership limit are dropped without an error. A listener that
 joins a topic after this socket's `NOT_IMPLEMENTED` refusal of it is handed that refusal too;
 `TOO_MANY_WHISPER_TOPICS` reaches only the listeners registered when it arrives. A topic's
-callbacks go when its registration does.
+callbacks go when its registration does: an unsubscribe waits for a refusal another thread is
+already handing it, so none reaches it once the unsubscribe has returned, and an `on_error` may
+unsubscribe its own registration. An unsubscribe made inside one of the client's `on_error`
+callbacks does not wait, so two callbacks may close each other's rooms; a refusal another thread is
+handing that registration may then still be running when it returns. A refusal reaches no
+registration once another socket has replaced the one that sent it. An `on_error` must not wait for
+another thread that closes one of the same client's rooms: that close waits for the `on_error` to
+return.
 
 A topic's join waits for a leave of it that is still being written, so a room opened as the
 previous one on its topic closes can return before its join goes out. Until that join is
@@ -137,7 +144,9 @@ its topic) returns `False` instead of reaching the shard ahead of the join, whic
 A join that waited like this and then failed is logged, and the next listener on the topic
 writes it again and hears that join's own verdict, not a refusal the failed one got. A leave
 whose write raises may still have reached the shard, so the topic counts as left and the next
-listener on it writes the join again.
+listener on it writes the join again. A join whose write raises may have reached the shard too:
+the call raises without a room, and the topic's leave is written once no listener is left on it;
+if that leave raises as well, the next frame written on the same socket writes it again first.
 
 ## Optimistic updates and offline writes
 

@@ -321,6 +321,8 @@ const runRulesCheck = (options: RunRulesOptions): RunRulesResult => {
     // A path that exists but is not a readable file is not fixed by `install`, which leaves it alone.
     for (const name of status.missing) {
         const skillFile = join(cwd, AGENT_RULES_DIR, name, "SKILL.md");
+        // Relative to where the user is, as `install` reports, so the path to move works from their shell.
+        const shown = relative(invokedFrom, skillFile);
 
         let entry: ReturnType<typeof lstatSync>;
 
@@ -331,15 +333,15 @@ const runRulesCheck = (options: RunRulesOptions): RunRulesResult => {
             // A parent that is a file or cannot be read: the report below must still run.
             options.logger.warn(
                 (error as NodeJS.ErrnoException).code === "ENOTDIR"
-                    ? `${relative(cwd, skillFile)} cannot be created because a file is in the way of its directory. Move that file, then run \`lunora rules install\`.`
-                    : `${relative(cwd, skillFile)} cannot be inspected. Check that its directory is readable, then run \`lunora rules install\`.`,
+                    ? `${shown} cannot be created because a file is in the way of its directory. Move that file, then run \`lunora rules install\`.`
+                    : `${shown} cannot be inspected. Check that its directory is readable, then run \`lunora rules install\`.`,
             );
 
             continue;
         }
 
         if (entry !== undefined) {
-            options.logger.warn(`${relative(cwd, skillFile)} exists but cannot be loaded as a skill file. Move it, then run \`lunora rules install\`.`);
+            options.logger.warn(`${shown} exists but cannot be loaded as a skill file. Move it, then run \`lunora rules install\`.`);
         }
     }
 

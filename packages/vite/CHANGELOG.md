@@ -1,3 +1,7 @@
+## @lunora/vite [1.0.0-alpha.437](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.436...@lunora/vite@1.0.0-alpha.437) (2026-12-14)
+
+- fix!: close the remaining whisper refusal and join gaps (#1880)
+
 ## @lunora/vite [1.0.0-alpha.436](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.435...@lunora/vite@1.0.0-alpha.436) (2026-12-05)
 
 - fix(vite): report new lunora/ files in dev, and log a SIGTERM shutdown (#1851)

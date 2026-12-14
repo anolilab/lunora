@@ -5626,6 +5626,103 @@ describe("lunoraClient", () => {
             expect(lateErrors).not.toHaveBeenCalled();
         });
 
+        it("forgets a refused topic's refusal once its last listener leaves, though its join was never acknowledged", () => {
+            expect.assertions(2);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const leave = client.whisperSubscribe("cursors", () => undefined);
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive({
+                code: "NOT_IMPLEMENTED",
+                error: { code: "NOT_IMPLEMENTED", message: "unsupported" },
+                topic: "cursors",
+                type: "error",
+            });
+
+            const joins = (client as unknown as { whisperJoins: Map<string, Map<string, { refusal: unknown }>> }).whisperJoins;
+
+            expect(joins.get("")?.get("cursors")?.refusal).toBeDefined();
+
+            leave();
+
+            expect(joins.get("")?.get("cursors")?.refusal).toBeUndefined();
+        });
+
+        it("replays no refusal to a listener added by an onError that then changes the socket credential", async () => {
+            expect.assertions(1);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const lateErrors = vi.fn<SubscriptionErrorCallback>();
+
+            client.whisperSubscribe("cursors", () => undefined, {
+                onError: () => {
+                    client.whisperSubscribe("cursors", () => undefined, { onError: lateErrors });
+                    client.setWsToken("rotated");
+                },
+            });
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive({
+                code: "NOT_IMPLEMENTED",
+                error: { code: "NOT_IMPLEMENTED", message: "unsupported" },
+                topic: "cursors",
+                type: "error",
+            });
+            await Promise.resolve();
+
+            expect(lateErrors).not.toHaveBeenCalled();
+        });
+
+        it("replays no refusal from a torn-down socket to a listener added before its replacement answers", async () => {
+            expect.assertions(1);
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+            const lateErrors = vi.fn<SubscriptionErrorCallback>();
+
+            client.whisperSubscribe("cursors", () => undefined, { onError: () => undefined });
+
+            const socket = latestSocket();
+
+            socket.open();
+            socket.receive({
+                code: "NOT_IMPLEMENTED",
+                error: { code: "NOT_IMPLEMENTED", message: "unsupported" },
+                topic: "cursors",
+                type: "error",
+            });
+
+            // As a tab's demotion does: the connection goes without a close event, and the topic's records stay.
+            const internals = client as unknown as {
+                connections: Map<string, unknown>;
+                teardownConnection: (conn: unknown) => void;
+            };
+
+            internals.teardownConnection(internals.connections.get(""));
+            internals.connections.delete("");
+
+            client.whisperSubscribe("cursors", () => undefined, { onError: lateErrors });
+            await Promise.resolve();
+
+            expect(lateErrors).not.toHaveBeenCalled();
+        });
+
         it("hands a topic's onError no id-less error other than NOT_IMPLEMENTED", () => {
             expect.assertions(1);
 

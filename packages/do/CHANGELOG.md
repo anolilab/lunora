@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.312](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.311...@lunora/do@1.0.0-alpha.312) (2026-12-14)
+
+- fix!: close the remaining whisper refusal and join gaps (#1880)
+
 ## @lunora/do [1.0.0-alpha.311](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.310...@lunora/do@1.0.0-alpha.311) (2026-12-11)
 
 - fix!: count only files as skills, report whisper refusals (#1874)

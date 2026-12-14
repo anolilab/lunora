@@ -1577,6 +1577,7 @@ interface StudioServerOptions {
     host?: string;
     lazyFunctions?: CodegenOptions["lazyFunctions"];
     logger?: {
+        error?: (message: string) => void;
         warnOnce?: (message: string) => void;
     };
     port: number;

@@ -214,12 +214,68 @@ public final class LunoraClient {
 
     /// Topic to its listeners, oldest first. A topic is present exactly while it
     /// has a listener, and is joined with the server exactly then.
-    private var whispers: [String: [(id: Int, listener: (Any) -> Void, onError: ((LunoraSubscriptionError) -> Void)?)]] = [:]
+    private var whispers: [String: [WhisperListener]] = [:]
     /// The refusal each joined topic got, with the attachment of the socket that gave it.
     /// A later listener on the topic sends no join of its own, so it would never hear the
     /// verdict without it.
     private var whisperRefusals: [String: (attachment: Int, error: LunoraSubscriptionError)] = [:]
+    /// The id of every registered whisper listener, so a refusal checks that its listener is
+    /// still registered without scanning the topic.
+    private var liveWhisperIDs: Set<Int> = []
     private var nextListenerID = 0
+
+    /// One `whisperSubscribe` registration, with the refusal callbacks running for it.
+    private typealias WhisperListener = (
+        id: Int, listener: (Any) -> Void, onError: ((LunoraSubscriptionError) -> Void)?, refusals: WhisperRefusals
+    )
+
+    /// The refusal callbacks running for one whisper listener, on any threads. A callback is
+    /// counted inside the client's lock, never the other way round.
+    private final class WhisperRefusals {
+        private let condition = NSCondition()
+        private var running = 0
+
+        func started() {
+            condition.lock()
+            running += 1
+            condition.unlock()
+        }
+
+        func finished() {
+            condition.lock()
+            running -= 1
+            if running == 0 { condition.broadcast() }
+            condition.unlock()
+        }
+
+        /// Returns once none is running, calling `awaiting` first if one is. Called without the
+        /// client's lock.
+        func awaitIdle(_ awaiting: (() -> Void)?) {
+            condition.lock()
+            let idle = running == 0
+            condition.unlock()
+
+            if idle { return }
+
+            awaiting?()
+            condition.lock()
+            while running > 0 { condition.wait() }
+            condition.unlock()
+        }
+    }
+
+    /// Test seam, nil otherwise: runs between a whisper refusal's registration check and its
+    /// `onError`.
+    var whisperRefusalChecked: (() -> Void)?
+
+    /// Test seam, nil otherwise: runs when a whisper leave finds a refusal callback running on
+    /// its listener on another thread, just before it waits for that callback.
+    var whisperLeaveAwaitingRefusal: (() -> Void)?
+
+    /// The thread-dictionary key under which a thread counts this client's refusal callbacks
+    /// running on it. A leave made inside one does not wait for refusal callbacks on other
+    /// threads: two callbacks that each close the other's room would wait for each other.
+    private let refusalDepthKey = "dev.lunora.whisperRefusalDepth." + UUID().uuidString
 
     /// Internal rather than private: the offline-capable write path is an
     /// extension in `Submit.swift`, and a Swift extension in another file sees a
@@ -1428,12 +1484,14 @@ public final class LunoraClient {
         _ listener: @escaping (Any) -> Void,
         onError: ((LunoraSubscriptionError) -> Void)?
     ) -> LunoraUnsubscribe {
+        let refusals = WhisperRefusals()
         let (id, refusal) = withLock { () -> (Int, LunoraSubscriptionError?) in
             nextListenerID += 1
             let id = nextListenerID
             let joining = whispers[topic] == nil
 
-            whispers[topic, default: []].append((id, listener, onError))
+            whispers[topic, default: []].append((id, listener, onError, refusals))
+            liveWhisperIDs.insert(id)
 
             if joining { send?(LunoraClient.buildWhisperSubscribeFrame(topic: topic)) }
 
@@ -1450,6 +1508,7 @@ public final class LunoraClient {
 
             self.withLock {
                 self.whispers[topic]?.removeAll { $0.id == id }
+                self.liveWhisperIDs.remove(id)
 
                 // Not empty, or already gone: nothing to leave, and a second call is a no-op.
                 guard self.whispers[topic]?.isEmpty == true else { return }
@@ -1457,6 +1516,15 @@ public final class LunoraClient {
                 self.whispers.removeValue(forKey: topic)
                 self.whisperRefusals.removeValue(forKey: topic)
                 self.send?(LunoraClient.buildWhisperUnsubscribeFrame(topic: topic))
+            }
+
+            // A refusal callback another thread started before the listener was removed runs to
+            // its end before this returns, unless this leave is made inside one of this client's
+            // refusal callbacks: a callback of its own room is up its own stack, and returns only
+            // after this leave does. Waited for outside the client lock, which the callback may
+            // need.
+            if Thread.current.threadDictionary[self.refusalDepthKey] == nil {
+                refusals.awaitIdle(self.whisperLeaveAwaitingRefusal)
             }
         }
     }
@@ -1498,19 +1566,67 @@ public final class LunoraClient {
     /// later. A frame from a socket a newer attach or a detach has replaced reaches nobody and is
     /// not kept: the listeners registered now belong to the replacement (`readUnder` is the
     /// attachment it was read under, nil for the attached socket's). No other id-less error is a
-    /// whisper verdict. Caller holds the lock.
+    /// whisper verdict. Each handler runs only if its listener is still registered when its turn
+    /// comes, since an earlier handler may have removed it. Caller holds the lock.
     private func whisperRefusedLocked(topic: Any?, error: LunoraSubscriptionError, readUnder: Int?) -> [(LunoraSubscriptionError) -> Void] {
         guard readUnder == nil || readUnder == socketAttachment else { return [] }
 
         if error.code == "TOO_MANY_WHISPER_TOPICS" {
-            return whispers.values.flatMap { $0.compactMap { $0.onError } }
+            return whispers.values.flatMap(whisperOnErrorsWhileListening)
         }
 
         guard error.code == "NOT_IMPLEMENTED", let topic = topic as? String, let listeners = whispers[topic] else { return [] }
 
         whisperRefusals[topic] = (socketAttachment, error)
 
-        return listeners.compactMap { $0.onError }
+        return whisperOnErrorsWhileListening(listeners)
+    }
+
+    /// Wraps each listener's `onError` so it runs only while that listener is still registered
+    /// and the socket attached now is the one it was selected under: once a newer attach has
+    /// replaced that socket, its replacement rejoins every surviving listener and answers for
+    /// itself. The check takes the lock, so call the results without it. The callback is counted
+    /// under the same hold of the lock as the check, and a leave waits for the count after
+    /// removing the listener, so no thread can leave in between and return first. Caller holds
+    /// the lock.
+    private func whisperOnErrorsWhileListening(_ listeners: [WhisperListener]) -> [(LunoraSubscriptionError) -> Void] {
+        let attachment = socketAttachment
+
+        return listeners.compactMap { entry in
+            guard let onError = entry.onError else { return nil }
+
+            return { [weak self] error in
+                guard let self else { return }
+
+                let current = self.withLock { () -> Bool in
+                    guard self.liveWhisperIDs.contains(entry.id), self.socketAttachment == attachment else { return false }
+
+                    entry.refusals.started()
+
+                    return true
+                }
+
+                guard current else { return }
+
+                let key = self.refusalDepthKey
+                let depth = Thread.current.threadDictionary[key] as? Int
+
+                Thread.current.threadDictionary[key] = (depth ?? 0) + 1
+
+                defer {
+                    if let depth {
+                        Thread.current.threadDictionary[key] = depth
+                    } else {
+                        Thread.current.threadDictionary.removeObject(forKey: key)
+                    }
+
+                    entry.refusals.finished()
+                }
+
+                self.whisperRefusalChecked?()
+                onError(error)
+            }
+        }
     }
 
     // MARK: - Inbound frames

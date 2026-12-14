@@ -43,6 +43,8 @@ interface Env {
     SYNC: DurableObjectNamespace<TestSyncDO>;
 }
 
+const WHISPER_AUTHORIZER = "whisper:authorize";
+
 class ConcreteShard extends ShardDO {
     public constructor(
         state: ShardDOState,
@@ -55,6 +57,10 @@ class ConcreteShard extends ShardDO {
     public override async handleRpc(functionPath: string, args: Record<string, unknown>): Promise<unknown> {
         this.outer.lastRpcCall = { args, functionPath };
 
+        if (functionPath === WHISPER_AUTHORIZER && this.outer.whisperVerdict !== undefined) {
+            return this.outer.whisperVerdict.promise;
+        }
+
         if (this.outer.rpcError !== undefined) {
             throw this.outer.rpcError;
         }
@@ -65,6 +71,21 @@ class ConcreteShard extends ShardDO {
     public override broadcastDelta(delta: MutationDelta): void {
         super["broadcastDelta"](delta);
     }
+
+    /** The sockets joined to `topic`, read through the shard's own membership check. */
+    public whisperMembers(sockets: WebSocket[], topic: string): number {
+        return sockets.filter((ws) => this["isWhisperMember"](ws, topic)).length;
+    }
+
+    /** Whether a join of `topic` still awaits its authorizer on some socket. */
+    public whisperJoinPending(sockets: WebSocket[], topic: string): boolean {
+        return sockets.some((ws) => this["pendingWhisperJoins"].get(ws)?.has(topic) === true);
+    }
+
+    // Only while a test holds a verdict: every other test on this binding joins whisper topics unauthorized.
+    protected override lifecycleHookPaths(event: "connect" | "disconnect" | "init" | "reactor" | "whisper"): ReadonlyArray<string> {
+        return event === "whisper" && this.outer.whisperVerdict !== undefined ? [WHISPER_AUTHORIZER] : super.lifecycleHookPaths(event);
+    }
 }
 
 class TestShardDO extends DurableObject<Env> {
@@ -73,6 +94,9 @@ class TestShardDO extends DurableObject<Env> {
     public rpcResult: unknown = { ok: true };
 
     public lastRpcCall: { args: Record<string, unknown>; functionPath: string } | undefined;
+
+    /** Set to hold every whisper join's authorizer until the test resolves it. */
+    public whisperVerdict: PromiseWithResolvers<boolean> | undefined;
 
     private readonly shard: ConcreteShard;
 
@@ -108,6 +132,22 @@ class TestShardDO extends DurableObject<Env> {
 
     public broadcast(delta: MutationDelta): void {
         this.shard.broadcastDelta(delta);
+    }
+
+    public holdWhisperVerdict(): void {
+        this.whisperVerdict = Promise.withResolvers<boolean>();
+    }
+
+    public releaseWhisperVerdict(allowed: boolean): void {
+        this.whisperVerdict?.resolve(allowed);
+    }
+
+    public whisperMembers(topic: string): number {
+        return this.shard.whisperMembers(this.ctx.getWebSockets(), topic);
+    }
+
+    public whisperJoinPending(topic: string): boolean {
+        return this.shard.whisperJoinPending(this.ctx.getWebSockets(), topic);
     }
 }
 

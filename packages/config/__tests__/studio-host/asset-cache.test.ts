@@ -73,12 +73,15 @@ describe("applyStudioAssetCache", () => {
 });
 
 describe("sendStudioDocument", () => {
-    it("sends the token-bearing document uncacheable and without an ETag", () => {
+    it("sends the token-bearing document uncacheable and without an ETag", async () => {
         expect.assertions(3);
 
         const { end, headers, response } = makeResponse();
+        const document = Promise.resolve("<!doctype html>");
 
-        sendStudioDocument(response, "<!doctype html>");
+        sendStudioDocument(response, document);
+        // The send was chained on the document first, so it has run once this await resumes.
+        await document;
 
         expect(response.statusCode).toBe(200);
         // `no-store`, not `no-cache`: the document carries the admin token, so it
@@ -86,6 +89,20 @@ describe("sendStudioDocument", () => {
         // token-bearing document would be its own bug.
         expect(headers()).toStrictEqual({ "Cache-Control": "no-store", "Content-Type": "text/html; charset=utf-8" });
         expect(end).toHaveBeenCalledWith("<!doctype html>");
+    });
+
+    it("answers a document that failed to render with a 500 and no body", async () => {
+        expect.assertions(3);
+
+        const { end, headers, response } = makeResponse();
+        const document = Promise.reject(new Error("render failed"));
+
+        sendStudioDocument(response, document);
+        await document.catch(() => undefined);
+
+        expect(response.statusCode).toBe(500);
+        expect(headers()).toStrictEqual({});
+        expect(end).toHaveBeenCalledWith();
     });
 });
 

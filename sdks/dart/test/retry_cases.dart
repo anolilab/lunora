@@ -321,3 +321,57 @@ void caseSubscriptionRetryKeptByASettledThatCutsOffARun() {
   client.handleFrame('{"cursor":14,"epoch":"e1","id":"sub_1","type":"resume"}');
   check(client.nextSubscriptionRetryAt != null, 'a resume a frozen subscription ignores must keep the retry');
 }
+
+/// A due retry whose query an owed whisper leave's sender cancels is not sent: the unsubscribe went
+/// out, and a subscribe after it would reopen a query the client no longer tracks.
+void caseSubscriptionRetryCancelledByAnOwedLeaveIsNotSent() {
+  final retry = _retryGoldens();
+  final client = LunoraClient(url: 'https://app.example');
+  final sent = <Map<String, Object?>>[];
+  final failures = <String, int>{'whisper_subscribe': 1, 'whisper_unsubscribe': 1};
+  LunoraUnsubscribe? unsubscribe;
+
+  client.attachSocket((frame) {
+    sent.add(frame);
+
+    final type = frame['type']! as String;
+
+    if ((failures[type] ?? 0) > 0) {
+      failures[type] = failures[type]! - 1;
+      throw StateError('$type failed');
+    }
+
+    if (type == 'whisper_unsubscribe') {
+      unsubscribe?.call();
+    }
+  });
+  unsubscribe = client.subscribe('messages:list', args: <String, Object?>{'channel': 'general'});
+  client
+    ..handleFrame(jsonEncode(retry['seedFrame']))
+    ..handleFrame(jsonEncode(retry['hintFrame']));
+
+  final due = client.nextSubscriptionRetryAt;
+
+  try {
+    // The join and its leave throw, so the leave is owed to the next frame: the retry.
+    client.whisperSubscribe('cursors', (_) {});
+  } on StateError {
+    // Expected.
+  }
+
+  sent.clear();
+
+  if (due == null) {
+    check(false, 'the golden hint must schedule a retry');
+
+    return;
+  }
+
+  client.retryDueSubscriptions(nowMs: due);
+
+  equals(
+    canonical(sent.map((frame) => frame['type']).toList()),
+    canonical(<Object?>['whisper_unsubscribe', 'unsubscribe']),
+    'no subscribe follows the unsubscribe',
+  );
+}
