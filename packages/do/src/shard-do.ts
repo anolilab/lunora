@@ -9751,13 +9751,20 @@ abstract class ShardDO {
 
                 pendingJoins.set(topic, pending);
 
-                const allowed = await this.authorizeWhisper(ws, topic, "subscribe");
+                let allowed: boolean;
                 // A later join or leave of this topic overtook the verdict: it holds the client's
                 // current intent, so this join is answered but records nothing.
-                const overtaken = pendingJoins.get(topic) !== pending;
+                let overtaken: boolean;
 
-                if (!overtaken) {
-                    pendingJoins.delete(topic);
+                try {
+                    allowed = await this.authorizeWhisper(ws, topic, "subscribe");
+                } finally {
+                    // Released whether the authorizer answered or threw, so a socket's failed joins do not pile up.
+                    overtaken = pendingJoins.get(topic) !== pending;
+
+                    if (!overtaken) {
+                        pendingJoins.delete(topic);
+                    }
                 }
 
                 if (!allowed || overtaken) {

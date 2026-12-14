@@ -405,6 +405,21 @@ class AuthorizedShard extends ShardDO {
     }
 }
 
+/** An authorized shard whose first whisper authorization throws rather than answering. */
+class ThrowingAuthorizedShard extends AuthorizedShard {
+    private failed = false;
+
+    protected override lifecycleHookPaths(event: string): ReadonlyArray<string> {
+        if (event === "whisper" && !this.failed) {
+            this.failed = true;
+
+            throw new Error("authorizer manifest unavailable");
+        }
+
+        return super.lifecycleHookPaths(event);
+    }
+}
+
 const makeAuthorizedShard = (
     sockets: FakeSocket[],
     paths: string[],
@@ -481,6 +496,22 @@ describe("shardDO whisper authorization", () => {
         // The join is still answered, so the client's pending count settles, but the room never had `a`.
         expect(a.frames).toStrictEqual([{ topic: "room:r1", type: "whisper_subscribed" }]);
         expect(a.closes).toHaveLength(0);
+    });
+
+    it("releases a join's pending marker when its authorization throws", async () => {
+        expect.assertions(1);
+
+        const a = new FakeSocket({ subs: {}, userId: "user-a" });
+        const shard = new ThrowingAuthorizedShard(
+            { acceptWebSocket() {}, getWebSockets: () => [a], storage: { sql: {} } } as unknown as ShardDOState,
+            ["whisper:authorize"],
+            { "whisper:authorize": () => true },
+        );
+
+        await sendTo(shard, a, { topic: "room:r1", type: "whisper_subscribe" }).catch(() => undefined);
+
+        // One marker per failed join would otherwise stay for the socket's life.
+        expect((shard as unknown as { pendingWhisperJoins: WeakMap<object, Map<string, symbol>> }).pendingWhisperJoins.get(a)?.size ?? 0).toBe(0);
     });
 
     it("passes the topic, action and verified identity to the authorizer", async () => {
