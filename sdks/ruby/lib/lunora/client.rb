@@ -314,7 +314,8 @@ module Lunora
     # One topic's membership on one attached socket. +joined+ is the last frame sent for it
     # (true for a join); a join that raises sets it to nil, since the join may have reached the
     # shard first, so the sender then sends whichever frame the listeners left ask for, and a
-    # leave that raises clears it for the same reason. One sender at a time: a change made
+    # leave that raises clears it for the same reason (after an unknown join, leaving the topic
+    # in the client's owed leaves). One sender at a time: a change made
     # while +writing+ is set only marks the topic, and that sender sends it once its own frame
     # returns. +failed+ stops it repeating a join the socket refused until a listener change
     # asks for it again.
@@ -475,6 +476,11 @@ module Lunora
       # Topic => the WhisperMembership its frames have on the attached socket. See
       # +sync_whisper_topic+.
       @whisper_memberships = {}
+      # Topics whose join may have reached the attached socket's shard and whose leave raised.
+      # The next frame sent on that socket sends each leave first; see +write_frame+.
+      @owed_whisper_leaves = Set.new
+      # Set while owed leaves are sent, so the frames they send do not send them again.
+      @writing_owed_leaves = false
       @next_listener_id = 0
       @mutex = Mutex.new
     end
@@ -511,6 +517,8 @@ module Lunora
         @whisper_refusals.clear
         # Nothing is joined on the new socket yet: the rejoins below join every topic.
         @whisper_memberships.clear
+        # The server dropped the old socket's memberships with it.
+        @owed_whisper_leaves.clear
         @socket_generation = @credential_generation
         [@attach_generation,
          Lunora.build_connect_frame(@client_id, context, token: @session_token, caps: [Delta::PAGE_DELTA_CAPABILITY])]
@@ -523,7 +531,7 @@ module Lunora
         # sender is not installed, so a detach the connect sender made stays in force.
         next nil unless @attach_generation == generation
 
-        @send = sender
+        @send = ->(frame) { write_frame(sender, generation, frame) }
         @was_ever_connected = true
         # A topic joined while connect was in flight is in this snapshot or sends
         # its own join, because @send is set in the same critical section.
@@ -550,6 +558,7 @@ module Lunora
         @pending_retries.clear
         clear_resubscribes
         @whisper_refusals.clear
+        @owed_whisper_leaves.clear
         expiry_notified_by_close?(close_code, reason)
       end
 
@@ -662,6 +671,7 @@ module Lunora
         @pending_retries.clear
         clear_resubscribes
         discard_held_runs
+        @owed_whisper_leaves.clear
         [@offline_queue.clear, @streams.slice!(0..)]
       end
 
@@ -1549,6 +1559,8 @@ module Lunora
             current = release_whisper_membership(topic, state) if change.nil?
             # The refusal kept for an earlier join is not this one's verdict.
             @whisper_refusals.delete(topic) if change
+            # Taken before the join is sent, which sends owed leaves ahead of itself.
+            @owed_whisper_leaves.delete(topic) if change
             change
           end
           break if joining.nil?
@@ -1616,11 +1628,50 @@ module Lunora
           leave_whisper_topic(topic, id) if id
         else
           # The leave may have reached the shard before it raised, so the topic counts as left:
-          # the next listener sends the join, and a duplicate join is harmless.
+          # the next listener sends the join, and a duplicate join is harmless. After a join that
+          # may have reached it too, the leave is owed to the socket.
+          @owed_whisper_leaves << topic if state.joined.nil? && @attach_generation == state.generation
           state.joined = false
         end
       end
       e
+    end
+
+    # Send +frame+ on the socket of attach +generation+, each owed whisper leave first. An owed
+    # leave that raises stays owed for the frame after, and +frame+ is sent anyway: its own
+    # outcome is its caller's.
+    def write_frame(sender, generation, frame)
+      owed = @mutex.synchronize do
+        next [] if @writing_owed_leaves || @attach_generation != generation
+
+        @writing_owed_leaves = !@owed_whisper_leaves.empty?
+        @owed_whisper_leaves.to_a
+      end
+      unless owed.empty?
+        begin
+          owed.each { |topic| send_owed_leave(topic, generation) }
+        ensure
+          @mutex.synchronize { @writing_owed_leaves = false }
+        end
+      end
+      sender.call(frame)
+    end
+
+    def send_owed_leave(topic, generation)
+      owed = @mutex.synchronize do
+        next false unless @owed_whisper_leaves.include?(topic) && @attach_generation == generation
+
+        @owed_whisper_leaves.delete(topic)
+        state = @whisper_memberships[topic]
+        state = @whisper_memberships[topic] = WhisperMembership.new(generation, false, false, false) if state.nil? || state.generation != generation
+        # Unknown again, so the topic's writer sends the leave, or the join a listener added since
+        # asks for, in order with every other membership frame of the topic.
+        state.joined = nil
+        true
+      end
+      sync_whisper_topic(topic, generation) if owed
+    rescue StandardError
+      nil
     end
 
     # Ends a writer's turn and returns the attach generation now. Runs with the lock held.

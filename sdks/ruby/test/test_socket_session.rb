@@ -427,6 +427,81 @@ class TestSocketSession < Minitest::Test
     assert_includes error.backtrace.first, ":#{join_line}:"
   end
 
+  # A client whose "cursors" join raised after it was sent, and whose corrective leave raised.
+  def owing_client(written, leave_failures: 1)
+    client = Lunora::Client.new("https://app.example")
+    failures = { "whisper_subscribe" => 1, "whisper_unsubscribe" => leave_failures }
+    client.attach_socket(lambda do |frame|
+      written << frame
+      next unless failures.fetch(frame["type"], 0).positive?
+
+      failures[frame["type"]] -= 1
+      raise IOError, "#{frame["type"]} failed"
+    end)
+    error = assert_raises(IOError) { client.whisper_subscribe("cursors") { |_value| nil } }
+    assert_equal "whisper_subscribe failed", error.message, "the caller hears its join's error"
+    assert_equal(%w[connect whisper_subscribe whisper_unsubscribe], written.map { |frame| frame["type"] })
+    written.clear
+    client
+  end
+
+  def test_an_owed_leave_is_sent_before_the_next_frame_on_the_socket
+    written = []
+    client = owing_client(written, leave_failures: 2)
+
+    # The owed leave raises again: it stays owed, and the frame is sent anyway.
+    assert client.whisper("typing", "first")
+    assert client.whisper("typing", "second")
+    client.whisper("typing", "third")
+
+    leave = Lunora.build_whisper_unsubscribe_frame("cursors")
+    assert_equal [leave, Lunora.build_whisper_frame("typing", "first"), leave, Lunora.build_whisper_frame("typing", "second"),
+                  Lunora.build_whisper_frame("typing", "third")], written
+  end
+
+  def test_a_join_supersedes_an_owed_leave
+    written = []
+    client = owing_client(written)
+
+    client.whisper_subscribe("cursors") { |_value| nil }
+    client.whisper("typing", "hi")
+
+    assert_equal [Lunora.build_whisper_subscribe_frame("cursors"), Lunora.build_whisper_frame("typing", "hi")], written
+  end
+
+  def test_a_join_made_while_an_owed_leave_is_sent_follows_it
+    client = Lunora::Client.new("https://app.example")
+    written = []
+    failures = { "whisper_subscribe" => 1, "whisper_unsubscribe" => 1 }
+    client.attach_socket(lambda do |frame|
+      written << frame
+      if failures.fetch(frame["type"], 0).positive?
+        failures[frame["type"]] -= 1
+        raise IOError, "#{frame["type"]} failed"
+      end
+      client.whisper_subscribe("cursors") { |_value| nil } if frame["type"] == "whisper_unsubscribe"
+    end)
+    assert_raises(IOError) { client.whisper_subscribe("cursors") { |_value| nil } }
+    written.clear
+
+    client.whisper("typing", "hi")
+
+    assert_equal [Lunora.build_whisper_unsubscribe_frame("cursors"), Lunora.build_whisper_subscribe_frame("cursors"),
+                  Lunora.build_whisper_frame("typing", "hi")], written
+  end
+
+  def test_a_new_socket_drops_the_owed_leaves
+    written = []
+    client = owing_client(written)
+    replacement = []
+
+    client.attach_socket(->(frame) { replacement << frame })
+    client.whisper("typing", "hi")
+
+    assert_equal(%w[connect whisper], replacement.map { |frame| frame["type"] })
+    assert_empty written
+  end
+
   def test_a_failed_join_is_retried_for_a_listener_that_joined_while_it_was_sent
     client = Lunora::Client.new("https://app.example")
     written = []
