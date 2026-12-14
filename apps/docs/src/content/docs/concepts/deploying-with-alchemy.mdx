@@ -53,6 +53,11 @@ dead-letter queue, or only read by a consumer, is not, so create those yourself.
 already exists: to create one fresh, add its `dimensions` and `metric` to the declaration (`wrangler.jsonc` does not
 carry them) or create it with wrangler first.
 
+Use one shape per stage. Both programs carry the same stack name and keep their state in the same `.alchemy/` folder, so running
+the resources-only program where the full one was deployed plans the Worker's deletion (and the queue consumers'), because
+the declarations are gone. To move a stage from the full program to resources only, read the plan before you approve it and
+retain what you want to keep first, as described above for handing a resource back to wrangler.
+
 **Full program.** Alchemy also deploys the Worker, through `main` as the source entry. Use this for a server-only
 app, and run the steps below first. It does not deploy sibling Workers or bind them: an app that calls
 `ctx.services` loses those bindings (`services` is in the list `lunora alchemy init` prints).

@@ -1434,7 +1434,8 @@ lunora alchemy init --out infra/alchemy.run.ts --force
 ```
 
 `init` writes `alchemy.run.ts` (or `--out`, which must stay inside the project) and
-refuses to replace an existing file without `--force`. It stops when `wrangler.jsonc` is
+refuses to replace an existing file without `--force`, and never writes through a link: a link in the output folder that
+leads outside the project, or at the file itself, is refused even with `--force`. It stops when `wrangler.jsonc` is
 missing or does not parse, and, without `--resources-only`, when it has no `main` entry.
 With `--resources-only` the program leaves out the Worker and the queue consumers and
 returns the ids `wrangler.jsonc` records (a D1 `database_id`, a KV `id`), so you paste

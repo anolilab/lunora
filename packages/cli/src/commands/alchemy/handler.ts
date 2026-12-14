@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
 
 import type { WranglerConfigShape } from "@lunora/config/cloudflare";
@@ -8,6 +8,7 @@ import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
+import isInsideDirectory from "../../util/path-containment";
 import type { AlchemyOptions } from "./index";
 
 const DEFAULT_OUTPUT = "alchemy.run.ts";
@@ -53,6 +54,17 @@ const readProjectConfig = (cwd: string, resourcesOnly: boolean): { config: Wrang
         : { config: parsed };
 };
 
+/** The deepest directory of `path` that exists, resolved through links: where a write into it would really land. */
+const realAncestor = (path: string): string => {
+    let current = path;
+
+    while (!existsSync(current)) {
+        current = dirname(current);
+    }
+
+    return realpathSync(current);
+};
+
 const runAlchemyInit = (options: AlchemyInitOptions): AlchemyInitResult => {
     const cwd = options.cwd ?? process.cwd();
     const { logger } = options;
@@ -76,7 +88,24 @@ const runAlchemyInit = (options: AlchemyInitOptions): AlchemyInitResult => {
         return { code: EXIT_CODE.USAGE };
     }
 
-    if (existsSync(target) && options.force !== true) {
+    // The path check above is lexical: a link in a parent folder would still carry the write into another project.
+    const root = realpathSync(cwd);
+
+    if (!isInsideDirectory(root, realAncestor(dirname(target)))) {
+        logger.error(`alchemy init: ${out} resolves outside the project through a link; choose a path inside it`);
+
+        return { code: EXIT_CODE.USAGE };
+    }
+
+    const existing = lstatSync(target, { throwIfNoEntry: false });
+
+    if (existing !== undefined && (existing.isSymbolicLink() || !existing.isFile())) {
+        logger.error(`alchemy init: ${out} is a link or not a regular file, so it is not replaced`);
+
+        return { code: EXIT_CODE.USAGE };
+    }
+
+    if (existing !== undefined && options.force !== true) {
         logger.error(`alchemy init: ${out} already exists. Re-run with --force to replace it, or --out to write another file.`);
 
         return { code: EXIT_CODE.USAGE };
@@ -85,7 +114,19 @@ const runAlchemyInit = (options: AlchemyInitOptions): AlchemyInitResult => {
     const { source, unsupported } = wranglerToAlchemy(read.config, { resourcesOnly });
 
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, source, "utf8");
+
+    try {
+        // `wx` fails when the file appeared since the check, so an unforced run never replaces one.
+        writeFileSync(target, source, { encoding: "utf8", flag: options.force === true ? "w" : "wx" });
+    } catch (error: unknown) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+            throw error;
+        }
+
+        logger.error(`alchemy init: ${out} was created while this ran, so it is not replaced. Re-run with --force to replace it.`);
+
+        return { code: EXIT_CODE.USAGE };
+    }
 
     logger.success(`alchemy init: wrote ${out}${resourcesOnly ? " (resources only)" : ""}`);
 

@@ -35,6 +35,7 @@ import { defineHandler } from "../../util/command";
 import { devVariablesFileFor } from "../../util/dev-variables-file";
 import type { DurableObjectBudget } from "../../util/durable-object-budget";
 import { checkDurableObjectBudget } from "../../util/durable-object-budget";
+import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { OutputFormat } from "../../util/output-format";
 import isInsideDirectory from "../../util/path-containment";
@@ -1161,6 +1162,15 @@ const runDoctorCommand = async (options: DoctorCommandOptions): Promise<DoctorRe
 
 /** `lunora doctor` handler (lazy-loaded via the command's `loader`). */
 const execute: CommandHandler<DoctorOptions> = defineHandler<DoctorOptions, DoctorData>(async ({ cwd, format, logger, options }) => {
+    // `--fix` reads and writes the bare `.dev.vars`; with `--env` the report would check one file while the fix changed another.
+    if (options.fix === true && options.env !== undefined) {
+        logger.error(
+            "doctor: --fix works on the bare .dev.vars, so it cannot be combined with --env. Run `lunora doctor --env <name>` and `lunora doctor --fix` separately.",
+        );
+
+        return { code: EXIT_CODE.USAGE };
+    }
+
     if (options.fix === true) {
         const { path } = readWrangler(cwd);
         const fixes = await applyDoctorFixes({ configPath: path, cwd, dryRun: options.dryRun === true, logger });
