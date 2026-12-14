@@ -1,5 +1,5 @@
 /**
- * The Workers entry (`workerd` / `worker` export conditions). The two `.wasm` imports become precompiled
+ * The Workers entry (`default` export condition). The two `.wasm` imports become precompiled
  * modules at bundle time, which is what lets satori and resvg start on workerd.
  */
 import resvgWasm from "@resvg/resvg-wasm/index_bg.wasm";

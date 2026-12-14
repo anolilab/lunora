@@ -5,11 +5,6 @@ import type { OgFont, OgImageOptions, OgImageResponseOptions, OgNode } from "./t
 
 type Satori = (element: never, options: SatoriOptions) => Promise<string>;
 
-interface Engines {
-    Resvg: typeof import("@resvg/resvg-wasm").Resvg;
-    satori: Satori;
-}
-
 /** What each entry hands over: a precompiled module on workerd, the file's bytes on Node. */
 interface WasmSources {
     layout: BufferSource | WebAssembly.Module;
@@ -47,8 +42,8 @@ const once = <T>(run: () => Promise<T>): (() => Promise<T>) => {
     };
 };
 
-// The test suite pins that satori reads a font from any byte view at its own offset (a pooled Node `Buffer`, a
-// slice of a bundled asset); its type only names Node's `Buffer`.
+// satori reads a font from any byte view at its own offset (a pooled Node `Buffer`, a slice of a bundled
+// asset); its type only names Node's `Buffer`.
 const toSatoriFont = (font: OgFont): Font => {
     return { ...font, data: font.data as Buffer };
 };
@@ -74,14 +69,8 @@ const createRenderer = (loadWasm: () => Promise<WasmSources>): OgRenderer => {
         return Resvg;
     });
 
-    const engines = async (): Promise<Engines> => {
-        const [satori, Resvg] = await Promise.all([satoriReady(), resvgReady()]);
-
-        return { Resvg, satori };
-    };
-
     const renderOgImage = async (element: OgNode, options: OgImageOptions): Promise<Uint8Array<ArrayBuffer>> => {
-        const { Resvg, satori } = await engines();
+        const [satori, Resvg] = await Promise.all([satoriReady(), resvgReady()]);
         const width = options.width ?? DEFAULT_WIDTH;
         const height = options.height ?? DEFAULT_HEIGHT;
 
