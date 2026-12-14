@@ -125,7 +125,8 @@ is already handing it, so none reaches it once the unsubscribe has returned, and
 unsubscribe its own listener. An unsubscribe made inside one of the client's refusal callbacks does
 not wait, so two callbacks may close each other's rooms; the other callback may still be running
 when it returns. A refusal reaches no listener once another socket has replaced the one that sent
-it.
+it. An `onError` must not wait for another goroutine that closes one of the same client's rooms:
+that close waits for the `onError` to return.
 
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (the handler returns the frame's type). Each new socket attaches (which sends `connect`

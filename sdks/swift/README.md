@@ -116,7 +116,9 @@ registered when it arrives. Leaving waits for a refusal another thread is alread
 listener, so none reaches it once the leave has returned, and an `onError` may leave its own room.
 A leave made inside one of the client's refusal callbacks does not wait, so two callbacks may close
 each other's rooms; the other callback may still be running when it returns. A refusal reaches no
-listener once another socket has replaced the one that sent it.
+listener once another socket has replaced the one that sent it. An `onError` must not wait for
+another thread that closes one of the same client's rooms: that close waits for the `onError` to
+return.
 
 `attachSocket` and the whisper paths write to the socket while holding the client's lock,
 so a sender on those paths, and any socket-library callback that fires during `send` or

@@ -133,7 +133,9 @@ already handing it, so none reaches it once the unsubscribe has returned, and an
 unsubscribe its own registration. An unsubscribe made inside one of the client's `on_error`
 callbacks does not wait, so two callbacks may close each other's rooms; a refusal another thread is
 handing that registration may then still be running when it returns. A refusal reaches no
-registration once another socket has replaced the one that sent it.
+registration once another socket has replaced the one that sent it. An `on_error` must not wait for
+another thread that closes one of the same client's rooms: that close waits for the `on_error` to
+return.
 
 A topic's join waits for a leave of it that is still being written, so a room opened as the
 previous one on its topic closes can return before its join goes out. Until that join is
