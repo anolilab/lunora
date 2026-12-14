@@ -1280,6 +1280,25 @@ describe("lunora preview", { timeout: 120_000 }, () => {
             expect(account.calls).toHaveLength(0);
         });
 
+        // `values` is a plain object, so a required name that is also an Object.prototype member would read as already supplied.
+        it("refuses a required secret named like an Object.prototype member", async () => {
+            expect.assertions(2);
+
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                PRODUCTION_WRANGLER.replace(`"vars":`, `"secrets": { "required": ["constructor"] },\n    "vars":`),
+                "utf8",
+            );
+
+            const account = fakeAccount();
+            const { logger } = silentLogger();
+
+            const result = await runPreviewCommand({ cwd: workdir, environment: CREDENTIALS, fetch: account.fetch, logger, name: "42", subcommand: "deploy" });
+
+            expect(result.error).toMatch(/requires constructor.*--secret constructor/u);
+            expect(account.calls).toHaveLength(0);
+        });
+
         it("mints a mintable secret the project declares locally, but never a provider key", async () => {
             expect.assertions(2);
 

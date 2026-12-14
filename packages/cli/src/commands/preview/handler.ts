@@ -347,6 +347,7 @@ const previewSecrets = async (
     options: PreviewCommandOptions,
 ): Promise<{ adminToken: string; error?: never; missing: string[]; values: Record<string, string> } | { error: string }> => {
     const environment = options.environment ?? process.env;
+    // Checked with `Object.hasOwn` below: a required name such as `constructor` would otherwise read as already supplied.
     const values: Record<string, string> = {};
     const seed = environment[SECRET_SEED_KEY];
     const mint = (key: string): string =>
@@ -365,17 +366,17 @@ const previewSecrets = async (
     const { fromApp, fromLocal, fromPackages, mintableKeys } = await resolveRequiredSecretKeys(cwd, undefined, options.env);
 
     for (const key of [...fromPackages, ...fromApp, ...fromLocal, ADMIN_TOKEN_KEY]) {
-        if (values[key] === undefined && (mintableKeys.has(key) || key === ADMIN_TOKEN_KEY)) {
+        if (!Object.hasOwn(values, key) && (mintableKeys.has(key) || key === ADMIN_TOKEN_KEY)) {
             values[key] = mint(key);
         }
     }
 
-    const missing = [...new Set([...fromPackages, ...fromLocal])].filter((key) => values[key] === undefined);
+    const missing = [...new Set([...fromPackages, ...fromLocal])].filter((key) => !Object.hasOwn(values, key));
     // Wrangler refuses a first deploy without the config's required secrets; say so before anything is created.
     const required = Array.isArray(config.secrets?.required)
         ? (config.secrets.required as unknown[]).filter((key): key is string => typeof key === "string")
         : [];
-    const unmet = required.filter((key) => values[key] === undefined);
+    const unmet = required.filter((key) => !Object.hasOwn(values, key));
 
     if (unmet.length > 0) {
         return { error: `the config requires ${unmet.join(", ")}, which a preview only gets when you pass ${unmet.map((key) => `--secret ${key}`).join(" ")}` };

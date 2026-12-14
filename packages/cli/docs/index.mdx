@@ -439,6 +439,7 @@ prose is not. New codes are added over time; treat an unknown one as advisory.
 | `dev-vars-missing-secret`          | warn  | `.dev.vars` has secret-looking keys left at placeholder values.                                                           |
 | `dev-vars-ok`                      | pass  | `.dev.vars` covers `.dev.vars.example` with no placeholder left.                                                          |
 | `dev-vars-placeholder`             | warn  | `.dev.vars` has non-secret keys left at placeholder values.                                                               |
+| `dev-vars-unreadable`              | warn  | `.dev.vars` exists but cannot be read, so it was not checked.                                                             |
 | `do-class-budget-full`             | warn  | The account is at the Workers Paid cap of 500 classes (warns: an account fact).                                           |
 | `do-class-budget-near`             | warn  | The account is within 10 classes of a Durable Object class cap (100 Free, 500 Paid).                                      |
 | `do-class-budget-ok`               | pass  | The account has room under the Durable Object class caps.                                                                 |

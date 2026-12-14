@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type { WranglerConfigShape } from "@lunora/config/cloudflare";
 import { findWranglerFile, readWranglerJsonc, wranglerToAlchemy } from "@lunora/config/cloudflare";
@@ -65,6 +65,12 @@ const realAncestor = (path: string): string => {
     return realpathSync(current);
 };
 
+const isWranglerConfig = (cwd: string, target: string): boolean => {
+    const wranglerPath = findWranglerFile(cwd);
+
+    return wranglerPath !== undefined && resolve(wranglerPath) === resolve(target);
+};
+
 const runAlchemyInit = (options: AlchemyInitOptions): AlchemyInitResult => {
     const cwd = options.cwd ?? process.cwd();
     const { logger } = options;
@@ -76,6 +82,13 @@ const runAlchemyInit = (options: AlchemyInitOptions): AlchemyInitResult => {
     // A program written outside the project would be read from a different working directory than the one Alchemy resolves paths against.
     if (isAbsolute(out) || outside === ".." || outside.startsWith(`..${sep}`)) {
         logger.error(`alchemy init: --out must stay inside the project, got "${out}"`);
+
+        return { code: EXIT_CODE.USAGE };
+    }
+
+    // `--force` would otherwise replace the deployment config this command just read with TypeScript.
+    if (isWranglerConfig(cwd, target)) {
+        logger.error(`alchemy init: ${out} is the wrangler config this reads, so it is not replaced; choose another --out`);
 
         return { code: EXIT_CODE.USAGE };
     }
