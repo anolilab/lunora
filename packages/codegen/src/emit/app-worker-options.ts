@@ -694,6 +694,9 @@ const buildBaseWorkerOptions = (options: ResolvedAppOptions): string[] => [
     `            aiOptInLevel: (env as Record<string, unknown>)["LUNORA_AI_OPT_IN"] as WorkerOptions["aiOptInLevel"],`,
     `            cronJobs: LUNORA_CRONS,`,
     `            functions: LUNORA_FUNCTIONS,`,
+    // A lazy registry's entries are stubs until their module loads; `explainAccess` reads the
+    // policies the module carries, so the worker needs the loader. Eager output stays unchanged.
+    ...(options.lazyFunctions === true ? [`            loadFunction,`] : []),
     // The declared `defineIdentity(...)` contract — wires the runtime trust
     // boundary so `wrapResolverWithContract` validates every resolved identity
     // against it before it becomes `ctx.auth`. Emitted only when the app declares

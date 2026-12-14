@@ -229,6 +229,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `ExplainProcedureAccessInput` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `ExposeConfig` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -749,6 +753,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `ProcedureAccessExplanation` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `ProtectPublicOptions` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -909,7 +917,15 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `RlsProcedure` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `RlsReadRegistry` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `RlsStep` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -1594,6 +1610,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `explainAccess` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `explainProcedureAccess` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -5991,6 +6011,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `ExplainProcedureAccessInput` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `ExposeConfig` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -6511,6 +6535,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `ProcedureAccessExplanation` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `ProtectPublicOptions` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -6671,7 +6699,15 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `RlsProcedure` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `RlsReadRegistry` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `RlsStep` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -7356,6 +7392,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `explainAccess` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `explainProcedureAccess` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 

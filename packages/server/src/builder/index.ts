@@ -4,6 +4,8 @@ import applyOutput from "../apply-output";
 import { admitSensitiveArgs, validateArgs } from "../functions";
 import { unionMaskColumns } from "../mask/policy-tag";
 import { PROCEDURE_META } from "../procedure-meta";
+import type { ExplainProcedureAccessInput, ProcedureAccessExplanation } from "../rls/explain-procedure";
+import { explainRlsSteps } from "../rls/explain-procedure";
 import type { RlsTag } from "../rls/policy-tag";
 import { readRlsTags } from "../rls/policy-tag";
 import type {
@@ -208,11 +210,17 @@ const makeStreamHandler =
  * request-time `rls()` path does). Flattening would let a permission registered on
  * one middleware satisfy another middleware's policy, replicating rows an
  * equivalent guarded query would deny.
+ *
+ * `explain` rides along for the `__lunora_admin__:explainAccess` op: the runtime
+ * serving it does not depend on `@lunora/server`, so it reaches the explainer
+ * through the registered function the same way it reaches the policies.
  */
-const collectRls = (middlewares: ReadonlyArray<Middleware<unknown, unknown>>): undefined | { tags: ReadonlyArray<RlsTag> } => {
+const collectRls = (
+    middlewares: ReadonlyArray<Middleware<unknown, unknown>>,
+): undefined | { explain: (input: ExplainProcedureAccessInput) => ProcedureAccessExplanation; tags: ReadonlyArray<RlsTag> } => {
     const tags = middlewares.flatMap((middleware) => readRlsTags(middleware));
 
-    return tags.length > 0 ? { tags } : undefined;
+    return tags.length > 0 ? { explain: (input: ExplainProcedureAccessInput) => explainRlsSteps(tags, input), tags } : undefined;
 };
 
 /**
