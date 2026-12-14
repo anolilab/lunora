@@ -1,4 +1,5 @@
-import { linkSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, linkSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -15,6 +16,9 @@ const MARKER = /^WORKER_ENV="?development"?$/mu;
  * (`CLOUDFLARE_ENV`), `.dev.vars.<env>` is read INSTEAD of `.dev.vars`, so a marker in `.dev.vars` alone never reaches
  * the worker, and an app that declares a jurisdiction would throw on its first pin.
  */
+/** `mkfifo` by absolute path, so nothing is looked up through PATH. */
+const MKFIFO = "/usr/bin/mkfifo";
+
 describe("ensureDevWorkerEnv", () => {
     let root: string;
     const info = vi.fn<(message: string) => void>();
@@ -145,6 +149,21 @@ describe("ensureDevWorkerEnv", () => {
             expect(info).toHaveBeenCalledWith(expect.stringContaining("`secrets` block"));
         });
 
+        it("points to a dev-only config, never to a `secrets.required` the deployment would then have to satisfy", () => {
+            expect.assertions(3);
+
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "x", secrets: { required: ["LUNORA_ADMIN_TOKEN"] } }));
+
+            ensureDevWorkerEnv(root, info);
+
+            const message = String(info.mock.calls[0]?.[0]);
+
+            expect(message).toContain("used only for local development");
+            expect(message).toContain("not the one you deploy");
+            expect(message).toContain("which would make it a secret the deployment must have");
+        });
+
         it("writes the marker when the secrets block lists it", () => {
             expect.assertions(1);
 
@@ -198,6 +217,23 @@ describe("ensureDevWorkerEnv", () => {
             ensureDevWorkerEnv(root, info);
 
             expect(read(".dev.vars.staging-2_b")).toMatch(MARKER);
+        });
+    });
+
+    describe("a dev-vars entry that is not a regular file", () => {
+        // `mkfifo` makes a named pipe, which a synchronous read blocks on for ever when nothing writes to it. Windows has none.
+        it.skipIf(process.platform === "win32" || !existsSync(MKFIFO))("never reads a named pipe, so startup cannot hang on it, and says why", () => {
+            expect.assertions(3);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+            execFileSync(MKFIFO, [join(root, ".dev.vars.staging")]);
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+
+            ensureDevWorkerEnv(root, info);
+
+            expect(info).toHaveBeenCalledTimes(1);
+            expect(info).toHaveBeenCalledWith(expect.stringContaining("not a regular file"));
+            expect(read(".dev.vars")).not.toMatch(/WORKER_ENV/u);
         });
     });
 

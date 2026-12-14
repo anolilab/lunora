@@ -92,7 +92,7 @@ const devVariablesFileName = (projectRoot: string, environment: string | undefin
 };
 
 /** What a look at the dev-vars file found. */
-type DevVariablesFileState = { kind: "changed" } | { kind: "gone" } | { kind: "linked" } | { content: string; kind: "plain" };
+type DevVariablesFileState = { kind: "changed" } | { kind: "gone" } | { kind: "irregular" } | { kind: "linked" } | { content: string; kind: "plain" };
 
 /**
  * Read the dev-vars file only if it is a regular, unlinked file, checking before and after the read that it is still the
@@ -107,6 +107,12 @@ const inspectDevVariablesFile = (path: string): DevVariablesFileState => {
 
         if (before.isSymbolicLink() || before.nlink > 1) {
             return { kind: "linked" };
+        }
+
+        // Only a regular file is ever read. A named pipe with no writer would block the synchronous read for ever, and
+        // this runs in a dev-server startup hook; a socket or device is no dev-vars file either.
+        if (!before.isFile()) {
+            return { kind: "irregular" };
         }
 
         const content = readFileSync(path, "utf8");
@@ -128,11 +134,18 @@ const inspectDevVariablesFile = (path: string): DevVariablesFileState => {
     }
 };
 
-/** Why the marker is left out of a file that could not be used, for the two states that are not "gone" or "plain". */
-const unusableMessage = (kind: "changed" | "linked", file: string): string =>
-    kind === "linked"
-        ? `left ${DEV_WORKER_ENV_VAR} out of ${file}: it is a link to another file, and adding the marker would replace the link with a copy of that file's contents.`
-        : `left ${DEV_WORKER_ENV_VAR} out of ${file}: the file changed while it was being looked at, so the marker was not written. It is added the next time the dev server starts.`;
+/** Why the marker is left out of a file that could not be used, for the states that are not "gone" or "plain". */
+const unusableMessage = (kind: "changed" | "irregular" | "linked", file: string): string => {
+    if (kind === "linked") {
+        return `left ${DEV_WORKER_ENV_VAR} out of ${file}: it is a link to another file, and adding the marker would replace the link with a copy of that file's contents.`;
+    }
+
+    if (kind === "irregular") {
+        return `left ${DEV_WORKER_ENV_VAR} out of ${file}: it is not a regular file (a named pipe, socket or device), so it was not read.`;
+    }
+
+    return `left ${DEV_WORKER_ENV_VAR} out of ${file}: the file changed while it was being looked at, so the marker was not written. It is added the next time the dev server starts.`;
+};
 
 /**
  * Why the marker should not be written to `file` for this wrangler setup, or `undefined` when it should. Each reason says
@@ -157,7 +170,8 @@ const markerBlocker = (projectRoot: string, environment: string | undefined, fil
     if (active.secretsFilterDropsMarker) {
         return (
             `${DEV_WORKER_ENV_VAR} was not added to ${file}: the active wrangler config has a \`secrets\` block, which drops keys from ${file} that are not in \`vars\` or \`secrets.required\`. ` +
-            `Declare ${DEV_WORKER_ENV_VAR} there (or run \`lunora dev\`, which passes it as a dev-only binding) so the dev worker runs in development mode.`
+            `Declare ${DEV_WORKER_ENV_VAR} in \`vars\` of a wrangler config used only for local development (not the one you deploy, and not in \`secrets.required\`, which would make it a secret the deployment must have), ` +
+            `or run \`lunora dev\`, which passes it as a dev-only binding, so the dev worker runs in development mode.`
         );
     }
 
@@ -195,7 +209,7 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
         return;
     }
 
-    if (state.kind === "linked" || state.kind === "changed") {
+    if (state.kind === "linked" || state.kind === "changed" || state.kind === "irregular") {
         info(unusableMessage(state.kind, file));
 
         return;
@@ -229,7 +243,7 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
             return;
         }
 
-        if (latest.kind === "linked" || latest.kind === "changed") {
+        if (latest.kind === "linked" || latest.kind === "changed" || latest.kind === "irregular") {
             info(unusableMessage(latest.kind, file));
 
             return;
