@@ -2,6 +2,9 @@ package dev.lunora
 
 import java.io.File
 import java.math.BigInteger
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /**
  * Protocol-conformance tests: drive the Kotlin SDK against the shared golden
@@ -880,6 +883,62 @@ private fun refusalReachesNoRoomAnEarlierHandlerClosed() {
     client.handleFrame(Json.write(mapOf("error" to mapOf("code" to "TOO_MANY_WHISPER_TOPICS", "message" to "cap reached"), "type" to "error")))
 
     check(heard.isEmpty(), "a room closed by an earlier handler must hear nothing, got $heard")
+}
+
+/** A refusal handler that closes its own room returns, and the room hears nothing later. */
+private fun refusalHandlerCanCloseItsOwnRoom() {
+    val client = Client("https://app.example")
+    val heard = mutableListOf<String?>()
+    var cursors: Client.Room? = null
+    val cap = Json.write(mapOf("error" to mapOf("code" to "TOO_MANY_WHISPER_TOPICS", "message" to "cap reached"), "type" to "error"))
+
+    client.attachSocket { }
+    cursors =
+        client.connectRoom("cursors", onError = {
+            heard.add(it.code)
+            cursors?.close()
+        }) { }
+    client.handleFrame(cap)
+    client.handleFrame(cap)
+
+    check(heard == listOf("TOO_MANY_WHISPER_TOPICS"), "a room its own handler closed must hear only that refusal, got $heard")
+}
+
+/**
+ * A room closed on another thread while its refusal is between the active check and `onError`. The close must not
+ * return before the callback has run: once it has, the caller tears down what the callback uses. The dispatcher is
+ * held at that point until the close is waiting for it, or has returned.
+ */
+private fun closeOnAnotherThreadWaitsForACheckedRefusal() {
+    val client = Client("https://app.example")
+    val checked = CountDownLatch(1)
+    val closeWaitingOrReturned = CountDownLatch(1)
+    val closeReturned = AtomicBoolean()
+    val heardAfterClose = mutableListOf<Boolean>()
+
+    client.attachSocket { }
+    val cursors = client.connectRoom("cursors", onError = { heardAfterClose.add(closeReturned.get()) }) { }
+    client.whisperRefusalChecked = {
+        checked.countDown()
+        closeWaitingOrReturned.await()
+    }
+    client.whisperLeaveAwaitingRefusal = { closeWaitingOrReturned.countDown() }
+
+    val closer =
+        thread {
+            checked.await()
+            cursors.close()
+            closeReturned.set(true)
+            closeWaitingOrReturned.countDown()
+        }
+
+    client.handleFrame(Json.write(mapOf("error" to mapOf("code" to "TOO_MANY_WHISPER_TOPICS", "message" to "cap reached"), "type" to "error")))
+    closer.join()
+
+    check(
+        heardAfterClose == listOf(false),
+        "a refusal checked before a close on another thread must run before that close returns, got (heard after close) $heardAfterClose",
+    )
 }
 
 /**
@@ -2359,6 +2418,8 @@ fun main() {
     supersededAttachStopsWritingJoins()
     heldRefusalReachesNoMembershipJoinedAfterIt()
     refusalReachesNoRoomAnEarlierHandlerClosed()
+    refusalHandlerCanCloseItsOwnRoom()
+    closeOnAnotherThreadWaitsForACheckedRefusal()
     refusalQueuedDuringAFailedAttachIsNotReplayed()
     failedRejoinKeepsAReattachOfTheSameSender()
     roomClosedDuringAnEarlierRejoinIsNotRejoined()

@@ -4,6 +4,7 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
 
 /** The single endpoint every query/mutation/action posts to. */
 const val RPC_PATH: String = "/_lunora/rpc"
@@ -626,7 +627,22 @@ class Client(
     private class WhisperListener(val onValue: (WireValue) -> Unit, val onError: ((SubscriptionError) -> Unit)?) {
         /** Cleared when it leaves its topic, by whatever path. Guarded by [lock]. */
         var active = true
+
+        /**
+         * Held while a refusal checks [active] and runs [onError]. Reentrant, so an [onError] can leave its own room.
+         * Never acquired with the client's lock held: a delivery takes that lock inside this one.
+         */
+        val refusalDelivery = ReentrantLock()
     }
+
+    /** Test seam, null otherwise: runs between a whisper refusal's `active` check and its `onError`. */
+    internal var whisperRefusalChecked: (() -> Unit)? = null
+
+    /**
+     * Test seam, null otherwise: runs when a whisper leave finds a refusal callback running on its listener on
+     * another thread, just before it waits for that callback.
+     */
+    internal var whisperLeaveAwaitingRefusal: (() -> Unit)? = null
 
     /** One token-expiry registration: its own object, so its handle removes only it. */
     private class TokenExpiredListener(val run: () -> Unit)
@@ -867,6 +883,16 @@ class Client(
             } finally {
                 applyHeldFrames()
             }
+
+            // A refusal callback another thread started before active was cleared runs to its end before this
+            // returns. Taken outside the client lock, which the callback may need; a callback leaving its own room
+            // already holds this lock, so it passes straight through.
+            if (!entry.refusalDelivery.tryLock()) {
+                whisperLeaveAwaitingRefusal?.invoke()
+                entry.refusalDelivery.lock()
+            }
+
+            entry.refusalDelivery.unlock()
         }
     }
 
@@ -1924,15 +1950,25 @@ class Client(
                 for (handler in handlers) handler(error)
 
                 for (listener in refused) {
-                    // An earlier handler may have left this listener's room: it hears nothing once its close has
-                    // returned.
-                    if (synchronized(lock) { !listener.active }) continue
+                    // An earlier handler, or another thread, may have left this listener's room: it hears nothing
+                    // once its close has returned. The check and the call share one hold of the listener's lock,
+                    // which a leave waits for after clearing active, so no thread can leave in between and return
+                    // first.
+                    listener.refusalDelivery.lock()
 
                     try {
-                        listener.onError?.invoke(error)
-                    } catch (failure: Exception) {
-                        // The cap refusal reaches every joined topic: one handler must not keep it from the rest, nor
-                        // end the read loop.
+                        if (synchronized(lock) { !listener.active }) continue
+
+                        whisperRefusalChecked?.invoke()
+
+                        try {
+                            listener.onError?.invoke(error)
+                        } catch (failure: Exception) {
+                            // The cap refusal reaches every joined topic: one handler must not keep it from the rest,
+                            // nor end the read loop.
+                        }
+                    } finally {
+                        listener.refusalDelivery.unlock()
                     }
                 }
             }
