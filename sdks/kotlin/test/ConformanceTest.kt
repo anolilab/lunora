@@ -784,6 +784,7 @@ private fun refusalReadBeforeAReattachReachesNobody() {
         Long::class.javaObjectType,
         Set::class.java,
         Map::class.java,
+        Map::class.java,
     )
 
     route.isAccessible = true
@@ -796,7 +797,7 @@ private fun refusalReadBeforeAReattachReachesNobody() {
         client.attachSocket { }
         client.attachSocket { }
         // Generation 1 is the first socket's; the second attach made it 2.
-        val refused = route.invoke(client, "cursors", SubscriptionError(code, "refused"), 1L, null, null) as List<*>
+        val refused = route.invoke(client, "cursors", SubscriptionError(code, "refused"), 1L, null, null, null) as List<*>
 
         check(refused.isEmpty(), "a replaced socket's $code must be routed to no listener, got $refused")
         client.whisperSubscribe("cursors", onError = { heard.add(it.code) }) { }
@@ -913,6 +914,72 @@ private fun refusalQueuedDuringAFailedAttachIsNotReplayed() {
 
     check(failed, "the failed rejoin must surface to the caller")
     check(lateErrors.isEmpty(), "a failed attach's refusal must not be replayed, got $lateErrors")
+}
+
+/**
+ * A sender that reattaches itself during a rejoin, then fails that rejoin, has installed a replacement: the failed
+ * attach must not take the replacement's sender with it.
+ */
+private fun failedRejoinKeepsAReattachOfTheSameSender() {
+    val client = Client("https://app.example")
+    var reattached = false
+    lateinit var socket: (Map<String, Any?>) -> Unit
+
+    client.whisperSubscribe("cursors") { }
+    socket = { frame ->
+        if (frame["type"] == "whisper_subscribe" && !reattached) {
+            reattached = true
+            client.attachSocket(sender = socket)
+
+            throw IllegalStateException("socket closed")
+        }
+    }
+
+    val failed = runCatching { client.attachSocket(sender = socket) }.isFailure
+
+    check(failed, "the failed rejoin must surface to the caller")
+    check(client.online(), "the replacement attach must stay online")
+    check(client.whisper("cursors", WireValue.Text("hi")), "the replacement must still send")
+}
+
+/**
+ * A join that hands over a refusal and then throws, with another listener left on the topic, is retried by an
+ * enclosing sender callback before the held refusal is applied. The retry gets its own verdict: the failed attempt's
+ * reaches neither its listeners nor a later one.
+ */
+private fun failedJoinRefusalReachesNoRetry() {
+    val client = Client("https://app.example")
+    val heard = mutableListOf<String>()
+    var nested = false
+    var failJoin = true
+
+    client.attachSocket { frame ->
+        if (frame["type"] != "whisper_subscribe") return@attachSocket
+
+        if (frame["topic"] == "outer" && !nested) {
+            nested = true
+            runCatching { client.whisperSubscribe("cursors", onError = { }) { } }
+            client.whisperSubscribe("cursors", onError = { heard.add("retry") }) { }
+        } else if (frame["topic"] == "cursors" && failJoin) {
+            failJoin = false
+            client.handleFrame(
+                Json.write(
+                    mapOf(
+                        "error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"),
+                        "topic" to "cursors",
+                        "type" to "error",
+                    ),
+                ),
+            )
+            client.whisperSubscribe("cursors", onError = { heard.add("other") }) { }
+
+            throw IllegalStateException("socket closed")
+        }
+    }
+    client.whisperSubscribe("outer") { }
+    client.whisperSubscribe("cursors", onError = { heard.add("late") }) { }
+
+    check(heard.isEmpty(), "a failed join's refusal must reach no retry or later listener, got $heard")
 }
 
 /** A refusal held during the old socket's join, applied after the sender re-attached, reaches nobody. */
@@ -2267,6 +2334,8 @@ fun main() {
     heldRefusalReachesNoMembershipJoinedAfterIt()
     refusalReachesNoRoomAnEarlierHandlerClosed()
     refusalQueuedDuringAFailedAttachIsNotReplayed()
+    failedRejoinKeepsAReattachOfTheSameSender()
+    failedJoinRefusalReachesNoRetry()
     rpcRequestBodies()
     rpcResponses()
     non2xxWithoutEnvelopeThrows()
