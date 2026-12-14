@@ -5627,7 +5627,7 @@ describe("lunoraClient", () => {
         });
 
         it("forgets a refused topic's refusal once its last listener leaves, though its join was never acknowledged", () => {
-            expect.assertions(1);
+            expect.assertions(2);
 
             const client = new LunoraClient({
                 fetch: vi.fn<typeof fetch>(),
@@ -5645,9 +5645,12 @@ describe("lunoraClient", () => {
                 topic: "cursors",
                 type: "error",
             });
-            leave();
 
             const joins = (client as unknown as { whisperJoins: Map<string, Map<string, { refusal: unknown }>> }).whisperJoins;
+
+            expect(joins.get("")?.get("cursors")?.refusal).toBeDefined();
+
+            leave();
 
             expect(joins.get("")?.get("cursors")?.refusal).toBeUndefined();
         });
