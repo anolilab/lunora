@@ -276,6 +276,13 @@ class LunoraClient {
   /// Query and shape unsubscribes, by id, that threw while queued behind an owed whisper leave. Their
   /// closes had returned, so each frame written on the socket writes the oldest one first.
   final Map<String, Map<String, Object?>> _owedUnsubscribes = <String, Map<String, Object?>>{};
+
+  /// When [retryDueSubscriptions] writes what is owed on a socket no frame has carried it on, on
+  /// [_retryClock].
+  int? _owedFlushAt;
+
+  /// The attached socket's writer state, which [retryDueSubscriptions] writes owed frames through.
+  _Attachment? _attachment;
   final Map<String, _Subscription> _subscriptions = <String, _Subscription>{};
 
   /// The live-query retry hint's deadline per query subscription id, in milliseconds on [_retryClock].
@@ -372,7 +379,7 @@ class LunoraClient {
       return handle;
     }
 
-    final attachment = _Attachment(sender, attachGeneration);
+    final attachment = _attachment = _Attachment(sender, attachGeneration);
 
     _send = (frame) => _writeFrame(attachment, frame);
     _socketGeneration = credential;
@@ -1097,6 +1104,10 @@ class LunoraClient {
   /// It also frees each slot of [resendSubscriptions]' pacing that has gone unanswered past its
   /// deadline, and sends (and counts) the queued re-subscribes that then fit. Those keep their
   /// resume cursor.
+  ///
+  /// Past the deadline [nextSubscriptionRetryAt] reports for them, it writes (without counting) the
+  /// unsubscribes and whisper leaves owed because their write threw, which otherwise wait for the
+  /// next frame written on the socket.
   int retryDueSubscriptions({int? nowMs}) {
     final sender = _send;
 
@@ -1106,6 +1117,12 @@ class LunoraClient {
 
     final now = nowMs ?? _retryClock.elapsedMilliseconds;
     final generation = _attachGeneration;
+    final owed = _attachment;
+
+    if (_owedFlushAt != null && _owedFlushAt! <= now && owed != null) {
+      _owedFlushAt = null;
+      _flushOwed(owed);
+    }
 
     // Built before any is sent, for the reason [resendSubscriptions] gives.
     final frames = <(String, Map<String, Object?>)>[];
@@ -1184,13 +1201,21 @@ class LunoraClient {
   /// milliseconds. A caller arms its timer for `nextSubscriptionRetryAt - retryClockMs` from now.
   int get retryClockMs => _retryClock.elapsedMilliseconds;
 
-  /// The earliest pending retry or paced re-subscribe deadline on [retryClockMs]'s clock, or null
-  /// when none is pending. A caller arms its timer for the difference to [retryClockMs], and re-arms
-  /// after each fire.
+  /// The earliest pending retry, paced re-subscribe or owed frame deadline on [retryClockMs]'s clock,
+  /// or null when none is pending. A caller arms its timer for the difference to [retryClockMs], and
+  /// re-arms after each fire.
   int? get nextSubscriptionRetryAt {
+    if (_owedUnsubscribes.isEmpty && _owedWhisperLeaves.isEmpty) {
+      _owedFlushAt = null;
+    } else {
+      // Owed frames ride ahead of the next frame written. On a socket that stays idle they go out one
+      // ack window after this is first read, so a write that keeps throwing is not retried in a loop.
+      _owedFlushAt ??= _retryClock.elapsedMilliseconds + resubscribeAckTimeoutMs;
+    }
+
     int? next;
 
-    for (final deadline in <int>[..._pendingRetries.values, ..._resubscribeSlots.values]) {
+    for (final deadline in <int>[..._pendingRetries.values, ..._resubscribeSlots.values, if (_owedFlushAt case final owedAt?) owedAt]) {
       if (next == null || deadline < next) {
         next = deadline;
       }
@@ -1454,12 +1479,17 @@ class LunoraClient {
     final generation = attachment.generation;
 
     if (generation == _attachGeneration && _owedUnsubscribes.isNotEmpty) {
+      // A re-subscribe written behind the unsubscribe is not out yet: a frame of the old stream
+      // handled meanwhile must not move its query's cursor.
+      _holdFreeze(frame);
       _writeOwedUnsubscribe(attachment, _owedUnsubscribes.remove(_owedUnsubscribes.keys.first)!);
 
       // Its sender call may have replaced the socket or dropped what [frame] subscribes.
       if (generation != _attachGeneration || !_frameStillWanted(frame)) {
         return false;
       }
+
+      _liftFreeze(frame);
     }
 
     if (generation != _attachGeneration || _owedWhisperLeaves.isEmpty) {
@@ -1505,8 +1535,6 @@ class LunoraClient {
           continue;
         }
 
-        _liftFreeze(later);
-
         if (later['type'] == 'whisper_subscribe' && _owedWhisperLeaves.isNotEmpty) {
           // A leave that threw earlier in this queue may hold the slot this join needs.
           _writeOwedLeave(_owedWhisperLeaves.first, attachment.sender, attachment.generation);
@@ -1527,6 +1555,10 @@ class LunoraClient {
           }
         }
 
+        // Only now: a frame of the old stream handled while a write above was under way must not move
+        // the cursor of a re-subscribe still waiting behind it.
+        _liftFreeze(later);
+
         try {
           attachment.sender(later);
         } on Object catch (caught) {
@@ -1537,6 +1569,35 @@ class LunoraClient {
     } finally {
       attachment.draining = false;
       attachment.queued.clear();
+    }
+  }
+
+  /// Writes every owed unsubscribe and whisper leave on [attachment]'s socket. Skipped while a drain
+  /// is under way: it writes what is owed ahead of its own frames.
+  void _flushOwed(_Attachment attachment) {
+    final generation = attachment.generation;
+
+    if (attachment.draining || generation != _attachGeneration) {
+      return;
+    }
+
+    final unsubscribes = _owedUnsubscribes.length;
+    final topics = List<String>.of(_owedWhisperLeaves);
+
+    // A frame written meanwhile queues behind these, as behind an owed leave.
+    attachment.draining = true;
+
+    try {
+      // Counted, not drained: one that throws is owed again, at the back.
+      for (var index = 0; index < unsubscribes && generation == _attachGeneration && _owedUnsubscribes.isNotEmpty; index++) {
+        _writeOwedUnsubscribe(attachment, _owedUnsubscribes.remove(_owedUnsubscribes.keys.first)!);
+      }
+
+      for (final topic in topics) {
+        _writeOwedLeave(topic, attachment.sender, generation);
+      }
+    } finally {
+      _writeQueued(attachment);
     }
   }
 

@@ -241,6 +241,11 @@ Future<void> main() async {
   await run(caseQueuedResendKeepsItsSlotPastItsAckDeadline);
   await run(caseOwedUnsubscribeThatReplacesTheSocketKeepsTheFrameOffIt);
   await run(caseDrainWritesAnOwedUnsubscribeBeforeAQueuedSubscribe);
+  await run(caseQueuedResendStaysFrozenWhileAnOwedUnsubscribeGoesAhead);
+  await run(caseResendBehindAnOwedUnsubscribeStaysFrozen);
+  await run(caseOwedUnsubscribeGoesOutAtItsRetryDeadline);
+  await run(caseOwedLeaveThatThrowsAtItsRetryDeadlineIsTriedAgain);
+  await run(caseFrameForAQueuedResendThatThrewKeepsItsSlot);
   await run(caseQueuedJoinFailureStopsAtAReplacedSocket);
   await run(caseRefusalFromAReplacedSocketReachesNobody);
   await run(caseFailedJoinIsRetriedForAListenerThatJoinedDuringIt);

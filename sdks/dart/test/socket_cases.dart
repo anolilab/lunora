@@ -1096,6 +1096,157 @@ void caseDrainWritesAnOwedUnsubscribeBeforeAQueuedSubscribe() {
   equals(written.map((frame) => frame['type']).join(','), 'whisper_unsubscribe,whisper,unsubscribe,unsubscribe,subscribe', 'the owed unsubscribe goes first');
 }
 
+/// A paced re-subscribe queued behind an owed leave stays frozen while an owed unsubscribe goes out
+/// ahead of it, so an old delta handled meanwhile cannot move its cursor past the dropped change.
+void caseQueuedResendStaysFrozenWhileAnOwedUnsubscribeGoesAhead() {
+  final testCase = objectList(fixture('ws-frames.json')['pageDeltaPoisonCases']).first;
+  final steps = objectList(testCase['steps']);
+  final later = jsonEncode(steps[1]['frame']);
+  final written = <Map<String, Object?>>[];
+  final closes = <LunoraUnsubscribe>[];
+  final seen = <Object?>[];
+  var armed = false;
+  var unsubscribes = 0;
+  // The leave throws again on both subscribes, so it is still owed when the whisper goes out.
+  final client = _owingClient(written, leaveFailures: 3, onWrite: (client, frame) {
+    if (armed && frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors') {
+      closes.removeLast()();
+      client.resendSubscriptions();
+    } else if (armed && frame['type'] == 'unsubscribe' && ++unsubscribes == 1) {
+      throw StateError('unsubscribe failed');
+    } else if (armed && frame['type'] == 'unsubscribe') {
+      client.handleFrame(later);
+    }
+  });
+
+  client
+    ..subscribe('messages:list', args: <String, Object?>{}, onData: seen.add)
+    ..handleFrame(jsonEncode(testCase['seedFrame']))
+    ..handleFrame(jsonEncode(steps[0]['frame']));
+  closes.add(client.subscribe('messages:other', args: <String, Object?>{}, onData: (_) {}));
+  armed = true;
+  seen.clear();
+  client.whisper('typing', 'hi');
+
+  equals(unsubscribes, 2, 'the unsubscribe threw in the queue and went out again ahead of the replay');
+  equals(seen.length, 0, 'the cursor stays frozen while the owed unsubscribe goes out ahead of the queued replay');
+}
+
+/// A client owing the unsubscribe of a query closed while a whisper's owed leave was written, whose
+/// queued write threw; no whisper leave is owed after it. [before] runs first, and each frame it writes
+/// needs one more leave failure, so the leave is still owed when the whisper goes out.
+LunoraClient _owingUnsubscribeClient(
+  List<Map<String, Object?>> written, {
+  int leaveFailures = 2,
+  void Function(LunoraClient)? before,
+  void Function(LunoraClient, Map<String, Object?>)? onWrite,
+}) {
+  final closes = <LunoraUnsubscribe>[];
+  var raised = false;
+  final client = _owingClient(written, leaveFailures: leaveFailures, onWrite: (client, frame) {
+    if (frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors' && closes.isNotEmpty) {
+      closes.removeLast()();
+    } else if (frame['type'] == 'unsubscribe' && !raised) {
+      raised = true;
+      throw StateError('unsubscribe failed');
+    } else {
+      onWrite?.call(client, frame);
+    }
+  });
+
+  before?.call(client);
+  closes.add(client.subscribe('messages:gone', args: <String, Object?>{}, onData: (_) {}));
+  client.whisper('typing', 'hi');
+  check(raised, 'the queued unsubscribe threw');
+  written.clear();
+
+  return client;
+}
+
+/// A paced re-subscribe written behind an owed unsubscribe stays frozen until it goes out.
+void caseResendBehindAnOwedUnsubscribeStaysFrozen() {
+  final testCase = objectList(fixture('ws-frames.json')['pageDeltaPoisonCases']).first;
+  final steps = objectList(testCase['steps']);
+  final later = jsonEncode(steps[1]['frame']);
+  final written = <Map<String, Object?>>[];
+  final seen = <Object?>[];
+  var armed = false;
+  final client = _owingUnsubscribeClient(
+    written,
+    leaveFailures: 3,
+    before: (client) => client
+      ..subscribe('messages:list', args: <String, Object?>{}, onData: seen.add)
+      ..handleFrame(jsonEncode(testCase['seedFrame']))
+      ..handleFrame(jsonEncode(steps[0]['frame'])),
+    onWrite: (client, frame) {
+      if (armed && frame['type'] == 'unsubscribe') {
+        client.handleFrame(later);
+      }
+    },
+  );
+
+  armed = true;
+  seen.clear();
+  client.resendSubscriptions();
+
+  equals(seen.length, 0, 'the cursor stays frozen until the replay is out');
+}
+
+/// An owed unsubscribe goes out at the retry deadline it reports, on a socket nothing else is written on.
+void caseOwedUnsubscribeGoesOutAtItsRetryDeadline() {
+  final written = <Map<String, Object?>>[];
+  final client = _owingUnsubscribeClient(written);
+
+  final deadline = client.nextSubscriptionRetryAt;
+  check(deadline != null, 'an owed frame has a deadline');
+  client.retryDueSubscriptions(nowMs: deadline! - 1);
+  equals(written.length, 0, 'not before it');
+  client.retryDueSubscriptions(nowMs: deadline);
+
+  equals(written.map((frame) => frame['type']).join(','), 'unsubscribe', 'the owed unsubscribe went out');
+  check(client.nextSubscriptionRetryAt == null, 'nothing is owed any more');
+}
+
+/// An owed leave that throws at its retry deadline is owed again, and goes out at the next.
+void caseOwedLeaveThatThrowsAtItsRetryDeadlineIsTriedAgain() {
+  final written = <Map<String, Object?>>[];
+  final client = _owingClient(written, leaveFailures: 2);
+
+  client.retryDueSubscriptions(nowMs: client.nextSubscriptionRetryAt);
+  equals(written.map((frame) => frame['type']).join(','), 'whisper_unsubscribe', 'the leave was tried');
+  final next = client.nextSubscriptionRetryAt;
+  check(next != null, 'it threw, so it is owed again');
+  client.retryDueSubscriptions(nowMs: next);
+
+  equals(written.map((frame) => frame['type']).join(','), 'whisper_unsubscribe,whisper_unsubscribe', 'it went out at the next');
+  check(client.nextSubscriptionRetryAt == null, 'nothing is owed any more');
+}
+
+/// A frame of the old stream does not free the slot of a queued replay whose write threw, so it does not
+/// send the replay early: it is back in line, and the slot's deadline is its retry.
+void caseFrameForAQueuedResendThatThrewKeepsItsSlot() {
+  final written = <Map<String, Object?>>[];
+  var armed = false;
+  var raised = false;
+  final client = _owingClient(written, leaveFailures: 2, onWrite: (client, frame) {
+    if (armed && frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors') {
+      client.resendSubscriptions();
+    } else if (armed && frame['type'] == 'subscribe' && !raised) {
+      raised = true;
+      throw StateError('subscribe failed');
+    }
+  })
+    ..subscribe('messages:list', args: <String, Object?>{}, onData: (_) {});
+  final id = written.firstWhere((frame) => frame['type'] == 'subscribe')['id'];
+  armed = true;
+  client.whisper('typing', 'hi');
+
+  written.clear();
+  client.handleFrame(jsonEncode(<String, Object?>{'id': id, 'type': 'ack'}));
+
+  equals(written.map((frame) => frame['type']).join(','), '', 'the replay waits for its retry deadline, not the old stream');
+}
+
 /// A queued join's failure reaches no listener once an earlier listener's onError replaced the socket.
 void caseQueuedJoinFailureStopsAtAReplacedSocket() {
   final written = <Map<String, Object?>>[];
