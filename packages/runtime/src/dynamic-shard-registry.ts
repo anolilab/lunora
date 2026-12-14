@@ -171,7 +171,7 @@ const decodeJson = async <T>(response: Response): Promise<T> =>
 const signedRegistry = (options: DynamicShardRegistryOptions & { namespace: ShardNamespaceLike }): RegistryTransport => {
     const instanceName = options.instanceName ?? SHARD_REGISTRY_DO_NAME;
     // Pin the registry DO to the configured jurisdiction (unchanged when unset).
-    const namespace = applyJurisdiction(options.namespace, options.jurisdiction);
+    const namespace = applyJurisdiction(options.namespace, options.jurisdiction, options.env);
 
     // Resolved per call, never cached: a registry is built once per isolate
     // (the generated worker memoizes its options), and workerd refuses I/O on

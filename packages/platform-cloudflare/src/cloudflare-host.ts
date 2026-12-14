@@ -33,6 +33,9 @@ import type {
 } from "@lunora/platform";
 import { clampSecretValueTtl, encryptingSecretValueHost, findSocketTagBudgetViolation } from "@lunora/platform";
 
+import type { PinJurisdiction } from "../../../shared/jurisdiction-pin";
+import { pinToJurisdiction } from "../../../shared/jurisdiction-pin";
+
 /**
  * Raw cursor returned by Cloudflare's `SqlStorage.exec` — already iterable with
  * `one()` and `toArray()`, which is exactly the contract's cursor, so the
@@ -786,8 +789,10 @@ const createShardDirectory = (namespace: DurableObjectNamespace): ShardDirectory
         get: (id, locationHint) => toStub(namespace.get(id as ReturnType<DurableObjectNamespace["idFromName"]>, toOptions(locationHint))),
         getByName: (name, locationHint) => toStub(namespace.get(namespace.idFromName(name), toOptions(locationHint))),
         idForName: (name) => namespace.idFromName(name),
+        // The local runtime cannot pin and throws "not implemented"; development skips the pin, a deployed worker rethrows.
+        // See `shared/jurisdiction-pin.ts`.
         jurisdiction: (jurisdiction: ShardJurisdiction) =>
-            createShardDirectory(namespace.jurisdiction(jurisdiction as Parameters<DurableObjectNamespace["jurisdiction"]>[0])),
+            createShardDirectory(pinToJurisdiction(namespace, jurisdiction as PinJurisdiction, { label: "@lunora/platform-cloudflare" })),
     };
 
     return directory;

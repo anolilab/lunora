@@ -1,0 +1,158 @@
+/**
+ * Pin a Durable Object namespace to a data-residency jurisdiction, once, for
+ * every package that does it.
+ *
+ * The pin is `namespace.jurisdiction("eu")`. The local runtime (workerd under
+ * `wrangler dev`, miniflare and `@cloudflare/vitest-plugin`) does not implement
+ * it and throws `Jurisdiction restrictions are not implemented in workerd.`, so
+ * without a guard an app that declares `.jurisdiction("eu")` cannot run locally
+ * at all: every shard, scheduler and registry call throws.
+ *
+ * ## The rule
+ *
+ * 1. Always attempt the real pin first. That is the feature detection: a runtime
+ *    that implements jurisdictions pins, in development as anywhere else, with no
+ *    version sniffing.
+ * 2. When the call throws that exact "not implemented in workerd" error **and** the
+ *    Worker's `env` names a development environment ({@link isDevelopmentEnvironment})
+ *    **and** strict mode is off, use the un-pinned namespace and log one line per
+ *    process saying so.
+ * 3. Every other failure rethrows. That includes the same error in a deployed
+ *    Worker, an unrelated error from a runtime that does implement the pin, and a
+ *    namespace without a `.jurisdiction()` method at all (an old `workers-types`
+ *    or a bad test double). A deployed Worker never silently runs un-pinned.
+ *
+ * "Development" is the repo's one definition (`shared/dev-environment.ts`): at
+ * least one of `CF_ENV`, `ENVIRONMENT`, `NODE_ENV`, `WORKER_ENV` is set and every
+ * one that is set names a dev or test environment. `lunora dev`, the Vite and
+ * Rspack plugins and celld set `WORKER_ENV=development`; a Worker that sets none
+ * is production, so a missing variable fails closed.
+ *
+ * Set `LUNORA_JURISDICTION_STRICT=1` to rethrow in development too, for a team
+ * that wants to catch a pin that cannot be honoured early, or that runs a workerd
+ * which does implement it and wants a regression to be loud.
+ *
+ * ## Where the environment comes from
+ *
+ * A call site passes `env` when it has one. The rest read the record
+ * {@link recordRuntimeEnvironment} keeps per isolate: `createWorker` records the
+ * Worker's `env` before it pins anything, and a Durable Object class records its
+ * own on construction. A site that has neither sees no development signal and
+ * stays strict.
+ *
+ * Like the sibling `shared/*` helpers this is inlined by each consumer's bundler,
+ * so keep it dependency-free (relative imports of other `shared/` files only). A
+ * consumer must drop `outDir`/`rootDir` from its `tsconfig.json` (TS6059).
+ */
+import { isDevelopmentEnvironment } from "./dev-environment";
+import { isEnvEnabled } from "./env-flag";
+
+/** Cloudflare Durable Object data-residency jurisdiction (widening union). */
+type PinJurisdiction = "eu" | "fedramp" | "us";
+
+/** The env var that turns the development fallback off, so an unpinnable namespace throws everywhere. */
+const JURISDICTION_STRICT_VAR = "LUNORA_JURISDICTION_STRICT";
+
+/** The message workerd's open-source build throws from `namespace.jurisdiction(...)`. */
+const UNSUPPORTED_IN_WORKERD = /Jurisdiction restrictions are not implemented in workerd/iu;
+
+interface RuntimeEnvironment {
+    /** `env` names a development environment. */
+    development: boolean;
+    /** `LUNORA_JURISDICTION_STRICT` is on. */
+    strict: boolean;
+}
+
+const ENVIRONMENT_KEY = Symbol.for("lunora:runtime-environment");
+const NOTICE_KEY = Symbol.for("lunora:jurisdiction-pin-skipped");
+
+// `Symbol.for` slots, so copies of this file inlined into separate bundles still share one record and one notice.
+const slot = globalThis as unknown as Record<symbol, RuntimeEnvironment | boolean | undefined>;
+
+const describeEnvironment = (env: unknown): RuntimeEnvironment => ({
+    development: isDevelopmentEnvironment(env),
+    strict: isEnvEnabled((env as Record<string, unknown> | null | undefined)?.[JURISDICTION_STRICT_VAR]),
+});
+
+/**
+ * Remember this isolate's environment for the call sites that have no `env` in hand.
+ * A Worker's `env` does not change within an isolate, so the latest record wins.
+ * Anything that is not an object records nothing, which leaves the isolate strict.
+ */
+const recordRuntimeEnvironment = (env: unknown): void => {
+    if (typeof env === "object" && env !== null) {
+        slot[ENVIRONMENT_KEY] = describeEnvironment(env);
+    }
+};
+
+const currentEnvironment = (env: unknown): RuntimeEnvironment =>
+    env === undefined ? ((slot[ENVIRONMENT_KEY] as RuntimeEnvironment | undefined) ?? { development: false, strict: false }) : describeEnvironment(env);
+
+interface PinOptions {
+    /** The Worker's `env`. Omit it to use the isolate's recorded environment. */
+    env?: unknown;
+    /** Who is pinning, as the package name or what the namespace is: `@lunora/scheduler`, `SHARD`. Names the warning and the error. */
+    label: string;
+}
+
+/** The namespace shape this needs: an optional `.jurisdiction()` returning the same type. */
+interface PinnableNamespace<Namespace> {
+    jurisdiction?: (jurisdiction: PinJurisdiction) => Namespace;
+}
+
+const noticeSkipped = (label: string, jurisdiction: PinJurisdiction): void => {
+    if (slot[NOTICE_KEY] === true) {
+        return;
+    }
+
+    slot[NOTICE_KEY] = true;
+
+    // eslint-disable-next-line no-console -- the one line that says the residency pin is off locally
+    console.warn(
+        `[lunora] jurisdiction("${jurisdiction}") was not applied to ${label}: the local runtime does not implement jurisdictions, so every Durable Object namespace runs un-pinned in development. A deployed Worker still pins, and fails if it cannot. Set ${JURISDICTION_STRICT_VAR}=1 to fail here instead.`,
+    );
+};
+
+/**
+ * `namespace` restricted to `jurisdiction`, or `namespace` itself when
+ * `jurisdiction` is `undefined`. See the module comment for when the pin may be
+ * skipped; it never is outside development.
+ */
+const pinToJurisdiction = <Namespace extends PinnableNamespace<Namespace>>(
+    namespace: Namespace,
+    jurisdiction: PinJurisdiction | undefined,
+    options: PinOptions,
+): Namespace => {
+    if (jurisdiction === undefined) {
+        return namespace;
+    }
+
+    if (typeof namespace.jurisdiction !== "function") {
+        throw new TypeError(
+            `${options.label}: Durable Object namespace does not support jurisdiction("${jurisdiction}") — update @cloudflare/workers-types or remove the jurisdiction option`,
+        );
+    }
+
+    try {
+        return namespace.jurisdiction(jurisdiction);
+    } catch (error) {
+        const { development, strict } = currentEnvironment(options.env);
+
+        if (!development || strict || !(error instanceof Error) || !UNSUPPORTED_IN_WORKERD.test(error.message)) {
+            throw error;
+        }
+
+        noticeSkipped(options.label, jurisdiction);
+
+        return namespace;
+    }
+};
+
+/** Forget the recorded environment and the one-time notice. Tests only. */
+const resetJurisdictionPinState = (): void => {
+    delete slot[ENVIRONMENT_KEY];
+    delete slot[NOTICE_KEY];
+};
+
+export { JURISDICTION_STRICT_VAR, pinToJurisdiction, recordRuntimeEnvironment, resetJurisdictionPinState };
+export type { PinJurisdiction, PinOptions };

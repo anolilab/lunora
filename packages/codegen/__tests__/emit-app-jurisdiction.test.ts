@@ -37,12 +37,14 @@ describe("emitApp — schema jurisdiction", () => {
     });
 
     it("pins the DO-backed auth object once the move is acknowledged", () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         const output = emitApp({ ...baseOptions, hasAuth: true, jurisdiction: "eu", jurisdictionPinsAuth: true });
         const wiring = /createDoAuthWiring\(\{[\s\S]*?\}\);/u.exec(output)?.[0] ?? "";
 
         expect(wiring.match(/jurisdiction: "eu",/gu)).toHaveLength(1);
+        // The auth wiring pins while the options are built, before the worker exists to record `env`.
+        expect(wiring).toContain("...{ env },");
     });
 
     it("keeps the DO-backed auth object where its data is until the move is acknowledged", () => {
@@ -74,5 +76,22 @@ describe("emitApp — schema jurisdiction", () => {
         expect(output).toMatch(/^import \{[^}]*\bdeclareAppJurisdiction\b[^}]*\} from "@lunora\/runtime";$/mu);
         // No schema jurisdiction: nothing declared, output unchanged.
         expect(emitApp({ ...baseOptions })).not.toContain("declareAppJurisdiction");
+    });
+
+    it("hands the worker its `env` alongside the jurisdiction, so the local runtime can tell development from a deployed worker", () => {
+        expect.assertions(3);
+
+        const output = emitApp({ ...baseOptions, jurisdiction: "eu" });
+        const lines = output.split("\n").map((line) => line.trim());
+        const envLine = lines.indexOf("...{ env },");
+
+        expect(envLine).toBeGreaterThan(-1);
+        expect(lines[envLine + 1]).toBe('jurisdiction: "eu",');
+        // No schema jurisdiction: the options carry no `env`, output unchanged.
+        expect(
+            emitApp({ ...baseOptions })
+                .split("\n")
+                .map((line) => line.trim()),
+        ).not.toContain("...{ env },");
     });
 });

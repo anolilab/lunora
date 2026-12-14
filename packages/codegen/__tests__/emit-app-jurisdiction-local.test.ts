@@ -1,0 +1,158 @@
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import type { Plugin } from "esbuild";
+import { build } from "esbuild";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { resetAppJurisdiction } from "../../../shared/app-jurisdiction";
+import { resetJurisdictionPinState } from "../../../shared/jurisdiction-pin";
+import { emitApp } from "../src/emit-app";
+import baseOptions from "./emit-app-options";
+
+/**
+ * The generated worker for an app that declares `.jurisdiction("eu")`, bundled the way wrangler bundles a
+ * Worker and run against the REAL runtime. The shard namespace is a double that throws what the local
+ * workerd throws, so this covers the path `lunora dev` takes: the emitted `env` reaching `createWorker`,
+ * and the pin being skipped in development and propagated everywhere else.
+ */
+
+const WORKERD_ERROR = "Jurisdiction restrictions are not implemented in workerd.";
+
+const scratch = mkdtempSync(join(tmpdir(), "lunora-emit-app-jurisdiction-"));
+const runtimeEntry = new URL("../../runtime/src/index.ts", import.meta.url).pathname;
+
+const STUBS: Record<string, string> = {
+    "./crons.js": "export const LUNORA_CRONS = [];",
+    "./functions.js": "export const LUNORA_FUNCTIONS = {};",
+    "./shard.js": "export const createShardDO = () => class ShardDO {};",
+};
+
+const stubs: Plugin = {
+    name: "generated-app-stubs",
+    setup(pluginBuild) {
+        pluginBuild.onResolve({ filter: /.*/ }, (arguments_) => (arguments_.path in STUBS ? { namespace: "stub", path: arguments_.path } : undefined));
+        pluginBuild.onLoad({ filter: /.*/, namespace: "stub" }, (arguments_) => {
+            return { contents: STUBS[arguments_.path], loader: "js" };
+        });
+    },
+};
+
+/** Bundle the emitted `app.ts` against the real runtime and import it. */
+const load = async (source: string): Promise<{ defineApp: () => any }> => {
+    const outfile = join(scratch, `app-${randomUUID()}.mjs`);
+
+    await build({
+        alias: { "@lunora/runtime": runtimeEntry },
+        bundle: true,
+        external: ["cloudflare:*", "node:*"],
+        format: "esm",
+        logLevel: "silent",
+        outfile,
+        platform: "node",
+        plugins: [stubs],
+        stdin: { contents: source, loader: "ts", resolveDir: scratch },
+    });
+
+    return (await import(pathToFileURL(outfile).href)) as { defineApp: () => any };
+};
+
+/** A shard namespace that records what answered, and throws when asked to pin. */
+const localRuntimeNamespace = (log: string[]) => {
+    return {
+        get: () => {
+            return {
+                fetch: async () => {
+                    log.push("shard");
+
+                    return Response.json({ result: null });
+                },
+            };
+        },
+        idFromName: (name: string) => name,
+        jurisdiction: () => {
+            throw new Error(WORKERD_ERROR);
+        },
+    };
+};
+
+const request = (): Request =>
+    new Request("https://app.example/_lunora/rpc", {
+        body: JSON.stringify({ args: {}, functionPath: "messages:list", shardKey: "__root__" }),
+        headers: { "content-type": "application/json" },
+        method: "POST",
+    });
+
+const context = { passThroughOnException: () => {}, waitUntil: () => {} };
+
+describe("the generated worker of an app that declares a jurisdiction, on a runtime that cannot pin", () => {
+    let warn: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+        resetJurisdictionPinState();
+        resetAppJurisdiction();
+        warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        warn.mockRestore();
+        resetJurisdictionPinState();
+        resetAppJurisdiction();
+    });
+
+    afterAll(() => {
+        rmSync(scratch, { force: true, recursive: true });
+    });
+
+    it("serves un-pinned in development, with one logged line", async () => {
+        expect.assertions(3);
+
+        const { defineApp } = await load(emitApp({ ...baseOptions, jurisdiction: "eu" }));
+        const log: string[] = [];
+        const app = defineApp()
+            .shard(() => localRuntimeNamespace(log))
+            .build();
+        const env = { LUNORA_ADMIN_TOKEN: "admin", WORKER_ENV: "development" };
+
+        const response = await app.fetch(request(), env, context);
+
+        expect(response.status).toBeLessThan(500);
+        expect(log).toContain("shard");
+        expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ["a deployed worker", { WORKER_ENV: "production" }],
+        ["an env that names no environment", {}],
+        ["development with strict mode on", { LUNORA_JURISDICTION_STRICT: "1", WORKER_ENV: "development" }],
+    ])("refuses to serve un-pinned for %s", async (_name, environment) => {
+        expect.assertions(2);
+
+        const { defineApp } = await load(emitApp({ ...baseOptions, jurisdiction: "eu" }));
+        const log: string[] = [];
+        const app = defineApp()
+            .shard(() => localRuntimeNamespace(log))
+            .build();
+
+        await expect(Promise.resolve().then(async () => app.fetch(request(), environment, context))).rejects.toThrow(WORKERD_ERROR);
+        expect(log).toStrictEqual([]);
+    });
+
+    it("is unchanged for an app that declares none: the namespace is never asked to pin", async () => {
+        expect.assertions(2);
+
+        const { defineApp } = await load(emitApp({ ...baseOptions }));
+        const log: string[] = [];
+        const app = defineApp()
+            .shard(() => localRuntimeNamespace(log))
+            .build();
+
+        const response = await app.fetch(request(), { LUNORA_ADMIN_TOKEN: "admin", WORKER_ENV: "production" }, context);
+
+        expect(response.status).toBeLessThan(500);
+        expect(warn).not.toHaveBeenCalled();
+    });
+});

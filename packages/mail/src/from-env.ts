@@ -147,7 +147,7 @@ const createCaptureSink = (env: MailEnv, rootShard: string = DEFAULT_ROOT_SHARD,
             // app's, or a binding that cannot be pinned, is a residency
             // misconfiguration, and the send must fail rather than report a
             // success-shaped id for mail that was never recorded.
-            const shard = applyJurisdiction(binding, jurisdiction);
+            const shard = applyJurisdiction(binding, jurisdiction, env);
 
             // Best-effort: a send must never fail for lack of somewhere to record.
             // `postShardRpc` throws on a non-2xx / error envelope (wrong admin

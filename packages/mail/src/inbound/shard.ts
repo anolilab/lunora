@@ -9,6 +9,7 @@ import { LunoraError } from "@lunora/errors";
 import { encodeWire } from "@lunora/wire";
 
 import { getAppJurisdiction } from "../../../../shared/app-jurisdiction";
+import { pinToJurisdiction } from "../../../../shared/jurisdiction-pin";
 
 /** Default shard the runtime routes admin RPC (captured mail, inbound dispatch) through. */
 const DEFAULT_ROOT_SHARD = "__root__";
@@ -51,7 +52,7 @@ interface ShardNamespaceLike {
  * does a binding without `.jurisdiction()`, so a residency constraint is never
  * silently dropped.
  */
-const applyJurisdiction = (namespace: ShardNamespaceLike, jurisdiction?: DurableObjectJurisdiction): ShardNamespaceLike => {
+const applyJurisdiction = (namespace: ShardNamespaceLike, jurisdiction?: DurableObjectJurisdiction, env?: unknown): ShardNamespaceLike => {
     const appJurisdiction = getAppJurisdiction();
 
     if (jurisdiction !== undefined && appJurisdiction !== undefined && jurisdiction !== appJurisdiction) {
@@ -66,13 +67,9 @@ const applyJurisdiction = (namespace: ShardNamespaceLike, jurisdiction?: Durable
         return namespace;
     }
 
-    if (typeof namespace.jurisdiction !== "function") {
-        throw new TypeError(
-            `@lunora/mail: Durable Object namespace does not support jurisdiction("${effective}") — update @cloudflare/workers-types or remove the jurisdiction`,
-        );
-    }
-
-    return namespace.jurisdiction(effective);
+    // The local runtime cannot pin and throws "not implemented"; development skips the pin, a deployed worker rethrows.
+    // See `shared/jurisdiction-pin.ts`.
+    return pinToJurisdiction(namespace, effective, { env, label: "@lunora/mail" });
 };
 
 /** Options for {@link postShardRpc}. */

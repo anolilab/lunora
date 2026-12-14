@@ -16,6 +16,9 @@
  */
 
 /** Minimal Durable Object stub surface an internal tier needs to POST a control frame to a sibling. */
+import type { PinJurisdiction } from "../../../shared/jurisdiction-pin";
+import { pinToJurisdiction } from "../../../shared/jurisdiction-pin";
+
 interface SiblingStub {
     fetch: (url: string, init?: RequestInit) => Promise<Response>;
 }
@@ -53,14 +56,23 @@ const asSiblingNamespace = (value: unknown): SiblingNamespaceLike | undefined =>
  * way: `undefined` when the value is not a namespace or cannot express the
  * jurisdiction.
  */
-const stubByName = (value: unknown, name: string, jurisdiction?: string): SiblingStub | undefined => {
+const stubByName = (value: unknown, name: string, jurisdiction?: string, env?: unknown): SiblingStub | undefined => {
     const bound = asSiblingNamespace(value);
 
     if (bound === undefined) {
         return undefined;
     }
 
-    const namespace = jurisdiction === undefined ? bound : asSiblingNamespace(bound.jurisdiction?.(jurisdiction));
+    // A namespace with no `.jurisdiction()` cannot express the pin: `undefined`, never the unrestricted binding. One that has it
+    // but whose runtime refuses (the local workerd) is pinned or skipped by the shared rule, see `shared/jurisdiction-pin.ts`.
+    let namespace: SiblingNamespaceLike | undefined = bound;
+
+    if (jurisdiction !== undefined) {
+        namespace =
+            typeof bound.jurisdiction === "function"
+                ? asSiblingNamespace(pinToJurisdiction(bound, jurisdiction as PinJurisdiction, { env, label: "@lunora/shard-engine" }))
+                : undefined;
+    }
 
     if (namespace === undefined) {
         return undefined;
@@ -93,7 +105,7 @@ const stubByName = (value: unknown, name: string, jurisdiction?: string): Siblin
  * there `ctx.id.jurisdiction` is unset and nothing is applied.
  */
 const siblingStub = (env: unknown, binding: string | undefined, name: string, jurisdiction?: string): SiblingStub | undefined =>
-    binding === undefined ? undefined : stubByName((env as Record<string, unknown> | undefined)?.[binding], name, jurisdiction);
+    binding === undefined ? undefined : stubByName((env as Record<string, unknown> | undefined)?.[binding], name, jurisdiction, env);
 
 export type { SiblingStub };
 export { siblingStub, stubByName };

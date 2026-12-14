@@ -65,8 +65,70 @@ It does **not** pin, by design:
 
 <Callout type="info">
     **Fail-closed.** If the bound DO namespace can't honour the jurisdiction (an older `@cloudflare/workers-types` without `.jurisdiction()`), the worker throws
-    rather than silently routing to the un-pinned global namespace: a dropped residency constraint is never allowed to leak data out of region.
+    rather than silently routing to the un-pinned global namespace: a dropped residency constraint is never allowed to leak data out of region. The one
+    exception is the local development runtime, which cannot pin at all (see [Running locally](#running-locally)).
 </Callout>
+
+## Running locally
+
+The local runtime (workerd, under `lunora dev`, `wrangler dev`, Miniflare and the
+Vitest workers pool) does not implement jurisdictions. Calling
+`namespace.jurisdiction("eu")` there throws
+`Jurisdiction restrictions are not implemented in workerd.`, so an app that
+declares `.jurisdiction("eu")` would fail on every shard, scheduler and registry
+call before it served a request.
+
+So Lunora skips the pin locally, and only locally. For each Durable Object
+namespace it pins:
+
+1. It **tries the real pin first**. A runtime that implements jurisdictions
+   pins, in development as anywhere else. There is no version check; the call
+   itself is the feature test.
+2. If that call throws **exactly** the "not implemented in workerd" error, **and**
+   the Worker's `env` names a development environment, it uses the un-pinned
+   namespace and logs one line per process:
+
+    ```text
+    [lunora] jurisdiction("eu") was not applied to @lunora/runtime: the local runtime does not implement jurisdictions, so every Durable Object namespace runs un-pinned in development. A deployed Worker still pins, and fails if it cannot. Set LUNORA_JURISDICTION_STRICT=1 to fail here instead.
+    ```
+
+3. Every other case throws, as before. **A deployed Worker never runs un-pinned**:
+   the same error there, an unrelated error from a runtime that does implement the
+   pin, and a namespace with no `.jurisdiction()` method all fail.
+
+"Development" is what the rest of Lunora already means by it: at least one of
+`CF_ENV`, `ENVIRONMENT`, `NODE_ENV` or `WORKER_ENV` is set, and every one that is
+set names a dev or test environment (`development`, `dev`, `local`, `localhost`,
+`test`). A Worker that sets none of them is production, so a missing variable
+fails closed, and a production deploy that still carries a stray
+`NODE_ENV=development` stays production.
+
+| How the app runs                                              | Environment                                                                           | Behaviour                                                 |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `lunora dev`                                                  | `--var WORKER_ENV:development`                                                        | skips the pin, logs once                                  |
+| Vite or Rspack dev server                                     | `WORKER_ENV=development` written to `.dev.vars` at startup                            | skips the pin, logs once                                  |
+| Vitest workers pool (`@cloudflare/vitest-plugin`)             | none until you set one: add `"vars": { "WORKER_ENV": "test" }` to its wrangler config | throws until you set it, then skips the pin and logs once |
+| `lunoraTest` (`@lunora/testing`) and other in-memory tests    | no Durable Object namespace is involved                                               | nothing to pin, nothing logged                            |
+| `lunora prepare` / `lunora deploy` smoke check                | loads the generated modules; does not build the worker                                | nothing to pin                                            |
+| `lunora deploy`, `lunora preview deploy`, any deployed Worker | no development variable                                                               | pins, or throws if it cannot                              |
+
+Set `LUNORA_JURISDICTION_STRICT=1` (a var, or in `.dev.vars`) to turn the local
+skip off, so an unpinnable namespace throws in development too. Use it to catch a
+pin that cannot be honoured early, or when your workerd implements jurisdictions
+and you want a regression to be loud.
+
+<Callout type="warn">
+    **Jurisdictions are not enforced locally.** Locally every namespace is the un-pinned one, so a Durable Object name resolves to the same object whether or
+    not you ask for a jurisdiction. A mix-up between pinned and un-pinned code (a hand-written `createShardClient` that skips the pin, an id minted for one
+    jurisdiction and used in another) only shows up once the app is deployed. Cover those paths with a deployed preview, not only a local run.
+</Callout>
+
+**Hand-written callers.** `createShardClient(env.SHARD, { shardKey })` pins only when you pass `jurisdiction`. On an app whose schema declares one, pass the same
+value, plus `env` so the local skip applies, or those calls reach a different object than the generated worker's:
+
+```ts
+createShardClient(env.SHARD, { env, jurisdiction: "eu", shardKey });
+```
 
 ## Pinning auth and voice
 

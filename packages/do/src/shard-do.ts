@@ -273,6 +273,7 @@ import {
 import { evictOldestEntry } from "../../../shared/evict-oldest";
 import { decodeIdentityExpiryHeader, decodeUserIdHeader, dropExpiredCredentialSocket, isIdentityExpired } from "../../../shared/identity-header";
 import { jsonResponse } from "../../../shared/json-response";
+import { recordRuntimeEnvironment } from "../../../shared/jurisdiction-pin";
 import {
     encodeLiveFrame,
     LIVE_CONNECT_PATH,
@@ -3493,6 +3494,9 @@ abstract class ShardDO {
     public constructor(state: ShardDOState, env: unknown, options: ShardDOOptions = {}) {
         this.state = state;
         this.env = env;
+        // The registry and container pins this object makes can run before any request reaches the worker
+        // (an alarm, a woken socket), so the isolate's environment is recorded here too. See `shared/jurisdiction-pin.ts`.
+        recordRuntimeEnvironment(env);
         this.deliveryAuthorization = options.deliveryAuthorization;
 
         // Settle the host-tracing probe before the first dispatch, so every
