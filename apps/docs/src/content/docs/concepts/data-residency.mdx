@@ -86,7 +86,7 @@ namespace it pins:
    itself is the feature test.
 2. If that call throws **exactly** the "not implemented in workerd" error, **and**
    the Worker's `env` names a development environment, it uses the un-pinned
-   namespace and logs one line per process:
+   namespace and logs one line per isolate:
 
     ```text
     [lunora] jurisdiction("eu") was not applied to @lunora/runtime: the local runtime does not implement jurisdictions, so every Durable Object namespace runs un-pinned in development. A deployed Worker still pins, and fails if it cannot. Set LUNORA_JURISDICTION_STRICT=1 to fail here instead.
@@ -129,10 +129,14 @@ and you want a regression to be loud.
 `wrangler.test.jsonc` passed to `cloudflareTest({ wrangler: { configPath: "./wrangler.test.jsonc" } })`. A deployed Worker that carries a development marker
 and no other environment variable that says otherwise also captures outgoing mail instead of delivering it, besides being eligible for the local fallback.
 
+The line is logged once per isolate, not once per process: a worker and a container lifecycle handler run in separate isolates, so each logs it once.
+
 If your wrangler config has a `secrets` block, wrangler keeps only the keys from a dev-vars file that are a `var` or listed in `secrets.required`, and drops the rest.
-That applies to `WORKER_ENV` and to `LUNORA_JURISDICTION_STRICT` alike: declare the one you rely on in `vars` or `secrets.required`, or the file value never
-reaches the worker. The startup helper says so instead of reporting that it added the marker. `lunora dev` is not affected, since it passes the marker as a
-dev-only binding.
+That applies to `WORKER_ENV` and to `LUNORA_JURISDICTION_STRICT` alike, so the file value never reaches the worker unless the key is declared. Declare it in `vars`
+of a wrangler config that only local development uses, never in the config you deploy. Do not list a development marker in `secrets.required` of a config you
+deploy: `lunora env push` never uploads a development marker, so the deployment would lack a secret wrangler requires, and wrangler would refuse to deploy. The
+startup helper says so instead of reporting that it added the marker. `lunora dev` is not affected, since it passes the marker as a dev-only binding, so prefer it
+when one config serves both.
 
 **If you worked around this yourself**, remove the workaround when you adopt the
 fallback. Code that replaces `namespace.jurisdiction()` with a function returning the

@@ -213,7 +213,7 @@ export const pinNamespace = (
  * One exception, development only: the local runtime (workerd) throws "not
  * implemented" from `.jurisdiction()`. When that exact error comes up and `env`
  * (or the isolate's recorded environment) names a development environment, the
- * un-pinned namespace is returned and one line is logged. See
+ * un-pinned namespace is returned and one line is logged per isolate. See
  * `shared/jurisdiction-pin.ts` for the rule and the `LUNORA_JURISDICTION_STRICT`
  * opt-out.
  */

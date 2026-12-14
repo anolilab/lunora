@@ -16,7 +16,8 @@
  * 2. When the call throws that exact "not implemented in workerd" error **and** the
  *    Worker's `env` names a development environment ({@link isDevelopmentEnvironment})
  *    **and** strict mode is off, use the un-pinned namespace and log one line per
- *    process saying so.
+ *    isolate saying so (the notice is deduplicated on the isolate's global, so a worker
+ *    and a container lifecycle handler in separate isolates each log it once).
  * 3. Every other failure rethrows. That includes the same error in a deployed
  *    Worker, an unrelated error from a runtime that does implement the pin, and a
  *    namespace without a `.jurisdiction()` method at all (an old `workers-types`
@@ -70,7 +71,8 @@ interface RuntimeEnvironment {
 const ENVIRONMENT_KEY = Symbol.for("lunora:runtime-environment");
 const NOTICE_KEY = Symbol.for("lunora:jurisdiction-pin-skipped");
 
-// `Symbol.for` slots, so copies of this file inlined into separate bundles still share one record and one notice.
+// `Symbol.for` slots, so copies of this file inlined into separate bundles of ONE isolate still share one record and one notice.
+// Separate isolates have separate globals: each keeps its own record and logs its own notice.
 // Each key has its own value type, so a swapped key or a wrong-typed write does not compile and a read needs no cast.
 interface PinSlots {
     [ENVIRONMENT_KEY]?: RuntimeEnvironment;

@@ -1551,7 +1551,7 @@ interface WorkerOptions {
      *
      * The one exception is development. The local runtime (workerd) throws "not
      * implemented" from `.jurisdiction()`; when that happens and {@link WorkerOptions.env}
-     * names a development environment, the worker runs un-pinned and logs one line.
+     * names a development environment, the worker runs un-pinned and logs one line per isolate.
      * A deployed worker never does: the same error there propagates. Set
      * `LUNORA_JURISDICTION_STRICT=1` on `env` to fail in development too.
      * @see https://developers.cloudflare.com/durable-objects/reference/data-location/
