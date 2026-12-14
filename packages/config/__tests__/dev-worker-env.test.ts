@@ -1,4 +1,4 @@
-import { linkSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -170,6 +170,37 @@ describe("ensureDevWorkerEnv", () => {
         });
     });
 
+    describe("a CLOUDFLARE_ENV that cannot name a dev-vars file", () => {
+        it.each([["example"], ["Example"], ["../outside"], ["a/b"], [String.raw`..\outside`], ["staging.local"]])(
+            "touches no file for the environment name %j",
+            (name) => {
+                expect.assertions(4);
+
+                vi.stubEnv("CLOUDFLARE_ENV", name);
+                writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+                writeFileSync(join(root, ".dev.vars.example"), "LUNORA_ADMIN_TOKEN=\n");
+
+                ensureDevWorkerEnv(root, info);
+
+                expect(read(".dev.vars")).toBe("LUNORA_ADMIN_TOKEN=abc\n");
+                expect(read(".dev.vars.example")).toBe("LUNORA_ADMIN_TOKEN=\n");
+                expect(readdirSync(root).toSorted((a, b) => a.localeCompare(b))).toStrictEqual([".dev.vars", ".dev.vars.example"]);
+                expect(info).toHaveBeenCalledWith(expect.stringContaining("cannot name one"));
+            },
+        );
+
+        it("still accepts an ordinary environment name", () => {
+            expect.assertions(1);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "staging-2_b");
+            writeFileSync(join(root, ".dev.vars.staging-2_b"), "LUNORA_ADMIN_TOKEN=def\n");
+
+            ensureDevWorkerEnv(root, info);
+
+            expect(read(".dev.vars.staging-2_b")).toMatch(MARKER);
+        });
+    });
+
     describe("a dev-vars file that is a link", () => {
         it("is not replaced by a copy when it is a symlink, and the link stays intact", () => {
             expect.assertions(4);
@@ -229,6 +260,9 @@ describe("isDevelopmentMarker", () => {
         ["WORKER_ENV", "local"],
         ["WORKER_ENV", "Development"],
         ["WORKER_ENV", "test"],
+        ["NODE_ENV", "development"],
+        ["CF_ENV", "local"],
+        ["ENVIRONMENT", "test"],
     ])("recognises %s=%s, which no deployed worker should be sent", (key, value) => {
         expect.assertions(1);
 
@@ -241,8 +275,11 @@ describe("isDevelopmentMarker", () => {
         ["WORKER_ENV", ""],
         ["WORKER_ENV", " development "],
         ["WORKER_ENV", "development\n"],
-        ["NODE_ENV", "development"],
+        ["NODE_ENV", "production"],
+        ["ENVIRONMENT", "staging"],
+        ["NODE_ENV", " development "],
         ["AUTH_SECRET", "development"],
+        ["NOT_NODE_ENV", "development"],
     ])("leaves %s=%s alone", (key, value) => {
         expect.assertions(1);
 

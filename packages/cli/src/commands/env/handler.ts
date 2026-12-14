@@ -17,7 +17,7 @@ import {
     writeDevVariablesFileAtomically,
 } from "@lunora/config/cli";
 
-import { isDevelopmentMarker } from "../../../../../shared/dev-environment";
+import { DEV_ENVIRONMENT_VARS, isDevelopmentMarker } from "../../../../../shared/dev-environment";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { detectPackageManager, toolchainExecArgs } from "../../util/detect-package-manager";
@@ -571,13 +571,16 @@ const runEnvDiff = async (context: EnvContext): Promise<EnvCommandResult> => {
 
     logger.info(`in both: ${String(both.length)} secret(s)`);
 
-    // A secret's value cannot be read back, so this cannot tell what is deployed. A CLI before the development marker
-    // was kept out of `env push` could have uploaded it, and a marker on a deployed worker turns development-only
-    // behaviour on. When the deployment has `WORKER_ENV` and this file has no deliberate value for it, say what to check.
-    if (remoteKeys.has("WORKER_ENV") && !localKeys.has("WORKER_ENV")) {
+    // A secret's value cannot be read back, so this cannot tell what is deployed. A CLI before development markers were
+    // kept out of `env push` could have uploaded one, and a marker on a deployed worker turns development-only behaviour
+    // on. When the deployment has such a variable and this file has no deliberate value for it, say what to check.
+    // `env set` and `env unset` only edit the local file, so the way to replace the deployed value is to set it here and push.
+    const unchecked = DEV_ENVIRONMENT_VARS.filter((name) => remoteKeys.has(name) && !localKeys.has(name));
+
+    if (unchecked.length > 0) {
         logger.warn(
-            `WORKER_ENV is a secret on the deployment, and a secret's value cannot be read back, so this command cannot check whether it is a development marker an earlier version of this CLI uploaded. ` +
-                `If it is, remove it with \`lunora env unset WORKER_ENV${environmentFlag}\` and set the value you want (WORKER_ENV=production, for example).`,
+            `${unchecked.join(", ")} ${unchecked.length === 1 ? "is a secret" : "are secrets"} on the deployment, and a secret's value cannot be read back, so this command cannot check whether it is a development marker an earlier version of this CLI uploaded. ` +
+                `If it is, set ${unchecked.length === 1 ? "it" : "each"} to the value you want in ${devVariablesFile} (WORKER_ENV=production, for example) and run \`lunora env push${environmentFlag}\` to replace the deployed value.`,
         );
     }
 

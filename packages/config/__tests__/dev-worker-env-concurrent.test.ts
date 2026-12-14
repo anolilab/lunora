@@ -1,0 +1,97 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ensureDevWorkerEnv } from "../src/dev-worker-env";
+
+/**
+ * `lunora env set` (or an editor) can save the dev-vars file after the startup helper read it and before the helper
+ * replaces it. The replacement is the whole file, so the helper has to look again right before writing, or a credential
+ * saved in between is silently dropped. The doubled `readFileSync` plays that other writer: it saves a new credential
+ * when the helper reads the file for the Nth time.
+ */
+const concurrent = vi.hoisted(() => {
+    return { onRead: undefined as undefined | ((count: number) => void), reads: 0, target: "" };
+});
+
+vi.mock(import("node:fs"), async (importOriginal) => {
+    const original = await importOriginal();
+    const watchedRead = ((path: Parameters<typeof original.readFileSync>[0], options?: Parameters<typeof original.readFileSync>[1]) => {
+        if (String(path) === concurrent.target) {
+            concurrent.reads += 1;
+            concurrent.onRead?.(concurrent.reads);
+        }
+
+        return original.readFileSync(path, options as never);
+    }) as typeof original.readFileSync;
+
+    return { ...original, default: { ...original, readFileSync: watchedRead }, readFileSync: watchedRead };
+});
+
+/** Short literals, so the secret scanner has nothing to flag. */
+const SAVED_KEY = "NEW_CREDENTIAL";
+const SAVED_LINE = `${SAVED_KEY}=kept\n`;
+const BASE_LINE = "LUNORA_ADMIN_TOKEN=abc\n";
+
+describe("ensureDevWorkerEnv while another writer saves the file", () => {
+    let root: string;
+    const info = vi.fn<(message: string) => void>();
+
+    beforeEach(() => {
+        root = mkdtempSync(join(tmpdir(), "lunora-dev-worker-env-race-"));
+        concurrent.target = join(root, ".dev.vars");
+        concurrent.reads = 0;
+        concurrent.onRead = undefined;
+        info.mockClear();
+        vi.stubEnv("CLOUDFLARE_ENV", "");
+        writeFileSync(concurrent.target, BASE_LINE);
+    });
+
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        rmSync(root, { force: true, recursive: true });
+    });
+
+    it("keeps a credential saved between the helper's first read and its write", () => {
+        expect.assertions(3);
+
+        // The helper's second read is the one right before the write: the other writer saves just before it.
+        concurrent.onRead = (count) => {
+            if (count === 2) {
+                writeFileSync(concurrent.target, BASE_LINE + SAVED_LINE);
+            }
+        };
+
+        ensureDevWorkerEnv(root, info);
+
+        const written = readFileSync(concurrent.target, "utf8");
+
+        expect(written).toContain(SAVED_LINE.trim());
+        expect(written).toMatch(/^WORKER_ENV="?development"?$/mu);
+        expect(info).toHaveBeenCalledWith(expect.stringContaining("so the dev worker runs in development mode"));
+    });
+
+    it("leaves a file that keeps changing alone, rather than overwriting any version of it", () => {
+        expect.assertions(3);
+
+        concurrent.onRead = (count) => {
+            writeFileSync(concurrent.target, `${BASE_LINE}CHANGE_${String(count)}=x\n`);
+        };
+
+        ensureDevWorkerEnv(root, info);
+
+        expect(readFileSync(concurrent.target, "utf8")).not.toMatch(/WORKER_ENV/u);
+        expect(info).toHaveBeenCalledTimes(1);
+        expect(info).toHaveBeenCalledWith(expect.stringContaining("kept changing"));
+    });
+
+    it("writes straight away when nothing else touches the file", () => {
+        expect.assertions(1);
+
+        ensureDevWorkerEnv(root, info);
+
+        expect(readFileSync(concurrent.target, "utf8")).toMatch(/^WORKER_ENV="?development"?$/mu);
+    });
+});

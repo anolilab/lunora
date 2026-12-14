@@ -422,6 +422,11 @@ describe("lunora env", () => {
             ['WORKER_ENV="production"', false],
             ['WORKER_ENV="staging"', false],
             ['WORKER_ENV=" Development "', false],
+            ['NODE_ENV="development"', true],
+            ['CF_ENV="local"', true],
+            ['ENVIRONMENT="test"', true],
+            ['NODE_ENV="production"', false],
+            ['ENVIRONMENT="staging"', false],
         ])("push never uploads a development marker, however it is spelled (%s)", async (line, skipped) => {
             expect.assertions(3);
 
@@ -435,8 +440,11 @@ describe("lunora env", () => {
             const pushed = calls.map((call) => call.descriptor.args.slice(-3).join(" "));
 
             expect(result.code).toBe(0);
-            expect(pushed.includes("secret put WORKER_ENV")).toBe(!skipped);
-            expect(recorded.infos.join("\n").includes("skipping WORKER_ENV")).toBe(skipped);
+
+            const name = line.slice(0, line.indexOf("="));
+
+            expect(pushed.includes(`secret put ${name}`)).toBe(!skipped);
+            expect(recorded.infos.join("\n").includes(`skipping ${name}`)).toBe(skipped);
         });
 
         it("push --env sends a named environment's file without the development marker the tooling wrote into it", async () => {
@@ -1049,13 +1057,24 @@ describe("lunora env", () => {
             };
 
             it("warns, without claiming to know the value, when the deployment has WORKER_ENV and the file holds only a development marker", async () => {
-                expect.assertions(3);
+                expect.assertions(4);
 
                 const recorded = await diffAgainst('WORKER_ENV="development"\nREAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"]);
 
                 expect(recorded.warnings.join("\n")).toContain("cannot be read back");
-                expect(recorded.warnings.join("\n")).toContain("lunora env unset WORKER_ENV");
+                expect(recorded.warnings.join("\n")).toContain("lunora env push");
+                expect(recorded.warnings.join("\n")).not.toContain("env unset");
                 expect(recorded.warnings.join("\n")).toContain("cannot check whether it is a development marker");
+            });
+
+            it("names every environment variable the deployment has and the file has no deliberate value for", async () => {
+                expect.assertions(2);
+
+                const recorded = await diffAgainst('NODE_ENV="development"\nREAL_KEY="x"\n', ["NODE_ENV", "CF_ENV", "WORKER_ENV", "REAL_KEY"]);
+                const warning = recorded.warnings.join("\n");
+
+                expect(warning).toContain("CF_ENV, NODE_ENV, WORKER_ENV are secrets");
+                expect(warning).toContain("lunora env push");
             });
 
             it("names the environment in the suggested command", async () => {
@@ -1065,7 +1084,7 @@ describe("lunora env", () => {
 
                 const recorded = await diffAgainst('REAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"], "production");
 
-                expect(recorded.warnings.join("\n")).toContain("lunora env unset WORKER_ENV --env production");
+                expect(recorded.warnings.join("\n")).toContain("lunora env push --env production");
             });
 
             it("stays quiet when the file holds a deliberate WORKER_ENV, or the deployment has none", async () => {

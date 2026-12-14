@@ -19,6 +19,7 @@
  */
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 
+import { devVariablesFileFor } from "../../../shared/dev-vars-file";
 import type { WranglerConfig } from "./cloudflare/wrangler-config";
 // The concrete modules, not the `./cloudflare` barrel: that barrel pulls in
 // `assert-wrangler`, which imports `./log-badge` from this same package — a cycle
@@ -76,12 +77,22 @@ const wranglerScopeFacts = (projectRoot: string, environment: string | undefined
  * The dev-vars file the dev worker reads. Wrangler loads `.dev.vars.<env>` INSTEAD of `.dev.vars` when a wrangler
  * environment is active (`CLOUDFLARE_ENV`) and that file exists, so a marker written to `.dev.vars` alone would never
  * reach the worker.
+ *
+ * `undefined` when the environment name cannot name a dev-vars file (a path, or the reserved `example`): the name comes
+ * from the shell, so it never reaches a path unchecked, and the caller then touches no file.
  */
-const devVariablesFileName = (projectRoot: string, environment: string | undefined): string => {
-    const named = environment === undefined ? undefined : `${DEV_VARS_FILE}.${environment}`;
+const devVariablesFileName = (projectRoot: string, environment: string | undefined): string | undefined => {
+    const named = devVariablesFileFor(environment);
 
-    return named !== undefined && existsSync(join(projectRoot, named)) ? named : DEV_VARS_FILE;
+    if (named === undefined) {
+        return undefined;
+    }
+
+    return named !== DEV_VARS_FILE && existsSync(join(projectRoot, named)) ? named : DEV_VARS_FILE;
 };
+
+/** How many times the file may change under the helper before it gives up and leaves the marker out. */
+const MAX_WRITE_ATTEMPTS = 3;
 
 /**
  * Top up the dev-vars file the worker reads (`.dev.vars`, or `.dev.vars.<env>` for the active wrangler environment)
@@ -91,6 +102,15 @@ const devVariablesFileName = (projectRoot: string, environment: string | undefin
 const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void): void => {
     const environment = activeWranglerEnvironment();
     const file = devVariablesFileName(projectRoot, environment);
+
+    if (file === undefined) {
+        info(
+            `left ${DEV_WORKER_ENV_VAR} out of the dev-vars files: CLOUDFLARE_ENV "${String(environment)}" cannot name one (use letters, digits, "_" and "-", and not "example"), so no file was touched.`,
+        );
+
+        return;
+    }
+
     const path = join(projectRoot, file);
     let content: string;
 
@@ -145,11 +165,39 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
         return;
     }
 
-    // The same atomic, owner-only write every other `.dev.vars` writer uses — a
-    // torn write here would take the developer's secrets with it.
-    writeDevVariablesFileAtomically(path, upsertDevVariableLine(content, DEV_WORKER_ENV_VAR, DEV_WORKER_ENV_VALUE));
+    // Another writer (`lunora env set`, an editor) can save the file between the read above and this write, and the
+    // write replaces the whole file, so a stale snapshot would silently drop what it saved. The file is read again right
+    // before the write and the marker is added to what is there now; a file that keeps changing is left alone. A write
+    // that lands in the instant between that read and the rename is the one window left, as for every dev-vars writer.
+    let snapshot = content;
 
-    info(`set ${DEV_WORKER_ENV_VAR}=${DEV_WORKER_ENV_VALUE} in ${file} so the dev worker runs in development mode`);
+    for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt += 1) {
+        if (parseDevVariableEntries(snapshot).some((entry) => entry.key === DEV_WORKER_ENV_VAR)) {
+            return;
+        }
+
+        let latest: string;
+
+        try {
+            latest = readFileSync(path, "utf8");
+        } catch {
+            return;
+        }
+
+        if (latest === snapshot) {
+            // The same atomic, owner-only write every other `.dev.vars` writer uses — a
+            // torn write here would take the developer's secrets with it.
+            writeDevVariablesFileAtomically(path, upsertDevVariableLine(snapshot, DEV_WORKER_ENV_VAR, DEV_WORKER_ENV_VALUE));
+
+            info(`set ${DEV_WORKER_ENV_VAR}=${DEV_WORKER_ENV_VALUE} in ${file} so the dev worker runs in development mode`);
+
+            return;
+        }
+
+        snapshot = latest;
+    }
+
+    info(`left ${DEV_WORKER_ENV_VAR} out of ${file}: the file kept changing while it was being read.`);
 };
 
 export { DEV_WORKER_ENV_VALUE, DEV_WORKER_ENV_VAR, ensureDevWorkerEnv };

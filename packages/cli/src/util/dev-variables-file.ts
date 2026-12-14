@@ -9,16 +9,8 @@ import { join } from "node:path";
 
 import { DEV_VARS_FILE, ensureGitignoreEntries } from "@lunora/config/cli";
 
+import { devVariablesFileFor as devVariablesFileForEnvironment } from "../../../../shared/dev-vars-file";
 import type { Logger } from "./logger";
-
-/** The name is spliced into a filename, so anything but a plain fragment (`../x`) is refused. */
-const SAFE_ENV_NAME = /^[\w-]+$/u;
-
-/**
- * `.dev.vars.example` is the committed template the ignore patterns keep visible, so no secret may be written to it.
- * Compared case-insensitively: on a case-insensitive filesystem `.dev.vars.Example` is that same file.
- */
-const RESERVED_ENV_NAMES: ReadonlySet<string> = new Set(["example"]);
 
 /**
  * The `.gitignore` lines that cover every `.dev.vars`-shaped file. `.dev.vars`
@@ -35,15 +27,10 @@ const DEV_VARS_IGNORE_PATTERNS = [".dev.vars", ".dev.vars.*", "!.dev.vars.exampl
  * The file for `environment`: the bare `.dev.vars` for the default environment
  * (the one `lunora dev` reads), `.dev.vars.<name>` for a named one so its
  * values are never shared with local dev. `undefined` when the name is not a
- * safe filename fragment or names the committed example file.
+ * safe filename fragment or names the committed example file. The rule is shared
+ * with the startup helper that writes the dev marker (`shared/dev-vars-file.ts`).
  */
-const devVariablesFileFor = (environment: string | undefined): string | undefined => {
-    if (environment === undefined) {
-        return DEV_VARS_FILE;
-    }
-
-    return SAFE_ENV_NAME.test(environment) && !RESERVED_ENV_NAMES.has(environment.toLowerCase()) ? `${DEV_VARS_FILE}.${environment}` : undefined;
-};
+const devVariablesFileFor = (environment: string | undefined): string | undefined => devVariablesFileForEnvironment(environment);
 
 /** Add the ignore patterns, returning why that failed, or `undefined` once `.gitignore` covers every `.dev.vars` file. */
 const addDevVariablesIgnorePatterns = (cwd: string, logger: Logger): string | undefined => {
