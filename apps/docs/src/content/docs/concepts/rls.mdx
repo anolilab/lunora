@@ -351,16 +351,51 @@ A few cases to know:
 - An `update` explained without `nextRow` checks the current row only; the
   reason says so.
 - The explanation covers one `rls()` step. A procedure that stacks several
-  `.use(rls(...))` steps needs every step to allow, so explain each one.
+  `.use(rls(...))` steps needs every step to allow; `explainProcedureAccess`
+  below explains them all.
 
 `expectPolicy`'s `can(...)` is `explainAccess(...).allowed`, so a test and
 an explanation always give the same answer. When the answer depends on a
 relation predicate only the store resolves (`decision: "filter"`), `can` and
 `cannot` throw rather than guess; test that read against a store.
 
+#### For a whole procedure
+
+`explainProcedureAccess` takes a registered procedure instead of a policy list
+and explains every `.use(rls(...))` step its chain carries, combined the way a
+request combines them: one denying step denies, the filters of every filtering
+step are ANDed (`{ AND: [...] }`), and only a chain whose every step allows
+allows. `steps` holds each step's `explainAccess` result, in chain order, and
+stops at the first step that denies. A procedure with no `rls()` step throws
+`BAD_REQUEST`: no policy decides its access.
+
+```ts
+import { explainProcedureAccess } from "lunorash/server";
+import { list } from "./lunora/docs";
+
+const result = explainProcedureAccess(list, { identity: { userId: "ada" }, table: "docs", operation: "read" });
+
+result.decision; // "filter"
+result.filter; // { ownerId: "ada" }
+```
+
+The same answer is reachable without writing code, from a running app:
+
+- **Studio**: the Permissions page's Explain form. "Explain this" on a matrix
+  cell fills in the procedure, table and operation.
+- **CLI**: `lunora rls explain --function docs:list --table docs --operation read --user ada`
+  (see the [CLI reference](/docs/packages/cli#lunora-rls-explain)).
+- **MCP**: the `lunora_explain_access` tool of the deployment server.
+
+All three call the admin-gated `__lunora_admin__:explainAccess` op, which the
+worker answers from the procedure's own policies with `explainProcedureAccess`.
+It runs no procedure and reads no stored row. It has no procedure `ctx`, so a
+policy that reads a value an upstream middleware sets sees it as absent.
+
 ## See also
 
 - [Data masking](/docs/concepts/masking): column-level redaction, the read-path
   companion that shares roles/permissions with RLS.
 - [Advisors](/docs/concepts/advisors): the `rls_uncovered_table` lint.
-- [Studio](/docs/packages/studio#advisors): the RLS Policies panel.
+- [Studio](/docs/packages/studio#advisors): the RLS Policies panel, and the
+  Permissions page's Explain form.
