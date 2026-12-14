@@ -294,6 +294,16 @@ describe("readDevVariableMarkers", () => {
         expect(markers.generate.size).toBe(0);
     });
 
+    // A name that starts with a hyphen parses as a key but would reach `wrangler secret put` as an option.
+    it("never marks a name the writers refuse as generate", () => {
+        expect.assertions(2);
+
+        const markers = readDevVariableMarkers(["# lunora:generate", "-FLAG=", "", "# lunora:generate", "GOOD_KEY=", ""].join("\n"));
+
+        expect([...markers.generate]).toStrictEqual(["GOOD_KEY"]);
+        expect(markers.optional.size).toBe(0);
+    });
+
     it("reads CRLF files and `export`-prefixed keys", () => {
         expect.assertions(1);
 

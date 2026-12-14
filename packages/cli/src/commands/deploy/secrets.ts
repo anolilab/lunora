@@ -111,9 +111,7 @@ const resolveRequiredSecretKeys = async (
     );
     // The app's own `secrets.required` names are kept apart from the packages': Lunora knows its packages read these from env, but
     // only the app knows how it reads its own, which on a host without a secret store may be a secret manager at runtime.
-    const fromApp = [...new Set(declared.required)].filter(
-        (key) => !fromPackages.includes(key) && !DEVELOPMENT_ONLY_SECRET_KEYS.has(key) && !declared.optional.has(key),
-    );
+    const fromApp = [...new Set(declared.required)].filter((key) => !fromPackages.includes(key) && !DEVELOPMENT_ONLY_SECRET_KEYS.has(key));
 
     const localFiles = new Set([DEV_VARS_FILE, devVariablesFileFor(environment)].filter((file) => file !== undefined));
     const fromLocal = new Set<string>();

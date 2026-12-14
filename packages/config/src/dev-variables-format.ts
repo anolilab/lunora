@@ -142,12 +142,13 @@ const readDevVariableMarkers = (content: string): DevVariableMarkers => {
         const entry = parseDevVariableLine(line);
 
         if (entry !== undefined) {
-            for (const marker of pending) {
-                if (marker === "generate") {
-                    generate.add(entry.key);
-                } else if (marker === "optional") {
-                    optional.add(entry.key);
-                }
+            // A name the writers would refuse is never minted or pushed: it could be read as an option by the tool it is handed to.
+            if (pending.includes("generate") && DEV_VARS_KEY_PATTERN.test(entry.key)) {
+                generate.add(entry.key);
+            }
+
+            if (pending.includes("optional")) {
+                optional.add(entry.key);
             }
         }
 

@@ -1,11 +1,11 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { isUnfilledValue, readAppSecretDeclarations } from "../src/app-secrets";
-import { planDevVariablesAugment, planDevVariablesScaffold } from "../src/scaffold-dev-variables";
+import { fillDevSecrets, planDevVariablesAugment, planDevVariablesScaffold } from "../src/scaffold-dev-variables";
 
 describe("readAppSecretDeclarations", () => {
     let root: string;
@@ -65,6 +65,32 @@ describe("readAppSecretDeclarations", () => {
         expect(readAppSecretDeclarations({ projectRoot: root }).required).toStrictEqual([]);
     });
 
+    it("reads the scope CLOUDFLARE_ENV selects when no environment is given, as wrangler does", () => {
+        expect.assertions(2);
+
+        write(
+            "wrangler.jsonc",
+            JSON.stringify({ env: { production: { secrets: { required: ["PROD_ONLY"] } } }, name: "app", secrets: { required: ["TOP_LEVEL"] } }),
+        );
+        vi.stubEnv("CLOUDFLARE_ENV", "production");
+
+        try {
+            expect(readAppSecretDeclarations({ projectRoot: root }).required).toStrictEqual(["PROD_ONLY"]);
+            // An explicit environment still wins over the variable.
+            expect(readAppSecretDeclarations({ environment: "staging", projectRoot: root }).required).toStrictEqual(["TOP_LEVEL"]);
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
+    it("reads no markers from an example it cannot read, instead of throwing", () => {
+        expect.assertions(1);
+
+        mkdirSync(join(root, ".dev.vars.example"));
+
+        expect(readAppSecretDeclarations({ projectRoot: root }).optional.size).toBe(0);
+    });
+
     it("merges the example's markers with env.optional from lunora.config", () => {
         expect.assertions(2);
 
@@ -92,6 +118,30 @@ describe("a key marked both optional and generate", () => {
 
             expect(declared.optional.has("BOTH_SECRET")).toBe(false);
             expect(declared.generate.has("BOTH_SECRET")).toBe(true);
+        } finally {
+            rmSync(root, { force: true, recursive: true });
+        }
+    });
+});
+
+describe("a key wrangler requires", () => {
+    it("is never optional, whatever marks it", () => {
+        expect.assertions(2);
+
+        const root = mkdtempSync(join(tmpdir(), "lunora-app-secrets-required-"));
+
+        try {
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "app", secrets: { required: ["WEBHOOK_SECRET"] } }), "utf8");
+            writeFileSync(
+                join(root, ".dev.vars.example"),
+                ["# lunora:optional", "WEBHOOK_SECRET=", "", "# lunora:optional", "OTHER_PREVIOUS=", ""].join("\n"),
+                "utf8",
+            );
+
+            const declared = readAppSecretDeclarations({ projectRoot: root });
+
+            expect(declared.optional.has("WEBHOOK_SECRET")).toBe(false);
+            expect(declared.optional.has("OTHER_PREVIOUS")).toBe(true);
         } finally {
             rmSync(root, { force: true, recursive: true });
         }
@@ -143,5 +193,35 @@ describe("a package's key marked # lunora:optional", () => {
         const plan = planDevVariablesScaffold({ devVarsExists: false, exampleContent: example, randomHex: () => "a".repeat(64) });
 
         expect("generatedKeys" in plan && plan.generatedKeys).toStrictEqual(["STORAGE_SIGNING_SECRET"]);
+    });
+});
+
+describe("scaffolding and an example that marks a key optional", () => {
+    it("does not prompt to add an optional key that .dev.vars leaves out", () => {
+        expect.assertions(2);
+
+        const example = ["# lunora:optional", "SOMETHING_PREVIOUS=", "", "REAL_KEY=replace-me"].join("\n");
+        const plan = planDevVariablesAugment({ exampleContent: example, existingContent: "", randomHex: () => "a".repeat(64) });
+
+        expect(plan.missingKeys).toStrictEqual(["REAL_KEY"]);
+        expect(plan.additions.join("\n")).not.toContain("SOMETHING_PREVIOUS");
+    });
+
+    it("does not append an optional admin token when it fills .dev.vars", () => {
+        expect.assertions(2);
+
+        const root = mkdtempSync(join(tmpdir(), "lunora-app-secrets-fill-"));
+
+        try {
+            writeFileSync(join(root, ".dev.vars.example"), ["# lunora:optional", "LUNORA_ADMIN_TOKEN=", ""].join("\n"), "utf8");
+            writeFileSync(join(root, ".dev.vars"), 'OTHER="x"\n', "utf8");
+
+            const result = fillDevSecrets({ cwd: root, randomHex: () => "a".repeat(64) });
+
+            expect(result.addedKeys).toStrictEqual([]);
+            expect(result.status).toBe("unchanged");
+        } finally {
+            rmSync(root, { force: true, recursive: true });
+        }
     });
 });

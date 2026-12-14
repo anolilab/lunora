@@ -169,8 +169,10 @@ kind of fact:
   and in its `--format json` result as `missingRequired`. `lunora env push` warns about a
   required name `.dev.vars` does not carry. On a host with no secret store, such as
   celld, the deploy only warns when a name is not among the deployed `vars`, since
-  the app may read it from a secret manager at runtime. Wrangler's schema allows
-  nothing but `required` under `secrets`.
+  the app may read it from a secret manager at runtime. Declaring the list also changes
+  local dev: `wrangler dev` then loads only the listed keys from `.dev.vars` (see [Which file wins](#which-file-wins)),
+  so list every secret the app reads, including the ones a package asks for such as `AUTH_SECRET`. Wrangler's schema
+  allows nothing but `required` under `secrets`.
 - **A comment above the key in `.dev.vars.example`** says more about a key:
 
     ```bash
@@ -184,7 +186,9 @@ kind of fact:
     `lunora:optional` means an empty value is intended. `lunora doctor` and
     `doctor --fix` do not report it, `env push` uploads nothing for it, and the
     deploy gate does not require it. A placeholder such as `changeme` on an optional
-    key is still reported. `lunora:generate` means a random 32-byte hex is a valid
+    key is still reported. A name in the active `secrets.required` is never
+    optional, since wrangler refuses a deploy that lacks it: remove it from that
+    list if the target does not need it. `lunora:generate` means a random 32-byte hex is a valid
     value: `lunora dev` fills it, and `env generate` and the deploy gate mint it as
     they do `AUTH_SECRET`. Mark only a key your code accepts any random value for.
 

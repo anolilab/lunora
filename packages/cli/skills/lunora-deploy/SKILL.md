@@ -221,7 +221,7 @@ Declare the secrets your own code reads so the gate and `env diff` know them:
 
 `lunora deploy` refuses a target that lacks a `secrets.required` name of the `--env` it deploys, and
 `lunora env diff` lists it as `required, missing on the target`. Wrangler does not inherit `secrets` into an
-`env.<name>` block, so each environment you deploy needs its own list. Wrangler allows nothing but `required`
+`env.<name>` block, so each environment you deploy needs its own list. Once the list exists, `wrangler dev` loads only the listed keys from `.dev.vars`, so list every secret the app reads, including the ones Lunora derives from its packages (`AUTH_SECRET`): `lunora prepare` warns about a missing one. Wrangler allows nothing but `required`
 under `secrets`, so the rest is declared in `.dev.vars.example`, with a comment above the key:
 
 ```bash
