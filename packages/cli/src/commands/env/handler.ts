@@ -9,6 +9,7 @@ import {
     resolveProjectTarget,
     resolveSchemaDirectory,
     secretSourcesFromBindings,
+    wranglerDotenvFiles,
 } from "@lunora/config";
 import {
     DEV_VARS_FILE,
@@ -476,18 +477,44 @@ const warnRequiredMissing = async (context: EnvContext, missingRequired: Readonl
 };
 
 /**
+ * The environment wrangler would pick for itself: `CLOUDFLARE_ENV` from the process environment, else from the project's `.env` and
+ * `.env.local`, which wrangler loads too (a later file wins). Empty means unset.
+ */
+const ambientCloudflareEnvironment = (cwd: string): string | undefined => {
+    const fromProcess = process.env["CLOUDFLARE_ENV"];
+
+    if (fromProcess !== undefined && fromProcess !== "") {
+        return fromProcess;
+    }
+
+    let found: string | undefined;
+
+    for (const file of wranglerDotenvFiles()) {
+        try {
+            const value = parseDevVariableEntries(readFileSync(join(cwd, file), "utf8")).findLast((entry) => entry.key === "CLOUDFLARE_ENV")?.value;
+
+            found = value === undefined || value === "" ? found : value;
+        } catch {
+            // A file that is absent or unreadable names no environment, as wrangler skips it.
+        }
+    }
+
+    return found;
+};
+
+/**
  * The refusal for a push with no `--env` while `CLOUDFLARE_ENV` is set, or `undefined` to go on. `wrangler secret put` follows that
  * variable, so the bare `.dev.vars` (a developer's local values) would land in the named Worker without anyone having asked for it.
  */
 const refuseAmbientPushTarget = (context: EnvContext): EnvCommandResult | undefined => {
-    const ambient = process.env["CLOUDFLARE_ENV"];
+    const ambient = context.environment === undefined ? ambientCloudflareEnvironment(context.cwd) : undefined;
 
-    if (context.environment !== undefined || ambient === undefined || ambient === "") {
+    if (ambient === undefined) {
         return undefined;
     }
 
     context.logger.error(
-        `env push: CLOUDFLARE_ENV=${ambient} is set but no --env was given, so wrangler would upload the bare ${DEV_VARS_FILE} to the "${ambient}" Worker. ` +
+        `env push: CLOUDFLARE_ENV=${ambient} is set (in the environment or a .env file) but no --env was given, so wrangler would upload the bare ${DEV_VARS_FILE} to the "${ambient}" Worker. ` +
             `Pass --env ${ambient} to push ${String(devVariablesFileFor(ambient))}, or unset CLOUDFLARE_ENV to push to the top-level Worker.`,
     );
 
