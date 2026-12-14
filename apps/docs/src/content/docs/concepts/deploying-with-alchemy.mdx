@@ -44,7 +44,7 @@ goes with its data), not a handoff to wrangler. To hand one over, add `.pipe(Rem
 you approve it. Use this
 for an app with a framework client (Vite, TanStack Start, SvelteKit, Nuxt, Astro), because nothing in the generated
 program builds the client or its assets. Generate it with `lunora alchemy init --resources-only`: the program has no `Worker` block and no queue consumers, and returns the ids
-it created (`{ "DB": DB.databaseId }`). Paste that id into `wrangler.jsonc`, and do the same for every other binding
+it created (`{ DB: DB.databaseId }`). Paste that id into `wrangler.jsonc`, and do the same for every other binding
 that needs one. For a KV namespace that is its `namespaceId`, but Alchemy adopts a namespace by title and the program
 uses the binding name as the title, so set the namespace's real title in the declaration first. Otherwise Alchemy looks
 up or creates a different namespace, and pasting its id would switch the app away from the data in the existing one.

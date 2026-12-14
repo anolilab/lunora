@@ -86,6 +86,7 @@ const DOCTOR_CODES = [
     "declared-export-missing",
     "declared-export-ok",
     "declared-export-unchecked",
+    "dev-vars-example-unreadable",
     "dev-vars-extra",
     "dev-vars-missing",
     "dev-vars-missing-key",
@@ -503,6 +504,21 @@ const checkEmailDestination = (parsed: WranglerConfig | undefined, findings: Fin
     }
 };
 
+/** The keys `.dev.vars.example` lists, none when it is absent, or the reason it exists but cannot be read. */
+const readExampleKeys = (cwd: string): { keys: string[]; problem?: never } | { keys?: never; problem: string } => {
+    const examplePath = join(cwd, DEV_VARS_EXAMPLE_FILE);
+
+    if (!existsSync(examplePath)) {
+        return { keys: [] };
+    }
+
+    try {
+        return { keys: parseDevVariableEntries(readFileSync(examplePath, "utf8")).map((entry) => entry.key) };
+    } catch (error: unknown) {
+        return { problem: (error as NodeJS.ErrnoException).code ?? "read failed" };
+    }
+};
+
 /** What `.dev.vars` says against what `.dev.vars.example` lists: keys it lacks, placeholder values, strays. */
 const devVariablesFindings = (
     file: string,
@@ -533,7 +549,11 @@ const devVariablesFindings = (
     if (unfilledSecrets.length > 0) {
         findings.push({
             code: "dev-vars-missing-secret",
-            fix: "Run `lunora dev` to auto-generate secrets, or fill them in by hand.",
+            // `lunora dev` fills the bare `.dev.vars` only, so a named environment's file is filled by hand.
+            fix:
+                environmentFlag === ""
+                    ? "Run `lunora dev` to auto-generate secrets, or fill them in by hand."
+                    : `Set them with \`lunora env set${environmentFlag} <KEY> <VALUE>\`, or mint one with \`lunora env generate <KEY> --set${environmentFlag}\`.`,
             level: "warn",
             message: `${file} has unfilled secret value(s): ${unfilledSecrets.join(", ")}.`,
         });
@@ -571,8 +591,20 @@ const checkDevVariables = (cwd: string, environment: string | undefined, finding
         return;
     }
 
-    const examplePath = join(cwd, DEV_VARS_EXAMPLE_FILE);
-    const exampleKeys = existsSync(examplePath) ? parseDevVariableEntries(readFileSync(examplePath, "utf8")).map((entry) => entry.key) : [];
+    const example = readExampleKeys(cwd);
+
+    if (example.problem !== undefined) {
+        findings.push({
+            code: "dev-vars-example-unreadable",
+            fix: `Make ${DEV_VARS_EXAMPLE_FILE} a readable file, or delete it.`,
+            level: "warn",
+            message: `${DEV_VARS_EXAMPLE_FILE} could not be read (${example.problem}), so ${file} was not compared with it.`,
+        });
+
+        return;
+    }
+
+    const exampleKeys = example.keys;
     const devVariablesPath = join(cwd, file);
     const environmentFlag = environment === undefined ? "" : ` --env ${environment}`;
 

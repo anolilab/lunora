@@ -2789,6 +2789,20 @@ describe("the auth keys an app reads", () => {
         await expect(authKeys()).resolves.toStrictEqual(["BETTER_AUTH_SECRET", "AUTH_URL"]);
     });
 
+    // A file that spells the property with a space before the colon is still an option; it must not slip past the cheap pre-filter.
+    it("counts a computed option written as `secret :` in another file", async () => {
+        expect.assertions(1);
+
+        auth("export const a = (env: Env) => createAuth({ secret: env.ONE_SECRET });");
+        writeFileSync(
+            join(root, "lunora", "other.ts"),
+            'import { createAuth } from "@lunora/auth";\nexport const b = (env: Env) => createAuth({ secret : getSecret(env) });\n',
+            "utf8",
+        );
+
+        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
     // Help text or a message that quotes an option is a string, not an option.
     it("ignores an option that only appears inside a string", async () => {
         expect.assertions(1);
@@ -2816,12 +2830,14 @@ describe("the auth keys an app reads", () => {
         ["a computed value", "const a = { secret: getSecret(env) };"],
         ["no secret option at all", "export const make = () => createAuth({});"],
         ["a defaulted value, whose first read is not the whole value", "const a = { secret: env.NEXT_AUTH_SECRET ?? env.CURRENT_AUTH_SECRET };"],
+        ["a defaulted value on the next line", "const a = {\n    secret: env.APP_SECRET\n        ?? env.FALLBACK_SECRET,\n};"],
         ["one plain read beside a computed one", "const a = { secret: env.ONE_SECRET }; const b = { secret: getSecret(env) };"],
         ["the registry's own name referenced elsewhere", "const a = { secret: env.OTHER_SECRET }; const legacy = env.AUTH_SECRET;"],
     ])("keeps AUTH_SECRET for %s", async (_name, body) => {
         expect.assertions(1);
 
-        auth(`declare const env: Env;\n${body}`);
+        // The call makes the file count; without one its options are no evidence either way.
+        auth(`declare const env: Env;\ndeclare const options: object;\n${body}\nexport const make = () => createAuth(options);`);
 
         await expect(authKeys()).resolves.toContain("AUTH_SECRET");
     });

@@ -559,6 +559,27 @@ describe("runDoctor", () => {
             expect(existsSync(join(workdir, ".dev.vars.staging"))).toBe(false);
         });
 
+        it("reports an example it cannot read instead of aborting the report", async () => {
+            expect.assertions(1);
+
+            mkdirSync(join(workdir, ".dev.vars.example"));
+
+            await expect(codesOf()).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-example-unreadable"] });
+        });
+
+        it("points a named environment's unfilled secret at the commands that edit that file", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), "AUTH_SECRET=\n", "utf8");
+            writeFileSync(join(workdir, ".dev.vars.staging"), 'AUTH_SECRET="changeme"\n', "utf8");
+
+            const result = await runDoctor({ cwd: workdir, env: "staging", logger: makeLogger().logger });
+            const finding = result.findings.find((entry) => entry.code === "dev-vars-missing-secret");
+
+            expect(finding?.fix).toContain("lunora env set --env staging");
+            expect(finding?.fix).not.toContain("lunora dev");
+        });
+
         it("does not warn that .dev.vars is missing when the example lists only optional keys", async () => {
             expect.assertions(1);
 

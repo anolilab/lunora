@@ -434,10 +434,12 @@ const warnRequiredNotInFile = (context: EnvContext, declared: ReturnType<typeof 
 
     const [verb, pronoun] = notInFile.length === 1 ? ["is", "it"] : ["are", "them"];
     const environmentFlag = context.environment === undefined ? "" : ` --env ${context.environment}`;
+    // `env set` edits the file the push reads: the named one, or the bare `.dev.vars` under `--from-dev-vars`. The wrangler target is the environment either way.
+    const setFlag = context.options.fromDevVars === true ? "" : environmentFlag;
 
     context.logger.warn(
         `env push: ${notInFile.join(", ")} (\`secrets.required\` in the wrangler config) ${verb} not in ${context.devVariablesFile}, ` +
-            `so this push does not set ${pronoun}. Add ${pronoun} with \`lunora env set${environmentFlag} <KEY> <VALUE>\`, or ` +
+            `so this push does not set ${pronoun}. Add ${pronoun} with \`lunora env set${setFlag} <KEY> <VALUE>\`, or ` +
             `\`wrangler secret put <KEY>${environmentFlag}\`, unless the target already has ${pronoun}.`,
     );
 };
