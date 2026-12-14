@@ -242,6 +242,15 @@ describe("secrets gate and the app's own declarations", () => {
         expect(warnings.join("\n")).not.toContain("CLOUDFLARE_ENV");
     });
 
+    // The development-only exemption is for keys Lunora infers; a name wrangler itself lists is the app's own requirement.
+    it("requires a development-only name that wrangler lists in secrets.required", async () => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "app", secrets: { required: ["LUNORA_DEV_PAYMENT_SECRET"] } }), "utf8");
+
+        await expect(gate(core)).resolves.toStrictEqual({ error: expect.stringContaining("LUNORA_DEV_PAYMENT_SECRET") });
+    });
+
     it("refuses a deploy whose target lacks a secrets.required name", async () => {
         expect.assertions(2);
 

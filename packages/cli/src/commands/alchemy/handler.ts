@@ -48,9 +48,9 @@ const readProjectConfig = (cwd: string, resourcesOnly: boolean): { config: Wrang
         return { problem: `${wranglerPath} did not parse to a config object` };
     }
 
-    // The Worker program points at the entry; a resources-only one never names it.
-    return !resourcesOnly && parsed.main === undefined
-        ? { problem: "wrangler.jsonc has no `main` entry, which the Worker in the program needs" }
+    // The Worker program points at the entry, so it must name one; a resources-only program never does.
+    return !resourcesOnly && (typeof parsed.main !== "string" || parsed.main === "")
+        ? { problem: "wrangler.jsonc has no `main` entry (a non-empty string), which the Worker in the program needs" }
         : { config: parsed };
 };
 
