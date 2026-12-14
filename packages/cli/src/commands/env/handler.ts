@@ -433,17 +433,19 @@ const isEmptyOptional = (optional: ReadonlySet<string>, key: string, value: stri
 
 /** A name the wrangler config requires that the pushed file does not carry is not uploaded: say so, since the Worker throws on it. */
 const warnRequiredNotInFile = (context: EnvContext, declared: ReturnType<typeof readAppSecretDeclarations>, pushed: ReadonlyMap<string, unknown>): void => {
-    const notInFile = declared.required.filter((key) => !pushed.has(key) && !declared.optional.has(key));
+    const notInFile = declared.required.filter((key) => !pushed.has(key));
 
     if (notInFile.length === 0) {
         return;
     }
 
     const [verb, pronoun] = notInFile.length === 1 ? ["is", "it"] : ["are", "them"];
+    const environmentFlag = context.environment === undefined ? "" : ` --env ${context.environment}`;
 
     context.logger.warn(
         `env push: ${notInFile.join(", ")} (\`secrets.required\` in the wrangler config) ${verb} not in ${context.devVariablesFile}, ` +
-            `so this push does not set ${pronoun}. Add ${pronoun} with \`lunora env set\`, or \`wrangler secret put <KEY>\`, unless the target already has ${pronoun}.`,
+            `so this push does not set ${pronoun}. Add ${pronoun} with \`lunora env set${environmentFlag} <KEY> <VALUE>\`, or ` +
+            `\`wrangler secret put <KEY>${environmentFlag}\`, unless the target already has ${pronoun}.`,
     );
 };
 

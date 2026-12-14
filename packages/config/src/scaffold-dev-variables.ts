@@ -292,6 +292,7 @@ const planDevVariablesAugment = (input: {
     const randomHex = input.randomHex ?? defaultRandomHex;
     const present = new Set(parseDevVariableEntries(input.existingContent).map((entry) => entry.key));
     const mintable = mintableWithMarked(DEFAULT_MINTABLE_KEYS, input.exampleContent);
+    const { generate, optional } = readDevVariableMarkers(input.exampleContent);
 
     const additions: string[] = [];
     const generatedKeys: string[] = [];
@@ -300,7 +301,8 @@ const planDevVariablesAugment = (input: {
     for (const line of input.exampleContent.split(DEV_VARS_NEWLINE)) {
         const parsed = parseDevVariableLine(line);
 
-        if (!parsed || present.has(parsed.key)) {
+        // A key the example marks optional may be left out of `.dev.vars`, so its absence is not worth a prompt.
+        if (!parsed || present.has(parsed.key) || (optional.has(parsed.key) && !generate.has(parsed.key))) {
             continue;
         }
 
@@ -1164,7 +1166,8 @@ const planDevSecretsFill = (input: { existingContent: string; mintable?: Readonl
     const additions: string[] = [];
 
     for (const entry of CORE_SECRETS) {
-        if (present.has(entry.key)) {
+        // `mintable` has left out a key the example marks optional.
+        if (present.has(entry.key) || input.mintable?.has(entry.key) === false) {
             continue;
         }
 

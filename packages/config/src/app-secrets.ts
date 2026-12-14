@@ -10,21 +10,21 @@
  * Every command that decides what a deployment needs (`deploy`'s secrets gate, `env diff|push|doctor`, `doctor`) reads them
  * through here, so they cannot disagree about which keys count.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
 import { readProjectEnvOptional } from "@lunora/codegen";
 
 import { findWranglerFile, readWranglerJsonc } from "./cloudflare/wrangler-path";
 import { DEV_VARS_EXAMPLE_FILE, readDevVariableMarkers } from "./dev-variables-format";
 import type { LocalWorkerEnvOptions } from "./local-worker-env";
-import { activeScope } from "./local-worker-env";
+import { activeScope, activeWranglerEnvironment } from "./local-worker-env";
 import join from "./path";
 import { isPlaceholderValue } from "./scaffold-dev-variables";
 
 interface AppSecretDeclarations {
     /** Keys the example marks `# lunora:generate`: Lunora may mint a value, as for its own packages' keys. */
     generate: ReadonlySet<string>;
-    /** Keys that may be empty on purpose, from `# lunora:optional` and `env.optional`, and are not also marked `generate`. */
+    /** Keys that may be empty on purpose, from `# lunora:optional` and `env.optional`, and are neither marked `generate` nor in `required`. */
     optional: ReadonlySet<string>;
     /** `secrets.required` of the active wrangler scope: names the Worker needs on its target. */
     required: string[];
@@ -52,20 +52,29 @@ const wranglerRequiredSecrets = (projectRoot: string, environment: string | unde
     return Array.isArray(required) ? required.filter((name): name is string => typeof name === "string" && name !== "") : [];
 };
 
-/** What the app declares about its secrets for `environment` (a wrangler environment name, or `undefined` for the top level). */
-const readAppSecretDeclarations = (options: { environment?: string; projectRoot: string }): AppSecretDeclarations => {
-    const examplePath = join(options.projectRoot, DEV_VARS_EXAMPLE_FILE);
-    const markers = existsSync(examplePath)
-        ? readDevVariableMarkers(readFileSync(examplePath, "utf8"))
-        : { generate: new Set<string>(), optional: new Set<string>() };
+/** The example's markers, none when the file is absent or cannot be read: a broken example is for the doctor to report, not for a deploy to die on. */
+const readExampleMarkers = (projectRoot: string): ReturnType<typeof readDevVariableMarkers> => {
+    try {
+        return readDevVariableMarkers(readFileSync(join(projectRoot, DEV_VARS_EXAMPLE_FILE), "utf8"));
+    } catch {
+        return { generate: new Set<string>(), optional: new Set<string>() };
+    }
+};
 
-    // A key marked both is one the app wants minted, so `generate` wins and `optional` only ever names keys left empty.
-    const optional = [...markers.optional, ...readProjectEnvOptional(options.projectRoot)].filter((key) => !markers.generate.has(key));
+/** What the app declares about its secrets for `environment` (a wrangler environment name; absent, the one `CLOUDFLARE_ENV` selects, as wrangler reads it). */
+const readAppSecretDeclarations = (options: { environment?: string; projectRoot: string }): AppSecretDeclarations => {
+    const markers = readExampleMarkers(options.projectRoot);
+    const required = wranglerRequiredSecrets(options.projectRoot, options.environment ?? activeWranglerEnvironment());
+    // A key marked both is one the app wants minted, so `generate` wins. A name wrangler requires is never optional: wrangler
+    // refuses a deploy that lacks it, so skipping it here would hide a failure the deploy then hits.
+    const optional = [...markers.optional, ...readProjectEnvOptional(options.projectRoot)].filter(
+        (key) => !markers.generate.has(key) && !required.includes(key),
+    );
 
     return {
         generate: markers.generate,
         optional: new Set(optional),
-        required: wranglerRequiredSecrets(options.projectRoot, options.environment),
+        required,
     };
 };
 
