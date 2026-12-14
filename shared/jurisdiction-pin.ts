@@ -71,7 +71,13 @@ const ENVIRONMENT_KEY = Symbol.for("lunora:runtime-environment");
 const NOTICE_KEY = Symbol.for("lunora:jurisdiction-pin-skipped");
 
 // `Symbol.for` slots, so copies of this file inlined into separate bundles still share one record and one notice.
-const slot = globalThis as unknown as Record<symbol, RuntimeEnvironment | boolean | undefined>;
+// Each key has its own value type, so a swapped key or a wrong-typed write does not compile and a read needs no cast.
+interface PinSlots {
+    [ENVIRONMENT_KEY]?: RuntimeEnvironment;
+    [NOTICE_KEY]?: true;
+}
+
+const slot = globalThis as unknown as PinSlots;
 
 const describeEnvironment = (env: unknown): RuntimeEnvironment => ({
     development: isDevelopmentEnvironment(env),
@@ -94,13 +100,13 @@ const recordRuntimeEnvironment = (env: unknown): void => {
     }
 
     const next = describeEnvironment(env);
-    const previous = slot[ENVIRONMENT_KEY] as RuntimeEnvironment | undefined;
+    const previous = slot[ENVIRONMENT_KEY];
 
     slot[ENVIRONMENT_KEY] = previous === undefined ? next : { development: previous.development && next.development, strict: previous.strict || next.strict };
 };
 
 const currentEnvironment = (env: unknown): RuntimeEnvironment =>
-    env === undefined ? ((slot[ENVIRONMENT_KEY] as RuntimeEnvironment | undefined) ?? { development: false, strict: false }) : describeEnvironment(env);
+    env === undefined ? (slot[ENVIRONMENT_KEY] ?? { development: false, strict: false }) : describeEnvironment(env);
 
 interface PinOptions {
     /** The Worker's `env`. Omit it to use the isolate's recorded environment. */
@@ -117,7 +123,7 @@ interface PinnableNamespace<Namespace> {
 }
 
 const noticeSkipped = (label: string, jurisdiction: PinJurisdiction): void => {
-    if (slot[NOTICE_KEY] === true) {
+    if (slot[NOTICE_KEY]) {
         return;
     }
 
