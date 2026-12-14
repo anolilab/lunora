@@ -1051,7 +1051,7 @@ const createContainerContext = (
 
         containers[spec.exportName] =
             binding && typeof binding.idFromName === "function" && typeof binding.get === "function"
-                ? accessorFor(applyJurisdiction(binding, jurisdiction), spec, {
+                ? accessorFor(applyJurisdiction(binding, jurisdiction, env), spec, {
                       ...(sampleErrors === undefined ? {} : { sampleErrors }),
                       ...(traceparent === undefined ? {} : { traceparent }),
                   })

@@ -63,7 +63,7 @@ const createShardAlarms: (storage: AlarmStorageLike) => ShardAlarms;
 ### `createShardDirectory` (const)
 
 ```ts
-const createShardDirectory: (namespace: DurableObjectNamespace) => ShardDirectory;
+const createShardDirectory: (namespace: DurableObjectNamespace, env?: unknown) => ShardDirectory;
 ```
 
 ### `createShardHost` (const)

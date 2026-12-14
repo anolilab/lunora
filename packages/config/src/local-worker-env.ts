@@ -212,4 +212,4 @@ const localWorkerEnvFiles = (options: Pick<LocalWorkerEnvOptions, "configPath" |
 };
 
 export type { LocalWorkerEnv, LocalWorkerEnvOptions, WorkerEnvScope };
-export { activeScope, activeWranglerEnvironment, localWorkerEnvFiles, resolveLocalWorkerEnv };
+export { activeScope, activeWranglerEnvironment, localEnvDirectory, localWorkerEnvFiles, resolveLocalWorkerEnv };

@@ -17,6 +17,7 @@ import {
     writeDevVariablesFileAtomically,
 } from "@lunora/config/cli";
 
+import { DEV_ENVIRONMENT_VARS, isDevelopmentMarker } from "../../../../../shared/dev-environment";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { detectPackageManager, toolchainExecArgs } from "../../util/detect-package-manager";
@@ -142,15 +143,21 @@ const redact = (value: string): string => {
 
 const loadDevVariables = (devVariablesPath: string): Map<string, ParsedLine> => parseDevVariables(readDevVariablesRaw(devVariablesPath));
 
-/** The variables without development-only keys (the dev payment provider's signing secret): no deployed worker reads them. */
+/**
+ * Whether an entry stays on this machine: a development-only key (the dev payment provider's signing secret) that no
+ * deployed worker reads, or the development marker, which on a deployed worker would switch development-only behaviour on.
+ */
+const isLocalOnly = ({ key, value }: ParsedLine): boolean => DEVELOPMENT_ONLY_SECRET_KEYS.has(key) || isDevelopmentMarker(key, value);
+
+/** The variables without the entries that stay on this machine, which no deployed worker should be sent. */
 const withoutDevelopmentOnlyKeys = (map: Map<string, ParsedLine>, logger: Logger): Map<string, ParsedLine> => {
-    const localOnly = [...map.keys()].filter((key) => DEVELOPMENT_ONLY_SECRET_KEYS.has(key));
+    const localOnly = [...map.values()].filter((entry) => isLocalOnly(entry)).map((entry) => entry.key);
 
     if (localOnly.length > 0) {
         logger.info(`env push: skipping ${localOnly.join(", ")} (development only, never needed by a deployed worker)`);
     }
 
-    return new Map([...map].filter(([key]) => !DEVELOPMENT_ONLY_SECRET_KEYS.has(key)));
+    return new Map([...map].filter(([, entry]) => !isLocalOnly(entry)));
 };
 
 interface EnvContext {
@@ -522,6 +529,66 @@ const fetchRemoteSecretNames = (context: EnvContext): Promise<ListRemoteSecretsR
     });
 };
 
+/** The command that sets ONE secret on the deploy target, in the project's package manager, scoped like the run; `undefined` when the target has no secret store. */
+const secretPutCommand = (context: EnvContext, key: string): string | undefined => {
+    const secretPut = resolveDeployDriver(resolveProjectTarget(context.cwd)).toolchain?.secretPut;
+
+    if (secretPut === undefined) {
+        return undefined;
+    }
+
+    const exec = toolchainExecArgs(
+        detectPackageManager(context.cwd),
+        secretPut({ environment: context.environment, key, temporary: context.options.temporary }),
+    );
+
+    return [exec.command, ...exec.args].join(" ");
+};
+
+/**
+ * A secret's value cannot be read back, so `env diff` cannot tell what is deployed. A CLI from before development markers
+ * were kept out of `env push` could have uploaded one, and a marker on a deployed worker turns development-only behaviour
+ * on. When the deployment has such a variable and the file has no deliberate value for it, say what to check. `env set` and
+ * `env unset` only edit the local file, and `env push` uploads EVERY entry in the file (a locally generated admin token
+ * included, which would replace the live one), so the way to replace just the deployed value is one `secret put` per key.
+ */
+const warnUncheckedMarkers = ({
+    devVariablesFile,
+    localKeys,
+    logger,
+    putCommand,
+    remoteKeys,
+}: {
+    devVariablesFile: string;
+    localKeys: ReadonlySet<string>;
+    logger: Logger;
+    /** The command that sets one secret on the target, or `undefined` for a target with no secret store. */
+    putCommand: (key: string) => string | undefined;
+    remoteKeys: ReadonlySet<string>;
+}): void => {
+    const unchecked = DEV_ENVIRONMENT_VARS.filter((name) => remoteKeys.has(name) && !localKeys.has(name));
+
+    if (unchecked.length === 0) {
+        return;
+    }
+
+    const single = unchecked.length === 1;
+    const commands = unchecked.map((name) => putCommand(name)).filter((command): command is string => command !== undefined);
+    const subject = single ? "that secret" : "those secrets";
+    let replace = `replace ${single ? "it" : "each"} with your deploy target's secret command`;
+
+    if (commands.length > 0) {
+        const printed = commands.map((command) => `\`${command}\``).join(" and ");
+
+        replace = `replace only ${subject} with ${printed} (it asks for the value: enter a production value, not a development one)`;
+    }
+
+    logger.warn(
+        `${unchecked.join(", ")} ${single ? "is a secret" : "are secrets"} on the deployment, and a secret's value cannot be read back, so this command cannot check whether it is a development marker an earlier version of this CLI uploaded. ` +
+            `If it is, ${replace}. Do not use \`lunora env push\` for this: it uploads every entry in ${devVariablesFile}, including secrets you did not mean to replace.`,
+    );
+};
+
 /**
  * Compare local `.dev.vars` keys against the deployed Worker's secret names:
  * keys only-local (need a `push`), only-remote (in Cloudflare but not local),
@@ -538,7 +605,7 @@ const runEnvDiff = async (context: EnvContext): Promise<EnvCommandResult> => {
     }
 
     // A development-only key never goes to the worker (env push skips it), so it is not drift.
-    const localKeys = new Set([...loadDevVariables(devVariablesPath).keys()].filter((key) => !DEVELOPMENT_ONLY_SECRET_KEYS.has(key)));
+    const localKeys = new Set([...loadDevVariables(devVariablesPath).values()].filter((entry) => !isLocalOnly(entry)).map((entry) => entry.key));
     const remoteKeys = new Set(remote.names);
     const localOnly = [...localKeys].filter((key) => !remoteKeys.has(key)).toSorted((a, b) => a.localeCompare(b));
     const remoteOnly = remote.names.filter((name) => !localKeys.has(name));
@@ -548,7 +615,9 @@ const runEnvDiff = async (context: EnvContext): Promise<EnvCommandResult> => {
     // `push --from-dev-vars` refuses a key deploy generates, so the dev value is never the hint for one.
     const generated = context.options.fromDevVars === true ? await resolveMintableKeySet(context) : new Set<string>();
 
-    const pushHint = `lunora env push --yes${environmentFlag}${context.options.fromDevVars === true ? " --from-dev-vars" : ""}`;
+    // The same flags the diff ran with, so the printed push reads the file the diff read and targets the scope it checked.
+    const scopeFlags = `${context.options.fromDevVars === true ? " --from-dev-vars" : ""}${context.options.temporary === true ? " --temporary" : ""}`;
+    const pushHint = `lunora env push --yes${environmentFlag}${scopeFlags}`;
 
     for (const key of localOnly) {
         logger.info(
@@ -563,6 +632,8 @@ const runEnvDiff = async (context: EnvContext): Promise<EnvCommandResult> => {
     }
 
     logger.info(`in both: ${String(both.length)} secret(s)`);
+
+    warnUncheckedMarkers({ devVariablesFile, localKeys, logger, putCommand: (key) => secretPutCommand(context, key), remoteKeys });
 
     if (localOnly.length === 0 && remoteOnly.length === 0) {
         logger.success("env diff: local and remote secret names match");

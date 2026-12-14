@@ -823,6 +823,7 @@ interface DoAuthWiring {
 interface DoAuthWiringOptions {
     claims?: ReadonlyArray<string>;
     discoveryPaths?: ReadonlyArray<string>;
+    env?: unknown;
     internalSecret: string | undefined;
     jurisdiction?: AuthJurisdiction;
     namespace: AuthNamespaceLike | undefined;

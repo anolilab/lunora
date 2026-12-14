@@ -22,6 +22,7 @@ import {
 } from "@lunora/config";
 import { join } from "@visulima/path";
 
+import { isDevelopmentMarker } from "../../../../../shared/dev-environment";
 import { isSecretKeyName } from "../../../../../shared/secret-key";
 import { detectPackageManager, toolchainExecArgs } from "../../util/detect-package-manager";
 import {
@@ -62,7 +63,9 @@ const warnDevVariablesNotPushed = (cwd: string, logger: Logger, driver: DeployDr
 
     try {
         // A development-only key is never pushed, so it is nothing to remind about.
-        keyCount = parseDevVariableEntries(readFileSync(devVariablesPath, "utf8")).filter(({ key }) => !DEVELOPMENT_ONLY_SECRET_KEYS.has(key)).length;
+        keyCount = parseDevVariableEntries(readFileSync(devVariablesPath, "utf8")).filter(
+            ({ key, value }) => !DEVELOPMENT_ONLY_SECRET_KEYS.has(key) && !isDevelopmentMarker(key, value),
+        ).length;
     } catch {
         // A read/parse failure here must never block a deploy — skip the reminder.
         return;

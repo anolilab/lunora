@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { recordRuntimeEnvironment, resetJurisdictionPinState } from "../../../shared/jurisdiction-pin";
 import { INTERNAL_SECRET_HEADER } from "../src/auth-do";
 import type { AuthNamespaceLike } from "../src/do-wiring";
 import { createDoAuthWiring } from "../src/do-wiring";
@@ -342,6 +343,62 @@ describe("createDoAuthWiring", () => {
             const { namespace } = createNamespace(() => ok({}));
 
             expect(() => createDoAuthWiring({ internalSecret: SECRET, jurisdiction: "eu", namespace })).toThrow('does not support jurisdiction("eu")');
+        });
+
+        describe("when the local runtime cannot pin", () => {
+            const WORKERD_ERROR = "Jurisdiction restrictions are not implemented in workerd.";
+            let warn: ReturnType<typeof vi.spyOn>;
+
+            beforeEach(() => {
+                resetJurisdictionPinState();
+                warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+            });
+
+            afterEach(() => {
+                warn.mockRestore();
+                resetJurisdictionPinState();
+            });
+
+            const localRuntime = (): AuthNamespaceLike => {
+                return {
+                    ...createNamespace(() => ok({})).namespace,
+                    jurisdiction: () => {
+                        throw new Error(WORKERD_ERROR);
+                    },
+                };
+            };
+
+            it("uses the un-pinned object in development, and offers no copy-and-purge onto itself", () => {
+                expect.assertions(3);
+
+                recordRuntimeEnvironment({ WORKER_ENV: "development" });
+
+                const wiring = createDoAuthWiring({ internalSecret: SECRET, jurisdiction: "eu", namespace: localRuntime() });
+
+                expect(wiring.jurisdictionMove).toBeUndefined();
+                expect(wiring.dataPort).toBeDefined();
+                expect(warn).toHaveBeenCalledTimes(1);
+            });
+
+            it("still offers the move when the pin is real, in development as anywhere", () => {
+                expect.assertions(1);
+
+                recordRuntimeEnvironment({ WORKER_ENV: "development" });
+
+                const pinned = createNamespace(() => ok({})).namespace;
+                const { namespace } = createNamespace(() => ok({}));
+                const wiring = createDoAuthWiring({ internalSecret: SECRET, jurisdiction: "eu", namespace: { ...namespace, jurisdiction: () => pinned } });
+
+                expect(wiring.jurisdictionMove).toBeDefined();
+            });
+
+            it("propagates the error when the worker is deployed", () => {
+                expect.assertions(1);
+
+                recordRuntimeEnvironment({ WORKER_ENV: "production" });
+
+                expect(() => createDoAuthWiring({ internalSecret: SECRET, jurisdiction: "eu", namespace: localRuntime() })).toThrow(WORKERD_ERROR);
+            });
         });
     });
 });

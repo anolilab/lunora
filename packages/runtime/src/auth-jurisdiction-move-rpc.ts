@@ -47,10 +47,11 @@ const buildAuthJurisdictionMoveRpc =
         const move = deps.getMove();
 
         if (move === undefined) {
-            throw new LunoraError("moving auth into the jurisdiction needs DO-backed auth pinned with `.jurisdiction(…, { pinAuth: true })`", {
-                code: "AUTH_MOVE_NOT_CONFIGURED",
-                status: 400,
-            });
+            throw new LunoraError(
+                "moving auth into the jurisdiction needs DO-backed auth pinned with `.jurisdiction(…, { pinAuth: true })` on a worker whose runtime can pin. " +
+                    "The local development runtime cannot pin jurisdictions, so the move is only available on a deployed worker",
+                { code: "AUTH_MOVE_NOT_CONFIGURED", status: 400 },
+            );
         }
 
         const result = functionPath === COPY_AUTH_TO_JURISDICTION_OP ? await move.copy({ force: args["force"] === true }) : await move.purge();

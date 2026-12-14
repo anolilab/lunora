@@ -415,6 +415,13 @@ export interface DurableObjectStubLike {
 }
 
 export interface LunoraSchedulerOptions {
+    /**
+     * The Worker's `env`, read only to tell a development runtime (which cannot pin a jurisdiction, so runs
+     * un-pinned with one logged line) from a deployed one. Optional: inside the generated worker's isolate the
+     * environment it already recorded is used. Pass it from a worker that builds a scheduler on its own.
+     */
+    env?: unknown;
+
     /** Optional named instance — useful for tenant isolation. Default `default`. */
     instanceName?: string;
 

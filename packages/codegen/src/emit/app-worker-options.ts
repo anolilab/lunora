@@ -32,7 +32,10 @@ const doAuthClaimsLine = (options: ResolvedAppOptions): string => {
 const doAuthJurisdictionLine = (options: ResolvedAppOptions): string =>
     options.jurisdiction && options.jurisdictionPinsAuth === true
         ? `
-                // The schema's jurisdiction pins the auth object like every other DO.
+                // The schema's jurisdiction pins the auth object like every other DO. \`env\` lets
+                // the local runtime, which cannot pin, tell development from a deployed worker
+                // (spread, so an older \`@lunora/auth\` without the option still typechecks).
+                ...{ env },
                 jurisdiction: ${JSON.stringify(options.jurisdiction)},`
         : "";
 
@@ -702,7 +705,13 @@ const buildBaseWorkerOptions = (options: ResolvedAppOptions): string[] => [
     // Schema `.jurisdiction("…")` pins every DO the worker reaches to the
     // Cloudflare data-residency region. Emitted only when declared, so apps
     // without it keep the un-pinned global namespace (and unchanged output).
-    ...(options.jurisdiction ? [`            jurisdiction: ${JSON.stringify(options.jurisdiction)},`] : []),
+    //
+    // `env` rides along with it: the local runtime cannot pin a jurisdiction, so the
+    // runtime needs the Worker's environment to tell that development case (runs
+    // un-pinned, one logged line) from a deployed worker (must pin or fail). Spread,
+    // so an app on an older `@lunora/runtime`, whose `WorkerOptions` has no `env`,
+    // still typechecks; that runtime ignores the key and keeps pinning strictly.
+    ...(options.jurisdiction ? [`            ...{ env },`, `            jurisdiction: ${JSON.stringify(options.jurisdiction)},`] : []),
     ...buildStudioDocumentLines(options),
     ...buildQueueConsumerLines(options),
     // Spread so an unset `.httpRouter()` leaves the key absent rather than

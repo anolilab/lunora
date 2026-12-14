@@ -46,7 +46,7 @@ import { decodeWire, encodeWire } from "@lunora/wire";
 import { encodeIdentityHeader, encodeUserIdHeader } from "../../../shared/identity-header";
 import { ORIGIN_PAYWALL_APPLIED, ORIGIN_PAYWALL_HEADER } from "../../../shared/origin-paywall";
 import type { DurableObjectJurisdiction, ShardNamespaceLike } from "./resolve-shard";
-import { applyJurisdiction, resolveShard } from "./resolve-shard";
+import { pinNamespace, resolveShard } from "./resolve-shard";
 
 /**
  * Structural mirror of `@lunora/client`'s `FunctionReference`, re-declared so this
@@ -81,6 +81,14 @@ interface ShardCallerIdentity {
 interface ShardClientOptions {
     /** Run every call as this verified end-user identity. See {@link ShardClient.as}. */
     as?: ShardCallerIdentity;
+
+    /**
+     * The Worker's `env`, read only to tell a development runtime (which cannot
+     * pin a jurisdiction, so runs un-pinned with one logged line) from a deployed
+     * one. Optional: a call made inside the generated worker's isolate uses the
+     * environment the worker already recorded.
+     */
+    env?: unknown;
     /** Pin the DO namespace to a data-residency jurisdiction, exactly as the worker does. */
     jurisdiction?: DurableObjectJurisdiction;
     /** Default shard key for calls that don't pass one. See {@link ShardClient.forShard}. */
@@ -190,7 +198,7 @@ const reconstructShardError = (error: { code: string; data?: unknown; message: s
  * See the module docs for the privilege model and the authorization caveat.
  */
 const createShardClient = (namespace: ShardNamespaceLike, options: ShardClientOptions = {}): ShardClient => {
-    const resolvedNamespace = applyJurisdiction(namespace, options.jurisdiction);
+    const resolvedNamespace = pinNamespace(namespace, options.jurisdiction, options.env);
     const system = options.system ?? true;
 
     const derive = (overrides: Partial<ShardClientOptions>): ShardClient => createShardClient(namespace, { ...options, ...overrides });

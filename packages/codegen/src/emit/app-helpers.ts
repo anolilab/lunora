@@ -249,7 +249,9 @@ const buildSchedulerHelper = (options: ResolvedAppOptions): string => {
         return "";
     }
 
-    const jurisdiction = options.jurisdiction ? ` jurisdiction: ${JSON.stringify(options.jurisdiction)},` : "";
+    // `env` rides along with the jurisdiction so the scheduler judges its pin by the env of the app that owns the binding, not by
+    // whatever another worker in the isolate recorded. Spread, so an older `@lunora/scheduler` without the option still typechecks.
+    const jurisdiction = options.jurisdiction ? ` jurisdiction: ${JSON.stringify(options.jurisdiction)}, ...{ env },` : "";
 
     return `
     /** Resolve the \`SchedulerDO\`-backed scheduler for this env; \`undefined\` until the namespace is wired. */

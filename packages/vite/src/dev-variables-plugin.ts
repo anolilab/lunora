@@ -51,13 +51,15 @@ const SIDECAR_FRAMEWORKS = new Set(["nuxt", "sveltekit"]);
 /**
  * What the env contract is checked against: the config the dev worker runs. That
  * is the sidecar's only on a framework that runs one — a `wrangler.dev.jsonc`
- * left in any other project is not what its worker boots with.
+ * left in any other project is not what its worker boots with — and only when the
+ * Cloudflare plugin was given no config of its own: an explicit `configPath` is the
+ * worker Vite runs, which `lunora dev` never starts with `--var`.
  */
 const devEnvCheckOptions = (options: ResolvedLunoraPluginOptions, worker: { configPath?: string; withheld: ReadonlyArray<string> }): DevEnvCheckOptions => {
     const sidecar = resolve(options.projectRoot, DEV_SIDECAR_CONFIG);
     const base = { projectRoot: options.projectRoot, schemaDirectory: options.schemaDir };
 
-    if (SIDECAR_FRAMEWORKS.has(detectFramework(options.projectRoot).framework) && existsSync(sidecar)) {
+    if (worker.configPath === undefined && SIDECAR_FRAMEWORKS.has(detectFramework(options.projectRoot).framework) && existsSync(sidecar)) {
         // The sidecar runs its committed config as is: no temp copy, so nothing withheld.
         return { ...base, configPath: sidecar, vars: { WORKER_ENV: "development" } };
     }
@@ -169,7 +171,11 @@ const devVariablesPlugin = (
             if (scaffold.status !== "unreadable") {
                 const secretSources = await secretSourcesOrUndefined(options.projectRoot, options.schemaDir, info);
                 fillDevSecrets({ cwd: options.projectRoot, info, secretSources });
-                ensureDevWorkerEnv(options.projectRoot, info);
+                // Judge the wrangler config the worker runs (the Cloudflare plugin's `configPath`, a framework's dev sidecar),
+                // not whichever default config sits beside it: a `secrets` block in the unused one would otherwise decide.
+                const { configPath: workerConfigPath, vars } = devEnvCheckOptions(options, { configPath, withheld: [] });
+
+                ensureDevWorkerEnv(options.projectRoot, info, { configPath: workerConfigPath, vars });
             }
 
             // `console`: a startup notice, before Vite's logger is wired up.

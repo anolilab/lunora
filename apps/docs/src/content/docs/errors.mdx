@@ -181,7 +181,7 @@ Run `__lunora_admin__:copyAuthToJurisdiction` until it answers `done: true`, che
 
 `400` — Auth jurisdiction move not configured
 
-The copy needs DO-backed auth (`.auth({ namespace })`) pinned with `.jurisdiction(…, { pinAuth: true })`, and the auth object's `internalSecret` set.
+The copy needs DO-backed auth (`.auth({ namespace })`) pinned with `.jurisdiction(…, { pinAuth: true })`, and the auth object's `internalSecret` set. The local development runtime cannot pin jurisdictions, so the pinned and un-pinned auth objects are one object there and the move is only available on a deployed worker.
 
 ### `AUTH_MOVE_SOURCE_CHANGED`
 
