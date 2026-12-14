@@ -240,6 +240,17 @@ public final class LunoraClient {
     /// its listener on another thread, just before it waits for that callback.
     var whisperLeaveAwaitingRefusal: (() -> Void)?
 
+    /// Test seam, nil otherwise: runs when a refusal fan-out finds another thread holding
+    /// `whisperRefusalTurn`, just before it waits for it.
+    var whisperRefusalAwaitingTurn: (() -> Void)?
+
+    /// Held around each whisper refusal fan-out, so this client's refusal callbacks never run at
+    /// once. A callback closing another of its rooms then never finds that room's callback
+    /// running: waiting for it there would deadlock two threads whose callbacks each close the
+    /// other's room. Recursive, for a fan-out nested in a callback. Never acquired with the
+    /// client's lock held.
+    private let whisperRefusalTurn = NSRecursiveLock()
+
     /// Internal rather than private: the offline-capable write path is an
     /// extension in `Submit.swift`, and a Swift extension in another file sees a
     /// type's internal members but not its private ones.
@@ -1567,6 +1578,23 @@ public final class LunoraClient {
         }
     }
 
+    /// Runs each whisper refusal handler, in order, holding `whisperRefusalTurn`. Called without
+    /// the client's lock.
+    private func deliverWhisperRefusal(_ handlers: [(LunoraSubscriptionError) -> Void], _ error: LunoraSubscriptionError) {
+        guard !handlers.isEmpty else { return }
+
+        if !whisperRefusalTurn.try() {
+            whisperRefusalAwaitingTurn?()
+            whisperRefusalTurn.lock()
+        }
+
+        defer { whisperRefusalTurn.unlock() }
+
+        for handler in handlers {
+            handler(error)
+        }
+    }
+
     // MARK: - Inbound frames
 
     /// Applies one server frame and returns its type. Unknown types are ignored,
@@ -1823,8 +1851,12 @@ public final class LunoraClient {
                 return [subscriptions[id]?.onError, shapes[id]?.onError].compactMap { $0 }
             }
 
-            for handler in handlers {
-                handler(error)
+            if id == nil {
+                deliverWhisperRefusal(handlers, error)
+            } else {
+                for handler in handlers {
+                    handler(error)
+                }
             }
 
             return kind

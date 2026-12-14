@@ -438,6 +438,51 @@ extension ConformanceTests {
         )
     }
 
+    /// Two threads deliver refusals for two rooms of one client, and each callback closes the other
+    /// room. Run at once, each close would wait for the other room's callback, which waits on its
+    /// own close. A callback goes on once the other delivery has reached its callback too, or is
+    /// held off by the refusal turn, so the two overlap wherever the client lets them.
+    func testRefusalsOnTwoThreadsClosingEachOthersRoomBothFinish() throws {
+        let client = LunoraClient(url: "https://app.example")
+        let bothDelivering = Latch(count: 2)
+        let heard = LockedCounter()
+        var rooms: [LunoraRoom?] = [nil, nil]
+
+        for index in 0..<2 {
+            rooms[index] = client.connectRoom(
+                index == 0 ? "a" : "b",
+                { _ in },
+                onError: { _ in
+                    heard.increment()
+                    bothDelivering.countDown()
+                    bothDelivering.wait()
+                    rooms[1 - index]?.close()
+                }
+            )
+        }
+
+        client.whisperRefusalAwaitingTurn = { bothDelivering.countDown() }
+
+        let finished = ["room:a", "room:b"].map { topic in
+            let done = DispatchSemaphore(value: 0)
+
+            Thread {
+                client.handleFrame(
+                    #"{"error":{"code":"NOT_IMPLEMENTED","message":"unsupported"},"topic":"\#(topic)","type":"error"}"#
+                )
+                done.signal()
+            }.start()
+
+            return done
+        }
+
+        for done in finished {
+            done.wait()
+        }
+
+        XCTAssertEqual(heard.value, 1, "the first refusal callback closes the other room before its refusal is checked")
+    }
+
     func testTheTopicCapRefusalReachesEveryTopicUntilItIsLeft() throws {
         let client = LunoraClient(url: "https://app.example")
         var cursorErrors: [String?] = []
@@ -506,6 +551,47 @@ extension ConformanceTests {
             XCTAssertEqual(frameTypes(sent), expectedTypes)
             XCTAssertEqual(sent.dropFirst().compactMap { $0["topic"] as? String }, rejoin)
         }
+    }
+}
+
+/// A count threads lower, and wait on until it reaches zero.
+private final class Latch: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var count: Int
+
+    init(count: Int) {
+        self.count = count
+    }
+
+    func countDown() {
+        condition.lock()
+        defer { condition.unlock() }
+        count = max(0, count - 1)
+        condition.broadcast()
+    }
+
+    func wait() {
+        condition.lock()
+        defer { condition.unlock() }
+        while count > 0 { condition.wait() }
+    }
+}
+
+/// A count several threads raise.
+private final class LockedCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var value: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+
+    func increment() {
+        lock.lock()
+        defer { lock.unlock() }
+        count += 1
     }
 }
 
