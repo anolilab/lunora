@@ -178,8 +178,10 @@ const SECRETS_FILTER_REASON = (file: string): string =>
 
 /** What to do about it. */
 const SECRETS_FILTER_ADVICE =
-    `Declare ${DEV_WORKER_ENV_VAR} in \`vars\` of a wrangler config used only for local development (not the one you deploy, and not in \`secrets.required\`, which would make it a secret the deployment must have), ` +
-    `or run \`lunora dev\`, which passes it as a dev-only binding, so the dev worker runs in development mode.`;
+    `Declare ${DEV_WORKER_ENV_VAR} in \`vars\` of a wrangler config used only for local development (not the one you deploy, and not in \`secrets.required\`, which would make it a secret the deployment must have) ` +
+    `and have the dev worker run that config (a Vite-owned worker: \`lunora({ cloudflare: { configPath } })\` in vite.config). ` +
+    `\`lunora dev\` passes the marker as a dev-only \`--var\` only where it launches wrangler itself (a wrangler project, or the SvelteKit / Nuxt sidecar); ` +
+    `for a Vite-owned worker it runs the project's own dev script and passes none.`;
 
 /**
  * Why the marker should not be written to `file` (shown to the developer as `shown`, which says where it is when it is

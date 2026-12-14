@@ -165,6 +165,22 @@ describe("ensureDevWorkerEnv", () => {
             expect(message).toContain("which would make it a secret the deployment must have");
         });
 
+        it("does not send a Vite-owned worker to `lunora dev`, which passes it no `--var`", () => {
+            expect.assertions(4);
+
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "x", secrets: { required: ["LUNORA_ADMIN_TOKEN"] } }));
+
+            ensureDevWorkerEnv(root, info);
+
+            const message = String(info.mock.calls[0]?.[0]);
+
+            expect(message).toContain("lunora({ cloudflare: { configPath } })");
+            expect(message).toContain("only where it launches wrangler itself");
+            expect(message).toContain("for a Vite-owned worker it runs the project's own dev script and passes none");
+            expect(message).not.toContain("or run `lunora dev`");
+        });
+
         it("writes the marker when the secrets block lists it", () => {
             expect.assertions(1);
 
