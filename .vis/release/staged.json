@@ -3,6 +3,26 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-14T14:00:15.753Z",
+      "key": "@lunora/config@1.0.0-alpha.488"
+    },
+    {
+      "at": "2026-12-14T14:00:15.753Z",
+      "key": "@lunora/cli@1.0.0-alpha.532"
+    },
+    {
+      "at": "2026-12-14T14:00:15.753Z",
+      "key": "@lunora/client@1.0.0-alpha.313"
+    },
+    {
+      "at": "2026-12-14T14:00:15.753Z",
+      "key": "@lunora/do@1.0.0-alpha.312"
+    },
+    {
+      "at": "2026-12-14T14:00:15.753Z",
+      "key": "@lunora/vite@1.0.0-alpha.437"
+    },
+    {
       "at": "2026-12-13T17:28:35.814Z",
       "key": "@lunora/config@1.0.0-alpha.487"
     },
@@ -381,28 +401,8 @@
     {
       "at": "2026-12-04T21:51:31.729Z",
       "key": "@lunora/cli@1.0.0-alpha.528"
-    },
-    {
-      "at": "2026-12-04T21:14:15.664Z",
-      "key": "@lunora/auth@1.0.0-alpha.292"
-    },
-    {
-      "at": "2026-12-04T21:14:15.664Z",
-      "key": "@lunora/config@1.0.0-alpha.483"
-    },
-    {
-      "at": "2026-12-04T21:14:15.664Z",
-      "key": "@lunora/mail@1.0.0-alpha.143"
-    },
-    {
-      "at": "2026-12-04T21:14:15.664Z",
-      "key": "@lunora/platform-node@1.0.0-alpha.235"
-    },
-    {
-      "at": "2026-12-04T21:14:15.664Z",
-      "key": "@lunora/cli@1.0.0-alpha.527"
     }
   ],
-  "updatedAt": "2026-12-13T17:28:35.815Z",
+  "updatedAt": "2026-12-14T14:00:15.754Z",
   "version": 1
 }
