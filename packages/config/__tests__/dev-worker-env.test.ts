@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -117,7 +117,46 @@ describe("ensureDevWorkerEnv", () => {
 
             expect(read(".dev.vars")).not.toMatch(/WORKER_ENV/u);
             expect(info).toHaveBeenCalledTimes(1);
-            expect(info).toHaveBeenCalledWith(expect.stringContaining("shared with runs that do not use"));
+            expect(info).toHaveBeenCalledWith(expect.stringContaining("the top level of the wrangler config sets it"));
+        });
+
+        it("is not given a marker by a named run when another named environment that reads it sets WORKER_ENV", () => {
+            expect.assertions(2);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "local");
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+            writeFileSync(
+                join(root, "wrangler.jsonc"),
+                JSON.stringify({ env: { local: { vars: {} }, staging: { vars: { WORKER_ENV: "production" } } }, name: "x" }),
+            );
+
+            ensureDevWorkerEnv(root, info);
+
+            expect(read(".dev.vars")).not.toMatch(/WORKER_ENV/u);
+            expect(info).toHaveBeenCalledWith(expect.stringContaining('environment "staging"'));
+        });
+
+        it("is not given a marker by a base run when a named environment that reads it sets WORKER_ENV", () => {
+            expect.assertions(1);
+
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ env: { staging: { vars: { WORKER_ENV: "production" } } }, name: "x" }));
+
+            ensureDevWorkerEnv(root, info);
+
+            expect(read(".dev.vars")).not.toMatch(/WORKER_ENV/u);
+        });
+
+        it("is topped up when the named environment that sets WORKER_ENV reads a file of its own", () => {
+            expect.assertions(1);
+
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+            writeFileSync(join(root, ".dev.vars.staging"), "LUNORA_ADMIN_TOKEN=def\n");
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ env: { staging: { vars: { WORKER_ENV: "production" } } }, name: "x" }));
+
+            ensureDevWorkerEnv(root, info);
+
+            expect(read(".dev.vars")).toMatch(MARKER);
         });
 
         it("is still topped up by a named run when the base config does not set WORKER_ENV", () => {
@@ -327,16 +366,43 @@ describe("ensureDevWorkerEnv", () => {
             expect(read(`${sub}/.dev.vars`)).toBe("LUNORA_ADMIN_TOKEN=abc\n");
         });
 
-        it("writes nothing when the config's directory has no dev-vars file, whatever the root has", () => {
-            expect.assertions(2);
+        it("creates a marker-only file beside the config when it has none, and leaves the root's alone", () => {
+            expect.assertions(3);
 
             const configPath = writeSub();
 
             rmSync(join(root, sub, ".dev.vars"));
             ensureDevWorkerEnv(root, info, { configPath });
 
-            expect(existsSync(join(root, sub, ".dev.vars"))).toBe(false);
+            expect(parseDevVariableEntries(read(`${sub}/.dev.vars`)).map((entry) => entry.key)).toStrictEqual(["WORKER_ENV"]);
+            expect(lstatSync(join(root, sub, ".dev.vars")).mode.toString(8)).toMatch(/600$/u);
             expect(read(".dev.vars")).toBe("LUNORA_ADMIN_TOKEN=root\n");
+        });
+
+        it("creates no file that would hide the `.env` wrangler reads there instead, and says what to do", () => {
+            expect.assertions(2);
+
+            const configPath = writeSub();
+
+            rmSync(join(root, sub, ".dev.vars"));
+            writeFileSync(join(root, sub, ".env"), "API_URL=https://api.test\n");
+            ensureDevWorkerEnv(root, info, { configPath });
+
+            expect(existsSync(join(root, sub, ".dev.vars"))).toBe(false);
+            expect(info).toHaveBeenCalledWith(expect.stringContaining("creating one would hide .env"));
+        });
+
+        it("says nothing when that `.env` already sets the marker", () => {
+            expect.assertions(2);
+
+            const configPath = writeSub();
+
+            rmSync(join(root, sub, ".dev.vars"));
+            writeFileSync(join(root, sub, ".env"), "WORKER_ENV=development\n");
+            ensureDevWorkerEnv(root, info, { configPath });
+
+            expect(existsSync(join(root, sub, ".dev.vars"))).toBe(false);
+            expect(info).not.toHaveBeenCalled();
         });
 
         it("takes the named environment's file from the config's directory, not the root's", () => {
@@ -614,12 +680,51 @@ describe("ensureDevWorkerEnv", () => {
         });
     });
 
-    it("does nothing when there is no dev-vars file at all", () => {
+    it("creates a marker-only `.dev.vars` when there is no dev-vars file at all", () => {
         expect.assertions(1);
 
         ensureDevWorkerEnv(root, info);
 
+        expect(read(".dev.vars")).toMatch(MARKER);
+    });
+
+    it("creates nothing when the launcher passes the marker as a `--var`", () => {
+        expect.assertions(2);
+
+        ensureDevWorkerEnv(root, info, { vars: { WORKER_ENV: "development" } });
+
+        expect(existsSync(join(root, ".dev.vars"))).toBe(false);
         expect(info).not.toHaveBeenCalled();
+    });
+
+    describe("a dev-vars file that cannot be written", () => {
+        afterEach(() => {
+            chmodSync(root, 0o700);
+        });
+
+        it("is reported, and startup goes on, when the directory is read-only", () => {
+            expect.assertions(3);
+
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
+            chmodSync(root, 0o500);
+
+            expect(() => {
+                ensureDevWorkerEnv(root, info);
+            }).not.toThrow();
+            expect(read(".dev.vars")).toBe("LUNORA_ADMIN_TOKEN=abc\n");
+            expect(info).toHaveBeenCalledWith(expect.stringContaining("could not be written"));
+        });
+
+        it("is reported when a missing file cannot be created", () => {
+            expect.assertions(2);
+
+            chmodSync(root, 0o500);
+
+            expect(() => {
+                ensureDevWorkerEnv(root, info);
+            }).not.toThrow();
+            expect(info).toHaveBeenCalledWith(expect.stringContaining("could not be written"));
+        });
     });
 });
 

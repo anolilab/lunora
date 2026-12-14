@@ -17,7 +17,7 @@
  * A `WORKER_ENV` the developer already declares — in `.dev.vars` or in the
  * wrangler config's `vars` — wins and is never overwritten.
  */
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { relative } from "node:path";
 
 import { devVariablesFileFor } from "../../../shared/dev-vars-file";
@@ -26,7 +26,7 @@ import type { WranglerConfig } from "./cloudflare/wrangler-config";
 // `assert-wrangler`, which imports `./log-badge` from this same package — a cycle
 // the bundler resolves to an undefined binding at runtime rather than an error.
 import { findWranglerFile, readWranglerJsonc } from "./cloudflare/wrangler-path";
-import { DEV_VARS_FILE, parseDevVariableEntries } from "./dev-variables-format";
+import { DEV_VARS_FILE, parseDevVariableEntries, wranglerDotenvFiles } from "./dev-variables-format";
 import { activeScope, activeWranglerEnvironment, localEnvDirectory } from "./local-worker-env";
 import join from "./path";
 import { writeDevVariablesFileAtomically } from "./scaffold-dev-variables";
@@ -184,21 +184,70 @@ const SECRETS_FILTER_ADVICE =
     `for a Vite-owned worker it runs the project's own dev script and passes none.`;
 
 /**
+ * The other wrangler scope (`"top level"` or `environment "<name>"`) that reads the base `.dev.vars` and sets
+ * `WORKER_ENV` to something else in its own `vars`, if any. `.dev.vars` is read by every run whose environment has
+ * no `.dev.vars.<name>` beside the config, and the file wins over `vars`: a marker written for one run would turn
+ * another scope's configured value (a `production`, say) into development.
+ */
+const scopeSharingFileWithOwnMarker = (
+    projectRoot: string,
+    directory: string,
+    environment: string | undefined,
+    file: string,
+    setup: DevWorkerSetup,
+): string | undefined => {
+    if (file !== DEV_VARS_FILE) {
+        return undefined;
+    }
+
+    const config = readSelectedWranglerConfig(projectRoot, setup);
+
+    if (config === undefined) {
+        return undefined;
+    }
+
+    const sets = (variables: Record<string, unknown> | null | undefined): boolean =>
+        variables !== undefined && variables !== null && Object.hasOwn(variables, DEV_WORKER_ENV_VAR) && variables[DEV_WORKER_ENV_VAR] !== DEV_WORKER_ENV_VALUE;
+
+    if (environment !== undefined && sets(config.vars)) {
+        return "top level";
+    }
+
+    for (const [name, scope] of Object.entries(config.env ?? {})) {
+        const own = devVariablesFileFor(name);
+        const readsBase = own === undefined || own === DEV_VARS_FILE || !existsSync(join(directory, own));
+
+        if (name !== environment && readsBase && sets(scope.vars)) {
+            return `environment "${name}"`;
+        }
+    }
+
+    return undefined;
+};
+
+/**
  * Why the marker should not be written to `file` (shown to the developer as `shown`, which says where it is when it is
  * not in the project root) for this wrangler setup, or `undefined` when it should. Each reason says
  * what to do instead.
  */
-const markerBlocker = (projectRoot: string, environment: string | undefined, file: string, shown: string, setup: DevWorkerSetup): string | undefined => {
+const markerBlocker = (
+    projectRoot: string,
+    directory: string,
+    environment: string | undefined,
+    file: string,
+    shown: string,
+    setup: DevWorkerSetup,
+): string | undefined => {
     const active = wranglerScopeFacts(projectRoot, environment, setup);
 
-    // The base `.dev.vars` is shared with every run, named or not. A named run that falls back to it must not write a
-    // marker there when the base config sets `WORKER_ENV` itself: a later base run would read the file's value instead
-    // of the one the developer configured (the file wins over `vars`), possibly turning a production setting into
-    // development.
-    if (environment !== undefined && file === DEV_VARS_FILE && wranglerScopeFacts(projectRoot, undefined, setup).declaresMarker) {
+    const sharer = scopeSharingFileWithOwnMarker(projectRoot, directory, environment, file, setup);
+
+    if (sharer !== undefined) {
+        const own = environment === undefined ? "top level" : `"${environment}" environment`;
+
         return (
-            `left ${DEV_WORKER_ENV_VAR} out of ${shown}: the base wrangler config sets it, and ${shown} is shared with runs that do not use the "${environment}" environment. ` +
-            `Declare it in the "${environment}" environment's \`vars\` to choose its value.`
+            `left ${DEV_WORKER_ENV_VAR} out of ${shown}: the ${sharer} of the wrangler config sets it in \`vars\`, and ${shown} is shared with runs of that scope, where the file's value would win over it. ` +
+            `Declare it in the ${own}'s \`vars\` to choose its value.`
         );
     }
 
@@ -251,6 +300,86 @@ const alreadyDeclared = (active: WranglerScopeFacts, content: string, file: stri
     return true;
 };
 
+/** The marker is optional, so a file that cannot be written (a read-only directory, a full disk) is reported, never thrown into the dev-server startup hook. */
+const writeFailedMessage = (shown: string, error: unknown): string =>
+    `left ${DEV_WORKER_ENV_VAR} out of ${shown}: it could not be written (${error instanceof Error && "code" in error ? String(error.code) : "write failed"}). Declare it in \`vars\` of a wrangler config used only for local development instead.`;
+
+/** A `.env` file's text, or `""` when it cannot be read: only used to see whether it already sets the marker. */
+const readFileSafely = (path: string): string => {
+    try {
+        return lstatSync(path).isFile() ? readFileSync(path, "utf8") : "";
+    } catch {
+        return "";
+    }
+};
+
+/**
+ * No dev-vars file where the worker reads one (a fresh checkout, a config in a sub-directory that `fillDevSecrets`,
+ * which works on the project root, never fills): create one holding only the marker. Not when wrangler would read
+ * `.env` files there instead: a `.dev.vars` hides every one of them, so the developer is told instead.
+ * Created exclusively, so a file another writer has just made is never replaced.
+ */
+const createMarkerFile = (
+    projectRoot: string,
+    directory: string,
+    environment: string | undefined,
+    target: { file: string; path: string; shown: string },
+    setup: DevWorkerSetup,
+    info: (message: string) => void,
+): void => {
+    if (wranglerScopeFacts(projectRoot, environment, setup).declaresMarker) {
+        return;
+    }
+
+    const dotenv = wranglerDotenvFiles(environment).filter((name) => existsSync(join(directory, name)));
+
+    if (dotenv.length > 0) {
+        if (!dotenv.some((name) => declaresMarkerInFile(readFileSafely(join(directory, name))))) {
+            info(
+                `${DEV_WORKER_ENV_VAR} is not set for the dev worker: there is no ${target.shown}, and creating one would hide ${dotenv.join(", ")}, which wrangler reads instead. ` +
+                    `Add ${DEV_WORKER_ENV_VAR}=${DEV_WORKER_ENV_VALUE} to ${dotenv.at(-1) ?? ".env"}.`,
+            );
+        }
+
+        return;
+    }
+
+    const blocker = markerBlocker(projectRoot, directory, environment, target.file, target.shown, setup);
+
+    if (blocker !== undefined) {
+        info(blocker);
+
+        return;
+    }
+
+    try {
+        // `wx`: fails if the file appeared since it was looked for; owner-only, like every dev-vars writer.
+        writeFileSync(target.path, withMarkerAppended(""), { flag: "wx", mode: 0o600 });
+    } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) {
+            info(writeFailedMessage(target.shown, error));
+        }
+
+        return;
+    }
+
+    info(`created ${target.shown} with ${DEV_WORKER_ENV_VAR}=${DEV_WORKER_ENV_VALUE} so the dev worker runs in development mode`);
+};
+
+const appendMarker = (path: string, content: string, shown: string, info: (message: string) => void): void => {
+    try {
+        // The same atomic, owner-only write every other `.dev.vars` writer uses — a
+        // torn write here would take the developer's secrets with it.
+        writeDevVariablesFileAtomically(path, withMarkerAppended(content));
+    } catch (error) {
+        info(writeFailedMessage(shown, error));
+
+        return;
+    }
+
+    info(`set ${DEV_WORKER_ENV_VAR}=${DEV_WORKER_ENV_VALUE} in ${shown} so the dev worker runs in development mode`);
+};
+
 /**
  * Top up the dev-vars file the worker reads (`.dev.vars`, or `.dev.vars.<env>` for the active wrangler environment),
  * beside the wrangler config the launcher runs (`setup.configPath`), else in the project root,
@@ -277,9 +406,9 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
     const shown = relative(projectRoot, path) || file;
     let state = inspectDevVariablesFile(path);
 
-    // No `.dev.vars` (a project with no secrets at all): `fillDevSecrets` creates one whenever there is anything to
-    // write, so nothing to top up.
     if (state.kind === "gone") {
+        createMarkerFile(projectRoot, directory, environment, { file, path, shown }, setup, info);
+
         return;
     }
 
@@ -293,7 +422,7 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
         return;
     }
 
-    const blocker = markerBlocker(projectRoot, environment, file, shown, setup);
+    const blocker = markerBlocker(projectRoot, directory, environment, file, shown, setup);
 
     if (blocker !== undefined) {
         info(blocker);
@@ -324,11 +453,7 @@ const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void
         }
 
         if (latest.content === state.content) {
-            // The same atomic, owner-only write every other `.dev.vars` writer uses — a
-            // torn write here would take the developer's secrets with it.
-            writeDevVariablesFileAtomically(path, withMarkerAppended(state.content));
-
-            info(`set ${DEV_WORKER_ENV_VAR}=${DEV_WORKER_ENV_VALUE} in ${shown} so the dev worker runs in development mode`);
+            appendMarker(path, state.content, shown, info);
 
             return;
         }

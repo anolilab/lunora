@@ -208,6 +208,20 @@ describe("devVariablesPlugin", () => {
             expect(readFileSync(join(dir, ".dev.vars"), "utf8")).not.toContain("WORKER_ENV");
             expect(info.mock.calls.some(([line]) => String(line).includes("`secrets` block"))).toBe(false);
         });
+
+        it("marks the explicit Cloudflare config's file in a sidecar framework, since `lunora dev` passes that worker no `--var`", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(dir, "wrangler.dev.jsonc"), JSON.stringify({ name: "app-dev" }), "utf8");
+            writeFileSync(join(dir, "wrangler.custom.jsonc"), JSON.stringify({ name: "app-custom" }), "utf8");
+            writeFileSync(join(dir, "package.json"), JSON.stringify({ devDependencies: { "@sveltejs/kit": "^2.0.0" } }), "utf8");
+            writeFileSync(join(dir, ".dev.vars"), "AUTH_SECRET=\n", "utf8");
+            vi.spyOn(console, "info").mockImplementation(() => {});
+
+            await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: join(dir, "wrangler.custom.jsonc") }));
+
+            expect(readFileSync(join(dir, ".dev.vars"), "utf8")).toMatch(/WORKER_ENV="development"/u);
+        });
     });
 
     /** A self-contained stand-in for a `defineEnv` contract requiring `keys`, carrying its brand (no `@lunora/server` import to resolve from a temp dir). */
