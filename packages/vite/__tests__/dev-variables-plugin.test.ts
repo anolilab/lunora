@@ -166,6 +166,21 @@ describe("devVariablesPlugin", () => {
             expect(readFileSync(join(dir, ".dev.vars"), "utf8")).toMatch(/WORKER_ENV="development"/u);
         });
 
+        it("marks the dev-vars file beside a config in a sub-directory, the one wrangler reads for it", async () => {
+            expect.assertions(2);
+
+            mkdirSync(join(dir, "apps", "web"), { recursive: true });
+            writeFileSync(join(dir, "apps", "web", "wrangler.jsonc"), JSON.stringify({ name: "web" }), "utf8");
+            writeFileSync(join(dir, "apps", "web", ".dev.vars"), "AUTH_SECRET=\n", "utf8");
+            writeFileSync(join(dir, ".dev.vars"), "AUTH_SECRET=\n", "utf8");
+            vi.spyOn(console, "info").mockImplementation(() => {});
+
+            await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: join(dir, "apps", "web", "wrangler.jsonc") }));
+
+            expect(readFileSync(join(dir, "apps", "web", ".dev.vars"), "utf8")).toMatch(/WORKER_ENV="development"/u);
+            expect(readFileSync(join(dir, ".dev.vars"), "utf8")).not.toContain("WORKER_ENV");
+        });
+
         it("judges the default config when no other one is selected", async () => {
             expect.assertions(2);
 
