@@ -21,7 +21,8 @@ surfaces.
 
 The **deployment** server (this package's main entry) exposes a deployed Lunora
 app to AI agents. It registers tools for introspecting a deployment
-(`lunora_list_functions`, `lunora_list_tables`, `lunora_get_function_schema`) and
+(`lunora_list_functions`, `lunora_list_tables`, `lunora_get_function_schema`,
+`lunora_explain_access`) and
 invoking its functions (`lunora_run_query`, `lunora_run_mutation`,
 `lunora_run_action`), each backed by [`@lunora/client`](/docs/packages/client)
 over HTTP RPC. It needs an admin token.
@@ -129,6 +130,7 @@ a call against a client.
 | `lunora_list_functions`       | _none_                                                                                 | Lists the deployment's public functions (queries, mutations, actions) with their kinds.                                                                                                               |
 | `lunora_list_tables`          | _none_                                                                                 | Lists the deployment's `.global()` tables with their row counts.                                                                                                                                      |
 | `lunora_get_function_schema`  | `functionPath`                                                                         | Returns one function's argument descriptors and kind, so a caller can build valid args.                                                                                                               |
+| `lunora_explain_access`       | `functionPath`, `table`, `operation`, `userId?`, `identity?`, `row?`, `nextRow?`       | Explains whether RLS lets the caller run `operation` on `table` through the procedure: the decision, its reason, and which policies matched. Runs the policies only; reads no rows.                   |
 | `lunora_run_query`            | `functionPath`, `args?`, `shardKey?`                                                   | Runs a query and returns its result. Read-only.                                                                                                                                                       |
 | `lunora_explain_error`        | `code?`, `message?`                                                                    | Explains a Lunora error from the static catalog: status, title, hint, any matched solution, and a link to the reference. No deployment needed.                                                        |
 | `lunora_run_mutation`         | `functionPath`, `args?`, `shardKey?`, `confirmed?`, `actionDigest?`, `idempotencyKey?` | Proposes, then (on a second confirming call) runs a mutation. Writes data. **Requires writes enabled.**                                                                                               |

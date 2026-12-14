@@ -111,7 +111,14 @@ describe("toolDefinitions", () => {
 
         const names = toolDefinitions(false).map((tool) => tool.name);
 
-        expect(names).toStrictEqual(["lunora_list_functions", "lunora_list_tables", "lunora_get_function_schema", "lunora_run_query", "lunora_explain_error"]);
+        expect(names).toStrictEqual([
+            "lunora_list_functions",
+            "lunora_list_tables",
+            "lunora_get_function_schema",
+            "lunora_explain_access",
+            "lunora_run_query",
+            "lunora_explain_error",
+        ]);
         // Not in the default tier: it returns raw rows through the ADMIN writer,
         // so RLS and column masks do not apply to what it hands the model.
         expect(names).not.toContain("lunora_find_related");
@@ -127,6 +134,7 @@ describe("toolDefinitions", () => {
             "lunora_list_functions",
             "lunora_list_tables",
             "lunora_get_function_schema",
+            "lunora_explain_access",
             "lunora_run_query",
             "lunora_explain_error",
             "lunora_run_mutation",
@@ -296,6 +304,28 @@ describe("callTool", () => {
 
         expect(result.isError).toBe(true);
         expect(mock.listFunctions).not.toHaveBeenCalled();
+    });
+
+    it("lunora_explain_access asks the deployment's explainAccess op, never the procedure itself", async () => {
+        expect.assertions(3);
+
+        const mock = mockClient();
+        const input = { functionPath: "messages:list", identity: { roles: ["admin"] }, operation: "read", table: "messages", userId: "ada" };
+        const result = await callTool(mock.asClient, "lunora_explain_access", input);
+
+        expect(result.isError).toBeUndefined();
+        expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.explainAccess }, input);
+        expect(mock.listFunctions).not.toHaveBeenCalled();
+    });
+
+    it("lunora_explain_access refuses a call without a functionPath before reaching the deployment", async () => {
+        expect.assertions(2);
+
+        const mock = mockClient();
+        const result = await callTool(mock.asClient, "lunora_explain_access", { operation: "read", table: "messages" });
+
+        expect(result.isError).toBe(true);
+        expect(mock.query).not.toHaveBeenCalled();
     });
 
     it("lunora_run_query forwards the function reference, args, and shardKey", async () => {

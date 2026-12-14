@@ -102,6 +102,7 @@ describe("createLunoraMcpServer request handlers", () => {
             "lunora_list_functions",
             "lunora_list_tables",
             "lunora_get_function_schema",
+            "lunora_explain_access",
             "lunora_run_query",
             "lunora_explain_error",
         ]);
@@ -117,6 +118,7 @@ describe("createLunoraMcpServer request handlers", () => {
             "lunora_list_functions",
             "lunora_list_tables",
             "lunora_get_function_schema",
+            "lunora_explain_access",
             "lunora_run_query",
             "lunora_explain_error",
             "lunora_run_mutation",
@@ -258,6 +260,7 @@ describe("createLunoraMcpServer agent tools", () => {
             "lunora_list_functions",
             "lunora_list_tables",
             "lunora_get_function_schema",
+            "lunora_explain_access",
             "lunora_run_query",
             "lunora_explain_error",
             "agent_support",

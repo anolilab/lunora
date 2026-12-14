@@ -36,7 +36,7 @@
 
 [Model Context Protocol](https://modelcontextprotocol.io) servers for Lunora, in two flavours:
 
-- **Deployment** (the main entry) — exposes a deployed Lunora app to AI agents: introspection tools (`lunora_list_functions`, `lunora_list_tables`, `lunora_get_function_schema`) and invocation tools (`lunora_run_query`, `lunora_run_mutation`, `lunora_run_action`), each backed by `@lunora/client` over HTTP RPC. Needs an admin token.
+- **Deployment** (the main entry) — exposes a deployed Lunora app to AI agents: introspection tools (`lunora_list_functions`, `lunora_list_tables`, `lunora_get_function_schema`, `lunora_explain_access`) and invocation tools (`lunora_run_query`, `lunora_run_mutation`, `lunora_run_action`), each backed by `@lunora/client` over HTTP RPC. Needs an admin token.
 - **Documentation** ([`@lunora/mcp/docs`](#documentation-server)) — exposes the framework's _docs_ so an agent writing Lunora code can look up the real API instead of guessing. Credential-free, and safe to host publicly; Lunora runs it at `https://lunora.sh/mcp`.
 
 Most users never install this package directly — `lunora mcp install` wires both servers into their editor. See [`@lunora/cli`](https://www.npmjs.com/package/@lunora/cli).
@@ -50,6 +50,7 @@ Part of the [Lunora](https://github.com/anolilab/lunora) framework — a type-sa
 | `lunora_list_functions`       | List the deployment's public functions (queries, mutations, actions) with their kinds.                                                                                          |
 | `lunora_list_tables`          | List the deployment's `.global()` tables with their row counts.                                                                                                                 |
 | `lunora_get_function_schema`  | Return a function's argument descriptors and kind by path, so a caller can construct a valid arguments object.                                                                  |
+| `lunora_explain_access`       | Explain whether RLS lets a caller read or write a table through a procedure, and which policies matched. Runs the policies only; reads no rows.                                 |
 | `lunora_run_query`            | Run a query and return its result. Read-only.                                                                                                                                   |
 | `lunora_explain_error`        | Explain a Lunora error code or message from the static error catalog. Needs no deployment.                                                                                      |
 | `lunora_run_mutation`         | Run a mutation. Writes data. Two-step: propose, then confirm with the returned `actionDigest`.                                                                                  |
