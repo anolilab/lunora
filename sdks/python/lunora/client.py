@@ -559,6 +559,10 @@ class LunoraClient:
         #: Query and shape unsubscribes, by id, that raised while queued behind an owed whisper leave.
         #: Their closes had returned, so each frame written on the socket writes the oldest one first.
         self._owed_unsubscribes: dict[str, dict] = {}
+        #: When :meth:`retry_due_subscriptions` writes what is owed on a socket no frame has carried it on.
+        self._owed_flush_at: Optional[float] = None
+        #: The attached socket's writer state, which :meth:`retry_due_subscriptions` writes owed frames through.
+        self._attachment: Optional[_Attachment] = None
         #: Admin ticket, the only WS credential that rides ``?token=``.
         self.ws_ticket = ws_ticket
         #: Minted PER INSTANCE when not given, from the same helper that mints
@@ -696,7 +700,8 @@ class LunoraClient:
             # sender is not installed, so a detach the connect sender made stays in force.
             if attach_generation != self._attach_generation:
                 return attach_generation
-            self._send = partial(self._write_frame, _Attachment(send, attach_generation))
+            self._attachment = _Attachment(send, attach_generation)
+            self._send = partial(self._write_frame, self._attachment)
             self._was_ever_connected = True
             topics = list(self._whisper_listeners)
         for topic in topics:
@@ -965,8 +970,9 @@ class LunoraClient:
             if attachment.generation == self._attach_generation and self._owed_whisper_leaves:
                 topic = next(iter(self._owed_whisper_leaves))
                 attachment.draining = threading.get_ident()
-                # A re-subscribe written behind the leave is not out yet: a frame of the old stream
-                # handled meanwhile must not move its query's cursor.
+            if topic is not None or unsubscribe is not None:
+                # A re-subscribe written behind the leave or the unsubscribe is not out yet: a frame
+                # of the old stream handled meanwhile must not move its query's cursor.
                 self._hold_freeze(frame)
         if topic is None:
             if unsubscribe is not None:
@@ -975,6 +981,7 @@ class LunoraClient:
                 with self._lock:
                     if attachment.generation != self._attach_generation or not self._frame_still_wanted(frame):
                         return False
+                    self._lift_freeze(frame)
             attachment.send(frame)
             return True
         try:
@@ -1017,25 +1024,27 @@ class LunoraClient:
                     later = attachment.queued.pop(0)
                     if not self._frame_still_wanted(later):
                         continue
-                    self._lift_freeze(later)
                     if later["type"] == "whisper_subscribe" and self._owed_whisper_leaves:
                         # A leave that raised earlier in this queue may hold the slot this join needs.
                         owed = next(iter(self._owed_whisper_leaves))
                     elif later["type"] in ("subscribe", "shape_subscribe") and self._owed_unsubscribes:
                         # Likewise an unsubscribe that raised earlier, for the subscription this one needs.
                         unsubscribe = self._owed_unsubscribes.pop(next(iter(self._owed_unsubscribes)))
+                    else:
+                        self._lift_freeze(later)
                 if owed is not None:
                     self._write_owed_leave(owed, attachment)
-                    with self._lock:
-                        if attachment.generation != self._attach_generation:
-                            return
                 if unsubscribe is not None:
                     self._write_owed_unsubscribe(attachment, unsubscribe)
+                if owed is not None or unsubscribe is not None:
                     with self._lock:
                         if attachment.generation != self._attach_generation:
                             return
                         if not self._frame_still_wanted(later):
                             continue
+                        # Only now: a frame of the old stream handled while the write above was under
+                        # way must not move the cursor of a re-subscribe still waiting behind it.
+                        self._lift_freeze(later)
                 try:
                     attachment.send(later)
                 except Exception as error:
@@ -1053,6 +1062,32 @@ class LunoraClient:
                     attachment.draining = None
             for frame in dropped:
                 self._queued_frame_failed(attachment, frame)
+
+    def _flush_owed(self, attachment: _Attachment) -> None:
+        """Write every owed unsubscribe and whisper leave on ``attachment``'s socket.
+
+        Skipped while a drain is under way: it writes what is owed ahead of its own frames.
+        """
+
+        with self._lock:
+            if attachment.draining is not None or attachment.generation != self._attach_generation:
+                return
+            unsubscribes = len(self._owed_unsubscribes)
+            topics = list(self._owed_whisper_leaves)
+            # A frame written meanwhile queues behind these, as behind an owed leave.
+            attachment.draining = threading.get_ident()
+        try:
+            # Counted, not drained: one that raises is owed again, at the back.
+            for _ in range(unsubscribes):
+                with self._lock:
+                    if attachment.generation != self._attach_generation or not self._owed_unsubscribes:
+                        break
+                    unsubscribe = self._owed_unsubscribes.pop(next(iter(self._owed_unsubscribes)))
+                self._write_owed_unsubscribe(attachment, unsubscribe)
+            for topic in topics:
+                self._write_owed_leave(topic, attachment)
+        finally:
+            self._write_queued(attachment)
 
     def _frame_still_wanted(self, frame: dict) -> bool:
         """Whether what ``frame`` subscribes is still registered. Runs with the lock held."""
@@ -1887,6 +1922,10 @@ class LunoraClient:
         It also frees each slot of :meth:`resend_subscriptions`' pacing that has gone
         unanswered past its deadline, and sends (and counts) the queued re-subscribes that
         then fit. Those keep their resume cursor.
+
+        Past the deadline :meth:`next_subscription_retry_at` reports for them, it writes (without
+        counting) the unsubscribes and whisper leaves owed because their write raised, which
+        otherwise wait for the next frame written on the socket.
         """
 
         with self._lock:
@@ -1894,6 +1933,10 @@ class LunoraClient:
             if sender is None:
                 return 0
             current = time.monotonic() if now is None else now
+            flush = self._owed_flush_at is not None and self._owed_flush_at <= current
+            if flush:
+                self._owed_flush_at = None
+            attachment = self._attachment
             due = {sub_id: deadline for sub_id, deadline in self._pending_retries.items() if deadline <= current}
             for sub_id in due:
                 del self._pending_retries[sub_id]
@@ -1907,6 +1950,8 @@ class LunoraClient:
                 sub.server_epoch = None
                 frames.append(build_subscribe_frame(sub.id, sub.function_path, sub.args))
 
+        if flush and attachment is not None:
+            self._flush_owed(attachment)
         sent = 0
         try:
             for frame in frames:
@@ -1943,10 +1988,18 @@ class LunoraClient:
         return len(frames) + len(batch)
 
     def next_subscription_retry_at(self) -> Optional[float]:
-        """The ``time.monotonic()`` deadline of the earliest pending retry or paced re-subscribe, or ``None`` when none is pending."""
+        """The ``time.monotonic()`` deadline of the earliest pending retry, paced re-subscribe or owed frame, or ``None`` when none is pending."""
 
         with self._lock:
-            return min([*self._pending_retries.values(), *self._resubscribe_slots.values()], default=None)
+            if not (self._owed_unsubscribes or self._owed_whisper_leaves):
+                self._owed_flush_at = None
+            elif self._owed_flush_at is None:
+                # Owed frames ride ahead of the next frame written. On a socket that stays idle they go
+                # out one ack window after this is first asked, so a write that keeps raising is not
+                # retried in a tight loop.
+                self._owed_flush_at = time.monotonic() + RESUBSCRIBE_ACK_TIMEOUT
+            owed = [] if self._owed_flush_at is None else [self._owed_flush_at]
+            return min([*self._pending_retries.values(), *self._resubscribe_slots.values(), *owed], default=None)
 
     # --- Inbound frame dispatch (fixture-tested) ---------------------------
 
