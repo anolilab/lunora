@@ -1230,6 +1230,24 @@ describe("lunora env", () => {
             }
         });
 
+        // Wrangler loads CLOUDFLARE_ENV from the project's `.env` files as well as from the process environment.
+        it("push refuses when a .env file sets CLOUDFLARE_ENV and no --env names the target", async () => {
+            expect.assertions(3);
+
+            writeFileSync(join(workdir, ".dev.vars"), 'REAL_KEY="real-value"\n', "utf8");
+            writeFileSync(join(workdir, ".env"), "CLOUDFLARE_ENV=staging\n", "utf8");
+            writeFileSync(join(workdir, ".env.local"), "CLOUDFLARE_ENV=production\n", "utf8");
+
+            const { logger, recorded } = recordingLogger();
+            const { calls, spawner } = createRecordingSpawner();
+            const result = await runEnvCommand({ cwd: workdir, logger, spawner, subcommand: "push", yes: true });
+
+            expect(result.code).toBe(EXIT_CODE.USAGE);
+            expect(calls).toHaveLength(0);
+            // `.env.local` loads after `.env`, so it is the one that wins.
+            expect(recorded.errors.join("\n")).toContain("Pass --env production");
+        });
+
         it("push goes ahead under CLOUDFLARE_ENV when --env names the target", async () => {
             expect.assertions(2);
 

@@ -126,7 +126,7 @@ Or push everything from your local `.dev.vars` at once:
 lunora env push --yes
 ```
 
-With `CLOUDFLARE_ENV` set, `lunora env push` needs `--env` too: wrangler would otherwise send the bare
+With `CLOUDFLARE_ENV` set (in the environment, or in `.env` or `.env.local`), `lunora env push` needs `--env` too: wrangler would otherwise send the bare
 `.dev.vars` to that environment's Worker, so the push refuses and names the flag to pass.
 
 It skips development-only keys, such as the
