@@ -2725,3 +2725,66 @@ export { SupportAgentWorkflow } from "../../lunora/_generated/agents.js";
         expect(result.flagshipBinding).toBeUndefined();
     });
 });
+
+// An app that passes `secret: env.BETTER_AUTH_SECRET` never reads the registry's `AUTH_SECRET`: the keys the gate asks for follow the app.
+describe("the auth keys an app reads", () => {
+    let root: string;
+
+    beforeEach(() => {
+        root = mkdtempSync(join(tmpdir(), "lunora-auth-keys-"));
+        writeFileSync(join(root, "wrangler.jsonc"), WRANGLER, "utf8");
+        mkdirSync(join(root, "lunora"), { recursive: true });
+    });
+
+    afterEach(() => {
+        releaseBindingScan();
+        rmSync(root, { force: true, recursive: true });
+    });
+
+    const authKeys = async (): Promise<string[]> =>
+        secretsForPackages(secretSourcesFromBindings(await inferLunoraBindings({ projectRoot: root })))
+            .map((entry) => entry.key)
+            .filter((key) => key.includes("AUTH"));
+
+    const auth = (body: string): void => {
+        writeFileSync(join(root, "lunora", "auth.ts"), `import { createAuth } from "@lunora/auth";\n${body}\n`, "utf8");
+    };
+
+    it("keeps the registry's names when the app passes them", async () => {
+        expect.assertions(1);
+
+        auth("export const make = (env: Env) => createAuth({ secret: env.AUTH_SECRET, baseURL: env.AUTH_URL });");
+
+        await expect(authKeys()).resolves.toStrictEqual(["AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    it("lists the names the app reads instead, in an options object the call spreads", async () => {
+        expect.assertions(2);
+
+        auth(
+            [
+                "const options = (env: Env) => ({ secret: env.BETTER_AUTH_SECRET, baseURL: env.BETTER_AUTH_URL });",
+                "export const make = (env: Env) => createAuth({ ...options(env) });",
+            ].join("\n"),
+        );
+
+        const sources = secretSourcesFromBindings(await inferLunoraBindings({ projectRoot: root }));
+
+        await expect(authKeys()).resolves.toStrictEqual(["BETTER_AUTH_SECRET", "BETTER_AUTH_URL"]);
+        expect(mintableSecretKeysFor(sources).has("BETTER_AUTH_SECRET") && !mintableSecretKeysFor(sources).has("AUTH_SECRET")).toBe(true);
+    });
+
+    // A wrong substitution drops a key the app needs, so anything ambiguous keeps the registry's name.
+    it.each([
+        ["two different names", "const a = { secret: env.ONE_SECRET }; const b = { secret: env.TWO_SECRET };"],
+        ["a computed value", "const a = { secret: getSecret(env) };"],
+        ["no secret option at all", "export const make = () => createAuth({});"],
+        ["the registry's own name referenced elsewhere", "const a = { secret: env.OTHER_SECRET }; const legacy = env.AUTH_SECRET;"],
+    ])("keeps AUTH_SECRET for %s", async (_name, body) => {
+        expect.assertions(1);
+
+        auth(`declare const env: Env;\n${body}`);
+
+        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+});
