@@ -120,13 +120,17 @@ const filled = <M extends EmailMessages<M>>(table: Partial<M> | undefined): Part
  * Catalogs are read by their own enumerable keys, so a class instance's getters would be missed and `t()` would
  * format `undefined`: such a table is refused here, when the template is made.
  */
+const isPlainObject = (value: object): boolean => {
+    const prototype: unknown = Object.getPrototypeOf(value);
+
+    return prototype === Object.prototype || prototype === null;
+};
+
 const byTag = <M extends EmailMessages<M>>(tables: Readonly<Record<string, Partial<M>>>): Map<string, Partial<M>> => {
     const merged = new Map<string, Partial<M>>();
 
     for (const [tag, table] of Object.entries(tables)) {
-        const prototype: unknown = Object.getPrototypeOf(table);
-
-        if (prototype !== Object.prototype && prototype !== null) {
+        if (!isPlainObject(table)) {
             throw new LunoraError("INTERNAL", `@lunora/mail: the "${tag}" email catalog must be a plain object of strings`);
         }
 
@@ -329,4 +333,4 @@ const negotiateLocale = (acceptLanguage: string | null | undefined, locales: Rea
 };
 
 export type { EmailContent, EmailMessages, EmailTemplate, EmailTemplateHelpers, PreparedEmail, RenderedEmail, Translate };
-export { defineEmailTemplate, formatMessage, negotiateLocale };
+export { defineEmailTemplate, formatMessage, isPlainObject, negotiateLocale };

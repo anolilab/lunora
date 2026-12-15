@@ -1,6 +1,6 @@
 import DE_AUTH_EMAIL_LOCALIZATION from "./auth-emails-de";
 import type { EmailTemplate } from "./localize";
-import { defineEmailTemplate } from "./localize";
+import { defineEmailTemplate, isPlainObject } from "./localize";
 
 /**
  * The strings of the auth emails — what better-auth sends: verify an address,
@@ -98,12 +98,6 @@ interface AuthEmails {
 }
 
 type AuthEmailLocalizations = Readonly<Record<string, Partial<AuthEmailLocalization>>>;
-
-const isPlainObject = (value: object): boolean => {
-    const prototype: unknown = Object.getPrototypeOf(value);
-
-    return prototype === Object.prototype || prototype === null;
-};
 
 /**
  * The strings of one auth email (its keys share a prefix), so a table that translates only, say,
