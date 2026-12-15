@@ -342,10 +342,29 @@ Not exported, and reachable only through a signature above. Their members
 are part of that signature's meaning, so a change here is a change to the
 public API and is gated as one. Listed once per package, sorted by name.
 
+### `CloudflareSelection` (interface)
+
+```ts
+interface CloudflareSelection {
+    environment: string | undefined;
+    root: string;
+    wranglerConfigPath: string | undefined;
+}
+```
+
 ### `LunoraPluginContext` (interface)
 
 ```ts
 interface LunoraPluginContext {
     framework?: FrameworkDetection;
 }
+```
+
+### `SessionWorkerReader` (type)
+
+```ts
+type SessionWorkerReader = (selection: CloudflareSelection) => {
+    devVariablesDirectory: string;
+    externalSql: string[] | undefined;
+} | undefined;
 ```
