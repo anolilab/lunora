@@ -1350,7 +1350,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 secrets,
             };
 
-            if (contextKind !== "query") {
+            if (contextKind === "mutation" || contextKind === "action") {
                 Object.defineProperty(ctx, "events", {
                     configurable: true,
                     enumerable: true,
@@ -1394,6 +1394,13 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                                 random: { configurable: true, enumerable: true, value: mutationRandom, writable: true },
                                 scheduler: { configurable: true, enumerable: true, value: mutationScheduler, writable: true },
                                 storage: { configurable: true, enumerable: true, value: withDeferredDeletes(storage), writable: true },
+                                events: {
+                                    configurable: true,
+                                    enumerable: true,
+                                    get(this: { scheduler: SchedulerLike }) {
+                                        return createEvents(eventCatalog, LUNORA_EVENT_LISTENERS, this.scheduler);
+                                    },
+                                },
                             });
                         })();
 

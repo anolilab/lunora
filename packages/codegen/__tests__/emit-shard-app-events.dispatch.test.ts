@@ -25,6 +25,17 @@ interface Shard {
     handleRpc: (path: string, args: Record<string, unknown>) => Promise<unknown>;
 }
 
+/** The shard's private ctx builder, reached for the paths no fixture function dispatches (a shape, an admin ctx). */
+type BuildContext = (options: { functionPath?: string }) => Record<string, unknown> & {
+    runMutation: (reference: { __lunoraRef: string }, args: Record<string, unknown>) => Promise<unknown>;
+};
+
+const buildContextOf = (shard: Shard): BuildContext => {
+    const { buildCtx } = shard as unknown as { buildCtx: BuildContext };
+
+    return buildCtx.bind(shard);
+};
+
 const createHarness = (): { scheduled: ScheduledJob[]; shard: Shard } => {
     const database = new DatabaseSync(":memory:");
     const run = (query: string, ...parameters: unknown[]): unknown => {
@@ -132,6 +143,28 @@ describe("ctx.events through the emitted shard", () => {
         expect(harness.scheduled).toStrictEqual([]);
 
         await harness.shard.handleRpc("users:signUpFromAction", { name: "Grace" });
+
+        expect(harness.scheduled.map((job) => job.target)).toStrictEqual(["welcome:auditSignUp", "welcome:sendWelcome"]);
+    });
+
+    it("keeps ctx.events off a ctx that cannot write", () => {
+        expect.assertions(3);
+
+        const buildContext = buildContextOf(createHarness().shard);
+
+        expect("events" in buildContext({ functionPath: "users:signUp" })).toBe(true);
+        expect("events" in buildContext({ functionPath: "__shape__:users" })).toBe(false);
+        expect("events" in buildContext({})).toBe(false);
+    });
+
+    it("lets a mutation composed from a ctx with no kind emit on its commit", async () => {
+        expect.assertions(1);
+
+        const harness = createHarness();
+
+        // A first dispatch migrates the schema the composed insert writes to.
+        await harness.shard.handleRpc("users:welcomes", {});
+        await buildContextOf(harness.shard)({}).runMutation({ __lunoraRef: "users:signUpInternal" }, { name: "Ada" });
 
         expect(harness.scheduled.map((job) => job.target)).toStrictEqual(["welcome:auditSignUp", "welcome:sendWelcome"]);
     });

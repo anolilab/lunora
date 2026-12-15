@@ -100,20 +100,24 @@ ${actionOnlyBuild.replaceAll(/^(?=.)/gmu, "    ")}${actionOnlyFields.map((field)
     // A getter rather than a value: a composed mutation's ctx is a descriptor copy of
     // its caller's with its own deferring scheduler, and an emit there must go
     // through that scheduler so it waits for the composed transaction's commit.
-    // A query cannot emit, so neither its ctx nor a composed query's view carries it.
-    const eventsBlock = hasEvents
-        ? `
-            if (contextKind !== "query") {
-                Object.defineProperty(ctx, "events", {
+    // Only a mutation or an action may emit: a query, a stream, a shape predicate and an
+    // admin ctx with no registered kind are read-only, so none of them carries it.
+    const eventsDescriptor = `{
                     configurable: true,
                     enumerable: true,
                     get(this: { scheduler: SchedulerLike }) {
                         return createEvents(eventCatalog, LUNORA_EVENT_LISTENERS, this.scheduler);
                     },
-                });
+                }`;
+    const eventsBlock = hasEvents
+        ? `
+            if (contextKind === "mutation" || contextKind === "action") {
+                Object.defineProperty(ctx, "events", ${eventsDescriptor});
             }
 `
         : "";
+    // A composed mutation emits whatever ctx composed it, even one with no kind of its own.
+    const composedEventsDescriptor = hasEvents ? `\n                                events: ${eventsDescriptor.replaceAll("\n", "\n                ")},` : "";
     const queryViewEventsDelete = hasEvents ? "                    delete descriptors.events;\n" : "";
 
     return `        private buildCtx(options: { bookmarks?: DispatchBookmark | undefined; functionPath?: string | undefined; headroom?: TransactionHeadroomTracker | undefined; identity?: SubscriptionIdentity | undefined; kind?: "query" | undefined; onRead?: ((table: string, idOrScan?: string) => void) | undefined; onReadRange?: ((range: KeyRange) => void) | undefined; readBookmark?: string | undefined; replayKey?: boolean | undefined; scope?: QueryReadScope | undefined; sensitive?: SensitiveScope | undefined; trusted?: boolean | undefined } = {}): unknown {
@@ -429,7 +433,7 @@ ${
                                 fetch: { configurable: true, enumerable: true, value: refuseFetch, writable: true },
                                 random: { configurable: true, enumerable: true, value: mutationRandom, writable: true },
                                 scheduler: { configurable: true, enumerable: true, value: mutationScheduler, writable: true },
-                                storage: { configurable: true, enumerable: true, value: withDeferredDeletes(storage), writable: true },
+                                storage: { configurable: true, enumerable: true, value: withDeferredDeletes(storage), writable: true },${composedEventsDescriptor}
                             });
                         })();
 
