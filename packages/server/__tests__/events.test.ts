@@ -162,6 +162,19 @@ describe(createEvents, () => {
         expect(payload.failure.code).toBe("card_declined");
     });
 
+    it("refuses an Error whose fields hold a function the codec would drop", async () => {
+        expect.assertions(2);
+
+        const scheduler = recordingScheduler();
+        const loose = defineEvents({ anything: v.any() });
+        const failure = createEvents(loose, { anything: ["audit:record"] }, scheduler)
+            .emit("anything", { failure: Object.assign(new Error("declined"), { retry: () => undefined }) })
+            .catch((error: unknown) => error);
+
+        await expect(failure).resolves.toMatchObject({ code: "INVALID_INPUT" });
+        expect(scheduler.calls).toStrictEqual([]);
+    });
+
     it("refuses a sparse array the scheduler's JSON request would fill with null", async () => {
         expect.assertions(2);
 

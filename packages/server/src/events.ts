@@ -136,6 +136,11 @@ const holdsDroppedValue = (value: unknown): boolean => {
         return [...value].some(([key, item]) => holdsDroppedValue(key) || holdsDroppedValue(item));
     }
 
+    // The codec carries an Error's own enumerable fields and its `cause`, so it drops a function there too.
+    if (value instanceof Error) {
+        return Object.values(value).some((item) => holdsDroppedValue(item)) || holdsDroppedValue(value.cause);
+    }
+
     return isPlainObject(value) && Object.values(value).some((item) => holdsDroppedValue(item));
 };
 
