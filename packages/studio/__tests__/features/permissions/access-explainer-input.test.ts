@@ -13,7 +13,7 @@ const draft = (overrides: Partial<ExplainDraft> = {}): ExplainDraft => {
 };
 
 describe(prepareExplain, () => {
-    it("sends the trimmed procedure and table, and only the fields that were filled in", () => {
+    it("sends the trimmed procedure and table, the user id as typed, and only the fields that were filled in", () => {
         expect.assertions(2);
 
         expect(prepareExplain(draft(), t)).toStrictEqual({ args: { functionPath: "docs:list", operation: "read", table: "docs" } });
@@ -27,7 +27,7 @@ describe(prepareExplain, () => {
                 operation: "update",
                 row: { a: 1 },
                 table: "docs",
-                userId: "ada",
+                userId: " ada ",
             },
         });
     });
@@ -53,7 +53,7 @@ describe(prepareExplain, () => {
     it("refuses claims without a user id, a write without its row, and an update without the row after it", () => {
         expect.assertions(3);
 
-        expect(prepareExplain(draft({ claimsText: "{}", userId: " " }), t)).toMatchObject({ fields: ["user"] });
+        expect(prepareExplain(draft({ claimsText: "{}", userId: "" }), t)).toMatchObject({ fields: ["user"] });
         expect(prepareExplain(draft({ operation: "delete" }), t)).toMatchObject({ fields: ["row"] });
         expect(prepareExplain(draft({ operation: "update", rowText: "{}" }), t)).toMatchObject({ fields: ["next-row"] });
     });

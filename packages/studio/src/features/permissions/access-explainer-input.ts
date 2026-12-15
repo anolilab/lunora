@@ -48,7 +48,7 @@ const missingInput = (
     input: { claims: unknown; nextRow: unknown; operation: ExplainOperation; row: unknown; userId: string },
     t: ReturnType<typeof useT>,
 ): undefined | { field: ExplainField; message: string } => {
-    if (input.claims !== undefined && input.userId.trim() === "") {
+    if (input.claims !== undefined && input.userId === "") {
         return {
             field: "user",
             message: t("Identity claims need a user id: enter the id of the user they belong to, or clear the claims for the anonymous caller."),
@@ -104,7 +104,8 @@ const prepareExplain = (
             functionPath: draft.functionPath.trim(),
             operation: draft.operation,
             table: draft.table.trim(),
-            ...(draft.userId.trim() === "" ? {} : { userId: draft.userId.trim() }),
+            // Sent as typed: a user id is opaque, and the worker takes only "" for the anonymous caller.
+            ...(draft.userId === "" ? {} : { userId: draft.userId }),
             ...(claims === undefined ? {} : { identity: claims }),
             ...(row === undefined ? {} : { row }),
             ...(nextRow === undefined ? {} : { nextRow }),
