@@ -16,8 +16,8 @@ SemVer promise until the package graduates.
 ```ts
 interface OgElement {
     readonly key?: number | string | null;
-    readonly props: object;
-    readonly type: string | ((props: never) => unknown);
+    readonly props: unknown;
+    readonly type: string | (abstract new (...args: never) => unknown) | ((props: never) => unknown);
 }
 ```
 

@@ -61,6 +61,7 @@
         "@cloudflare/vitest-plugin": "catalog:cloudflare",
         "@fontsource/geist": "catalog:ui",
         "@types/node": "catalog:types",
+        "@types/react": "catalog:frontend",
         "@visulima/packem": "catalog:build",
         "esbuild": "catalog:build",
         "typescript": "catalog:tsc",

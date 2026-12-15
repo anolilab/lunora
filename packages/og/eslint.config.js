@@ -38,7 +38,6 @@ export default createConfig(
             "@typescript-eslint/no-unnecessary-condition": "off",
             "@typescript-eslint/require-await": "off",
             "import/no-extraneous-dependencies": "off",
-            "unicorn/no-null": "off",
             "unicorn/prevent-abbreviations": "off",
             "vitest/prefer-expect-assertions": "off",
         },

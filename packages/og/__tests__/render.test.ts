@@ -101,4 +101,20 @@ describe(ogImageResponse, () => {
         expect(response.headers.get("x-card")).toBe("post");
         expect(response.headers.get("content-type")).toBe("image/png");
     });
+
+    it("keeps every set-cookie the caller passes", async () => {
+        expect.assertions(1);
+
+        const response = await ogImageResponse(box("#ed5aa3"), {
+            fonts: [],
+            headers: [
+                ["set-cookie", "a=1"],
+                ["set-cookie", "b=2"],
+            ],
+            height: 20,
+            width: 20,
+        });
+
+        expect(response.headers.getSetCookie()).toStrictEqual(["a=1", "b=2"]);
+    });
 });

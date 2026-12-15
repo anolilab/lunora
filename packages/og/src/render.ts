@@ -64,7 +64,13 @@ const createRenderer = (loadWasm: () => Promise<WasmSources>): OgRenderer => {
     const resvgReady = once(async () => {
         const [{ initWasm, Resvg }, sources] = await Promise.all([import("@resvg/resvg-wasm"), wasm()]);
 
-        await initWasm(sources.resvg);
+        await initWasm(sources.resvg).catch((error: unknown) => {
+            // resvg tracks its own init in module state, so this throws when the app already initialised the
+            // same module instance itself; the engine is ready either way.
+            if (!(error instanceof Error && error.message.startsWith("Already initialized"))) {
+                throw error;
+            }
+        });
 
         return Resvg;
     });
@@ -98,10 +104,16 @@ const createRenderer = (loadWasm: () => Promise<WasmSources>): OgRenderer => {
 
     const ogImageResponse = async (element: OgNode, options: OgImageResponseOptions): Promise<Response> => {
         const png = await renderOgImage(element, options);
-        const headers = new Headers({ "cache-control": DEFAULT_CACHE_CONTROL, "content-type": "image/png" });
+        // Built from the caller's headers rather than `set()` over defaults: `set()` keeps only the last
+        // `set-cookie` of several.
+        const headers = new Headers(options.headers);
 
-        for (const [name, value] of new Headers(options.headers)) {
-            headers.set(name, value);
+        if (!headers.has("cache-control")) {
+            headers.set("cache-control", DEFAULT_CACHE_CONTROL);
+        }
+
+        if (!headers.has("content-type")) {
+            headers.set("content-type", "image/png");
         }
 
         return new Response(png, { headers });

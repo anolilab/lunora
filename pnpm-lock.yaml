@@ -4845,6 +4845,9 @@ importers:
       '@types/node':
         specifier: catalog:types
         version: 26.6.11
+      '@types/react':
+        specifier: catalog:frontend
+        version: 19.3.3
       '@visulima/packem':
         specifier: catalog:build
         version: 4.0.6(c09329f63748fd107bd05f14f028bed0)

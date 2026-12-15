@@ -4,8 +4,9 @@
  */
 export interface OgElement {
     readonly key?: number | string | null;
-    readonly props: object;
-    readonly type: string | ((props: never) => unknown);
+    // `unknown` props and the constructor form match React 19's default `ReactElement`.
+    readonly props: unknown;
+    readonly type: string | (abstract new (...args: never) => unknown) | ((props: never) => unknown);
 }
 
 export type OgNode = bigint | boolean | number | OgElement | ReadonlyArray<OgNode> | string | null | undefined;
