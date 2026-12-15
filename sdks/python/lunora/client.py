@@ -980,8 +980,7 @@ class LunoraClient:
                 return True
             unsubscribe = None
             if attachment.generation == self._attach_generation and self._owed_unsubscribes:
-                unsubscribe = self._owed_unsubscribes.pop(next(iter(self._owed_unsubscribes)))
-                self._drop_paid_owed_deadline()
+                unsubscribe = self._owed_unsubscribes[next(iter(self._owed_unsubscribes))]
             topic = None
             if attachment.generation == self._attach_generation and self._owed_whisper_leaves:
                 topic = next(iter(self._owed_whisper_leaves))
@@ -1045,8 +1044,7 @@ class LunoraClient:
                         owed = next(iter(self._owed_whisper_leaves))
                     elif later["type"] in ("subscribe", "shape_subscribe") and self._owed_unsubscribes:
                         # Likewise an unsubscribe that raised earlier, for the subscription this one needs.
-                        unsubscribe = self._owed_unsubscribes.pop(next(iter(self._owed_unsubscribes)))
-                        self._drop_paid_owed_deadline()
+                        unsubscribe = self._owed_unsubscribes[next(iter(self._owed_unsubscribes))]
                     else:
                         self._lift_freeze(later)
                 if owed is not None:
@@ -1080,29 +1078,27 @@ class LunoraClient:
             for frame in dropped:
                 self._queued_frame_failed(attachment, frame)
 
-    def _claim_owed_flush(self, attachment: _Attachment) -> Optional[tuple[int, list[str]]]:
-        """Claim ``attachment``'s drain to write every owed unsubscribe and whisper leave.
+    def _owed_flush_snapshot(self, attachment: _Attachment) -> Optional[tuple[int, list[str]]]:
+        """The count and topics for :meth:`_write_owed` to write on ``attachment``'s idle drain.
 
-        Returns the count and topics for :meth:`_write_owed`, or ``None`` while a drain is under way: it
-        writes what is owed ahead of its own frames. Runs with the lock held.
+        ``None`` while a drain is under way: it writes what is owed ahead of its own frames. Claims
+        nothing: the caller takes the drain once it holds the snapshot, so an interrupt in between
+        leaves no drain without an owner to release it. Runs with the lock held.
         """
 
         if attachment.draining is not None or attachment.generation != self._attach_generation:
             return None
-        # A frame written meanwhile queues behind these, as behind an owed leave.
-        attachment.draining = threading.get_ident()
         return len(self._owed_unsubscribes), list(self._owed_whisper_leaves)
 
     def _write_owed(self, attachment: _Attachment, unsubscribes: int, topics: list[str]) -> None:
-        """Write what :meth:`_claim_owed_flush` claimed; its caller then writes the frames queued behind it."""
+        """Write what :meth:`_owed_flush_snapshot` counted; its caller then writes the frames queued behind it."""
 
         # Counted, not drained: one that raises is owed again, at the back.
         for _ in range(unsubscribes):
             with self._lock:
                 if attachment.generation != self._attach_generation or not self._owed_unsubscribes:
                     break
-                unsubscribe = self._owed_unsubscribes.pop(next(iter(self._owed_unsubscribes)))
-                self._drop_paid_owed_deadline()
+                unsubscribe = self._owed_unsubscribes[next(iter(self._owed_unsubscribes))]
             self._write_owed_unsubscribe(attachment, unsubscribe)
         for topic in topics:
             self._write_owed_leave(topic, attachment)
@@ -1234,35 +1230,70 @@ class LunoraClient:
                 state.joined = False
 
     def _write_owed_unsubscribe(self, attachment: _Attachment, frame: dict) -> None:
-        # Owed again when it raises, at the back; its own failure is not the frame's caller's.
+        """Write ``frame``, the oldest owed unsubscribe, which its caller left owed.
+
+        Paid only once written: an interrupt before then leaves it owed. One that raises is owed again,
+        at the back; its own failure is not the frame's caller's.
+        """
+
         try:
             attachment.send(frame)
         except BaseException as error:
             with self._lock:
-                if attachment.generation == self._attach_generation:
-                    self._owed_unsubscribes.setdefault(frame["id"], frame)
+                if self._owed_unsubscribes.get(frame["id"]) is frame:
+                    del self._owed_unsubscribes[frame["id"]]
+                    # As the last debt, it waits an ack window of its own, not the deadline just missed.
+                    self._drop_paid_owed_deadline()
+                    if attachment.generation == self._attach_generation:
+                        self._owed_unsubscribes[frame["id"]] = frame
             if not isinstance(error, Exception):
                 raise
             _log.debug("lunora: owed unsubscribe for %r raised", frame["id"], exc_info=True)
+        else:
+            with self._lock:
+                if self._owed_unsubscribes.get(frame["id"]) is frame:
+                    del self._owed_unsubscribes[frame["id"]]
+                    self._drop_paid_owed_deadline()
 
     def _write_owed_leave(self, topic: str, attachment: _Attachment) -> None:
         generation = attachment.generation
-        with self._lock:
-            if topic not in self._owed_whisper_leaves or self._attach_generation != generation:
-                return
-            del self._owed_whisper_leaves[topic]
-            self._drop_paid_owed_deadline()
-            state = self._whisper_memberships.get(topic)
-            if state is None or state.generation != generation:
-                state = self._whisper_memberships[topic] = _WhisperMembership(generation)
-            # Unknown again, so the topic's writer writes the leave, or the join a listener added
-            # since asks for, in order with every other membership frame of the topic.
-            state.joined = None
+        state: Optional[_WhisperMembership] = None
         try:
+            with self._lock:
+                if topic not in self._owed_whisper_leaves or self._attach_generation != generation:
+                    return
+                state = self._whisper_memberships.get(topic)
+                if state is None or state.generation != generation:
+                    state = self._whisper_memberships[topic] = _WhisperMembership(generation)
+                # Unknown again, so the topic's writer writes the leave, or the join a listener added
+                # since asks for, in order with every other membership frame of the topic.
+                state.joined = None
+                del self._owed_whisper_leaves[topic]
+                self._drop_paid_owed_deadline()
             # Straight to the socket: through ``_send`` it would queue behind itself.
             self._sync_whisper_topic(topic, generation, via=attachment.send)
-        except Exception:
+        except BaseException as error:
+            if state is not None:
+                self._reowe_unsettled_leave(topic, state, generation)
+            if not isinstance(error, Exception):
+                raise
             _log.debug("lunora: owed whisper leave for %r raised", topic, exc_info=True)
+
+    def _reowe_unsettled_leave(self, topic: str, state: _WhisperMembership, generation: int) -> None:
+        """Owe ``topic`` again when its owed write unwound with the membership unsettled.
+
+        That is an interrupt before the topic's writer took over, or a first write that raised: the
+        leave, or the join its listeners asked for, which nothing else retries on a socket that stays
+        open. Not once the socket was replaced or another writer has settled the membership.
+        """
+
+        with self._lock:
+            if self._attach_generation != generation:
+                return
+            current = self._whisper_memberships.get(topic)
+            # The unwound writer has released the topic, dropping the record its unknown state left.
+            if current is None or (current is state and current.joined is None):
+                self._owed_whisper_leaves[topic] = None
 
     def _release_whisper_membership(self, topic: str, state: _WhisperMembership) -> int:
         """End a writer's turn; returns the attach generation now. Runs with the lock held."""
@@ -2006,8 +2037,10 @@ class LunoraClient:
                         # it is, so what it leaves owed is still due, and what it newly owes arms a window of
                         # its own.
                         if due_at is not None and due_at <= current and attachment is not None:
-                            owed = self._claim_owed_flush(attachment)
+                            owed = self._owed_flush_snapshot(attachment)
                         if owed is not None:
+                            # A frame written meanwhile queues behind these, as behind an owed leave.
+                            attachment.draining = threading.get_ident()
                             self._owed_flush_at = None
                             self._owed_flush_claim = (attachment, claim)
 
@@ -2031,10 +2064,17 @@ class LunoraClient:
                         sub = self._subs.get(sub_id)
                         if sub is None:
                             continue
+                        # Skipped as in _take_resubscribes: put back by the handler below, args that no
+                        # longer encode would raise at every deadline.
+                        try:
+                            frame = build_subscribe_frame(sub.id, sub.function_path, sub.args)
+                        except (TypeError, ValueError):
+                            _log.exception("lunora: subscription %s has args that no longer encode; not re-subscribed", sub.id)
+                            continue
                         sub.acked = False
                         sub.server_cursor = None
                         sub.server_epoch = None
-                        frames.append(build_subscribe_frame(sub.id, sub.function_path, sub.args))
+                        frames.append(frame)
             finally:
                 # Released only once the due retries are taken, so no other call takes them while the
                 # owed frames are written.
@@ -2046,12 +2086,13 @@ class LunoraClient:
                 sender(frame)
                 sent += 1
         except BaseException:
-            # Put back every retry that did not go out, so the caller can pull it again; a
-            # newer hint recorded meanwhile wins.
+            # Put back every retry taken that did not go out, its frame built or not, so the caller can
+            # pull it again; a newer hint recorded meanwhile wins.
             with self._lock:
-                for unsent in frames[sent:]:
-                    if unsent["id"] in self._subs:
-                        self._pending_retries.setdefault(unsent["id"], due[unsent["id"]])
+                written = {frame["id"] for frame in frames[:sent]}
+                for sub_id, deadline in due.items():
+                    if sub_id not in written and sub_id in self._subs:
+                        self._pending_retries.setdefault(sub_id, deadline)
             raise
         # The frames went out after the lock was released, so an unsubscribe on another thread
         # may have reached the socket first; follow it with another, or the server keeps a

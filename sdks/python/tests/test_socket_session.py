@@ -1133,6 +1133,74 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         self.assertEqual(written, [build_whisper_unsubscribe_frame("cursors"), join, join])
         self.assertTrue(client.whisper("cursors", "hi"), "the room takes whispers again")
 
+    def test_a_recovery_join_that_raises_is_written_again_at_the_next_deadline(self):
+        written: list = []
+        failures: list = [asyncio.CancelledError, OSError]
+
+        def on_write(owner: LunoraClient, frame: dict) -> None:
+            if frame["type"] == "whisper_unsubscribe":
+                owner.whisper_subscribe("cursors", lambda _value: None)
+            if failures and frame["type"] == "whisper_subscribe":
+                raise failures.pop(0)("join failed")
+
+        client = self._owing_client(written, on_write=on_write)
+
+        with self.assertRaises(asyncio.CancelledError):
+            client.retry_due_subscriptions(client.next_subscription_retry_at())
+        # The recovery join raises a transport error: still owed, at the next deadline.
+        client.retry_due_subscriptions(client.next_subscription_retry_at())
+        client.retry_due_subscriptions(client.next_subscription_retry_at() or time.monotonic() + 3600)
+
+        join = build_whisper_subscribe_frame("cursors")
+        self.assertEqual(written, [build_whisper_unsubscribe_frame("cursors"), join, join, join])
+        self.assertTrue(client.whisper("cursors", "hi"), "the room takes whispers again")
+
+    def _interrupt_inside_owed_flush(self, client: LunoraClient) -> None:
+        """Raise ``KeyboardInterrupt`` at the owed flush's first release after the one that claims it."""
+
+        lock = _ReleaseHookedLock()
+        client._lock = lock
+        claimed: list = []
+
+        def interrupt() -> None:
+            if client._owed_flush_claim is None:
+                return
+            claimed.append(None)
+            if len(claimed) == 2:
+                lock.after_release = None
+                raise KeyboardInterrupt
+
+        lock.after_release = interrupt
+        with self.assertRaises(KeyboardInterrupt):
+            client.retry_due_subscriptions(time.monotonic() + 3600)
+        lock.after_release = None
+
+    def test_an_interrupt_as_an_owed_unsubscribe_is_taken_for_writing_leaves_it_owed(self):
+        written: list = []
+        client = _client()
+        client.attach_socket(written.append)
+        gone = build_unsubscribe_frame("gone")
+        client._owed_unsubscribes["gone"] = gone
+        client._owed_flush_at = 100.0
+        del written[:]
+
+        self._interrupt_inside_owed_flush(client)
+        client.next_subscription_retry_at()
+        client.retry_due_subscriptions(time.monotonic() + 3600)
+
+        self.assertEqual(written, [gone], "the next flush writes the unsubscribe the interrupt cut off")
+
+    def test_an_interrupt_as_an_owed_leave_is_taken_for_writing_leaves_it_owed(self):
+        written: list = []
+        client = self._owing_client(written)
+        client.next_subscription_retry_at()
+
+        self._interrupt_inside_owed_flush(client)
+        client.next_subscription_retry_at()
+        client.retry_due_subscriptions(time.monotonic() + 3600)
+
+        self.assertEqual(written, [build_whisper_unsubscribe_frame("cursors")], "the next flush writes the leave the interrupt cut off")
+
     def test_debt_owed_while_a_retry_call_skips_a_drain_waits_its_own_window(self):
         """A retry call that finds a drain under way leaves the owed deadline alone.
 

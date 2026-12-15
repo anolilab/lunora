@@ -13,10 +13,11 @@ import sys
 import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lunora.client import LunoraClient, SubscriptionError, build_unsubscribe_frame
+from lunora.client import LunoraClient, SubscriptionError, build_subscribe_frame, build_unsubscribe_frame
 from lunora.wire import TAG
 from tests._fixtures import load
 from tests.test_socket_session import _ReleaseHookedLock
@@ -340,6 +341,56 @@ class TestSubscriptionRetry(unittest.TestCase):
         client.retry_due_subscriptions(time.monotonic() + FAR_FUTURE)
 
         self.assertEqual(sent, [gone], "the next call writes what is still owed")
+
+    def test_an_interrupt_as_the_idle_drain_is_claimed_leaves_the_socket_writable(self):
+        class _InterruptingLeaves(dict):
+            armed = False
+
+            def __iter__(self):
+                if self.armed:
+                    self.armed = False
+                    raise KeyboardInterrupt
+                return super().__iter__()
+
+        sent: list = []
+        client = LunoraClient("https://app.example", client_id="client-test")
+        client.attach_socket(sent.append)
+        sent.clear()
+        gone = build_unsubscribe_frame("gone")
+        client._owed_unsubscribes["gone"] = gone
+        leaves = client._owed_whisper_leaves = _InterruptingLeaves()
+        client._owed_flush_at = 100.0
+        # The snapshot of the owed leaves, taken as the drain is claimed.
+        leaves.armed = True
+
+        with self.assertRaises(KeyboardInterrupt):
+            client.retry_due_subscriptions(200.0)
+        client.subscribe("messages:list", {"channel": "general"}, lambda _value: None)
+
+        self.assertEqual([frame["type"] for frame in sent], ["unsubscribe", "subscribe"], "a later frame is written, not queued")
+
+    def test_an_interrupt_while_the_due_retries_are_built_leaves_them_all_due(self):
+        sent: list = []
+        client = LunoraClient("https://app.example", client_id="client-test")
+        client.attach_socket(sent.append)
+        client.subscribe("messages:list", {"channel": "a"}, lambda _value: None)
+        client.subscribe("messages:list", {"channel": "b"}, lambda _value: None)
+        for sub_id in client._subs:
+            client._pending_retries[sub_id] = 0.0
+        sent.clear()
+        built: list = []
+
+        def build(*args, **kwargs):
+            built.append(None)
+            if len(built) == 2:
+                raise KeyboardInterrupt
+            return build_subscribe_frame(*args, **kwargs)
+
+        with mock.patch("lunora.client.build_subscribe_frame", build), self.assertRaises(KeyboardInterrupt):
+            client.retry_due_subscriptions(time.monotonic())
+
+        self.assertEqual(sent, [], "the interrupt lands before any retry is written")
+        self.assertEqual(set(client._pending_retries), set(client._subs), "every retry taken is due again")
 
     def test_an_interrupt_as_the_due_retries_are_taken_leaves_them_due(self):
         client, sent, _errors, _unsubscribe = _open()
