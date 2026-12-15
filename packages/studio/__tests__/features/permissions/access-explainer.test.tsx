@@ -583,6 +583,18 @@ describe("accessExplainer", () => {
         expect(screen.getByTestId<HTMLInputElement>("ae-function").value).toBe("billing_invoices:list");
     });
 
+    it("says the explainer runs mask() bypass checks beside the policies", () => {
+        expect.assertions(1);
+
+        render(
+            <LunoraProvider client={explainClient([]).asClient}>
+                <PermissionsPanel functions={[]} />
+            </LunoraProvider>,
+        );
+
+        expect(screen.getByText(/Only the policies and any mask\(\) bypass check run/u)).toBeDefined();
+    });
+
     it("titles the explainer with a heading", () => {
         expect.assertions(1);
 

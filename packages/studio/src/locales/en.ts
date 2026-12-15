@@ -527,7 +527,7 @@ const MESSAGE_IDS = [
     "Explain this",
     "Explain a decision",
     "Loaded {procedure}, table {table}, operation {operation} into the Explain form.",
-    "Ask what the deployment's RLS policies decide for a caller. Only the policies run: no function is called and no row is read.",
+    "Ask what the deployment's RLS policies decide for a caller. Only the policies and any mask() bypass check run: no function is called and no row is read.",
     "Set `runAsIdentity` to forge an identity and probe access.",
     "Dev only: runs the selected function as this user over the admin gate so you can test auth and RLS.",
     "Inspect access policies per table, and probe a function as any identity.",

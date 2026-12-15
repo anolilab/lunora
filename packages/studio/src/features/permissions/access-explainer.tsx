@@ -138,8 +138,8 @@ const ExplanationView = ({ explanation }: { readonly explanation: AccessExplanat
  * operation and a row (optional for a read). It calls the admin-gated `explainAccess` op,
  * which the worker answers with `@lunora/server`'s `explainProcedureAccess` — the
  * same answer `lunora rls explain` and the MCP `lunora_explain_access` tool give.
- * Unlike the probe beside it, nothing runs as the caller: only the policies are
- * evaluated, so it needs no loopback-dev gate.
+ * Unlike the probe beside it, nothing runs as the caller: only the policies and any
+ * mask() bypass are evaluated, so it needs no loopback-dev gate.
  */
 export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProps = {}): ReactElement => {
     const client = useStudioClient();

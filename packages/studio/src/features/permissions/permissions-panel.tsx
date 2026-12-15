@@ -93,7 +93,9 @@ export const PermissionsPanel = ({ functions, runAsIdentity = false, schemaEdita
                     </header>
                     <CardContent className="px-4 py-4">
                         <p className="mb-3 text-sm text-muted-foreground">
-                            {t("Ask what the deployment's RLS policies decide for a caller. Only the policies run: no function is called and no row is read.")}
+                            {t(
+                                "Ask what the deployment's RLS policies decide for a caller. Only the policies and any mask() bypass check run: no function is called and no row is read.",
+                            )}
                         </p>
                         <AccessExplainer initial={explainSeed} key={explainSeed?.nonce ?? 0} onCallerChange={onCallerChange} />
                         {/* Outside the remounted form, so it is in the page before the first click. Each
