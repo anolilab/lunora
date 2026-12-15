@@ -12,8 +12,8 @@ export interface InternalApiTypes {
         signUpInternal: FunctionReference<"mutation", { fail?: boolean; name: string }, import("@lunora/values").Id<"users">>;
     };
     welcome: {
-        auditSignUp: FunctionReference<"action", {}, void>;
-        sendWelcome: FunctionReference<"action", {}, void>;
+        auditSignUp: FunctionReference<"action", { payload: { name: string; userId: Id<"users"> } }, void>;
+        sendWelcome: FunctionReference<"action", { payload: { name: string; userId: Id<"users"> } }, void>;
     };
 }
 

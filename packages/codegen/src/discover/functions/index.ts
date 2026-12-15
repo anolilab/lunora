@@ -4,6 +4,7 @@ import { Node } from "ts-morph";
 
 import declaredOutputWins from "../../declared-output";
 import type { ExposeCacheIR, FunctionIR, ValidatorIR } from "../../ir";
+import { parseObjectShape, resolveObjectLiteral } from "../../parse-validator";
 import { sanitizeNamespace } from "../../paths";
 import { listLunoraSourceFiles, lunoraRelativePath } from "../ast";
 import { exportNamesByLocalOf, isAddressableExportName } from "../attribution";
@@ -110,6 +111,33 @@ const listenerEventOf = (call: CallExpression): string => {
         "LISTENER_EVENT_UNRESOLVED",
         "defineListener needs its event written as `events.<name>` (the default export of lunora/events.ts) so codegen can wire it to that event.",
     );
+};
+
+/**
+ * The payload validator a listener's event declares, read from the `defineEvents` call
+ * its `events.<name>` argument comes from, so the generated internal reference, lazy
+ * stub and redaction metadata describe the `payload` argument the listener parses.
+ * Undefined when that call cannot be reached statically; the listener still parses its
+ * payload at run time.
+ */
+const listenerPayloadOf = (call: CallExpression, event: string): ValidatorIR | undefined => {
+    const argument = call.getArguments()[0];
+    const catalog = Node.isPropertyAccessExpression(argument) || Node.isElementAccessExpression(argument) ? argument.getExpression() : undefined;
+    const symbol = catalog?.getSymbol();
+    const declaration = (symbol?.isAlias() ? symbol.getAliasedSymbol() : symbol)?.getDeclarations()[0];
+    let expression: Node | undefined;
+
+    if (Node.isExportAssignment(declaration)) {
+        expression = declaration.getExpression();
+    } else if (Node.isVariableDeclaration(declaration)) {
+        expression = declaration.getInitializer();
+    }
+
+    const shapeArgument = expression === undefined ? undefined : resolveExpressionToCall(expression)?.getArguments()[0];
+    const shape = shapeArgument !== undefined && Node.isExpression(shapeArgument) ? resolveObjectLiteral(shapeArgument) : undefined;
+    const payloads = shape === undefined ? {} : parseObjectShape(shape);
+
+    return Object.hasOwn(payloads, event) ? payloads[event] : undefined;
 };
 
 /** Whether `path` is its own URL pathname and outside the reserved `/_lunora` prefix (the `defineWebSocket` rule). */
@@ -225,10 +253,17 @@ const discoverFromCall = (call: CallExpression, lazyFunctions: boolean): Discove
         };
     }
 
-    // A listener's args are the event's payload validator, which only the runtime
-    // object carries, so it is registered with none and parses its own payload.
     if (classified.listener) {
-        return { args: {}, kind: classified.kind, listener: { event: listenerEventOf(call) }, returnType: "void", visibility: classified.visibility };
+        const event = listenerEventOf(call);
+        const payload = listenerPayloadOf(call, event);
+
+        return {
+            args: payload === undefined ? {} : { payload },
+            kind: classified.kind,
+            listener: { event },
+            returnType: "void",
+            visibility: classified.visibility,
+        };
     }
 
     // Builder terminal: pull args/return type from the chain; bare factory: from the call.

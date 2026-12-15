@@ -128,6 +128,26 @@ __has1 = true;
 if (typeof source["name"] !== "string") return DEFER;
 return { ...(__has1 ? { "fail": __val1 } : {}), "name": source["name"] };
 });
+if (lunora_welcome_1.auditSignUp !== undefined) installCompiledValidatorMap(lunora_welcome_1.auditSignUp.args, (source) => {
+if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
+if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
+if (typeof source["payload"] !== "object" || source["payload"] === null || Array.isArray(source["payload"])) return DEFER;
+if (Object.getPrototypeOf(source["payload"]) !== Object.prototype && Object.getPrototypeOf(source["payload"]) !== null) return DEFER;
+if (typeof source["payload"]["name"] !== "string") return DEFER;
+if (typeof source["payload"]["userId"] !== "string") return DEFER;
+const __obj1 = { "name": source["payload"]["name"], "userId": source["payload"]["userId"] };
+return { "payload": __obj1 };
+});
+if (lunora_welcome_1.sendWelcome !== undefined) installCompiledValidatorMap(lunora_welcome_1.sendWelcome.args, (source) => {
+if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
+if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
+if (typeof source["payload"] !== "object" || source["payload"] === null || Array.isArray(source["payload"])) return DEFER;
+if (Object.getPrototypeOf(source["payload"]) !== Object.prototype && Object.getPrototypeOf(source["payload"]) !== null) return DEFER;
+if (typeof source["payload"]["name"] !== "string") return DEFER;
+if (typeof source["payload"]["userId"] !== "string") return DEFER;
+const __obj1 = { "name": source["payload"]["name"], "userId": source["payload"]["userId"] };
+return { "payload": __obj1 };
+});
 
 /**
  * Lifecycle manifest: the function paths the generated ShardDO dispatches when a
@@ -190,8 +210,8 @@ export interface Caller {
         welcomes: (args?: {}) => Promise<import("./dataModel.js").Doc_welcomes[]>;
     };
     welcome: {
-        auditSignUp: (args?: {}) => Promise<void>;
-        sendWelcome: (args?: {}) => Promise<void>;
+        auditSignUp: (args: { payload: { name: string; userId: Id<"users"> } }) => Promise<void>;
+        sendWelcome: (args: { payload: { name: string; userId: Id<"users"> } }) => Promise<void>;
     };
 }
 

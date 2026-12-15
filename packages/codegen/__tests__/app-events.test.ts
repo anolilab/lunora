@@ -53,6 +53,12 @@ describe("app-events fixture", () => {
         expect(emitted).toStrictEqual(committed);
     });
 
+    it("types a listener's internal reference with its event's payload", () => {
+        expect.assertions(1);
+
+        expect(generated.internal).toContain('sendWelcome: FunctionReference<"action", { payload: { name: string; userId: Id<"users"> } }, void>;');
+    });
+
     it("maps the event to both listeners and keeps them internal", () => {
         expect.assertions(3);
 
@@ -184,6 +190,32 @@ describe("app-events fixture", () => {
         writeFileSync(welcome, `${readFileSync(welcome, "utf8")}\nexport { sendWelcome as greet };\n`);
 
         expect(generate(workdir).shard).toMatch(/\{"userSignedUp":\["welcome:auditSignUp","welcome:(?:greet|sendWelcome)"\]\}/u);
+    }, 300_000);
+
+    it("marks a listener's sensitive payload for redaction", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "events.ts"),
+            readFileSync(join(workdir, "lunora", "events.ts"), "utf8").replace(
+                "defineEvents({",
+                "defineEvents({\n    tokenIssued: v.object({ token: v.sensitive(v.string()) }),",
+            ),
+        );
+        writeFileSync(
+            join(workdir, "lunora", "tokens.ts"),
+            [
+                'import { defineListener } from "./_generated/server.js";',
+                'import events from "./events.js";',
+                "",
+                "export const onToken = defineListener(events.tokenIssued, { handler: () => undefined });",
+                "",
+            ].join("\n"),
+        );
+
+        expect(generate(workdir).functions).toMatch(/sensitiveArgs/u);
     }, 300_000);
 
     it("refuses a listener whose event is not written as events.<name>", () => {
