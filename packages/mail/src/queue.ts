@@ -2,6 +2,17 @@ import { assertValidIdempotencyKey } from "./address";
 import { isOutcomeUnknownMailError, isRetryableMailError, MailSendError } from "./send-error";
 import type { Mailer, SendOptions } from "./types";
 
+/**
+ * What a consumer calls. A queued message is already rendered, so a mailer whose `send` takes only
+ * plain messages fits as well as a {@link Mailer}, whose `send` takes templates too. One type rather
+ * than a union with `Mailer`: an inline adapter's `send` parameter is then typed from it, and the
+ * optional `queue` keeps an adapter that also queues from being an excess-property error.
+ */
+type PlainSender = {
+    queue?: (options: SendOptions) => Promise<{ queued: true }>;
+    send: (options: SendOptions) => Promise<{ id: string }>;
+};
+
 /** Serializable representation of a `SendOptions` payload — drops the `react` field. */
 interface QueuedSend {
     bcc?: string[];
@@ -240,7 +251,7 @@ const refuseLandedRepeat = (mayHaveLanded: boolean, enqueuedAt: Date | undefined
 };
 
 /** Send, and do not retry a failed send that may have landed once the provider can no longer drop the repeat. */
-const sendInsideDedupeWindow = async (mailer: Mailer, sendOptions: SendOptions, enqueuedAt: Date | undefined): Promise<{ id: string }> => {
+const sendInsideDedupeWindow = async (mailer: PlainSender, sendOptions: SendOptions, enqueuedAt: Date | undefined): Promise<{ id: string }> => {
     try {
         return await mailer.send(sendOptions);
     } catch (error) {
@@ -410,7 +421,11 @@ const markFailed = async (sent: SentMailStore, key: string, delivery: number, se
  * };
  * ```
  */
-const consumeQueuedSend = async (mailer: Mailer, payload: unknown, options: ConsumeQueuedSendOptions = {}): Promise<{ deduplicated: boolean; id: string }> => {
+const consumeQueuedSend = async (
+    mailer: PlainSender,
+    payload: unknown,
+    options: ConsumeQueuedSendOptions = {},
+): Promise<{ deduplicated: boolean; id: string }> => {
     const { attempts, enqueuedAt, sent, sentTtlSeconds = DEFAULT_SENT_TTL_SECONDS } = options;
 
     // Every put would throw and be swallowed below, turning dedupe off without a word. It is the

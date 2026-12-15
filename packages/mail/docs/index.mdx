@@ -98,6 +98,64 @@ await mailer.send({
 });
 ```
 
+## Localized templates
+
+`defineEmailTemplate` keeps an email's strings in per-locale catalogs, keyed
+by BCP 47 tag, and picks one per send. It uses the same locale rules as
+`@lunora/auth-ui`'s `locale` prop: tags match case-insensitively, `_` reads as
+`-`, and each key falls back from the regional tag to its language to the
+default locale (`en` unless you set `defaultLocale`). So `de-AT` reads
+`de-at`, then `de`, then `en`, and an unknown locale sends the default mail.
+
+```ts
+import { defineEmailTemplate } from "@lunora/mail";
+
+export const welcome = defineEmailTemplate({
+    messages: {
+        de: { body: "Hallo {name}, willkommen bei Acme.", subject: "Willkommen" },
+        en: { body: "Hi {name}, welcome to Acme.", subject: "Welcome" },
+    },
+    render: (variables: { name: string }, { t }) => ({ subject: t("subject"), text: t("body", variables) }),
+});
+
+await mailer.send({ locale: "de-AT", template: welcome.with({ name: user.name }), to: user.email });
+```
+
+The default locale's catalog sets the keys. Every other catalog must have all
+of them, and `t` only takes those keys, so a missing translation or a typo is a
+type error. The type of `render`'s first parameter is the template's variables,
+so `with()` and `render()` check them too. `t(key, values)` fills `{name}`
+tokens and leaves a token with no value as written.
+
+`render` returns a `subject` plus `text`/`html` strings, a `react` element, or
+both. A React element is rendered with `renderEmail`, and `helpers.locale`
+(the catalog tag that matched) can set `<html lang>`. `template.render(vars,
+{ locale })` gives you `{ subject, html, text, locale }` when you want the
+rendered mail without sending it. `queue()` renders before it enqueues, so the
+consumer never needs the template.
+
+`template.withMessages({ fr: { … } })` returns a copy with app catalogs layered
+over the built-in ones. These may be partial: a key a catalog leaves out, or
+sets to `""` as an i18n export does for an untranslated string, falls back
+along the chain when the mail is rendered.
+
+To pick the locale from a request, `negotiateLocale(acceptLanguage,
+template.locales)` returns the highest-weighted `Accept-Language` tag that one
+of the template's catalogs can serve. It returns `undefined` when none can,
+and the default locale is used.
+
+### Auth emails
+
+`createAuthEmails()` returns plain-text templates for the mail better-auth
+sends: `verifyEmail`, `resetPassword`, `magicLink` (each takes `{ url }`),
+`otp` (`{ code }`) and `organizationInvitation` (`{ organizationName, url,
+inviterEmail? }`). English and German are built in, the same languages
+`@lunora/auth-ui` ships. `createAuthEmails({ localizations: { fr: { … } } })`
+adds a language or rewords a string. The `auth`, `auth-magic-link` and `auth-otp`
+registry items use these templates and take the locale from the request's
+`Accept-Language`. The `auth-emails` item's `createStyledAuthEmails()` returns
+styled HTML versions with the same names and variables.
+
 ## Queueing
 
 `mailer.queue(options)` serialises the rendered payload and hands it to the
@@ -395,23 +453,28 @@ rules; that lifecycle stays in Cloudflare.
 
 `@lunora/mail`:
 
-| Export                                              | Purpose                                                                                                                                                                                                                                                                     |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `createMailer(options)`                             | Build a `Mailer`. Needs `from` plus one of `cloudflareSend` / `apiKey` / `transport` (or only a `queue`, for a producer-only mailer)                                                                                                                                        |
-| `createMailerFromEnv(env, options?)`                | Build a `Mailer` from a Worker `env`: captures in dev, else delivers via Cloudflare/Resend                                                                                                                                                                                  |
-| `createCloudflareTransport(options)`                | Cloudflare Email Workers transport (single-recipient; rejects `cc`/`bcc`)                                                                                                                                                                                                   |
-| `createResendTransport(apiKey, from)`               | Resend transport                                                                                                                                                                                                                                                            |
-| `createCaptureTransport(sink)`                      | Dev capture transport: persists to a `MailboxSink` instead of delivering                                                                                                                                                                                                    |
-| `createCaptureSink(env, rootShard?, jurisdiction?)` | `MailboxSink` that records into the studio's root-shard inbox                                                                                                                                                                                                               |
-| `assertValidIdempotencyKey(key)`                    | Refuse a key the mail path would (for a host that queues mail itself, so it fails at enqueue like the consumer would)                                                                                                                                                       |
-| `shouldCaptureMail(env)`                            | Whether the current env should capture (`LUNORA_MAIL_CAPTURE`, else dev detection)                                                                                                                                                                                          |
-| `renderEmail(element)`                              | Render a React Email element to `{ html, text }`                                                                                                                                                                                                                            |
-| `toQueuedPayload(options)`                          | Narrow `SendOptions` to its serializable `QueuedSend` (drops `react`)                                                                                                                                                                                                       |
-| `consumeQueuedSend(mailer, body, options?)`         | Validate a queued payload and `mailer.send(...)` it, skipping a key already in `options.sent` (`options.enqueuedAt` takes `message.timestamp`, `options.attempts` takes `message.attempts`); returns `{ id, deduplicated }`                                                 |
-| `isRetryableMailError(error)`                       | Whether a failed send is worth a redelivery: `false` for a refusal carrying an explicit permanent HTTP status, for a timed-out send the provider cannot dedupe, and for one `consumeQueuedSend` was told (`enqueuedAt`) is 23 or more hours old; `true` for everything else |
-| `isOutcomeUnknownMailError(error)`                  | Whether a failed send timed out (or hit Resend's 409 for a key in flight) and may have been delivered; retry it with a delay when it is also retryable, else ack and report it                                                                                              |
-| `MailSendError`                                     | The error a failed send throws; `retryable` / `outcomeUnknown` (also on `data`) carry the decision                                                                                                                                                                          |
-| Type-only                                           | `Mailer`, `MailTransport`, `SendOptions`, `SendPayload`, `QueueLike`, `LunoraMailOptions`, `QueuedSend`, `SentMailStore`, `ConsumeQueuedSendOptions`, `CapturedMail`, `MailboxSink`, `CloudflareSend`, `CloudflareTransportOptions`, `FromEnvOptions`, `MailEnv`            |
+| Export                                                                 | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `createMailer(options)`                                                | Build a `Mailer`. Needs `from` plus one of `cloudflareSend` / `apiKey` / `transport` (or only a `queue`, for a producer-only mailer)                                                                                                                                                                                                                                                                                                                                                                                           |
+| `createMailerFromEnv(env, options?)`                                   | Build a `Mailer` from a Worker `env`: captures in dev, else delivers via Cloudflare/Resend                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `createCloudflareTransport(options)`                                   | Cloudflare Email Workers transport (single-recipient; rejects `cc`/`bcc`)                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `createResendTransport(apiKey, from)`                                  | Resend transport                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `createCaptureTransport(sink)`                                         | Dev capture transport: persists to a `MailboxSink` instead of delivering                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `createCaptureSink(env, rootShard?, jurisdiction?)`                    | `MailboxSink` that records into the studio's root-shard inbox                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `assertValidIdempotencyKey(key)`                                       | Refuse a key the mail path would (for a host that queues mail itself, so it fails at enqueue like the consumer would)                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `shouldCaptureMail(env)`                                               | Whether the current env should capture (`LUNORA_MAIL_CAPTURE`, else dev detection)                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `renderEmail(element)`                                                 | Render a React Email element to `{ html, text }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `defineEmailTemplate(definition)`                                      | An `EmailTemplate` whose strings come from per-locale catalogs; `render(vars, { locale })`, `with(vars)` for a send, `withMessages(tables)`                                                                                                                                                                                                                                                                                                                                                                                    |
+| `negotiateLocale(acceptLanguage, locales)`                             | The `Accept-Language` tag to render in, or `undefined` for the default locale                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `formatMessage(message, values)`                                       | Fill `{name}` tokens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `createAuthEmails(options?)`                                           | Plain-text auth emails (English, German) as localized templates                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `BUILT_IN_AUTH_EMAIL_LOCALIZATIONS`, `DEFAULT_AUTH_EMAIL_LOCALIZATION` | The built-in auth email string tables                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `toQueuedPayload(options)`                                             | Narrow `SendOptions` to its serializable `QueuedSend` (drops `react`)                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `consumeQueuedSend(mailer, body, options?)`                            | Validate a queued payload and `mailer.send(...)` it, skipping a key already in `options.sent` (`options.enqueuedAt` takes `message.timestamp`, `options.attempts` takes `message.attempts`); returns `{ id, deduplicated }`                                                                                                                                                                                                                                                                                                    |
+| `isRetryableMailError(error)`                                          | Whether a failed send is worth a redelivery: `false` for a refusal carrying an explicit permanent HTTP status, for a timed-out send the provider cannot dedupe, and for one `consumeQueuedSend` was told (`enqueuedAt`) is 23 or more hours old; `true` for everything else                                                                                                                                                                                                                                                    |
+| `isOutcomeUnknownMailError(error)`                                     | Whether a failed send timed out (or hit Resend's 409 for a key in flight) and may have been delivered; retry it with a delay when it is also retryable, else ack and report it                                                                                                                                                                                                                                                                                                                                                 |
+| `MailSendError`                                                        | The error a failed send throws; `retryable` / `outcomeUnknown` (also on `data`) carry the decision                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Type-only                                                              | `EmailTemplate`, `EmailMessages`, `EmailContent`, `EmailTemplateHelpers`, `PreparedEmail`, `RenderedEmail`, `Translate`, `TemplateSendOptions`, `AuthEmails`, `AuthEmailLocalization`, `LinkEmailVariables`, `OtpEmailVariables`, `InvitationEmailVariables`, `Mailer`, `MailTransport`, `SendOptions`, `SendPayload`, `QueueLike`, `LunoraMailOptions`, `QueuedSend`, `SentMailStore`, `ConsumeQueuedSendOptions`, `CapturedMail`, `MailboxSink`, `CloudflareSend`, `CloudflareTransportOptions`, `FromEnvOptions`, `MailEnv` |
 
 `@lunora/mail/inbound`: `createInboundEmailHandler(options)`,
 `dispatchToLunoraFunction(options)`, `parseInboundEmail(raw)`,

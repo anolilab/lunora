@@ -7,7 +7,7 @@
     "requires": ["auth"],
     "deps": {
         "@lunora/auth": "workspace:*",
-        "@lunora/mail": "workspace:*"
+        "@lunora/mail": "workspace:^1.0.0-alpha.145"
     },
     "files": [{ "from": "otp.ts", "to": "lunora/auth/otp.ts", "merge": "create-or-skip" }]
 }

@@ -9,7 +9,7 @@
  */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { runCodegen } from "@lunora/codegen";
@@ -461,6 +461,149 @@ describe("shipped registry items", () => {
             .filter((field) => field.length > 0);
 
         expect(passed?.filter((field) => !new RegExp(String.raw`\b${field}\??:`, "u").test(signature))).toStrictEqual([]);
+    });
+
+    it("auth mail call sites pass the rendered html through, so the styled swap is an import change", () => {
+        expect.assertions(2);
+
+        // The `auth-emails` item documents swapping `createAuthEmails()` for
+        // `createStyledAuthEmails()` as the whole change. A call site that keeps only
+        // `{ subject, text }` from `render()` would silently send the plain-text mail.
+        const callSites = [
+            join(registryRoot, "auth", "index.ts"),
+            join(registryRoot, "auth-magic-link", "magic-link.ts"),
+            join(registryRoot, "auth-otp", "otp.ts"),
+            join(registryRoot, "..", "templates", "saas", "lunora", "auth", "index.ts"),
+        ];
+        const renders = callSites.flatMap((path) =>
+            [...readFileSync(path, "utf8").matchAll(/const \{(?<fields>[^}]*)\} = await [\w.]+\.render\(/gu)].map((match) => {
+                return { fields: match.groups?.["fields"] ?? "", site: `${relative(registryRoot, path)}: ${match[0]}` };
+            }),
+        );
+
+        // Guard the guard: a pattern that stops matching would pass by finding nothing.
+        expect(renders).toHaveLength(6);
+        expect(renders.filter(({ fields }) => !/\bhtml\b/u.test(fields)).map(({ site }) => site)).toStrictEqual([]);
+    });
+
+    it.each(["auth", "auth-emails", "auth-magic-link", "auth-otp", "mail"])(
+        "`%s` refuses an app pinned to a mail release without the localized templates it imports",
+        async (name) => {
+            expect.assertions(2);
+
+            writeFileSync(
+                join(workdir, "package.json"),
+                JSON.stringify({ dependencies: { "@lunora/mail": "1.0.0-alpha.144" }, name: "demo" }, undefined, 4),
+                "utf8",
+            );
+
+            const lines: string[] = [];
+            const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
+            const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: [name], yes: true });
+
+            expect(result.code).toBe(1);
+            expect(lines.join("\n")).toContain("Install a @lunora/mail version in that range first");
+        },
+    );
+
+    it.each([
+        [">=1.0.0-alpha.144 <1.0.0-alpha.145", 1],
+        ["^1.0.0-alpha.144", 0],
+    ])("checks a declared mail range %s against the localized templates' minimum", async (range, code) => {
+        expect.assertions(2);
+
+        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/mail": range }, name: "demo" }, undefined, 4), "utf8");
+
+        const lines: string[] = [];
+        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["mail"], yes: true });
+
+        expect(result.code).toBe(code);
+        expect(lines.join("\n").includes("Install a @lunora/mail version in that range first")).toBe(code === 1);
+    });
+
+    it.each([
+        ["workspace:1.0.0-alpha.144", 1],
+        ["workspace:>=1.0.0-alpha.144 <1.0.0-alpha.145", 1],
+        ["workspace:^1.0.0-alpha.145", 0],
+        ["workspace:*", 0],
+    ])("checks the version a declared %s carries against the localized templates' minimum", async (range, code) => {
+        expect.assertions(2);
+
+        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/mail": range }, name: "demo" }, undefined, 4), "utf8");
+
+        const lines: string[] = [];
+        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["mail"], yes: true });
+
+        expect(result.code).toBe(code);
+        expect(lines.join("\n").includes("Install a @lunora/mail version in that range first")).toBe(code === 1);
+    });
+
+    it.each([
+        ["24.0.0", 1],
+        ["^24.0.0", 1],
+        ["23.2.0", 0],
+        [">=23.5.0", 0],
+        ["^22.0.0", 1],
+    ])("checks a declared stripe %s against the whole range payment peers on", async (range, code) => {
+        expect.assertions(2);
+
+        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { stripe: range }, name: "demo" }, undefined, 4), "utf8");
+
+        const lines: string[] = [];
+        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["payment"], yes: true });
+
+        expect(result.code).toBe(code);
+        expect(lines.join("\n").includes("Install a stripe version in that range first")).toBe(code === 1);
+    });
+
+    it.each([
+        ["^1.0.0-alpha.144", "1.0.0-alpha.144", 1],
+        ["^1.0.0-alpha.144", "1.0.0-alpha.145", 0],
+        ["workspace:^1.0.0-alpha.144", "1.0.0-alpha.144", 1],
+        ["workspace:*", "1.0.0-alpha.144", 1],
+        ["^1.0.0-alpha.145", "1.0.0-alpha.144", 0],
+        ["file:../mail", "1.0.0-alpha.144", 1],
+        ["link:../mail", "1.0.0-alpha.144", 1],
+        ["file:../mail", "1.0.0-alpha.145", 0],
+        ["npm:@lunora/mail@^1.0.0-alpha.144", "1.0.0-alpha.144", 1],
+        ["npm:@lunora/mail@^1.0.0-alpha.144", "1.0.0-alpha.145", 0],
+    ])("checks a declared mail %s through the installed %s it keeps, before writing", async (range, installed, code) => {
+        expect.assertions(3);
+
+        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/mail": range }, name: "demo" }, undefined, 4), "utf8");
+        mkdirSync(join(workdir, "node_modules", "@lunora", "mail"), { recursive: true });
+        writeFileSync(join(workdir, "node_modules", "@lunora", "mail", "package.json"), JSON.stringify({ name: "@lunora/mail", version: installed }), "utf8");
+
+        const lines: string[] = [];
+        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["mail"], yes: true });
+
+        expect(result.code).toBe(code);
+        expect(lines.join("\n").includes(`which keeps the installed ${installed}`)).toBe(code === 1);
+        expect(existsSync(join(workdir, "lunora", "mail", "index.ts"))).toBe(code === 0);
+    });
+
+    it("refuses an app whose catalog pins a mail release without the localized templates, before writing", async () => {
+        expect.assertions(3);
+
+        writeFileSync(
+            join(workdir, "package.json"),
+            JSON.stringify({ dependencies: { "@lunora/mail": "catalog:lunora" }, name: "demo" }, undefined, 4),
+            "utf8",
+        );
+        writeFileSync(join(workdir, "pnpm-workspace.yaml"), 'catalogs:\n    lunora:\n        "@lunora/mail": 1.0.0-alpha.143\n', "utf8");
+
+        const before = readdirSync(workdir, { recursive: true });
+        const lines: string[] = [];
+        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["mail"], yes: true });
+
+        expect(result.code).toBe(1);
+        expect(lines.join("\n")).toContain('the "lunora" catalog pins @lunora/mail to 1.0.0-alpha.143');
+        expect(readdirSync(workdir, { recursive: true })).toStrictEqual(before);
     });
 
     it("`list` reads the catalog and reports every item", async () => {

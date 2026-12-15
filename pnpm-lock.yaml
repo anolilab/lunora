@@ -3473,6 +3473,9 @@ importers:
       '@angular/platform-browser':
         specifier: catalog:angular
         version: 22.3.0(@angular/common@22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3))(rxjs@7.8.2))(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3))
+      '@lunora/mail':
+        specifier: workspace:*
+        version: link:../mail
       '@solidjs/testing-library':
         specifier: catalog:frontend
         version: 0.8.10(solid-js@1.9.20)

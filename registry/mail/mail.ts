@@ -44,11 +44,19 @@
  * always delivers (and fails loudly if `SEND_EMAIL` is missing rather than
  * silently capturing).
  *
+ * **Localized templates.** Instead of `subject`/`html`/`text`, pass `template`
+ * (a name from {@link templates} plus its variables) and a `locale`: the mail is
+ * rendered in that language, falling back `de-AT` → `de` → the template's
+ * default. The auth emails ship in English and German; add your own with
+ * `defineEmailTemplate` from `@lunora/mail`.
+ *
  * Config is read from `cloudflare:workers`' `env` — the one canonical source
  * every Lunora registry item uses for bindings, vars, and secrets.
  */
-import { createMailerFromEnv } from "@lunora/mail";
-import type { Mailer, SendOptions } from "@lunora/mail";
+import { createAuthEmails, createMailerFromEnv } from "@lunora/mail";
+import type { Mailer, PreparedEmail, SendOptions, TemplateSendOptions } from "@lunora/mail";
+import type { Infer } from "@lunora/server";
+import { LunoraError } from "@lunora/server";
 import { internalAction, v } from "#lunora/_generated/server.js";
 import type { CloudflareBindings } from "#lunora/_generated/server.js";
 import { env as workerEnv } from "cloudflare:workers";
@@ -93,11 +101,37 @@ const cloudflareSend = async (from: string, to: string, raw: string): Promise<vo
 const mailer = (): Mailer => createMailerFromEnv(env, env["SEND_EMAIL"] === undefined ? {} : { cloudflareSend });
 
 /**
+ * The templates `sendEmail` / `queueEmail` can render by name. Add yours here
+ * (built with `defineEmailTemplate`) together with a branch in {@link templateArgs},
+ * which is what checks a caller's variables.
+ */
+const templates = createAuthEmails();
+
+/**
+ * One branch per template: its name and the variables it renders. Validated
+ * like any other arg, so `ctx.runAction(internal.mail.sendEmail, …)` with a
+ * misspelled name or a missing variable is a type error.
+ */
+const templateArgs = v.union(
+    v.object({ name: v.literal("magicLink"), vars: v.object({ url: v.string() }) }),
+    v.object({
+        name: v.literal("organizationInvitation"),
+        vars: v.object({ inviterEmail: v.optional(v.string()), organizationName: v.string(), url: v.string() }),
+    }),
+    v.object({ name: v.literal("otp"), vars: v.object({ code: v.string() }) }),
+    v.object({ name: v.literal("resetPassword"), vars: v.object({ url: v.string() }) }),
+    v.object({ name: v.literal("verifyEmail"), vars: v.object({ url: v.string() }) }),
+);
+
+/**
  * Validator for the email payload. Mirrors `@lunora/mail`'s `SendOptions` minus
  * the React `react` field (React elements aren't JSON-serializable, so they
  * can't cross the RPC boundary as args). To send a React template, render it in
- * a server-side wrapper and pass `html`/`text`, or call `mailer.send({ react })`
- * directly from your own action.
+ * a server-side wrapper and pass `html`/`text`, call `mailer.send({ react })`
+ * directly from your own action, or add it to {@link templates}.
+ *
+ * Give either `subject` with `html`/`text`, or `template` (and optionally
+ * `locale`) — the template supplies the subject and body, so passing both is refused.
  */
 const emailArgs = {
     bcc: v.optional(v.array(v.string())),
@@ -105,38 +139,55 @@ const emailArgs = {
     from: v.optional(v.string()),
     headers: v.optional(v.record(v.string(), v.string())),
     html: v.optional(v.string()),
+    /** BCP 47 tag the template renders in, e.g. the recipient's saved preference. Ignored without `template`. */
+    locale: v.optional(v.string()),
     replyTo: v.optional(v.string()),
-    subject: v.string(),
+    subject: v.optional(v.string()),
+    template: v.optional(templateArgs),
     text: v.optional(v.string()),
     to: v.union(v.string(), v.array(v.string())),
 } as const;
 
+type EmailArgs = Infer<ReturnType<typeof v.object<typeof emailArgs>>>;
+
+/** A switch rather than an index, so each branch's variables meet the template that takes them. */
+const prepareTemplate = (template: Infer<typeof templateArgs>): PreparedEmail => {
+    switch (template.name) {
+        case "organizationInvitation": {
+            return templates.organizationInvitation.with(template.vars);
+        }
+        case "otp": {
+            return templates.otp.with(template.vars);
+        }
+        default: {
+            return templates[template.name].with(template.vars);
+        }
+    }
+};
+
 /**
- * Project the validated args onto the `SendOptions` shape `@lunora/mail` expects.
- * Optional fields are passed through as-is (`undefined` is meaningful — it means
- * "use the mailer default", e.g. the configured `from`).
+ * Project the validated args onto what `@lunora/mail` sends. Optional fields are
+ * passed through as-is (`undefined` is meaningful — it means "use the mailer
+ * default", e.g. the configured `from`).
  */
-const toSendOptions = (args: {
-    bcc?: string[];
-    cc?: string[];
-    from?: string;
-    headers?: Record<string, string>;
-    html?: string;
-    replyTo?: string;
-    subject: string;
-    text?: string;
-    to: string | string[];
-}): SendOptions => ({
-    bcc: args.bcc,
-    cc: args.cc,
-    from: args.from,
-    headers: args.headers,
-    html: args.html,
-    replyTo: args.replyTo,
-    subject: args.subject,
-    text: args.text,
-    to: args.to,
-});
+const toSendOptions = ({ locale, template, ...args }: EmailArgs): SendOptions | TemplateSendOptions => {
+    const addressing = { bcc: args.bcc, cc: args.cc, from: args.from, headers: args.headers, replyTo: args.replyTo, to: args.to };
+
+    if (template !== undefined) {
+        // The template renders its own subject and body; dropping the caller's quietly would send the wrong mail.
+        if (args.subject !== undefined || args.html !== undefined || args.text !== undefined) {
+            throw new LunoraError("BAD_REQUEST", "mail: pass either `subject`/`html`/`text` or a `template`, not both");
+        }
+
+        return { ...addressing, locale, template: prepareTemplate(template) };
+    }
+
+    if (args.subject === undefined) {
+        throw new LunoraError("BAD_REQUEST", "mail: pass either `subject` (with `html` or `text`) or a `template`");
+    }
+
+    return { ...addressing, html: args.html, subject: args.subject, text: args.text };
+};
 
 /**
  * Render (if needed) and deliver an email synchronously. Returns the message

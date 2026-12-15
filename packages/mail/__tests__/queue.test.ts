@@ -5,7 +5,7 @@ import createMailer from "../src/create-mailer";
 import type { SentMailStore } from "../src/queue";
 import { consumeQueuedSend } from "../src/queue";
 import { isOutcomeUnknownMailError, isRetryableMailError, MailSendError } from "../src/send-error";
-import type { Mailer, MailTransport, SendPayload } from "../src/types";
+import type { Mailer, MailTransport, SendOptions, SendPayload } from "../src/types";
 
 const captureTransport = (): { sent: SendPayload[]; transport: MailTransport } => {
     const sent: SendPayload[] = [];
@@ -756,5 +756,39 @@ describe("consumeQueuedSend with a sent-mail store", () => {
         expect.assertions(0);
 
         expectTypeOf<KVNamespace>().toExtend<SentMailStore>();
+    });
+});
+
+describe("a consumer's mailer", () => {
+    it("may be one whose send takes only plain messages", async () => {
+        expect.assertions(1);
+
+        // A custom mailer typed against plain sends, as a consumer Worker or a test double is: queued
+        // messages are already rendered, so it needs no template support.
+        const send = vi.fn<(options: SendOptions) => Promise<{ id: string }>>(async () => {
+            return { id: "plain" };
+        });
+
+        await expect(consumeQueuedSend({ send }, { idempotencyKey: "k", subject: "Hi", text: "Hi", to: "a@x.test" })).resolves.toMatchObject({ id: "plain" });
+    });
+
+    it("may be an inline adapter that also queues", async () => {
+        expect.assertions(1);
+
+        // The object literal is the point: lint:types rejects `queue` as an excess property on a send-only parameter.
+        await expect(
+            consumeQueuedSend(
+                {
+                    queue: async () => {
+                        return { queued: true as const };
+                    },
+                    // Unannotated: lint:types fails with an implicit any if `send`'s parameter is not inferred.
+                    send: async (options) => {
+                        return { id: `inline:${options.subject}` };
+                    },
+                },
+                { idempotencyKey: "k", subject: "Hi", text: "Hi", to: "a@x.test" },
+            ),
+        ).resolves.toMatchObject({ id: "inline:Hi" });
     });
 });

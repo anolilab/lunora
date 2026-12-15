@@ -228,15 +228,15 @@ const exactVersion = (specifier: string): string | undefined =>
     EXACT_VERSION.test(specifier) ? (valid(specifier.replace(LEADING_V, "")) ?? undefined) : undefined;
 
 /**
- * The version of `better-auth` installed for the project, or `undefined` when there is no install.
- * Found by walking up from the project to its workspace root, so a copy hoisted to a parent directory (an npm, yarn or bun
- * workspace) is found. Under Yarn Plug'n'Play there is no `node_modules`, so the version cannot be read and the plugin is pinned to the declared range's minimum.
+ * The version of `name` installed for the project (for a `workspace:` link, the linked package's), or `undefined` when
+ * there is no install. Found by walking up from the project to its workspace root, so a copy hoisted to a parent directory
+ * (an npm, yarn or bun workspace) is found. Under Yarn Plug'n'Play there is no `node_modules`, so the version cannot be read.
  */
-const installedBetterAuthVersion = (projectRoot: string): string | undefined => {
-    // Walk up the `node_modules` directories rather than resolving `better-auth/package.json`: its `exports` map
-    // does not expose `./package.json`, so a Node resolution of that subpath fails for every installed copy.
+const installedVersion = (projectRoot: string, name: string): string | undefined => {
+    // Walk up the `node_modules` directories rather than resolving `<name>/package.json`: an `exports` map (better-auth's)
+    // need not expose `./package.json`, so a Node resolution of that subpath fails for every installed copy.
     for (let directory = projectRoot; ; directory = dirname(directory)) {
-        const manifest = join(directory, "node_modules", "better-auth", "package.json");
+        const manifest = join(directory, "node_modules", name, "package.json");
 
         if (existsSync(manifest)) {
             try {
@@ -336,7 +336,7 @@ const sharedSpecifier = (declared: string, projectRoot: string, logger?: Logger,
         return exact;
     }
 
-    const installed = installedBetterAuthVersion(projectRoot);
+    const installed = installedVersion(projectRoot, "better-auth");
 
     if (installed !== undefined && satisfies(installed, declared, { includePrerelease: rangeOptionsIntoPrereleases(declared) })) {
         return installed;
@@ -400,7 +400,7 @@ const resolveCatalogSpecifiers = (
     // range, the plugin could resolve above the locked core on the next update.
     const candidate = sharedSpecifier(catalogSpecifier, projectRoot, logger, `the "${catalogName === "" ? "default" : catalogName}" catalog`);
     const exactCatalog = exactVersion(catalogSpecifier) !== undefined;
-    const installed = installedBetterAuthVersion(projectRoot);
+    const installed = installedVersion(projectRoot, "better-auth");
 
     const shared = candidate;
 
@@ -482,35 +482,56 @@ const requiredRange = (range: string): string | undefined => {
 };
 
 /**
- * Refuse, before any write, an item whose dependency the app already declares as an EXACT version
- * outside the range the item needs: `applyDeps` keeps a declared dependency as it is, so the item's
- * files would import something that version does not ship. A declared range or tag is left to the
- * package manager.
+ * What a planned specifier resolves to for a minimum check: a catalog reference becomes the catalog's entry for the
+ * package, and a `workspace:` specifier that carries a version (`workspace:1.2.3`) becomes that version. A bare
+ * `workspace:` alias names no version and stays as it is.
  */
-const assertDeclaredVersionsSatisfy = (manifests: ReadonlyArray<RegistryManifest>, parsed: PackageManifest, useUmbrella: boolean): void => {
-    for (const manifest of manifests) {
-        for (const [name, range] of [...Object.entries(manifest.deps ?? {}), ...Object.entries(manifest.devDependencies ?? {})]) {
-            // A package the umbrella supplies is not what the item imports; missing family packages are planned by
-            // `resolveFamilySpecifiers` (an existing exact pin is checked here like any other).
-            const skipped = useUmbrella && UMBRELLA_REEXPORTED_DEPS.has(name);
-            const required = skipped ? undefined : requiredRange(range);
-            const declared = declaredSpecifier(parsed, name);
-            const version = declared === undefined ? undefined : exactVersion(declared);
+const effectiveSpecifier = (planned: string, name: string, projectRoot: string): string | undefined => {
+    const catalogName = CATALOG_REFERENCE.exec(planned)?.groups?.name;
+    const specifier = catalogName === undefined ? planned : catalogEntries(readCatalogWorkspace(projectRoot) ?? {}, catalogName)?.[name];
 
-            if (required !== undefined && version !== undefined && isBelowMinimum(version, required)) {
-                const minimum = lowestVersion(required) ?? required;
+    return specifier?.startsWith("workspace:") && !isBareWorkspaceRange(specifier) ? specifier.slice("workspace:".length) : specifier;
+};
 
-                throw new LunoraError(
-                    "BAD_REQUEST",
-                    `${manifest.name} needs ${name} ${required}, but package.json pins ${name} to ${version}. Update ${name} to at least ${minimum} first and run the command again.`,
-                );
-            }
-        }
+/**
+ * Whether `written` (a range) admits some version at or above the item's `required` minimum; an unparseable one is let
+ * through. Only the minimum counts, as for an exact pin in {@link isBelowMinimum}: `^24.0.0` reaches an item's `^23.0.0`.
+ */
+const rangeReachesMinimum = (written: string, required: string): boolean => {
+    const minimum = lowestVersion(required);
+
+    try {
+        return (
+            validRange(written) === null ||
+            intersects(written, minimum === undefined ? required : `>=${minimum}`, { includePrerelease: rangeOptionsIntoPrereleases(required) })
+        );
+    } catch {
+        return true;
     }
 };
 
-/** Whether `written` (a range) admits some version the item's `required` range also admits; an unparseable one is let through. */
-const rangeReachesMinimum = (written: string, required: string): boolean => {
+/** Where a declared version comes from, for a refusal: package.json, or the catalog a reference names. */
+const pinSource = (declared: string): string => {
+    const catalogName = CATALOG_REFERENCE.exec(declared)?.groups?.name;
+
+    if (catalogName === undefined) {
+        return "package.json";
+    }
+
+    return `the "${catalogName === "" ? "default" : catalogName}" catalog`;
+};
+
+/** `npm:<package>@<range>`, as package managers write an alias. */
+const NPM_ALIAS = /^npm:(?<target>(?:@[^/]+\/)?[^@]+)@(?<range>.+)$/u;
+
+const LOCAL_PATH = /^(?:file|link|portal):/u;
+
+/** Whether `version` is in the `required` range an item states. */
+const satisfiesItem = (version: string, required: string): boolean =>
+    satisfies(version, required, { includePrerelease: rangeOptionsIntoPrereleases(required) });
+
+/** Whether the declared range `written` admits some version the item's `required` range admits; an unparseable one is let through. */
+const rangeMeetsItem = (written: string, required: string): boolean => {
     try {
         return validRange(written) === null || intersects(written, required, { includePrerelease: rangeOptionsIntoPrereleases(required) });
     } catch {
@@ -518,11 +539,85 @@ const rangeReachesMinimum = (written: string, required: string): boolean => {
     }
 };
 
-/** What a planned specifier resolves to for a minimum check: a catalog reference becomes the catalog's entry for the package. */
-const effectiveSpecifier = (planned: string, name: string, projectRoot: string): string | undefined => {
-    const catalogName = CATALOG_REFERENCE.exec(planned)?.groups?.name;
+/**
+ * Refuse a declared specifier that cannot satisfy the `required` range `item` states for `name`. The whole range counts,
+ * not only its floor: the packages behind these items peer on it (`@lunora/payment` on stripe `^23.0.0`), so a newer
+ * major fails the install. A declared range is also checked through the version installed for it: the lockfile, or a
+ * `workspace:` link, keeps that version while the range would admit a newer one.
+ */
+const assertDeclarationReaches = (item: string, name: string, declared: string, required: string, projectRoot: string): void => {
+    const specifier = effectiveSpecifier(declared, name, projectRoot);
 
-    return catalogName === undefined ? planned : catalogEntries(readCatalogWorkspace(projectRoot) ?? {}, catalogName)?.[name];
+    if (specifier === undefined) {
+        return;
+    }
+
+    // An `npm:` alias is checked through the version it names, unless it names another package, whose versions say
+    // nothing about this one's. A path (`file:`, `link:`, `portal:`) names no version, and every install keeps the
+    // package it points at, so only that package's installed version can be checked.
+    const alias = NPM_ALIAS.exec(specifier)?.groups;
+
+    if (alias !== undefined && alias["target"] !== name) {
+        return;
+    }
+
+    const effective = alias?.["range"] ?? specifier;
+    const linked = isBareWorkspaceRange(effective) || LOCAL_PATH.test(effective);
+
+    const refuse = (found: string): never => {
+        throw new LunoraError(
+            "BAD_REQUEST",
+            `${item} needs ${name} ${required}, but ${found}. Install a ${name} version in that range first and run the command again.`,
+        );
+    };
+    const version = exactVersion(effective);
+
+    if (version !== undefined) {
+        if (!satisfiesItem(version, required)) {
+            refuse(`${pinSource(declared)} pins ${name} to ${version}`);
+        }
+
+        return;
+    }
+
+    if (!rangeMeetsItem(effective, required)) {
+        refuse(`${pinSource(declared)} pins ${name} to ${effective}`);
+    }
+
+    const installed = installedVersion(projectRoot, name);
+    // An installed version outside the declared range is replaced by the next install, so only one the range keeps counts.
+    const kept =
+        installed !== undefined &&
+        (linked || (validRange(effective) !== null && satisfies(installed, effective, { includePrerelease: rangeOptionsIntoPrereleases(effective) })));
+
+    if (kept && !satisfiesItem(installed, required)) {
+        refuse(`${pinSource(declared)} declares ${name} as ${effective}, which keeps the installed ${installed}`);
+    }
+};
+
+/**
+ * Refuse, before any write, an item whose dependency the app already declares outside the range the
+ * item needs: `applyDeps` keeps a declared dependency as it is, so the item's files would import
+ * something that version does not ship. An exact version is compared with the item's floor, a range
+ * only has to be able to reach it, and a catalog reference is checked through the catalog's entry. A
+ * tag names no version and is left to the package manager.
+ */
+const assertDeclaredVersionsSatisfy = (manifests: ReadonlyArray<RegistryManifest>, parsed: PackageManifest, projectRoot: string): void => {
+    const useUmbrella = projectUsesUmbrella(projectRoot);
+
+    for (const manifest of manifests) {
+        for (const [name, range] of [...Object.entries(manifest.deps ?? {}), ...Object.entries(manifest.devDependencies ?? {})]) {
+            // A package the umbrella supplies is not what the item imports; missing family packages are planned by
+            // `resolveFamilySpecifiers` (an existing exact pin is checked here like any other).
+            const skipped = useUmbrella && UMBRELLA_REEXPORTED_DEPS.has(name);
+            const required = skipped ? undefined : requiredRange(range);
+            const declared = declaredSpecifier(parsed, name);
+
+            if (required !== undefined && declared !== undefined) {
+                assertDeclarationReaches(manifest.name, name, declared, required, projectRoot);
+            }
+        }
+    }
 };
 
 /** Refuse a planned plugin version below the minimum an item states for it, naming the item. */
@@ -566,7 +661,7 @@ const planFamilySpecifiers = (manifests: ReadonlyArray<RegistryManifest>, projec
 
     const parsed = JSON.parse(readFileSync(packageJsonPath, "utf8")) as PackageManifest;
 
-    assertDeclaredVersionsSatisfy(manifests, parsed, projectUsesUmbrella(projectRoot));
+    assertDeclaredVersionsSatisfy(manifests, parsed, projectRoot);
 
     const missing = new Set<string>();
 
