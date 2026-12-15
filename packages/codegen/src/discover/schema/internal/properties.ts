@@ -84,6 +84,14 @@ interface SchemaChainLink {
     readonly name: string;
 }
 
+/** The binding `reference` names; for the shorthand `{ schema }` that is the variable, not the property. */
+const bindingSymbol = (reference: TsNode): ReturnType<TsNode["getSymbol"]> => {
+    const parent = reference.getParent();
+    const initializer: TsNode | undefined = Node.isShorthandPropertyAssignment(parent) ? parent.getObjectAssignmentInitializer() : undefined;
+
+    return Node.isShorthandPropertyAssignment(parent) && initializer !== reference ? parent.getValueSymbol() : reference.getSymbol();
+};
+
 /** The chain links wrapped directly around `defineSchemaCall` (`defineSchema(...).rls(...).extend(...)`), innermost first. */
 const directChain = (defineSchemaCall: CallExpression): SchemaChainLink[] => {
     const links: SchemaChainLink[] = [];
@@ -117,6 +125,13 @@ const withoutTypeWrappers = (node: TsNode): TsNode => {
 const isWrittenTo = (reference: TsNode): boolean => {
     let target: TsNode = reference;
     let parent = reference.getParent();
+
+    // `({ other = reference } = value)`: the default is read, only `other` is written.
+    const shorthandDefault: TsNode | undefined = Node.isShorthandPropertyAssignment(parent) ? parent.getObjectAssignmentInitializer() : undefined;
+
+    if (shorthandDefault === reference) {
+        return false;
+    }
 
     while (
         parent !== undefined &&
@@ -162,12 +177,14 @@ const localInitializer = (identifier: TsNode): TsNode | undefined => {
     }
 
     const symbol = identifier.getSymbol();
+    // A second initialized `var` of the same name is an assignment too.
     const reassigned =
         declaration.getVariableStatement()?.getDeclarationKind() !== VariableDeclarationKind.Const &&
-        identifier
-            .getSourceFile()
-            .getDescendantsOfKind(SyntaxKind.Identifier)
-            .some((reference) => reference.getText() === identifier.getText() && reference.getSymbol() === symbol && isWrittenTo(reference));
+        ((symbol?.getDeclarations().filter((candidate) => Node.isVariableDeclaration(candidate) && candidate.hasInitializer()).length ?? 0) > 1 ||
+            identifier
+                .getSourceFile()
+                .getDescendantsOfKind(SyntaxKind.Identifier)
+                .some((reference) => reference.getText() === identifier.getText() && bindingSymbol(reference) === symbol && isWrittenTo(reference)));
 
     if (reassigned) {
         throw diagnosticAt(

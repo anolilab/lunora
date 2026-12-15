@@ -63,6 +63,25 @@ describe("discoverSchema — the exported schema's chain", () => {
         ).toThrow(/"schema" is not a const/u);
     });
 
+    it("refuses a let that a shorthand destructuring or a second var initializer replaces", () => {
+        expect.assertions(2);
+
+        expect(() =>
+            discover(`const base = defineSchema(${TABLES});\nlet schema = base.jurisdiction("eu");\n({ schema } = { schema: base });\nexport default schema;`),
+        ).toThrow(/"schema" is not a const/u);
+        expect(() =>
+            discover(`const base = defineSchema(${TABLES});\nvar schema = base.jurisdiction("eu");\nvar schema = base;\nexport default schema;`),
+        ).toThrow(/"schema" is not a const/u);
+    });
+
+    it("reads through a let that a destructuring default only reads", () => {
+        expect.assertions(1);
+
+        const schema = discover(`let schema = defineSchema(${TABLES}).jurisdiction("eu");\nlet other;\n({ other = schema } = {});\nexport default schema;`);
+
+        expect(schema.jurisdiction).toBe("eu");
+    });
+
     it("follows a default export named by an export specifier", () => {
         expect.assertions(2);
 
