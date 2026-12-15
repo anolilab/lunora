@@ -77,13 +77,21 @@ app.get(
 export default app;
 ```
 
-Mount the router on the Worker in `lunora/server.ts`, or add the route to the router it already mounts:
+Mount the router in the Worker entry that `main` in `wrangler.jsonc` names (`src/server.ts` in the
+standalone scaffold): add `.httpRouter(ogRouter)` to its `defineApp()` chain just before `.build()`, and keep
+the rest of the chain, the default export and every Durable Object export. If the entry already mounts a
+router, add the route to that router instead.
 
 ```ts
-import { defineApp } from "./_generated/app";
-import ogRouter from "./http";
+// src/server.ts
+import { defineApp } from "../lunora/_generated/app";
+import ogRouter from "../lunora/http";
 
-const app = defineApp().httpRouter(ogRouter).build();
+const app = defineApp<Env>()
+    .shard((env) => env.SHARD)
+    // ...the rest of the existing chain
+    .httpRouter(ogRouter)
+    .build();
 ```
 
 - `renderOgImage(element, { fonts, width?, height? })` resolves the PNG bytes (`Uint8Array`), 1200x630 by
@@ -92,6 +100,7 @@ const app = defineApp().httpRouter(ogRouter).build();
   `content-type: image/png` and `cache-control: public, max-age=86400, stale-while-revalidate=604800`.
 
 The element is a React element (JSX) or a plain `{ type, props }` object, so a Worker needs no JSX runtime.
+Components must be function components: satori rejects a class component.
 
 ## Fonts
 

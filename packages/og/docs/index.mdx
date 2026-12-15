@@ -85,13 +85,20 @@ app.get(
 export default app;
 ```
 
-Mount the router on the Worker in `lunora/server.ts`, or add the route to the router it already mounts:
+Mount the router in the Worker entry that `main` in `wrangler.jsonc` names (`src/server.ts` in the
+standalone scaffold): add `.httpRouter(ogRouter)` to its `defineApp()` chain just before `.build()`. Keep
+the rest of the chain, the default export and every Durable Object export as they are. If the entry already
+mounts a router, add the route to that router instead.
 
-```ts title="lunora/server.ts"
-import { defineApp } from "./_generated/app";
-import ogRouter from "./http";
+```ts title="src/server.ts"
+import { defineApp } from "../lunora/_generated/app";
+import ogRouter from "../lunora/http";
 
-const app = defineApp().httpRouter(ogRouter).build();
+const app = defineApp<Env>()
+    .shard((env) => env.SHARD)
+    // ...the rest of the existing chain
+    .httpRouter(ogRouter)
+    .build();
 ```
 
 Point the page's `og:image` meta tag at the route. The element is a React element (JSX) or a plain
@@ -140,8 +147,10 @@ render.
 Each render costs CPU time, and a Worker runs before the Cloudflare cache, so the `cache-control` header
 alone does not stop a re-render on the next request. To serve repeats without rendering, store the response
 with the [Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/) or write the PNG from
-`renderOgImage` to R2 under the slug. When the card's content can change at the same URL, put a version in
-the URL (`/og/my-post?v=3`) rather than raising `max-age`.
+`renderOgImage` to R2. When the card's content can change at the same URL, put a version in the URL
+(`/og/my-post?v=3`) rather than raising `max-age`, and key the stored copy by slug and version
+(`og/my-post/3.png`), so a new version misses the old object. The Cache API keys on the full URL, query
+included, so a new version misses there without extra work.
 
 ## API
 
@@ -185,4 +194,6 @@ Renders `element` and answers `200` with the PNG, `content-type: image/png` and
 **Type:** `OgElement | string | number | bigint | boolean | null | undefined | ReadonlyArray<OgNode>`, where
 `OgElement` is `{ type: string | Component; props: unknown; key?: string | number | null }`
 
-The tree to render. A React element has this shape, so JSX output can be passed directly.
+The tree to render. A React element has this shape, so JSX output can be passed directly. Components must
+be function components: `Component` admits classes because React's `ReactElement` type does, but satori
+rejects a class component with `Class component is not supported`.

@@ -4,7 +4,8 @@
  */
 export interface OgElement {
     readonly key?: number | string | null;
-    // `unknown` props and the constructor form match React 19's default `ReactElement`.
+    // `unknown` props and the constructor form match React 19's default `ReactElement`. satori rejects a class
+    // component at render time ("Class component is not supported"); only function components render.
     readonly props: unknown;
     readonly type: string | (abstract new (...args: never) => unknown) | ((props: never) => unknown);
 }

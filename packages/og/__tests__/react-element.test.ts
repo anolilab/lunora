@@ -19,4 +19,15 @@ describe("a React 19 ReactElement", () => {
 
         expect(isPng(await renderOgImage(element, { fonts: [], height: 10, width: 10 }))).toBe(true);
     });
+
+    it("rejects a class component with satori's error rather than drawing nothing", async () => {
+        expect.assertions(1);
+
+        // The type admits classes only because `ReactElement` does; satori renders function components alone.
+        class Card {
+            public readonly props: unknown = {};
+        }
+
+        await expect(renderOgImage({ props: {}, type: Card }, { fonts: [], height: 10, width: 10 })).rejects.toThrow("Class component is not supported");
+    });
 });
