@@ -270,6 +270,12 @@ const isContextSurface = (node: TsNode, surface: string): boolean => {
  */
 const isFanOutCall = (call: CallExpression): boolean => {
     const callee = call.getExpression();
+    const calleePath = contextSurfacePathOf(callee);
+
+    // The emit method reached any other way: `ctx.events["emit"]`, `const { emit } = ctx.events`.
+    if (calleePath?.length === 2 && calleePath[0] === "events" && calleePath[1] === "emit") {
+        return true;
+    }
 
     if (!Node.isPropertyAccessExpression(callee)) {
         return false;

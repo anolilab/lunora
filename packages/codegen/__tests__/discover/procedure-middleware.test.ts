@@ -1019,6 +1019,29 @@ describe("discoverProcedureMiddleware", () => {
         expect(discoverProcedureMiddleware(project, join(workdir, "lunora"))[0]).toMatchObject({ exportName: "enqueue", fanOut: true });
     });
 
+    it("records a public emit reached by a string key or a destructured method as a fan-out", () => {
+        expect.assertions(2);
+
+        const path = join(workdir, "lunora", "enqueue.ts");
+
+        writeFileSync(path, FANOUT.replace('ctx.scheduler.runAfter(1000, "internal.sendReminder", {})', 'ctx.events["emit"]("signedUp", {})'), "utf8");
+        project.getSourceFile(path)?.refreshFromFileSystemSync();
+
+        expect(discoverProcedureMiddleware(project, join(workdir, "lunora"))[0]).toMatchObject({ exportName: "enqueue", fanOut: true });
+
+        writeFileSync(
+            path,
+            FANOUT.replace(
+                'await ctx.scheduler.runAfter(1000, "internal.sendReminder", {});',
+                'const { emit } = ctx.events;\n            await emit("signedUp", {});',
+            ),
+            "utf8",
+        );
+        project.getSourceFile(path)?.refreshFromFileSystemSync();
+
+        expect(discoverProcedureMiddleware(project, join(workdir, "lunora"))[0]).toMatchObject({ exportName: "enqueue", fanOut: true });
+    });
+
     it("does not read an `emit` on another object as a fan-out", () => {
         expect.assertions(1);
 
