@@ -87,7 +87,7 @@ describe("index", () => {
         });
 
         it("records the remote D1 binding of the temp config remote bindings inject, which the project's own declares local", async () => {
-            expect.assertions(1);
+            expect.assertions(2);
 
             vi.stubEnv("LUNORA_REMOTE", "1");
             writeFileSync(
@@ -114,7 +114,11 @@ describe("index", () => {
             server.printUrls();
 
             try {
-                expect(JSON.parse(readFileSync(join(workdir, ".lunora", "dev.json"), "utf8")).externalSql).toStrictEqual(["DB (D1)"]);
+                const record = JSON.parse(readFileSync(join(workdir, ".lunora", "dev.json"), "utf8"));
+
+                expect(record.externalSql).toStrictEqual(["DB (D1)"]);
+                // The temp config is written beside the project's own, so the worker still reads the project's `.dev.vars`.
+                expect(record.devVariables).toStrictEqual({ directory: workdir });
             } finally {
                 (remote?.buildEnd as (this: unknown) => void).call(undefined);
             }

@@ -2,9 +2,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { readDevServerState, writeDevServerState } from "@lunora/config";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { sessionExternalSql } from "../../src/commands/dev/external-sql";
+import { recordSessionExternalSql, sessionExternalSql } from "../../src/commands/dev/external-sql";
 import type { DevCommandOptions, DevCommandPlan } from "../../src/commands/dev/types";
 
 const plan = (overrides: Partial<DevCommandPlan> = {}): DevCommandPlan =>
@@ -54,6 +55,16 @@ describe("sessionExternalSql", () => {
         vi.stubEnv("DATABASE_URL", "postgres://db.example.com/app");
 
         expect(sessionExternalSql(plan({ nodeHost: true }), options(), cwd, "node")).toBeUndefined();
+    });
+
+    it("records where the worker loads its dev vars with its SQL", () => {
+        expect.assertions(1);
+
+        vi.stubEnv("CLOUDFLARE_ENV", "staging");
+        writeDevServerState(cwd, { mode: "cli", pid: process.pid, url: "http://localhost:8787" });
+        recordSessionExternalSql(plan(), options({ local: true }), cwd, "cloudflare");
+
+        expect(readDevServerState(cwd)).toMatchObject({ devVariables: { directory: cwd, environment: "staging" }, externalSql: [] });
     });
 
     it("says nothing for a session whose worker it does not run", () => {

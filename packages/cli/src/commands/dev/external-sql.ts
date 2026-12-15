@@ -1,5 +1,7 @@
-import { updateDevServerState } from "@lunora/config";
-import { externalSqlBindings } from "@lunora/config/cloudflare";
+import { dirname } from "node:path";
+
+import { activeWranglerEnvironment, updateDevServerState } from "@lunora/config";
+import { externalSqlBindings, findWranglerFile } from "@lunora/config/cloudflare";
 
 import type { DevCommandOptions, DevCommandPlan } from "./types";
 
@@ -23,12 +25,25 @@ const sessionExternalSql = (plan: DevCommandPlan, options: DevCommandOptions, cw
     });
 };
 
-/** Record {@link sessionExternalSql} on this process's `.lunora/dev.json`, after anything that sets the connection strings it reads. */
+/**
+ * Record {@link sessionExternalSql} on this process's `.lunora/dev.json`, after anything that sets the connection strings
+ * it reads, with where that worker loads its dev vars: wrangler reads them beside the config it runs.
+ */
 const recordSessionExternalSql = (plan: DevCommandPlan, options: DevCommandOptions, cwd: string, target: string): void => {
     const externalSql = sessionExternalSql(plan, options, cwd, target);
 
     if (externalSql !== undefined) {
-        updateDevServerState(cwd, { externalSql }, { expectedPid: process.pid });
+        const configPath = plan.remote.configPath ?? findWranglerFile(cwd);
+        const environment = activeWranglerEnvironment();
+
+        updateDevServerState(
+            cwd,
+            {
+                devVariables: { directory: configPath === undefined ? cwd : dirname(configPath), ...(environment === undefined ? {} : { environment }) },
+                externalSql,
+            },
+            { expectedPid: process.pid },
+        );
     }
 };
 

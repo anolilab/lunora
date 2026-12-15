@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -126,7 +126,9 @@ describe("devStatePlugin", () => {
         const reporting = createMockServer();
 
         configure(
-            devStatePlugin(options(workdir), () => ["DB (D1)"]),
+            devStatePlugin(options(workdir), () => {
+                return { devVariablesDirectory: workdir, externalSql: ["DB (D1)"] };
+            }),
             reporting.server,
         );
         reporting.server.printUrls();
@@ -143,6 +145,29 @@ describe("devStatePlugin", () => {
         expect(readDevServerState(workdir)?.externalSql).toBeUndefined();
 
         silent.close();
+    });
+
+    it("records where its worker loads its dev vars, under the environment the Vite mode selects", () => {
+        expect.assertions(2);
+
+        const nested = join(workdir, "config");
+        const mock = createMockServer();
+
+        // eslint-disable-next-line no-secrets/no-secrets -- a wrangler environment name, not a secret
+        writeFileSync(join(workdir, ".env.staging"), "CLOUDFLARE_ENV=staging\n", "utf8");
+        Object.assign(mock.server.config, { mode: "staging", root: workdir });
+        configure(
+            devStatePlugin(options(workdir), (environment) => {
+                return { devVariablesDirectory: nested, externalSql: environment === "staging" ? [] : undefined };
+            }),
+            mock.server,
+        );
+        mock.server.printUrls();
+
+        expect(readDevServerState(workdir)?.devVariables).toStrictEqual({ directory: nested, environment: "staging" });
+        expect(readDevServerState(workdir)?.externalSql).toStrictEqual([]);
+
+        mock.close();
     });
 
     it("only applies in serve mode", () => {

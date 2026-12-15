@@ -562,6 +562,15 @@ interface DevSecretsFillPlan {
 }
 ```
 
+### `DevServerDevVariables` (interface)
+
+```ts
+interface DevServerDevVariables {
+    directory: string;
+    environment?: string;
+}
+```
+
 ### `DevServerMode` (type)
 
 ```ts
@@ -579,6 +588,7 @@ type DevServerPhase = "launching" | "ready" | "starting";
 ```ts
 interface DevServerState {
     background?: boolean;
+    devVariables?: DevServerDevVariables;
     exitedAt?: string;
     externalSql?: string[];
     launcherPid?: number;

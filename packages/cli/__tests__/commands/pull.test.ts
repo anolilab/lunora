@@ -137,7 +137,7 @@ const capture = (): { lines: string[]; logger: Logger } => {
 };
 
 /** This project's running dev server, as `lunora dev` records it, with the SQL bindings its worker reaches off this machine. */
-const devSession = (cwd: string, record: { externalSql?: string[]; readyAt?: string }): void => {
+const devSession = (cwd: string, record: { devVariables?: { directory: string; environment?: string }; externalSql?: string[]; readyAt?: string }): void => {
     mkdirSync(join(cwd, ".lunora"), { recursive: true });
     writeFileSync(
         join(cwd, ".lunora", "dev.json"),
@@ -458,6 +458,29 @@ export default defineSchema({
         expect(result.code).toBe(EXIT_CODE.USAGE);
         expect(workers.seen).toHaveLength(0);
         expect(lines.join("\n")).toMatch(/does not say which databases/u);
+    });
+
+    it("sends the local worker the token from the dev-vars file its session recorded, beside a nested config", async () => {
+        expect.assertions(2);
+
+        const nested = join(cwd, "config");
+        const sessionToken = "nested-staging-token";
+
+        link(cwd, { workerUrl: DEPLOYED });
+        vi.stubEnv("CLOUDFLARE_ENV", "");
+        rmSync(join(cwd, ".dev.vars"));
+        mkdirSync(nested);
+        writeFileSync(join(nested, ".dev.vars.staging"), `LUNORA_ADMIN_TOKEN=${sessionToken}\n`, "utf8");
+        devSession(cwd, { devVariables: { directory: nested, environment: "staging" }, externalSql: [] });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
+
+        expect(result.code).toBe(0);
+        expect(new Set(workers.seen.filter((request) => new URL(request.url).origin === LOCAL).map((request) => request.authorization))).toStrictEqual(
+            new Set([`Bearer ${sessionToken}`]),
+        );
     });
 
     it("sends the local worker the token from .dev.vars.<env>, which it loads instead of .dev.vars", async () => {

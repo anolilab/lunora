@@ -62,7 +62,7 @@ export type { DevEnvCheck, DevEnvCheckOptions, EnvKeyFailure } from "./dev-env-c
 export { checkDevEnv, describeDevEnvCheck, ENV_FILENAME } from "./dev-env-check";
 export type { DevProcess, DevProcessOptions, DevProcessSpawner } from "./dev-process";
 export { acceptsConnection, startDevProcess } from "./dev-process";
-export type { ClaimDevServerStateResult, DevServerMode, DevServerPhase, DevServerState } from "./dev-server-state";
+export type { ClaimDevServerStateResult, DevServerDevVariables, DevServerMode, DevServerPhase, DevServerState } from "./dev-server-state";
 export {
     claimDevServerState,
     clearDevServerState,

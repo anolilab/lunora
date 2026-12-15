@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { dirname } from "node:path";
 
 import { cloudflare } from "@cloudflare/vite-plugin";
 import {
@@ -10,6 +11,7 @@ import {
     runnableTargetIds,
     targetRunsOwnDevServer,
 } from "@lunora/config";
+import { findWranglerFile } from "@lunora/config/cloudflare";
 import errorOverlayPlugin from "@visulima/vite-overlay";
 import type { Plugin } from "vite";
 
@@ -174,7 +176,7 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     let withheldLocally: ReadonlyArray<string> = [];
     // Set once the Cloudflare plugin Lunora adds is known: the BYO path (`cloudflare: false`) runs a worker whose
     // config Lunora cannot see, so it reports nothing.
-    let externalSql: ((environment: string | undefined) => string[] | undefined) | undefined;
+    let sessionWorker: Parameters<typeof devStatePlugin>[1];
     // `devVariablesPlugin` is `enforce: "pre"` + `apply: "serve"`: it offers to
     // scaffold `.dev.vars` before `@cloudflare/vite-plugin` boots the worker.
     // The framework-detect plugin runs early (its `config` hook) so the
@@ -214,7 +216,7 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
         signalDiagnosticsPlugin(),
         // Registers the running dev server in `.lunora/dev.json` so
         // `lunora dev --background|stop|status|logs` manage Vite projects too.
-        devStatePlugin(resolved, (environment) => externalSql?.(environment)),
+        devStatePlugin(resolved, (environment) => sessionWorker?.(environment)),
         agentRulesHintPlugin(resolved),
         // Unconditional, and on build as well as serve: a `cloudflare.config.ts`
         // beside the wrangler config goes stale whatever the checks are set to.
@@ -285,8 +287,20 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
         // reads it, while the remote-bindings hook injects the `configPath` the worker boots later, so that is read live.
         const declaredConfig = (cloudflareOptions as { config?: unknown }).config;
 
-        externalSql = (environment) =>
-            onCelld() ? undefined : viteExternalSql({ ...cloudflareOptions, config: declaredConfig }, resolved.projectRoot, environment);
+        sessionWorker = (environment) => {
+            if (onCelld()) {
+                return undefined;
+            }
+
+            const live = { ...cloudflareOptions, config: declaredConfig };
+            // The Cloudflare plugin, like wrangler, reads `.dev.vars` beside the config the worker boots.
+            const configPath = cloudflareConfigPath(live, resolved.projectRoot) ?? findWranglerFile(resolved.projectRoot);
+
+            return {
+                devVariablesDirectory: configPath === undefined ? resolved.projectRoot : dirname(configPath),
+                externalSql: viteExternalSql(live, resolved.projectRoot, environment),
+            };
+        };
 
         // Without a Cloudflare login, drop the `ai` binding from the dev worker so
         // its remote proxy session can't stop the dev server from booting.

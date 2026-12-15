@@ -17,6 +17,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 import { discoverSchema } from "@lunora/codegen";
+import type { DevServerDevVariables } from "@lunora/config";
 import { resolveSchemaDirectory } from "@lunora/config";
 import { isDevServerReady, readLiveDevServerState } from "@lunora/config/cli";
 import { join } from "@visulima/path";
@@ -140,7 +141,7 @@ const fail = (logger: Logger, code: number, error: string): CommandResult<PullCo
  * tables to (`externalSql`), and none may be off this machine: a remote D1 binding is the deployed database, and a
  * Hyperdrive connection string can name any host. A session that cannot say is refused, not guessed at.
  */
-const resolveTarget = (cwd: string, logger: Logger): CommandResult<PullCommandData> | { target: string } => {
+const resolveTarget = (cwd: string, logger: Logger): CommandResult<PullCommandData> | { devVariables?: DevServerDevVariables; target: string } => {
     const session = readLiveDevServerState(cwd);
 
     if (session === undefined || session.provisional === true) {
@@ -174,7 +175,7 @@ const resolveTarget = (cwd: string, logger: Logger): CommandResult<PullCommandDa
         return fail(logger, EXIT_CODE.USAGE, `pull: the local dev server resolved to ${String(target)}, which is not local; refusing to write there`);
     }
 
-    return { target };
+    return { devVariables: session.devVariables, target };
 };
 
 /**
@@ -300,12 +301,18 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
         return fail(logger, EXIT_CODE.USAGE, "pull: the source and the local target are the same worker");
     }
 
-    // The local worker's own token, from `.dev.vars` only: `LUNORA_ADMIN_TOKEN` in this shell is the deployed one,
-    // which must not be sent to the local target.
-    const targetToken = readDevVariablesToken(cwd);
+    // The local worker's own token, from its dev-vars file only: `LUNORA_ADMIN_TOKEN` in this shell is the deployed one,
+    // which must not be sent to the local target. The session says which file that worker reads (beside a nested
+    // config, under the environment Vite's `--mode` selected); this shell's `CLOUDFLARE_ENV` is only a fallback.
+    const { devVariables } = resolved;
+    const targetToken = devVariables === undefined ? readDevVariablesToken(cwd) : readDevVariablesToken(devVariables.directory, devVariables.environment);
 
     if (targetToken === undefined) {
-        return fail(logger, EXIT_CODE.AUTH, "pull: writing the local dev server needs its admin token — add LUNORA_ADMIN_TOKEN to .dev.vars");
+        return fail(
+            logger,
+            EXIT_CODE.AUTH,
+            `pull: writing the local dev server needs its admin token — add LUNORA_ADMIN_TOKEN to ${devVariables === undefined ? ".dev.vars" : join(devVariables.directory, ".dev.vars")}`,
+        );
     }
 
     logger.warn(`pull: reading ${from} (${source.baseUrl}) — read-only; nothing is written to the deployed worker`);

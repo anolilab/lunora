@@ -1964,9 +1964,10 @@ local worker as `lunora import --mode replace`. That decides what you get:
   framework's dev server runs (Nuxt, SvelteKit), or one still starting.
 
 The deployed worker's admin token comes from `--token` or `LUNORA_ADMIN_TOKEN`;
-the local worker's comes from the dev-vars file that worker loads (`.dev.vars`, or
-`.dev.vars.<env>` under `CLOUDFLARE_ENV`), so the deployed token is never sent
-to it. The snapshot is staged in a private temp directory and deleted when the
+the local worker's comes from the dev-vars file that worker loads, as its session
+recorded it: `.dev.vars` beside the wrangler config it runs, or `.dev.vars.<env>`
+under the environment it selected (`CLOUDFLARE_ENV`, from Vite's `--mode` too), so
+the deployed token is never sent to it. The snapshot is staged in a private temp directory and deleted when the
 run ends. Afterwards `lunora dev` prints which environments the local data came
 from and when, until `lunora reset` clears it: every source a pull has written
 stays listed (a `--tables` pull leaves the other tables as they were), and a

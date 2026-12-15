@@ -78,10 +78,23 @@ const DEV_LAUNCHER_ENV = "LUNORA_DEV_LAUNCHER_PID";
 /** How the recorded dev server runs. */
 type DevServerMode = "cli" | "vite";
 
+/** See {@link DevServerState.devVariables}. */
+interface DevServerDevVariables {
+    directory: string;
+    environment?: string;
+}
+
 /** The state record persisted to `.lunora/dev.json`. */
 interface DevServerState {
     /** Whether the server was detached into the background (`lunora dev --background`). */
     background?: boolean;
+
+    /**
+     * Where this session's worker loads its dev vars: the directory beside the wrangler config it runs, and the
+     * wrangler environment whose `.dev.vars.<env>` shadows `.dev.vars` there. Written by the process that starts the
+     * worker, so `lunora pull` sends the worker the admin token from the file the worker itself reads.
+     */
+    devVariables?: DevServerDevVariables;
 
     /**
      * ISO-8601 stamp set when a reader found this background server's process gone.
@@ -177,6 +190,20 @@ const stringListField = (record: Record<string, unknown>, key: string): string[]
     const value = record[key];
 
     return Array.isArray(value) && value.every((entry) => typeof entry === "string") ? value : undefined;
+};
+
+/** Read {@link DevServerState.devVariables}, `undefined` for an absent or malformed field. */
+const devVariablesField = (record: Record<string, unknown>): DevServerDevVariables | undefined => {
+    const value = record["devVariables"];
+    const directory = isObject(value) ? stringField(value, "directory") : undefined;
+
+    if (!isObject(value) || directory === undefined) {
+        return undefined;
+    }
+
+    const environment = stringField(value, "environment");
+
+    return environment === undefined ? { directory } : { directory, environment };
 };
 
 /**
@@ -303,6 +330,7 @@ const readDevServerState = (projectRoot: string): DevServerState | undefined => 
 
     return {
         background: parsed["background"] === true,
+        devVariables: devVariablesField(parsed),
         exitedAt: stringField(parsed, "exitedAt"),
         externalSql: stringListField(parsed, "externalSql"),
         launcherPid: typeof parsed["launcherPid"] === "number" ? parsed["launcherPid"] : undefined,
@@ -541,7 +569,7 @@ const claimDevServerState = (projectRoot: string, state: DevServerState, options
     return { contended: true, ok: false };
 };
 
-export type { ClaimDevServerStateResult, DevServerMode, DevServerPhase, DevServerState };
+export type { ClaimDevServerStateResult, DevServerDevVariables, DevServerMode, DevServerPhase, DevServerState };
 export {
     claimDevServerState,
     clearDevServerState,

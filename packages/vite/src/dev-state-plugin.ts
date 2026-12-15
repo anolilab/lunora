@@ -18,6 +18,7 @@
  * claims `.lunora/dev.json` before spawning Vite (closing the duplicate-start
  * race) and this plugin replaces that record with the authoritative URL + PID.
  */
+import type { DevServerState } from "@lunora/config";
 import {
     claimDevServerState,
     clearDevServerState,
@@ -66,11 +67,26 @@ const cloudflareEnvironment = (server: ViteDevServer): string | undefined => {
     return environment === "" ? undefined : environment;
 };
 
-/** The record's `externalSql`, left out when the plugin cannot say what the worker reaches. */
-const externalSqlField = (server: ViteDevServer, read: ((environment: string | undefined) => string[] | undefined) | undefined): { externalSql?: string[] } => {
-    const sql = read?.(cloudflareEnvironment(server));
+/** The record's `devVariables` and `externalSql`, each left out when the plugin cannot say. */
+const workerFields = (
+    server: ViteDevServer,
+    read: ((environment: string | undefined) => { devVariablesDirectory: string; externalSql: string[] | undefined } | undefined) | undefined,
+): Pick<DevServerState, "devVariables" | "externalSql"> => {
+    if (read === undefined) {
+        return {};
+    }
 
-    return sql === undefined ? {} : { externalSql: sql };
+    const environment = cloudflareEnvironment(server);
+    const worker = read(environment);
+
+    if (worker === undefined) {
+        return {};
+    }
+
+    return {
+        devVariables: { directory: worker.devVariablesDirectory, ...(environment === undefined ? {} : { environment }) },
+        ...(worker.externalSql === undefined ? {} : { externalSql: worker.externalSql }),
+    };
 };
 
 /**
@@ -87,10 +103,14 @@ let carriedTunnelUrl: string | undefined;
 /**
  * Vite plugin (serve-only) that writes the dev-server state record on listen and clears it on close.
  *
- * `externalSql` reads the SQL bindings the worker this server runs reaches off this machine, for the record's
+ * `worker` reads, for the selected wrangler environment, where the worker this server runs loads its dev vars and
+ * the SQL bindings it reaches off this machine (`undefined` when it cannot tell), for the record's `devVariables` and
  * `externalSql`; it returns `undefined` when Lunora does not run that worker (`cloudflare: false`, celld).
  */
-const devStatePlugin = (options: ResolvedLunoraPluginOptions, externalSql?: (environment: string | undefined) => string[] | undefined): Plugin => {
+const devStatePlugin = (
+    options: ResolvedLunoraPluginOptions,
+    worker?: (environment: string | undefined) => { devVariablesDirectory: string; externalSql: string[] | undefined } | undefined,
+): Plugin => {
     let recorded = false;
 
     // Clear callbacks pending a middleware-mode dev-server close (no
@@ -126,7 +146,7 @@ const devStatePlugin = (options: ResolvedLunoraPluginOptions, externalSql?: (env
                     root,
                     {
                         background: process.env[DEV_DAEMON_ENV] === "1",
-                        ...externalSqlField(server, externalSql),
+                        ...workerFields(server, worker),
                         // Lets the background launcher recognise this record as its own server's.
                         ...(Number.isInteger(launcherPid) && launcherPid > 0 ? { launcherPid } : {}),
                         logFile: process.env[DEV_LOG_FILE_ENV],
