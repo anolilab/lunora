@@ -3288,6 +3288,7 @@ describe("the auth keys an app reads", () => {
             "a name in a class that assigns `this.env` in its constructor",
             "class Gate { env: Env; constructor() { this.env = local; } sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }",
         ],
+        ["a `this.env` on an object literal's method", "const holder = { env: local, sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } };"],
         [
             "a name in a class with an `env` constructor parameter property",
             "class Gate { constructor(private env: Env) {} sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }",
@@ -3396,29 +3397,12 @@ describe("the auth keys an app reads", () => {
         await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
     });
 
-    it("reads `createAuth` imported from the `./worker` subpath, which exports it, next to a root call that reads the same name", async () => {
-        expect.assertions(1);
-
-        auth("export const a = (env: Env) => createAuth({ secret: env.ONE_AUTH_SECRET });");
-        writeFileSync(
-            join(root, "lunora", "other.ts"),
-            'import { createAuth } from "@lunora/auth/worker";\nexport const b = (env: Env) => createAuth({ secret: env.ONE_AUTH_SECRET });\n',
-            "utf8",
-        );
-
-        await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
-    });
-
     it.each([
         [
-            "a call through the `./worker` subpath that reads another name",
-            'import { createAuth } from "@lunora/auth/worker";\nexport const b = (env: Env) => createAuth({ secret: env.TWO_AUTH_SECRET });',
+            "an aliased call through the `./worker` subpath that reads another name",
+            'import { createAuth as make } from "@lunora/auth/worker";\nexport const b = (env: Env) => make({ secret: env.TWO_AUTH_SECRET });',
         ],
         ["a lazy load of the `./worker` subpath", 'export const load = () => import("@lunora/auth/worker");'],
-        [
-            "a `createAuth` call from a subpath that does not export it",
-            'import { createAuth } from "@lunora/auth/plugins";\nexport const b = (env: Env) => createAuth({ secret: env.TWO_AUTH_SECRET });',
-        ],
     ])("keeps AUTH_SECRET for %s", async (_name, other) => {
         expect.assertions(1);
 

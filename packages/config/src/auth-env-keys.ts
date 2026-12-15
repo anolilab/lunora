@@ -252,10 +252,10 @@ const isWorkerContext = (checker: ts.TypeChecker, expression: ts.Expression): bo
     const inner = unwrap(expression);
 
     if (inner.kind === ts.SyntaxKind.ThisKeyword) {
-        // A class that supplies its own `env` is an app's object: the runtime hands one to a class that does not.
+        // The runtime hands `env` to a class that does not set one itself; a class that does, or a `this` outside any class, is an app's object.
         const owner = ts.findAncestor(inner, ts.isClassLike);
 
-        return owner === undefined || !ownsEnv(owner);
+        return owner !== undefined && !ownsEnv(owner);
     }
 
     if (!ts.isIdentifier(inner)) {
