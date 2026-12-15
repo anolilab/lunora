@@ -59,6 +59,15 @@ describe("externalSqlBindings", () => {
         );
     });
 
+    it("names a remote Hyperdrive binding, which has no connection string to read, unless no remote proxy starts", () => {
+        expect.assertions(2);
+
+        config({ hyperdrive: [{ binding: "PG", remote: true }] });
+
+        expect(externalSqlBindings({ configPath, env: {} })).toStrictEqual(["PG (Hyperdrive)"]);
+        expect(externalSqlBindings({ configPath, env: {}, remoteProxy: false })).toStrictEqual([]);
+    });
+
     it("cannot tell, rather than reporting none, for a config it cannot read", () => {
         expect.assertions(2);
 

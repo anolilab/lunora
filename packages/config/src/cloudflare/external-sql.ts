@@ -1,7 +1,7 @@
 /**
  * Which of a dev session's SQL bindings reach a database off this machine. `.global()` tables live in D1 or
  * behind Hyperdrive, so a write the local worker makes to one of them lands wherever that binding points: a
- * `remote: true` D1 binding is the deployed database, and a Hyperdrive connection string can name any host.
+ * `remote: true` D1 or Hyperdrive binding is the deployed database, and a Hyperdrive connection string can name any host.
  * `lunora pull` refuses to replace rows through a session that reports one.
  */
 import { LOCAL_CONNECTION_STRING_PREFIXES } from "./local-hyperdrive";
@@ -14,7 +14,7 @@ interface ExternalSqlOptions {
     env?: NodeJS.ProcessEnv;
     /** The wrangler environment the session selects (`CLOUDFLARE_ENV`). */
     environment?: string;
-    /** `false` when the session starts no remote proxy (`wrangler dev --local`), which keeps a `remote: true` D1 binding local. */
+    /** `false` when the session starts no remote proxy (`wrangler dev --local`), which keeps a `remote: true` binding local. */
     remoteProxy?: boolean;
 }
 
@@ -47,6 +47,18 @@ const isLocalConnectionString = (value: string): boolean => {
     } catch {
         return false;
     }
+};
+
+const isExternalHyperdrive = (entry: NonNullable<Entries[number]>, binding: string, env: NodeJS.ProcessEnv, remoteProxy: boolean | undefined): boolean => {
+    // A `remote: true` binding connects to the deployed Hyperdrive config through the remote proxy.
+    if (entry.remote === true && remoteProxy !== false) {
+        return true;
+    }
+
+    // Every place wrangler may take the database from: whichever of them it uses, none may point elsewhere.
+    const candidates = [entry.localConnectionString, ...LOCAL_CONNECTION_STRING_PREFIXES.map((prefix) => env[`${prefix}${binding}`])];
+
+    return candidates.some((value) => typeof value === "string" && value !== "" && !isLocalConnectionString(value));
 };
 
 /** Read the config, or `undefined` when it is missing or does not parse. */
@@ -90,12 +102,8 @@ const externalSqlBindings = (options: ExternalSqlOptions): string[] | undefined 
             continue;
         }
 
-        const { binding } = entry;
-        // Every place wrangler may take the database from: whichever of them it uses, none may point elsewhere.
-        const candidates = [entry.localConnectionString, ...LOCAL_CONNECTION_STRING_PREFIXES.map((prefix) => env[`${prefix}${binding}`])];
-
-        if (candidates.some((value) => typeof value === "string" && value !== "" && !isLocalConnectionString(value))) {
-            labels.push(`${binding} (Hyperdrive)`);
+        if (isExternalHyperdrive(entry, entry.binding, env, options.remoteProxy)) {
+            labels.push(`${entry.binding} (Hyperdrive)`);
         }
     }
 
