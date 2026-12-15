@@ -83,6 +83,41 @@ describe("lunoraTest ctx.events", () => {
         expect(welcomed).toStrictEqual(["Ada"]);
     });
 
+    it("runs a listener registered under two paths once per emit", async () => {
+        expect.assertions(1);
+
+        const t = lunoraTest(schema, { events, functions: { "relay:sendWelcome": sendWelcome, "welcome:sendWelcome": sendWelcome } });
+
+        harnesses.track(t);
+
+        await t.mutation(signUp, { name: "Ada" });
+        await t.scheduler.runPending();
+
+        expect(welcomed).toStrictEqual(["Ada"]);
+    });
+
+    it("runs the listener of an event named like an Object.prototype member", async () => {
+        expect.assertions(1);
+
+        const built = defineEvents({ constructor: v.object({ name: v.string() }) });
+        const onBuilt = defineListener(built.constructor, {
+            handler: ({ payload }) => {
+                welcomed.push(payload.name);
+            },
+        });
+        const build = action.input({ name: v.string() }).action(async ({ args, ctx }) => {
+            await (ctx as unknown as { events: EventEmitter<typeof built> }).events.emit("constructor", { name: args.name });
+        });
+        const t = lunoraTest(schema, { events: built, functions: { "built:onBuilt": onBuilt } });
+
+        harnesses.track(t);
+
+        await t.action(build, { name: "Dee" });
+        await t.scheduler.runPending();
+
+        expect(welcomed).toStrictEqual(["Dee"]);
+    });
+
     it("schedules an action's emit, and keeps ctx.events off a query", async () => {
         expect.assertions(2);
 

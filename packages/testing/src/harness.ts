@@ -792,18 +792,23 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
     const scheduler = withDeferredSchedules(fakeScheduler);
 
     // Each listener's path, by event, read off the registry the way codegen reads it off the
-    // `defineListener` exports, so a listener missing from `functions` is never scheduled.
-    const eventListeners: Record<string, string[]> = {};
+    // `defineListener` exports, so a listener missing from `functions` is never scheduled. One
+    // path per registration, as codegen keeps: a listener under two paths still runs once. A Map,
+    // so an event named `constructor` or `__proto__` starts empty and stays an own key.
+    const eventListeners = new Map<string, string[]>();
+    const scheduledListeners = new Set<unknown>();
 
     for (const [path, registered] of Object.entries(options?.functions ?? {})) {
         const event = (registered as { listener?: { event?: unknown } }).listener?.event;
 
-        if (typeof event === "string") {
-            eventListeners[event] = [...(eventListeners[event] ?? []), path];
+        if (typeof event === "string" && !scheduledListeners.has(registered)) {
+            scheduledListeners.add(registered);
+            eventListeners.set(event, [...(eventListeners.get(event) ?? []), path]);
         }
     }
 
-    const eventSurfaces: { events?: EventEmitter } = options?.events === undefined ? {} : { events: createEvents(options.events, eventListeners, scheduler) };
+    const eventSurfaces: { events?: EventEmitter } =
+        options?.events === undefined ? {} : { events: createEvents(options.events, Object.fromEntries(eventListeners), scheduler) };
 
     // Schema → migrations → `ctx.db` writers → mutation transactions: the
     // in-process core from `@lunora/server/in-process`, here over `node:sqlite`. Every
