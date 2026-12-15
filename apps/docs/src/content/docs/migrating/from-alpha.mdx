@@ -416,10 +416,25 @@ Only an app that declares a jurisdiction **and** has such a client without a
 `jurisdiction` option is affected. Rows those clients wrote before the upgrade stay in
 the un-pinned objects and are not visible through the new default.
 
+A hand-written `createWorker` / `createLunoraHandler` without the option also moves its
+scheduler and admin revocation store into new, empty pinned objects. Tokens revoked
+before the upgrade validate again until they expire, and jobs armed in the old
+scheduler keep firing out of reach of the new worker's cancel and pause controls.
+
+The default is the value registered in the running isolate, which the generated
+`_generated/app.ts` does when it loads. A hand-written entry that never imports it must
+call `declareAppJurisdiction` with the schema's value, or pass `jurisdiction`, or it
+stays un-pinned.
+
 **Migration:** pass `jurisdiction: false` to keep addressing the un-pinned namespace,
 or copy the rows across with your own code, then drop the option. Lunora has no tool
-that moves shard rows between the two. The full text is in
-[Hand-written clients](/docs/concepts/data-residency#hand-written-clients).
+that moves shard rows between the two. `false` leaves the namespace it is given
+unchanged, so pass the binding itself, not one you pinned with `applyJurisdiction`
+(which follows the declaration too). For a hand-written worker, keep
+`jurisdiction: false` on `createWorker` until you have reissued named admin tokens and
+re-revoked old ones in the pinned namespace, and drained or cancelled the old jobs
+through an explicitly unpinned scheduler (`createScheduler({ jurisdiction: false, ... })`).
+The full text is in [Hand-written clients](/docs/concepts/data-residency#hand-written-clients).
 
 ## Recommended (non-breaking) follow-ups
 

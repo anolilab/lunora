@@ -165,23 +165,58 @@ jurisdiction too, so it reaches the same objects as the generated worker:
 
 ```ts
 // The app declares .jurisdiction("eu"): this client is pinned to "eu" with no option.
-const shard = createShardClient(env.SHARD, { shardKey });
+const shard = createShardClient(env.SHARD, { env, shardKey });
 ```
+
+`env` does not choose the jurisdiction. It tells the pin whether it runs in local
+development, where the runtime cannot pin and the client falls back to the un-pinned
+namespace with one logged line. Without it the client relies on the environment the
+generated worker recorded in the isolate, which is not there yet when an auth hook, a
+standalone route or an `.extend()` callback builds a client on a cold isolate, and the
+pin then fails as it would in a deployed Worker. `createLunoraHandler` and
+`withFrameworkWorker` pass the request's `env` to the worker they build unless you set
+`env` yourself.
+
+The default is the jurisdiction **registered in the running isolate**, not the one
+written in your schema file. The generated `_generated/app.ts` registers it with
+`declareAppJurisdiction` when it loads, so anything that runs in the generated worker's
+isolate sees it. A hand-written entry that never imports `_generated/app.ts` registers
+nothing, and its clients and workers stay un-pinned. Register the value yourself
+before you build any of them, or pass `jurisdiction` on each:
+
+```ts
+import { declareAppJurisdiction } from "lunorash/runtime";
+
+// The same value as the schema's .jurisdiction("eu"), at module scope of the entry.
+declareAppJurisdiction("eu");
+```
+
+`createShardClient` reads the registered value at its first call, not when it is
+built, and keeps that namespace for the clients you derive from it with `.as()` and
+`.forShard()`. A client built at module scope, in a module that loads before the
+generated app registers its jurisdiction, therefore still follows it.
 
 This covers `createShardClient`, a hand-written `createWorker` / `createLunoraHandler`,
 `createDynamicShardRegistry`, `createScheduler`, `ctx.containers` and the queue
 capture sink. Each takes a `jurisdiction` option, resolved in this order:
 
-| `jurisdiction` option                 | Namespace used                                                        |
-| ------------------------------------- | --------------------------------------------------------------------- |
-| a value (`"eu"`, `"us"`, `"fedramp"`) | that jurisdiction, always, even when it differs from the schema's     |
-| `false`                               | the un-pinned namespace, even when the schema declares a jurisdiction |
-| omitted, and the schema declares one  | the schema's jurisdiction                                             |
-| omitted, and the schema declares none | the namespace as given (nothing changes)                              |
+| `jurisdiction` option                 | Namespace used                                                         |
+| ------------------------------------- | ---------------------------------------------------------------------- |
+| a value (`"eu"`, `"us"`, `"fedramp"`) | that jurisdiction, always, even when it differs from the schema's      |
+| `false`                               | the namespace you passed, unchanged, even when the schema declares one |
+| omitted, and the schema declares one  | the schema's jurisdiction                                              |
+| omitted, and the schema declares none | the namespace as given (nothing changes)                               |
+
+`false` skips the pin. It does not undo one: a namespace you already pinned, for example
+with `applyJurisdiction(env.SHARD)`, which follows the declaration too, stays pinned. To
+address the un-pinned objects, pass the binding itself (`env.SHARD`) with `false`, or
+pass `false` where you picked the namespace.
 
 `getAppJurisdiction()` (from `@lunora/runtime`) returns the declared value, or
-`undefined`. The generated worker always passes its jurisdiction explicitly, so it
-is unaffected. Two things never follow the declaration, on purpose:
+`undefined`. The generated worker always passes its jurisdiction explicitly, `false`
+when the schema declares none, so it is unaffected, and an app without a jurisdiction
+never picks up the one another app in the same isolate declared. Two things never
+follow the declaration, on purpose:
 
 - **DO-backed auth.** Pinning it moves users into a new, empty object, which is why
   `.jurisdiction(…, { pinAuth: true })` has to acknowledge it (see
@@ -220,8 +255,11 @@ upgrade fixes the split. If your app relied on that data, move it or keep readin
    data move on your own schedule. A small wrapper keeps it to one line:
 
     ```ts
-    const legacyShard = (env: Env, shardKey: string) => createShardClient(env.SHARD, { jurisdiction: false, shardKey });
+    const legacyShard = (env: Env, shardKey: string) => createShardClient(env.SHARD, { env, jurisdiction: false, shardKey });
     ```
+
+    Pass the binding itself, not a namespace you already pinned: `false` leaves the
+    namespace it is given as it is.
 
 2. **Move the data into the pinned objects.** Lunora has no tool that copies shard
    rows from the un-pinned namespace into the pinned one. `lunora export` and
@@ -235,6 +273,29 @@ upgrade fixes the split. If your app relied on that data, move it or keep readin
 To find the clients this changes, search your code for `createShardClient(` and for
 hand-written `createWorker(` and `createScheduler(` calls, and look for ones that pass
 no `jurisdiction`.
+
+### Upgrading a hand-written worker: admin tokens and scheduled jobs move too
+
+A hand-written `createWorker` (or `createLunoraHandler`) that passes no `jurisdiction`
+now pins every Durable Object it reaches, not only the shards: the scheduler, voice
+sessions and the admin revocation store. Each resolves to a new, empty object in the
+jurisdiction, and the state in the un-pinned one stays behind. Copying shard rows
+does not move any of it.
+
+- **Named admin tokens.** The revocation list lives in the un-pinned store, so a
+  token you revoked before the upgrade validates again once the worker reads the
+  pinned store, until it expires. Reissue named admin tokens after the switch and
+  revoke the old ones again through the upgraded worker. Do not copy token records
+  across as application rows: their revocations would not come with them.
+- **Scheduled jobs and crons.** Timers and cron state already armed in the un-pinned
+  `SchedulerDO` keep firing, and the upgraded worker's cancel, pause and list
+  controls reach only the pinned one. Before you switch, stop scheduling new work
+  into the old namespace, then drain or cancel what is pending through a scheduler
+  you opt out explicitly (`createScheduler({ jurisdiction: false, namespace })`),
+  including repeating jobs. After the switch, re-create only the jobs you still need.
+
+Until both are done, keep `jurisdiction: false` on `createWorker`. Nothing moves while
+it is there.
 
 ## Pinning auth and voice
 

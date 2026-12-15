@@ -130,7 +130,7 @@ import { createShardClient } from "lunorash/runtime";
 
 import { internal } from "../lunora/_generated/internal";
 
-const shard = createShardClient(env.SHARD).as({ userId }).forShard(userId);
+const shard = createShardClient(env.SHARD, { env }).as({ userId }).forShard(userId);
 const nodes = await shard.call(internal.mcp.listNodes, { userId });
 //    ^? typed from the function's own args + return validators
 ```
@@ -146,8 +146,10 @@ exactly like an end-user RPC.
     check your worker's `authorizeShard` does.
 </Callout>
 
-If your schema declares `.jurisdiction("eu")`, the client is pinned to it without an option, so it reaches the same objects as the worker. Pass
-`jurisdiction: false` to keep addressing the un-pinned namespace. See [Hand-written clients](/docs/concepts/data-residency#hand-written-clients).
+If your schema declares `.jurisdiction("eu")`, the client is pinned to it without an option, so it reaches the same objects as the worker, once
+the value is registered in the isolate: `_generated/app.ts` does that when it loads. A Worker that never imports it calls
+`declareAppJurisdiction("eu")` at startup, or passes `jurisdiction`. Pass `jurisdiction: false` to keep addressing the un-pinned namespace. See
+[Hand-written clients](/docs/concepts/data-residency#hand-written-clients).
 
 ## Dev proxy: two silent failures
 
