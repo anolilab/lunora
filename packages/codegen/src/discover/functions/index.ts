@@ -412,10 +412,10 @@ const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: stri
     }
 
     // A member code may replace after the shape is written, or a validator codegen reads only in
-    // part (a helper's return, an unreadable shape), may carry a
-    // `v.sensitive` marker the IR cannot see, so the payload is masked as a whole. Its type comes
-    // from the validator's Standard Schema types, since one rendered from the partial IR would let a
-    // typed call leave out a field the listener refuses; `sourceText` keeps the compiler off it.
+    // part (a helper's return, an unreadable shape), may carry a `v.sensitive` marker the IR cannot
+    // see, so the payload is masked as a whole. Its type comes from the validator's Standard Schema
+    // types, since one rendered from the partial IR would let a typed call leave out a field the
+    // listener refuses; `sourceText` keeps the compiler off it.
     return { ...parseFrom(entry.value), sensitive: true, sourceText: entry.value.getText() };
 };
 
