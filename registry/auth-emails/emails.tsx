@@ -52,7 +52,10 @@ interface LayoutProps {
     children: ReactElement | ReactElement[];
     /** Shown small and grey under the main content. */
     footer?: string;
+    /** See {@link langOf}. */
+    footerLang?: string;
     heading: string;
+    headingLang?: string;
     /** The `lang` of the document, so a screen reader reads the mail in the right voice. */
     locale: string;
     /** Your app's name, used in the masthead. */
@@ -64,7 +67,7 @@ interface LayoutProps {
  * table: the table trick exists for Outlook 2007-2013, which is below the floor
  * this package targets, and it makes every template three times longer.
  */
-const Layout = ({ children, footer, heading, locale, product = "Lunora" }: LayoutProps): ReactElement => (
+const Layout = ({ children, footer, footerLang, heading, headingLang, locale, product = "Lunora" }: LayoutProps): ReactElement => (
     <html lang={locale}>
         <body style={{ backgroundColor: COLORS.background, fontFamily: FONT, margin: 0, padding: "32px 16px" }}>
             <div
@@ -78,16 +81,24 @@ const Layout = ({ children, footer, heading, locale, product = "Lunora" }: Layou
                 }}
             >
                 <p style={{ color: COLORS.muted, fontSize: "13px", margin: "0 0 24px" }}>{product}</p>
-                <h1 style={{ color: COLORS.text, fontSize: "20px", fontWeight: 600, margin: "0 0 16px" }}>{heading}</h1>
+                <h1 lang={headingLang} style={{ color: COLORS.text, fontSize: "20px", fontWeight: 600, margin: "0 0 16px" }}>
+                    {heading}
+                </h1>
                 {children}
-                {footer === undefined ? null : <p style={{ color: COLORS.muted, fontSize: "12px", margin: "24px 0 0" }}>{footer}</p>}
+                {footer === undefined ? null : (
+                    <p lang={footerLang} style={{ color: COLORS.muted, fontSize: "12px", margin: "24px 0 0" }}>
+                        {footer}
+                    </p>
+                )}
             </div>
         </body>
     </html>
 );
 
-const Paragraph = ({ children }: { children: string }): ReactElement => (
-    <p style={{ color: COLORS.text, fontSize: "14px", lineHeight: 1.6, margin: "0 0 16px" }}>{children}</p>
+const Paragraph = ({ children, lang }: { children: string; lang?: string }): ReactElement => (
+    <p lang={lang} style={{ color: COLORS.text, fontSize: "14px", lineHeight: 1.6, margin: "0 0 16px" }}>
+        {children}
+    </p>
 );
 
 /**
@@ -98,10 +109,11 @@ const Paragraph = ({ children }: { children: string }): ReactElement => (
  * something to copy. It is also the only way the plain-text rendering carries
  * the link at all.
  */
-const ActionButton = ({ label, url }: { label: string; url: string }): ReactElement => (
+const ActionButton = ({ label, lang, url }: { label: string; lang?: string; url: string }): ReactElement => (
     <>
         <a
             href={url}
+            lang={lang}
             style={{
                 backgroundColor: COLORS.text,
                 borderRadius: "6px",
@@ -147,10 +159,22 @@ const CodeBlock = ({ code }: { code: string }): ReactElement => (
 interface LocalizedProps {
     /** BCP 47 tag for `<html lang>`; defaults to `en`. */
     locale?: string;
+    /** The tag each string came from, where a partial table fell back; every string is in `locale` without it. */
+    localeOf?: (key: keyof AuthEmailLocalization) => string;
     /** The resolved string table; defaults to English. */
     localization?: AuthEmailLocalization;
     product?: string;
 }
+
+/**
+ * A `lang` for a string whose table differs from the document's, so a screen reader reads an
+ * English fallback inside a French mail in an English voice. `undefined` when it matches.
+ */
+const langOf = (locale: string, localeOf: LocalizedProps["localeOf"], key: keyof AuthEmailLocalization): string | undefined => {
+    const source = localeOf?.(key);
+
+    return source === undefined || source === locale ? undefined : source;
+};
 
 interface LinkEmailProps extends LocalizedProps {
     url: string;
@@ -161,10 +185,17 @@ type LinkEmailKind = "magicLink" | "resetPassword" | "verifyEmail";
 /** The three link emails differ only in their strings, so one body serves all of them. */
 const linkEmail =
     (kind: LinkEmailKind) =>
-    ({ locale = "en", localization = DEFAULT_AUTH_EMAIL_LOCALIZATION, product, url }: LinkEmailProps): ReactElement => (
-        <Layout footer={localization[`${kind}Footer`]} heading={localization[`${kind}Subject`]} locale={locale} product={product}>
-            <Paragraph>{localization[`${kind}Body`]}</Paragraph>
-            <ActionButton label={localization[`${kind}Action`]} url={url} />
+    ({ locale = "en", localeOf, localization = DEFAULT_AUTH_EMAIL_LOCALIZATION, product, url }: LinkEmailProps): ReactElement => (
+        <Layout
+            footer={localization[`${kind}Footer`]}
+            footerLang={langOf(locale, localeOf, `${kind}Footer`)}
+            heading={localization[`${kind}Subject`]}
+            headingLang={langOf(locale, localeOf, `${kind}Subject`)}
+            locale={locale}
+            product={product}
+        >
+            <Paragraph lang={langOf(locale, localeOf, `${kind}Body`)}>{localization[`${kind}Body`]}</Paragraph>
+            <ActionButton label={localization[`${kind}Action`]} lang={langOf(locale, localeOf, `${kind}Action`)} url={url} />
         </Layout>
     );
 
@@ -188,9 +219,16 @@ interface OtpEmailProps extends LocalizedProps {
 }
 
 /** Sent by the `emailOTP` plugin, for sign-in, verification, and password reset. */
-const OtpEmail = ({ code, locale = "en", localization = DEFAULT_AUTH_EMAIL_LOCALIZATION, product }: OtpEmailProps): ReactElement => (
-    <Layout footer={localization.otpFooter} heading={localization.otpSubject} locale={locale} product={product}>
-        <Paragraph>{localization.otpBody}</Paragraph>
+const OtpEmail = ({ code, locale = "en", localeOf, localization = DEFAULT_AUTH_EMAIL_LOCALIZATION, product }: OtpEmailProps): ReactElement => (
+    <Layout
+        footer={localization.otpFooter}
+        footerLang={langOf(locale, localeOf, "otpFooter")}
+        heading={localization.otpSubject}
+        headingLang={langOf(locale, localeOf, "otpSubject")}
+        locale={locale}
+        product={product}
+    >
+        <Paragraph lang={langOf(locale, localeOf, "otpBody")}>{localization.otpBody}</Paragraph>
         <CodeBlock code={code} />
     </Layout>
 );
@@ -205,6 +243,7 @@ interface InvitationEmailProps extends LocalizedProps {
 const OrganizationInvitationEmail = ({
     inviterEmail,
     locale = "en",
+    localeOf,
     localization = DEFAULT_AUTH_EMAIL_LOCALIZATION,
     organizationName,
     product,
@@ -212,16 +251,18 @@ const OrganizationInvitationEmail = ({
 }: InvitationEmailProps): ReactElement => (
     <Layout
         footer={localization.invitationFooter}
+        footerLang={langOf(locale, localeOf, "invitationFooter")}
         heading={formatMessage(localization.invitationSubject, { organization: organizationName })}
+        headingLang={langOf(locale, localeOf, "invitationSubject")}
         locale={locale}
         product={product}
     >
-        <Paragraph>
+        <Paragraph lang={langOf(locale, localeOf, inviterEmail === undefined ? "invitationBody" : "invitationBodyFromInviter")}>
             {inviterEmail === undefined
                 ? formatMessage(localization.invitationBody, { organization: organizationName })
                 : formatMessage(localization.invitationBodyFromInviter, { inviter: inviterEmail, organization: organizationName })}
         </Paragraph>
-        <ActionButton label={localization.invitationAction} url={url} />
+        <ActionButton label={localization.invitationAction} lang={langOf(locale, localeOf, "invitationAction")} url={url} />
     </Layout>
 );
 
@@ -244,14 +285,25 @@ interface NoticeEmailProps extends LocalizedProps {
 const SecurityNoticeEmail = ({
     heading,
     locale = "en",
+    localeOf,
     localization = DEFAULT_AUTH_EMAIL_LOCALIZATION,
     message,
     product,
     url,
 }: NoticeEmailProps): ReactElement => (
-    <Layout footer={localization.securityNoticeFooter} heading={heading} locale={locale} product={product}>
+    <Layout
+        footer={localization.securityNoticeFooter}
+        footerLang={langOf(locale, localeOf, "securityNoticeFooter")}
+        heading={heading}
+        locale={locale}
+        product={product}
+    >
         <Paragraph>{message}</Paragraph>
-        {url === undefined ? <></> : <ActionButton label={localization.securityNoticeAction} url={url} />}
+        {url === undefined ? (
+            <></>
+        ) : (
+            <ActionButton label={localization.securityNoticeAction} lang={langOf(locale, localeOf, "securityNoticeAction")} url={url} />
+        )}
     </Layout>
 );
 
@@ -275,11 +327,11 @@ const createStyledAuthEmails = (options: { localizations?: Readonly<Record<strin
         localized(
             defineEmailTemplate({
                 messages: BUILT_IN_AUTH_EMAIL_LOCALIZATIONS,
-                render: ({ url }: { url: string }, { locale, messages }) => {
+                render: ({ url }: { url: string }, { locale, localeOf, messages }) => {
                     const Email = LINK_EMAILS[kind];
 
                     return {
-                        react: <Email locale={locale} localization={messages} product={product} url={url} />,
+                        react: <Email locale={locale} localeOf={localeOf} localization={messages} product={product} url={url} />,
                         subject: messages[`${kind}Subject`],
                     };
                 },
@@ -291,12 +343,13 @@ const createStyledAuthEmails = (options: { localizations?: Readonly<Record<strin
         organizationInvitation: localized(
             defineEmailTemplate({
                 messages: BUILT_IN_AUTH_EMAIL_LOCALIZATIONS,
-                render: (variables: { inviterEmail?: string; organizationName: string; url: string }, { locale, messages, t }) => {
+                render: (variables: { inviterEmail?: string; organizationName: string; url: string }, { locale, localeOf, messages, t }) => {
                     return {
                         react: (
                             <OrganizationInvitationEmail
                                 inviterEmail={variables.inviterEmail}
                                 locale={locale}
+                                localeOf={localeOf}
                                 localization={messages}
                                 organizationName={variables.organizationName}
                                 product={product}
@@ -311,9 +364,9 @@ const createStyledAuthEmails = (options: { localizations?: Readonly<Record<strin
         otp: localized(
             defineEmailTemplate({
                 messages: BUILT_IN_AUTH_EMAIL_LOCALIZATIONS,
-                render: ({ code }: { code: string }, { locale, messages }) => {
+                render: ({ code }: { code: string }, { locale, localeOf, messages }) => {
                     return {
-                        react: <OtpEmail code={code} locale={locale} localization={messages} product={product} />,
+                        react: <OtpEmail code={code} locale={locale} localeOf={localeOf} localization={messages} product={product} />,
                         subject: messages.otpSubject,
                     };
                 },

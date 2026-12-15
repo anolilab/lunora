@@ -11,6 +11,9 @@ import {
     VerifyEmail,
 } from "../../src/emails";
 
+const FRENCH_HEADING = /<h1 style="[^"]*">Votre code<\/h1>/u;
+const ENGLISH_BODY = /<p lang="en" style="[^"]*">Enter this code to continue\./u;
+
 /**
  * These are rendered by `@react-email/render` in production, not by
  * testing-library — but that package walks the same React tree, so rendering
@@ -108,6 +111,21 @@ describe(createStyledAuthEmails, () => {
 
         expect(subject).toBe("Votre code");
         expect(markup).toContain("Enter this code to continue.");
+    });
+
+    it("marks the strings that fell back to another language with their own lang", async () => {
+        expect.assertions(4);
+
+        const { html: markup = "" } = await createStyledAuthEmails({ localizations: { fr: { otpSubject: "Votre code" } } }).otp.render(
+            { code: "424242" },
+            { locale: "fr" },
+        );
+
+        expect(markup).toContain('<html lang="fr">');
+        // The French heading takes the document's language; the English body and footer say they are English.
+        expect(markup).toMatch(FRENCH_HEADING);
+        expect(markup).toMatch(ENGLISH_BODY);
+        expect(markup.match(/<p lang="en"/gu)).toHaveLength(2);
     });
 
     it("names the organization and inviter in the recipient's language", async () => {
