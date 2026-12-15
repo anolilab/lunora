@@ -1006,7 +1006,15 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         client.subscribe("messages:list", {}, lambda _value: None)
         sub_id = next(frame["id"] for frame in written if frame["type"] == "subscribe")
         client.handle_frame({"cursor": 5, "data": ["seed"], "id": sub_id, "type": "data"})
-        self._raise_once(client, written, lambda frame: frame["type"] == "subscribe")
+
+        def settled_then_failing(frame: dict) -> bool:
+            if frame["type"] != "subscribe":
+                return False
+            # Answered by the old stream before the write fails: it must not move the cursor either.
+            client.handle_frame({"cursor": 9, "id": sub_id, "type": "settled"})
+            return True
+
+        self._raise_once(client, written, settled_then_failing)
         del written[:]
         armed = True
 
@@ -1034,7 +1042,15 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         client.subscribe("messages:list", {}, lambda _value: None)
         sub_id = next(frame["id"] for frame in written if frame["type"] == "subscribe")
         client.handle_frame({"cursor": 5, "data": ["seed"], "id": sub_id, "type": "data"})
-        self._raise_once(client, written, lambda frame: frame["type"] == "subscribe")
+
+        def settled_then_failing(frame: dict) -> bool:
+            if frame["type"] != "subscribe":
+                return False
+            # Answered by the old stream before the write fails: it must not move the cursor either.
+            client.handle_frame({"cursor": 9, "id": sub_id, "type": "settled"})
+            return True
+
+        self._raise_once(client, written, settled_then_failing)
         armed = True
 
         client.whisper("typing", "hi")
@@ -1046,6 +1062,43 @@ class TestSocketSessionBehaviour(unittest.TestCase):
 
         replay = next(frame for frame in written if frame["type"] == "subscribe")
         self.assertEqual(replay["query"]["sinceSeq"], 5, "the next replay resumes before the dropped change")
+
+    def test_a_replay_that_raises_after_its_cleanup_dropped_a_frame_is_written_at_the_retry_deadline(self):
+        """Nothing else pumps the line on a socket that stays open: the failed replay's own deadline writes it."""
+
+        written: list = []
+        gone = build_unsubscribe_frame("gone")
+        raised = [False]
+        client = _client()
+        sub_id = None
+
+        def send(frame: dict) -> None:
+            written.append(frame)
+            if frame == gone:
+                # Dropped: the replay waits behind this unsubscribe.
+                client.handle_frame({"cursor": 7, "delta": ["older"], "id": sub_id, "type": "delta"})
+            elif frame["type"] == "subscribe" and "sinceSeq" in frame["query"] and not raised[0]:
+                raised[0] = True
+                raise OSError("subscribe failed")
+
+        client.attach_socket(send)
+        client.subscribe("messages:list", {}, lambda _value: None)
+        sub_id = next(iter(client._subs))
+        client.handle_frame({"cursor": 5, "data": ["seed"], "id": sub_id, "type": "data"})
+        client._owed_unsubscribes["gone"] = gone
+
+        with self.assertRaises(OSError):
+            client.resend_subscriptions()
+        deadline = client.next_subscription_retry_at()
+        self.assertIsNotNone(deadline, "the failed replay has a retry deadline of its own")
+        del written[:]
+        client.retry_due_subscriptions(deadline)
+
+        self.assertEqual(
+            [frame["query"].get("sinceSeq") for frame in written if frame["type"] == "subscribe"],
+            [5],
+            "the replay goes out at its deadline, from before the dropped change",
+        )
 
     def test_old_stream_frames_leave_a_replay_held_behind_an_owed_leave_alone(self):
         written: list = []

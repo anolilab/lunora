@@ -914,6 +914,8 @@ class TestSocketSession < Minitest::Test
         owner.handle_frame(JSON.generate({ "cursor" => 7, "delta" => ["older"], "id" => id, "type" => "delta" }))
       elsif frame["type"] == "subscribe" && !raised
         raised = true
+        # Answered by the old stream before the write fails: it must not move the cursor either.
+        owner.handle_frame(JSON.generate({ "cursor" => 9, "id" => id, "type" => "settled" }))
         raise IOError, "subscribe failed"
       end
     end)
@@ -946,6 +948,8 @@ class TestSocketSession < Minitest::Test
         owner.handle_frame(JSON.generate({ "cursor" => 7, "delta" => ["older"], "id" => id, "type" => "delta" }))
       elsif frame["type"] == "subscribe" && !raised
         raised = true
+        # Answered by the old stream before the write fails: it must not move the cursor either.
+        owner.handle_frame(JSON.generate({ "cursor" => 9, "id" => id, "type" => "settled" }))
         raise IOError, "subscribe failed"
       end
     end)
@@ -963,6 +967,38 @@ class TestSocketSession < Minitest::Test
 
     replay = written.find { |frame| frame["type"] == "subscribe" }
     assert_equal 5, replay["query"]["sinceSeq"], "the next replay resumes before the dropped change"
+  end
+
+  # Nothing else pumps the line on a socket that stays open: the failed replay's own deadline sends it.
+  def test_a_replay_that_raises_after_its_cleanup_dropped_a_frame_is_sent_at_the_retry_deadline
+    written = []
+    id = nil
+    raised = false
+    gone = Lunora.build_unsubscribe_frame("gone")
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(lambda do |frame|
+      written << frame
+      if frame == gone
+        # Dropped: the replay waits behind this unsubscribe.
+        client.handle_frame(JSON.generate({ "cursor" => 7, "delta" => ["older"], "id" => id, "type" => "delta" }))
+      elsif frame["type"] == "subscribe" && frame["query"].key?("sinceSeq") && !raised
+        raised = true
+        raise IOError, "subscribe failed"
+      end
+    end)
+    client.subscribe("messages:list", {}, ->(_value) {})
+    id = client.instance_variable_get(:@subscriptions).keys.first
+    client.handle_frame(JSON.generate({ "cursor" => 5, "data" => ["seed"], "id" => id, "type" => "data" }))
+    client.instance_variable_get(:@owed_unsubscribes)["gone"] = gone
+
+    assert_raises(IOError) { client.resend_subscriptions }
+    deadline = client.next_subscription_retry_at
+    refute_nil deadline, "the failed replay has a retry deadline of its own"
+    written.clear
+    client.retry_due_subscriptions(deadline)
+
+    assert_equal([5], written.select { |frame| frame["type"] == "subscribe" }.map { |frame| frame["query"]["sinceSeq"] },
+                 "the replay goes out at its deadline, from before the dropped change")
   end
 
   def test_old_stream_frames_leave_a_replay_held_behind_an_owed_leave_alone

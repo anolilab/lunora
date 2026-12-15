@@ -1069,10 +1069,12 @@ class LunoraClient {
 
             // Or a frame of the old stream was dropped while the replay was held (see handleFrame).
             if (item.wasPoisoned || (paced != null && identical(paced.frame, item.frame) && paced.wasPoisoned)) {
-              item.entry.poisoned = true;
+              _refreeze(item.entry, item.frame);
             }
 
-            _resubscribeSlots.remove(item.id);
+            // Held one more ack window rather than freed: nothing else pumps the line on a socket that
+            // stays open, and the slot's deadline is the retry [nextSubscriptionRetryAt] reports.
+            _resubscribeSlots[item.id] = _retryClock.elapsedMilliseconds + resubscribeAckTimeoutMs;
 
             if (identical(_subscriptions[item.id], item.entry)) {
               _resubscribeQueue.insert(0, item.id);
@@ -1659,6 +1661,19 @@ class LunoraClient {
     }
   }
 
+  /// Freezes the query of a replay [frame] whose write threw after an old-stream frame was dropped
+  /// for it. A frame of the old stream handled while the write was under way may have moved the
+  /// cursor past the change the query lacks, so the cursor and epoch go back to those [frame] resumes
+  /// from.
+  void _refreeze(_Subscription entry, Map<String, Object?> frame) {
+    final query = frame['query']! as Map<String, Object?>;
+
+    entry
+      ..poisoned = true
+      ..cursor = query['sinceSeq']
+      ..epoch = query['sinceEpoch'];
+  }
+
   /// Lifts the freeze [_holdFreeze] put back, as [frame] goes out.
   void _liftFreeze(Map<String, Object?> frame) {
     final paced = _pacedResend(frame);
@@ -1708,7 +1723,7 @@ class LunoraClient {
       _unsentReplays.remove(id);
 
       if (paced.wasPoisoned) {
-        paced.entry.poisoned = true;
+        _refreeze(paced.entry, frame);
       }
 
       // Its slot is held one more ack window rather than freed: nothing else pumps the line on a

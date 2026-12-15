@@ -1310,7 +1310,7 @@ module Lunora
               # or restoring it is that drain's job, and its freeze holds until then.
               # Or a frame of the old stream was dropped while the replay was held (see +dispatch+).
               dropped = @paced_resends[id]&.first.equal?(frame) && @paced_resends[id][1]
-              restore_unsent_resubscribe(id, entry, was_poisoned || dropped, generation) unless @queued_replays.delete(frame)
+              restore_unsent_resubscribe(id, entry, frame, was_poisoned || dropped, generation) unless @queued_replays.delete(frame)
               stop_resubscribe_pump(generation)
               pumping = false
             end
@@ -1362,24 +1362,23 @@ module Lunora
       @resubscribe_pumping = false if @attach_generation == generation
     end
 
-    # A failed send's re-subscribe gets its freeze back, frees its slot and returns to
-    # the front of the queue, or nothing would ever send it on a socket that stays open.
-    # A replaced socket's resend owns the queue by then, so nothing happens once the
-    # generation has moved on. Runs with the lock held.
+    # A failed send's re-subscribe gets its freeze back and returns to the front of the queue, its slot
+    # held one more ack window: nothing else pumps the line on a socket that stays open, and the slot's
+    # deadline is the retry +next_subscription_retry_at+ reports. A replaced socket's resend owns the
+    # queue by then, so nothing happens once the generation has moved on. Runs with the lock held.
     #
-    # With +hold_slot+, for a queued frame that raised after its writer returned, the slot is held
-    # one more ack window instead: nothing else pumps the line then, and the slot's deadline is the
-    # retry +next_subscription_retry_at+ reports.
-    def restore_unsent_resubscribe(id, entry, was_poisoned, generation, hold_slot: false)
+    # A frame of the old stream handled while the replay was written can have moved the cursor past
+    # the change a frozen query lacks, so the cursor and epoch go back to those +frame+ resumes from.
+    def restore_unsent_resubscribe(id, entry, frame, was_poisoned, generation)
       return unless @attach_generation == generation
 
-      entry[:poisoned] = true if was_poisoned
-      @unsent_replays.delete(id)
-      if hold_slot
-        @resubscribe_slots[id] = Lunora.monotonic_now + RESUBSCRIBE_ACK_TIMEOUT
-      else
-        @resubscribe_slots.delete(id)
+      if was_poisoned
+        entry[:poisoned] = true
+        entry[:cursor] = frame["query"]["sinceSeq"]
+        entry[:epoch] = frame["query"]["sinceEpoch"]
       end
+      @unsent_replays.delete(id)
+      @resubscribe_slots[id] = Lunora.monotonic_now + RESUBSCRIBE_ACK_TIMEOUT
       @resubscribe_queue.unshift(id) if @subscriptions[id].equal?(entry)
     end
 
@@ -2139,7 +2138,7 @@ module Lunora
           entry, was_poisoned = paced_resend(frame)
           if entry
             @paced_resends.delete(frame["id"])
-            restore_unsent_resubscribe(frame["id"], entry, was_poisoned, attachment.generation, hold_slot: true)
+            restore_unsent_resubscribe(frame["id"], entry, frame, was_poisoned, attachment.generation)
           else
             # A slot it held would otherwise wait out the ack deadline of a frame never sent.
             @resubscribe_slots.delete(frame["id"])

@@ -1202,6 +1202,9 @@ class LunoraClient:
                 self._unsent_replays.discard(frame["id"])
                 if paced[1]:
                     paced[0].poisoned = True
+                    # As in _send_resubscribes: the cursor goes back to where the frame resumes from.
+                    paced[0].server_cursor = frame["query"].get("sinceSeq")
+                    paced[0].server_epoch = frame["query"].get("sinceEpoch")
                 self._resubscribe_slots[frame["id"]] = time.monotonic() + RESUBSCRIBE_ACK_TIMEOUT
                 self._resubscribe_queue.insert(0, frame["id"])
                 return
@@ -1925,12 +1928,17 @@ class LunoraClient:
                     # Or a frame of the old stream was dropped while the replay was held (see handle_frame).
                     if was_poisoned or (paced is not None and paced[0] is frame and paced[1]):
                         unsent.poisoned = True
-                # Still this socket's: the unsent ones go back to the front of the line and give up
-                # their slots, or nothing would ever send them on a socket that stays open.
+                        # An old-stream frame handled while the write was under way may have moved the
+                        # cursor past the change the query lacks: resume from where the frame would have.
+                        unsent.server_cursor = frame["query"].get("sinceSeq")
+                        unsent.server_epoch = frame["query"].get("sinceEpoch")
+                # Still this socket's: the unsent ones go back to the front of the line, each slot held
+                # one more ack window. Nothing else pumps the line on a socket that stays open, and the
+                # slot's deadline is the retry the caller arms from next_subscription_retry_at.
                 if self._send is sender:
                     unsent_ids = [unsent.id for unsent, _frame, _was_poisoned in batch[sent:]]
                     for sub_id in unsent_ids:
-                        self._resubscribe_slots.pop(sub_id, None)
+                        self._resubscribe_slots[sub_id] = time.monotonic() + RESUBSCRIBE_ACK_TIMEOUT
                         # Set by a write that raised behind an owed unsubscribe: left set, it would
                         # drop the answers to this replay once a later retry writes it.
                         self._unsent_replays.discard(sub_id)

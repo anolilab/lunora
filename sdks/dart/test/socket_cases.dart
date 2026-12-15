@@ -1025,6 +1025,8 @@ void caseReplayThatThrowsAfterAnOldStreamFrameWasDroppedKeepsItsQueryFrozen() {
       }));
     } else if (frame['type'] == 'subscribe' && !raised) {
       raised = true;
+      // Answered by the old stream before the write fails: it must not move the cursor either.
+      client.handleFrame(jsonEncode(<String, Object?>{'cursor': 9, 'id': id, 'type': 'settled'}));
       throw StateError('subscribe failed');
     }
   })
@@ -1076,6 +1078,8 @@ void caseQueuedReplayThatThrowsAfterAnOldStreamFrameWasDroppedKeepsItsQueryFroze
         }));
     } else if (frame['type'] == 'subscribe' && !raised) {
       raised = true;
+      // Answered by the old stream before the write fails: it must not move the cursor either.
+      client.handleFrame(jsonEncode(<String, Object?>{'cursor': 9, 'id': id, 'type': 'settled'}));
       throw StateError('subscribe failed');
     }
   })
@@ -1098,6 +1102,67 @@ void caseQueuedReplayThatThrowsAfterAnOldStreamFrameWasDroppedKeepsItsQueryFroze
 
   final replay = written.firstWhere((frame) => frame['type'] == 'subscribe');
   equals((replay['query']! as Map<String, Object?>)['sinceSeq'], 5, 'the next replay resumes before the dropped change');
+}
+
+/// A replay that throws after its cleanup dropped an old-stream frame is written at its own retry
+/// deadline: nothing else pumps the line on a socket that stays open.
+void caseReplayThatThrowsAfterItsCleanupDroppedAFrameIsWrittenAtTheRetryDeadline() {
+  final written = <Map<String, Object?>>[];
+  var armed = false;
+  var raised = false;
+  Object? id;
+  final client = _owingUnsubscribeClient(
+    written,
+    leaveFailures: 3,
+    before: (client) => client.subscribe('messages:list', args: <String, Object?>{}, onData: (_) {}),
+    onWrite: (client, frame) {
+      if (!armed) {
+        return;
+      }
+
+      final query = frame['query'];
+
+      if (frame['type'] == 'unsubscribe') {
+        // Dropped: the replay waits behind this unsubscribe.
+        client.handleFrame(jsonEncode(<String, Object?>{
+          'cursor': 7,
+          'delta': ['older'],
+          'id': id,
+          'type': 'delta'
+        }));
+      } else if (frame['type'] == 'subscribe' && query is Map && query.containsKey('sinceSeq') && !raised) {
+        raised = true;
+        throw StateError('subscribe failed');
+      }
+    },
+  );
+
+  id = 'sub_1';
+  client.handleFrame(jsonEncode(<String, Object?>{
+    'cursor': 5,
+    'data': ['seed'],
+    'id': id,
+    'type': 'data'
+  }));
+  armed = true;
+
+  try {
+    client.resendSubscriptions();
+  } on StateError {
+    // The replay's own failure.
+  }
+
+  check(raised, 'the replay threw');
+
+  final deadline = client.nextSubscriptionRetryAt;
+
+  check(deadline != null, 'the failed replay has a retry deadline of its own');
+  written.clear();
+  client.retryDueSubscriptions(nowMs: deadline);
+
+  final replays = written.where((frame) => frame['type'] == 'subscribe').map((frame) => (frame['query']! as Map<String, Object?>)['sinceSeq']);
+
+  equals(replays.join(','), '5', 'the replay goes out at its deadline, from before the dropped change');
 }
 
 /// While a replay waits behind an owed leave, the old stream's data, delta, resume and settled frames
