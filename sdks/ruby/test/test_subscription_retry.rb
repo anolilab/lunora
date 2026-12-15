@@ -296,6 +296,33 @@ class TestSubscriptionRetry < Minitest::Test
     assert_operator client.next_subscription_retry_at, :>, later + Lunora::RESUBSCRIBE_ACK_TIMEOUT, "sub_2 waits for its new hint"
   end
 
+  # A retry call made while another writes what is owed (here from its sender) leaves the due retries to
+  # it: the replies that write hears decide them.
+  def test_a_retry_call_during_the_owed_flush_leaves_the_due_retries_to_it
+    client = nil
+    later = nil
+    inner = nil
+    subscribes = 0
+    client, later = two_hinted_client(lambda do |frame|
+      subscribes += 1 if frame["type"] == "subscribe"
+      next unless frame == Lunora.build_unsubscribe_frame("gone")
+
+      inner = client.retry_due_subscriptions(later + Lunora::RESUBSCRIBE_ACK_TIMEOUT)
+      client.handle_frame(JSON.generate({ "id" => "sub_1", "type" => "error",
+                                          "error" => { "code" => "FORBIDDEN", "message" => "no longer allowed" } }))
+      client.handle_frame(JSON.generate({ "id" => "sub_2", "type" => "error",
+                                          "error" => { "code" => "SUBSCRIPTION_REFRESH_FAILED", "message" => "refresh failed",
+                                                       "retryAfterMs" => 3_600_000 } }))
+    end)
+    client.instance_variable_get(:@owed_unsubscribes)["gone"] = Lunora.build_unsubscribe_frame("gone")
+    client.next_subscription_retry_at
+    subscribes = 0
+
+    assert_equal 0, client.retry_due_subscriptions(later + Lunora::RESUBSCRIBE_ACK_TIMEOUT)
+    assert_equal 0, inner, "the overlapping call sends nothing"
+    assert_equal 0, subscribes, "neither retry goes out"
+  end
+
   def test_a_detach_mid_batch_stops_the_retries
     client = nil
     armed = false

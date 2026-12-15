@@ -15,7 +15,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lunora.client import LunoraClient, SubscriptionError
+from lunora.client import LunoraClient, SubscriptionError, build_unsubscribe_frame
 from lunora.wire import TAG
 from tests._fixtures import load
 
@@ -231,6 +231,33 @@ class TestSubscriptionRetry(unittest.TestCase):
         client.retry_due_subscriptions(d)
 
         self.assertEqual([frame["type"] for frame in sent], ["unsubscribe", "subscribe", "unsubscribe"])
+
+    def test_a_retry_call_during_the_owed_flush_leaves_the_due_retry_to_it(self):
+        """A retry call made while another writes what is owed (here from its sender) leaves the due
+        retries to it: the replies that write hears decide them."""
+
+        sent: list = []
+        inner: list = []
+        client = LunoraClient("https://app.example", client_id="client-test")
+        gone = build_unsubscribe_frame("gone")
+
+        def sender(frame: dict) -> None:
+            sent.append(frame)
+            if frame == gone:
+                inner.append(client.retry_due_subscriptions(time.monotonic() + FAR_FUTURE))
+                client.handle_frame(next(case["frame"] for case in RETRY["cancelFrames"] if case["name"] == "ack"))
+
+        client.attach_socket(sender)
+        client.subscribe("messages:list", {"channel": "general"}, lambda _value: None)
+        client.handle_frame(RETRY["seedFrame"])
+        client.handle_frame(RETRY["hintFrame"])
+        client._owed_unsubscribes["gone"] = gone
+        client.next_subscription_retry_at()
+        sent.clear()
+
+        self.assertEqual(client.retry_due_subscriptions(time.monotonic() + FAR_FUTURE), 0)
+        self.assertEqual(inner, [0], "the overlapping call sends nothing")
+        self.assertEqual(_subscribes(sent), [], "the ack decides the retry")
 
     def test_a_sender_that_raises_keeps_the_retry_pending(self):
         sent: list = []

@@ -281,6 +281,9 @@ class LunoraClient {
   /// [_retryClock].
   int? _owedFlushAt;
 
+  /// Whether a [retryDueSubscriptions] call is writing what is owed.
+  var _owedFlushing = false;
+
   /// The attached socket's writer state, which [retryDueSubscriptions] writes owed frames through.
   _Attachment? _attachment;
   final Map<String, _Subscription> _subscriptions = <String, _Subscription>{};
@@ -1117,7 +1120,9 @@ class LunoraClient {
   int retryDueSubscriptions({int? nowMs}) {
     final sender = _send;
 
-    if (sender == null) {
+    // A call made from the sender of one writing what is owed returns at once: the replies that write
+    // hears decide the due retries.
+    if (sender == null || _owedFlushing) {
       return 0;
     }
 
@@ -1127,7 +1132,13 @@ class LunoraClient {
 
     if (_owedFlushAt != null && _owedFlushAt! <= now && owed != null) {
       _owedFlushAt = null;
-      _flushOwed(owed);
+      _owedFlushing = true;
+
+      try {
+        _flushOwed(owed);
+      } finally {
+        _owedFlushing = false;
+      }
 
       // An owed write may have closed the client or attached a replacement, whose due retries are its own.
       if (_closed || generation != _attachGeneration) {

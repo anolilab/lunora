@@ -561,6 +561,8 @@ class LunoraClient:
         self._owed_unsubscribes: dict[str, dict] = {}
         #: When :meth:`retry_due_subscriptions` writes what is owed on a socket no frame has carried it on.
         self._owed_flush_at: Optional[float] = None
+        #: Whether a :meth:`retry_due_subscriptions` call is writing what is owed.
+        self._owed_flushing = False
         #: The attached socket's writer state, which :meth:`retry_due_subscriptions` writes owed frames through.
         self._attachment: Optional[_Attachment] = None
         #: Admin ticket, the only WS credential that rides ``?token=``.
@@ -1953,17 +1955,25 @@ class LunoraClient:
 
         with self._lock:
             sender = self._send
-            if sender is None:
+            # A call made while another writes what is owed (from its sender, or another thread) returns
+            # at once: the replies that write hears decide the due retries.
+            if sender is None or self._owed_flushing:
                 return 0
             current = time.monotonic() if now is None else now
             flush = self._owed_flush_at is not None and self._owed_flush_at <= current
             if flush:
                 self._owed_flush_at = None
             attachment = self._attachment
+            flush = flush and attachment is not None
+            self._owed_flushing = flush
 
         # Before the due retries are taken: an owed write that raises a cancellation leaves them pending.
         if flush and attachment is not None:
-            self._flush_owed(attachment)
+            try:
+                self._flush_owed(attachment)
+            finally:
+                with self._lock:
+                    self._owed_flushing = False
         with self._lock:
             # An owed write's sender call may have closed the client or replaced the socket, whose
             # retries and pacing are its own.

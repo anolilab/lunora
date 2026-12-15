@@ -516,6 +516,8 @@ module Lunora
       @owed_unsubscribes = {}
       # When +retry_due_subscriptions+ sends what is owed on a socket no frame has carried it on.
       @owed_flush_at = nil
+      # Whether a +retry_due_subscriptions+ call is writing what is owed.
+      @owed_flushing = false
       # The attached socket's writer state, which +retry_due_subscriptions+ sends owed frames through.
       @attachment = nil
       @next_listener_id = 0
@@ -1113,19 +1115,31 @@ module Lunora
     # (without counting) the unsubscribes and whisper leaves owed because their write
     # raised, which otherwise wait for the next frame sent on the socket.
     def retry_due_subscriptions(now = Lunora.monotonic_now)
-      sender, generation, owed_on = @mutex.synchronize do
-        next nil if @send.nil?
+      sender, generation = Thread.handle_interrupt(Object => :never) do
+        claimed = @mutex.synchronize do
+          # A call made while another writes what is owed (from its sender, or another thread) returns
+          # at once: the replies that write hears decide the due retries.
+          next nil if @send.nil? || @owed_flushing
 
-        flush = @owed_flush_at && @owed_flush_at <= now
-        @owed_flush_at = nil if flush
-        [@send, @attach_generation, (@attachment if flush)]
+          flush = @owed_flush_at && @owed_flush_at <= now
+          @owed_flush_at = nil if flush
+          @owed_flushing = true if flush && @attachment
+          [@send, @attach_generation, (@attachment if flush)]
+        end
+        next claimed if claimed.nil? || claimed[2].nil?
+
+        begin
+          # Before the due retries are taken: a reply handled while an owed frame is written (an ack,
+          # an applied frame, a terminal error or a newer hint) decides them, and an owed write that
+          # raises leaves them pending.
+          flush_owed(claimed[2])
+        ensure
+          @mutex.synchronize { @owed_flushing = false }
+        end
+        claimed
       end
       return 0 if sender.nil?
 
-      # Before the due retries are taken: a reply handled while an owed frame is written (an ack, an
-      # applied frame, a terminal error or a newer hint) decides them, and an owed write that raises
-      # leaves them pending.
-      flush_owed(owed_on) if owed_on
       batch = @mutex.synchronize do
         # An owed write's sender call may have closed the client or replaced the socket, whose
         # retries are its own.

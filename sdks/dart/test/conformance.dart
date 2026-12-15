@@ -95,6 +95,7 @@ Future<void> main() async {
   await run(caseSubscriptionRetryClampedToMaxRetryAfter);
   await run(caseSubscriptionRetryFailedWriteKeepsUnsentRetriesDue);
   await run(caseSubscriptionRetryCancelledByAnOwedLeaveIsNotSent);
+  await run(caseSubscriptionRetryCallDuringTheOwedFlushLeavesTheDueRetryToIt);
   await run(caseSubscriptionRetryDetachMidBatchStopsRetries);
   await run(caseSubscriptionRetryDeadlineIsOnThePublicClock);
   await run(caseSubscriptionRetryKeptByAnUndecodableDelta);
