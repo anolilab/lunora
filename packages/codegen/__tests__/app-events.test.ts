@@ -145,6 +145,36 @@ describe("app-events fixture", () => {
         expect(generate(workdir).shard).toContain('"constructor":["built:onBuilt"]');
     }, 300_000);
 
+    it("refuses a listener whose event's type is a union of events", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "events.ts"),
+            readFileSync(join(workdir, "lunora", "events.ts"), "utf8").replace(
+                "defineEvents({",
+                "defineEvents({\n    orderPlaced: v.object({ orderId: v.string() }),",
+            ),
+        );
+        writeFileSync(
+            join(workdir, "lunora", "routed.ts"),
+            [
+                'import { defineListener } from "./_generated/server.js";',
+                'import events from "./events.js";',
+                "",
+                "declare const pickOrder: boolean;",
+                "",
+                "const route = { event: pickOrder ? events.orderPlaced : events.userSignedUp };",
+                "",
+                "export const routed = defineListener(route.event, { handler: () => undefined });",
+                "",
+            ].join("\n"),
+        );
+
+        expect(() => generate(workdir)).toThrow(/which names no single event/u);
+    }, 300_000);
+
     it("schedules a listener exported under two names once", () => {
         expect.assertions(1);
 

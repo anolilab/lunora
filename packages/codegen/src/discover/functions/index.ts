@@ -83,6 +83,15 @@ const listenerEventOf = (call: CallExpression): string => {
         return typed.getLiteralValue() as string;
     }
 
+    // A type that names no single event (a union, or a widened `string`) is refused: the
+    // written property would be a guess, and a wrong guess wires the listener to no event.
+    if (typed !== undefined && !typed.isAny() && !typed.isNever()) {
+        throw new LunoraError(
+            "LISTENER_EVENT_UNRESOLVED",
+            `defineListener's event has the type ${typed.getText(call)}, which names no single event. Pass one \`events.<name>\` so codegen can wire it to that event.`,
+        );
+    }
+
     const event = call.getArguments()[0];
 
     if (Node.isPropertyAccessExpression(event)) {
