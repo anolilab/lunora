@@ -1918,6 +1918,9 @@ class LunoraClient:
                     unsent_ids = [unsent.id for unsent, _frame, _was_poisoned in batch[sent:]]
                     for sub_id in unsent_ids:
                         self._resubscribe_slots.pop(sub_id, None)
+                        # Set by a write that raised behind an owed unsubscribe: left set, it would
+                        # drop the answers to this replay once a later retry writes it.
+                        self._unsent_replays.discard(sub_id)
                     self._resubscribe_queue[:0] = [sub_id for sub_id in unsent_ids if sub_id in self._subs]
             if raise_errors or not isinstance(error, Exception):
                 raise

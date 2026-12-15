@@ -1055,6 +1055,39 @@ class TestSocketSession < Minitest::Test
     assert_empty client.instance_variable_get(:@unsent_replays), "the freeze lifts once the replay is sent"
   end
 
+  def test_a_replay_behind_an_interrupted_owed_unsubscribe_is_sent_and_answered_at_the_next_retry
+    written = []
+    seen = []
+    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
+    interrupt = true
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(lambda do |frame|
+      if interrupt && frame == Lunora.build_unsubscribe_frame("gone")
+        interrupt = false
+        raise interrupted
+      end
+      written << frame
+    end)
+    client.subscribe("messages:list", {}, ->(value) { seen << value })
+    id = client.instance_variable_get(:@subscriptions).keys.first
+    client.handle_frame(JSON.generate({ "cursor" => 5, "data" => ["seed"], "id" => id, "type" => "data" }))
+    client.instance_variable_get(:@owed_unsubscribes)["gone"] = Lunora.build_unsubscribe_frame("gone")
+    seen.clear
+    written.clear
+
+    assert_raises(interrupted) { client.resend_subscriptions }
+    # The idle flush pays the owed unsubscribe first, so the replay is sent with no debt ahead.
+    client.next_subscription_retry_at
+    client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
+
+    assert_equal Lunora.build_unsubscribe_frame("gone"), written.first
+    replays = written.select { |frame| frame["type"] == "subscribe" }
+    assert_equal 1, replays.size, "the replay goes out once the owed unsubscribe is paid"
+    assert_equal 5, replays.first["query"]["sinceSeq"], "it resumes from the cursor it was built with"
+    client.handle_frame(JSON.generate({ "cursor" => 20, "data" => ["new"], "id" => id, "type" => "data" }))
+    assert_equal [["new"]], seen, "the replay's answer is applied"
+  end
+
   def test_an_owed_unsubscribe_goes_out_at_its_retry_deadline_on_an_idle_socket
     written = []
     client = Lunora::Client.new("https://app.example")

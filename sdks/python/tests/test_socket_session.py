@@ -1138,6 +1138,39 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         self.assertEqual(frozen, [True])
         self.assertEqual(client._unsent_replays, set(), "the freeze lifts once the replay is written")
 
+    def test_a_replay_behind_a_cancelled_owed_unsubscribe_is_written_and_answered_at_the_next_retry(self):
+        written: list = []
+        seen: list = []
+        cancel = [True]
+        client = _client()
+
+        def send(frame: dict) -> None:
+            if cancel[0] and frame == build_unsubscribe_frame("gone"):
+                cancel[0] = False
+                raise asyncio.CancelledError
+            written.append(frame)
+
+        client.attach_socket(send)
+        client.subscribe("messages:list", {}, seen.append)
+        sub_id = next(iter(client._subs))
+        client.handle_frame({"cursor": 5, "data": ["seed"], "id": sub_id, "type": "data"})
+        client._owed_unsubscribes["gone"] = build_unsubscribe_frame("gone")
+        del seen[:]
+        del written[:]
+
+        with self.assertRaises(asyncio.CancelledError):
+            client.resend_subscriptions()
+        # The idle flush pays the owed unsubscribe first, so the replay is written with no debt ahead.
+        client.next_subscription_retry_at()
+        client.retry_due_subscriptions(time.monotonic() + 3600)
+
+        self.assertEqual(written[0], build_unsubscribe_frame("gone"))
+        replays = [frame for frame in written if frame["type"] == "subscribe"]
+        self.assertEqual(len(replays), 1, "the replay goes out once the owed unsubscribe is paid")
+        self.assertEqual(replays[0]["query"]["sinceSeq"], 5, "it resumes from the cursor it was built with")
+        client.handle_frame({"cursor": 20, "data": ["new"], "id": sub_id, "type": "data"})
+        self.assertEqual(seen, [["new"]], "the replay's answer is applied")
+
     def test_an_owed_unsubscribe_goes_out_at_its_retry_deadline_on_an_idle_socket(self):
         written: list = []
         client = _client()

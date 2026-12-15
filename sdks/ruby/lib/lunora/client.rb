@@ -1245,8 +1245,11 @@ module Lunora
     #
     # A send that raises means the server never saw that replay, so its dropped change
     # is still unapplied and a later delta must not advance the cursor past it: see
-    # +restore_unsent_resubscribe+. Off the caller's own resend (+raise_errors+ false)
-    # the error is swallowed rather than raised into a frame handler or an unsubscribe.
+    # +restore_unsent_resubscribe+. An interrupt (Thread#raise, Interrupt) restores it
+    # the same way and is always re-raised: left claimed, the replay would never go out
+    # on this socket and its hold would drop the query's frames. Off the caller's own
+    # resend (+raise_errors+ false) an error is swallowed rather than raised into a frame
+    # handler or an unsubscribe.
     def pump_resubscribes(sender, generation, not_before = nil, raise_errors:)
       now = @mutex.synchronize do
         next nil if @attach_generation != generation || (@resubscribe_pumping && @resubscribe_pump_generation == generation)
@@ -1264,13 +1267,13 @@ module Lunora
           id, entry, frame, was_poisoned = item
           begin
             sender.call(frame)
-          rescue StandardError
+          rescue Exception => e # rubocop:disable Lint/RescueException -- an interrupt restores the replay too, then is re-raised
             @mutex.synchronize do
               restore_unsent_resubscribe(id, entry, was_poisoned, generation)
               stop_resubscribe_pump(generation)
               pumping = false
             end
-            raise if raise_errors
+            raise if raise_errors || !e.is_a?(StandardError)
 
             return sent
           end
