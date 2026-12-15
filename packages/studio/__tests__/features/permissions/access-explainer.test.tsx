@@ -678,6 +678,40 @@ describe("accessExplainer", () => {
         ]);
     });
 
+    it("keeps both rows when the same update cell is clicked again, and drops them for another cell", async () => {
+        expect.assertions(4);
+
+        const rls: RlsPoliciesResult = {
+            policies: [
+                { file: "documents", on: "read", procedure: "list", table: "documents" },
+                { file: "documents", on: "update", procedure: "list", table: "documents" },
+            ],
+            roles: [],
+        };
+
+        render(
+            <LunoraProvider client={explainClient([], () => FILTERED, rls).asClient}>
+                <PermissionsPanel functions={[]} />
+            </LunoraProvider>,
+        );
+
+        fireEvent.click(await screen.findByTestId("pm-explain-documents-update"));
+        fireEvent.change(screen.getByTestId("ae-row"), { target: { value: '{"ownerId":"ada"}' } });
+        fireEvent.change(screen.getByTestId("ae-next-row"), { target: { value: '{"ownerId":"bob"}' } });
+        fireEvent.click(screen.getByTestId("pm-explain-documents-update"));
+
+        expect(screen.getByTestId<HTMLTextAreaElement>("ae-row").value).toBe('{"ownerId":"ada"}');
+        expect(screen.getByTestId<HTMLTextAreaElement>("ae-next-row").value).toBe('{"ownerId":"bob"}');
+
+        fireEvent.click(screen.getByTestId("pm-explain-documents-read"));
+
+        expect(screen.getByTestId<HTMLTextAreaElement>("ae-row").value).toBe("");
+
+        fireEvent.click(screen.getByTestId("pm-explain-documents-update"));
+
+        expect(screen.getByTestId<HTMLTextAreaElement>("ae-row").value).toBe("");
+    });
+
     it("explains a nested file's procedure under the path the registry dispatches", async () => {
         expect.assertions(1);
 

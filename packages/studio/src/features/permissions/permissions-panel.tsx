@@ -5,7 +5,7 @@ import { Card, CardContent } from "../../components/ui/card";
 import { useT } from "../../i18n/i18n-context";
 import type { RlsOperation } from "../../lib/admin";
 import type { FunctionDescriptor } from "../../lib/types";
-import type { ExplainCaller } from "./access-explainer";
+import type { ExplainDraft } from "./access-explainer";
 import { AccessExplainer } from "./access-explainer";
 import { PermissionsMatrix } from "./permissions-matrix";
 import { PermissionsPlayground } from "./permissions-playground";
@@ -43,11 +43,9 @@ interface PermissionsPanelProps {
 export const PermissionsPanel = ({ functions, runAsIdentity = false, schemaEditable = false }: PermissionsPanelProps = {}): ReactElement => {
     const t = useT();
     const [prefill, setPrefill] = useState<{ functionPath: string; nonce: number } | undefined>(undefined);
-    const [explainSeed, setExplainSeed] = useState<
-        (ExplainCaller & { functionPath: string; nonce: number; operation: RlsOperation; table: string }) | undefined
-    >(undefined);
+    const [explainSeed, setExplainSeed] = useState<(ExplainDraft & { nonce: number; operation: RlsOperation }) | undefined>(undefined);
     // Read only when a click seeds the form, so it needs no render of its own.
-    const caller = useRef<ExplainCaller>({ claims: "", userId: "" });
+    const draft = useRef<ExplainDraft>({ claims: "", functionPath: "", nextRow: "", operation: "", row: "", table: "", userId: "" });
 
     // The matrix surfaces the covering procedure's REGISTRY PATH per cell
     // (`<file>:<function>`); "Probe this" seeds the playground with it. The bare
@@ -66,15 +64,21 @@ export const PermissionsPanel = ({ functions, runAsIdentity = false, schemaEdita
 
     // Remounting the explainer on each click (its `key`) starts the form from the cell, even when
     // the same cell is clicked again after an edit, and drops an answer still in flight. The caller
-    // carries over, so comparing two cells cannot silently switch to the anonymous caller.
+    // carries over, so comparing two cells cannot silently switch to the anonymous caller, and so do
+    // the rows while the form still names the clicked cell, as they describe that same operation.
     const onExplain = (table: string, operation: RlsOperation, functionPath: string): void => {
+        const { claims, nextRow, row, userId, ...target } = draft.current;
+        const sameTarget = target.functionPath === functionPath && target.table === table && target.operation === operation;
+        const seed = { claims, functionPath, nextRow: sameTarget ? nextRow : "", operation, row: sameTarget ? row : "", table, userId };
+
+        draft.current = seed;
         setExplainSeed((previous) => {
-            return { ...caller.current, functionPath, nonce: (previous?.nonce ?? 0) + 1, operation, table };
+            return { ...seed, nonce: (previous?.nonce ?? 0) + 1 };
         });
     };
 
-    const onCallerChange = (next: ExplainCaller): void => {
-        caller.current = next;
+    const onDraftChange = (next: ExplainDraft): void => {
+        draft.current = next;
     };
 
     return (
@@ -97,7 +101,7 @@ export const PermissionsPanel = ({ functions, runAsIdentity = false, schemaEdita
                                 "Ask what the deployment's RLS policies decide for a caller. Only the policies and any mask() bypass check run: no function is called and no row is read.",
                             )}
                         </p>
-                        <AccessExplainer initial={explainSeed} key={explainSeed?.nonce ?? 0} onCallerChange={onCallerChange} />
+                        <AccessExplainer initial={explainSeed} key={explainSeed?.nonce ?? 0} onDraftChange={onDraftChange} />
                         {/* Outside the remounted form, so it is in the page before the first click. Each
                             click adds a fresh node, so a repeat of the same cell is announced again. */}
                         <p aria-live="polite" className="sr-only" data-testid="pp-explain-announcement">

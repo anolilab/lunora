@@ -20,17 +20,22 @@ const OPERATIONS: ReadonlyArray<ExplainOperation> = ["read", "insert", "update",
 
 const EXPLAIN_ACCESS = adminRef(ADMIN_FUNCTIONS.explainAccess);
 
-/** The caller the form names, kept by the Permissions page across matrix clicks. */
-interface ExplainCaller {
+/** What the form holds, kept by the Permissions page across matrix clicks. */
+interface ExplainDraft {
     claims: string;
+    functionPath: string;
+    nextRow: string;
+    operation: string;
+    row: string;
+    table: string;
     userId: string;
 }
 
 interface AccessExplainerProps {
-    /** The procedure, table and operation a matrix "Explain this" click starts from, and the caller so far. */
-    readonly initial?: Partial<ExplainCaller> & { functionPath: string; operation: RlsOperation; table: string };
-    /** Called on each edit of the user id or the claims. */
-    readonly onCallerChange?: (caller: ExplainCaller) => void;
+    /** The procedure, table and operation a matrix "Explain this" click starts from, and the caller and rows so far. */
+    readonly initial?: Partial<Pick<ExplainDraft, "claims" | "nextRow" | "row" | "userId">> & { functionPath: string; operation: RlsOperation; table: string };
+    /** Called on each edit, with every field as the edit leaves it. */
+    readonly onDraftChange?: (draft: ExplainDraft) => void;
 }
 
 /** What the form shows while its state belongs to a client it no longer has. */
@@ -107,7 +112,7 @@ const Announcement = ({ explanation, running }: { readonly explanation: AccessEx
  * Unlike the probe beside it, nothing runs as the caller: only the policies and any
  * mask() bypass are evaluated, so it needs no loopback-dev gate.
  */
-export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProps = {}): ReactElement => {
+export const AccessExplainer = ({ initial, onDraftChange }: AccessExplainerProps = {}): ReactElement => {
     const client = useStudioClient();
     const t = useT();
     const [functionPath, setFunctionPath] = useState(initial?.functionPath ?? "");
@@ -115,8 +120,8 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
     const [operation, setOperation] = useState<ExplainOperation>(initial?.operation ?? "read");
     const [userId, setUserId] = useState(initial?.userId ?? "");
     const [claimsText, setClaimsText] = useState(initial?.claims ?? "");
-    const [rowText, setRowText] = useState("");
-    const [nextRowText, setNextRowText] = useState("");
+    const [rowText, setRowText] = useState(initial?.row ?? "");
+    const [nextRowText, setNextRowText] = useState(initial?.nextRow ?? "");
     const [running, setRunning] = useState(false);
     const [explanation, setExplanation] = useState<AccessExplanationResult | null>(null);
     const [failure, setFailure] = useState<null | string>(null);
@@ -203,23 +208,20 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
         setRunning(false);
     };
 
-    const onText = (set: (value: string) => void, event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>): void => {
+    const onEdit = (field: keyof ExplainDraft, set: (value: string) => void, value: string): void => {
         invalidate();
-        set(event.target.value);
+        set(value);
+        onDraftChange?.({ claims: claimsText, functionPath, nextRow: nextRowText, operation, row: rowText, table, userId, [field]: value });
     };
+
+    const onText =
+        (field: keyof ExplainDraft, set: (value: string) => void) =>
+        (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>): void => {
+            onEdit(field, set, event.target.value);
+        };
 
     // The alert names the fields it is about; each invalid field points at it.
     const describedBy = (field: ExplainField): string | undefined => (shown.invalid.includes(field) ? fieldId("error") : undefined);
-
-    const onUserId = (event: ChangeEvent<HTMLInputElement>): void => {
-        onText(setUserId, event);
-        onCallerChange?.({ claims: claimsText, userId: event.target.value });
-    };
-
-    const onClaims = (event: ChangeEvent<HTMLTextAreaElement>): void => {
-        onText(setClaimsText, event);
-        onCallerChange?.({ claims: event.target.value, userId });
-    };
 
     return (
         <div className="flex flex-col gap-3" data-testid="lunora-access-explainer">
@@ -230,24 +232,14 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
                         className="font-mono text-xs"
                         data-testid="ae-function"
                         id={fieldId("function")}
-                        onChange={(event) => {
-                            onText(setFunctionPath, event);
-                        }}
+                        onChange={onText("functionPath", setFunctionPath)}
                         placeholder="documents:list"
                         value={functionPath}
                     />
                 </div>
                 <div className="flex flex-col gap-1.5">
                     <Label htmlFor={fieldId("table")}>{t("Table")}</Label>
-                    <Input
-                        className="font-mono text-xs"
-                        data-testid="ae-table"
-                        id={fieldId("table")}
-                        onChange={(event) => {
-                            onText(setTable, event);
-                        }}
-                        value={table}
-                    />
+                    <Input className="font-mono text-xs" data-testid="ae-table" id={fieldId("table")} onChange={onText("table", setTable)} value={table} />
                 </div>
                 <div className="flex flex-col gap-1.5">
                     <Label htmlFor={fieldId("operation")}>{t("Operation")}</Label>
@@ -256,8 +248,13 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
                         data-testid="ae-operation"
                         id={fieldId("operation")}
                         onChange={(event) => {
-                            invalidate();
-                            setOperation(event.target.value as ExplainOperation);
+                            onEdit(
+                                "operation",
+                                (value) => {
+                                    setOperation(value as ExplainOperation);
+                                },
+                                event.target.value,
+                            );
                         }}
                         value={operation}
                     >
@@ -276,7 +273,7 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
                         className="font-mono text-xs"
                         data-testid="ae-user"
                         id={fieldId("user")}
-                        onChange={onUserId}
+                        onChange={onText("userId", setUserId)}
                         placeholder={t("Empty for the anonymous caller")}
                         value={userId}
                     />
@@ -289,7 +286,7 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
                         className="font-mono text-xs"
                         data-testid="ae-claims"
                         id={fieldId("claims")}
-                        onChange={onClaims}
+                        onChange={onText("claims", setClaimsText)}
                         placeholder='{"roles":["admin"]}'
                         value={claimsText}
                     />
@@ -302,9 +299,7 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
                         className="font-mono text-xs"
                         data-testid="ae-row"
                         id={fieldId("row")}
-                        onChange={(event) => {
-                            onText(setRowText, event);
-                        }}
+                        onChange={onText("row", setRowText)}
                         required={operation !== "read"}
                         value={rowText}
                     />
@@ -318,9 +313,7 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
                             className="font-mono text-xs"
                             data-testid="ae-next-row"
                             id={fieldId("next-row")}
-                            onChange={(event) => {
-                                onText(setNextRowText, event);
-                            }}
+                            onChange={onText("nextRow", setNextRowText)}
                             required
                             value={nextRowText}
                         />
@@ -354,4 +347,4 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
     );
 };
 
-export type { AccessExplainerProps, ExplainCaller };
+export type { AccessExplainerProps, ExplainDraft };
