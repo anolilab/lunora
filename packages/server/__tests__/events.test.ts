@@ -132,6 +132,39 @@ describe(createEvents, () => {
         await expect(failure).resolves.toMatchObject({ code: "INVALID_INPUT" });
         expect(scheduler.calls).toStrictEqual([]);
     });
+
+    it("copies a payload the way the scheduler's codec carries it", async () => {
+        expect.assertions(3);
+
+        const scheduler = recordingScheduler();
+        const loose = defineEvents({ anything: v.any() });
+        const failure = Object.assign(new Error("declined"), { code: "card_declined" });
+
+        await createEvents(loose, { anything: ["audit:record"] }, scheduler).emit("anything", { failure, link: new URL("https://example.com/a") });
+
+        const { payload } = scheduler.calls[0]?.[2] as { payload: { failure: Error & { code?: string }; link: unknown } };
+
+        expect(payload.link).toBeInstanceOf(URL);
+        expect(payload.failure).toBeInstanceOf(Error);
+        expect(payload.failure.code).toBe("card_declined");
+    });
+
+    it("refuses a class instance instead of handing listeners a plain copy of it", async () => {
+        expect.assertions(2);
+
+        class Money {
+            public constructor(public readonly cents: number) {}
+        }
+
+        const scheduler = recordingScheduler();
+        const loose = defineEvents({ anything: v.any() });
+        const failure = createEvents(loose, { anything: ["audit:record"] }, scheduler)
+            .emit("anything", { price: new Money(100) })
+            .catch((error: unknown) => error);
+
+        await expect(failure).resolves.toMatchObject({ code: "INVALID_INPUT" });
+        expect(scheduler.calls).toStrictEqual([]);
+    });
 });
 
 describe(defineListener, () => {

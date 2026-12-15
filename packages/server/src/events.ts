@@ -53,6 +53,7 @@
 import { LunoraError } from "@lunora/errors";
 import type { Infer, InferInput, Validator } from "@lunora/values";
 import { isStandardSchema } from "@lunora/values";
+import { decodeWire, encodeWire, isPlainObject } from "@lunora/wire";
 
 import { admitSensitiveArgs, validateArgs } from "./functions";
 import type { ActionCtx as ActionContext, RegisteredInternalAction } from "./types";
@@ -120,6 +121,23 @@ type DefineListener<Context> = <Event extends EventDefinition>(event: Event, con
 interface EventScheduler {
     runAfter: (delayMs: number, target: string, args: Record<string, unknown>) => Promise<string>;
 }
+
+/** Whether `value` holds a function or a symbol, which the wire codec drops from a record without a word. */
+const holdsDroppedValue = (value: unknown): boolean => {
+    if (typeof value === "function" || typeof value === "symbol") {
+        return true;
+    }
+
+    if (Array.isArray(value) || value instanceof Set) {
+        return [...value].some((item) => holdsDroppedValue(item));
+    }
+
+    if (value instanceof Map) {
+        return [...value].some(([key, item]) => holdsDroppedValue(key) || holdsDroppedValue(item));
+    }
+
+    return isPlainObject(value) && Object.values(value).some((item) => holdsDroppedValue(item));
+};
 
 const isEventDefinition = (value: unknown): value is EventDefinition =>
     typeof value === "object" && value !== null && (value as { isLunoraEvent?: unknown }).isLunoraEvent === true;
@@ -198,10 +216,17 @@ const createEvents = (
             // A copy taken now: inside a mutation the scheduler encodes the outbox record at
             // the emit but hands the live call its args after the commit, so a payload the
             // caller changed in between would reach listeners only when no replay was needed.
+            // Copied through the scheduler's own codec, so the listener gets what a job carries:
+            // it refuses a class instance, keeps an Error's fields and a URL, and the walk
+            // refuses the functions it would drop.
             let snapshot: unknown;
 
             try {
-                snapshot = structuredClone(payload);
+                if (holdsDroppedValue(payload)) {
+                    throw new TypeError("a function or symbol is dropped on the way to the job");
+                }
+
+                snapshot = decodeWire(encodeWire(payload));
             } catch (error) {
                 throw new LunoraError(
                     "INVALID_INPUT",
