@@ -38,6 +38,9 @@ interface AssertWranglerOptions {
 
     /** The schema directory, relative to `projectRoot` (usually `"lunora"`). */
     schemaDir: string;
+
+    /** Validate the top level whatever `CLOUDFLARE_ENV` says — see the project validator options. */
+    topLevel?: boolean;
 }
 
 /**
@@ -60,6 +63,7 @@ const assertWranglerSatisfiesSchema = (options: AssertWranglerOptions, warn: (me
         localEnvironment: options.localEnvironment,
         projectRoot: options.projectRoot,
         schemaDir: options.schemaDir,
+        topLevel: options.topLevel,
     });
 
     if (!result.wranglerPath) {

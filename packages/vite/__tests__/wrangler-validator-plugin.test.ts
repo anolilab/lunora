@@ -457,6 +457,22 @@ describe("wrangler-validator-plugin", () => {
             await expect(runHooks(wranglerValidatorPlugin(options, undefined, () => false))).rejects.toThrow("wrangler.cloudflare.jsonc not found");
         });
 
+        it("validates the top level on celld whatever CLOUDFLARE_ENV names", async () => {
+            expect.assertions(2);
+
+            writeSchema(SCHEMA_NO_GLOBAL);
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                JSON.stringify({ ...JSON.parse(WRANGLER_WITHOUT_D1), env: { staging: { durable_objects: { bindings: [] } } } }),
+                "utf8",
+            );
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+
+            // celld boots the top level; the staging block, which drops SHARD, never runs there.
+            await expect(runHooks(wranglerValidatorPlugin(makeOptions(workdir), undefined, () => true))).resolves.toBeUndefined();
+            await expect(runHooks(wranglerValidatorPlugin(makeOptions(workdir), undefined, () => false))).rejects.toThrow(SHARD_SHARDDO);
+        });
+
         it("reads a relative path from Vite's root, as the Cloudflare plugin does, when it is not projectRoot", async () => {
             expect.assertions(1);
 

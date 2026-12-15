@@ -72,6 +72,12 @@ interface WranglerProjectValidationOptions {
     localEnvironment?: string;
     projectRoot: string;
     schemaDir?: string;
+
+    /**
+     * Validate the top level and the base local files whatever `CLOUDFLARE_ENV` says: a celld dev session boots the
+     * project's config there.
+     */
+    topLevel?: boolean;
 }
 
 interface WranglerProjectValidationResult {
@@ -496,6 +502,25 @@ const isProjectConfig = (wranglerPath: string, projectRoot: string): boolean => 
     return projectWranglerPath !== undefined && canonicalPath(wranglerPath) === canonicalPath(projectWranglerPath);
 };
 
+/** The environment the dev worker's local files are read for, and the one whose `env.<name>` block is validated. */
+const selectedEnvironments = (
+    wrangler: WranglerConfig,
+    options: WranglerProjectValidationOptions,
+    runs: boolean,
+): { devEnvironment: string | undefined; environment: string | undefined } => {
+    if (options.topLevel === true) {
+        return { devEnvironment: undefined, environment: undefined };
+    }
+
+    const devEnvironment =
+        options.includeLocalEnv === true ? (options.localEnvironment ?? options.environment ?? activeWranglerEnvironment()) : options.localEnvironment;
+
+    return {
+        devEnvironment,
+        environment: options.environment ?? (devEnvironment !== undefined && declaresEnvironment(wrangler, devEnvironment, runs) ? devEnvironment : undefined),
+    };
+};
+
 /** A `configPath` naming a directory or an unreadable file throws from the read; that is reported, not thrown. */
 const readConfig = (wranglerPath: string): { error?: string; parsed?: WranglerConfig } => {
     try {
@@ -544,12 +569,9 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
     // local files); every other caller keeps the top level unless it names an environment. An ambient CLOUDFLARE_ENV or `--env`
     // naming no `env.<name>` block is not this check's to refuse: the config falls back to the top level, as it did,
     // while the local files keep that name, since wrangler still reads `.dev.vars.<name>` for it.
-    const devEnvironment =
-        options.includeLocalEnv === true ? (options.localEnvironment ?? options.environment ?? activeWranglerEnvironment()) : options.localEnvironment;
     // A dev worker can run another config than the one checked here (`localConfigPath`).
     const runs = options.localConfigPath === undefined || canonicalPath(options.localConfigPath) === canonicalPath(wranglerPath);
-    const environment =
-        options.environment ?? (devEnvironment !== undefined && declaresEnvironment(wrangler, devEnvironment, runs) ? devEnvironment : undefined);
+    const { devEnvironment, environment } = selectedEnvironments(wrangler, options, runs);
 
     // Resolved ONCE for the FS-aware checks below, straight from the raw
     // `wrangler` — kept independent of `validateWranglerConfig`'s own

@@ -2783,6 +2783,7 @@ interface AssertWranglerOptions {
     localEnvironment?: string;
     projectRoot: string;
     schemaDir: string;
+    topLevel?: boolean;
 }
 ```
 
@@ -3709,6 +3710,7 @@ interface WranglerProjectValidationOptions {
     localEnvironment?: string;
     projectRoot: string;
     schemaDir?: string;
+    topLevel?: boolean;
 }
 ```
 
