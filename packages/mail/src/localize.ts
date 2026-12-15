@@ -285,12 +285,13 @@ const negotiateLocale = (acceptLanguage: string | null | undefined, locales: Rea
         .map((entry, index) => {
             const [tag = "", ...parameters] = entry.trim().split(";");
             const quality = parameters.map((parameter) => parameter.trim()).find((parameter) => QUALITY_PARAMETER.test(parameter));
-            // A weight that is not a valid qvalue ranks nothing rather than everything.
-            const weight = quality === undefined ? "1" : (QUALITY.exec(quality)?.groups?.["q"] ?? "0");
+            const weight = quality === undefined ? "1" : QUALITY.exec(quality)?.groups?.["q"];
 
-            return { index, q: Number(weight), tag: tag.trim() };
+            return { index, q: weight === undefined ? undefined : Number(weight), tag: tag.trim() };
         })
-        .filter(({ tag }) => tag !== "" && tag !== "*");
+        // An entry whose weight is not a valid qvalue is dropped: it neither ranks nor refuses a language, so a
+        // malformed `de;q=abc` cannot veto the `de` fallback of a valid `de-AT`.
+        .filter((entry): entry is { index: number; q: number; tag: string } => entry.q !== undefined && entry.tag !== "" && entry.tag !== "*");
     const rejected = new Set(entries.filter(({ q }) => q === 0).map(({ tag }) => normalizeTag(tag)));
     const ranked = entries
         .filter(({ q }) => q > 0)

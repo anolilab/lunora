@@ -299,13 +299,16 @@ describe(negotiateLocale, () => {
         expect(negotiateLocale("de;q=0, en;q=0.2", ["de", "en"])).toBe("en");
     });
 
-    it("reads the weight case-insensitively and ranks an invalid one last", () => {
-        expect.assertions(4);
+    it("reads the weight case-insensitively and ignores an invalid one", () => {
+        expect.assertions(6);
 
         expect(negotiateLocale("de;Q=0, en;q=0.8", ["de", "en"])).toBe("en");
         expect(negotiateLocale("de;Q=0.3, en;q=0.8", ["de", "en"])).toBe("en");
         expect(negotiateLocale("de;q=2, en;q=0.8", ["de", "en"])).toBe("en");
         expect(negotiateLocale("de;q=abc, en;q=0.1", ["de", "en"])).toBe("en");
+        // A malformed weight is no refusal, so it does not block the valid de-AT's fallback to de.
+        expect(negotiateLocale("de-AT, de;q=abc, en;q=0.8", ["de", "en"])).toBe("de-AT");
+        expect(negotiateLocale("de-AT, de;q=0, en;q=0.8", ["de", "en"])).toBe("en");
     });
 
     it("matches a long tag by its leading subtags", () => {
