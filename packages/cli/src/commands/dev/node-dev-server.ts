@@ -32,6 +32,7 @@ import type { FSWatcher } from "node:fs";
 import { existsSync, readFileSync, realpathSync, statSync, watch } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
+import type { DevServerDevVariables } from "@lunora/config";
 import {
     activeWranglerEnvironment,
     readDevServerState,
@@ -548,9 +549,14 @@ const startNodeDevWorker = async (inputs: NodeDevWorkerInputs): Promise<NodeDevW
     let hyperdriveWarned = false;
     // The prepared version's Hyperdrive bindings that reach a database off this machine, as `lunora pull` reads them.
     let preparedExternalSql: string[] = [];
+    // The dev-vars file the prepared version loaded, so `pull` sends its token from there, not from the file the
+    // `CLOUDFLARE_ENV` of the shell it runs in picks.
+    let preparedDevVariables: DevServerDevVariables | undefined;
     // `undefined` clears it: `pull` refuses a session that does not say, which covers a version being swapped in.
     const recordExternalSql = (externalSql: string[] | undefined): void => {
-        updateDevServerState(projectRoot, { externalSql }, { expectedPid: process.pid });
+        updateDevServerState(projectRoot, externalSql === undefined ? { externalSql } : { devVariables: preparedDevVariables, externalSql }, {
+            expectedPid: process.pid,
+        });
     };
     // Whether this session's record no longer vouches for the version serving now; `false` when the write did not land.
     const withdrawExternalSql = (): boolean => {
@@ -570,6 +576,10 @@ const startNodeDevWorker = async (inputs: NodeDevWorkerInputs): Promise<NodeDevW
         const url = source["DATABASE_URL"];
 
         preparedExternalSql = url === undefined || url === "" || isLocalConnectionString(url) ? [] : current.hyperdrive.map((name) => `${name} (Hyperdrive)`);
+        preparedDevVariables = {
+            directory: dirname(current.configPath),
+            ...(current.environment === undefined ? {} : { environment: current.environment }),
+        };
 
         if (current.hyperdrive.length > 0 && (url === undefined || url === "")) {
             if (!hyperdriveWarned) {

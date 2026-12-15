@@ -670,6 +670,24 @@ export default crons;
         }
     });
 
+    it("records the dev-vars file its worker loads, so pull reads the token there whatever its own shell selects", async () => {
+        expect.assertions(1);
+
+        writeFixture(workdir, {
+            env: { staging: { durable_objects: { bindings: [{ class_name: "ShardDO", name: "SHARD" }] } } },
+        });
+        vi.stubEnv("CLOUDFLARE_ENV", "staging");
+
+        const dev = await startDev(workdir);
+
+        try {
+            expect(readDevServerState(workdir)?.devVariables).toStrictEqual({ directory: workdir, environment: "staging" });
+        } finally {
+            await dev.stop();
+            vi.unstubAllEnvs();
+        }
+    });
+
     it("records the external SQL of the version a reload serves, not the one it started with", async () => {
         expect.assertions(2);
 
