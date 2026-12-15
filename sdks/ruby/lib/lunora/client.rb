@@ -2048,8 +2048,8 @@ module Lunora
 
     def send_owed_leave(topic, attachment)
       generation = attachment.generation
-      owed = @mutex.synchronize do
-        next false unless @owed_whisper_leaves.include?(topic) && @attach_generation == generation
+      state = @mutex.synchronize do
+        next nil unless @owed_whisper_leaves.include?(topic) && @attach_generation == generation
 
         @owed_whisper_leaves.delete(topic)
         state = @whisper_memberships[topic]
@@ -2057,12 +2057,35 @@ module Lunora
         # Unknown again, so the topic's writer sends the leave, or the join a listener added since
         # asks for, in order with every other membership frame of the topic.
         state.joined = nil
-        true
+        state
       end
-      # Straight to the socket: through @send it would queue behind itself.
-      sync_whisper_topic(topic, generation, via: attachment.sender) if owed
+      return if state.nil?
+
+      sent = false
+      begin
+        # Straight to the socket: through @send it would queue behind itself.
+        sync_whisper_topic(topic, generation, via: attachment.sender)
+        sent = true
+      ensure
+        reowe_unsent_leave(topic, state, generation) unless sent
+      end
     rescue StandardError
       nil
+    end
+
+    # Owe +topic+'s leave again when its write unwound past +send_whisper_membership+'s rescue (an
+    # Interrupt, a Thread#raise), which then never recorded it: unless the socket was replaced, a
+    # listener joined the topic since, or another writer has sent its membership frame.
+    def reowe_unsent_leave(topic, state, generation)
+      @mutex.synchronize do
+        next unless @attach_generation == generation && !@whispers.key?(topic)
+
+        current = @whisper_memberships[topic]
+        # The unwound writer has released the topic, dropping the record its unknown state left.
+        next unless current.nil? || (current.equal?(state) && current.joined.nil?)
+
+        @owed_whisper_leaves << topic
+      end
     end
 
     # Ends a writer's turn and returns the attach generation now. Runs with the lock held.

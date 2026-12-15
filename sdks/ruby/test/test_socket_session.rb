@@ -1054,6 +1054,26 @@ class TestSocketSession < Minitest::Test
     assert_nil client.next_subscription_retry_at
   end
 
+  def test_an_owed_leave_interrupted_at_its_retry_deadline_is_sent_at_the_next
+    written = []
+    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
+    interrupt = true
+    client = owing_client(written, on_write: lambda do |_owner, frame|
+      next unless interrupt && frame["type"] == "whisper_unsubscribe"
+
+      interrupt = false
+      raise interrupted
+    end)
+
+    assert_raises(interrupted) { client.retry_due_subscriptions(client.next_subscription_retry_at) }
+    second = client.next_subscription_retry_at
+    refute_nil second, "the interrupted leave is still owed"
+    client.retry_due_subscriptions(second)
+
+    assert_equal [Lunora.build_whisper_unsubscribe_frame("cursors")] * 2, written
+    assert_nil client.next_subscription_retry_at
+  end
+
   def test_a_replacement_socket_gets_its_own_owed_frame_deadline
     client = Lunora::Client.new("https://app.example")
     client.attach_socket(->(_frame) {})
