@@ -90,6 +90,32 @@ await createMailer({ apiKey: env.RESEND_API_KEY as string, from: env.MAIL_FROM a
 });
 ```
 
+### In the recipient's language
+
+`sendEmail` / `queueEmail` render a localized template when you pass `template` (its name and variables) instead of `subject` + `html`/`text`, and `locale` picks the language:
+
+```ts
+await ctx.scheduler.runAfter(0, internal.mail.sendEmail, {
+    locale: user.locale, // "de-AT" falls back to "de", then the template's default
+    template: { name: "verifyEmail", vars: { url } },
+    to: user.email,
+});
+```
+
+The copied `lunora/mail/index.ts` starts with the auth emails (`createAuthEmails()` from `@lunora/mail`, English and German). Add your own with `defineEmailTemplate` and give each a branch in `templateArgs`, so a misspelled name or a missing variable is a type error at the call site:
+
+```ts
+const welcome = defineEmailTemplate({
+    messages: {
+        de: { body: "Hallo {name}.", subject: "Willkommen" },
+        en: { body: "Hi {name}.", subject: "Welcome" },
+    },
+    render: (variables: { name: string }, { t }) => ({ subject: t("subject"), text: t("body", variables) }),
+});
+```
+
+Every catalog must carry every key of the default one (a type error otherwise); `welcome.withMessages({ fr: { subject: "Bienvenue" } })` adds a partial catalog whose gaps fall back to the default locale when the mail is rendered.
+
 ## Queueing (optional)
 
 `queueEmail` decouples the send from the request by pushing it onto a Cloudflare Queue. To enable it:

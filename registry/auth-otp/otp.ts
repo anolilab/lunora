@@ -42,7 +42,7 @@
  */
 import { isDevEnvironment } from "@lunora/auth";
 import { emailOTP } from "@lunora/auth/plugins";
-import { createMailerFromEnv } from "@lunora/mail";
+import { createAuthEmails, createMailerFromEnv, negotiateLocale } from "@lunora/mail";
 
 /** The env bindings this plugin reads. `MAIL_FROM` is the sender; the rest selects the transport. */
 export interface EmailOtpEnv {
@@ -65,7 +65,7 @@ export interface EmailOtpEnv {
  * `SEND_EMAIL` binding exists, so a Resend-only deploy still falls back to
  * `RESEND_API_KEY` instead of throwing inside `cloudflareSend`.
  */
-const sendPluginEmail = async (env: EmailOtpEnv, message: { subject: string; text: string; to: string }): Promise<void> => {
+const sendPluginEmail = async (env: EmailOtpEnv, message: { html?: string; subject: string; text?: string; to: string }): Promise<void> => {
     const fullEnv = env as unknown as Record<string, unknown>;
 
     if (typeof fullEnv["MAIL_FROM"] !== "string") {
@@ -77,7 +77,7 @@ const sendPluginEmail = async (env: EmailOtpEnv, message: { subject: string; tex
 
         // Dev only — surface the OTP so the flow still works. Run `lunora add email`.
         // eslint-disable-next-line no-console -- dev fallback: surface the OTP when no mailer is set up
-        console.log(`[auth] email → ${message.to}: ${message.subject}\n${message.text}`);
+        console.log(`[auth] email → ${message.to}: ${message.subject}\n${message.text ?? message.html ?? ""}`);
 
         return;
     }
@@ -97,13 +97,22 @@ const sendPluginEmail = async (env: EmailOtpEnv, message: { subject: string; tex
 };
 
 /**
+ * The one-time code email, in English and German, picked by the browser's
+ * `Accept-Language`. Swap in the `auth-emails` item's `createStyledAuthEmails()`
+ * for HTML mail, or pass `localizations` to reword it or add a language.
+ */
+const { otp: email } = createAuthEmails();
+
+/**
  * Build the email-OTP plugin. The `sendVerificationOTP` callback emails the
  * generated code through `@lunora/mail`; in dev it surfaces in the studio Mail
  * tab.
  */
 export const emailOtpPlugin = (env: EmailOtpEnv): ReturnType<typeof emailOTP> =>
     emailOTP({
-        sendVerificationOTP: async ({ email, otp }: { email: string; otp: string }): Promise<void> => {
-            await sendPluginEmail(env, { subject: "Your verification code", text: `Your code: ${otp}`, to: email });
+        sendVerificationOTP: async ({ email: to, otp }: { email: string; otp: string }, ctx?: { headers?: Headers }): Promise<void> => {
+            const { subject, text } = await email.render({ code: otp }, { locale: negotiateLocale(ctx?.headers?.get("accept-language"), email.locales) });
+
+            await sendPluginEmail(env, { subject, text, to });
         },
     });
