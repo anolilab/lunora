@@ -147,6 +147,25 @@ describe("devStatePlugin", () => {
         silent.close();
     });
 
+    it("records the SQL as unknown when the worker's config changed between startup and listening", () => {
+        expect.assertions(1);
+
+        const readings = [["DB (D1)"], []];
+        const mock = createMockServer();
+
+        configure(
+            devStatePlugin(options(workdir), () => {
+                return { devVariablesDirectory: workdir, externalSql: readings.shift() };
+            }),
+            mock.server,
+        );
+        mock.server.printUrls();
+
+        expect(readDevServerState(workdir)?.externalSql).toBeUndefined();
+
+        mock.close();
+    });
+
     it("records where its worker loads its dev vars, under the environment the Vite mode selects", () => {
         expect.assertions(2);
 

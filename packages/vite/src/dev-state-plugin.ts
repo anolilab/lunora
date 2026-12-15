@@ -138,6 +138,15 @@ const devStatePlugin = (options: ResolvedLunoraPluginOptions, worker?: SessionWo
         apply: "serve",
         configureServer(server: ViteDevServer) {
             const root = options.projectRoot;
+            // The Cloudflare plugin loaded the worker's config while Vite resolved its own, before this hook; the record
+            // is taken once the server listens. A config edited in between would describe bindings the worker did not
+            // load, so a reading that differs from this one is recorded as unknown.
+            const startupSql = workerFields(server, worker).externalSql;
+            const sessionFields = (): Pick<DevServerState, "devVariables" | "externalSql"> => {
+                const { externalSql, ...fields } = workerFields(server, worker);
+
+                return externalSql === undefined || externalSql.join("\n") !== startupSql?.join("\n") ? fields : { ...fields, externalSql };
+            };
 
             const record = (): void => {
                 if (recorded) {
@@ -161,7 +170,7 @@ const devStatePlugin = (options: ResolvedLunoraPluginOptions, worker?: SessionWo
                     root,
                     {
                         background: process.env[DEV_DAEMON_ENV] === "1",
-                        ...workerFields(server, worker),
+                        ...sessionFields(),
                         // Lets the background launcher recognise this record as its own server's.
                         ...(Number.isInteger(launcherPid) && launcherPid > 0 ? { launcherPid } : {}),
                         logFile: process.env[DEV_LOG_FILE_ENV],
