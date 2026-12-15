@@ -8,9 +8,10 @@
  */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
+import { DEV_STATE_DIR } from "@lunora/config/cli";
 import { join } from "@visulima/path";
 
-const PULLED_SNAPSHOT_FILE: string = join(".lunora", "pulled-snapshot.json");
+const PULLED_SNAPSHOT_FILE: string = join(DEV_STATE_DIR, "pulled-snapshot.json");
 
 interface PulledSnapshot {
     /** The environment the user named with `--from`. */
@@ -23,7 +24,7 @@ interface PulledSnapshot {
 }
 
 const writePulledSnapshot = (cwd: string, snapshot: PulledSnapshot): void => {
-    mkdirSync(join(cwd, ".lunora"), { recursive: true });
+    mkdirSync(join(cwd, DEV_STATE_DIR), { recursive: true });
     writeFileSync(join(cwd, PULLED_SNAPSHOT_FILE), `${JSON.stringify(snapshot, undefined, 4)}\n`, "utf8");
 };
 
