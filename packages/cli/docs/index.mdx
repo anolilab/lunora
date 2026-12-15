@@ -1958,7 +1958,8 @@ local worker as `lunora import --mode replace`. That decides what you get:
   or section `pull` did not ask for is refused before anything is written.
 - **Each pulled table ends up holding exactly the snapshot's rows**; a table with
   no rows in the snapshot is left alone. Run `lunora reset` first for an exact
-  copy. Replacing local rows asks first; without a TTY it needs `--yes`.
+  copy. Replacing local rows asks first; without a TTY it needs `--yes`. One
+  `pull` runs per project at a time; a second is refused while the first runs.
 - **Only into a session whose SQL is on this machine.** `.global()` tables are
   written to D1 or behind Hyperdrive, so `pull` refuses while the running session
   reaches a remote D1 or Hyperdrive binding (`--remote`, or `remote: true` without

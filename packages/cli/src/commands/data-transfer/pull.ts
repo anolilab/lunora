@@ -26,6 +26,7 @@ import { Project } from "ts-morph";
 
 import { isLoopbackTarget, readDevVariablesToken, resolveAdminBearer } from "../../util/admin-token";
 import { normalizeAdminBaseUrl, resolveAdminBaseUrl } from "../../util/admin-url";
+import { acquirePidLock } from "../../util/checkout-lock";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { CommandResult, OutputFormat } from "../../util/output-format";
@@ -401,6 +402,91 @@ const unusableFlag = (options: PullCommandOptions): string | undefined => {
     return undefined;
 };
 
+/** Copy the `from` snapshot of `tables` into the local dev server at `target`, through a temp file that does not outlive the run. */
+const copySnapshot = async (
+    options: PullCommandOptions,
+    { from, source, tables, target, targetToken }: { from: string; source: Source; tables: string; target: string; targetToken: string },
+): Promise<CommandResult<PullCommandData>> => {
+    const { cwd, logger } = options;
+
+    logger.warn(`pull: reading ${from} (${source.baseUrl}) — read-only; nothing is written to the deployed worker`);
+
+    const directory = mkdtempSync(join(tmpdir(), "lunora-pull-"));
+    const snapshot = join(directory, "snapshot.ndjson");
+    // The snapshot is a full copy of the environment's rows; it must not outlive the run, and a `finally` does not
+    // run when the process is interrupted.
+    const removeSnapshot = (): void => {
+        rmSync(directory, { force: true, recursive: true });
+    };
+    const disarm = guardCleanup(removeSnapshot);
+
+    try {
+        const exported = await exportSnapshot(options, { from, snapshot, source, tables });
+
+        if ("code" in exported) {
+            return exported;
+        }
+
+        logger.info(`pull: replacing the local rows of the pulled tables at ${target} with the ${from} snapshot`);
+
+        const record = { from, pulledAt: new Date().toISOString(), rows: exported.rows, source: source.baseUrl };
+        const pulled = tables
+            .split(",")
+            .map((table) => table.trim())
+            .filter((table) => table !== "");
+        // The tables the import writes: the replace leaves a requested table the snapshot has no rows of as it was.
+        let written: string[] = [];
+
+        const imported = await runImportCommand({
+            confirm: options.confirm,
+            cwd,
+            dryRun: options.dryRun,
+            fetchImpl: options.fetchImpl,
+            file: snapshot,
+            format: options.format,
+            logger,
+            mode: "replace",
+            // Batches land one by one, so a failed or interrupted import can leave part of the snapshot behind.
+            // The record is read again at each write, not once up front: another pull from this source may have marked
+            // tables while this one planned and asked.
+            onWriteStart: (writing) => {
+                written = writing;
+                writePulledSnapshot(cwd, { ...record, incomplete: [...unrepairedTables(cwd, source.baseUrl, written), ...written] });
+            },
+            token: targetToken,
+            url: target,
+            yes: options.yes,
+        });
+
+        if (imported.code !== 0) {
+            return { code: imported.code, error: imported.error ?? "pull: writing the local dev server failed" };
+        }
+
+        const plan = imported.data?.summary.plan;
+        const data: PullCommandData = {
+            dryRun: options.dryRun === true,
+            from,
+            ...(plan === undefined ? {} : { plan }),
+            rows: exported.rows,
+            source: source.baseUrl,
+            target,
+        };
+
+        if (options.dryRun !== true) {
+            reportUnwritten(logger, from, pulled, written);
+
+            // Only the tables this pull wrote are repaired by it; any other an earlier pull left incomplete stays marked.
+            writePulledSnapshot(cwd, { ...record, incomplete: unrepairedTables(cwd, source.baseUrl, written) });
+            logger.success(`pull: the pulled tables now hold a snapshot of ${from} (${String(exported.rows)} rows)`);
+        }
+
+        return { code: 0, data };
+    } finally {
+        removeSnapshot();
+        disarm();
+    }
+};
+
 const runPullCommand = async (options: PullCommandOptions): Promise<CommandResult<PullCommandData>> => {
     const { cwd, logger } = options;
     const from = options.from?.trim();
@@ -457,81 +543,18 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
         );
     }
 
-    logger.warn(`pull: reading ${from} (${source.baseUrl}) — read-only; nothing is written to the deployed worker`);
+    // One pull at a time per project: two that replace the same table share its incomplete mark, and the one that
+    // finishes first would clear it while the other is still writing.
+    const lock = acquirePidLock(join(cwd, ".lunora", "pull.lock"), "`lunora pull`");
 
-    const directory = mkdtempSync(join(tmpdir(), "lunora-pull-"));
-    const snapshot = join(directory, "snapshot.ndjson");
-    // The snapshot is a full copy of the environment's rows; it must not outlive the run, and a `finally` does not
-    // run when the process is interrupted.
-    const removeSnapshot = (): void => {
-        rmSync(directory, { force: true, recursive: true });
-    };
-    const disarm = guardCleanup(removeSnapshot);
+    if (lock.error !== undefined) {
+        return fail(logger, EXIT_CODE.USAGE, `pull: ${lock.error}`);
+    }
 
     try {
-        const exported = await exportSnapshot(options, { from, snapshot, source, tables: selected.tables });
-
-        if ("code" in exported) {
-            return exported;
-        }
-
-        logger.info(`pull: replacing the local rows of the pulled tables at ${target} with the ${from} snapshot`);
-
-        const record = { from, pulledAt: new Date().toISOString(), rows: exported.rows, source: source.baseUrl };
-        const pulled = selected.tables
-            .split(",")
-            .map((table) => table.trim())
-            .filter((table) => table !== "");
-        // The tables the import writes: the replace leaves a requested table the snapshot has no rows of as it was.
-        let written: string[] = [];
-
-        const imported = await runImportCommand({
-            confirm: options.confirm,
-            cwd,
-            dryRun: options.dryRun,
-            fetchImpl: options.fetchImpl,
-            file: snapshot,
-            format: options.format,
-            logger,
-            mode: "replace",
-            // Batches land one by one, so a failed or interrupted import can leave part of the snapshot behind.
-            // The record is read again at each write, not once up front: another pull from this source may have marked
-            // tables while this one planned and asked.
-            onWriteStart: (tables) => {
-                written = tables;
-                writePulledSnapshot(cwd, { ...record, incomplete: [...unrepairedTables(cwd, source.baseUrl, written), ...written] });
-            },
-            token: targetToken,
-            url: target,
-            yes: options.yes,
-        });
-
-        if (imported.code !== 0) {
-            return { code: imported.code, error: imported.error ?? "pull: writing the local dev server failed" };
-        }
-
-        const plan = imported.data?.summary.plan;
-        const data: PullCommandData = {
-            dryRun: options.dryRun === true,
-            from,
-            ...(plan === undefined ? {} : { plan }),
-            rows: exported.rows,
-            source: source.baseUrl,
-            target,
-        };
-
-        if (options.dryRun !== true) {
-            reportUnwritten(logger, from, pulled, written);
-
-            // Only the tables this pull wrote are repaired by it; any other an earlier pull left incomplete stays marked.
-            writePulledSnapshot(cwd, { ...record, incomplete: unrepairedTables(cwd, source.baseUrl, written) });
-            logger.success(`pull: the pulled tables now hold a snapshot of ${from} (${String(exported.rows)} rows)`);
-        }
-
-        return { code: 0, data };
+        return await copySnapshot(options, { from, source, tables: selected.tables, target, targetToken });
     } finally {
-        removeSnapshot();
-        disarm();
+        lock.release();
     }
 };
 

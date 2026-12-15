@@ -219,6 +219,31 @@ describe("lunora pull", () => {
         expect(lines.join("\n")).toMatch(/--from <env>/u);
     });
 
+    it("refuses while another pull runs in this project, and releases its own lock when done", async () => {
+        expect.assertions(4);
+
+        link(cwd, { workerUrl: DEPLOYED });
+
+        const lockPath = join(cwd, ".lunora", "pull.lock");
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { lines, logger } = capture();
+
+        // Held by a live process: this one.
+        writeFileSync(lockPath, String(process.pid), "utf8");
+
+        const refused = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
+
+        expect(refused.code).toBe(EXIT_CODE.USAGE);
+        expect(workers.seen).toHaveLength(0);
+
+        rmSync(lockPath);
+
+        const pulled = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
+
+        expect(pulled.code, lines.join("\n")).toBe(0);
+        expect(existsSync(lockPath)).toBe(false);
+    });
+
     it("refuses the production worker pulled under another environment's name", async () => {
         expect.assertions(2);
 
