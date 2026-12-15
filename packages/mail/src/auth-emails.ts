@@ -102,11 +102,15 @@ type AuthEmailLocalizations = Readonly<Record<string, Partial<AuthEmailLocalizat
 /**
  * The strings of one auth email (its keys share a prefix), so a table that translates only, say,
  * verification does not offer its language for the reset mail, where it would outrank a language
- * that translates it.
+ * that translates it. `*Action` is a styled button label the plain text never shows, so it is left
+ * out for the same reason.
  */
 const ownStrings = (localizations: AuthEmailLocalizations, prefix: string): AuthEmailLocalizations =>
     Object.fromEntries(
-        Object.entries(localizations).map(([tag, table]) => [tag, Object.fromEntries(Object.entries(table).filter(([key]) => key.startsWith(prefix)))]),
+        Object.entries(localizations).map(([tag, table]) => [
+            tag,
+            Object.fromEntries(Object.entries(table).filter(([key]) => key.startsWith(prefix) && !key.endsWith("Action"))),
+        ]),
     );
 
 /** The plain-text layout: what the styled templates show, in reading order. The URL is printed bare because it is the only way a text part carries a link. */

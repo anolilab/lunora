@@ -125,6 +125,15 @@ describe("app localizations per auth email", () => {
             [emails.resetPassword, emails.otp, emails.magicLink, emails.organizationInvitation].map(({ locales }) => negotiateLocale("fr, de;q=0.8", locales)),
         ).toStrictEqual(["de", "de", "de", "de"]);
     });
+
+    it("does not offer a language for a button label the plain text never shows", async () => {
+        expect.assertions(2);
+
+        const emails = createAuthEmails({ localizations: { fr: { invitationAction: "Accepter", resetPasswordAction: "Réinitialiser" } } });
+
+        expect(negotiateLocale("fr, de;q=0.8", emails.resetPassword.locales)).toBe("de");
+        expect(negotiateLocale("fr, de;q=0.8", emails.organizationInvitation.locales)).toBe("de");
+    });
 });
 
 const capture = (): { sent: SendPayload[]; transport: MailTransport } => {
