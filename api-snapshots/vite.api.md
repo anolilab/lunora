@@ -239,7 +239,7 @@ const devStatePlugin: (options: ResolvedLunoraPluginOptions) => Plugin;
 
 ```ts
 const devVariablesPlugin: (options: ResolvedLunoraPluginOptions, { configPath, withheld }?: {
-    configPath?: string;
+    configPath?: () => string | undefined;
     withheld?: () => ReadonlyArray<string>;
 }) => Plugin;
 ```
