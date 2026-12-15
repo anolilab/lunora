@@ -46,6 +46,19 @@ describe("built-in auth email tables", () => {
         }).toThrow(TypeError);
         await expect(createAuthEmails().verifyEmail.render({ url: "https://x.dev/v" })).resolves.toStrictEqual(before);
     });
+
+    it("are typed read-only, so an in-place edit is a type error rather than a runtime throw", () => {
+        expect.assertions(2);
+
+        expect(() => {
+            // @ts-expect-error -- the default table is frozen
+            DEFAULT_AUTH_EMAIL_LOCALIZATION.verifyEmailSubject = "Hacked";
+        }).toThrow(TypeError);
+        expect(() => {
+            // @ts-expect-error -- each built-in table is frozen
+            BUILT_IN_AUTH_EMAIL_LOCALIZATIONS.de.verifyEmailSubject = "Gehackt";
+        }).toThrow(TypeError);
+    });
 });
 
 describe(createAuthEmails, () => {

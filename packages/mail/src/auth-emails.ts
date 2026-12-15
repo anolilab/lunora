@@ -38,7 +38,7 @@ interface AuthEmailLocalization {
 
 // Frozen, like the other built-in tables: every template reads these objects, so an in-place edit would change mail
 // it was not meant for. `localizations` and `withMessages()` are the scoped ways to override a string.
-const DEFAULT_AUTH_EMAIL_LOCALIZATION: AuthEmailLocalization = Object.freeze({
+const DEFAULT_AUTH_EMAIL_LOCALIZATION: Readonly<AuthEmailLocalization> = Object.freeze({
     invitationAction: "Accept invitation",
     invitationBody: "You've been invited to join {organization}.",
     invitationBodyFromInviter: "{inviter} invited you to join {organization}.",
@@ -69,7 +69,7 @@ const DEFAULT_AUTH_EMAIL_LOCALIZATION: AuthEmailLocalization = Object.freeze({
  * a language by adding a full table here; the parity test fails until it has
  * every key and the same `{placeholder}` tokens.
  */
-const BUILT_IN_AUTH_EMAIL_LOCALIZATIONS: Readonly<Record<"de" | "en", AuthEmailLocalization>> = Object.freeze({
+const BUILT_IN_AUTH_EMAIL_LOCALIZATIONS: Readonly<Record<"de" | "en", Readonly<AuthEmailLocalization>>> = Object.freeze({
     de: DE_AUTH_EMAIL_LOCALIZATION,
     en: DEFAULT_AUTH_EMAIL_LOCALIZATION,
 });
