@@ -324,19 +324,18 @@ describe("overlay docs client script", () => {
         expect(send).not.toHaveBeenCalled();
     });
 
-    it("forwards the catalog code of a branded LunoraError and of a server verdict", () => {
-        expect.assertions(3);
+    it.each([
+        ["a branded LunoraError", "@lunora/errors/LunoraError"],
+        ["a server verdict", "lunora.serverVerdict"],
+    ])("forwards the catalog code of %s", (_label, brand) => {
+        expect.assertions(2);
 
         const { consoleStub, send } = runClient();
-        const brand = (key: string): Error =>
-            Object.defineProperty(Object.assign(new Error("Not Found"), { code: "NOT_FOUND" }), Symbol.for(key), { value: true });
 
-        consoleStub.error(brand("@lunora/errors/LunoraError"));
-        consoleStub.error(brand("lunora.serverVerdict"));
+        consoleStub.error(Object.defineProperty(Object.assign(new Error("Not Found"), { code: "NOT_FOUND" }), Symbol.for(brand), { value: true }));
 
-        expect(send).toHaveBeenCalledTimes(2);
-        expect(send).toHaveBeenNthCalledWith(1, OVERLAY_DOCS_EVENT, expect.objectContaining({ code: "NOT_FOUND" }));
-        expect(send).toHaveBeenNthCalledWith(2, OVERLAY_DOCS_EVENT, expect.objectContaining({ code: "NOT_FOUND" }));
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(send).toHaveBeenCalledWith(OVERLAY_DOCS_EVENT, expect.objectContaining({ code: "NOT_FOUND" }));
     });
 });
 
