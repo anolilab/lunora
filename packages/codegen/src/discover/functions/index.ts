@@ -2,7 +2,7 @@ import { join } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
 import type { CallExpression, Expression, ObjectLiteralElementLike, ObjectLiteralExpression, Project, SourceFile, VariableStatement } from "ts-morph";
-import { Node } from "ts-morph";
+import { Node, VariableDeclarationKind } from "ts-morph";
 
 import declaredOutputWins from "../../declared-output";
 import type { ExposeCacheIR, FunctionIR, ValidatorIR } from "../../ir";
@@ -180,6 +180,26 @@ const catalogEntryOf = (shape: ObjectLiteralExpression, event: string, visiting:
     return entry;
 };
 
+/**
+ * The `events.<name>` access a listener's event argument is, following an identifier through the
+ * `const` it is bound to: a `const` holds the access it was initialised with, so its event and
+ * payload are that access's. A `let` may be reassigned and is not followed.
+ */
+const eventAccessOf = (argument: Node | undefined): Node | undefined => {
+    let node = argument;
+
+    for (let hop = 0; node !== undefined && Node.isIdentifier(node) && hop < 8; hop += 1) {
+        const declaration = node.getSymbol()?.getValueDeclaration();
+
+        node =
+            Node.isVariableDeclaration(declaration) && declaration.getVariableStatement()?.getDeclarationKind() === VariableDeclarationKind.Const
+                ? declaration.getInitializer()
+                : undefined;
+    }
+
+    return node;
+};
+
 /** Whether any node of `validator` stands for source codegen could not model. */
 const holdsOpaqueValidator = (validator: ValidatorIR): boolean => {
     if (validator.sourceText !== undefined || validator.unresolvedShape === true) {
@@ -207,7 +227,8 @@ const holdsOpaqueValidator = (validator: ValidatorIR): boolean => {
 const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: string): ValidatorIR => {
     const argument = call.getArguments()[0];
     const unread: ValidatorIR = { kind: "any", sensitive: true, sourceText: argument?.getText() ?? "payload" };
-    const catalog = Node.isPropertyAccessExpression(argument) || Node.isElementAccessExpression(argument) ? argument.getExpression() : undefined;
+    const access = eventAccessOf(argument);
+    const catalog = Node.isPropertyAccessExpression(access) || Node.isElementAccessExpression(access) ? access.getExpression() : undefined;
     const symbol = catalog?.getSymbol();
     const catalogCall = catalogCallOf((symbol?.isAlias() ? symbol.getAliasedSymbol() : symbol)?.getDeclarations()[0]);
 

@@ -584,7 +584,7 @@ describe("app-events fixture", () => {
         expect(generate(workdir).internal).toContain('onPaid: FunctionReference<"action", { payload: {} & { orderId: string; } }, void>');
     }, 300_000);
 
-    it("masks the payload of a listener whose event it reaches through a const", () => {
+    it("types the payload of a listener whose event it reaches through a const", () => {
         expect.assertions(1);
 
         const workdir = freshWorkdir();
@@ -602,7 +602,7 @@ describe("app-events fixture", () => {
             ].join("\n"),
         );
 
-        expect(generate(workdir).functions).toMatch(/"aliased:viaAlias": \{ \.\.\.lunora_aliased_\d+\.viaAlias, sensitiveArgs: \["payload"\] \}/u);
+        expect(generate(workdir).internal).toContain('viaAlias: FunctionReference<"action", { payload: { name: string; userId: Id<"users"> } }, void>;');
     }, 300_000);
 
     it("wires a listener whose event comes from a const copy of the wired catalog", () => {
