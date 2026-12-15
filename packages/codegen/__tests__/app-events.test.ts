@@ -196,6 +196,21 @@ describe("app-events fixture", () => {
         expect(generate(workdir).shard).toMatch(/\{"userSignedUp":\["welcome:auditSignUp","welcome:(?:greet|sendWelcome)"\]\}/u);
     }, 300_000);
 
+    it("schedules a listener re-exported from another module once", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "relay.ts"),
+            ['import * as welcome from "./welcome.js";', "", "export const { sendWelcome } = welcome;", ""].join("\n"),
+        );
+
+        expect(generate(workdir).shard).toMatch(
+            /\{"userSignedUp":\["(?:relay:sendWelcome","welcome:auditSignUp|welcome:auditSignUp","welcome:sendWelcome)"\]\}/u,
+        );
+    }, 300_000);
+
     it("marks a listener's sensitive payload for redaction", () => {
         expect.assertions(1);
 

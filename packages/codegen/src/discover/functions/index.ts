@@ -514,8 +514,19 @@ const defaultExportFunctions = (
  * names the emitted `api.ts` and dispatch table read off the module namespace.
  * A name that is not an identifier (`export { run as "kebab-name" }`) cannot be
  * emitted that way and is left to `procedure_not_registered`.
+ *
+ * `listenerCalls` holds the `defineListener` calls this discovery pass already registered.
+ * Two export names of one call, in one module or re-exported from another, are one listener:
+ * only the first keeps the event, so an emit schedules it once, and the alias stays an
+ * ordinary internal action.
  */
-const discoverFileFunctions = (source: SourceFile, relativePath: string, lazyFunctions: boolean, eventsFile: string): FunctionIR[] => {
+const discoverFileFunctions = (
+    source: SourceFile,
+    relativePath: string,
+    lazyFunctions: boolean,
+    eventsFile: string,
+    listenerCalls: Set<CallExpression>,
+): FunctionIR[] => {
     const exportNames = exportNamesByLocalOf(source);
     const exportedDescriptionOf = exportedDescriptionsOf(source);
     // The call each room name was first registered by. Two export names of one call are aliases of
@@ -537,9 +548,6 @@ const discoverFileFunctions = (source: SourceFile, relativePath: string, lazyFun
 
         roomCalls.set(entry.channel.name, call);
     };
-    // Two export names of one `defineListener` call are one listener: only the first keeps the
-    // event, so an emit schedules it once, and the alias stays an ordinary internal action.
-    const listenerCalls = new Set<CallExpression>();
     const oneListenerPerCall = (entry: FunctionIR | undefined, call: CallExpression): FunctionIR | undefined => {
         if (entry?.listener === undefined) {
             return entry;
@@ -675,12 +683,14 @@ const assertNoNamespaceCollision = (functions: ReadonlyArray<FunctionIR>): void 
 const discoverFunctions = (project: Project, lunoraDirectory: string, options: { lazyFunctions?: boolean } = {}): FunctionIR[] => {
     const filePaths = listLunoraSourceFiles(lunoraDirectory);
     const functions: FunctionIR[] = [];
+    const listenerCalls = new Set<CallExpression>();
 
-    for (const filePath of filePaths) {
+    // Sorted, so which module keeps a re-exported listener's event does not depend on the walk order.
+    for (const filePath of filePaths.toSorted((a, b) => a.localeCompare(b))) {
         const source: SourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
         const relativePath = lunoraRelativePath(lunoraDirectory, filePath);
 
-        functions.push(...discoverFileFunctions(source, relativePath, options.lazyFunctions === true, join(lunoraDirectory, "events.ts")));
+        functions.push(...discoverFileFunctions(source, relativePath, options.lazyFunctions === true, join(lunoraDirectory, "events.ts"), listenerCalls));
     }
 
     functions.sort((a, b) => `${a.filePath}:${a.exportName}`.localeCompare(`${b.filePath}:${b.exportName}`));
