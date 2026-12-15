@@ -279,11 +279,13 @@ const createEvents = <Catalog extends Readonly<Record<string, EventDefinition>>>
             // it refuses a class instance, keeps an Error's fields and a URL, and the walk
             // refuses the functions it would drop. The JSON hop is the one the scheduler's request
             // makes, which turns an array hole into `null`.
+            let carried: unknown;
             let encoded: unknown;
             let wire: string;
 
             try {
-                encoded = encodeWire(carriedCopy(payload));
+                carried = carriedCopy(payload);
+                encoded = encodeWire(carried);
                 wire = JSON.stringify(encoded);
             } catch (error) {
                 throw new LunoraError(
@@ -294,9 +296,10 @@ const createEvents = <Catalog extends Readonly<Record<string, EventDefinition>>>
 
             // Each validation gets a copy of its own: a validator that normalises its input in
             // place would otherwise change the caller's object or the job's payload. The payload
-            // as given is checked, and so is the copy after the JSON hop, so a payload the listener
-            // would refuse fails the emit, not every attempt after a commit.
-            validateArgs({ payload: definition.payload }, { payload: decodeWire(encoded) });
+            // as given is checked before the codec drops a field holding `undefined`, and so is
+            // the copy after the JSON hop, so a payload the listener would refuse fails the emit,
+            // not every attempt after a commit.
+            validateArgs({ payload: definition.payload }, { payload: carriedCopy(carried) });
             validateArgs({ payload: definition.payload }, { payload: decodeWire(JSON.parse(wire) as unknown) });
 
             const snapshot: unknown = decodeWire(JSON.parse(wire) as unknown);

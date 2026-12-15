@@ -265,6 +265,28 @@ describe(createEvents, () => {
         expect(scheduler.calls).toStrictEqual([[0, "audit:record", { payload: { count: "3" } }]]);
     });
 
+    it("refuses a field holding undefined that the validator rejects, before the codec drops it", async () => {
+        expect.assertions(2);
+
+        // Rejects an own `note` key even when its value is undefined, as an exact-optional schema does.
+        const exact = v.from({
+            "~standard": {
+                validate: (value: unknown) =>
+                    Object.hasOwn(value as object, "note") && (value as { note?: unknown }).note === undefined
+                        ? { issues: [{ message: "note must be a string when present" }] }
+                        : { value },
+                vendor: "test",
+                version: 1,
+            },
+        });
+        const scheduler = recordingScheduler();
+
+        await expect(createEvents(defineEvents({ noted: exact }), { noted: ["audit:record"] }, scheduler).emit("noted", { note: undefined })).rejects.toThrow(
+            /note must be a string when present/u,
+        );
+        expect(scheduler.calls).toStrictEqual([]);
+    });
+
     it("carries the value a getter gave on its one read, not a function it turns into later", async () => {
         expect.assertions(2);
 
