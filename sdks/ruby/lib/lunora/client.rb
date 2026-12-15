@@ -341,6 +341,9 @@ module Lunora
     MEMBERSHIP_FRAMES = %w[whisper_subscribe whisper_unsubscribe].freeze
     private_constant :MEMBERSHIP_FRAMES
 
+    HELD_REPLAY_FRAMES = %w[data delta resume settled].freeze
+    private_constant :HELD_REPLAY_FRAMES
+
     # The bearer token every RPC carries; the next call picks up a new one.
     #
     # Nothing flushes on its own when it changes: call +flush_offline_queue+
@@ -1426,6 +1429,9 @@ module Lunora
       # +delta+, +resume+ or +settled+ cancels it only once applied: one that cannot be applied
       # answers nothing, and the retry's snapshot is what unfreezes the subscription.
       @pending_retries.delete(frame["id"]) if kind == "ack"
+      # A frame of the old stream, handled while the query's replay waits behind an owed write: applied,
+      # it would move the base and cursor past the position the replay was built to resume from.
+      return kind if HELD_REPLAY_FRAMES.include?(kind) && @unsent_replays.include?(frame["id"])
 
       case kind
       when "ack" then kind

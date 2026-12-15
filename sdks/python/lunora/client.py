@@ -2076,6 +2076,11 @@ class LunoraClient:
                 sub.acked = True
             return {"kind": "ack", "id": frame.get("id")}
 
+        if kind in ("data", "delta", "resume", "settled") and frame_id in self._unsent_replays:
+            # A frame of the old stream, handled while the query's replay waits behind an owed write:
+            # applied, it would move the base and cursor past the position the replay resumes from.
+            return {"kind": "ignored", "type": kind}
+
         if kind in ("data", "delta"):
             return self._handle_data(frame, deferred)
 

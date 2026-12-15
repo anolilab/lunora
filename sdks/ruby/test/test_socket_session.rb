@@ -901,6 +901,40 @@ class TestSocketSession < Minitest::Test
     assert_equal replays[0], replays[1], "the next replay resumes from the same cursor"
   end
 
+  def test_old_stream_frames_leave_a_replay_held_behind_an_owed_leave_alone
+    written = []
+    seen = []
+    armed = false
+    id = nil
+    client = owing_client(written, leave_failures: 2, on_write: lambda do |owner, frame|
+      next unless armed
+
+      if frame == Lunora.build_whisper_unsubscribe_frame("cursors")
+        # The replay waits behind this leave: none of the old stream's frames may move its base or cursor.
+        [{ "cursor" => 7, "data" => ["old"], "type" => "data" }, { "cursor" => 8, "delta" => ["older"], "type" => "delta" },
+         { "cursor" => 9, "type" => "resume" }, { "cursor" => 10, "type" => "settled" }].each do |old|
+          owner.handle_frame(JSON.generate(old.merge("id" => id)))
+        end
+      elsif frame["type"] == "subscribe"
+        # Answered before its write returns, so the hold is already lifted.
+        owner.handle_frame(JSON.generate({ "cursor" => 20, "data" => ["new"], "id" => id, "type" => "data" }))
+      end
+    end)
+    client.subscribe("messages:list", {}, ->(value) { seen << value })
+    id = written.find { |frame| frame["type"] == "subscribe" }["id"]
+    client.handle_frame(JSON.generate({ "cursor" => 5, "data" => ["seed"], "id" => id, "type" => "data" }))
+    seen.clear
+    written.clear
+    armed = true
+
+    client.resend_subscriptions
+
+    assert_equal [["new"]], seen, "only the replay's own answer is delivered"
+    replay = written.find { |frame| frame["type"] == "subscribe" }
+    assert_equal 5, replay["query"]["sinceSeq"], "the replay resumes from the cursor it was built with"
+    assert_equal 20, client.instance_variable_get(:@subscriptions)[id][:cursor], "the replay's answer moved the cursor"
+  end
+
   def test_a_frame_for_a_resend_queued_behind_an_owed_leave_keeps_its_slot
     written = []
     held = []

@@ -2006,6 +2006,12 @@ class LunoraClient {
       _pendingRetries.remove(id);
     }
 
+    // A frame of the old stream, handled while the query's replay waits behind an owed write: applied,
+    // it would move the base and cursor past the position the replay was built to resume from.
+    if (_unsentReplays.contains(id) && (kind == 'data' || kind == 'delta' || kind == 'resume' || kind == 'settled')) {
+      return kind;
+    }
+
     switch (kind) {
       case 'data':
       case 'delta':

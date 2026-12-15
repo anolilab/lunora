@@ -992,6 +992,43 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         replays = [frame for frame in written if frame["type"] == "subscribe"]
         self.assertEqual(replays[1], replays[0], "the next replay resumes from the same cursor")
 
+    def test_old_stream_frames_leave_a_replay_held_behind_an_owed_leave_alone(self):
+        written: list = []
+        seen: list = []
+        armed = False
+        sub_id = None
+
+        def on_write(client: LunoraClient, frame: dict) -> None:
+            if not armed:
+                return
+            if frame == build_whisper_unsubscribe_frame("cursors"):
+                # The replay waits behind this leave: none of the old stream's frames may move its base or cursor.
+                for old in (
+                    {"cursor": 7, "data": ["old"], "type": "data"},
+                    {"cursor": 8, "delta": ["older"], "type": "delta"},
+                    {"cursor": 9, "type": "resume"},
+                    {"cursor": 10, "type": "settled"},
+                ):
+                    client.handle_frame({**old, "id": sub_id})
+            elif frame["type"] == "subscribe":
+                # Answered before its write returns, so the hold is already lifted.
+                client.handle_frame({"cursor": 20, "data": ["new"], "id": sub_id, "type": "data"})
+
+        client = self._owing_client(written, leave_failures=2, on_write=on_write)
+        client.subscribe("messages:list", {}, seen.append)
+        sub_id = next(frame["id"] for frame in written if frame["type"] == "subscribe")
+        client.handle_frame({"cursor": 5, "data": ["seed"], "id": sub_id, "type": "data"})
+        del seen[:]
+        del written[:]
+        armed = True
+
+        client.resend_subscriptions()
+
+        self.assertEqual(seen, [["new"]], "only the replay's own answer is delivered")
+        replay = next(frame for frame in written if frame["type"] == "subscribe")
+        self.assertEqual(replay["query"]["sinceSeq"], 5, "the replay resumes from the cursor it was built with")
+        self.assertEqual(client._subs[sub_id].server_cursor, 20, "the replay's answer moved the cursor")
+
     def test_a_frame_for_a_resend_queued_behind_an_owed_leave_keeps_its_slot(self):
         written: list = []
         held: list = []

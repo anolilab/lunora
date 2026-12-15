@@ -235,6 +235,7 @@ Future<void> main() async {
   await run(caseQueuedResendKeepsItsQueryFrozen);
   await run(caseQueuedResendThatThrowsIsRetried);
   await run(caseResendBehindAnOwedLeaveKeepsItsCursor);
+  await run(caseOldStreamFramesLeaveAReplayHeldBehindAnOwedLeaveAlone);
   await run(caseFrameForAQueuedResendKeepsItsSlot);
   await run(caseQueuedShapeSubscribeThatThrowsReachesItsErrorCallback);
   await run(caseQueuedUnsubscribeThatThrowsIsWrittenFirst);

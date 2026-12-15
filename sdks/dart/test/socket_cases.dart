@@ -1003,6 +1003,70 @@ void caseResendBehindAnOwedLeaveKeepsItsCursor() {
   equals(replays[1], replays[0], 'the next replay resumes from the same cursor');
 }
 
+/// While a replay waits behind an owed leave, the old stream's data, delta, resume and settled frames
+/// leave its base and cursor alone; the replay's own answer, handled before its write returns, applies.
+void caseOldStreamFramesLeaveAReplayHeldBehindAnOwedLeaveAlone() {
+  final written = <Map<String, Object?>>[];
+  final seen = <Object?>[];
+  var armed = false;
+  Object? id;
+  final client = _owingClient(written, leaveFailures: 2, onWrite: (client, frame) {
+    if (!armed) {
+      return;
+    }
+
+    if (frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors') {
+      for (final old in <Map<String, Object?>>[
+        {
+          'cursor': 7,
+          'data': ['old'],
+          'type': 'data'
+        },
+        {
+          'cursor': 8,
+          'delta': ['older'],
+          'type': 'delta'
+        },
+        {'cursor': 9, 'type': 'resume'},
+        {'cursor': 10, 'type': 'settled'},
+      ]) {
+        client.handleFrame(jsonEncode(<String, Object?>{...old, 'id': id}));
+      }
+    } else if (frame['type'] == 'subscribe') {
+      client.handleFrame(jsonEncode(<String, Object?>{
+        'cursor': 20,
+        'data': ['new'],
+        'id': id,
+        'type': 'data'
+      }));
+    }
+  })
+    ..subscribe('messages:list', args: <String, Object?>{}, onData: seen.add);
+  id = written.firstWhere((frame) => frame['type'] == 'subscribe')['id'];
+  client.handleFrame(jsonEncode(<String, Object?>{
+    'cursor': 5,
+    'data': ['seed'],
+    'id': id,
+    'type': 'data'
+  }));
+  seen.clear();
+  written.clear();
+  armed = true;
+
+  client.resendSubscriptions();
+
+  equals(jsonEncode(seen), '[["new"]]', "only the replay's own answer is delivered");
+  final replay = written.firstWhere((frame) => frame['type'] == 'subscribe');
+  equals((replay['query']! as Map<String, Object?>)['sinceSeq'], 5, 'the replay resumes from the cursor it was built with');
+
+  final next = <Map<String, Object?>>[];
+  client
+    ..attachSocket(next.add)
+    ..resendSubscriptions();
+  final resumed = next.firstWhere((frame) => frame['type'] == 'subscribe');
+  equals((resumed['query']! as Map<String, Object?>)['sinceSeq'], 20, "the replay's answer moved the cursor");
+}
+
 /// A frame of the old stream does not free the slot of a replay still queued behind an owed leave.
 void caseFrameForAQueuedResendKeepsItsSlot() {
   final written = <Map<String, Object?>>[];
