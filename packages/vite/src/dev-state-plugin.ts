@@ -60,14 +60,14 @@ const resolveLocalUrl = (server: ViteDevServer): string | undefined => {
     return undefined;
 };
 
+// eslint-disable-next-line no-secrets/no-secrets -- an environment variable's name, not a credential
+const CONFIG_PATH_VARIABLE = "CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH";
+
 /**
  * What `vite dev` selects for the Cloudflare plugin, as that plugin reads it: Vite's root, which its `configPath`
  * resolves against, and from `.env.<mode>` or the shell the wrangler environment and the config its
  * {@link CONFIG_PATH_VARIABLE} names when `configPath` is unset.
  */
-// eslint-disable-next-line no-secrets/no-secrets -- an environment variable's name, not a credential
-const CONFIG_PATH_VARIABLE = "CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH";
-
 interface CloudflareSelection {
     environment: string | undefined;
     root: string;

@@ -102,8 +102,6 @@ const nestsCredentials = (validator: FieldValidator): boolean =>
     Object.entries(validator.shape ?? {}).some(([field, child]) => isCredentialField(field) || nestsCredentials(child)) ||
     [validator.inner, validator.keyType, validator.valueType, ...(validator.members ?? [])].some((child) => child !== undefined && nestsCredentials(child));
 
-const holdsCredentials = (shape: Readonly<Record<string, FieldValidator>>): boolean => nestsCredentials({ shape });
-
 interface PullCommandOptions {
     /** Ask before replacing local rows. Defaults to the TUI prompt on a TTY. */
     confirm?: (prompt: string) => Promise<boolean>;
@@ -212,7 +210,7 @@ const defaultTables = (cwd: string, logger: Logger): CommandResult<PullCommandDa
     // An `.externallyManaged()` table's rows belong to an adapter or a sync (sign-up invitations, a `.source(...)`
     // mirror), which keeps its own local state about them; replacing them under it breaks that adapter locally.
     const skipped = discovered
-        .filter((table) => table.externallyManaged === true || AUTH_TABLES.has(table.name.toLowerCase()) || holdsCredentials(table.shape))
+        .filter((table) => table.externallyManaged === true || AUTH_TABLES.has(table.name.toLowerCase()) || nestsCredentials({ shape: table.shape }))
         .map((table) => table.name);
     const tables = discovered.map((table) => table.name).filter((name) => !skipped.includes(name));
 

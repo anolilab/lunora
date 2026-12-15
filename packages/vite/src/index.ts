@@ -286,7 +286,7 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
 
         // Only `config` is taken now: `localAiBinding`'s `config` hook swaps in its own customizer before anything
         // reads it, while the remote-bindings hook injects the `configPath` the worker boots later, so that is read live.
-        const declaredConfig = (cloudflareOptions as { config?: unknown }).config;
+        const declaredConfig = cloudflareOptions["config"];
 
         // The Cloudflare plugin, like wrangler, reads `.dev.vars` beside the config the worker boots.
         sessionWorker = (selection) => {

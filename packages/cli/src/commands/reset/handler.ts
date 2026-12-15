@@ -51,7 +51,9 @@ const settlePulledSnapshots = (cwd: string, logger: Logger): void => {
     // The embedded PGlite database lives in `.wrangler/state`, but a binding pointed at the developer's own database
     // keeps the pulled `.global()` rows, and reset must not delete rows from a database it does not own. Said for every
     // pull on record: the session that pulled may have run another config (a Vite `configPath`) than the one read here.
-    if (readPulledSnapshots(cwd).length > 0) {
+    const pulled = readPulledSnapshots(cwd).length > 0;
+
+    if (pulled) {
         const hyperdrive = hyperdriveBindings(cwd);
 
         logger.warn(
@@ -64,7 +66,7 @@ const settlePulledSnapshots = (cwd: string, logger: Logger): void => {
 
     // A running server keeps the deleted databases open and goes on serving the pulled rows from them, so the record
     // that says where they came from stays until that server is gone.
-    if (live !== undefined && readPulledSnapshots(cwd).length > 0) {
+    if (live !== undefined && pulled) {
         logger.warn(
             `reset: lunora dev (pid ${String(live.pid)}) still has the deleted databases open and serves the pulled rows until it stops; the snapshot record stays until you stop it and run lunora reset again`,
         );

@@ -36,7 +36,7 @@ interface PulledSnapshot {
     source: string;
 }
 
-const isSnapshot = (value: unknown): value is PulledSnapshot => {
+const isSnapshot = (value: unknown): value is Omit<PulledSnapshot, "incomplete"> & { incomplete?: unknown } => {
     const entry = value as Partial<PulledSnapshot> | null;
 
     return (
