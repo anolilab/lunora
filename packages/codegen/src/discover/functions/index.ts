@@ -8,7 +8,7 @@ import declaredOutputWins from "../../declared-output";
 import type { ExposeCacheIR, FunctionIR, ValidatorIR } from "../../ir";
 import { parseValidator, resolveObjectLiteral } from "../../parse-validator";
 import { sanitizeNamespace } from "../../paths";
-import { listLunoraSourceFiles, lunoraRelativePath } from "../ast";
+import { defaultExportDeclaration, listLunoraSourceFiles, lunoraRelativePath } from "../ast";
 import { exportNamesByLocalOf, isAddressableExportName } from "../attribution";
 import { collectErasures, reportErasures } from "../erased-returns";
 import mayReadIp from "../ip-reads";
@@ -194,8 +194,8 @@ const isDefineEventsCall = (call: CallExpression): boolean => {
  * masks it rather than guessing it holds no secret, and `sourceText` keeps the AOT
  * compiler from installing a pass-through parser over the real validator.
  *
- * A catalog other than the one in `lunora/events.ts` is refused: the shard schedules
- * listeners off that catalog alone, so an emit would never reach this one.
+ * A catalog other than the default export of `lunora/events.ts` is refused: the shard
+ * schedules listeners off that catalog alone, so an emit would never reach this one.
  */
 const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: string): ValidatorIR => {
     const argument = call.getArguments()[0];
@@ -217,7 +217,9 @@ const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: stri
         return unread;
     }
 
-    if (catalogCall.getSourceFile() !== call.getProject().getSourceFile(eventsFile)) {
+    const wiredSource = call.getProject().getSourceFile(eventsFile);
+
+    if (wiredSource === undefined || declaration !== defaultExportDeclaration(wiredSource)) {
         throw new LunoraError(
             "LISTENER_EVENT_UNRESOLVED",
             `defineListener listens to "${event}" from the defineEvents catalog in ${catalogCall.getSourceFile().getBaseName()}, but only the default export of lunora/events.ts is wired. Declare the event there.`,

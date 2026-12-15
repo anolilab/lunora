@@ -930,6 +930,18 @@ const defaultExportExpression = (source: SourceFile): Expression | undefined => 
     return expression;
 };
 
+/**
+ * The declaration a module's default export resolves to, however it is written: `export default x`,
+ * `export { x as default }` or a re-exported default. `undefined` for no default export or a
+ * type-only one, which no runtime import can read.
+ */
+const defaultExportDeclaration = (source: SourceFile): Node | undefined => {
+    const symbol = source.getDefaultExportSymbol();
+    const target = symbol?.isAlias() ? symbol.getAliasedSymbol() : symbol;
+
+    return target?.getDeclarations().find((declaration) => !Node.isInterfaceDeclaration(declaration) && !Node.isTypeAliasDeclaration(declaration));
+};
+
 /** The string-literal value of a call's second (`name`) argument, or `""` when it isn't one. */
 const limitNameOf = (call: CallExpression): string => {
     const argument = call.getArguments()[1];
@@ -1058,6 +1070,7 @@ export {
     collectSecurityCallRows,
     declarationLineOf,
     declaresRootModule,
+    defaultExportDeclaration,
     defaultExportExpression,
     descendantsOfKind,
     findObjectProperty,

@@ -39,7 +39,7 @@ import { assertRequiredPackages } from "./assert-required-packages";
 import type { CapabilityKey } from "./capabilities";
 import { usedCapabilities } from "./capabilities";
 import { discoverAgents } from "./discover/agents";
-import { declaresRootModule, defaultExportExpression } from "./discover/ast";
+import { declaresRootModule, defaultExportDeclaration } from "./discover/ast";
 import type { AuthClaim } from "./discover/auth-claims";
 import discoverAuthClaims from "./discover/auth-claims";
 import { discoverCloudflareModuleImports } from "./discover/cloudflare-modules";
@@ -274,7 +274,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
     // shard imports the default export, so wiring it would ask for a scheduler and a missing import.
     const declaresEvents =
         declaresRootModule(lunoraDirectory, "events.ts") &&
-        defaultExportExpression(project.getSourceFile(eventsFile) ?? project.addSourceFileAtPath(eventsFile)) !== undefined;
+        defaultExportDeclaration(project.getSourceFile(eventsFile) ?? project.addSourceFileAtPath(eventsFile)) !== undefined;
     const storageRulesMetadata = discoverStorageRulesMetadata(project, lunoraDirectory);
 
     // Crons are discovered here, beside the workflows and agents they resolve
