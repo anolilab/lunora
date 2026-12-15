@@ -96,7 +96,8 @@ interface ShardClientOptions {
      * same objects as the generated worker; pass a value to pin to that one instead; pass `false`
      * to address the un-pinned namespace even though the app declared a jurisdiction (an app that
      * still holds data there). With no declared jurisdiction and no option the namespace is used
-     * as is.
+     * as is. An omitted option is resolved at the client's first call, so a client built at module
+     * scope before the declaration runs still follows it.
      */
     jurisdiction?: DurableObjectJurisdiction | false;
     /** Default shard key for calls that don't pass one. See {@link ShardClient.forShard}. */
@@ -201,15 +202,32 @@ const reconstructShardError = (error: { code: string; data?: unknown; message: s
 };
 
 /**
- * Create a typed server-side caller over a `ShardDO` namespace binding.
- *
- * See the module docs for the privilege model and the authorization caveat.
+ * The namespace a client's calls go to. An explicit jurisdiction pins now, so a binding that cannot pin fails at
+ * construction. An omitted one follows the app's declaration, which is read at the first call and kept: the generated
+ * worker declares it in its module body, after every module it imports has run, so a client built at module scope in
+ * one of those modules exists before the declaration does.
  */
-const createShardClient = (namespace: ShardNamespaceLike, options: ShardClientOptions = {}): ShardClient => {
-    const resolvedNamespace = pinNamespace(namespace, options.jurisdiction, options.env);
+const namespaceResolver = (namespace: ShardNamespaceLike, options: ShardClientOptions): (() => ShardNamespaceLike) => {
+    if (options.jurisdiction !== undefined) {
+        const pinned = pinNamespace(namespace, options.jurisdiction, options.env);
+
+        return () => pinned;
+    }
+
+    let resolved: ShardNamespaceLike | undefined;
+
+    return () => {
+        resolved ??= pinNamespace(namespace, undefined, options.env);
+
+        return resolved;
+    };
+};
+
+const buildShardClient = (options: ShardClientOptions, resolveNamespace: () => ShardNamespaceLike): ShardClient => {
     const system = options.system ?? true;
 
-    const derive = (overrides: Partial<ShardClientOptions>): ShardClient => createShardClient(namespace, { ...options, ...overrides });
+    // A derived client shares the resolver, so it reaches the namespace its parent resolved.
+    const derive = (overrides: Pick<ShardClientOptions, "as" | "shardKey">): ShardClient => buildShardClient({ ...options, ...overrides }, resolveNamespace);
 
     return {
         as: (identity) => derive({ as: identity }),
@@ -266,7 +284,7 @@ const createShardClient = (namespace: ShardNamespaceLike, options: ShardClientOp
                 headers["x-lunora-mutation-id"] = callOptions.mutationId;
             }
 
-            const response = await resolveShard(resolvedNamespace, shardKey).fetch(
+            const response = await resolveShard(resolveNamespace(), shardKey).fetch(
                 new Request("https://shard.internal/rpc", {
                     // Encode so exotic leaves (`bigint`, typed arrays, `NaN`) survive
                     // the hop. A pure-JSON `args` encodes byte-identically.
@@ -305,6 +323,14 @@ const createShardClient = (namespace: ShardNamespaceLike, options: ShardClientOp
         forShard: (shardKey) => derive({ shardKey }),
     };
 };
+
+/**
+ * Create a typed server-side caller over a `ShardDO` namespace binding.
+ *
+ * See the module docs for the privilege model and the authorization caveat.
+ */
+const createShardClient = (namespace: ShardNamespaceLike, options: ShardClientOptions = {}): ShardClient =>
+    buildShardClient(options, namespaceResolver(namespace, options));
 
 export type { ShardCallArgs, ShardCallerIdentity, ShardCallOptions, ShardCallReturn, ShardClient, ShardClientOptions, ShardFunctionReference };
 export { createShardClient };

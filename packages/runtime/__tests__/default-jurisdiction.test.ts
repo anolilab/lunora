@@ -145,20 +145,23 @@ describe("createShardClient and the app's declared jurisdiction", () => {
         expect(recorder.stubIds).toStrictEqual(["global:u1"]);
     });
 
-    it("resolves the declaration when the client is created, as it always resolved its namespace", async () => {
-        expect.assertions(1);
+    it("follows a declaration made after the client was built, and keeps that namespace for derived clients", async () => {
+        expect.assertions(2);
 
         const { namespace, recorder } = createNamespace();
-
-        declareAppJurisdiction("eu");
-
+        // Built before the declaration, as a module-scope client in a module the generated worker imports is.
         const client = createShardClient(namespace, { shardKey: "org_1" });
 
-        resetAppJurisdiction();
-
+        declareAppJurisdiction("eu");
         await client.call("messages:list", {});
 
-        expect(recorder.stubIds).toStrictEqual(["eu:org_1"]);
+        // A changed declaration does not move a client that already resolved, nor the clients derived from it.
+        resetAppJurisdiction();
+        declareAppJurisdiction("us");
+        await client.forShard("org_2").as({ userId: "u1" }).call("messages:list", {});
+
+        expect(recorder.stubIds).toStrictEqual(["eu:org_1", "eu:org_2"]);
+        expect(recorder.pinnedTo).toStrictEqual(["eu"]);
     });
 
     it("reads the declared jurisdiction through the exported getter", () => {

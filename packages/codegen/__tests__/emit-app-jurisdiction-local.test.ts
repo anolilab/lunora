@@ -298,3 +298,52 @@ describe("a pinned and an unpinned generated app in one isolate", () => {
         expect(unpinnedPins).toStrictEqual([]);
     });
 });
+
+/** Where the stubbed function module finds its namespace and leaves the client it built. */
+interface StartupSlots {
+    lunoraTestStartupClient?: ReturnType<typeof createShardClient>;
+    lunoraTestStartupNamespace?: unknown;
+}
+
+describe("a hand-written client built while the generated worker's imports evaluate", () => {
+    const slots = globalThis as StartupSlots;
+
+    beforeEach(() => {
+        resetAppJurisdiction();
+    });
+
+    afterEach(() => {
+        delete slots.lunoraTestStartupNamespace;
+        delete slots.lunoraTestStartupClient;
+        resetAppJurisdiction();
+    });
+
+    it("reaches the same Durable Object id as the worker, though the declaration ran after it was built", async () => {
+        expect.assertions(2);
+
+        const workerIds: string[] = [];
+        const clientIds: string[] = [];
+
+        slots.lunoraTestStartupNamespace = idRecordingNamespace(clientIds, []);
+
+        // A function module the generated app imports statically builds its client at module scope, so the client
+        // exists before `declareAppJurisdiction` (in the app module's body) runs.
+        const { defineApp } = await load(emitApp({ ...baseOptions, jurisdiction: "eu" }), {
+            "./functions.js": [
+                `import { createShardClient } from "@lunora/runtime";`,
+                "const namespace = globalThis.lunoraTestStartupNamespace;",
+                `globalThis.lunoraTestStartupClient = createShardClient(namespace, { shardKey: "__root__" });`,
+                "export const LUNORA_FUNCTIONS = {};",
+            ].join("\n"),
+        });
+
+        await defineApp()
+            .shard(() => idRecordingNamespace(workerIds, []))
+            .build()
+            .fetch(request(), { LUNORA_ADMIN_TOKEN: "admin", WORKER_ENV: "production" }, context);
+        await slots.lunoraTestStartupClient?.call("messages:list", {});
+
+        expect(workerIds).toContain("eu:__root__");
+        expect(clientIds).toStrictEqual(["eu:__root__"]);
+    });
+});
