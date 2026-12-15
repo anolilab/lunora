@@ -4,7 +4,7 @@ import { basename } from "node:path";
 import type { DiscoveryCache } from "@lunora/config";
 import { lunoraLine } from "@lunora/config";
 import type { WranglerConfig } from "@lunora/config/cloudflare";
-import { assertWranglerSatisfiesSchema, findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
+import { assertWranglerSatisfiesSchema, findWranglerFile, mergeWranglerEnvironment, readWranglerJsonc } from "@lunora/config/cloudflare";
 import type { Plugin, ResolvedConfig } from "vite";
 import { loadEnv } from "vite";
 
@@ -32,9 +32,12 @@ const probeDocker = (): boolean => {
     }
 };
 
-const warnWhenDockerMissing = (wranglerPath: string, dockerAvailable: () => boolean = probeDocker): void => {
+const warnWhenDockerMissing = (wranglerPath: string, environment: string | undefined, dockerAvailable: () => boolean = probeDocker): void => {
     const { parsed } = readWranglerJsonc<WranglerConfig>(wranglerPath);
-    const needsDocker = (parsed?.containers ?? []).some((entry) => typeof entry?.image === "string" && isLocalImagePath(entry.image));
+    // The worker runs `env.<name>`'s containers, which are not inherited from the top level; an environment the
+    // config does not declare falls back to the top level, as validation does.
+    const containers = parsed === undefined ? [] : mergeWranglerEnvironment(parsed, environment).merged.containers;
+    const needsDocker = (containers ?? []).some((entry) => typeof entry?.image === "string" && isLocalImagePath(entry.image));
 
     if (!needsDocker || dockerAvailable()) {
         return;
@@ -76,7 +79,10 @@ const wranglerValidatorPlugin = (options: ResolvedLunoraPluginOptions, discovery
         // `cloudflare({ configPath })` (or a BYO plugin's, named by `wranglerConfigPath`) is the config the
         // worker boots and builds from, so its bindings are the ones checked, with `.dev.vars` / `.env*` beside it.
         const configPath = cloudflareConfigPath(options, config.root);
+        const wranglerPath = configPath ?? findWranglerFile(options.projectRoot);
+        // `loadEnv` reads `process.env` too, so this is the Cloudflare plugin's `CLOUDFLARE_ENV` either way.
         const modeEnvironment = loadEnv(config.mode, config.root, "CLOUDFLARE_")["CLOUDFLARE_ENV"];
+        const environment = modeEnvironment === "" ? undefined : modeEnvironment;
 
         assertWranglerSatisfiesSchema(
             {
@@ -86,19 +92,17 @@ const wranglerValidatorPlugin = (options: ResolvedLunoraPluginOptions, discovery
                 includeLocalEnv: !isBuild,
                 // `vite dev --mode <m>` can select the wrangler environment from `.env.<m>`, which the
                 // Cloudflare plugin reads the same way; an empty value is no environment.
-                localEnvironment: modeEnvironment === "" ? undefined : modeEnvironment,
+                localEnvironment: environment,
             },
             (message) => {
                 // eslint-disable-next-line no-console -- runs in `configResolved`, before Vite's logger reaches plugins
                 console.warn(message);
             },
-            "Update your wrangler.jsonc and restart the dev server.",
+            `Update ${basename(wranglerPath ?? "wrangler.jsonc")} and ${isBuild ? "rerun the build" : "restart the dev server"}.`,
         );
 
-        const wranglerPath = configPath ?? findWranglerFile(options.projectRoot);
-
         if (wranglerPath !== undefined) {
-            warnWhenDockerMissing(wranglerPath);
+            warnWhenDockerMissing(wranglerPath, environment);
         }
     };
 

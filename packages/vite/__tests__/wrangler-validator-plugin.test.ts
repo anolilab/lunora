@@ -431,7 +431,7 @@ describe("wrangler-validator-plugin", () => {
         });
 
         it("refuses a custom config without SHARD even when the default one declares it", async () => {
-            expect.assertions(2);
+            expect.assertions(3);
 
             writeSchema(SCHEMA_NO_GLOBAL);
             writeFileSync(join(workdir, "wrangler.jsonc"), WRANGLER_WITHOUT_D1, "utf8");
@@ -441,6 +441,7 @@ describe("wrangler-validator-plugin", () => {
 
             await expect(run).rejects.toThrow(SHARD_SHARDDO);
             await expect(run).rejects.toThrow(join(workdir, "wrangler.custom.jsonc"));
+            await expect(run).rejects.toThrow("Update wrangler.custom.jsonc and restart the dev server.");
         });
 
         it("reads a relative path from Vite's root, as the Cloudflare plugin does, when it is not projectRoot", async () => {
@@ -494,7 +495,7 @@ describe("wrangler-validator-plugin", () => {
 
             const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-            warnWhenDockerMissing(wranglerPath, () => false);
+            warnWhenDockerMissing(wranglerPath, undefined, () => false);
 
             expect(spy.mock.calls.join(" ")).toContain("no Docker-compatible engine is running");
 
@@ -518,7 +519,7 @@ describe("wrangler-validator-plugin", () => {
 
             const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-            warnWhenDockerMissing(wranglerPath, () => false);
+            warnWhenDockerMissing(wranglerPath, undefined, () => false);
             writeFileSync(
                 wranglerPath,
                 `{
@@ -528,11 +529,42 @@ describe("wrangler-validator-plugin", () => {
 `,
                 "utf8",
             );
-            warnWhenDockerMissing(wranglerPath, () => true);
+            warnWhenDockerMissing(wranglerPath, undefined, () => true);
 
             expect(spy).not.toHaveBeenCalled();
 
             spy.mockRestore();
+        });
+
+        it("checks the selected environment's containers, which do not inherit the top level's", () => {
+            expect.assertions(2);
+
+            const wranglerPath = join(workdir, "wrangler.jsonc");
+
+            writeFileSync(
+                wranglerPath,
+                JSON.stringify({
+                    containers: [{ class_name: "Top", image: "./top/Dockerfile" }],
+                    env: {
+                        production: { containers: [{ class_name: "Prod", image: "docker.io/acme/prod:1" }] },
+                        staging: { containers: [{ class_name: "Staging", image: "./staging/Dockerfile" }] },
+                    },
+                    name: "x",
+                }),
+                "utf8",
+            );
+
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            warnWhenDockerMissing(wranglerPath, "production", () => false);
+
+            expect(warn).not.toHaveBeenCalled();
+
+            warnWhenDockerMissing(wranglerPath, "staging", () => false);
+
+            expect(warn.mock.calls.join(" ")).toContain("no Docker-compatible engine is running");
+
+            warn.mockRestore();
         });
     });
 });
