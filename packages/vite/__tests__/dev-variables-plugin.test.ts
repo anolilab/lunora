@@ -138,7 +138,7 @@ describe("devVariablesPlugin", () => {
 
         const info = vi.spyOn(console, "info").mockImplementation(() => {});
 
-        await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: join(worker, "wrangler.jsonc") }));
+        await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: () => join(worker, "wrangler.jsonc") }));
 
         const content = readFileSync(join(worker, ".dev.vars"), "utf8");
 
@@ -161,7 +161,7 @@ describe("devVariablesPlugin", () => {
 
         const info = vi.spyOn(console, "info").mockImplementation(() => {});
 
-        await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: join(worker, "wrangler.jsonc") }));
+        await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: () => join(worker, "wrangler.jsonc") }));
 
         // Wrangler reads .env only while there is no .dev.vars, so creating one would drop API_URL from the worker.
         expect(existsSync(join(worker, ".dev.vars"))).toBe(false);

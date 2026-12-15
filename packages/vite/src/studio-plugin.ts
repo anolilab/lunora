@@ -72,14 +72,14 @@ const triggerHintLines = (options: ResolvedLunoraPluginOptions, studioUrl: strin
  * is served as a prebuilt static bundle, independent of the host app.
  */
 const studioPlugin = (options: ResolvedLunoraPluginOptions): Plugin => {
-    const workerConfigPath = cloudflareConfigPath(options);
-
     return {
         apply: "serve",
         configureServer(server: ViteDevServer) {
             // `config.server` is typed required, but partial/mocked dev-server objects omit it.
             // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive against partial ViteDevServer objects
             const isNonLoopbackBind = isNonLoopbackHost(server.config.server?.host);
+            // Vite's root, as the Cloudflare plugin resolves a relative `configPath` against it.
+            const workerConfigPath = cloudflareConfigPath(options, server.config.root);
 
             server.middlewares.use(
                 createStudioMiddleware({

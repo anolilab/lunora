@@ -222,6 +222,7 @@ describe("studioPlugin", () => {
             config: {
                 base,
                 logger: { info: vi.fn<(message: string) => void>(), warnOnce: vi.fn<(message: string) => void>() },
+                root: options.projectRoot,
                 server: { host: configuredHost },
             },
             httpServer: { listening: false, once: vi.fn<() => void>() },
