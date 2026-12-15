@@ -522,6 +522,24 @@ describe("shipped registry items", () => {
         expect(lines.join("\n").includes("Update @lunora/mail to at least 1.0.0-alpha.145 first")).toBe(code === 1);
     });
 
+    it.each([
+        ["24.0.0", 0],
+        ["^24.0.0", 0],
+        [">=23.5.0", 0],
+        ["^22.0.0", 1],
+    ])("treats an item's range as a minimum for a declared stripe %s", async (range, code) => {
+        expect.assertions(2);
+
+        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { stripe: range }, name: "demo" }, undefined, 4), "utf8");
+
+        const lines: string[] = [];
+        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["payment"], yes: true });
+
+        expect(result.code).toBe(code);
+        expect(lines.join("\n").includes("Update stripe to at least 23.0.0 first")).toBe(code === 1);
+    });
+
     it("refuses an app whose catalog pins a mail release without the localized templates, before writing", async () => {
         expect.assertions(3);
 

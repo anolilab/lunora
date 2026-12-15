@@ -488,10 +488,18 @@ const effectiveSpecifier = (planned: string, name: string, projectRoot: string):
     return catalogName === undefined ? planned : catalogEntries(readCatalogWorkspace(projectRoot) ?? {}, catalogName)?.[name];
 };
 
-/** Whether `written` (a range) admits some version the item's `required` range also admits; an unparseable one is let through. */
+/**
+ * Whether `written` (a range) admits some version at or above the item's `required` minimum; an unparseable one is let
+ * through. Only the minimum counts, as for an exact pin in {@link isBelowMinimum}: `^24.0.0` reaches an item's `^23.0.0`.
+ */
 const rangeReachesMinimum = (written: string, required: string): boolean => {
+    const minimum = lowestVersion(required);
+
     try {
-        return validRange(written) === null || intersects(written, required, { includePrerelease: rangeOptionsIntoPrereleases(required) });
+        return (
+            validRange(written) === null ||
+            intersects(written, minimum === undefined ? required : `>=${minimum}`, { includePrerelease: rangeOptionsIntoPrereleases(required) })
+        );
     } catch {
         return true;
     }
