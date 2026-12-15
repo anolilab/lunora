@@ -3,10 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { decodeWire, encodeWire } from "@lunora/wire";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Cerebro } from "@visulima/cerebro";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { rlsCommand } from "../../src/commands/rls";
 import type { AccessExplanation, FetchLike } from "../../src/commands/rls/handler";
-import { formatExplanation, runRlsCommand } from "../../src/commands/rls/handler";
+import { execute, formatExplanation, runRlsCommand } from "../../src/commands/rls/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
 
@@ -28,7 +30,7 @@ const filtered: AccessExplanation = {
     decision: "filter",
     filter: { ownerId: "ada" },
     reason: "reads are narrowed by the read policies",
-    steps: [{ evaluated: [{ decision: { ownerId: "ada" }, index: 0, reason: "a predicate narrows the rows", verdict: "filter" }] }],
+    steps: [{ evaluated: [{ decision: { ownerId: "ada" }, index: 0, reason: "a predicate narrows the rows", verdict: "filter" }], step: 1 }],
 };
 
 /** A fetch that records its calls and answers with one response. */
@@ -217,6 +219,39 @@ describe("runRlsCommand", () => {
     });
 });
 
+describe("execute", () => {
+    it("refuses an option written after --, which cerebro would still apply", async () => {
+        expect.assertions(2);
+
+        const exit = vi.fn<(code?: number) => void>();
+        const cli = new Cerebro("lunora", {
+            argv: [
+                "rls",
+                "explain",
+                "--function",
+                "docs:list",
+                "--table",
+                "docs",
+                "--operation",
+                "read",
+                "--prod",
+                "--url",
+                "https://example.invalid",
+                "--",
+                "--prod=false",
+            ],
+            env: {},
+            exit,
+        });
+
+        cli.addCommand({ ...rlsCommand, loader: undefined, execute } as never);
+        await cli.run({ shouldExitProcess: false });
+
+        expect(exit).toHaveBeenCalledWith(EXIT_CODE.USAGE);
+        expect(exit).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe("formatExplanation", () => {
     it("labels each rls() step when the procedure stacks several", () => {
         expect.assertions(2);
@@ -226,12 +261,29 @@ describe("formatExplanation", () => {
             decision: "deny",
             reason: "rls() step 2 of 2: no insert policy allows the row",
             steps: [
-                { evaluated: [{ index: 0, reason: "the policy allows", verdict: "allow" }] },
-                { evaluated: [{ index: 0, reason: "the policy returned false", verdict: "deny" }] },
+                { evaluated: [{ index: 0, reason: "the policy allows", verdict: "allow" }], step: 1 },
+                { evaluated: [{ index: 0, reason: "the policy returned false", verdict: "deny" }], step: 2 },
             ],
         });
 
         expect(text).toMatch(/^DENY: rls\(\) step 2 of 2/u);
         expect(text).toContain("  rls() step 2:\n    policy #0  deny  the policy returned false");
+    });
+
+    it("labels a step by its place in the chain when a write left out the steps it never ran", () => {
+        expect.assertions(2);
+
+        const text = formatExplanation({
+            allowed: false,
+            decision: "deny",
+            reason: "rls() step 3 of 3: the policy returned false",
+            steps: [
+                { evaluated: [], step: 1 },
+                { evaluated: [{ index: 0, reason: "the policy returned false", verdict: "deny" }], step: 3 },
+            ],
+        });
+
+        expect(text).toContain("  rls() step 3:\n    policy #0  deny  the policy returned false");
+        expect(text).not.toContain("rls() step 2:");
     });
 });

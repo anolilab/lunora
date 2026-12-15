@@ -30,6 +30,8 @@ interface CommandContext<TOptions extends Record<string, unknown>> {
     logger: Logger;
     /** Parsed, camelCased options (`toolbox.options`). */
     options: TOptions;
+    /** The argument tokens exactly as given (`toolbox.rawArgv`), `--` and what follows it included. */
+    rawArgv: ReadonlyArray<string>;
 }
 
 /**
@@ -99,6 +101,7 @@ const defineHandler =
                 format,
                 logger: loggerForFormat(format, logger),
                 options: toolbox.options,
+                rawArgv: toolbox.rawArgv,
             });
 
             emitDocument(format, result);

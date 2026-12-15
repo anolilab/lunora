@@ -30,7 +30,8 @@ interface AccessExplanation {
     decision: "allow" | "deny" | "filter";
     filter?: unknown;
     reason: string;
-    steps: ReadonlyArray<{ evaluated: ReadonlyArray<PolicyEvaluation> }>;
+    /** `step` is the step's 1-based place in the chain: a write that stops early leaves out the steps it never ran. */
+    steps: ReadonlyArray<{ evaluated: ReadonlyArray<PolicyEvaluation>; step: number }>;
 }
 
 interface RlsCommandOptions {
@@ -129,9 +130,9 @@ const formatExplanation = (explanation: AccessExplanation): string => {
         lines.push(`  reads are narrowed to: ${JSON.stringify(explanation.filter)}`);
     }
 
-    explanation.steps.forEach((step, stepIndex) => {
+    explanation.steps.forEach((step) => {
         if (explanation.steps.length > 1) {
-            lines.push(`  rls() step ${String(stepIndex + 1)}:`);
+            lines.push(`  rls() step ${String(step.step)}:`);
         }
 
         if (step.evaluated.length === 0) {
@@ -242,11 +243,14 @@ const runRlsCommand = async (options: RlsCommandOptions): Promise<RlsCommandResu
 };
 
 /** `lunora rls` handler (lazy-loaded via the command's `loader`). */
-const execute: CommandHandler<RlsOptions> = defineHandler<RlsOptions, AccessExplanation>(async ({ argument, cwd, format, logger, options }) => {
+const execute: CommandHandler<RlsOptions> = defineHandler<RlsOptions, AccessExplanation>(async ({ argument, cwd, format, logger, options, rawArgv }) => {
+    // Cerebro still parses an option written after `--` (`-- --prod=false` turns --prod off), so every
+    // token there is refused as an extra argument rather than let it retarget the request.
+    const separator = rawArgv.indexOf("--");
     const result = await runRlsCommand({
         claims: options.claims,
         cwd,
-        extraArguments: argument.slice(1),
+        extraArguments: [...new Set([...argument.slice(1), ...(separator === -1 ? [] : rawArgv.slice(separator + 1))])],
         format,
         functionPath: options.function,
         logger,
