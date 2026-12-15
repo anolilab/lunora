@@ -33,6 +33,9 @@ interface NormalizedError {
     message?: unknown;
 }
 
+/** The wrappers {@link withDocumentationLink} made, so it never wraps its own output again. */
+const decorated = new WeakSet<SolutionFinder>();
+
 /**
  * Puts the docs link of the error the overlay is reporting above whatever fix `finder` returns.
  * The overlay shows only the first finder's answer, so a link left to its own finder would be
@@ -40,8 +43,6 @@ interface NormalizedError {
  * Above, not below: text appended to a fix can land inside a code block or list the fix's
  * Markdown leaves open, while a paragraph and a blank line ahead of it cannot be continued.
  */
-const decorated = new WeakSet<SolutionFinder>();
-
 const withDocumentationLink = (finder: SolutionFinder): SolutionFinder => {
     // `resolveOverlayOption` is public and can be handed its own output, whose finders are already wrapped.
     if (decorated.has(finder)) {
