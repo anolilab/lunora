@@ -156,6 +156,22 @@ describe(defineListener, () => {
         expect(seen[1]).toStrictEqual({ orderId: "o1", total: 3 });
     });
 
+    it("admits the parsed payload of a sensitive event into the dispatch's redaction scope", async () => {
+        expect.assertions(1);
+
+        const admitted: [Record<string, unknown>, ReadonlySet<string>][] = [];
+        const secret = defineEvents({ tokenIssued: v.object({ token: v.sensitive(v.string()) }) });
+        const context = {
+            [Symbol.for("lunora.admitSensitiveArgs")]: (args: Record<string, unknown>, names: ReadonlySet<string>) => {
+                admitted.push([args, names]);
+            },
+        };
+
+        await defineListener(secret.tokenIssued, { handler: () => undefined }).handler(context, { payload: { token: "s3cret" } });
+
+        expect(admitted).toStrictEqual([[{ payload: { token: "s3cret" } }, new Set(["payload"])]]);
+    });
+
     it("refuses a payload that fails the event's validator", async () => {
         expect.assertions(1);
 

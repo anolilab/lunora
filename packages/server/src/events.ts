@@ -54,7 +54,7 @@ import { LunoraError } from "@lunora/errors";
 import type { Infer, InferInput, Validator } from "@lunora/values";
 import { isStandardSchema } from "@lunora/values";
 
-import { validateArgs } from "./functions";
+import { admitSensitiveArgs, validateArgs } from "./functions";
 import type { ActionCtx as ActionContext, RegisteredInternalAction } from "./types";
 
 /** What an event's payload may be declared with: anything a function argument may be. */
@@ -156,9 +156,11 @@ const defineListener = <Event extends EventDefinition, Context = ActionContext>(
     return {
         args,
         handler: async (context: unknown, raw: unknown): Promise<void> => {
-            const { payload } = validateArgs(args, raw as Record<string, unknown>) as { payload: EventPayload<Event> };
+            const parsed = validateArgs(args, raw as Record<string, unknown>) as { payload: EventPayload<Event> };
 
-            await config.handler({ ctx: context as Context, payload });
+            admitSensitiveArgs(context, args, parsed);
+
+            await config.handler({ ctx: context as Context, payload: parsed.payload });
         },
         kind: "action",
         listener: { event: event.name },
