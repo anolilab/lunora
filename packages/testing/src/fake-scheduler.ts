@@ -27,7 +27,7 @@ interface FakeScheduledJob extends ScheduledJob {
  * still assert on it.
  */
 interface ScheduledJobFailure {
-    /** The args the job was dispatched with. */
+    /** The args the job was dispatched with, each shown as `"[redacted]"` for a sensitive job, as `SchedulerDO` lists a dead letter. */
     args: Record<string, unknown>;
     /** The error the job's handler threw (or that dispatch produced). */
     error: unknown;
@@ -442,7 +442,7 @@ const createFakeScheduler = (
                     // dead-letter park. Isolate the failure (the sweep continues
                     // to the remaining jobs) but never swallow it: record so the
                     // sweep can surface it.
-                    const failure: ScheduledJobFailure = { args: job.args, error, functionPath: job.functionPath ?? "", id: job.id };
+                    const failure: ScheduledJobFailure = { args: readerView(job).args, error, functionPath: job.functionPath ?? "", id: job.id };
 
                     failed.push(failure);
                     recordedFailures.push(failure);

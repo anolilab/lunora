@@ -1,3 +1,4 @@
+import { MAX_RETRY_ATTEMPTS, RETRY_BASE_DELAY_MS } from "@lunora/scheduler";
 import type { EventEmitter } from "@lunora/server";
 import { defineEvents, defineListener, defineSchema, defineTable, initLunora, v } from "@lunora/server";
 import { afterEach, describe, expect, it } from "vitest";
@@ -157,5 +158,33 @@ describe("lunoraTest ctx.events", () => {
         await t.scheduler.runPending();
 
         expect(received).toStrictEqual(["t0ken"]);
+    });
+
+    it("masks a sensitive event's payload in the failure a dead-lettered listener records", async () => {
+        expect.assertions(2);
+
+        const secrets = defineEvents({ passwordReset: v.object({ token: v.sensitive(v.string()) }) });
+        const onReset = defineListener(secrets.passwordReset, {
+            handler: () => {
+                throw new Error("mail service down");
+            },
+        });
+        const reset = action.action(async ({ ctx }) => {
+            await (ctx as unknown as { events: EventEmitter<typeof secrets> }).events.emit("passwordReset", { token: "t0ken" });
+        });
+        const t = lunoraTest(schema, { events: secrets, functions: { "reset:onReset": onReset } });
+
+        harnesses.track(t);
+
+        await t.action(reset, {});
+        await t.scheduler.runPending({ throwOnError: false });
+
+        for (let attempt = 0; attempt < MAX_RETRY_ATTEMPTS; attempt += 1) {
+            // eslint-disable-next-line no-await-in-loop -- sequential virtual-clock advances; each retry is due after the last
+            await t.scheduler.advance(RETRY_BASE_DELAY_MS * 2 ** attempt, { throwOnError: false });
+        }
+
+        expect(t.scheduler.failures().map((failure) => failure.args)).toStrictEqual([{ payload: "[redacted]" }]);
+        expect(t.scheduler.failures().map((failure) => failure.functionPath)).toStrictEqual(["reset:onReset"]);
     });
 });
