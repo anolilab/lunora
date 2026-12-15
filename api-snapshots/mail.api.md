@@ -53,7 +53,7 @@ interface AuthEmails {
 ### `BUILT_IN_AUTH_EMAIL_LOCALIZATIONS` (const)
 
 ```ts
-const BUILT_IN_AUTH_EMAIL_LOCALIZATIONS: Readonly<Record<"de" | "en", AuthEmailLocalization>>;
+const BUILT_IN_AUTH_EMAIL_LOCALIZATIONS: Readonly<Record<"de" | "en", Readonly<AuthEmailLocalization>>>;
 ```
 
 ### `CapturedMail` (interface)
@@ -94,7 +94,7 @@ interface ConsumeQueuedSendOptions {
 ### `DEFAULT_AUTH_EMAIL_LOCALIZATION` (const)
 
 ```ts
-const DEFAULT_AUTH_EMAIL_LOCALIZATION: AuthEmailLocalization;
+const DEFAULT_AUTH_EMAIL_LOCALIZATION: Readonly<AuthEmailLocalization>;
 ```
 
 ### `EmailContent` (interface)
@@ -380,7 +380,7 @@ const assertValidIdempotencyKey: (key: unknown) => void;
 ### `consumeQueuedSend` (const)
 
 ```ts
-const consumeQueuedSend: (mailer: PlainSender, payload: unknown, options?: ConsumeQueuedSendOptions) => Promise<{
+const consumeQueuedSend: (mailer: Mailer | PlainSender, payload: unknown, options?: ConsumeQueuedSendOptions) => Promise<{
     deduplicated: boolean;
     id: string;
 }>;
@@ -390,7 +390,7 @@ const consumeQueuedSend: (mailer: PlainSender, payload: unknown, options?: Consu
 
 ```ts
 const createAuthEmails: (options?: {
-    localizations?: Readonly<Record<string, Partial<AuthEmailLocalization>>>;
+    localizations?: AuthEmailLocalizations;
 }) => AuthEmails;
 ```
 
@@ -733,6 +733,12 @@ const waitForMail: (options: WaitForMailOptions) => Promise<CapturedMail>;
 Not exported, and reachable only through a signature above. Their members
 are part of that signature's meaning, so a change here is a change to the
 public API and is gated as one. Listed once per package, sorted by name.
+
+### `AuthEmailLocalizations` (type)
+
+```ts
+type AuthEmailLocalizations = Readonly<Record<string, Partial<AuthEmailLocalization>>>;
+```
 
 ### `DurableObjectJurisdiction` (type)
 
