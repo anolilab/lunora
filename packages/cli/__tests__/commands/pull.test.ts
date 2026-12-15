@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -339,6 +339,48 @@ describe("lunora pull", () => {
 
         expect(result.code).toBe(EXIT_CODE.USAGE);
         expect(workers.seen).toHaveLength(0);
+    });
+
+    it("removes the staged snapshot when the run is interrupted", async () => {
+        expect.assertions(2);
+
+        link(cwd, { workerUrl: DEPLOYED });
+
+        const staging = join(cwd, "tmp");
+
+        mkdirSync(staging);
+        // `os.tmpdir()` reads TMPDIR on each call, so the snapshot is staged where the test can look.
+        vi.stubEnv("TMPDIR", staging);
+
+        const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as typeof process.exit);
+        const existing = process.listeners("SIGINT");
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        let left: string[] | undefined;
+        const interrupting: StreamingFetchLike = async (url, init) => {
+            const response = await workers.fetchImpl(url, init);
+
+            if (new URL(url).pathname === "/_lunora/admin/export") {
+                // Only the handlers the pull registered: the test runner's own must not run.
+                for (const handler of process.listeners("SIGINT").filter((listener) => !existing.includes(listener))) {
+                    handler("SIGINT");
+                }
+
+                left = readdirSync(staging);
+            }
+
+            return response;
+        };
+        const { logger } = capture();
+
+        // A real interrupt exits here; with `exit` stubbed the export runs on into the removed directory and fails.
+        await runPullCommand({ cwd, fetchImpl: interrupting, from: "production", logger, yes: true }).catch(() => undefined);
+
+        const exits = exit.mock.calls.map(([code]) => code);
+
+        exit.mockRestore();
+
+        expect(exits).toStrictEqual([130]);
+        expect(left).toStrictEqual([]);
     });
 
     it("lunora reset drops the snapshot record with the rows it describes", async () => {

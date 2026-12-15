@@ -25,6 +25,7 @@ import type { Logger } from "../../util/logger";
 import type { CommandResult, OutputFormat } from "../../util/output-format";
 import { writePulledSnapshot } from "../../util/pulled-snapshot";
 import { resolveProductionWorkerUrl, resolveWorkerUrl } from "../../util/resolve-target";
+import guardCleanup from "../../util/termination-guard";
 import { runExportCommand } from "./export";
 import { runImportCommand } from "./import";
 import type { StreamingFetchLike } from "./shared";
@@ -174,6 +175,12 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
 
     const directory = mkdtempSync(join(tmpdir(), "lunora-pull-"));
     const snapshot = join(directory, "snapshot.ndjson");
+    // The snapshot is a full copy of the environment's rows; it must not outlive the run, and a `finally` does not
+    // run when the process is interrupted.
+    const removeSnapshot = (): void => {
+        rmSync(directory, { force: true, recursive: true });
+    };
+    const disarm = guardCleanup(removeSnapshot);
 
     try {
         const exported = await runExportCommand({
@@ -222,8 +229,8 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
 
         return { code: 0, data };
     } finally {
-        // The snapshot is a full copy of the environment's rows; it must not outlive the run.
-        rmSync(directory, { force: true, recursive: true });
+        removeSnapshot();
+        disarm();
     }
 };
 
