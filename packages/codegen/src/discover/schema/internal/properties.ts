@@ -92,6 +92,28 @@ const bindingSymbol = (reference: TsNode): ReturnType<TsNode["getSymbol"]> => {
     return Node.isShorthandPropertyAssignment(parent) && initializer !== reference ? parent.getValueSymbol() : reference.getSymbol();
 };
 
+/**
+ * The method name and receiver of a call's callee: `schema.rls` or `schema["rls"]`. Throws for a
+ * computed name, which could be any builder method, so no setting is silently left out.
+ */
+const memberOf = (callee: TsNode): { name: string; receiver: TsNode } | undefined => {
+    if (Node.isPropertyAccessExpression(callee)) {
+        return { name: callee.getName(), receiver: callee.getExpression() };
+    }
+
+    if (!Node.isElementAccessExpression(callee)) {
+        return undefined;
+    }
+
+    const argument = callee.getArgumentExpression();
+
+    if (argument === undefined || !Node.isStringLiteral(argument)) {
+        throw diagnosticAt(callee, "a schema builder method is called by a computed name: call it by name, so codegen can read the setting it applies");
+    }
+
+    return { name: argument.getLiteralText(), receiver: callee.getExpression() };
+};
+
 /** The chain links wrapped directly around `defineSchemaCall` (`defineSchema(...).rls(...).extend(...)`), innermost first. */
 const directChain = (defineSchemaCall: CallExpression): SchemaChainLink[] => {
     const links: SchemaChainLink[] = [];
@@ -101,11 +123,17 @@ const directChain = (defineSchemaCall: CallExpression): SchemaChainLink[] => {
         const access = current.getParent();
         const call = access?.getParent();
 
-        if (!access || !Node.isPropertyAccessExpression(access) || !call || !Node.isCallExpression(call)) {
+        if (access === undefined || call === undefined || !Node.isCallExpression(call) || call.getExpression() !== access) {
             return links;
         }
 
-        links.push({ call, name: access.getName() });
+        const member = memberOf(access);
+
+        if (member?.receiver !== current) {
+            return links;
+        }
+
+        links.push({ call, name: member.name });
         current = call;
     }
 };
@@ -230,14 +258,14 @@ const exportedSchemaChain = (defineSchemaCall: CallExpression): SchemaChainLink[
         }
 
         if (Node.isCallExpression(current)) {
-            const callee = current.getExpression();
+            const member = memberOf(current.getExpression());
 
-            if (!Node.isPropertyAccessExpression(callee)) {
+            if (member === undefined) {
                 break;
             }
 
-            links.push({ call: current, name: callee.getName() });
-            current = callee.getExpression();
+            links.push({ call: current, name: member.name });
+            current = member.receiver;
         } else if (Node.isIdentifier(current)) {
             current = localInitializer(current);
         } else {

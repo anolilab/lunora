@@ -82,6 +82,16 @@ describe("discoverSchema — the exported schema's chain", () => {
         expect(schema.jurisdiction).toBe("eu");
     });
 
+    it("reads a builder call written with a string-literal bracket, and refuses a computed one", () => {
+        expect.assertions(3);
+
+        expect(discover(`const schema = defineSchema(${TABLES});\nexport default schema["rls"]("required");`).rlsMode).toBe("required");
+        expect(discover(`export const schema = defineSchema(${TABLES})["rls"]("required");`).rlsMode).toBe("required");
+        expect(() => discover(`const key = "rls";\nconst schema = defineSchema(${TABLES});\nexport default schema[key]("required");`)).toThrow(
+            /computed name/u,
+        );
+    });
+
     it("follows a default export named by an export specifier", () => {
         expect.assertions(2);
 
