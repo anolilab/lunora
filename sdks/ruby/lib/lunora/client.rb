@@ -2021,12 +2021,18 @@ module Lunora
       end
     end
 
-    # Owed again when it raises, at the back; its own failure is not the frame's caller's.
+    # Owed again when it raises, at the back; its own failure is not the frame's caller's. Restored in
+    # an ensure, since Thread#kill runs ensure clauses but no rescue.
     def send_owed_unsubscribe(attachment, frame)
-      transmit(attachment.sender, frame)
-    rescue Exception => e # rubocop:disable Lint/RescueException -- re-raised below unless a StandardError
-      @mutex.synchronize { @owed_unsubscribes[frame["id"]] ||= frame if @attach_generation == attachment.generation }
-      raise unless e.is_a?(StandardError)
+      sent = false
+      begin
+        transmit(attachment.sender, frame)
+        sent = true
+      rescue StandardError
+        nil
+      ensure
+        @mutex.synchronize { @owed_unsubscribes[frame["id"]] ||= frame if @attach_generation == attachment.generation } unless sent
+      end
     end
 
     # Forget the owed-frame deadline once the last owed frame is paid or superseded, so the next debt

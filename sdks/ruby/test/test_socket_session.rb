@@ -1701,6 +1701,33 @@ class TestSocketSession < Minitest::Test
                  "the old socket's stuck write holds up nothing"
   end
 
+  def test_an_owed_unsubscribe_whose_flush_thread_is_killed_stays_owed
+    client = Lunora::Client.new("https://app.example")
+    gone = Lunora.build_unsubscribe_frame("gone")
+    written = []
+    entered = Queue.new
+    blocking = true
+    client.attach_socket(lambda do |frame|
+      if frame == gone && blocking
+        blocking = false
+        entered << true
+        # Blocked in the transport until the thread is killed.
+        Queue.new.pop
+      end
+      written << frame
+    end)
+    client.instance_variable_get(:@owed_unsubscribes)["gone"] = gone
+    client.instance_variable_set(:@owed_flush_at, 100.0)
+    written.clear
+    flusher = Thread.new { client.retry_due_subscriptions(200.0) }
+    entered.pop
+    flusher.kill.join
+    client.next_subscription_retry_at
+
+    client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
+
+    assert_equal [gone], written, "the next call writes the unsubscribe the killed thread never wrote"
+  end
 
   def test_a_join_made_as_the_writer_finishes_is_sent
     client = Lunora::Client.new("https://app.example")
