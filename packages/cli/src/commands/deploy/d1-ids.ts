@@ -74,6 +74,18 @@ const withSuppliedIds = (
     return { changed, text: next };
 };
 
+/** The generated copy and its text before this run writes it, for {@link writeIdsIntoSource} to put back. */
+const copyBeforeWrite = (configPath: string): { path: string; text: string } | undefined => {
+    const path = generatedConfigPath(configPath);
+
+    try {
+        return path === undefined || path === configPath ? undefined : { path, text: readFileSync(path, "utf8") };
+    } catch {
+        // A copy that cannot be read cannot be written either: the copy step reports it.
+        return undefined;
+    }
+};
+
 const writeIdsInto = (configPath: string, scope: string | undefined, options: ApplyD1IdsOptions, environment: NodeJS.ProcessEnv): string[] => {
     const { parsed } = readWranglerJsonc<D1Wrangler>(configPath);
 
@@ -212,6 +224,42 @@ const writeIdsIntoGenerated = (
 };
 
 /**
+ * The source config's write comes after the copy's, so when it fails the copy gets its text back: left with the ids, the next
+ * prebuilt deploy would ship this run's database from a run that reported failure. Returns the error that blocks the run.
+ */
+const writeIdsIntoSource = (
+    configPath: string,
+    scope: string | undefined,
+    options: ApplyD1IdsOptions,
+    environment: NodeJS.ProcessEnv,
+    copy: { path: string; text: string } | undefined,
+): string | undefined => {
+    try {
+        for (const binding of writeIdsInto(configPath, scope, options, environment)) {
+            options.logger.info(`D1 binding "${binding}": database_id set from ${d1IdVariable(binding)}`);
+        }
+
+        return undefined;
+    } catch (error) {
+        let restored = "the build output was restored";
+
+        try {
+            if (copy !== undefined) {
+                writeFileSync(copy.path, copy.text, "utf8");
+            }
+        } catch (restoreError) {
+            restored = `the build output ${copy?.path ?? ""} could not be restored and still holds the supplied ids (${restoreError instanceof Error ? restoreError.message : String(restoreError)})`;
+        }
+
+        const message = `${options.command} blocked: ${configPath} could not be updated with the D1 ids (${error instanceof Error ? error.message : String(error)}); ${restored}.`;
+
+        options.logger.error(message);
+
+        return message;
+    }
+};
+
+/**
  * Write the ids the environment supplies into the config being deployed, so the guard that follows and wrangler both see them.
  * A binding with no variable is left alone. Returns the error that blocks the run: two bindings that would read one variable,
  * or a copy wrangler deploys that cannot take the ids.
@@ -267,6 +315,8 @@ const applySuppliedD1Ids = (options: ApplyD1IdsOptions): string | undefined => {
         return undefined;
     }
 
+    const copy = copyBeforeWrite(configPath);
+
     // The copy first: when it blocks the run, nothing has been written, so an aborted deploy leaves the source config as it was.
     const blocked = writeIdsIntoGenerated(configPath, supplied, options, environment);
 
@@ -274,11 +324,7 @@ const applySuppliedD1Ids = (options: ApplyD1IdsOptions): string | undefined => {
         return blocked;
     }
 
-    for (const binding of writeIdsInto(configPath, scope, options, environment)) {
-        options.logger.info(`D1 binding "${binding}": database_id set from ${d1IdVariable(binding)}`);
-    }
-
-    return undefined;
+    return writeIdsIntoSource(configPath, scope, options, environment, copy);
 };
 
 export default applySuppliedD1Ids;

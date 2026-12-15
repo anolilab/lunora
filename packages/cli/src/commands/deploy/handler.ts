@@ -958,8 +958,10 @@ const runPreDeployPipeline = async (options: DeployCommandOptions, command: PreD
     );
 
     // After provisioning, which is what writes the placeholder, and before the guard that refuses it. Not for a preview: its
-    // `env` block holds databases made for that preview alone, and a supplied id would point it at the shared one.
-    const d1IdError = target === "cloudflare" && options.isolatedPreview !== true ? applyPipelineD1Ids(cwd, options, command) : undefined;
+    // `env` block holds databases made for that preview alone, and a supplied id would point it at the shared one. Not for a
+    // temporary deploy either: its Worker goes to a throwaway account that does not own the supplied database.
+    const d1IdError =
+        target === "cloudflare" && options.isolatedPreview !== true && options.temporary !== true ? applyPipelineD1Ids(cwd, options, command) : undefined;
 
     if (d1IdError !== undefined) {
         return { code: EXIT_CODE.USAGE, error: d1IdError, target, validation: NO_VALIDATION };

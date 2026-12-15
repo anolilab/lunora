@@ -270,6 +270,18 @@ describe("lunora prepare", () => {
             expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toContain("<replace-with-d1-create-id>");
         });
 
+        it("is not applied to a temporary deploy, whose Worker goes to an account that does not own the database", async () => {
+            expect.assertions(2);
+
+            vi.stubEnv("LUNORA_D1_ID_DB", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
+
+            const { logger } = silentLogger();
+            const pipeline = await runPreDeployPipeline({ cwd: workdir, logger, temporary: true }, "deploy");
+
+            expect(pipeline.error).toContain("placeholder database_id");
+            expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toContain("<replace-with-d1-create-id>");
+        });
+
         describe("with a generated copy an earlier build left", () => {
             const SUPPLIED = "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e";
             const BUILT_EARLIER = "9d3e7c10-2a4b-4c8d-8e6f-0a1b2c3d4e5f";

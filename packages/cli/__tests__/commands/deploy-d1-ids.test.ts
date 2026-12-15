@@ -393,6 +393,24 @@ describe("d1 database_id supplied through the environment", () => {
         expect(idsOf(config)).toStrictEqual([PLACEHOLDER]);
     });
 
+    it.skipIf(process.getuid?.() === 0)("puts the build copy back when the source config cannot take the ids", () => {
+        expect.assertions(4);
+
+        write({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }] });
+
+        const copy = leaveGeneratedCopy();
+
+        chmodSync(config, 0o444);
+
+        const { errors, logger } = recorder();
+        const error = applySuppliedD1Ids({ clientBuilt: true, command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger });
+
+        expect(error).toMatch(/^deploy blocked: .*wrangler\.jsonc could not be updated with the D1 ids/u);
+        expect(errors).toStrictEqual([error]);
+        expect(idsOf(copy)).toStrictEqual([PLACEHOLDER]);
+        expect(idsOf(config)).toStrictEqual([PLACEHOLDER]);
+    });
+
     it("refuses a value that is not a UUID instead of writing it over the id the config has, without echoing it", () => {
         expect.assertions(4);
 
