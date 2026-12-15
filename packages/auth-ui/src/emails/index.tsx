@@ -62,13 +62,32 @@ interface LayoutProps {
     product?: string;
 }
 
+/** Scripts written right to left, by ISO 15924 code. */
+const RTL_SCRIPTS = new Set(["Adlm", "Arab", "Hebr", "Mand", "Nkoo", "Rohg", "Samr", "Syrc", "Thaa", "Yezi"]);
+
+/** The direction of a tag's likely script (`ar` is Arab, so `rtl`); an unparseable tag reads left to right. */
+const directionOf = (tag: string): "ltr" | "rtl" => {
+    try {
+        return RTL_SCRIPTS.has(new Intl.Locale(tag).maximize().script ?? "") ? "rtl" : "ltr";
+    } catch {
+        return "ltr";
+    }
+};
+
+/**
+ * A `dir` for a string in `lang` inside a `locale` document, set only where the two run in different
+ * directions: an English fallback in an Arabic mail would otherwise take the document's right-to-left order.
+ */
+const directionAgainst = (lang: string | undefined, locale: string): "ltr" | "rtl" | undefined =>
+    lang === undefined || directionOf(lang) === directionOf(locale) ? undefined : directionOf(lang);
+
 /**
  * The shared shell. `maxWidth` with `margin: auto` rather than a centering
  * table: the table trick exists for Outlook 2007-2013, which is below the floor
  * this package targets, and it makes every template three times longer.
  */
 const Layout = ({ children, footer, footerLang, heading, headingLang, locale, product = "Lunora" }: LayoutProps): ReactElement => (
-    <html lang={locale}>
+    <html dir={directionOf(locale) === "rtl" ? "rtl" : undefined} lang={locale}>
         <body style={{ backgroundColor: COLORS.background, fontFamily: FONT, margin: 0, padding: "32px 16px" }}>
             <div
                 style={{
@@ -81,12 +100,16 @@ const Layout = ({ children, footer, footerLang, heading, headingLang, locale, pr
                 }}
             >
                 <p style={{ color: COLORS.muted, fontSize: "13px", margin: "0 0 24px" }}>{product}</p>
-                <h1 lang={headingLang} style={{ color: COLORS.text, fontSize: "20px", fontWeight: 600, margin: "0 0 16px" }}>
+                <h1
+                    dir={directionAgainst(headingLang, locale)}
+                    lang={headingLang}
+                    style={{ color: COLORS.text, fontSize: "20px", fontWeight: 600, margin: "0 0 16px" }}
+                >
                     {heading}
                 </h1>
                 {children}
                 {footer === undefined ? null : (
-                    <p lang={footerLang} style={{ color: COLORS.muted, fontSize: "12px", margin: "24px 0 0" }}>
+                    <p dir={directionAgainst(footerLang, locale)} lang={footerLang} style={{ color: COLORS.muted, fontSize: "12px", margin: "24px 0 0" }}>
                         {footer}
                     </p>
                 )}
@@ -95,8 +118,9 @@ const Layout = ({ children, footer, footerLang, heading, headingLang, locale, pr
     </html>
 );
 
-const Paragraph = ({ children, lang }: { children: string; lang?: string }): ReactElement => (
-    <p lang={lang} style={{ color: COLORS.text, fontSize: "14px", lineHeight: 1.6, margin: "0 0 16px" }}>
+/** `locale` is the document's, to set a `dir` where `lang` runs the other way. */
+const Paragraph = ({ children, lang, locale = "en" }: { children: string; lang?: string; locale?: string }): ReactElement => (
+    <p dir={directionAgainst(lang, locale)} lang={lang} style={{ color: COLORS.text, fontSize: "14px", lineHeight: 1.6, margin: "0 0 16px" }}>
         {children}
     </p>
 );
@@ -109,9 +133,10 @@ const Paragraph = ({ children, lang }: { children: string; lang?: string }): Rea
  * something to copy. It is also the only way the plain-text rendering carries
  * the link at all.
  */
-const ActionButton = ({ label, lang, url }: { label: string; lang?: string; url: string }): ReactElement => (
+const ActionButton = ({ label, lang, locale, url }: { label: string; lang?: string; locale: string; url: string }): ReactElement => (
     <>
         <a
+            dir={directionAgainst(lang, locale)}
             href={url}
             lang={lang}
             style={{
@@ -127,13 +152,16 @@ const ActionButton = ({ label, lang, url }: { label: string; lang?: string; url:
         >
             {label}
         </a>
-        <p style={{ color: COLORS.muted, fontSize: "12px", margin: "16px 0 0", wordBreak: "break-all" }}>{url}</p>
+        <p dir="ltr" style={{ color: COLORS.muted, fontSize: "12px", margin: "16px 0 0", wordBreak: "break-all" }}>
+            {url}
+        </p>
     </>
 );
 
 /** A one-time code, spaced so it is readable and selectable. */
 const CodeBlock = ({ code }: { code: string }): ReactElement => (
     <p
+        dir="ltr"
         style={{
             backgroundColor: COLORS.background,
             border: `1px solid ${COLORS.border}`,
@@ -200,8 +228,10 @@ const linkEmail =
             locale={locale}
             product={product}
         >
-            <Paragraph lang={langOf(locale, localeOf, localization, `${kind}Body`)}>{localization[`${kind}Body`]}</Paragraph>
-            <ActionButton label={localization[`${kind}Action`]} lang={langOf(locale, localeOf, localization, `${kind}Action`)} url={url} />
+            <Paragraph lang={langOf(locale, localeOf, localization, `${kind}Body`)} locale={locale}>
+                {localization[`${kind}Body`]}
+            </Paragraph>
+            <ActionButton label={localization[`${kind}Action`]} lang={langOf(locale, localeOf, localization, `${kind}Action`)} locale={locale} url={url} />
         </Layout>
     );
 
@@ -234,7 +264,9 @@ const OtpEmail = ({ code, locale = "en", localeOf, localization = DEFAULT_AUTH_E
         locale={locale}
         product={product}
     >
-        <Paragraph lang={langOf(locale, localeOf, localization, "otpBody")}>{localization.otpBody}</Paragraph>
+        <Paragraph lang={langOf(locale, localeOf, localization, "otpBody")} locale={locale}>
+            {localization.otpBody}
+        </Paragraph>
         <CodeBlock code={code} />
     </Layout>
 );
@@ -263,12 +295,12 @@ const OrganizationInvitationEmail = ({
         locale={locale}
         product={product}
     >
-        <Paragraph lang={langOf(locale, localeOf, localization, inviterEmail === undefined ? "invitationBody" : "invitationBodyFromInviter")}>
+        <Paragraph lang={langOf(locale, localeOf, localization, inviterEmail === undefined ? "invitationBody" : "invitationBodyFromInviter")} locale={locale}>
             {inviterEmail === undefined
                 ? formatMessage(localization.invitationBody, { organization: organizationName })
                 : formatMessage(localization.invitationBodyFromInviter, { inviter: inviterEmail, organization: organizationName })}
         </Paragraph>
-        <ActionButton label={localization.invitationAction} lang={langOf(locale, localeOf, localization, "invitationAction")} url={url} />
+        <ActionButton label={localization.invitationAction} lang={langOf(locale, localeOf, localization, "invitationAction")} locale={locale} url={url} />
     </Layout>
 );
 
@@ -308,7 +340,12 @@ const SecurityNoticeEmail = ({
         {url === undefined ? (
             <></>
         ) : (
-            <ActionButton label={localization.securityNoticeAction} lang={langOf(locale, localeOf, localization, "securityNoticeAction")} url={url} />
+            <ActionButton
+                label={localization.securityNoticeAction}
+                lang={langOf(locale, localeOf, localization, "securityNoticeAction")}
+                locale={locale}
+                url={url}
+            />
         )}
     </Layout>
 );

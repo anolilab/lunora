@@ -13,6 +13,8 @@ import {
 
 const FRENCH_HEADING = /<h1 style="[^"]*">Votre code<\/h1>/u;
 const ENGLISH_BODY = /<p lang="en" style="[^"]*">Enter this code to continue\./u;
+const LTR_ENGLISH_FOOTER = /<p dir="ltr" lang="en" style="[^"]*">If you didn/u;
+const LTR_CODE = /<p dir="ltr" style="[^"]*">424242/u;
 
 /**
  * These are rendered by `@react-email/render` in production, not by
@@ -170,6 +172,20 @@ describe(createStyledAuthEmails, () => {
         expect(markup).toMatch(FRENCH_HEADING);
         expect(markup).toMatch(ENGLISH_BODY);
         expect(markup.match(/<p lang="en"/gu)).toHaveLength(2);
+    });
+
+    it("sets a right-to-left direction for an Arabic mail, and keeps English fallbacks and codes left to right", async () => {
+        expect.assertions(4);
+
+        const emails = createStyledAuthEmails({ localizations: { ar: { otpBody: "أدخل هذا الرمز للمتابعة.", otpSubject: "رمزك" } } });
+        const { html: markup = "" } = await emails.otp.render({ code: "424242" }, { locale: "ar" });
+        const { html: link = "" } = await emails.verifyEmail.render({ url: "https://x.dev/v" }, { locale: "ar" });
+
+        expect(markup).toContain('<html dir="rtl" lang="ar">');
+        expect(markup).toMatch(LTR_ENGLISH_FOOTER);
+        expect(markup).toMatch(LTR_CODE);
+        // Nothing translates the verification mail into Arabic, so it stays English and left to right.
+        expect(link).toContain('<html lang="en">');
     });
 
     it("names the organization and inviter in the recipient's language", async () => {
