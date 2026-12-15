@@ -113,6 +113,18 @@ describe(createEvents, () => {
         expect(options).toStrictEqual([{ sensitive: true }, undefined]);
     });
 
+    it("refuses a listener map keyed by a name the catalog does not declare", async () => {
+        expect.assertions(1);
+
+        const scheduler = recordingScheduler();
+        // @ts-expect-error -- misspelt on purpose: no emit reads "userSignedup", so its listener would never run
+        const emitter = createEvents(events, { userSignedup: ["welcome:send"] }, scheduler);
+
+        await emitter.emit("userSignedUp", { name: "Ada" });
+
+        expect(scheduler.calls).toStrictEqual([]);
+    });
+
     it("validates the payload before scheduling anything", async () => {
         expect.assertions(2);
 

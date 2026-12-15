@@ -403,11 +403,12 @@ const defineListener = <Event extends EventDefinition>(event: Event, config: Lis
 
 /**
  * Build `ctx.events` over a ctx's scheduler. `listeners` maps each event name to
- * the function paths of its listeners, in the order codegen found them.
+ * the function paths of its listeners, in the order codegen found them. It is keyed by the
+ * events' own names, so a misspelt key, which no emit would ever read, is a type error.
  */
 const createEvents = <Catalog extends Readonly<Record<string, EventDefinition>>>(
     catalog: Catalog,
-    listeners: Readonly<Record<string, ReadonlyArray<string>>>,
+    listeners: Readonly<Partial<Record<Catalog[keyof Catalog]["name"], ReadonlyArray<string>>>>,
     scheduler: EventScheduler,
 ): EventEmitter<Catalog> => {
     return {
@@ -458,7 +459,8 @@ const createEvents = <Catalog extends Readonly<Record<string, EventDefinition>>>
 
             // Codegen keys listeners by the event's own name, which a factory catalog may expose
             // under another key.
-            const paths = Object.hasOwn(listeners, definition.name) ? listeners[definition.name] : undefined;
+            const byName: Readonly<Partial<Record<string, ReadonlyArray<string>>>> = listeners;
+            const paths = Object.hasOwn(byName, definition.name) ? byName[definition.name] : undefined;
             // The scheduler keeps the payload for the listener and masks it in every job view.
             const options = containsSensitive(definition.payload) ? { sensitive: true } : undefined;
 
