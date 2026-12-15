@@ -2705,6 +2705,7 @@ interface AlchemyOptions {
 
 ```ts
 interface AlchemyTranslation {
+    d1Ids: ReadonlyArray<string>;
     source: string;
     unsupported: ReadonlyArray<string>;
 }
@@ -3923,7 +3924,7 @@ const wranglerCodegenInputs: (projectRoot: string, target?: string) => WranglerC
 ### `wranglerToAlchemy` (const)
 
 ```ts
-const wranglerToAlchemy: (config: WranglerConfigShape, options?: AlchemyOptions) => AlchemyTranslation;
+const wranglerToAlchemy: (input: WranglerConfigShape, options?: AlchemyOptions) => AlchemyTranslation;
 ```
 
 ### `writeAssetHeaders` (const)

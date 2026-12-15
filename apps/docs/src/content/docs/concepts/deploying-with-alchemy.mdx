@@ -8,9 +8,10 @@ description: Provisioning a Lunora app's Cloudflare resources with Alchemy 2, ei
 `alchemy.run.ts`. This page says what that program covers and what stays with `lunora deploy`.
 
 <Callout type="warn">
-    The generated program is written for `alchemy@2.0.0-beta.88` with `@alchemy.run/cloudflare@2.0.0-beta.88` and `effect@4.2.0`, and its header and the eject
-    README name that set. It typechecks against those versions; it has not been deployed to an account. Alchemy 2 is a beta, so install the pinned versions
-    rather than a newer one.
+    The generated program is written for `alchemy@2.0.0-beta.88` with `@alchemy.run/cloudflare@2.0.0-beta.88` and `effect@4.2.1`, and its header and the eject
+    README name that set. It is the set Lunora's own docs Worker deploys with (the `cloudflare` catalog in `pnpm-workspace.yaml`), and both the resources-only
+    and the full program typecheck against it; neither has been deployed to an account. Alchemy 2 is a beta, so install the pinned versions rather than a newer
+    one.
 </Callout>
 
 ## Generating the program
@@ -155,9 +156,9 @@ ones.
 
 ## Secrets
 
-The generated program carries no secrets, except the `vars` you put in `wrangler.jsonc`: every `vars` value is written into the
-program's source, and the init output lists each one with a credential-shaped name (`API_TOKEN`, `SESSION_SECRET`) so you can move it out before the file is
-committed. Remove it from `wrangler.jsonc` and from the program, then set it as a secret: setting a secret rewrites neither file. The secrets gate that `lunora deploy` runs does not run, so nothing
+The generated program carries no secrets. Its `vars` are written into the program's source, except those with a credential-shaped name
+(`API_TOKEN`, `SESSION_SECRET`): their values are left out, the program has a comment where each one would be, and the init output lists each by name. Set those as
+secrets, and remove them from `wrangler.jsonc`: setting a secret rewrites neither file. The secrets gate that `lunora deploy` runs does not run, so nothing
 tells you a required one is missing. Do not reach for `lunora env push` by default: with no `--env` it uploads the
 contents of `.dev.vars`, the file `lunora dev` reads, so a development API key or a localhost `AUTH_URL` would reach the
 live Worker. Read that file and `lunora env diff` first (it also lists a `secrets.required` name from `wrangler.jsonc` that the Worker lacks), or set each production value with `wrangler secret put <KEY>`
@@ -173,7 +174,9 @@ loses it from the Worker the program deploys. A D1 entry that has a `database_id
 too: Alchemy adopts a database by its name, so without one the program looks for a database named after the binding.
 An R2 entry with no `bucket_name` is listed for the same reason. A `tail_consumers` entry with an `environment` is listed and
 not attached, because Alchemy attaches a tail consumer by script name only and the bare service would be a different Worker.
-A `vars` entry with a credential-shaped name is listed by name: its value is in the program's source.
+A `vars` entry with a credential-shaped name is listed by name and left out of the program, so the Worker lacks it until it is set as a secret.
+A D1 entry is listed too, since the program applies no SQL migrations: run `lunora migrate apply` once the Worker is deployed. A list in
+`wrangler.jsonc` that is not a list, or holds an entry that is not an object, is listed by its path and left out.
 R2 and D1 `jurisdiction` are carried into the resource, because a
 resource's jurisdiction cannot change after it is created; create such a resource with the same jurisdiction
 before you adopt it.

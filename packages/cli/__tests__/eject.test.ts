@@ -295,7 +295,11 @@ describe(runEject, () => {
         const written = new Map<string, string>();
         const result = await runEject(fakePorts(written));
 
-        expect(result.unsupported).toStrictEqual(["env", "services"]);
+        expect(result.unsupported).toStrictEqual([
+            'd1_databases "GLOBAL_DB" (the program applies no SQL migrations: run lunora migrate apply once the Worker is deployed)',
+            "env",
+            "services",
+        ]);
         expect(written.get("README.md")).toContain("- services");
     });
 

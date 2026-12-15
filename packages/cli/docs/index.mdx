@@ -1467,7 +1467,7 @@ With `--resources-only` the program leaves out the Worker and the queue consumer
 returns the ids `wrangler.jsonc` records (a D1 `database_id`, a KV `id`). Give each D1 id to
 `lunora deploy` as `LUNORA_D1_ID_<BINDING>`, paste any other id into `wrangler.jsonc`, and run `lunora deploy` as usual. A resources-only run also lists the `account_id` it does not read
 (the account comes from `CLOUDFLARE_ACCOUNT_ID`) and any queue only a consumer names. Every run lists what the program does not
-carry over, or carries with a caveat (an R2 entry with no `bucket_name`, a `tail_consumers` entry with an `environment`, a `vars` entry with a credential-shaped name whose value was copied into the source); `--format json` returns that list as `data.unsupported`. What the full
+carry over, or carries with a caveat (an R2 entry with no `bucket_name`, a `tail_consumers` entry with an `environment`, a `vars` entry with a credential-shaped name, whose value is left out of the program); `--format json` returns that list as `data.unsupported`. What the full
 program skips of `lunora deploy` is in [Deploying with Alchemy](/docs/concepts/deploying-with-alchemy).
 
 ### `lunora cloud`

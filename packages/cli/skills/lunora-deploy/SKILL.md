@@ -126,7 +126,7 @@ lunora preview delete 123             # Worker + every resource on its record
 `lunora cloud eject` writes an Alchemy 2 program generated from `wrangler.jsonc`
 (`wranglerToAlchemy`, `@lunora/config/cloudflare`), but only for a managed deployment; a
 self-hosted project generates it with the script on the docs page. Install the versions its header
-names (`alchemy` and `@alchemy.run/cloudflare` at `2.0.0-beta.88`, `effect@4.2.0`); it
+names (`alchemy` and `@alchemy.run/cloudflare` at `2.0.0-beta.88`, `effect@4.2.1`); it
 has been typechecked against them, not deployed. It runs none of the steps above: run
 `lunora prepare` first and build the framework client yourself. For an app with a
 client, the program also declares the Worker, so `alchemy deploy` deploys it too. To keep
@@ -140,7 +140,8 @@ It does not deploy or bind sibling Workers (`services`). It reads the top level 
 stage (it adopts production's resources by name). It does not create Vectorize metadata
 indexes (`lunora doctor` lists the commands) or run `lunora deploy --migrate`'s SQL and
 data migrations.
-Read its `unsupported` list. See the docs page "Deploying with Alchemy".
+Read its `unsupported` list. The docs page "Deploying with Alchemy" (`/docs/concepts/deploying-with-alchemy`) covers the
+resources-only shape, the D1 id handoff, and the full-deploy limits; read it before generating a program.
 
 ## Preflight
 

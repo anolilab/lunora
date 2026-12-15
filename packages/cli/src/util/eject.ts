@@ -326,7 +326,7 @@ project directory (where your \`wrangler.jsonc\` is), after \`lunora build\`, wi
 \`CLOUDFLARE_ACCOUNT_ID\` and \`CLOUDFLARE_API_TOKEN\` set for your account:
 
 \`\`\`bash
-npm install -D --save-exact @alchemy.run/cloudflare@2.0.0-beta.88 @effect/platform-node@4.2.0 alchemy@2.0.0-beta.88 effect@4.2.0
+npm install -D --save-exact @alchemy.run/cloudflare@2.0.0-beta.88 @effect/platform-node@4.2.1 alchemy@2.0.0-beta.88 effect@4.2.1
 npx alchemy deploy ${outputDirectory}/alchemy.run.ts --stage production
 \`\`\`
 

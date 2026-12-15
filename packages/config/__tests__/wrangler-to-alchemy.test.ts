@@ -74,7 +74,7 @@ describe("wranglerToAlchemy", () => {
 
         expect(source).toContain(`Cloudflare.D1.Database("DB", { name: "db", jurisdiction: "eu" })`);
         expect(source).toContain(`Cloudflare.R2.Bucket("SHOTS", { name: "shots", jurisdiction: "eu" })`);
-        expect(unsupported).toStrictEqual([]);
+        expect(unsupported).toStrictEqual([`d1_databases "DB" (the program applies no SQL migrations: run lunora migrate apply once the Worker is deployed)`]);
     });
 
     it("stops on a jurisdiction that is not a string rather than creating the resource in the default one", () => {
@@ -101,7 +101,7 @@ describe("wranglerToAlchemy", () => {
             ],
         });
 
-        expect(unsupported).toStrictEqual([`d1_databases "DB" (has a database_id but no database_name, so Alchemy would look for a database named "DB")`]);
+        expect(unsupported).toContain(`d1_databases "DB" (has a database_id but no database_name, so Alchemy would look for a database named "DB")`);
         expect(source).toContain(`Cloudflare.D1.Database("DB", { name: "DB" })`);
     });
 
@@ -116,9 +116,56 @@ describe("wranglerToAlchemy", () => {
             ],
         });
 
-        expect(unsupported).toHaveLength(2);
+        expect(unsupported).toHaveLength(4);
         expect(unsupported.some((entry) => entry.includes("\n"))).toBe(false);
         expect(source).toContain(`Cloudflare.D1.Database("BLANK", { name: "BLANK" })`);
+    });
+
+    it("reports a list entry that is not an object, and a list that is not a list, instead of stopping on it", () => {
+        expect.assertions(5);
+
+        const config = JSON.parse(
+            '{"d1_databases":[null,{"binding":"DB","database_name":"db"}],"kv_namespaces":"oops","durable_objects":{"bindings":[null]},"queues":{"producers":[null]}}',
+        ) as WranglerConfigShape;
+        const { source, unsupported } = wranglerToAlchemy({ ...BASE, ...config });
+
+        expect(source).toContain(`Cloudflare.D1.Database("DB", { name: "db" })`);
+        expect(unsupported).toContain(`d1_databases[0] (not an object, so it was left out: correct or remove it)`);
+        expect(unsupported).toContain("kv_namespaces (not a list, so it was left out: correct or remove it)");
+        expect(unsupported).toContain("durable_objects.bindings[0] (not an object, so it was left out: correct or remove it)");
+        expect(unsupported).toContain("queues.producers[0] (not an object, so it was left out: correct or remove it)");
+    });
+
+    it("reports the D1 and R2 entries of a resources-only program without stopping on a null one", () => {
+        expect.assertions(2);
+
+        const config = JSON.parse('{"d1_databases":[null],"r2_buckets":[null,{"binding":"FILES","bucket_name":"files"}]}') as WranglerConfigShape;
+        const { source, unsupported } = wranglerToAlchemy({ ...BASE, ...config }, { resourcesOnly: true });
+
+        expect(source).toContain(`Cloudflare.R2.Bucket("FILES", { name: "files" })`);
+        expect(unsupported).toContain("d1_databases[0] (not an object, so it was left out: correct or remove it)");
+    });
+
+    it("reports minify and keep_vars, which the program does not set, instead of dropping them", () => {
+        expect.assertions(3);
+
+        const { source, unsupported } = wranglerToAlchemy({ ...BASE, keep_vars: true, minify: true } as WranglerConfigShape);
+
+        expect(unsupported).toStrictEqual([
+            "keep_vars (not emitted, and whether Alchemy keeps dashboard-set vars on deploy is not checked)",
+            "minify (not emitted: the program does not set the Worker's bundle minification)",
+        ]);
+        expect(source).not.toContain("minify");
+        expect(source).not.toContain("keep_vars");
+    });
+
+    it("reports account_id in a full program too, since the account comes from CLOUDFLARE_ACCOUNT_ID there as well", () => {
+        expect.assertions(2);
+
+        const { source, unsupported } = wranglerToAlchemy({ ...BASE, account_id: "acct-1" } as WranglerConfigShape);
+
+        expect(unsupported).toStrictEqual(["account_id (the program selects the account through CLOUDFLARE_ACCOUNT_ID, so deploy it with that account's id)"]);
+        expect(source).not.toContain("acct-1");
     });
 
     it("names the Alchemy version pair the program runs on", () => {
@@ -128,7 +175,7 @@ describe("wranglerToAlchemy", () => {
 
         expect(source).toContain("alchemy@2.0.0-beta.88");
         expect(source).toContain("@alchemy.run/cloudflare@2.0.0-beta.88");
-        expect(source).toContain("effect@4.2.0");
+        expect(source).toContain("effect@4.2.1");
     });
 
     it("binds the binding-only kinds as env descriptors", () => {
@@ -376,20 +423,31 @@ describe("wranglerToAlchemy", () => {
     });
 
     // The value still lands in the program, so the report is the only place the operator learns it is in source control.
-    it("reports a var with a credential-shaped name without dropping or echoing its value", () => {
-        expect.assertions(4);
+    it("leaves a credential-shaped var out of the program, and reports it by name without echoing its value", () => {
+        expect.assertions(5);
 
         const { source, unsupported } = wranglerToAlchemy({
             ...BASE,
-            vars: { API_TOKEN: "placeholder", LOG_LEVEL: "info", PUBLIC_KEY: "pk-1234" },
+            vars: { API_TOKEN: "hunter2", LOG_LEVEL: "info", PUBLIC_KEY: "pk-1234" },
         });
 
-        expect(source).toContain(`API_TOKEN: "placeholder",`);
+        expect(source).not.toContain("hunter2");
+        expect(source).toContain(`// "API_TOKEN" is credential-shaped, so its value is not written here: set it as a secret.`);
+        expect(source).toContain(`LOG_LEVEL: "info",`);
         expect(unsupported).toStrictEqual([
-            `vars "API_TOKEN" (credential-shaped name: its value was copied into the program's source, so remove it from wrangler.jsonc and the program, then set it as a secret, which rewrites neither file)`,
+            `vars "API_TOKEN" (credential-shaped name: its value is left out of the program, so set it as a secret, and take it out of wrangler.jsonc, since setting a secret rewrites neither file)`,
         ]);
-        expect(unsupported.join(" ")).not.toContain("placeholder");
-        expect(unsupported.join(" ")).not.toContain("LOG_LEVEL");
+        expect(unsupported.join(" ")).not.toContain("hunter2");
+    });
+
+    it("never puts the Cloudflare token on a command line in the header", () => {
+        expect.assertions(2);
+
+        const full = wranglerToAlchemy(BASE).source;
+        const resources = wranglerToAlchemy(BASE, { resourcesOnly: true }).source;
+
+        expect(full).not.toContain("CLOUDFLARE_API_TOKEN=");
+        expect(resources).not.toContain("CLOUDFLARE_API_TOKEN=");
     });
 
     it("reports a var name that would break out of a line as one quoted line", () => {
@@ -484,7 +542,7 @@ describe("wranglerToAlchemy", () => {
 
         const { source } = wranglerToAlchemy({ ...BASE, vars: { PUBLIC_URL: "https://example.com", SECRET_KEY: "s3cr3t" } });
 
-        expect([(source.match(/PUBLIC_URL:/gu) ?? []).length, (source.match(/SECRET_KEY:/gu) ?? []).length]).toStrictEqual([1, 1]);
+        expect([(source.match(/PUBLIC_URL:/gu) ?? []).length, (source.match(/SECRET_KEY:/gu) ?? []).length]).toStrictEqual([1, 0]);
     });
 
     describe("resourcesOnly", () => {
@@ -517,19 +575,22 @@ describe("wranglerToAlchemy", () => {
         it("does not report a Worker-only section as dropped, since no Worker is emitted", () => {
             expect.assertions(2);
 
-            expect(wranglerToAlchemy(WITH_RESOURCES, { resourcesOnly: true }).unsupported).toStrictEqual([]);
+            expect(wranglerToAlchemy(WITH_RESOURCES, { resourcesOnly: true }).unsupported).toStrictEqual([
+                `d1_databases "DB" (the program applies no SQL migrations: run lunora migrate apply once the Worker is deployed)`,
+            ]);
             expect(wranglerToAlchemy(WITH_RESOURCES).unsupported).toContain("send_email");
         });
 
         // The app already has that database's id; a lookup by a guessed name could hand back another one to paste over it.
         it("returns no id for a database that has a real id but no name", () => {
-            expect.assertions(2);
+            expect.assertions(3);
 
             const config = { ...BASE, d1_databases: [{ binding: "DB", database_id: "3f2c9a1e-8b47-4d65-9a1b-6c0e5d7f2a10" }] } as WranglerConfigShape;
-            const { source, unsupported } = wranglerToAlchemy(config, { resourcesOnly: true });
+            const { d1Ids, source, unsupported } = wranglerToAlchemy(config, { resourcesOnly: true });
 
             expect(source).toContain("return {};");
             expect(unsupported.join(" ")).toContain("has a database_id but no database_name");
+            expect(d1Ids).toStrictEqual([]);
         });
 
         it("reports the account_id the program does not read, since it selects the account through CLOUDFLARE_ACCOUNT_ID", () => {
@@ -538,7 +599,7 @@ describe("wranglerToAlchemy", () => {
             const config = { ...WITH_RESOURCES, account_id: "acct-1" } as WranglerConfigShape;
             const { unsupported } = wranglerToAlchemy(config, { resourcesOnly: true });
 
-            expect(unsupported).toStrictEqual([expect.stringContaining("account_id")]);
+            expect(unsupported).toContainEqual(expect.stringContaining("account_id (the program selects the account through CLOUDFLARE_ACCOUNT_ID"));
             expect(unsupported.join(" ")).not.toContain("acct-1");
         });
 
@@ -564,9 +625,12 @@ describe("wranglerToAlchemy", () => {
             const notAnArray = JSON.parse('{"queues":{"consumers":"inbox"}}') as WranglerConfigShape;
             const mixed = JSON.parse('{"queues":{"consumers":[null,{"queue":"inbox"},{"queue":7}]}}') as WranglerConfigShape;
 
-            expect(wranglerToAlchemy({ ...BASE, ...notAnArray }, { resourcesOnly: true }).unsupported).toStrictEqual([]);
+            expect(wranglerToAlchemy({ ...BASE, ...notAnArray }, { resourcesOnly: true }).unsupported).toStrictEqual([
+                "queues.consumers (not a list, so it was left out: correct or remove it)",
+            ]);
             expect(() => wranglerToAlchemy({ ...BASE, ...mixed }, { resourcesOnly: true })).not.toThrow();
             expect(wranglerToAlchemy({ ...BASE, ...mixed }, { resourcesOnly: true }).unsupported).toStrictEqual([
+                "queues.consumers[0] (not an object, so it was left out: correct or remove it)",
                 `queues.consumers "inbox" (a queue only a consumer names is not declared here, so create it yourself)`,
             ]);
         });

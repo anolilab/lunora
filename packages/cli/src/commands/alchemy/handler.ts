@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
 import type { WranglerConfigShape } from "@lunora/config/cloudflare";
 import { findWranglerFile, readWranglerJsonc, wranglerToAlchemy } from "@lunora/config/cloudflare";
@@ -8,6 +8,7 @@ import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
+import { writeAtomic } from "../../util/mcp-config-file";
 import isInsideDirectory from "../../util/path-containment";
 import { d1IdVariable } from "../doctor/fix";
 import type { AlchemyOptions } from "./index";
@@ -56,12 +57,8 @@ const readProjectConfig = (cwd: string, resourcesOnly: boolean): { config: Wrang
 };
 
 /** Where the ids Alchemy returns go: each D1 id into its variable, and any other id (a KV namespace's) into wrangler.jsonc. */
-const resourceIdHint = (config: WranglerConfigShape): string => {
-    // Read after the program is written, from a file nobody validated: a malformed `d1_databases` must not fail the run that wrote it.
-    const declared: unknown = config.d1_databases;
-    const variables = (Array.isArray(declared) ? (declared as ({ binding?: unknown } | null)[]) : []).flatMap((database) =>
-        typeof database?.binding === "string" && database.binding !== "" ? [d1IdVariable(database.binding)] : [],
-    );
+const resourceIdHint = (d1Ids: ReadonlyArray<string>): string => {
+    const variables = d1Ids.map((binding) => d1IdVariable(binding));
 
     return variables.length === 0
         ? "the ids it returns pasted into wrangler.jsonc"
@@ -88,10 +85,43 @@ const reportUnsupported = (logger: Logger, unsupported: ReadonlyArray<string>): 
     }
 };
 
+/** Whether `target` is the wrangler config this reads: the same file, however either path is spelled or linked. */
 const isWranglerConfig = (cwd: string, target: string): boolean => {
     const wranglerPath = findWranglerFile(cwd);
 
-    return wranglerPath !== undefined && resolve(wranglerPath) === resolve(target);
+    if (wranglerPath === undefined) {
+        return false;
+    }
+
+    const config = statSync(wranglerPath, { throwIfNoEntry: false });
+    const output = statSync(target, { throwIfNoEntry: false });
+
+    if (config === undefined || output === undefined) {
+        return false;
+    }
+
+    return output.dev === config.dev && output.ino === config.ino;
+};
+
+/**
+ * Creates `target` with `source`, or returns `false` when a file already has that name. A write that fails part way removes the file
+ * it created, so a partial program is never left behind.
+ */
+const createFile = (target: string, source: string): boolean => {
+    try {
+        // `wx` fails when the file appeared since the check, so an unforced run never replaces one.
+        writeFileSync(target, source, { encoding: "utf8", flag: "wx" });
+
+        return true;
+    } catch (error: unknown) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+            return false;
+        }
+
+        rmSync(target, { force: true });
+
+        throw error;
+    }
 };
 
 const runAlchemyInit = (options: AlchemyInitOptions): AlchemyInitResult => {
@@ -148,18 +178,14 @@ const runAlchemyInit = (options: AlchemyInitOptions): AlchemyInitResult => {
         return { code: EXIT_CODE.USAGE };
     }
 
-    const { source, unsupported } = wranglerToAlchemy(read.config, { resourcesOnly });
+    const { d1Ids, source, unsupported } = wranglerToAlchemy(read.config, { resourcesOnly });
 
     mkdirSync(dirname(target), { recursive: true });
 
-    try {
-        // `wx` fails when the file appeared since the check, so an unforced run never replaces one.
-        writeFileSync(target, source, { encoding: "utf8", flag: options.force === true ? "w" : "wx" });
-    } catch (error: unknown) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-            throw error;
-        }
-
+    if (options.force === true) {
+        // Written beside the file and renamed over it, so a write that fails part way leaves the previous program in place.
+        writeAtomic(target, source);
+    } else if (!createFile(target, source)) {
         logger.error(`alchemy init: ${out} was created while this ran, so it is not replaced. Re-run with --force to replace it.`);
 
         return { code: EXIT_CODE.USAGE };
@@ -170,19 +196,34 @@ const runAlchemyInit = (options: AlchemyInitOptions): AlchemyInitResult => {
     reportUnsupported(logger, unsupported);
     logger.info(
         resourcesOnly
-            ? `alchemy init: next, deploy it with Alchemy, then run \`lunora deploy\` as usual with ${resourceIdHint(read.config)}`
+            ? `alchemy init: next, deploy it with Alchemy, then run \`lunora deploy\` as usual with ${resourceIdHint(d1Ids)}`
             : "alchemy init: this program deploys the Worker itself and skips what `lunora deploy` does around it; see Deploying with Alchemy in the docs",
     );
 
     return { code: 0, data: { file: out, resourcesOnly, unsupported } };
 };
 
-/** `lunora alchemy` handler (lazy-loaded via the command's `loader`). */
-const execute: CommandHandler<AlchemyOptions> = defineHandler<AlchemyOptions, AlchemyInitData>(({ argument, cwd, logger, options }) => {
-    const [subcommand] = argument;
+/**
+ * What is wrong with the positional arguments, or `undefined` when they name `init` and nothing else. A stray word after `init` is
+ * kept by the parser, and must not fall through to the full program, which deploys the Worker. An unknown option never reaches here:
+ * the parser drops it, since the CLI does not set `strictOptions`.
+ */
+const argumentProblem = (argument: ReadonlyArray<string>): string | undefined => {
+    const [subcommand, ...extra] = argument;
 
     if (subcommand !== "init") {
-        logger.error(`alchemy: unknown subcommand "${subcommand ?? ""}" — expected init`);
+        return `alchemy: unknown subcommand "${subcommand ?? ""}" — expected init`;
+    }
+
+    return extra.length === 0 ? undefined : `alchemy init: unexpected argument "${extra.join(" ")}", so nothing was written. Check the spelling of the options`;
+};
+
+/** `lunora alchemy` handler (lazy-loaded via the command's `loader`). */
+const execute: CommandHandler<AlchemyOptions> = defineHandler<AlchemyOptions, AlchemyInitData>(({ argument, cwd, logger, options }) => {
+    const problem = argumentProblem(argument);
+
+    if (problem !== undefined) {
+        logger.error(problem);
 
         return { code: EXIT_CODE.USAGE };
     }
@@ -190,5 +231,5 @@ const execute: CommandHandler<AlchemyOptions> = defineHandler<AlchemyOptions, Al
     return runAlchemyInit({ cwd, force: options.force === true, logger, out: options.out, resourcesOnly: options.resourcesOnly === true });
 });
 
-export { execute, runAlchemyInit };
+export { argumentProblem, execute, runAlchemyInit };
 export type { AlchemyInitData, AlchemyInitOptions, AlchemyInitResult };

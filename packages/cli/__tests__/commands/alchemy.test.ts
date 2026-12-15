@@ -1,10 +1,10 @@
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { runAlchemyInit } from "../../src/commands/alchemy/handler";
+import { argumentProblem, runAlchemyInit } from "../../src/commands/alchemy/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
 
@@ -38,7 +38,7 @@ describe("lunora alchemy init", () => {
     });
 
     it("writes the full program from the project's wrangler.jsonc and says what it left out", () => {
-        expect.assertions(5);
+        expect.assertions(6);
 
         writeFileSync(join(root, "wrangler.jsonc"), WRANGLER, "utf8");
 
@@ -49,7 +49,8 @@ describe("lunora alchemy init", () => {
         expect(program).toContain("Cloudflare.Workers.Worker");
         expect(program).toContain('Cloudflare.D1.Database("DB"');
         expect(result.data?.unsupported).toContain("send_email");
-        expect(lines.warns.join("\n")).toContain("not carried over, or carried with a caveat: send_email");
+        expect(lines.warns.join("\n")).toContain("not carried over, or carried with a caveat: d1_databases");
+        expect(lines.warns.join("\n")).toContain("send_email");
     });
 
     it("warns about a credential-named var and an unnamed R2 bucket instead of passing them off as chosen", () => {
@@ -90,10 +91,48 @@ describe("lunora alchemy init", () => {
         const result = runAlchemyInit({ cwd: root, logger, resourcesOnly: true });
         const program = readFileSync(join(root, "alchemy.run.ts"), "utf8");
 
-        expect(result.data).toStrictEqual({ file: "alchemy.run.ts", resourcesOnly: true, unsupported: [] });
+        expect(result.data).toStrictEqual({
+            file: "alchemy.run.ts",
+            resourcesOnly: true,
+            unsupported: [`d1_databases "DB" (the program applies no SQL migrations: run lunora migrate apply once the Worker is deployed)`],
+        });
         expect(program).toContain("return { DB: DB.databaseId };");
         expect(program).not.toContain("Workers.Worker");
-        expect(lines.infos.join("\n")).toContain("nothing from wrangler.jsonc was left out");
+        expect(lines.warns.join("\n")).toContain("d1_databases");
+    });
+
+    it("names only the D1 bindings whose id the program returns in the next-step hint", () => {
+        expect.assertions(2);
+
+        writeFileSync(
+            join(root, "wrangler.jsonc"),
+            JSON.stringify({
+                d1_databases: [
+                    { binding: "DB", database_id: "3f2c9a1e-8b47-4d65-9a1b-6c0e5d7f2a10" },
+                    { binding: "APP", database_name: "app-db" },
+                ],
+                name: "app",
+            }),
+            "utf8",
+        );
+
+        runAlchemyInit({ cwd: root, logger, resourcesOnly: true });
+
+        expect(lines.infos.join("\n")).toContain("LUNORA_D1_ID_APP set to the D1 ids it returns");
+        expect(lines.infos.join("\n")).not.toContain("LUNORA_D1_ID_DB");
+    });
+
+    it.each([false, true])("writes the program and says what it left out when a list entry is null (resourcesOnly: %s)", (resourcesOnly) => {
+        expect.assertions(2);
+
+        writeFileSync(
+            join(root, "wrangler.jsonc"),
+            JSON.stringify({ d1_databases: [null, { binding: "DB", database_name: "db" }], main: "lunora/server.ts", name: "app" }),
+            "utf8",
+        );
+
+        expect(runAlchemyInit({ cwd: root, logger, resourcesOnly }).code).toBe(0);
+        expect(lines.warns.join("\n")).toContain("d1_databases[0] (not an object, so it was left out");
     });
 
     it("tells a resources-only run which variable carries each D1 id", () => {
@@ -212,6 +251,54 @@ describe("lunora alchemy init", () => {
         expect(readFileSync(join(root, "keep.ts"), "utf8")).toBe("// keep\n");
     });
 
+    it("does not replace the wrangler config through a link to it, even with --force", () => {
+        expect.assertions(2);
+
+        mkdirSync(join(root, "config"));
+        writeFileSync(join(root, "config", "app.jsonc"), WRANGLER, "utf8");
+        symlinkSync(join(root, "config", "app.jsonc"), join(root, "wrangler.jsonc"));
+
+        expect(runAlchemyInit({ cwd: root, force: true, logger, out: "config/app.jsonc" }).code).toBe(EXIT_CODE.USAGE);
+        expect(readFileSync(join(root, "config", "app.jsonc"), "utf8")).toBe(WRANGLER);
+    });
+
+    it("does not replace the wrangler config through a folder link back to the project, even with --force", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, "wrangler.jsonc"), WRANGLER, "utf8");
+        symlinkSync(root, join(root, "again"));
+
+        expect(runAlchemyInit({ cwd: root, force: true, logger, out: "again/wrangler.jsonc" }).code).toBe(EXIT_CODE.USAGE);
+        expect(readFileSync(join(root, "wrangler.jsonc"), "utf8")).toBe(WRANGLER);
+    });
+
+    it("replaces the program in one step, leaving no temporary file beside it", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, "wrangler.jsonc"), WRANGLER, "utf8");
+        writeFileSync(join(root, "alchemy.run.ts"), "// old\n", "utf8");
+
+        expect(runAlchemyInit({ cwd: root, force: true, logger }).code).toBe(0);
+        expect(readdirSync(root).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["alchemy.run.ts", "wrangler.jsonc"]);
+    });
+
+    it("keeps the previous program when a forced replacement cannot be written", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, "wrangler.jsonc"), WRANGLER, "utf8");
+        writeFileSync(join(root, "alchemy.run.ts"), "// mine\n", "utf8");
+
+        chmodSync(root, 0o555);
+
+        try {
+            expect(() => runAlchemyInit({ cwd: root, force: true, logger })).toThrow("EACCES");
+        } finally {
+            chmodSync(root, 0o755);
+        }
+
+        expect(readFileSync(join(root, "alchemy.run.ts"), "utf8")).toBe("// mine\n");
+    });
+
     it("does not replace the wrangler config it reads, even with --force", () => {
         expect.assertions(2);
 
@@ -237,5 +324,27 @@ describe("lunora alchemy init", () => {
 
         expect(() => runAlchemyInit({ cwd: root, logger })).toThrow(/jurisdiction must be a string/u);
         expect(existsSync(join(root, "alchemy.run.ts"))).toBe(false);
+    });
+});
+
+describe("argumentProblem", () => {
+    it("accepts init with no other argument", () => {
+        expect.assertions(1);
+
+        expect(argumentProblem(["init"])).toBeUndefined();
+    });
+
+    // A word after `init` is a positional the parser keeps, so it must be refused rather than read as "the full program".
+    it("refuses a stray word after init rather than running the full program", () => {
+        expect.assertions(1);
+
+        expect(argumentProblem(["init", "resources-only"])).toContain(`unexpected argument "resources-only"`);
+    });
+
+    it("refuses a missing subcommand or one other than init", () => {
+        expect.assertions(2);
+
+        expect(argumentProblem([])).toContain(`unknown subcommand ""`);
+        expect(argumentProblem(["plan"])).toContain(`unknown subcommand "plan"`);
     });
 });
