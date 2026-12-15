@@ -236,6 +236,22 @@ describe(createEvents, () => {
         expect(scheduler.calls).toStrictEqual([]);
     });
 
+    it("counts a sparse array's holes against the value limit before the JSON hop fills them", async () => {
+        expect.assertions(2);
+
+        const sparse: unknown[] = [];
+
+        sparse.length = 200_000;
+
+        const scheduler = recordingScheduler();
+        const failure = createEvents(defineEvents({ anything: v.any() }), { anything: ["audit:record"] }, scheduler)
+            .emit("anything", sparse)
+            .catch((error: unknown) => error);
+
+        await expect(failure).resolves.toMatchObject({ code: "INVALID_INPUT", message: expect.stringMatching(/more than 100000 values/u) as unknown });
+        expect(scheduler.calls).toStrictEqual([]);
+    });
+
     it("keeps the caller's object and the job's payload out of reach of a validator that edits its input", async () => {
         expect.assertions(2);
 

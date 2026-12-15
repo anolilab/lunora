@@ -232,8 +232,17 @@ const carriedCopy = (value: unknown, depth: number, budget: () => void = valueBu
     // Classified the way the codec classifies, so the copy is of the kind it would have encoded.
     switch (classifyNode(value)) {
         case "array": {
+            const array = value as unknown[];
+
+            // `map` skips a hole, which the JSON hop still expands into a null, so each is counted here.
+            for (let index = 0; index < array.length; index += 1) {
+                if (!Object.hasOwn(array, index)) {
+                    budget();
+                }
+            }
+
             // `map` keeps a hole a hole, which the JSON hop then turns into the null the listener sees.
-            return (value as unknown[]).map((item: unknown) => carriedCopy(item, depth + 1, budget));
+            return array.map((item: unknown) => carriedCopy(item, depth + 1, budget));
         }
         case "builtin-array-buffer": {
             // The outer constructor copies the bytes the inner view reads.
