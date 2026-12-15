@@ -275,8 +275,119 @@ describe("explainProcedureAccess", () => {
         const refused = explainProcedureAccess(procedure({ docs: { ownerId: "redact" } }), read);
 
         expect(refused.decision).toBe("deny");
-        expect(refused.reason).toMatch(/tests column "ownerId".*MASK_UNSUPPORTED/u);
+        expect(refused.reason).toMatch(/masked column "ownerId".*MASK_UNSUPPORTED/u);
         expect(explainProcedureAccess(procedure({ docs: { email: "redact" } }), read).decision).toBe("filter");
+    });
+
+    describe("a read after a mask()", () => {
+        const anyRead = definePolicy({ on: "read", table: "docs", when: () => true });
+        const after = (masked: Record<string, Record<string, string>>, ...policies: Parameters<typeof definePolicies>[0]): never =>
+            (builders.query as unknown as Chain)
+                .use(rls(definePolicies([anyRead])))
+                .use(mask(masked as never))
+                .use(rls(definePolicies(policies)))
+                .query(() => null) as never;
+        const read = { identity: { userId: "ada" }, operation: "read" as const, table: "docs" };
+
+        it("refuses a relation filter that tests a column another table masks, as the mask's relation scope does", () => {
+            expect.assertions(2);
+
+            const byAuthorEmail = definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { author: { is: { email: "ada@example.com" } } };
+                },
+            });
+
+            expect(explainProcedureAccess(after({ users: { email: "redact" } }, byAuthorEmail), read).reason).toMatch(
+                /"docs\.author" by masked column "email".*MASK_UNSUPPORTED/u,
+            );
+            expect(explainProcedureAccess(after({ users: { phone: "redact" } }, byAuthorEmail), read).decision).toBe("filter");
+        });
+
+        it("keeps the mask's refusal when a row is given, as the read still hands its filter to the mask", () => {
+            expect.assertions(2);
+
+            const explanation = explainProcedureAccess(after({ docs: { ownerId: "redact" } }, ownerRead), { ...read, row: { ownerId: "ada" } });
+
+            expect(explanation.decision).toBe("deny");
+            expect(explanation.reason).toMatch(/MASK_UNSUPPORTED/u);
+        });
+
+        it("says the refusal is the filter-based reads', as query() runs the filter over masked rows instead", () => {
+            expect.assertions(1);
+
+            expect(explainProcedureAccess(after({ docs: { ownerId: "redact" } }, ownerRead), read).reason).toMatch(
+                /findMany, findFirst or count .* MASK_UNSUPPORTED; a query\(\) read runs the filter over the masked rows/u,
+            );
+        });
+
+        it("stops at the mask's refusal before a policy inside it runs, as the request does", () => {
+            expect.assertions(2);
+
+            const throwingRead = definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    throw new Error("inner policy ran");
+                },
+            });
+            const procedure = (builders.query as unknown as Chain)
+                .use(rls(definePolicies([throwingRead])))
+                .use(mask({ docs: { ownerId: "redact" } } as never))
+                .use(rls(definePolicies([ownerRead])))
+                .query(() => null) as never;
+            const explanation = explainProcedureAccess(procedure, read);
+
+            expect(explanation.reason).toMatch(/MASK_UNSUPPORTED/u);
+            expect(explanation.steps.map((step) => step.step)).toStrictEqual([2]);
+        });
+    });
+
+    describe("an update or delete after a mask()", () => {
+        const allowDelete = definePolicy({ on: "delete", table: "docs", when: () => true });
+        const neverDelete = definePolicy({ on: "delete", table: "docs", when: () => false });
+        const bobRead = definePolicy({
+            on: "read",
+            table: "docs",
+            when: () => {
+                return { ownerId: "bob" };
+            },
+        });
+        const procedure = (innerRead: Parameters<typeof definePolicies>[0][number]): never =>
+            (builders.query as unknown as Chain)
+                .use(rls(definePolicies([innerRead, allowDelete])))
+                .use(mask({ notes: { body: "redact" } } as never))
+                .use(rls(definePolicies([neverDelete])))
+                .query(() => null) as never;
+        const remove = { identity: { userId: "ada" }, operation: "delete" as const, table: "docs" };
+
+        it("skips a wrapper whose lookup the steps inside it hide the row from, as it hands the write on", () => {
+            expect.assertions(4);
+
+            const hidden = explainProcedureAccess(procedure(bobRead), { ...remove, row: { ownerId: "ada" } });
+            const seen = explainProcedureAccess(procedure(bobRead), { ...remove, row: { ownerId: "bob" } });
+
+            expect(hidden.decision).toBe("allow");
+            expect(hidden.steps.map((step) => step.step)).toStrictEqual([1]);
+            expect(seen.decision).toBe("deny");
+            expect(seen.steps.map((step) => step.step)).toStrictEqual([2]);
+        });
+
+        it("refuses to guess whether a relation read policy shows the row", () => {
+            expect.assertions(1);
+
+            const relationRead = definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { author: { is: { name: "ada" } } };
+                },
+            });
+
+            expect(() => explainProcedureAccess(procedure(relationRead), { ...remove, row: {} })).toThrow(/only the store resolves/u);
+        });
     });
 
     it("reads the masked columns off a middleware that carries only a mask tag", () => {

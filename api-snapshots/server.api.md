@@ -1980,7 +1980,9 @@ interface ProcedureAccessExplanation {
     readonly decision: "allow" | "deny" | "filter";
     readonly filter?: WhereInput;
     readonly reason: string;
-    readonly steps: ReadonlyArray<AccessExplanation>;
+    readonly steps: ReadonlyArray<AccessExplanation & {
+        readonly step: number;
+    }>;
 }
 ```
 

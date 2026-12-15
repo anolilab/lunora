@@ -521,12 +521,11 @@ const callerPolicyContext = <Context = unknown>(
 };
 
 /**
- * Explain an RLS decision: which policies applied to `(table, operation)`, what
- * each decided, and the final verdict with its reason. Pure and synchronous —
- * it calls each policy's `when` (policies are pure by contract) and touches no
- * store, so any transport can call it.
+ * Explain as {@link explainAccess} does, and return the read `baseWhere` a list read hands down whatever `row` is given:
+ * the explanation drops its filter once a row settles the verdict, but a request still sends it.
+ * `undefined` when reads are unrestricted, and for a write.
  */
-const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): AccessExplanation => {
+const explainAccessWithReadWhere = <Context = unknown>(input: ExplainAccessInput<Context>): { explanation: AccessExplanation; readWhere?: WhereInput } => {
     const { operation, table } = input;
     const policies = input.policies.map((policy) => withMemoizedWhen(policy));
     const baseContext = callerPolicyContext(input, input.roles);
@@ -534,21 +533,26 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
 
     if (tablePolicies.length === 0) {
         return {
-            allowed: true,
-            decision: "allow",
-            denied: [],
-            evaluated: [],
-            matched: [],
-            reason: `table "${table}" has no policies, so rls() does not guard it`,
+            explanation: {
+                allowed: true,
+                decision: "allow",
+                denied: [],
+                evaluated: [],
+                matched: [],
+                reason: `table "${table}" has no policies, so rls() does not guard it`,
+            },
         };
     }
 
     const applicable = policies.flatMap((policy, index) => (policy.table === table && policy.on === operation ? [{ index, policy }] : []));
     let evaluated: PolicyEvaluation[];
     let outcome: Pick<AccessExplanation, "decision" | "filter" | "reason">;
+    let readWhere: WhereInput | undefined;
 
     if (operation === "read") {
         evaluated = traceRead(applicable, baseContext, input.row);
+        // The policies are memoized per row, so this asks none of them again.
+        readWhere = applicable.length === 0 ? undefined : computeReadBaseWhere(tablePolicies, baseContext);
         outcome =
             applicable.length === 0
                 ? { decision: "allow", reason: `table "${table}" has no read policy, so reads are unrestricted` }
@@ -563,7 +567,7 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
 
     // Copies, not the policies' own objects: a `when` may return one shared predicate, and an
     // edit to the explanation must not change what later requests read.
-    return {
+    const explanation: AccessExplanation = {
         allowed: outcome.decision === "allow",
         denied: evaluated.filter((evaluation) => evaluation.verdict === "deny").map((evaluation) => evaluation.index),
         evaluated: evaluated.map((evaluation) => {
@@ -573,7 +577,17 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
         ...outcome,
         ...(outcome.filter === undefined ? {} : { filter: copyDecision(outcome.filter) as WhereInput }),
     };
+
+    return readWhere === undefined ? { explanation } : { explanation, readWhere };
 };
 
+/**
+ * Explain an RLS decision: which policies applied to `(table, operation)`, what
+ * each decided, and the final verdict with its reason. Pure and synchronous —
+ * it calls each policy's `when` (policies are pure by contract) and touches no
+ * store, so any transport can call it.
+ */
+const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): AccessExplanation => explainAccessWithReadWhere(input).explanation;
+
 export type { AccessExplanation, AccessIdentity, ExplainAccessInput, PolicyEvaluation };
-export { callerPolicyContext, explainAccess };
+export { callerPolicyContext, explainAccess, explainAccessWithReadWhere };

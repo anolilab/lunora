@@ -365,10 +365,11 @@ relation predicate only the store resolves (`decision: "filter"`), `can` and
 and explains every `.use(rls(...))` step its chain carries, combined the way a
 request combines them: one denying step denies, the filters of every filtering
 step are ANDed (`{ AND: [...] }`), and only a chain whose every step allows
-allows. `steps` holds each step's `explainAccess` result, in chain order. A
-write's stops at the first step that denies, as a request's write does; a read
-runs every step, as a request's read does, so a later policy that throws still
-throws. A procedure with no `rls()` step throws
+allows. `steps` holds each step's `explainAccess` result, in chain order, with
+`step`, its 1-based place among the chain's `rls()` steps. A write's stops at
+the first step that denies, as a request's write does, so it can leave steps
+out; a read runs every step, as a request's read does, so a later policy that
+throws still throws. A procedure with no `rls()` step throws
 `BAD_REQUEST`: no policy decides its access.
 
 On a `.rls("required")` schema, pass `rlsRequired: true` for a table that is
@@ -420,8 +421,14 @@ It runs no procedure and reads no stored row. A few rules of the op:
   them first, and an update or delete they gate reads the current row through
   the steps ahead of the mask. Such a step judges the row as the mask returns
   it, so when the mask masks a column of the table, the op answers
-  `BAD_REQUEST` rather than guess. A read whose step after a mask filters on a
-  masked column is denied, as the mask refuses it with `MASK_UNSUPPORTED`. The
+  `BAD_REQUEST` rather than guess. A step after a mask that cannot see the
+  current row (a step ahead of the mask hides it) hands the write on without
+  judging it, as the request does. A read whose step after a mask filters on a
+  masked column, the table's own or, through a relation, any table's the mask
+  masks, is denied whether or not a `row` is given: `findMany`, `findFirst`
+  and `count` hand that filter to the mask, which refuses it with
+  `MASK_UNSUPPORTED` before the steps ahead of it run. A `query()` read runs
+  the filter over the masked rows instead, which the op cannot rebuild. The
   mask's `bypass` runs for the named caller, and a mask it skips wraps nothing.
 - The table must be in the schema, and a caller must pass the app's
   `defineIdentity` contract; the op answers `BAD_REQUEST` otherwise.
