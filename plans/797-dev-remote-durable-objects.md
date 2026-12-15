@@ -73,7 +73,8 @@ Decisions for D:
 5. **Schema tables only** (`sections: []`). Auth tables carry password hashes; KV and storage are read live under
    `--remote` and can be large. Schema-declared auth tables are ordinary tables to the export, so a pull with no
    `--tables` names the local schema's tables (static discovery, which cannot read an `authTables(...)` spread)
-   minus better-auth's credential tables; the rows stay on the deployed worker. `--tables` can name one.
+   minus better-auth's credential tables and `.externallyManaged()` ones, whose rows an adapter owns; the rows stay
+   on the deployed worker. `--tables` can name one.
 6. **`--mode replace`** so each pulled table ends up holding exactly the snapshot's rows, with the import's plan,
    confirmation and `--dry-run` reused. Tables without rows in the snapshot are left alone (documented; reset first
    for an exact copy).

@@ -195,7 +195,7 @@ const resolveTarget = (cwd: string, logger: Logger): CommandResult<PullCommandDa
  */
 const defaultTables = (cwd: string, logger: Logger): CommandResult<PullCommandData> | { tables: string } => {
     const schemaPath = join(cwd, resolveSchemaDirectory(cwd), "schema.ts");
-    let discovered: ReadonlyArray<{ name: string; shape: Record<string, FieldValidator> }>;
+    let discovered: ReadonlyArray<{ externallyManaged?: boolean; name: string; shape: Record<string, FieldValidator> }>;
 
     try {
         discovered = existsSync(schemaPath)
@@ -209,7 +209,11 @@ const defaultTables = (cwd: string, logger: Logger): CommandResult<PullCommandDa
         );
     }
 
-    const skipped = discovered.filter((table) => AUTH_TABLES.has(table.name.toLowerCase()) || holdsCredentials(table.shape)).map((table) => table.name);
+    // An `.externallyManaged()` table's rows belong to an adapter or a sync (sign-up invitations, a `.source(...)`
+    // mirror), which keeps its own local state about them; replacing them under it breaks that adapter locally.
+    const skipped = discovered
+        .filter((table) => table.externallyManaged === true || AUTH_TABLES.has(table.name.toLowerCase()) || holdsCredentials(table.shape))
+        .map((table) => table.name);
     const tables = discovered.map((table) => table.name).filter((name) => !skipped.includes(name));
 
     if (tables.length === 0) {
@@ -218,7 +222,7 @@ const defaultTables = (cwd: string, logger: Logger): CommandResult<PullCommandDa
 
     if (skipped.length > 0) {
         logger.info(
-            `pull: leaving out ${skipped.join(", ")}, which hold credentials, the auth identities or columns pull cannot see into; name one with --tables to copy it`,
+            `pull: leaving out ${skipped.join(", ")}, which hold credentials, the auth identities, rows an adapter manages or columns pull cannot see into; name one with --tables to copy it`,
         );
     }
 

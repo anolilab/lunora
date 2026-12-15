@@ -291,6 +291,33 @@ describe("lunora pull", () => {
         expect(lines.join("\n")).toMatch(/--url needs a value/u);
     });
 
+    it("leaves out a table whose rows an adapter manages", async () => {
+        expect.assertions(3);
+
+        link(cwd, { env: "staging", workerUrl: DEPLOYED });
+        writeFileSync(
+            join(cwd, "lunora", "schema.ts"),
+            `import { defineSchema, defineTable } from "@lunora/server";
+import { v } from "@lunora/values";
+
+export default defineSchema({
+    users: defineTable({ name: v.string() }),
+    invitations: defineTable({ email: v.string() }).externallyManaged(),
+});
+`,
+            "utf8",
+        );
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { lines, logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "staging", logger, yes: true });
+        const exported = workers.seen.filter((request) => new URL(request.url).origin === DEPLOYED).map((request) => JSON.parse(request.body) as unknown);
+
+        expect(result.code).toBe(0);
+        expect(exported).toStrictEqual([{ sections: [], tables: ["users"] }]);
+        expect(lines.join("\n")).toMatch(/leaving out invitations,/u);
+    });
+
     it("reads the deployed worker only through the export and replaces the local rows with its snapshot", async () => {
         expect.assertions(7);
 
