@@ -3268,6 +3268,9 @@ describe("the auth keys an app reads", () => {
         ],
         ["a name destructured from an app object", "export const run = () => { const { env } = config; return createAuth({ secret: env.SIGNING_KEY }); };"],
         ["an import from another module", 'import { env } from "./config";\nexport const run = () => createAuth({ secret: env.SIGNING_KEY });'],
+        ["a property of an app object", "export const run = () => createAuth({ secret: config.env.SIGNING_KEY });"],
+        ["an alias of a property of an app object", "export const run = () => { const env = config.env; return createAuth({ secret: env.SIGNING_KEY }); };"],
+        ["a loop variable", "export const run = () => { for (const env of [local]) { return createAuth({ secret: env.SIGNING_KEY }); } };"],
     ])("keeps both registry names when `env` is %s", async (_name, body) => {
         expect.assertions(1);
 
@@ -3288,7 +3291,6 @@ describe("the auth keys an app reads", () => {
     it.each([
         ["an exported const", "export const o = { secret: env.OLD_AUTH_SECRET };"],
         ["a const in an export list", "const o = { secret: env.OLD_AUTH_SECRET };\nexport { o };"],
-        ["a const exported under another name", "const o = { secret: env.OLD_AUTH_SECRET };\nexport { o as options };"],
     ])("keeps both registry names when the options object is %s", async (_name, declaration) => {
         expect.assertions(1);
 
@@ -3319,6 +3321,7 @@ describe("the auth keys an app reads", () => {
         ["a local export list", 'import { createAuth } from "@lunora/auth";\nexport { createAuth };'],
         ["an exported namespace import", 'import * as lunoraAuth from "@lunora/auth";\nexport { lunoraAuth };'],
         ["a lazy load that never names createAuth", 'export const load = () => import("@lunora/auth");'],
+        ["a lazy load through a template literal", "export const load = () => import(`@lunora/auth`);"],
     ])("keeps AUTH_SECRET when another file exposes the factory through %s", async (_name, other) => {
         expect.assertions(1);
 

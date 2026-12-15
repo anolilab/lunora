@@ -25,7 +25,7 @@ const OPTIONS: ReadonlyArray<AuthOption> = ["secret", "baseURL"];
 const AUTH_SPECIFIER = /^@lunora\/auth(?:\/.*)?$/u;
 
 /** The same, quoted anywhere in a file's text: a pre-filter, before anything is parsed. A load or a re-export of the package need not spell `createAuth`. */
-const AUTH_QUOTED = /["']@lunora\/auth(?:\/[^"']*)?["']/u;
+const AUTH_QUOTED = /["'`]@lunora\/auth(?:\/[^"'`]*)?["'`]/u;
 
 /** The registry's own auth key names, as whole words: `BETTER_AUTH_SECRET` does not mention `AUTH_SECRET`. */
 const AUTH_SECRET_MENTION = /\bAUTH_SECRET\b/u;
@@ -187,16 +187,44 @@ const constInitializer = (checker: ts.TypeChecker, use: ts.Identifier): ts.Expre
     return declaration !== undefined && ts.isVariableDeclaration(declaration) && isConstList(declaration.parent) ? declaration.initializer : undefined;
 };
 
+/** Whether a declaration is a parameter, or a name destructured from one, that no default replaces and nothing assigns. */
+const isUnassignedParameter = (checker: ts.TypeChecker, declaration: ts.Declaration): boolean => {
+    if (ts.isBindingElement(declaration) ? declaration.initializer !== undefined || declaration.dotDotDotToken !== undefined : !ts.isParameter(declaration)) {
+        return false;
+    }
+
+    const parameter = ts.isParameter(declaration) ? declaration : ts.findAncestor(declaration, ts.isParameter);
+
+    return parameter !== undefined && parameter.initializer === undefined && !referencesTo(checker, declaration).some((reference) => isWritten(reference));
+};
+
+/** What carries the Worker's `env`: `this` (a Durable Object or entrypoint), a runtime global, or a parameter the handler was handed. An app's own object is none of these. */
+const isWorkerContext = (checker: ts.TypeChecker, expression: ts.Expression): boolean => {
+    const inner = unwrap(expression);
+
+    if (inner.kind === ts.SyntaxKind.ThisKeyword) {
+        return true;
+    }
+
+    if (!ts.isIdentifier(inner)) {
+        return false;
+    }
+
+    const [declaration, ...others] = checker.getSymbolAtLocation(inner)?.declarations ?? [];
+
+    return declaration === undefined || (others.length === 0 && isUnassignedParameter(checker, declaration));
+};
+
 /**
- * An `env` read root: a property named `env` (`this.env`, `c.env`, `process.env`), or an identifier `env` that is the Worker's: a parameter (or a
- * destructured one) never assigned and without a default, an ambient `const`, a `const` aliasing another root, or `env` from `cloudflare:workers`.
- * Any other binding named `env` is the app's own object, whose keys are not the Worker's variables.
+ * An `env` read root: a property named `env` on the Worker's context (`this.env`, `c.env`, `process.env`), or an identifier `env` that is the
+ * Worker's: a parameter (or a destructured one) never assigned and without a default, an ambient `const`, a `const` aliasing another root, or
+ * `env` from `cloudflare:workers`. Any other binding named `env`, or `env` on an app's own object (`config.env`), is not the Worker's variables.
  */
 const isEnvRoot = (checker: ts.TypeChecker, expression: ts.Expression, depth = 0): boolean => {
     const inner = unwrap(expression);
 
     if (ts.isPropertyAccessExpression(inner)) {
-        return inner.name.text === "env";
+        return inner.name.text === "env" && isWorkerContext(checker, inner.expression);
     }
 
     if (!ts.isIdentifier(inner) || inner.text !== "env" || depth >= MAX_DEPTH) {
@@ -226,18 +254,18 @@ const isEnvRoot = (checker: ts.TypeChecker, expression: ts.Expression, depth = 0
     }
 
     if (ts.isVariableDeclaration(declaration)) {
-        // A `let` or `var` may hold another object by the read, whatever it was first set from; an ambient `const` has no initializer.
-        return isConstList(declaration.parent) && (declaration.initializer === undefined || isEnvRoot(checker, declaration.initializer, depth + 1));
+        // A `let` or `var` may hold another object by the read, whatever it was first set from. Without an initializer only `declare const env` is
+        // the Worker's: a `for (const env of …)` binding has none either, and takes whatever the loop yields.
+        return (
+            isConstList(declaration.parent) &&
+            (declaration.initializer === undefined
+                ? ts.isVariableStatement(declaration.parent.parent) &&
+                  declaration.parent.parent.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword) === true
+                : isEnvRoot(checker, declaration.initializer, depth + 1))
+        );
     }
 
-    // What is left is a parameter, or a name destructured from one: the Worker's when no default can stand in for it and nothing assigns it.
-    if (ts.isBindingElement(declaration) ? declaration.initializer !== undefined || declaration.dotDotDotToken !== undefined : !ts.isParameter(declaration)) {
-        return false;
-    }
-
-    const parameter = ts.isParameter(declaration) ? declaration : ts.findAncestor(declaration, ts.isParameter);
-
-    return parameter !== undefined && parameter.initializer === undefined && !referencesTo(checker, declaration).some((reference) => isWritten(reference));
+    return isUnassignedParameter(checker, declaration);
 };
 
 /** `const { NAME } = env` (no default, no rest): the env name the binding reads. */
