@@ -3239,6 +3239,7 @@ interface ExplainAccessRequest {
     };
     nextRow?: Record<string, unknown>;
     operation: "delete" | "insert" | "read" | "update";
+    restore?: boolean;
     rlsRequired?: boolean;
     row?: Record<string, unknown>;
     table: string;

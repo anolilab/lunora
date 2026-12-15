@@ -601,6 +601,7 @@ interface ExplainAccessInput<Context = unknown> {
 
 ```ts
 type ExplainProcedureAccessInput = Omit<ExplainAccessInput, "policies" | "roles"> & {
+    restore?: boolean;
     rlsRequired?: boolean;
 };
 ```
