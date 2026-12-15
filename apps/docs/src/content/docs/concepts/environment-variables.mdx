@@ -212,7 +212,11 @@ kind of fact:
     shadowed by a local name or aliased (`const make = createAuth`), an `env` that is a local
     object, a reassigned or defaulted parameter (a default on an enclosing destructuring
     element counts), an `env` or a context whose `env` is written (`c.env = …`,
-    `env.NAME = …`, `Object.assign(env, …)`), a `this.env` unless the class extends
+    `env.NAME = …`, or handed to any `Object` or `Reflect` function that may change it, such as
+    `Object.assign`, `Object.freeze` or `Reflect.deleteProperty`; a read-only one such as
+    `Object.keys` is fine), also through a name bound to it, an `env` read off a
+    global other than the runtime's `process` or `env` (`env` from `cloudflare:workers` is the
+    runtime's under any name), a `this.env` unless the class extends
     `DurableObject`, `WorkerEntrypoint` or `WorkflowEntrypoint` (from `cloudflare:workers` or the
     global) without setting its own `env`, or where `this` is an ordinary function's or an object
     literal's, or a `let`/`var`, or `AUTH_SECRET` still

@@ -206,10 +206,35 @@ const isGlobalNamespace = (expression: ts.Expression): boolean => {
     return ts.isIdentifier(inner) && (inner.text === "Object" || inner.text === "Reflect");
 };
 
-/** The `Object` / `Reflect` functions that put members on, or swap, the object they are handed first. */
-const MUTATORS = new Set(["assign", "defineProperties", "defineProperty", "set", "setPrototypeOf"]);
+/**
+ * The `Object` / `Reflect` functions that only look at the object they are handed first. Every other member of those namespaces may change
+ * it (`assign`, `defineProperty`, `deleteProperty`, `freeze`, `seal`, `preventExtensions`, `setPrototypeOf`, …), so a list of the ones that
+ * change it would miss the next one the platform adds.
+ */
+const READERS = new Set([
+    "entries",
+    "get",
+    "getOwnPropertyDescriptor",
+    "getOwnPropertyDescriptors",
+    "getOwnPropertyNames",
+    "getOwnPropertySymbols",
+    "getPrototypeOf",
+    "has",
+    "hasOwn",
+    "is",
+    "isExtensible",
+    "isFrozen",
+    "isSealed",
+    "keys",
+    "ownKeys",
+    "values",
+]);
 
-/** Whether an expression is the first argument of a call that writes to it (`Object.assign(x, …)`, `Object["assign"](x, …)`). */
+/**
+ * Whether an expression is the first argument of a call that may write to it: any `Object.*` / `Reflect.*` member that is not a reader, by a dot
+ * (`Object.assign(x, …)`) or a bracket (`Object["freeze"](x)`). A name this cannot read (`Object[fn](x, …)`) may be any of them. Only the first
+ * argument is the target; `Object.assign({}, x)` copies from `x`.
+ */
 const handedToMutator = (outer: ts.Expression): boolean => {
     const { parent } = outer;
 
@@ -220,14 +245,13 @@ const handedToMutator = (outer: ts.Expression): boolean => {
     const callee = unwrap(parent.expression);
 
     if (ts.isPropertyAccessExpression(callee)) {
-        return isGlobalNamespace(callee.expression) && MUTATORS.has(callee.name.text);
+        return isGlobalNamespace(callee.expression) && !READERS.has(callee.name.text);
     }
 
-    // A computed name this cannot read (`Object[fn](x, …)`) may be any of them.
     return (
         ts.isElementAccessExpression(callee) &&
         isGlobalNamespace(callee.expression) &&
-        (!ts.isStringLiteralLike(callee.argumentExpression) || MUTATORS.has(callee.argumentExpression.text))
+        !(ts.isStringLiteralLike(callee.argumentExpression) && READERS.has(callee.argumentExpression.text))
     );
 };
 
@@ -245,49 +269,94 @@ const writesThrough = (reference: ts.Expression): boolean => {
     return writtenThrough(outer) || handedToMutator(outer);
 };
 
+/** A name a value is bound to, and whether what it holds is a context that carries an `env` (`const d = c`) rather than the object itself. */
+interface Alias {
+    context: boolean;
+    name: ts.Identifier;
+}
+
+/** Whether a name destructured out of a context can be its `env`: the key `env`, or one this cannot read (`{ [key]: x }`). Any other name is a sibling. */
+const mayBeEnv = (pattern: ts.ObjectBindingPattern | ts.ArrayBindingPattern, element: ts.BindingElement): boolean => {
+    if (!ts.isObjectBindingPattern(pattern)) {
+        return true;
+    }
+
+    const key = element.propertyName === undefined ? staticKey(element.name) : memberKey(element.propertyName);
+
+    return key === undefined || key === "env";
+};
+
 /**
- * The references to what a value is bound to when it initializes a variable: `const e = c.env` gives `e`, and `const { env } = c` gives `env`, so
- * a write through the name is a write to the value. Anything bound by a pattern counts, since which member it reads is beside the point here.
+ * The references to what a value is bound to, by an initializer (`const e = c.env` gives `e`) or a later assignment (`let e; e = c.env`), so a
+ * write through the name is a write to the value. Out of a pattern, a context hands over only the members that can be its `env` (`env`, a key
+ * this cannot read, or the rest, which is a copy of the context holding the same `env`); any other name in it is a sibling that is not the env.
+ * A rest out of the env itself is a copy of its members, so writing to it leaves the env as it was.
  */
-const aliasesOf = (checker: ts.TypeChecker, value: ts.Expression): ReadonlyArray<ts.Identifier> => {
+const aliasesOf = (checker: ts.TypeChecker, value: ts.Expression, context: boolean): ReadonlyArray<Alias> => {
     const outer = wrapped(value);
     const { parent } = outer;
+
+    const named = (declaration: ts.Declaration | undefined, holdsContext: boolean): Alias[] => {
+        const references = declaration === undefined ? [] : referencesTo(checker, declaration);
+
+        return references.map((name) => {
+            return { context: holdsContext, name };
+        });
+    };
+
+    if (ts.isBinaryExpression(parent) && parent.right === outer && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        const target = unwrap(parent.left);
+
+        return ts.isIdentifier(target) ? named(declarationOf(checker, target), context) : [];
+    }
 
     if (!ts.isVariableDeclaration(parent) || parent.initializer !== outer) {
         return [];
     }
 
     if (ts.isIdentifier(parent.name)) {
-        return referencesTo(checker, parent);
+        return named(parent, context);
     }
 
-    const aliases: ts.Identifier[] = [];
+    const aliases: Alias[] = [];
 
-    const collect = (pattern: ts.BindingName): void => {
+    const collect = (pattern: ts.BindingName, fromContext: boolean): void => {
         if (ts.isIdentifier(pattern)) {
-            const [declaration] = checker.getSymbolAtLocation(pattern)?.declarations ?? [];
+            aliases.push(...named(checker.getSymbolAtLocation(pattern)?.declarations?.[0], fromContext));
 
-            aliases.push(...(declaration === undefined ? [] : referencesTo(checker, declaration)));
-        } else {
-            for (const element of pattern.elements) {
-                if (ts.isBindingElement(element)) {
-                    collect(element.name);
+            return;
+        }
+
+        for (const element of pattern.elements) {
+            if (!ts.isBindingElement(element)) {
+                continue;
+            }
+
+            if (element.dotDotDotToken !== undefined) {
+                if (fromContext) {
+                    collect(element.name, true);
                 }
+            } else if (!fromContext || mayBeEnv(pattern, element)) {
+                collect(element.name, false);
             }
         }
     };
 
-    collect(parent.name);
+    collect(parent.name, context);
 
     return aliases;
 };
 
-/** Whether the object a reference names is written: a member assigned, handed to `Object.assign`, or the same through a name it was bound to. */
-const writtenObject = (checker: ts.TypeChecker, reference: ts.Expression, depth = 0): boolean =>
+/**
+ * Whether the object a reference names is written: a member assigned, handed to a function that may write to it, or the same through a name it
+ * was bound to. Assigning the reference itself counts (`env = local`), but not when it is a name bound to the object (`held = local` points the
+ * name elsewhere and leaves the object as it was).
+ */
+const writtenObject = (checker: ts.TypeChecker, reference: ts.Expression, depth = 0, bound = false): boolean =>
     depth >= MAX_DEPTH ||
-    isWritten(reference) ||
+    (!bound && isWritten(reference)) ||
     writesThrough(reference) ||
-    aliasesOf(checker, reference).some((alias) => alias !== reference && writtenObject(checker, alias, depth + 1));
+    aliasesOf(checker, reference, false).some(({ name }) => name !== reference && writtenObject(checker, name, depth + 1, true));
 
 /**
  * Whether the context a reference names may carry an `env` that is not the runtime's: its `env` is assigned (`c.env = …`, `c["env"] = …`,
@@ -303,10 +372,12 @@ const replacesEnv = (checker: ts.TypeChecker, reference: ts.Expression, depth = 
         return true;
     }
 
-    // A name bound to the context itself (`const d = c`) writes through to it; a destructured one (`const { env } = c`) is any of its members.
-    const named = ts.isVariableDeclaration(member) && ts.isIdentifier(member.name);
-
-    if (aliasesOf(checker, outer).some((alias) => (named ? replacesEnv(checker, alias, depth + 1) : writtenObject(checker, alias, depth + 1)))) {
+    // A name bound to the context itself (`const d = c`) writes through to it; one destructured out of it (`const { env } = c`) is its env.
+    if (
+        aliasesOf(checker, outer, true).some((alias) =>
+            alias.context ? replacesEnv(checker, alias.name, depth + 1) : writtenObject(checker, alias.name, depth + 1, true),
+        )
+    ) {
         return true;
     }
 
@@ -446,7 +517,48 @@ const extendsRuntimeBase = (checker: ts.TypeChecker, owner: ts.ClassLikeDeclarat
     );
 };
 
-/** What carries the Worker's `env`: `this` (a Durable Object or entrypoint), a runtime global, or a parameter the handler was handed. An app's own object is none of these. */
+/** The globals the runtime installs a Worker's variables on: `process.env`. Any other name with no declaration in the file is a global some other file installed. */
+const RUNTIME_GLOBALS = new Set(["process"]);
+
+const globalIndexes = new WeakMap<ts.SourceFile, Map<string, ts.Identifier[]>>();
+
+/** The references in a file to a global the file does not declare (the one the runtime, or another file, provides), indexed once per file. */
+const globalReferences = (checker: ts.TypeChecker, file: ts.SourceFile, name: string): ReadonlyArray<ts.Identifier> => {
+    let index = globalIndexes.get(file);
+
+    if (index === undefined) {
+        const built = new Map<string, ts.Identifier[]>();
+
+        const visit = (node: ts.Node): void => {
+            if (ts.isIdentifier(node)) {
+                const symbol =
+                    ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
+                        ? checker.getShorthandAssignmentValueSymbol(node.parent)
+                        : checker.getSymbolAtLocation(node);
+
+                if (symbol === undefined) {
+                    const references = built.get(node.text) ?? [];
+
+                    references.push(node);
+                    built.set(node.text, references);
+                }
+            }
+
+            ts.forEachChild(node, visit);
+        };
+
+        visit(file);
+        index = built;
+        globalIndexes.set(file, built);
+    }
+
+    return index.get(name) ?? [];
+};
+
+/**
+ * What carries the Worker's `env`: `this` (a Durable Object or entrypoint), the runtime's `process`, or a parameter the handler was handed. An
+ * app's own object is none of these, and neither is a global it installs from another file.
+ */
 const isWorkerContext = (checker: ts.TypeChecker, expression: ts.Expression): boolean => {
     const inner = unwrap(expression);
 
@@ -463,19 +575,26 @@ const isWorkerContext = (checker: ts.TypeChecker, expression: ts.Expression): bo
 
     const [declaration, ...others] = checker.getSymbolAtLocation(inner)?.declarations ?? [];
 
+    if (declaration === undefined) {
+        return (
+            RUNTIME_GLOBALS.has(inner.text) &&
+            !globalReferences(checker, inner.getSourceFile(), inner.text).some((reference) => replacesEnv(checker, reference))
+        );
+    }
+
     // A parameter whose `env` member the function replaces hands the read an object of the app's own, though the parameter itself is untouched.
     return (
-        declaration === undefined ||
-        (others.length === 0 &&
-            isUnassignedParameter(checker, declaration) &&
-            !referencesTo(checker, declaration).some((reference) => replacesEnv(checker, reference)))
+        others.length === 0 &&
+        isUnassignedParameter(checker, declaration) &&
+        !referencesTo(checker, declaration).some((reference) => replacesEnv(checker, reference))
     );
 };
 
 /**
- * An `env` read root: a property named `env` on the Worker's context (`this.env`, `c.env`, `process.env`), or an identifier `env` that is the
- * Worker's: a parameter (or a destructured one) never assigned and without a default, an ambient `const`, a `const` aliasing another root, or
- * `env` from `cloudflare:workers`. Any other binding named `env`, or `env` on an app's own object (`config.env`), is not the Worker's variables.
+ * An `env` read root: a property named `env` on the Worker's context (`this.env`, `c.env`, `process.env`), or an identifier that is the
+ * Worker's: `env` from `cloudflare:workers` (under any local name), or an identifier named `env` that is a parameter (or a destructured one)
+ * never assigned and without a default, an ambient `const`, the runtime's global, or a `const` aliasing another root. Any other binding named
+ * `env`, or `env` on an app's own object (`config.env`), is not the Worker's variables.
  */
 const isEnvRoot = (checker: ts.TypeChecker, expression: ts.Expression, depth = 0): boolean => {
     const inner = unwrap(expression);
@@ -484,16 +603,16 @@ const isEnvRoot = (checker: ts.TypeChecker, expression: ts.Expression, depth = 0
         return inner.name.text === "env" && isWorkerContext(checker, inner.expression);
     }
 
-    if (!ts.isIdentifier(inner) || inner.text !== "env" || depth >= MAX_DEPTH) {
+    if (!ts.isIdentifier(inner) || depth >= MAX_DEPTH) {
         return false;
     }
 
     const declarations = checker.getSymbolAtLocation(inner)?.declarations ?? [];
     const [declaration] = declarations;
 
-    // No declaration at all is the runtime's global; two are a redeclaration whose last write wins.
+    // No declaration at all is the runtime's global, unless the file writes to it; two are a redeclaration whose last write wins.
     if (declaration === undefined) {
-        return true;
+        return inner.text === "env" && !globalReferences(checker, inner.getSourceFile(), "env").some((reference) => writtenObject(checker, reference));
     }
 
     // A member written on the binding (`env.NAME = …`, `Object.assign(env, …)`) is a name the Worker never supplied.
@@ -501,6 +620,7 @@ const isEnvRoot = (checker: ts.TypeChecker, expression: ts.Expression, depth = 0
         return false;
     }
 
+    // The export's own name decides, whatever the import calls it.
     if (ts.isImportSpecifier(declaration)) {
         const { moduleSpecifier } = declaration.parent.parent.parent;
 
@@ -509,6 +629,10 @@ const isEnvRoot = (checker: ts.TypeChecker, expression: ts.Expression, depth = 0
             ts.isStringLiteral(moduleSpecifier) &&
             moduleSpecifier.text === "cloudflare:workers"
         );
+    }
+
+    if (inner.text !== "env") {
+        return false;
     }
 
     if (ts.isVariableDeclaration(declaration)) {

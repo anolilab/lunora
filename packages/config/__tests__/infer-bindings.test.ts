@@ -3348,6 +3348,12 @@ describe("the auth keys an app reads", () => {
             "Object.defineProperties(c.env, {})",
             "Object.setPrototypeOf(c.env, local)",
             "Reflect.set(c.env, 'SIGNING_KEY', 'x')",
+            "Reflect.deleteProperty(c.env, 'SIGNING_KEY')",
+            "Reflect.defineProperty(c.env, 'SIGNING_KEY', {})",
+            "Reflect.preventExtensions(c.env)",
+            "Object.freeze(c.env)",
+            "Object.seal(c.env)",
+            "Object.preventExtensions(c.env)",
         ].map((write): [string, string] => [
             `a context whose \`env\` is handed to ${write.slice(0, write.indexOf("("))}`,
             `export const run = (c: { env: Env }) => { ${write}; return createAuth({ secret: c.env.SIGNING_KEY }); };`,
@@ -3359,6 +3365,8 @@ describe("the auth keys an app reads", () => {
                 ['Reflect["set"]', "Reflect['set'](c.env, 'SIGNING_KEY', 'x')"],
                 ["an Object function named by a computed key", "Object[name](c.env, local)"],
                 ["a parenthesised Object.assign", "(Object.assign)(c.env, local)"],
+                ['Reflect["deleteProperty"]', "Reflect['deleteProperty'](c.env, 'SIGNING_KEY')"],
+                ['Object["freeze"]', "Object['freeze'](c.env)"],
             ] as ReadonlyArray<readonly [string, string]>
         ).map(([label, write]): [string, string] => [
             `a context whose \`env\` is handed to ${label}`,
@@ -3380,6 +3388,33 @@ describe("the auth keys an app reads", () => {
         [
             "a context bound to another name that replaces its `env`",
             "export const run = (c: { env: Env }) => { const d = c; d.env = local; return createAuth({ secret: c.env.SIGNING_KEY }); };",
+        ],
+        [
+            "a context whose `env` is written through a name assigned after its declaration",
+            "export const run = (c: { env: Env }) => { let held: Env; held = c.env; held.SIGNING_KEY = held.REAL_SECRET; return createAuth({ secret: c.env.SIGNING_KEY }); };",
+        ],
+        [
+            "a context whose rest copy writes to its `env`",
+            "export const run = (c: { env: Env }) => { const { ...rest } = c; rest.env.SIGNING_KEY = 'x'; return createAuth({ secret: c.env.SIGNING_KEY }); };",
+        ],
+        // A receiver with no declaration here is a global another file installed, not the runtime's.
+        ["a name read off a global an app installs", "export const run = () => createAuth({ secret: appGlobals.env.SIGNING_KEY });"],
+        [
+            "the runtime's `process` whose `env` gains a member",
+            "export const run = () => { process.env.SIGNING_KEY = process.env.REAL_SECRET; return createAuth({ secret: process.env.SIGNING_KEY }); };",
+        ],
+        [
+            "a global `env` that gains a member",
+            "export const run = () => { env.SIGNING_KEY = env.REAL_SECRET; return createAuth({ secret: env.SIGNING_KEY }); };",
+        ],
+        ["a global `env` handed to Object.assign", "export const run = () => { Object.assign(env, local); return createAuth({ secret: env.SIGNING_KEY }); };"],
+        [
+            "an import of another export of the Workers runtime under the name `env`",
+            'import { waitUntil as env } from "cloudflare:workers";\nexport const run = () => createAuth({ secret: env.SIGNING_KEY });',
+        ],
+        [
+            "a renamed import of the Workers runtime's `env` that gains a member",
+            'import { env as workerEnv } from "cloudflare:workers";\nexport const run = () => { workerEnv.SIGNING_KEY = "x"; return createAuth({ secret: workerEnv.SIGNING_KEY }); };',
         ],
         [
             "a parameter handed to Reflect by bracket",
@@ -3512,6 +3547,17 @@ describe("the auth keys an app reads", () => {
         ["a destructured env that is only read", "const { env: held } = c; void held.OTHER;"],
         ["a context bound to another name and read", "const d = c; void d.env.OTHER;"],
         ["a literal bracket call to a function that does not write", "Object['keys'](c.env);"],
+        ["an entries call", "Object.entries(c.env);"],
+        ["a Reflect call that only reads", "Reflect.has(c.env, 'OTHER');"],
+        ["a copy made with Object.assign", "Object.assign({}, c.env);"],
+        // Pointing a name at another object leaves the object it was bound to as it was.
+        ["a destructured env name that is pointed elsewhere", "let { env: held } = c; held = {} as Env;"],
+        ["a name bound to the env that is pointed elsewhere", "let held = c.env; held = {} as Env;"],
+        ["a name assigned the env after its declaration that is only read", "let held: Env; held = c.env; void held.OTHER;"],
+        // A sibling destructured out of the context is not its `env`.
+        ["a destructured sibling that is written", "const { state } = c; state.ready = true;"],
+        ["a rest copy of the context written at another member", "const { ...rest } = c; rest.state = 1;"],
+        ["a rest copy of the env written", "const { ...copy } = c.env; copy.ADDED = 'x';"],
     ])("still reads a context with %s", async (_name, use) => {
         expect.assertions(1);
 
@@ -3545,6 +3591,30 @@ describe("the auth keys an app reads", () => {
         expect.assertions(1);
 
         auth(['import { env } from "cloudflare:workers";', "export const run = () => createAuth({ secret: env.ONE_AUTH_SECRET });"].join("\n"));
+
+        await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    // The export's own name decides, whatever the import calls it.
+    it.each([
+        ["read directly", "createAuth({ secret: workerEnv.ONE_AUTH_SECRET })"],
+        ["aliased by a const named `env`", "{ const env = workerEnv as Env; return createAuth({ secret: env.ONE_AUTH_SECRET }); }"],
+    ])("reads a name through the Workers runtime's `env` imported under another name, %s", async (_name, body) => {
+        expect.assertions(1);
+
+        auth(['import { env as workerEnv } from "cloudflare:workers";', `export const run = () => ${body};`].join("\n"));
+
+        await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    // The runtime installs `process`, and `env` as a global; neither is the app's while the file leaves them as they were.
+    it.each([
+        ["`process.env`", "createAuth({ secret: process.env.ONE_AUTH_SECRET })"],
+        ["the global `env`", "createAuth({ secret: env.ONE_AUTH_SECRET })"],
+    ])("reads a name through %s that nothing writes", async (_name, body) => {
+        expect.assertions(1);
+
+        auth(`export const run = () => ${body};`);
 
         await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
     });
