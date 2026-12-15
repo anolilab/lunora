@@ -823,6 +823,9 @@ def close_queue(client: LunoraClient) -> None:
         client._attachment = None
         # Retires the socket too, so a write already under way on it stops before its next frame.
         client._attach_generation += 1
+        client._owed_whisper_leaves.clear()
+        client._owed_unsubscribes.clear()
+        client._owed_flush_at = None
         discarded = client.offline_queue.clear()
 
     report_discarded(client, discarded)

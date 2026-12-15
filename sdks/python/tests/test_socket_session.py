@@ -1192,6 +1192,7 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         client.retry_due_subscriptions(client.next_subscription_retry_at())
 
         self.assertEqual(written, [build_unsubscribe_frame("gone:1")])
+        self.assertIsNone(client.next_subscription_retry_at(), "a closed client arms no retry for its owed frames")
 
     def test_a_new_socket_does_not_inherit_the_old_ones_owed_frame_deadline(self):
         written: list = []
