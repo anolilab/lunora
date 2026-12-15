@@ -130,6 +130,7 @@ describe("externalSqlBindings", () => {
             kv_namespaces: [{ binding: "CACHE", id: "x", remote: true }, { binding: "LOCAL_KV" }],
             queues: { producers: [{ binding: "JOBS", queue: "jobs", remote: true }] },
             r2_buckets: [{ binding: "FILES", remote: true }],
+            send_email: [{ destination_address: "ops@example.com", name: "EMAIL", remote: true }, { name: "LOCAL_EMAIL" }],
             services: [{ binding: "MAILER", remote: true, service: "mailer" }],
             vectorize: [{ binding: "INDEX", remote: true }],
         });
@@ -140,6 +141,7 @@ describe("externalSqlBindings", () => {
             "JOBS (Queue)",
             "MAILER (Service)",
             "INDEX (Vectorize)",
+            "EMAIL (send_email)",
         ]);
         expect(externalSqlBindings({ configPath, env: {}, projectRoot: root, remoteProxy: false })).toStrictEqual([]);
     });

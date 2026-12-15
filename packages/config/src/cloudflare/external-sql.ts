@@ -2,7 +2,7 @@
  * Which of a dev session's SQL bindings reach a database off this machine. `.global()` tables live in D1 or
  * behind Hyperdrive, so a write the local worker makes to one of them lands wherever that binding points: a
  * `remote: true` D1 or Hyperdrive binding is the deployed database, and a Hyperdrive connection string can name any host.
- * A remote binding the app writes through (KV, R2, a queue producer, a service, Vectorize, and AI Search and Artifacts,
+ * A remote binding the app writes through (KV, R2, a queue producer, a service, Vectorize, send_email, and AI Search and Artifacts,
  * which have no local mode) is listed too: the import runs the app's triggers, which can write there or schedule jobs
  * that do.
  * `lunora pull` refuses to replace rows through a session that reports one.
@@ -27,7 +27,7 @@ interface ExternalSqlOptions {
     remoteProxy?: boolean;
 }
 
-type Entries = ReadonlyArray<{ binding?: unknown; localConnectionString?: unknown; remote?: unknown } | null | undefined>;
+type Entries = ReadonlyArray<{ binding?: unknown; localConnectionString?: unknown; name?: unknown; remote?: unknown } | null | undefined>;
 
 interface SqlSections {
     ai_search?: Entries;
@@ -38,6 +38,7 @@ interface SqlSections {
     kv_namespaces?: Entries;
     queues?: { producers?: Entries } | null;
     r2_buckets?: Entries;
+    send_email?: Entries;
     services?: Entries;
     vectorize?: Entries;
 }
@@ -55,14 +56,19 @@ const remoteWriteBindings = (sections: SqlSections, remoteProxy: boolean): strin
             [sections.queues?.producers, "Queue", false],
             [sections.services, "Service", false],
             [sections.vectorize, "Vectorize", false],
+            // A remote one sends real mail, to real recipients, from a job a replayed row's trigger schedules.
+            [sections.send_email, "send_email", false],
             [sections.ai_search, "AI Search", true],
             [sections.ai_search_namespaces, "AI Search namespace", true],
             [sections.artifacts, "Artifacts", true],
         ] as const
     ).flatMap(([entries, kind, alwaysRemote]) =>
-        (Array.isArray(entries) ? (entries as Entries) : []).flatMap((entry) =>
-            (alwaysRemote || (remoteProxy && entry?.remote === true)) && typeof entry?.binding === "string" ? [`${entry.binding} (${kind})`] : [],
-        ),
+        (Array.isArray(entries) ? (entries as Entries) : []).flatMap((entry) => {
+            // `send_email` names its binding with `name`; every other section with `binding`.
+            const label = entry?.binding ?? entry?.name;
+
+            return (alwaysRemote || (remoteProxy && entry?.remote === true)) && typeof label === "string" ? [`${label} (${kind})`] : [];
+        }),
     );
 
 /** A dotted-quad in 127.0.0.0/8, not a DNS name that merely starts with `127.` (`127.example.com`). */

@@ -1963,10 +1963,10 @@ local worker as `lunora import --mode replace`. That decides what you get:
   written to D1 or behind Hyperdrive, so `pull` refuses while the running session
   reaches a remote D1 or Hyperdrive binding (`--remote`, or `remote: true` without
   `--local`) or a Hyperdrive database on another host. The import runs your
-  triggers, so it also refuses while a KV, R2, queue producer, service or
-  Vectorize binding is remote, or an AI Search or Artifacts binding is bound at
-  all (neither runs locally): a trigger, or a job it schedules, could write
-  deployed data through it. The same holds for every sibling Worker the session
+  triggers, so it also refuses while a KV, R2, queue producer, service,
+  Vectorize or `send_email` binding is remote, or an AI Search or Artifacts
+  binding is bound at all (neither runs locally): a trigger, or a job it
+  schedules, could write deployed data, or send real mail, through it. The same holds for every sibling Worker the session
   runs (each `lunora.config` service, each Vite auxiliary Worker), since the app
   reaches it through a local service binding. The session records this
   when it starts its worker, and `--target node` again on every reload; a session
