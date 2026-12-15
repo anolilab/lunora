@@ -205,11 +205,11 @@ const defineListener = <Event extends EventDefinition, Context = ActionContext>(
  * Build `ctx.events` over a ctx's scheduler. `listeners` maps each event name to
  * the function paths of its listeners, in the order codegen found them.
  */
-const createEvents = (
-    catalog: Readonly<Record<string, unknown>>,
+const createEvents = <Catalog extends Readonly<Record<string, EventDefinition>>>(
+    catalog: Catalog,
     listeners: Readonly<Record<string, ReadonlyArray<string>>>,
     scheduler: EventScheduler,
-): EventEmitter => {
+): EventEmitter<Catalog> => {
     return {
         emit: async (name: string, payload: unknown): Promise<void> => {
             const definition = Object.hasOwn(catalog, name) ? catalog[name] : undefined;

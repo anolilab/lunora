@@ -83,6 +83,7 @@ describe(createEvents, () => {
         expect.assertions(2);
 
         const emitter = createEvents(events, {}, recordingScheduler());
+        // @ts-expect-error -- undeclared on purpose: an untyped caller reaches the runtime refusal
         const failure = emitter.emit("userDeleted", {}).catch((error: unknown) => error);
 
         await expect(failure).resolves.toBeInstanceOf(LunoraError);
@@ -103,6 +104,18 @@ describe(createEvents, () => {
         expect.assertions(0);
 
         const emitter = {} as EventEmitter<typeof events>;
+
+        expectTypeOf(emitter.emit).toBeCallableWith("userSignedUp", { name: "Ada" });
+        // @ts-expect-error -- not a declared event
+        expectTypeOf(emitter.emit).toBeCallableWith("userDeleted", { name: "Ada" });
+        // @ts-expect-error -- `name` must be a string
+        expectTypeOf(emitter.emit).toBeCallableWith("userSignedUp", { name: 1 });
+    });
+
+    it("types the emitter it builds by the catalog it is given", () => {
+        expect.assertions(0);
+
+        const emitter = createEvents(events, {}, recordingScheduler());
 
         expectTypeOf(emitter.emit).toBeCallableWith("userSignedUp", { name: "Ada" });
         // @ts-expect-error -- not a declared event

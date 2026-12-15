@@ -3858,7 +3858,7 @@ const composeShapeReadWhere: (registry: RlsReadRegistry, request: ShapeReadWhere
 ### `createEvents` (const)
 
 ```ts
-const createEvents: (catalog: Readonly<Record<string, unknown>>, listeners: Readonly<Record<string, ReadonlyArray<string>>>, scheduler: EventScheduler) => EventEmitter;
+const createEvents: <Catalog extends Readonly<Record<string, EventDefinition>>>(catalog: Catalog, listeners: Readonly<Record<string, ReadonlyArray<string>>>, scheduler: EventScheduler) => EventEmitter<Catalog>;
 ```
 
 ### `createPolicyDsl` (const)
