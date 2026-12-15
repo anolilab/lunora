@@ -1923,19 +1923,21 @@ class LunoraClient:
                 sent += 1
         except BaseException as error:
             with self._lock:
-                for unsent, frame, was_poisoned in batch[sent:]:
-                    paced = self._paced_resends.get(unsent.id)
-                    # Or a frame of the old stream was dropped while the replay was held (see handle_frame).
-                    if was_poisoned or (paced is not None and paced[0] is frame and paced[1]):
-                        unsent.poisoned = True
-                        # An old-stream frame handled while the write was under way may have moved the
-                        # cursor past the change the query lacks: resume from where the frame would have.
-                        unsent.server_cursor = frame["query"].get("sinceSeq")
-                        unsent.server_epoch = frame["query"].get("sinceEpoch")
-                # Still this socket's: the unsent ones go back to the front of the line, each slot held
-                # one more ack window. Nothing else pumps the line on a socket that stays open, and the
-                # slot's deadline is the retry the caller arms from next_subscription_retry_at.
+                # Still this socket's: the unsent ones get their freeze back and go back to the front of
+                # the line, each slot held one more ack window. Nothing else pumps the line on a socket
+                # that stays open, and the slot's deadline is the retry the caller arms from
+                # next_subscription_retry_at. A replacement's resend owns the queries by then: rolled
+                # back, a cursor its snapshot moved would resume from before that snapshot.
                 if self._send is sender:
+                    for unsent, frame, was_poisoned in batch[sent:]:
+                        paced = self._paced_resends.get(unsent.id)
+                        # Or a frame of the old stream was dropped while the replay was held (see handle_frame).
+                        if was_poisoned or (paced is not None and paced[0] is frame and paced[1]):
+                            unsent.poisoned = True
+                            # An old-stream frame handled while the write was under way may have moved the
+                            # cursor past the change the query lacks: resume from where the frame would have.
+                            unsent.server_cursor = frame["query"].get("sinceSeq")
+                            unsent.server_epoch = frame["query"].get("sinceEpoch")
                     unsent_ids = [unsent.id for unsent, _frame, _was_poisoned in batch[sent:]]
                     for sub_id in unsent_ids:
                         self._resubscribe_slots[sub_id] = time.monotonic() + RESUBSCRIBE_ACK_TIMEOUT
