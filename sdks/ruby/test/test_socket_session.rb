@@ -1224,6 +1224,36 @@ class TestSocketSession < Minitest::Test
     end
   end
 
+  # An interrupt pending as the pump claims a replay lands only once the handler that restores it is
+  # installed: the replay goes out at a later retry, and its answer is applied.
+  def test_an_interrupt_as_the_pump_claims_a_replay_restores_it
+    written = []
+    seen = []
+    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(->(frame) { written << frame })
+    client.subscribe("messages:list", {}, ->(value) { seen << value })
+    id = client.instance_variable_get(:@subscriptions).keys.first
+    client.handle_frame(JSON.generate({ "cursor" => 5, "data" => ["seed"], "id" => id, "type" => "data" }))
+    armed = true
+    interrupt_after(client, :claim_paced_resubscribe, interrupted, lambda { |item|
+      next false unless item && armed
+
+      armed = false
+      true
+    })
+    written.clear
+    seen.clear
+
+    assert_raises(interrupted) { client.resend_subscriptions }
+    client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
+
+    assert_equal [5], written.select { |frame| frame["type"] == "subscribe" }.map { |frame| frame["query"]["sinceSeq"] },
+                 "the claimed replay goes out"
+    client.handle_frame(JSON.generate({ "cursor" => 20, "data" => ["new"], "id" => id, "type" => "data" }))
+    assert_equal [["new"]], seen, "and its answer is applied"
+  end
+
   # A Thread#raise pending as a write takes an owed unsubscribe lands only once the handler that owes it
   # again is installed.
   def test_an_interrupt_as_a_write_takes_an_owed_unsubscribe_leaves_it_owed
@@ -1829,6 +1859,42 @@ class TestSocketSession < Minitest::Test
     client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
 
     assert_equal [gone], written, "the next call writes the unsubscribe the killed thread never wrote"
+  end
+
+  def test_a_paced_replay_whose_writer_is_killed_behind_an_owed_unsubscribe_goes_out_later
+    client = Lunora::Client.new("https://app.example")
+    gone = Lunora.build_unsubscribe_frame("gone")
+    written = []
+    seen = []
+    entered = Queue.new
+    blocking = false
+    client.attach_socket(lambda do |frame|
+      if frame == gone && blocking
+        blocking = false
+        entered << true
+        # Blocked in the transport, ahead of the replay, until the thread is killed.
+        Queue.new.pop
+      end
+      written << frame
+    end)
+    client.subscribe("messages:list", {}, ->(value) { seen << value })
+    id = client.instance_variable_get(:@subscriptions).keys.first
+    client.handle_frame(JSON.generate({ "cursor" => 5, "data" => ["seed"], "id" => id, "type" => "data" }))
+    client.instance_variable_get(:@owed_unsubscribes)["gone"] = gone
+    blocking = true
+    written.clear
+    writer = Thread.new { client.resend_subscriptions }
+    entered.pop
+    writer.kill.join
+    seen.clear
+    client.next_subscription_retry_at
+
+    client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
+
+    assert_equal [5], written.select { |frame| frame["type"] == "subscribe" }.map { |frame| frame["query"]["sinceSeq"] },
+                 "the replay the killed thread never wrote goes out"
+    client.handle_frame(JSON.generate({ "cursor" => 20, "data" => ["new"], "id" => id, "type" => "data" }))
+    assert_equal [["new"]], seen, "and its answer is applied"
   end
 
   def test_a_join_made_as_the_writer_finishes_is_sent

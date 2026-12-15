@@ -1289,8 +1289,8 @@ module Lunora
     #
     # A send that raises means the server never saw that replay, so its dropped change
     # is still unapplied and a later delta must not advance the cursor past it: see
-    # +restore_unsent_resubscribe+. An interrupt (Thread#raise, Interrupt) restores it
-    # the same way and is always re-raised: left claimed, the replay would never go out
+    # +restore_unsent_resubscribe+. An interrupt (Thread#raise, Interrupt, Thread#kill)
+    # restores it the same way and is always re-raised: left claimed, the replay would never go out
     # on this socket and its hold would drop the query's frames. Off the caller's own
     # resend (+raise_errors+ false) an error is swallowed rather than raised into a frame
     # handler or an unsubscribe.
@@ -1307,40 +1307,31 @@ module Lunora
       sent = 0
       pumping = true
       begin
-        while (item = claim_paced_resubscribe(generation, now))
-          id, entry, frame, was_poisoned = item
-          begin
-            sender.call(frame)
-          rescue Exception => e # rubocop:disable Lint/RescueException -- an interrupt restores the replay too, then is re-raised
-            @mutex.synchronize do
-              # Unless the interrupt landed once another thread's drain had queued the replay: sending
-              # or restoring it is that drain's job, and its freeze holds until then.
-              # Or a frame of the old stream was dropped while the replay was held (see +dispatch+).
-              dropped = @paced_resends[id]&.first.equal?(frame) && @paced_resends[id][1]
-              restore_unsent_resubscribe(id, entry, frame, was_poisoned || dropped, generation) unless @queued_replays.delete(frame)
-              stop_resubscribe_pump(generation)
-              pumping = false
+        # As in +write_frame+, interrupts are let in only inside a transport call: one landing between the
+        # claim and the handler below would leave the replay claimed, neither sent nor queued.
+        Thread.handle_interrupt(Object => :never) do
+          while (item = claim_paced_resubscribe(generation, now))
+            delivered = false
+            failure = nil
+            begin
+              transmit(sender, item[2])
+              delivered = true
+            rescue Exception => e # rubocop:disable Lint/RescueException -- an interrupt restores the replay too, then is re-raised
+              failure = e
+            ensure
+              # In an ensure, since Thread#kill runs ensure clauses but no rescue.
+              unless delivered
+                restore_paced_resubscribe(item, generation)
+                pumping = false
+              end
             end
-            raise if raise_errors || !e.is_a?(StandardError)
+            if failure
+              raise failure if raise_errors || !failure.is_a?(StandardError)
 
-            return sent
-          end
-          sent += 1
-
-          # The frame went out with the lock released, so an unsubscribe on another
-          # thread may have reached the socket first; follow it with another, or the
-          # server keeps a subscription this client no longer holds.
-          next if @mutex.synchronize do
-            @queued_replays.delete(frame)
-            @subscriptions[id].equal?(entry)
-          end
-
-          begin
-            sender.call(Lunora.build_unsubscribe_frame(id))
-          rescue StandardError
-            raise if raise_errors
-
-            return sent
+              return sent
+            end
+            sent += 1
+            return sent unless unsubscribe_dropped_replay(sender, item, raise_errors)
           end
         end
         pumping = false
@@ -1349,6 +1340,37 @@ module Lunora
         @mutex.synchronize { stop_resubscribe_pump(generation) } if pumping
       end
       sent
+    end
+
+    # Put back a replay +pump_resubscribes+ claimed but did not send, and stop the pump.
+    def restore_paced_resubscribe(item, generation)
+      id, entry, frame, was_poisoned = item
+      @mutex.synchronize do
+        # Unless the interrupt landed once another thread's drain had queued the replay: sending or
+        # restoring it is that drain's job, and its freeze holds until then.
+        # Or a frame of the old stream was dropped while the replay was held (see +dispatch+).
+        dropped = @paced_resends[id]&.first.equal?(frame) && @paced_resends[id][1]
+        restore_unsent_resubscribe(id, entry, frame, was_poisoned || dropped, generation) unless @queued_replays.delete(frame)
+        stop_resubscribe_pump(generation)
+      end
+    end
+
+    # The replay went out with the lock released, so an unsubscribe on another thread may have reached
+    # the socket first; follow it with another, or the server keeps a subscription this client no longer
+    # holds. Returns false when that write raised and +raise_errors+ is false.
+    def unsubscribe_dropped_replay(sender, item, raise_errors)
+      id, entry, frame, = item
+      return true if @mutex.synchronize do
+        @queued_replays.delete(frame)
+        @subscriptions[id].equal?(entry)
+      end
+
+      transmit(sender, Lunora.build_unsubscribe_frame(id))
+      true
+    rescue StandardError
+      raise if raise_errors
+
+      false
     end
 
     # The next re-subscribe for +pump_resubscribes+ to write, or nil once the socket was
