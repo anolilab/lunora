@@ -671,6 +671,29 @@ export default catalog;
         expect(() => generate(workdir)).toThrow(/catalog in catalog\.ts, but only the default export of lunora\/events\.ts is wired/u);
     }, 300_000);
 
+    it("refuses a listener whose event comes from another factory-built catalog", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+        const eventsPath = join(workdir, "lunora", "events.ts");
+        const factory = readFileSync(eventsPath, "utf8").replace("export default defineEvents(", "const build = () => defineEvents(");
+
+        writeFileSync(eventsPath, `${factory}\nexport default build();\n`);
+        writeFileSync(join(workdir, "lunora", "catalog.ts"), `${factory}\nexport default build();\n`);
+        writeFileSync(
+            join(workdir, "lunora", "foreign.ts"),
+            [
+                'import { defineListener } from "./_generated/server.js";',
+                'import events from "./catalog.js";',
+                "",
+                "export const foreign = defineListener(events.userSignedUp, { handler: () => undefined });",
+                "",
+            ].join("\n"),
+        );
+
+        expect(() => generate(workdir)).toThrow(/catalog in catalog\.ts, but only the default export of lunora\/events\.ts is wired/u);
+    }, 300_000);
+
     it("wires a listener of a catalog lunora/events.ts imports and default-exports through a const", () => {
         expect.assertions(1);
 

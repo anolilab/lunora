@@ -246,18 +246,25 @@ const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: stri
     const symbol = catalog?.getSymbol();
     const catalogCall = catalogCallOf((symbol?.isAlias() ? symbol.getAliasedSymbol() : symbol)?.getDeclarations()[0]);
 
-    if (catalogCall === undefined || !isDefineEventsCall(catalogCall)) {
+    if (catalogCall === undefined) {
         return unread;
     }
 
     const wiredSource = call.getProject().getSourceFile(eventsFile);
+    const isDefineEvents = isDefineEventsCall(catalogCall);
 
     // Compared by the call each resolves to, so a `const` copy of the wired catalog is that catalog.
-    if (wiredSource === undefined || catalogCall !== catalogCallOf(defaultExportDeclaration(wiredSource))) {
+    // A factory's call is checked too: another call can build a catalog with the same event names.
+    // With no lunora/events.ts, a factory's listener is left for the collector to refuse.
+    if ((isDefineEvents || wiredSource !== undefined) && (wiredSource === undefined || catalogCall !== catalogCallOf(defaultExportDeclaration(wiredSource)))) {
         throw new LunoraError(
             "LISTENER_EVENT_UNRESOLVED",
-            `defineListener listens to "${event}" from the defineEvents catalog in ${catalogCall.getSourceFile().getBaseName()}, but only the default export of lunora/events.ts is wired. Declare the event there.`,
+            `defineListener listens to "${event}" from the event catalog in ${catalogCall.getSourceFile().getBaseName()}, but only the default export of lunora/events.ts is wired. Declare the event there.`,
         );
+    }
+
+    if (!isDefineEvents) {
+        return unread;
     }
 
     const shapeArgument = catalogCall.getArguments()[0];
