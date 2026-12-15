@@ -9,6 +9,53 @@ here is a public-API change and must be reviewed as one (SemVer applies).
 
 ## `@lunora/mail`
 
+### `AuthEmailLocalization` (interface)
+
+```ts
+interface AuthEmailLocalization {
+    invitationAction: string;
+    invitationBody: string;
+    invitationBodyFromInviter: string;
+    invitationFooter: string;
+    invitationSubject: string;
+    magicLinkAction: string;
+    magicLinkBody: string;
+    magicLinkFooter: string;
+    magicLinkSubject: string;
+    otpBody: string;
+    otpFooter: string;
+    otpSubject: string;
+    resetPasswordAction: string;
+    resetPasswordBody: string;
+    resetPasswordFooter: string;
+    resetPasswordSubject: string;
+    securityNoticeAction: string;
+    securityNoticeFooter: string;
+    verifyEmailAction: string;
+    verifyEmailBody: string;
+    verifyEmailFooter: string;
+    verifyEmailSubject: string;
+}
+```
+
+### `AuthEmails` (interface)
+
+```ts
+interface AuthEmails {
+    magicLink: EmailTemplate<LinkEmailVariables, AuthEmailLocalization>;
+    organizationInvitation: EmailTemplate<InvitationEmailVariables, AuthEmailLocalization>;
+    otp: EmailTemplate<OtpEmailVariables, AuthEmailLocalization>;
+    resetPassword: EmailTemplate<LinkEmailVariables, AuthEmailLocalization>;
+    verifyEmail: EmailTemplate<LinkEmailVariables, AuthEmailLocalization>;
+}
+```
+
+### `BUILT_IN_AUTH_EMAIL_LOCALIZATIONS` (const)
+
+```ts
+const BUILT_IN_AUTH_EMAIL_LOCALIZATIONS: Readonly<Record<"de" | "en", AuthEmailLocalization>>;
+```
+
 ### `CapturedMail` (interface)
 
 ```ts
@@ -44,6 +91,55 @@ interface ConsumeQueuedSendOptions {
 }
 ```
 
+### `DEFAULT_AUTH_EMAIL_LOCALIZATION` (const)
+
+```ts
+const DEFAULT_AUTH_EMAIL_LOCALIZATION: AuthEmailLocalization;
+```
+
+### `EmailContent` (interface)
+
+```ts
+interface EmailContent {
+    html?: string;
+    react?: ReactElement;
+    subject: string;
+    text?: string;
+}
+```
+
+### `EmailMessages` (type)
+
+```ts
+type EmailMessages<M = Record<string, string>> = {
+    readonly [K in keyof M]: string;
+};
+```
+
+### `EmailTemplate` (interface)
+
+```ts
+interface EmailTemplate<V, M extends EmailMessages<M> = EmailMessages> {
+    readonly defaultLocale: string;
+    readonly locales: ReadonlyArray<string>;
+    render: (variables: V, options?: {
+        locale?: string;
+    }) => Promise<RenderedEmail>;
+    with: (variables: V) => PreparedEmail;
+    withMessages: (localizations: Readonly<Record<string, Partial<M>>>) => EmailTemplate<V, M>;
+}
+```
+
+### `EmailTemplateHelpers` (interface)
+
+```ts
+interface EmailTemplateHelpers<M extends EmailMessages<M>> {
+    locale: string;
+    messages: M;
+    t: Translate<M>;
+}
+```
+
 ### `FromEnvOptions` (interface)
 
 ```ts
@@ -53,6 +149,24 @@ interface FromEnvOptions {
     queue?: QueueLike;
     rootShard?: string;
     sendTimeoutMs?: number;
+}
+```
+
+### `InvitationEmailVariables` (interface)
+
+```ts
+interface InvitationEmailVariables {
+    inviterEmail?: string;
+    organizationName: string;
+    url: string;
+}
+```
+
+### `LinkEmailVariables` (interface)
+
+```ts
+interface LinkEmailVariables {
+    url: string;
 }
 ```
 
@@ -127,12 +241,30 @@ interface MailboxSink {
 
 ```ts
 interface Mailer {
-    queue: (options: SendOptions) => Promise<{
+    queue: (options: SendOptions | TemplateSendOptions) => Promise<{
         queued: true;
     }>;
-    send: (options: SendOptions) => Promise<{
+    send: (options: SendOptions | TemplateSendOptions) => Promise<{
         id: string;
     }>;
+}
+```
+
+### `OtpEmailVariables` (interface)
+
+```ts
+interface OtpEmailVariables {
+    code: string;
+}
+```
+
+### `PreparedEmail` (interface)
+
+```ts
+interface PreparedEmail {
+    render: (options?: {
+        locale?: string;
+    }) => Promise<RenderedEmail>;
 }
 ```
 
@@ -161,6 +293,17 @@ interface QueuedSend {
 }
 ```
 
+### `RenderedEmail` (interface)
+
+```ts
+interface RenderedEmail {
+    html?: string;
+    locale: string;
+    subject: string;
+    text?: string;
+}
+```
+
 ### `SendOptions` (interface)
 
 ```ts
@@ -171,9 +314,11 @@ interface SendOptions {
     headers?: Record<string, string>;
     html?: string;
     idempotencyKey?: string;
+    locale?: never;
     react?: ReactElement;
     replyTo?: string;
     subject: string;
+    template?: never;
     text?: string;
     to: string | string[];
 }
@@ -206,6 +351,21 @@ interface SentMailStore {
 }
 ```
 
+### `TemplateSendOptions` (interface)
+
+```ts
+interface TemplateSendOptions extends Omit<SendOptions, "html" | "locale" | "react" | "subject" | "template" | "text"> {
+    locale?: string;
+    template: PreparedEmail;
+}
+```
+
+### `Translate` (type)
+
+```ts
+type Translate<M extends EmailMessages<M>> = (key: keyof M & string, values?: MessageValues) => string;
+```
+
 ### `assertValidIdempotencyKey` (const)
 
 ```ts
@@ -219,6 +379,14 @@ const consumeQueuedSend: (mailer: Mailer, payload: unknown, options?: ConsumeQue
     deduplicated: boolean;
     id: string;
 }>;
+```
+
+### `createAuthEmails` (const)
+
+```ts
+const createAuthEmails: (options?: {
+    localizations?: Readonly<Record<string, Partial<AuthEmailLocalization>>>;
+}) => AuthEmails;
 ```
 
 ### `createCaptureSink` (const)
@@ -257,6 +425,30 @@ const createMailerFromEnv: (env: MailEnv, options?: FromEnvOptions) => Mailer;
 const createResendTransport: (apiKey: string, defaultFrom: string) => MailTransport;
 ```
 
+### `defineEmailTemplate` (function)
+
+```ts
+function defineEmailTemplate<V, C extends Readonly<Record<string, EmailMessages>>, L extends keyof C & string>(definition: {
+    defaultLocale: L;
+    messages: C & Readonly<Record<string, NoInfer<C[L]>>>;
+    render: TemplateRender<V, NoInfer<C[L]>>;
+}): EmailTemplate<V, C[L]>;
+
+function defineEmailTemplate<V, M extends EmailMessages<M>>(definition: {
+    defaultLocale?: never;
+    messages: Readonly<Record<string, NoInfer<M>>> & {
+        readonly en: M;
+    };
+    render: TemplateRender<V, NoInfer<M>>;
+}): EmailTemplate<V, M>;
+```
+
+### `formatMessage` (const)
+
+```ts
+const formatMessage: (message: string, values?: MessageValues) => string;
+```
+
 ### `isOutcomeUnknownMailError` (const)
 
 ```ts
@@ -267,6 +459,12 @@ const isOutcomeUnknownMailError: (error: unknown) => boolean;
 
 ```ts
 const isRetryableMailError: (error: unknown) => boolean;
+```
+
+### `negotiateLocale` (const)
+
+```ts
+const negotiateLocale: (acceptLanguage: string | null | undefined, locales: ReadonlyArray<string>) => string | undefined;
 ```
 
 ### `renderEmail` (const)
@@ -555,4 +753,16 @@ type FetchLike = (input: string, init?: {
 
 ```ts
 type InboundRetain<TEnv = Record<string, unknown>> = (email: InboundEmail, context: InboundDispatchContext<TEnv>, error: unknown) => Promise<void> | void;
+```
+
+### `MessageValues` (type)
+
+```ts
+type MessageValues = Readonly<Record<string, number | string>>;
+```
+
+### `TemplateRender` (type)
+
+```ts
+type TemplateRender<V, M extends EmailMessages<M>> = (variables: V, helpers: EmailTemplateHelpers<M>) => EmailContent | Promise<EmailContent>;
 ```

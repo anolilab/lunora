@@ -8,9 +8,21 @@ import { toQueuedPayload } from "./queue";
 import renderEmail from "./render";
 import createResendTransport from "./resend-transport";
 import { MailSendError } from "./send-error";
-import type { LunoraMailOptions, Mailer, MailTransport, SendOptions, SendPayload } from "./types";
+import type { LunoraMailOptions, Mailer, MailTransport, SendOptions, SendPayload, TemplateSendOptions } from "./types";
 
 const DEFAULT_SEND_TIMEOUT_MS = 60_000;
+
+/** Render a template send into a plain one, so every check below sees the subject and body it produced. */
+const fromTemplate = async (options: SendOptions | TemplateSendOptions): Promise<SendOptions> => {
+    if (options.template === undefined) {
+        return options;
+    }
+
+    const { locale, template, ...addressing } = options;
+    const { html, subject, text } = await template.render({ locale });
+
+    return { ...addressing, html, subject, text };
+};
 
 /** `setTimeout`'s largest delay: anything above it fires at once, failing every send as outcome-unknown. */
 const MAX_SEND_TIMEOUT_MS = 2_147_483_647;
@@ -176,9 +188,10 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
         };
     };
 
-    const send = async (options_: SendOptions): Promise<{ id: string }> => {
-        const payload = await buildPayload(options_);
-        const { idempotencyKey } = options_;
+    const send: Mailer["send"] = async (input) => {
+        const plain = await fromTemplate(input);
+        const payload = await buildPayload(plain);
+        const { idempotencyKey } = plain;
 
         try {
             return await withSendDeadline(transport.send(payload, { idempotencyKey }), sendTimeoutMs);
@@ -203,7 +216,9 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
         }
     };
 
-    const queue = async (options_: SendOptions): Promise<{ queued: true }> => {
+    const queue: Mailer["queue"] = async (input) => {
+        const plain = await fromTemplate(input);
+
         if (!options.queue) {
             // Dev capture mode has no Queue binding, so a real enqueue is
             // impossible. Rather than throw (which would break any auth/registry
@@ -213,7 +228,7 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
             // and never hit this branch, so real-queue behavior is unchanged.
             if (isCaptureTransport(transport)) {
                 // Through `send()`, so the capture gets the same deadline and key as a real send.
-                await send(options_);
+                await send(plain);
 
                 return { queued: true };
             }
@@ -225,7 +240,7 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
         // cannot carry the raw `react` field. We render to html/text up
         // front and serialise only the rendered output — the consumer
         // pattern intentionally works on pre-rendered payloads.
-        const payload = await buildPayload(options_);
+        const payload = await buildPayload(plain);
 
         // Mint the idempotency key HERE, at enqueue time — never inside the
         // consumer, where Cloudflare Queues' at-least-once redelivery would mint
@@ -234,7 +249,7 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
         // stable key a consumer can dedupe against. `randomSessionId` is the
         // shared generator: `randomUUID` where available, Web Crypto bytes
         // otherwise — a bare `crypto.randomUUID()` throws on runtimes lacking it.
-        const idempotencyKey = options_.idempotencyKey ?? randomSessionId();
+        const idempotencyKey = plain.idempotencyKey ?? randomSessionId();
 
         await options.queue.send(toQueuedPayload({ ...payload, idempotencyKey }));
 

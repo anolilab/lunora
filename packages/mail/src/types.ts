@@ -1,5 +1,7 @@
 import type { ReactElement } from "react";
 
+import type { PreparedEmail } from "./localize";
+
 /**
  * Minimal projection of a Cloudflare Queue binding — accepts a JSON payload
  * via `.send()`. Declared structurally so callers can pass either the real
@@ -73,11 +75,30 @@ export interface SendOptions {
      * (`verify:${userId}`) loses that message.
      */
     idempotencyKey?: string;
+    /** Only a {@link TemplateSendOptions} send has a locale; `never` here keeps the two shapes apart. */
+    locale?: never;
     react?: ReactElement;
     replyTo?: string;
     subject: string;
+    template?: never;
     text?: string;
     to: string | string[];
+}
+
+/**
+ * A send whose subject and body come from a localized template. It is rendered
+ * before anything else happens, so `queue()` enqueues the rendered mail and the
+ * consumer never needs the template.
+ */
+export interface TemplateSendOptions extends Omit<SendOptions, "html" | "locale" | "react" | "subject" | "template" | "text"> {
+    /**
+     * BCP 47 tag to render in (`de-AT`, `de_AT`, `de`). Each string falls back
+     * along `de-at` → `de` → the template's default locale, so an unknown or
+     * omitted locale sends the default-locale mail.
+     */
+    locale?: string;
+    /** `template.with(vars)` — the variables are checked there, against the template. */
+    template: PreparedEmail;
 }
 
 export interface LunoraMailOptions {
@@ -117,6 +138,6 @@ export interface LunoraMailOptions {
 }
 
 export interface Mailer {
-    queue: (options: SendOptions) => Promise<{ queued: true }>;
-    send: (options: SendOptions) => Promise<{ id: string }>;
+    queue: (options: SendOptions | TemplateSendOptions) => Promise<{ queued: true }>;
+    send: (options: SendOptions | TemplateSendOptions) => Promise<{ id: string }>;
 }
