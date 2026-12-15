@@ -1167,8 +1167,14 @@ module Lunora
           break unless current
           next unless registered
 
-          sender.call(frame)
-          sent += 1
+          # Counted in the same step as the write returns: an interrupt let in between would restore a
+          # frame already sent, and its retry would send a second cold subscribe. Interrupts are let in
+          # only inside the transport call, so a worker blocked there can still be stopped.
+          Thread.handle_interrupt(Object => :never) do
+            Thread.handle_interrupt(Object => :immediate) { sender.call(frame) }
+            sent += 1
+            unsent = index + 1
+          end
         end
         unsent = batch.size
       ensure

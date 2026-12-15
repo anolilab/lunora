@@ -2012,6 +2012,38 @@ class TestSocketSession < Minitest::Test
                  "the next call sends both retries the killed thread never delivered"
   end
 
+  # A Thread#raise arriving as a retry's write returns does not put that retry back: the next call
+  # would send a second cold subscribe.
+  def test_an_interrupt_once_a_retry_is_written_does_not_send_it_again
+    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
+    written = []
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(->(frame) { written << frame })
+    client.subscribe("messages:list", {}, ->(_value) {})
+    id = client.instance_variable_get(:@subscriptions).keys.first
+    client.instance_variable_get(:@pending_retries)[id] = 0.0
+    written.clear
+    path, = Lunora::Client.instance_method(:retry_due_subscriptions).source_location
+    source = File.readlines(path)
+    start = source.index { |text| text.include?("def retry_due_subscriptions") }
+    # The line that counts the write once the sender has returned.
+    counted = start + source.drop(start).index { |text| text.strip == "sent += 1" } + 1
+    armed = true
+    trace = TracePoint.new(:line) do |point|
+      next unless armed && point.path == path && point.lineno == counted
+
+      armed = false
+      Thread.current.raise(interrupted)
+    end
+
+    assert_raises(interrupted) { trace.enable { client.retry_due_subscriptions(Lunora.monotonic_now) } }
+    refute armed, "the interrupt arrived as the write returned"
+    assert_nil client.next_subscription_retry_at, "the retry that went out is not due again"
+    client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
+
+    assert_equal 1, written.count { |frame| frame["type"] == "subscribe" }, "one cold subscribe"
+  end
+
   # A retry call skips the flush while another thread drains, so the deadline must not read as due.
   def test_an_expired_owed_deadline_is_not_due_while_a_drain_holds_the_flush
     client = Lunora::Client.new("https://app.example")
