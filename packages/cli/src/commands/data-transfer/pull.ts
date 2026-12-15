@@ -44,8 +44,8 @@ const PRODUCTION = "production";
  * factors, passkeys, API keys, signing keys and OAuth grants, and `user`, whose rows those reference: replacing it
  * deletes a local identity whose account and sessions stay behind. The organization plugin's `member`, `teamMember`
  * and `invitation` grant those identities access: replacing them rewrites who may do what locally, for users that
- * were never copied. A schema that spreads `authTables(...)` is already
- * out of reach (static discovery cannot read a call), so this catches the ones a schema declares by hand.
+ * were never copied. A schema that spreads `authTables(...)` is already out of reach (static discovery cannot read a
+ * call), so this catches the ones a schema declares by hand.
  */
 const AUTH_TABLES: ReadonlySet<string> = new Set([
     "account",
@@ -93,7 +93,7 @@ const COUNT_KINDS: ReadonlySet<string> = new Set(["bigint", "boolean", "null", "
 const isCount = (validator: FieldValidator): boolean =>
     (validator.kind !== undefined && COUNT_KINDS.has(validator.kind)) ||
     (validator.kind === "optional" && validator.inner !== undefined && isCount(validator.inner)) ||
-    (validator.kind === "union" && (validator.members ?? []).length > 0 && (validator.members ?? []).every((member) => isCount(member)));
+    (validator.kind === "union" && validator.members !== undefined && validator.members.length > 0 && validator.members.every((member) => isCount(member)));
 
 const isCredentialField = (field: string, validator: FieldValidator): boolean => {
     const name = field.toLowerCase().replaceAll(/[-_]/gu, "");
@@ -107,10 +107,10 @@ const isCredentialField = (field: string, validator: FieldValidator): boolean =>
 
 /**
  * A table renamed away from better-auth's names (`modelName`), or an app's own table of invite or reset tokens,
- * still holds credentials: one with a password, key, header, `…token(s)` that is not a count, or secret (`secretCiphertext`) field, at any depth of an
- * object, array, union or record column (`mcpServers[].headers[].value`), or a `v.sensitive(...)` one, stays out of a
- * default pull. So does a column whose contents discovery cannot see (an object built at runtime, `v.any()`,
- * `v.from(...)`): unknown is not safe, and `--tables` still copies it on purpose.
+ * still holds credentials: one with a password, key, header, `…token(s)` that is not a count, or secret
+ * (`secretCiphertext`) field, at any depth of an object, array, union or record column (`mcpServers[].headers[].value`),
+ * or a `v.sensitive(...)` one, stays out of a default pull. So does a column whose contents discovery cannot see (an
+ * object built at runtime, `v.any()`, `v.from(...)`): unknown is not safe, and `--tables` still copies it on purpose.
  */
 const nestsCredentials = (validator: FieldValidator): boolean =>
     validator.sensitive === true ||

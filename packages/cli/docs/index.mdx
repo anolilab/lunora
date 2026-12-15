@@ -1945,12 +1945,12 @@ local worker as `lunora import --mode replace`. That decides what you get:
   `session`, `verification`, `twoFactor`, `passkey`, `apikey`, `jwks`, …), its
   `user` table (replacing it would delete your local identities and leave their
   accounts and sessions behind), the organization plugin's `member`, `teamMember`
-  and `invitation` (they decide what those identities may do), any table with a credential field at any depth
-  of a column (a name containing `password`, `apiKey`, `privateKey`, `accessKey`,
-  `credential`, `bearer` or `secret`, `headers`, `authorization`, a name ending
-  in `token` or `tokens` unless it holds a number, or a `v.sensitive(...)` value, which
-  catches renamed auth tables, an app's own invite tokens and stored request
-  headers), any table with a column whose contents discovery cannot read
+  and `invitation` (they decide what those identities may do), any table with a
+  credential field at any depth of a column (a name containing `password`,
+  `apiKey`, `privateKey`, `accessKey`, `credential`, `bearer` or `secret`,
+  `headers`, `authorization`, a name ending in `token` or `tokens` unless it
+  holds a number, or a `v.sensitive(...)` value, which catches renamed auth
+  tables, an app's own invite tokens and stored request headers), any table with a column whose contents discovery cannot read
   (`v.any()`, `v.from(...)`, an object built at runtime), any `.externallyManaged()`
   table (an adapter or a `.source(...)` sync owns its rows), and any table an
   `authTables(...)` spread adds; those rows never leave the deployed worker. Name
