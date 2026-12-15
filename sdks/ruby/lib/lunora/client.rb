@@ -1176,14 +1176,10 @@ module Lunora
     # frame, or nil when none is pending.
     def next_subscription_retry_at
       @mutex.synchronize do
-        if @owed_unsubscribes.empty? && @owed_whisper_leaves.empty?
-          @owed_flush_at = nil
-        else
-          # Owed frames ride ahead of the next frame sent. On a socket that stays idle they go out
-          # one ack window after this is first asked, so a write that keeps raising is not retried
-          # in a tight loop.
-          @owed_flush_at ||= Lunora.monotonic_now + RESUBSCRIBE_ACK_TIMEOUT
-        end
+        # Owed frames ride ahead of the next frame sent. On a socket that stays idle they go out one
+        # ack window after this is first asked, so a write that keeps raising is not retried in a tight
+        # loop. Paying the last of them forgets the deadline; see +drop_paid_owed_deadline+.
+        @owed_flush_at ||= Lunora.monotonic_now + RESUBSCRIBE_ACK_TIMEOUT unless @owed_unsubscribes.empty? && @owed_whisper_leaves.empty?
         [*@pending_retries.values, *@resubscribe_slots.values, *@owed_flush_at].min
       end
     end
@@ -1660,7 +1656,10 @@ module Lunora
             # The refusal kept for an earlier join is not this one's verdict.
             @whisper_refusals.delete(topic) if change
             # Taken before the join is sent, which sends owed leaves ahead of itself.
-            @owed_whisper_leaves.delete(topic) if change
+            if change
+              @owed_whisper_leaves.delete(topic)
+              drop_paid_owed_deadline
+            end
             change
           end
           break if joining.nil?
@@ -1756,6 +1755,7 @@ module Lunora
           next :queued
         end
         unsubscribe = @owed_unsubscribes.shift&.last if @attach_generation == attachment.generation
+        drop_paid_owed_deadline
         owed = @owed_whisper_leaves.first if @attach_generation == attachment.generation
         attachment.draining = Thread.current if owed
         # A re-subscribe sent behind the leave or the unsubscribe is not out yet: a frame of the old
@@ -1858,6 +1858,7 @@ module Lunora
       # unsubscribe the slot a subscribe needs.
       owed = @owed_whisper_leaves.first if frame["type"] == "whisper_subscribe"
       unsubscribe = @owed_unsubscribes.shift&.last if %w[subscribe shape_subscribe].include?(frame["type"])
+      drop_paid_owed_deadline
       lift_freeze(frame) unless owed || unsubscribe
       [frame, owed, unsubscribe]
     end
@@ -1888,7 +1889,13 @@ module Lunora
       begin
         # Counted, not drained: one that raises is owed again, at the back.
         count.times do
-          unsubscribe = @mutex.synchronize { @owed_unsubscribes.shift&.last if @attach_generation == attachment.generation }
+          unsubscribe = @mutex.synchronize do
+            next nil unless @attach_generation == attachment.generation
+
+            taken = @owed_unsubscribes.shift&.last
+            drop_paid_owed_deadline
+            taken
+          end
           break if unsubscribe.nil?
 
           send_owed_unsubscribe(attachment, unsubscribe)
@@ -1924,6 +1931,13 @@ module Lunora
     rescue Exception => e # rubocop:disable Lint/RescueException -- re-raised below unless a StandardError
       @mutex.synchronize { @owed_unsubscribes[frame["id"]] ||= frame if @attach_generation == attachment.generation }
       raise unless e.is_a?(StandardError)
+    end
+
+    # Forget the owed-frame deadline once the last owed frame is paid or superseded, so the next debt
+    # waits a whole ack window of its own instead of inheriting a deadline that may have passed. One
+    # whose write raises is owed again and arms a fresh one. Runs with the lock held.
+    def drop_paid_owed_deadline
+      @owed_flush_at = nil if @owed_unsubscribes.empty? && @owed_whisper_leaves.empty?
     end
 
     # Drop the paced re-subscribe slots whose ack deadline has passed, except one whose replay still
@@ -2058,6 +2072,7 @@ module Lunora
         next nil unless @owed_whisper_leaves.include?(topic) && @attach_generation == generation
 
         @owed_whisper_leaves.delete(topic)
+        drop_paid_owed_deadline
         state = @whisper_memberships[topic]
         state = @whisper_memberships[topic] = WhisperMembership.new(generation, false, false, false) if state.nil? || state.generation != generation
         # Unknown again, so the topic's writer sends the leave, or the join a listener added since

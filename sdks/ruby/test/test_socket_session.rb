@@ -1108,6 +1108,22 @@ class TestSocketSession < Minitest::Test
     assert_nil client.next_subscription_retry_at
   end
 
+  def test_an_owed_frame_paid_by_a_later_frame_takes_its_deadline_with_it
+    written = []
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(->(frame) { written << frame })
+    owed = client.instance_variable_get(:@owed_unsubscribes)
+    owed["gone:1"] = Lunora.build_unsubscribe_frame("gone:1")
+    armed = client.next_subscription_retry_at
+    client.whisper("typing", "hi")
+    owed["gone:2"] = Lunora.build_unsubscribe_frame("gone:2")
+    written.clear
+
+    client.retry_due_subscriptions(armed)
+
+    assert_empty written, "a frame owed after the last one was paid waits a whole ack window"
+  end
+
   def test_a_replacement_socket_gets_its_own_owed_frame_deadline
     client = Lunora::Client.new("https://app.example")
     client.attach_socket(->(_frame) {})

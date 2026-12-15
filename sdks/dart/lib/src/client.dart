@@ -1216,11 +1216,10 @@ class LunoraClient {
   /// or null when none is pending. A caller arms its timer for the difference to [retryClockMs], and
   /// re-arms after each fire.
   int? get nextSubscriptionRetryAt {
-    if (_owedUnsubscribes.isEmpty && _owedWhisperLeaves.isEmpty) {
-      _owedFlushAt = null;
-    } else {
+    if (_owedUnsubscribes.isNotEmpty || _owedWhisperLeaves.isNotEmpty) {
       // Owed frames ride ahead of the next frame written. On a socket that stays idle they go out one
       // ack window after this is first read, so a write that keeps throwing is not retried in a loop.
+      // Paying the last of them forgets the deadline; see [_dropPaidOwedDeadline].
       _owedFlushAt ??= _retryClock.elapsedMilliseconds + resubscribeAckTimeoutMs;
     }
 
@@ -1385,6 +1384,7 @@ class LunoraClient {
           _whisperRefusals.remove(topic);
           // Taken before the join is written, which writes owed leaves ahead of itself.
           _owedWhisperLeaves.remove(topic);
+          _dropPaidOwedDeadline();
         }
 
         try {
@@ -1493,7 +1493,7 @@ class LunoraClient {
       // A re-subscribe written behind the unsubscribe is not out yet: a frame of the old stream
       // handled meanwhile must not move its query's cursor.
       _holdFreeze(frame);
-      _writeOwedUnsubscribe(attachment, _owedUnsubscribes.remove(_owedUnsubscribes.keys.first)!);
+      _writeOwedUnsubscribe(attachment, _takeOwedUnsubscribe());
 
       // Its sender call may have replaced the socket or dropped what [frame] subscribes.
       if (generation != _attachGeneration || !_frameStillWanted(frame)) {
@@ -1555,7 +1555,7 @@ class LunoraClient {
           }
         } else if ((later['type'] == 'subscribe' || later['type'] == 'shape_subscribe') && _owedUnsubscribes.isNotEmpty) {
           // Likewise an unsubscribe that threw earlier, for the subscription slot this one needs.
-          _writeOwedUnsubscribe(attachment, _owedUnsubscribes.remove(_owedUnsubscribes.keys.first)!);
+          _writeOwedUnsubscribe(attachment, _takeOwedUnsubscribe());
 
           if (attachment.generation != _attachGeneration) {
             break;
@@ -1601,7 +1601,7 @@ class LunoraClient {
     try {
       // Counted, not drained: one that throws is owed again, at the back.
       for (var index = 0; index < unsubscribes && generation == _attachGeneration && _owedUnsubscribes.isNotEmpty; index++) {
-        _writeOwedUnsubscribe(attachment, _owedUnsubscribes.remove(_owedUnsubscribes.keys.first)!);
+        _writeOwedUnsubscribe(attachment, _takeOwedUnsubscribe());
       }
 
       for (final topic in topics) {
@@ -1781,6 +1781,24 @@ class LunoraClient {
     }
   }
 
+  /// Takes the oldest owed unsubscribe off the owed frames, to write it.
+  Map<String, Object?> _takeOwedUnsubscribe() {
+    final frame = _owedUnsubscribes.remove(_owedUnsubscribes.keys.first)!;
+
+    _dropPaidOwedDeadline();
+
+    return frame;
+  }
+
+  /// Forgets the owed-frame deadline once the last owed frame is paid or superseded, so the next debt
+  /// waits a whole ack window of its own instead of inheriting a deadline that may have passed. One
+  /// whose write throws is owed again and arms a fresh one.
+  void _dropPaidOwedDeadline() {
+    if (_owedUnsubscribes.isEmpty && _owedWhisperLeaves.isEmpty) {
+      _owedFlushAt = null;
+    }
+  }
+
   /// Owed again when it throws, at the back; its own failure is not the frame's caller's.
   void _writeOwedUnsubscribe(_Attachment attachment, Map<String, Object?> frame) {
     try {
@@ -1796,6 +1814,8 @@ class LunoraClient {
     if (generation != _attachGeneration || !_owedWhisperLeaves.remove(topic)) {
       return;
     }
+
+    _dropPaidOwedDeadline();
 
     var state = _whisperMemberships[topic];
 

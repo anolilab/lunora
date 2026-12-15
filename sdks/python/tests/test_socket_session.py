@@ -1231,6 +1231,20 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         self.assertEqual(written, [build_unsubscribe_frame("gone:1")])
         self.assertIsNone(client.next_subscription_retry_at(), "a closed client arms no retry for its owed frames")
 
+    def test_an_owed_frame_paid_by_a_later_frame_takes_its_deadline_with_it(self):
+        written: list = []
+        client = _client()
+        client.attach_socket(written.append)
+        client._owed_unsubscribes["gone:1"] = build_unsubscribe_frame("gone:1")
+        armed = client.next_subscription_retry_at()
+        client.whisper("typing", "hi")
+        client._owed_unsubscribes["gone:2"] = build_unsubscribe_frame("gone:2")
+        del written[:]
+
+        client.retry_due_subscriptions(armed)
+
+        self.assertEqual(written, [], "a frame owed after the last one was paid waits a whole ack window")
+
     def test_a_new_socket_does_not_inherit_the_old_ones_owed_frame_deadline(self):
         written: list = []
         client = _client()

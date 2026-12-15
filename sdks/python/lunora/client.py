@@ -899,6 +899,7 @@ class LunoraClient:
                         self._whisper_refusals.pop(topic, None)
                         # Taken before the join is written, which writes owed leaves ahead of itself.
                         self._owed_whisper_leaves.pop(topic, None)
+                        self._drop_paid_owed_deadline()
                 frame = build_whisper_subscribe_frame(topic) if joining else build_whisper_unsubscribe_frame(topic)
                 try:
                     sender(frame)
@@ -970,6 +971,7 @@ class LunoraClient:
             unsubscribe = None
             if attachment.generation == self._attach_generation and self._owed_unsubscribes:
                 unsubscribe = self._owed_unsubscribes.pop(next(iter(self._owed_unsubscribes)))
+                self._drop_paid_owed_deadline()
             topic = None
             if attachment.generation == self._attach_generation and self._owed_whisper_leaves:
                 topic = next(iter(self._owed_whisper_leaves))
@@ -1034,6 +1036,7 @@ class LunoraClient:
                     elif later["type"] in ("subscribe", "shape_subscribe") and self._owed_unsubscribes:
                         # Likewise an unsubscribe that raised earlier, for the subscription this one needs.
                         unsubscribe = self._owed_unsubscribes.pop(next(iter(self._owed_unsubscribes)))
+                        self._drop_paid_owed_deadline()
                     else:
                         self._lift_freeze(later)
                 if owed is not None:
@@ -1087,11 +1090,23 @@ class LunoraClient:
                     if attachment.generation != self._attach_generation or not self._owed_unsubscribes:
                         break
                     unsubscribe = self._owed_unsubscribes.pop(next(iter(self._owed_unsubscribes)))
+                    self._drop_paid_owed_deadline()
                 self._write_owed_unsubscribe(attachment, unsubscribe)
             for topic in topics:
                 self._write_owed_leave(topic, attachment)
         finally:
             self._write_queued(attachment)
+
+    def _drop_paid_owed_deadline(self) -> None:
+        """Forget the owed-frame deadline once the last owed frame is paid or superseded.
+
+        The next debt then waits a whole ack window of its own instead of inheriting a deadline that
+        may have passed; one whose write raises is owed again and arms a fresh one. Runs with the
+        lock held.
+        """
+
+        if not (self._owed_unsubscribes or self._owed_whisper_leaves):
+            self._owed_flush_at = None
 
     def _frame_still_wanted(self, frame: dict) -> bool:
         """Whether what ``frame`` subscribes is still registered. Runs with the lock held."""
@@ -1214,6 +1229,7 @@ class LunoraClient:
             if topic not in self._owed_whisper_leaves or self._attach_generation != generation:
                 return
             del self._owed_whisper_leaves[topic]
+            self._drop_paid_owed_deadline()
             state = self._whisper_memberships.get(topic)
             if state is None or state.generation != generation:
                 state = self._whisper_memberships[topic] = _WhisperMembership(generation)
@@ -2002,12 +2018,11 @@ class LunoraClient:
         """The ``time.monotonic()`` deadline of the earliest pending retry, paced re-subscribe or owed frame, or ``None`` when none is pending."""
 
         with self._lock:
-            if not (self._owed_unsubscribes or self._owed_whisper_leaves):
-                self._owed_flush_at = None
-            elif self._owed_flush_at is None:
+            if (self._owed_unsubscribes or self._owed_whisper_leaves) and self._owed_flush_at is None:
                 # Owed frames ride ahead of the next frame written. On a socket that stays idle they go
                 # out one ack window after this is first asked, so a write that keeps raising is not
-                # retried in a tight loop.
+                # retried in a tight loop. Paying the last of them forgets the deadline; see
+                # _drop_paid_owed_deadline.
                 self._owed_flush_at = time.monotonic() + RESUBSCRIBE_ACK_TIMEOUT
             owed = [] if self._owed_flush_at is None else [self._owed_flush_at]
             return min([*self._pending_retries.values(), *self._resubscribe_slots.values(), *owed], default=None)

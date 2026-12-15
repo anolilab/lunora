@@ -1337,6 +1337,50 @@ void caseOwedFlushThatReplacesTheSocketLeavesTheReplacementsRetry() {
   equals(replacement.map((frame) => frame['type']).join(','), 'subscribe', 'on the replacement');
 }
 
+/// An owed frame a later frame pays takes its deadline with it: a frame owed after it, before the
+/// deadline is read again, waits a whole ack window rather than going out at the old deadline.
+void caseOwedFramePaidByALaterFrameTakesItsDeadlineWithIt() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final written = <Map<String, Object?>>[];
+  final failures = <String, int>{};
+
+  client.attachSocket((frame) {
+    written.add(frame);
+
+    final type = frame['type']! as String;
+
+    if ((failures[type] ?? 0) > 0) {
+      failures[type] = failures[type]! - 1;
+      throw StateError('$type failed');
+    }
+  });
+
+  void owe(String topic) {
+    failures
+      ..['whisper_subscribe'] = 1
+      ..['whisper_unsubscribe'] = 1;
+
+    try {
+      client.whisperSubscribe(topic, (_) {});
+    } on StateError {
+      // The join and its corrective leave threw, so the leave is owed.
+    }
+  }
+
+  owe('cursors');
+  final armed = client.nextSubscriptionRetryAt;
+  check(armed != null, 'the owed leave has a deadline');
+  written.clear();
+  client.whisper('typing', 'hi');
+  equals(written.map((frame) => frame['type']).join(','), 'whisper_unsubscribe,whisper', 'the whisper paid the owed leave');
+  owe('room:b');
+  written.clear();
+
+  client.retryDueSubscriptions(nowMs: armed);
+
+  equals(written.map((frame) => frame['type']).join(','), '', 'a frame owed after the last one was paid waits a whole ack window');
+}
+
 /// A replacement socket's owed frames wait a whole ack window: the deadline armed on the old socket is
 /// not carried over.
 void caseOwedFrameOnAReplacementSocketGetsAFreshDeadline() {

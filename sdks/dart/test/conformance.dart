@@ -248,6 +248,7 @@ Future<void> main() async {
   await run(caseOwedLeaveThatThrowsAtItsRetryDeadlineIsTriedAgain);
   await run(caseFrameForAQueuedResendThatThrewKeepsItsSlot);
   await run(caseOwedFlushThatReplacesTheSocketLeavesTheReplacementsRetry);
+  await run(caseOwedFramePaidByALaterFrameTakesItsDeadlineWithIt);
   await run(caseOwedFrameOnAReplacementSocketGetsAFreshDeadline);
   await run(caseQueuedJoinFailureStopsAtAReplacedSocket);
   await run(caseRefusalFromAReplacedSocketReachesNobody);
