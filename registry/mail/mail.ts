@@ -131,7 +131,7 @@ const templateArgs = v.union(
  * directly from your own action, or add it to {@link templates}.
  *
  * Give either `subject` with `html`/`text`, or `template` (and optionally
- * `locale`) — the template supplies the subject and body.
+ * `locale`) — the template supplies the subject and body, so passing both is refused.
  */
 const emailArgs = {
     bcc: v.optional(v.array(v.string())),
@@ -174,6 +174,11 @@ const toSendOptions = ({ locale, template, ...args }: EmailArgs): SendOptions | 
     const addressing = { bcc: args.bcc, cc: args.cc, from: args.from, headers: args.headers, replyTo: args.replyTo, to: args.to };
 
     if (template !== undefined) {
+        // The template renders its own subject and body; dropping the caller's quietly would send the wrong mail.
+        if (args.subject !== undefined || args.html !== undefined || args.text !== undefined) {
+            throw new LunoraError("BAD_REQUEST", "mail: pass either `subject`/`html`/`text` or a `template`, not both");
+        }
+
         return { ...addressing, locale, template: prepareTemplate(template) };
     }
 
