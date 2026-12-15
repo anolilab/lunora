@@ -12,7 +12,14 @@ import { explainAccess } from "./explain";
 import type { Policy, Role, WhereInput } from "./types";
 
 /** What to explain: {@link ExplainAccessInput} without the policies and roles, which the procedure supplies. */
-type ExplainProcedureAccessInput = Omit<ExplainAccessInput, "policies" | "roles">;
+type ExplainProcedureAccessInput = Omit<ExplainAccessInput, "policies" | "roles"> & {
+    /**
+     * `true` when the schema is `.rls("required")` and `table` is not `.public()`. The guarded
+     * `ctx.db` then refuses (`RLS_REQUIRED`) a read that no step has a read policy for, and a write
+     * that no step has any policy for the table for, before any policy runs.
+     */
+    rlsRequired?: boolean;
+};
 
 /** One `.use(rls(...))` step: the policies and roles that step was given. */
 interface RlsStep {
@@ -32,7 +39,11 @@ interface ProcedureAccessExplanation {
     /** The read filter every step together narrows to, set when `decision` is `filter`. */
     readonly filter?: WhereInput;
     readonly reason: string;
-    /** One explanation per `rls()` step, in chain order; it ends at the first step that denies, as a request does. */
+
+    /**
+     * One explanation per `rls()` step, in chain order; it ends at the first step that denies, as a
+     * request does. Empty when the `.rls("required")` guard refuses the operation before any policy runs.
+     */
     readonly steps: ReadonlyArray<AccessExplanation>;
 }
 
@@ -45,10 +56,26 @@ const explainRlsSteps = (steps: ReadonlyArray<RlsStep>, input: ExplainProcedureA
         throw new LunoraError("BAD_REQUEST", "the procedure has no .use(rls(...)) step, so no RLS policy decides its access");
     }
 
+    const { rlsRequired, ...explainInput } = input;
+    // The rls() middleware hands a read to the unguarded writer only for a table it has a read policy
+    // for, and a write only for a table it has any policy for; everything else reaches the guard.
+    const authorizes = (policy: Policy): boolean => policy.table === input.table && (input.operation !== "read" || policy.on === "read");
+
+    if (rlsRequired === true && !steps.some((step) => step.policies.some((policy) => authorizes(policy)))) {
+        const missing = input.operation === "read" ? "a read policy" : "a policy";
+
+        return {
+            allowed: false,
+            decision: "deny",
+            reason: `table "${input.table}" requires RLS (the schema is .rls("required") and the table is not .public()), and no rls() step has ${missing} for it, so ctx.db refuses the ${input.operation} with RLS_REQUIRED`,
+            steps: [],
+        };
+    }
+
     const explained: AccessExplanation[] = [];
 
     for (const step of steps) {
-        const explanation = explainAccess({ ...input, policies: step.policies, roles: step.roles });
+        const explanation = explainAccess({ ...explainInput, policies: step.policies, roles: step.roles });
 
         explained.push(explanation);
 
@@ -87,6 +114,7 @@ const explainRlsSteps = (steps: ReadonlyArray<RlsStep>, input: ExplainProcedureA
  * Explain whether RLS lets a caller run `operation` on `table` through `procedure`, across every
  * `.use(rls(...))` step its chain declares. Throws `BAD_REQUEST` for a procedure with no such step:
  * no policy decides its access, and on an `.rls("required")` schema a protected table refuses it.
+ * Pass `rlsRequired` for a protected table of such a schema, so the guard's refusal is explained too.
  *
  * Policies see `ctx` only as `input.ctx`; a value an upstream middleware would have put there is
  * absent unless passed.

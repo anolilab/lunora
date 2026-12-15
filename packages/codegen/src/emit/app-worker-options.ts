@@ -697,6 +697,7 @@ const buildBaseWorkerOptions = (options: ResolvedAppOptions): string[] => [
     // A lazy registry's entries are stubs until their module loads; `explainAccess` reads the
     // policies the module carries, so the worker needs the loader. Eager output stays unchanged.
     ...(options.lazyFunctions === true ? [`            loadFunction,`] : []),
+    ...(options.rlsProtectedTables === undefined ? [] : [`            rlsProtectedTables: ${JSON.stringify(options.rlsProtectedTables)},`]),
     // The declared `defineIdentity(...)` contract — wires the runtime trust
     // boundary so `wrapResolverWithContract` validates every resolved identity
     // against it before it becomes `ctx.auth`. Emitted only when the app declares

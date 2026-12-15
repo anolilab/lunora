@@ -600,7 +600,9 @@ interface ExplainAccessInput<Context = unknown> {
 ### `ExplainProcedureAccessInput` (type)
 
 ```ts
-type ExplainProcedureAccessInput = Omit<ExplainAccessInput, "policies" | "roles">;
+type ExplainProcedureAccessInput = Omit<ExplainAccessInput, "policies" | "roles"> & {
+    rlsRequired?: boolean;
+};
 ```
 
 ### `ExposeConfig` (interface)

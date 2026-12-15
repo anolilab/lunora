@@ -350,6 +350,7 @@ interface EmitAppOptions {
     liveStreamDeclarations?: ReadonlyArray<LiveStreamIR>;
     liveStreams?: boolean;
     liveStreamsWithheld?: boolean;
+    rlsProtectedTables?: ReadonlyArray<string>;
     securityHeaders?: boolean | SecurityHeadersOptions;
     spaAssetsBindings?: ReadonlyArray<string>;
     studioAssetsBinding?: string;

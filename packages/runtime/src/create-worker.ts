@@ -1790,6 +1790,13 @@ interface WorkerOptions {
     restRateLimit?: RestRateLimit;
 
     /**
+     * The tables an `.rls("required")` schema protects (every table not `.public()`), as codegen
+     * emits them. The worker has no schema of its own; `__lunora_admin__:explainAccess` reads this
+     * so it refuses what the guarded `ctx.db` refuses. Absent for a schema without the mode.
+     */
+    rlsProtectedTables?: ReadonlyArray<string>;
+
+    /**
      * Map of routes for custom HTTP handlers (auth callbacks etc.). Keys can
      * be either `"METHOD path"` (e.g. `"GET /healthz"`) or just `"path"`
      * (e.g. `"/healthz"`) — the runtime will match the more specific form
@@ -4490,6 +4497,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     const explainAccess = buildExplainAccess({
         assertAdmin: assertAdminAuthorized,
         getFunction: (functionPath) => (options.loadFunction === undefined ? options.functions?.[functionPath] : options.loadFunction(functionPath)),
+        rlsProtectedTables: options.rlsProtectedTables,
     });
 
     // The auth jurisdiction-move ops (copy, purge): worker-served for the same reason —

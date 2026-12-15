@@ -87,6 +87,31 @@ describe("explainProcedureAccess", () => {
         expect(() => explainProcedureAccess(bare as never, { operation: "read", table: "docs" })).toThrow(/no \.use\(rls\(\.\.\.\)\) step/u);
     });
 
+    it('denies, as the .rls("required") guard does, a read no step has a read policy for', () => {
+        expect.assertions(4);
+
+        const procedure = guarded(definePolicies([signedInInsert])) as never;
+        const input = { identity: { userId: "ada" }, operation: "read" as const, table: "docs" };
+        const required = explainProcedureAccess(procedure, { ...input, rlsRequired: true });
+
+        expect(required.decision).toBe("deny");
+        expect(required.reason).toMatch(/table "docs" requires RLS .* no rls\(\) step has a read policy for it/u);
+        expect(required.steps).toStrictEqual([]);
+        expect(explainProcedureAccess(procedure, input).decision).toBe("allow");
+    });
+
+    it('denies a write to a table no step has a policy for under .rls("required"), and lets a later step\'s policy count', () => {
+        expect.assertions(3);
+
+        const notesRead = definePolicy({ on: "read", table: "notes", when: () => true });
+        const write = { identity: { userId: "ada" }, operation: "insert" as const, rlsRequired: true, row: {}, table: "docs" };
+        const read = { identity: { userId: "ada" }, operation: "read" as const, rlsRequired: true, table: "docs" };
+
+        expect(explainProcedureAccess(guarded(definePolicies([notesRead])) as never, write).reason).toMatch(/no rls\(\) step has a policy for it/u);
+        expect(explainProcedureAccess(guarded(definePolicies([notesRead]), definePolicies([signedInInsert])) as never, write).decision).toBe("allow");
+        expect(explainProcedureAccess(guarded(definePolicies([notesRead]), definePolicies([ownerRead])) as never, read).decision).toBe("filter");
+    });
+
     it("hoists the same explainer onto fn.rls for transports that cannot import @lunora/server", () => {
         expect.assertions(1);
 

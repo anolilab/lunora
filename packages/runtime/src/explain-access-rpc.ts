@@ -23,6 +23,8 @@ interface ExplainAccessRequest {
     identity: { identity: Record<string, unknown> | null; userId: string | null };
     nextRow?: Record<string, unknown>;
     operation: "delete" | "insert" | "read" | "update";
+    /** `table` is one of {@link ExplainAccessRpcDeps.rlsProtectedTables}. */
+    rlsRequired?: boolean;
     row?: Record<string, unknown>;
     table: string;
 }
@@ -37,6 +39,13 @@ interface ExplainAccessRpcDeps {
     assertAdmin: (request: Request) => void;
     /** The registered function at `functionPath`, loaded when the registry is lazy. */
     getFunction: (functionPath: string) => ExplainableFunction | Promise<ExplainableFunction | undefined> | undefined;
+
+    /**
+     * Codegen's list of the tables an `.rls("required")` schema protects (every table not `.public()`).
+     * The worker holds no schema, and without the list a read the guarded `ctx.db` refuses would be
+     * explained as allowed.
+     */
+    rlsProtectedTables?: ReadonlyArray<string>;
 }
 
 const badRequest = (message: string): LunoraError => new LunoraError(`explainAccess: ${message}`, { code: "BAD_REQUEST", status: 400 });
@@ -93,6 +102,7 @@ const parseExplainAccessArgs = (raw: Record<string, unknown>): { functionPath: s
 
     const row = optionalObject(args, "row");
     const nextRow = optionalObject(args, "nextRow");
+
     const claims = optionalObject(args, "identity");
     // The anonymous caller when no userId is given: the admin request carries no caller of its own
     // to fall back on. A request never carries claims without a user, so roles in them would grant
@@ -149,8 +159,13 @@ const buildExplainAccess =
             );
         }
 
+        const rlsRequired = deps.rlsProtectedTables?.includes(input.table) === true;
+
         // Same envelope as the shard-served admin ops: `client.query()` reads `decodeWire(body.result)`.
-        return Response.json({ result: encodeWire(explain(input)) }, { headers: { "content-type": "application/json" }, status: 200 });
+        return Response.json(
+            { result: encodeWire(explain(rlsRequired ? { ...input, rlsRequired } : input)) },
+            { headers: { "content-type": "application/json" }, status: 200 },
+        );
     };
 
 export type { ExplainableFunction, ExplainAccessRequest };

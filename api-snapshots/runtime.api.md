@@ -2582,6 +2582,7 @@ interface WorkerOptions {
     resolveTableSharding?: AdminTableResolver;
     restEdgeCache?: HttpCacheLike | null;
     restRateLimit?: RestRateLimit;
+    rlsProtectedTables?: ReadonlyArray<string>;
     routes?: Record<string, Route>;
     sampling?: TraceSamplingConfig;
     schedulerDO?: ShardNamespaceLike;
@@ -3238,6 +3239,7 @@ interface ExplainAccessRequest {
     };
     nextRow?: Record<string, unknown>;
     operation: "delete" | "insert" | "read" | "update";
+    rlsRequired?: boolean;
     row?: Record<string, unknown>;
     table: string;
 }

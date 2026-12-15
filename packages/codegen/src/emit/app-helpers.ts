@@ -151,6 +151,13 @@ interface EmitAppOptions {
     liveStreamsWithheld?: boolean;
 
     /**
+     * Under `.rls("required")`, the tables the guarded `ctx.db` protects: every table not
+     * `.public()`. Emitted as `rlsProtectedTables` so `explainAccess` refuses what the guard
+     * refuses. Absent (no mode) emits nothing.
+     */
+    rlsProtectedTables?: ReadonlyArray<string>;
+
+    /**
      * `lunora.config`'s `security.headers`, already validated. Emitted as
      * `LUNORA_SECURITY_HEADERS` and applied by `buildWorkerOptions` when code
      * set no `security.headers` of its own; `undefined` emits `undefined`, so the

@@ -116,8 +116,23 @@ describe("createWorker — __lunora_admin__:explainAccess", () => {
     it("refuses identity claims without a userId instead of granting their roles to the anonymous caller", async () => {
         expect.assertions(2);
 
-        const omitted = await explain({ functionPath: "docs:update", identity: { roles: ["admin"] }, operation: "update", row: {}, table: "docs" });
-        const empty = await explain({ functionPath: "docs:update", identity: { roles: ["admin"] }, operation: "update", row: {}, table: "docs", userId: "" });
+        const omitted = await explain({
+            functionPath: "docs:update",
+            identity: { roles: ["admin"] },
+            nextRow: {},
+            operation: "update",
+            row: {},
+            table: "docs",
+        });
+        const empty = await explain({
+            functionPath: "docs:update",
+            identity: { roles: ["admin"] },
+            nextRow: {},
+            operation: "update",
+            row: {},
+            table: "docs",
+            userId: "",
+        });
 
         expect(omitted.status).toBe(400);
         expect(empty.status).toBe(400);
@@ -184,6 +199,17 @@ describe("createWorker — __lunora_admin__:explainAccess", () => {
         const { status } = await explain({ functionPath: "docs:list", operation: "count", table: "docs" });
 
         expect(status).toBe(400);
+    });
+
+    it('denies a read of a table codegen lists as .rls("required")-protected when no step has a read policy for it', async () => {
+        expect.assertions(2);
+
+        const args = { functionPath: "docs:create", operation: "read", table: "docs", userId: "ada" };
+        const protectedTable = await explain(args, { rlsProtectedTables: ["docs"] });
+        const unlisted = await explain(args, { rlsProtectedTables: ["notes"] });
+
+        expect(protectedTable.body).toMatchObject({ decision: "deny", reason: expect.stringMatching(/requires RLS/u), steps: [] });
+        expect(unlisted.body).toMatchObject({ decision: "allow" });
     });
 
     it("loads a lazy registry's stub before reading its policies", async () => {
