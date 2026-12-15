@@ -126,6 +126,44 @@ describe("accessExplainer", () => {
         ]);
     });
 
+    it("marks a refused field invalid before focusing it, so a screen reader reads the error with it", () => {
+        expect.assertions(2);
+
+        render(
+            <LunoraProvider client={explainClient([]).asClient}>
+                <AccessExplainer initial={{ functionPath: "documents:list", operation: "read", table: "documents" }} />
+            </LunoraProvider>,
+        );
+
+        const claims = screen.getByTestId("ae-claims");
+        let atFocus: { describedBy: null | string; invalid: null | string } | undefined;
+
+        claims.addEventListener("focus", () => {
+            atFocus = { describedBy: claims.getAttribute("aria-describedby"), invalid: claims.getAttribute("aria-invalid") };
+        });
+        fireEvent.change(claims, { target: { value: "[1]" } });
+        fireEvent.click(screen.getByTestId("ae-run"));
+
+        expect(atFocus?.invalid).toBe("true");
+        expect(atFocus?.describedBy).toBe(screen.getByTestId("ae-error").id);
+    });
+
+    it("wraps a long filter instead of scrolling it, so keyboard users can read all of it", async () => {
+        expect.assertions(1);
+
+        render(
+            <LunoraProvider client={explainClient([]).asClient}>
+                <AccessExplainer initial={{ functionPath: "documents:list", operation: "read", table: "documents" }} />
+            </LunoraProvider>,
+        );
+
+        fireEvent.click(screen.getByTestId("ae-run"));
+
+        const filter = await screen.findByTestId("ae-filter");
+
+        expect(filter.className.split(" ")).toStrictEqual(expect.arrayContaining(["break-all", "whitespace-pre-wrap"]));
+    });
+
     it("refuses claims that are not a JSON object without calling the deployment, and points at the field", () => {
         expect.assertions(5);
 
@@ -520,7 +558,8 @@ describe("accessExplainer", () => {
         await screen.findByTestId("ae-result");
         fireEvent.click(screen.getByTestId("ae-run"));
 
-        expect(region.textContent).toBe("");
+        // Says the request went out, which also changes the region before the same verdict returns.
+        expect(region.textContent).toBe("Explaining…");
 
         await act(async () => {
             release?.(FILTERED);

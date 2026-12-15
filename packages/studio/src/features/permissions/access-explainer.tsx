@@ -1,6 +1,7 @@
 import { encodeWire } from "@lunora/wire";
 import type { ChangeEvent, ReactElement } from "react";
 import { useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -54,7 +55,8 @@ const ExplanationView = ({ explanation }: { readonly explanation: AccessExplanat
                 </span>
             </div>
             {explanation.decision === "filter" && (
-                <pre className="overflow-auto rounded-md border border-border bg-muted/50 p-3 font-mono text-xs" data-testid="ae-filter">
+                // Wrapped, not scrolled: a scroll box is not focusable, so a keyboard user could not reach a long value.
+                <pre className="rounded-md border border-border bg-muted/50 p-3 font-mono text-xs break-all whitespace-pre-wrap" data-testid="ae-filter">
                     {/* Wire-tagged, so two byte values of one length still read differently. */}
                     {JSON.stringify(encodeWire(explanation.filter), undefined, 2)}
                 </pre>
@@ -78,6 +80,22 @@ const ExplanationView = ({ explanation }: { readonly explanation: AccessExplanat
                 </div>
             ))}
         </div>
+    );
+};
+
+/** The live region: says a request is out, then its verdict. Mounted before the first answer, so each is announced. */
+const Announcement = ({ explanation, running }: { readonly explanation: AccessExplanationResult | null; readonly running: boolean }): ReactElement => {
+    const t = useT();
+    let text = running ? t("Explaining…") : "";
+
+    if (explanation !== null) {
+        text = `${{ allow: t("Allowed"), deny: t("Denied"), filter: t("Filtered") }[explanation.decision]}: ${explanation.reason}`;
+    }
+
+    return (
+        <p aria-live="polite" className="sr-only" data-testid="ae-announcement">
+            {text}
+        </p>
     );
 };
 
@@ -134,10 +152,13 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
 
         // Marks the fields, points them at the alert and focuses the first, so the operator lands on it.
         if ("fields" in prepared) {
-            setInvalid(prepared.fields);
-            setAnsweredBy(client);
-            setExplanation(null);
-            setFailure(prepared.message);
+            // Committed before the focus moves, so the field is announced invalid and with its error.
+            flushSync(() => {
+                setInvalid(prepared.fields);
+                setAnsweredBy(client);
+                setExplanation(null);
+                setFailure(prepared.message);
+            });
             // eslint-disable-next-line unicorn/prefer-query-selector -- a useId id holds characters a CSS selector would need escaped
             document.getElementById(fieldId(prepared.fields[0] ?? ""))?.focus();
 
@@ -325,12 +346,7 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
                 </p>
             )}
 
-            {/* Mounted before the first answer, so a screen reader announces each verdict as it arrives. */}
-            <p aria-live="polite" className="sr-only" data-testid="ae-announcement">
-                {shown.explanation === null
-                    ? ""
-                    : `${{ allow: t("Allowed"), deny: t("Denied"), filter: t("Filtered") }[shown.explanation.decision]}: ${shown.explanation.reason}`}
-            </p>
+            <Announcement explanation={shown.explanation} running={shown.running} />
 
             {shown.explanation !== null && <ExplanationView explanation={shown.explanation} />}
         </div>
