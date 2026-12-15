@@ -11,6 +11,7 @@ import { assertWhereScope } from "../mask/middleware";
 import type { AccessExplanation, ExplainAccessInput } from "./explain";
 import { callerPolicyContext, explainAccess, explainAccessWithReadWhere } from "./explain";
 import type { ExplainLayer } from "./explain-layers";
+import { computeReadBaseWhere, intersectBaseWheres, mergeBaseWhere, narrowsReads } from "./middleware";
 import type { Policy, Role, WhereInput } from "./types";
 import { provesWhere, refutesWhere } from "./where-match";
 
@@ -177,6 +178,42 @@ const assertPreImageExplainable = (
     }
 };
 
+/** The read filter `read`'s policies hand down, computed without checking its operands, as the request does. */
+const readWhereOf = (read: ExplainAccessInput): WhereInput | undefined => {
+    const tablePolicies = read.policies.filter((policy) => policy.table === read.table);
+
+    return tablePolicies.some((policy) => policy.on === "read") ? computeReadBaseWhere(tablePolicies, callerPolicyContext(read, read.roles)) : undefined;
+};
+
+/** A step whose filter the explainer cannot judge, standing in until a mask() refuses that filter or the store's error is thrown. */
+const unvalidatedRead = (problem: string): AccessExplanation => {
+    return {
+        allowed: false,
+        decision: "filter",
+        denied: [],
+        evaluated: [],
+        matched: [],
+        reason: `returned a filter the store refuses (${problem})`,
+    };
+};
+
+/** Explain one step's read; a filter whose operands the store would refuse is pushed onto `operandErrors` instead. */
+const explainReadStep = (step: RlsStep, index: number, input: ExplainProcedureAccessInput, operandErrors: unknown[]): ExplainedStep => {
+    const read = { ...input, operation: "read" as const, policies: step.policies, roles: step.roles };
+
+    try {
+        return { index, ...explainAccessWithReadWhere(read) };
+    } catch (error) {
+        if (!(error instanceof LunoraError && error.code === "BAD_REQUEST")) {
+            throw error;
+        }
+
+        operandErrors.push(error);
+
+        return { explanation: unvalidatedRead(error.message), index, readWhere: readWhereOf(read) };
+    }
+};
+
 /**
  * Explain a list read through the wrappers below `upTo`, as a request runs it: the outermost wrapper
  * computes every one of its steps' filters and hands them down through its mask(), which refuses one
@@ -190,21 +227,36 @@ const explainReads = (
     upTo: number,
 ): { explained: ExplainedStep[]; refused?: { entry: ExplainedStep; message: string } } => {
     const explained: ExplainedStep[] = [];
+    // A row's operand error surfaces only once the filter reaches the store, after every mask() passed it.
+    const operandErrors: unknown[] = [];
+    // The filter each mask() is handed: a wrapper ANDs its own steps' filters ahead of the ones handed to it.
+    let handed: WhereInput | undefined;
 
     for (let wrapper = upTo - 1; wrapper >= 0; wrapper -= 1) {
-        for (const index of wrappers[wrapper] ?? []) {
-            const step = steps[index] as RlsStep;
+        const own: ExplainedStep[] = [];
 
-            explained.push({ index, ...explainAccessWithReadWhere({ ...input, operation: "read", policies: step.policies, roles: step.roles }) });
+        for (const index of wrappers[wrapper] ?? []) {
+            own.push(explainReadStep(steps[index] as RlsStep, index, input, operandErrors));
         }
 
-        for (const entry of explained) {
-            const message = maskRefusal(entry.readWhere, masks[wrapper], input.table);
+        explained.push(...own);
+        handed = mergeBaseWhere(handed, intersectBaseWheres(own.flatMap(({ readWhere }) => (narrowsReads(readWhere) ? [readWhere] : []))));
 
-            if (message !== undefined) {
+        const message = maskRefusal(handed, masks[wrapper], input.table);
+
+        if (message !== undefined) {
+            // The step whose own filter the mask refuses; a depth refusal of the joined filters names the last one joined.
+            const entry =
+                explained.find((candidate) => maskRefusal(candidate.readWhere, masks[wrapper], input.table) === message) ?? own.at(-1) ?? explained.at(-1);
+
+            if (entry !== undefined) {
                 return { explained, refused: { entry, message } };
             }
         }
+    }
+
+    if (operandErrors.length > 0) {
+        throw operandErrors[0];
     }
 
     return { explained };

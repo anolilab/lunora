@@ -2393,7 +2393,19 @@ export type { RlsContextIn, RlsDatabase };
  * package root does not re-export them.
  * @internal
  */
-export { buildPolicyAuth, computeReadBaseWhere, evaluateWrite, evaluateWritePolicy, indexRolePermissions, readIdentityRoles, resolveCan, resolvePolicyAuth };
+export {
+    buildPolicyAuth,
+    computeReadBaseWhere,
+    evaluateWrite,
+    evaluateWritePolicy,
+    indexRolePermissions,
+    intersectBaseWheres,
+    mergeBaseWhere,
+    narrowsReads,
+    readIdentityRoles,
+    resolveCan,
+    resolvePolicyAuth,
+};
 export type { AuthLike };
 
 // `matchesWhere` moved to `./where-match` (the declared JS twin of the SQL

@@ -461,6 +461,49 @@ describe("explainProcedureAccess", () => {
         });
     });
 
+    it("refuses the joined filters a mask() is handed when only their AND is nested too deep, as the mask does", () => {
+        expect.assertions(1);
+
+        const nested = (column: string): Record<string, unknown> => {
+            let where: Record<string, unknown> = { [column]: "x" };
+
+            for (let level = 0; level < 63; level += 1) {
+                where = { NOT: where };
+            }
+
+            return where;
+        };
+        const procedure = (builders.query as unknown as Chain)
+            .use(rls(definePolicies([definePolicy({ on: "read", table: "docs", when: () => true })])))
+            .use(mask({ docs: { secret: "redact" } } as never))
+            .use(rls(definePolicies([definePolicy({ on: "read", table: "docs", when: () => nested("ownerId") as never })])))
+            .use(rls(definePolicies([definePolicy({ on: "read", table: "docs", when: () => nested("tenantId") as never })])))
+            .query(() => null) as never;
+
+        expect(explainProcedureAccess(procedure, { identity: { userId: "ada" }, operation: "read", table: "docs" }).reason).toMatch(/nested deeper than 64/u);
+    });
+
+    it("reports the mask's refusal of a filter before the undefined operand in it, as the mask checks first", () => {
+        expect.assertions(1);
+
+        const undefinedRead = definePolicy({
+            on: "read",
+            table: "docs",
+            when: () => {
+                return { ownerId: undefined };
+            },
+        });
+        const procedure = (builders.query as unknown as Chain)
+            .use(rls(definePolicies([definePolicy({ on: "read", table: "docs", when: () => true })])))
+            .use(mask({ docs: { ownerId: "redact" } } as never))
+            .use(rls(definePolicies([undefinedRead])))
+            .query(() => null) as never;
+
+        expect(explainProcedureAccess(procedure, { identity: { userId: "ada" }, operation: "read", row: { ownerId: "ada" }, table: "docs" }).reason).toMatch(
+            /MASK_UNSUPPORTED/u,
+        );
+    });
+
     it("lets a deeply nested filter through a mask() that masks no column, as the mask skips its check", () => {
         expect.assertions(2);
 
