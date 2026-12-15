@@ -78,8 +78,9 @@ Decisions for D:
    confirmation and `--dry-run` reused. Tables without rows in the snapshot are left alone (documented; reset first
    for an exact copy).
 7. **Snapshot file is private and temporary** (mkdtemp 0700, file 0600, removed in `finally`).
-8. **Visible afterwards.** `.lunora/pulled-snapshot.json` (public identifiers only) makes the `lunora dev` banner
-   print `Data: snapshot of <env> (<origin>), N rows pulled <time>; writes stay local`; `lunora reset` deletes it.
+8. **Visible afterwards.** One record per source worker under `.lunora/pulled-snapshots/` (public identifiers only)
+   makes the `lunora dev` banner print `Data: snapshot of <env> (<origin>), N rows pulled <time>` for every source,
+   with the tables a pull stopped part-way through; `lunora reset` deletes them.
 
 ## 5. Workstreams
 
@@ -87,7 +88,7 @@ Decisions for D:
   `util/pulled-snapshot.ts`, `export.ts` gained `sections`, dev banner rows (pulled snapshot; `--remote` writes
   reach deployed data), reset clears the record, docs in `packages/cli/docs/index.mdx`.
 - **B. Studio indicator (S).** Not done. Studio has no channel for dev-session facts today; the cheapest route is
-  the studio host reading `.lunora/pulled-snapshot.json` and the remote plan and showing a banner. Needs a decision
+  the studio host reading `.lunora/pulled-snapshots/` through `readPulledSnapshots` and the remote plan and showing a banner. Needs a decision
   on where Studio surfaces environment state.
 - **C. Live remote data (L).** Option P above, only if a team asks for live data after using pulls. Needs: a row
   version per document; an admin read RPC and a write-set commit RPC on the shard with read-version validation;
