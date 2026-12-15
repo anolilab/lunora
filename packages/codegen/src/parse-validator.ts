@@ -338,7 +338,9 @@ const parseValidator = (expression: Expression): ValidatorIR => {
         // the run. Two forms that are supposed to be interchangeable must not
         // diverge on the error path, so the check happens before the parse and
         // anything that gets past it throws exactly as the inline form does.
-        if (target !== undefined && rootsAtValidatorFactory(target)) {
+        // `const` only, as for an args record: a `let` reassigned after its initializer holds
+        // another validator, and the initializer's would be compiled in place of the one in use.
+        if (target !== undefined && isConstBinding(target) && rootsAtValidatorFactory(target)) {
             resolvingAliases.add(expression);
 
             try {

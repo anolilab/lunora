@@ -730,6 +730,31 @@ export default catalog;
         expect(generate(workdir).shard).toContain('{"userSignedUp":["welcome:auditSignUp","welcome:sendWelcome"]}');
     }, 120_000);
 
+    it("compiles no parser from the initializer of a reassigned let payload validator", () => {
+        expect.assertions(2);
+
+        const workdir = freshWorkdir();
+        const eventsPath = join(workdir, "lunora", "events.ts");
+
+        writeFileSync(
+            eventsPath,
+            [
+                'import { defineEvents, v } from "@lunora/server";',
+                "",
+                'let signedUp = v.object({ name: v.string(), userId: v.id("users") });',
+                'signedUp = v.object({ name: v.string().min(5), userId: v.id("users") });',
+                "",
+                "export default defineEvents({ userSignedUp: signedUp });",
+                "",
+            ].join("\n"),
+        );
+
+        const { functions } = generate(workdir);
+
+        expect(functions).not.toMatch(/installCompiledValidatorMap\(lunora_welcome_\d+\.sendWelcome\.args/u);
+        expect(functions).toMatch(/"welcome:sendWelcome": \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}/u);
+    }, 300_000);
+
     it("refuses a listener whose event lunora/events.ts does not declare", () => {
         expect.assertions(1);
 
