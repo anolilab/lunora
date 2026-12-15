@@ -103,7 +103,6 @@ const printBanner = (logger: Logger, plan: DevCommandPlan, cwd: string, studioUr
     if (plan.remote.enabled) {
         if (plan.remote.bindings.length > 0) {
             logger.info(`  ➜  Remote:     ${plan.remote.bindings.join(", ")} → deployed worker`);
-            // Local code writing a remote binding changes the deployed data; the shards it reads beside them do not.
             logger.warn("  ➜  Writes to those bindings change deployed data; Durable Object shards stay local (`lunora pull` copies them)");
         } else if (plan.remote.reason !== undefined) {
             // No reason means the session still runs with a temp config (only
