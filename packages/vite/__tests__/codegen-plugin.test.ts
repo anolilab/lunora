@@ -1284,6 +1284,33 @@ export const schema = defineSchema({
             expect(warn).toHaveBeenCalledWith(expect.stringContaining("DB (D1 database) — not in the running worker yet"));
         });
 
+        it("says nothing about binding drift for a configPath naming wrangler.json beside the wrangler.jsonc reconciliation writes", async () => {
+            expect.assertions(1);
+
+            writeFixture(workdir);
+            writeFileSync(join(workdir, "wrangler.jsonc"), '{ "name": "app" }\n', "utf8");
+            writeFileSync(join(workdir, "wrangler.json"), '{ "name": "app" }\n', "utf8");
+
+            const plugin = codegenPlugin({ ...makeOptions(workdir), cloudflare: false, wranglerConfigPath: "wrangler.json" });
+            const { server } = makeStubServer();
+            const warn = vi.fn<(message: string) => void>();
+
+            server.config.logger.warn = warn;
+            vi.mocked(pendingBindingChanges).mockResolvedValue(["DB (D1 database)"]);
+
+            wireServer(plugin, server);
+
+            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (file: string) => void][]) {
+                if (event === "change") {
+                    listener(join(workdir, "src", "worker.ts"));
+                }
+            }
+
+            await vi.runAllTimersAsync();
+
+            expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("not in the running worker yet"));
+        });
+
         it("checks a save the restart window suppressed once the restart ends", async () => {
             expect.assertions(3);
 

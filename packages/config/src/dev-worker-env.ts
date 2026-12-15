@@ -180,7 +180,7 @@ const SECRETS_FILTER_REASON = (file: string): string =>
 /** What to do about it. */
 const SECRETS_FILTER_ADVICE =
     `Declare ${DEV_WORKER_ENV_VAR} in \`vars\` of a wrangler config used only for local development (not the one you deploy, and not in \`secrets.required\`, which would make it a secret the deployment must have) ` +
-    `and have the dev worker run that config (a Vite-owned worker: \`lunora({ cloudflare: { configPath } })\` in vite.config). ` +
+    `and have the dev worker run that config (a Vite-owned worker: \`lunora({ cloudflare: { configPath } })\` in vite.config, or, with your own Cloudflare plugin, its \`configPath\` plus the same path as \`lunora({ cloudflare: false, wranglerConfigPath })\`). ` +
     `\`lunora dev\` passes the marker as a dev-only \`--var\` only where it launches wrangler itself (a wrangler project, or the SvelteKit / Nuxt sidecar); ` +
     `for a Vite-owned worker it runs the project's own dev script and passes none.`;
 

@@ -28,7 +28,7 @@ import {
     writeApiSpecMarker,
 } from "@lunora/config";
 import type { ExportGap } from "@lunora/config/cloudflare";
-import { reconcileBindingsSafely, reconcileWranglerExtras, WRANGLER_FILES, wranglerCodegenInputs } from "@lunora/config/cloudflare";
+import { findWranglerFile, reconcileBindingsSafely, reconcileWranglerExtras, WRANGLER_FILES, wranglerCodegenInputs } from "@lunora/config/cloudflare";
 import { consumeStudioWrite } from "@lunora/config/studio-host";
 import type { Project } from "ts-morph";
 import type { Plugin, ViteDevServer } from "vite";
@@ -394,9 +394,11 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
     // Read at construction, before the remote-bindings plugin can inject its temp
     // copy of the project's config into the same options object. Resolved against
     // the project as the Cloudflare plugin resolves it, so a `configPath` that
-    // names the project's own `wrangler.jsonc` is not counted as custom.
+    // names the file reconciliation writes (the first of `WRANGLER_FILES` present)
+    // is not counted as custom.
     const workerConfigPath = cloudflareConfigPath(options);
-    const customWorkerConfig = workerConfigPath !== undefined && !WRANGLER_FILES.some((file) => resolve(options.projectRoot, file) === workerConfigPath);
+    const customWorkerConfig =
+        workerConfigPath !== undefined && workerConfigPath !== (findWranglerFile(options.projectRoot) ?? resolve(options.projectRoot, WRANGLER_FILES[0]));
 
     // Read once, at construction: the env cannot change under a running server,
     // and both consumers below (the dev-only `buildStart` skip and the watcher
