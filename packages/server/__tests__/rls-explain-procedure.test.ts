@@ -485,6 +485,42 @@ describe("explainProcedureAccess", () => {
             expect(() => explainProcedureAccess(procedure(emptyObjectRead), { ...remove, row: { meta: { a: 1 } } })).toThrow(/only the store resolves/u);
         });
 
+        it("refuses to guess whether a string equal to an object's JSON shows the row, as SQL compares that text", () => {
+            expect.assertions(2);
+
+            const objectRead = definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { meta: {} };
+                },
+            });
+            const stringRead = definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { meta: "{}" };
+                },
+            });
+
+            expect(() => explainProcedureAccess(procedure(objectRead), { ...remove, row: { meta: "{}" } })).toThrow(/only the store resolves/u);
+            expect(() => explainProcedureAccess(procedure(stringRead), { ...remove, row: { meta: {} } })).toThrow(/only the store resolves/u);
+        });
+
+        it("still reads a string that is not the object's JSON as a miss", () => {
+            expect.assertions(1);
+
+            const objectRead = definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { meta: {} };
+                },
+            });
+
+            expect(explainProcedureAccess(procedure(objectRead), { ...remove, row: { meta: "abc" } }).decision).toBe("allow");
+        });
+
         it("refuses to guess whether a relation read policy shows the row", () => {
             expect.assertions(1);
 
