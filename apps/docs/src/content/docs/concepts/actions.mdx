@@ -177,7 +177,9 @@ export const rebuildIndex = internalAction.action(async ({ ctx }) => {
   `true` while this run still holds the key. It resolves `false` once the lease has expired, been taken over or been released, and stays
   `false` after that. Like release, it writes only to its own lease row by id, so it never extends a successor's lease.
 
-Work that can outlast one TTL keeps a short `ttlMs` and extends between steps, stopping when it has lost the lease:
+Work that can outlast one TTL keeps a short `ttlMs` and extends between steps, stopping when it has lost the lease. Each step must
+finish well within one `ttlMs`: an expiry does not interrupt a step already running, so a step that overruns can overlap the next
+holder, and the loss only shows at the next `extend`.
 
 ```ts
 await lock.run(
