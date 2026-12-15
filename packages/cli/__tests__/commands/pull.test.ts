@@ -638,6 +638,24 @@ describe("lunora pull", () => {
         expect(readdirSync(directory).filter((name) => !name.endsWith(".json"))).toStrictEqual([]);
     });
 
+    it("lunora reset says a Hyperdrive database of the project's own keeps the pulled rows it cannot clear", async () => {
+        expect.assertions(2);
+
+        writeFileSync(
+            join(cwd, "wrangler.jsonc"),
+            JSON.stringify({ env: { staging: { hyperdrive: [{ binding: "PG", id: "x" }] } }, main: "lunora/server.ts" }),
+            "utf8",
+        );
+        writePulledSnapshot(cwd, { from: "production", pulledAt: "2026-01-01T00:00:00.000Z", rows: 2, source: DEPLOYED });
+
+        const { lines, logger } = capture();
+
+        await runResetCommand({ cwd, logger, yes: true });
+
+        expect(lines.join("\n")).toMatch(/warn: reset: if Hyperdrive PG uses your own database .* the pulled \.global\(\) rows are still there/u);
+        expect(readPulledSnapshots(cwd)).toStrictEqual([]);
+    });
+
     it("lunora reset drops the snapshot record with the rows it describes", async () => {
         expect.assertions(1);
 

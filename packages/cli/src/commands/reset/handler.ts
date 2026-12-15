@@ -1,12 +1,13 @@
 import { existsSync, rmSync } from "node:fs";
 
+import { findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 import { join, relative } from "@visulima/path";
 
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
-import { clearPulledSnapshot } from "../../util/pulled-snapshot";
+import { clearPulledSnapshot, readPulledSnapshots } from "../../util/pulled-snapshot";
 import { tuiConfirm } from "../../util/tui-prompts";
 import type { ResetOptions } from "./index";
 
@@ -19,6 +20,30 @@ interface ResetCommandOptions {
     /** Skip confirmation. Required when stdin is not a TTY. */
     yes?: boolean;
 }
+
+type HyperdriveEntries = ReadonlyArray<{ binding?: unknown } | null | undefined> | undefined;
+
+/** Every Hyperdrive binding the wrangler config declares, in any environment, or none when it has no config it can read. */
+const hyperdriveBindings = (cwd: string): string[] => {
+    const configPath = findWranglerFile(cwd);
+
+    if (configPath === undefined) {
+        return [];
+    }
+
+    try {
+        const { parsed } = readWranglerJsonc<{ env?: Record<string, { hyperdrive?: HyperdriveEntries } | undefined>; hyperdrive?: HyperdriveEntries }>(
+            configPath,
+        );
+        const scopes = [parsed, ...Object.values(parsed?.env ?? {})];
+
+        return [
+            ...new Set(scopes.flatMap((scope) => (scope?.hyperdrive ?? []).flatMap((entry) => (typeof entry?.binding === "string" ? [entry.binding] : [])))),
+        ];
+    } catch {
+        return [];
+    }
+};
 
 interface ResetCommandResult {
     code: number;
@@ -68,6 +93,17 @@ const runResetCommand = async (options: ResetCommandOptions): Promise<ResetComma
         } else {
             options.logger.info(`skipped (not present): ${target}`);
         }
+    }
+
+    const hyperdrive = readPulledSnapshots(cwd).length > 0 ? hyperdriveBindings(cwd) : [];
+
+    // The embedded PGlite database lives in `.wrangler/state`, but a binding pointed at the developer's own database
+    // keeps the pulled `.global()` rows, and reset must not delete rows from a database it does not own.
+    if (hyperdrive.length > 0) {
+        options.logger.warn(
+            // eslint-disable-next-line no-secrets/no-secrets -- an environment variable name with a placeholder, not a credential
+            `reset: if Hyperdrive ${hyperdrive.join(", ")} uses your own database (localConnectionString, CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_<BINDING>, or DATABASE_URL on --target node), the pulled .global() rows are still there; clear them in that database`,
+        );
     }
 
     clearPulledSnapshot(cwd);
