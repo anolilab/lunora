@@ -31,6 +31,8 @@ export { hasCloudflareCredentials } from "./credentials";
 export type { DevConfigKind } from "./dev-config";
 export type { WithheldBinding } from "./dev-config";
 export { describeWithheld, withheldBindings } from "./dev-config";
+export type { ExternalSqlOptions } from "./external-sql";
+export { externalSqlBindings, isLocalConnectionString } from "./external-sql";
 export type { LocalHyperdrive } from "./local-hyperdrive";
 export { bindingsNeedingDatabase, startLocalHyperdrive } from "./local-hyperdrive";
 export type { Manifest } from "./lunora-manifest";
@@ -50,7 +52,6 @@ export type { MaterializeDevOptions, MaterializeDevResult, RemoteBindingPlan, Re
 export {
     injectRemoteFlags,
     isRemoteEnvEnabled,
-    liveRemoteD1Bindings,
     materializeDevWranglerConfig,
     planRemoteBindings,
     REMOTE_ELIGIBLE_KEYS,

@@ -29,6 +29,7 @@ import {
     readDevServerState,
 } from "@lunora/config";
 import type { Plugin, ViteDevServer } from "vite";
+import { loadEnv } from "vite";
 
 import type { PendingCloseMap } from "./server-close";
 import { registerDevServerClose, runPendingClose } from "./server-close";
@@ -58,6 +59,20 @@ const resolveLocalUrl = (server: ViteDevServer): string | undefined => {
     return undefined;
 };
 
+/** The wrangler environment `vite dev --mode <m>` selects through `.env.<m>`, as the Cloudflare plugin reads it. */
+const cloudflareEnvironment = (server: ViteDevServer): string | undefined => {
+    const environment = loadEnv(server.config.mode, server.config.root, "CLOUDFLARE_")["CLOUDFLARE_ENV"];
+
+    return environment === "" ? undefined : environment;
+};
+
+/** The record's `externalSql`, left out when the plugin cannot say what the worker reaches. */
+const externalSqlField = (server: ViteDevServer, read: ((environment: string | undefined) => string[] | undefined) | undefined): { externalSql?: string[] } => {
+    const sql = read?.(cloudflareEnvironment(server));
+
+    return sql === undefined ? {} : { externalSql: sql };
+};
+
 /**
  * The `tunnelUrl` a closing server's record carried, handed to the next record
  * this process writes. `server.restart()` closes the old server — clearing the
@@ -69,8 +84,13 @@ const resolveLocalUrl = (server: ViteDevServer): string | undefined => {
  */
 let carriedTunnelUrl: string | undefined;
 
-/** Vite plugin (serve-only) that writes the dev-server state record on listen and clears it on close. */
-const devStatePlugin = (options: ResolvedLunoraPluginOptions): Plugin => {
+/**
+ * Vite plugin (serve-only) that writes the dev-server state record on listen and clears it on close.
+ *
+ * `externalSql` reads the SQL bindings the worker this server runs reaches off this machine, for the record's
+ * `externalSql`; it returns `undefined` when Lunora does not run that worker (`cloudflare: false`, celld).
+ */
+const devStatePlugin = (options: ResolvedLunoraPluginOptions, externalSql?: (environment: string | undefined) => string[] | undefined): Plugin => {
     let recorded = false;
 
     // Clear callbacks pending a middleware-mode dev-server close (no
@@ -106,6 +126,7 @@ const devStatePlugin = (options: ResolvedLunoraPluginOptions): Plugin => {
                     root,
                     {
                         background: process.env[DEV_DAEMON_ENV] === "1",
+                        ...externalSqlField(server, externalSql),
                         // Lets the background launcher recognise this record as its own server's.
                         ...(Number.isInteger(launcherPid) && launcherPid > 0 ? { launcherPid } : {}),
                         logFile: process.env[DEV_LOG_FILE_ENV],

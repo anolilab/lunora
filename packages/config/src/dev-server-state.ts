@@ -93,6 +93,15 @@ interface DevServerState {
     exitedAt?: string;
 
     /**
+     * The SQL bindings (`DB (D1)`, `PG (Hyperdrive)`) through which this session's worker reaches a database off
+     * this machine, where `.global()` tables live; `[]` when it reaches none. Written only by the process that
+     * starts the worker and knows the config it runs, so it is absent under `--no-worker`, for a worker the
+     * project's own Cloudflare plugin or a framework sidecar runs, and while the session is starting:
+     * `lunora pull` reads absent as "unknown" and refuses to write.
+     */
+    externalSql?: string[];
+
+    /**
      * PID of the background launcher behind this record: the one that wrote a
      * provisional record, kept when it re-points `pid` at its child, so only that
      * launcher's handoff (see {@link DEV_HANDOFF_ENV}) replaces the record, never
@@ -161,6 +170,13 @@ const stringField = (record: Record<string, unknown>, key: string): string | und
     const value = record[key];
 
     return typeof value === "string" && value.length > 0 ? value : undefined;
+};
+
+/** Read a list of strings, returning `undefined` for an absent field or one holding anything else. */
+const stringListField = (record: Record<string, unknown>, key: string): string[] | undefined => {
+    const value = record[key];
+
+    return Array.isArray(value) && value.every((entry) => typeof entry === "string") ? value : undefined;
 };
 
 /**
@@ -288,6 +304,7 @@ const readDevServerState = (projectRoot: string): DevServerState | undefined => 
     return {
         background: parsed["background"] === true,
         exitedAt: stringField(parsed, "exitedAt"),
+        externalSql: stringListField(parsed, "externalSql"),
         launcherPid: typeof parsed["launcherPid"] === "number" ? parsed["launcherPid"] : undefined,
         logFile: stringField(parsed, "logFile"),
         mode: parsed["mode"] === "vite" ? "vite" : "cli",

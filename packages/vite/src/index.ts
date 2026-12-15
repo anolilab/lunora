@@ -24,6 +24,7 @@ import codegenPlugin from "./codegen-plugin";
 import containerLogsPlugin from "./container-logs-plugin";
 import devStatePlugin from "./dev-state-plugin";
 import devVariablesPlugin from "./dev-variables-plugin";
+import viteExternalSql from "./external-sql";
 import { frameworkComposePlugin } from "./framework-compose-plugin";
 import { createPluginContext, frameworkDetectPlugin } from "./framework-detect-plugin";
 import localAiBinding from "./local-ai-binding";
@@ -171,6 +172,9 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     // `configResolved`, so the check sees them.
     let withheld: ReadonlyArray<string> = [];
     let withheldLocally: ReadonlyArray<string> = [];
+    // Set once the Cloudflare plugin Lunora adds is known: the BYO path (`cloudflare: false`) runs a worker whose
+    // config Lunora cannot see, so it reports nothing.
+    let externalSql: ((environment: string | undefined) => string[] | undefined) | undefined;
     // `devVariablesPlugin` is `enforce: "pre"` + `apply: "serve"`: it offers to
     // scaffold `.dev.vars` before `@cloudflare/vite-plugin` boots the worker.
     // The framework-detect plugin runs early (its `config` hook) so the
@@ -210,7 +214,7 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
         signalDiagnosticsPlugin(),
         // Registers the running dev server in `.lunora/dev.json` so
         // `lunora dev --background|stop|status|logs` manage Vite projects too.
-        devStatePlugin(resolved),
+        devStatePlugin(resolved, (environment) => externalSql?.(environment)),
         agentRulesHintPlugin(resolved),
         // Unconditional, and on build as well as serve: a `cloudflare.config.ts`
         // beside the wrangler config goes stale whatever the checks are set to.
@@ -276,6 +280,8 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
         const ownDevServer = targetRunsOwnDevServer(resolved.target);
         const celld = celldDevSupport(resolved.projectRoot, resolved.target);
         const onCelld = (): boolean => ownDevServer && celld().runs;
+
+        externalSql = (environment) => (onCelld() ? undefined : viteExternalSql(cloudflareOptions, resolved.projectRoot, environment));
 
         // Without a Cloudflare login, drop the `ai` binding from the dev worker so
         // its remote proxy session can't stop the dev server from booting.

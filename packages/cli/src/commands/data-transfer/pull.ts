@@ -8,14 +8,15 @@
  * (plan 797). Reading the deployed worker's admin export and replaying it into the local worker's admin import
  * reuses two endpoints that already exist and keeps local OCC, transactions and live queries intact.
  *
- * Safety: the deployed worker is only ever read (`/_lunora/admin/export`), and the import target is always the
- * local dev server — there is no flag that points it anywhere else. `--from` has no default, so production is
- * read only when the user names it.
+ * Safety: the deployed worker is only ever read (`/_lunora/admin/export`), and the import target is always this
+ * project's running dev server — there is no flag that points it anywhere else, and that server must have recorded
+ * that every database its worker writes `.global()` tables to is on this machine. `--from` has no default, so
+ * production is read only when the user names it.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 
-import { liveRemoteD1Bindings } from "@lunora/config/cloudflare";
+import { readLiveDevServerState } from "@lunora/config/cli";
 import { join } from "@visulima/path";
 
 import { isLoopbackTarget, readDevVariablesToken, resolveAdminBearer } from "../../util/admin-token";
@@ -73,6 +74,43 @@ const fail = (logger: Logger, code: number, error: string): CommandResult<PullCo
     logger.error(error);
 
     return { code, error };
+};
+
+/**
+ * The running dev session to write through. Its record must say which databases its worker writes `.global()`
+ * tables to (`externalSql`), and none may be off this machine: a remote D1 binding is the deployed database, and a
+ * Hyperdrive connection string can name any host. A session that cannot say is refused, not guessed at.
+ */
+const resolveTarget = (cwd: string, logger: Logger): CommandResult<PullCommandData> | { target: string } => {
+    const session = readLiveDevServerState(cwd);
+
+    if (session === undefined || session.provisional === true) {
+        return fail(logger, EXIT_CODE.USAGE, "pull: no `lunora dev` is running for this project; start it, then pull again");
+    }
+
+    if (session.externalSql === undefined) {
+        return fail(
+            logger,
+            EXIT_CODE.USAGE,
+            `pull: the dev server at ${session.url} does not say which databases its worker writes .global() tables to (a --no-worker session, a worker the project's own Cloudflare plugin or a framework's dev server runs, or one still starting), so pull will not write to it`,
+        );
+    }
+
+    if (session.externalSql.length > 0) {
+        return fail(
+            logger,
+            EXIT_CODE.USAGE,
+            `pull: the running dev session reaches ${session.externalSql.join(", ")} off this machine, so the pulled .global() tables would be written there; restart \`lunora dev\` without --remote, with no \`remote: true\` D1 binding and every Hyperdrive binding on a local database, and pull again`,
+        );
+    }
+
+    const target = resolveAdminBaseUrl(session.url, logger);
+
+    if (target === undefined || !isLoopbackTarget(target)) {
+        return fail(logger, EXIT_CODE.USAGE, `pull: the local dev server resolved to ${String(target)}, which is not local; refusing to write there`);
+    }
+
+    return { target };
 };
 
 /** `URL` lowercases the host and drops a default port, as the request itself does, so two spellings of one worker match. */
@@ -144,26 +182,17 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
         return source;
     }
 
-    // No flag reaches this: the target is the running dev server, or wrangler's default port.
-    const target = resolveAdminBaseUrl(undefined, logger, cwd);
+    // No flag reaches this: the target is this project's running dev server.
+    const resolved = resolveTarget(cwd, logger);
 
-    if (target === undefined || !isLoopbackTarget(target)) {
-        return fail(logger, EXIT_CODE.USAGE, `pull: the local dev server resolved to ${String(target)}, which is not local; refusing to write there`);
+    if ("code" in resolved) {
+        return resolved;
     }
+
+    const { target } = resolved;
 
     if (normalizeAdminBaseUrl(target) === source.baseUrl) {
         return fail(logger, EXIT_CODE.USAGE, "pull: the source and the local target are the same worker");
-    }
-
-    // `.global()` tables are written to D1, and a `--remote` session's D1 is the deployed database.
-    const remoteD1 = liveRemoteD1Bindings(cwd);
-
-    if (remoteD1.length > 0) {
-        return fail(
-            logger,
-            EXIT_CODE.USAGE,
-            `pull: the running dev session proxies D1 (${remoteD1.join(", ")}) to the deployed database, so the pulled .global() tables would be written there; restart \`lunora dev\` without --remote (and without \`remote: true\` on the D1 binding in the wrangler config) and pull again`,
-        );
     }
 
     // The local worker's own token, from `.dev.vars` only: `LUNORA_ADMIN_TOKEN` in this shell is the deployed one,

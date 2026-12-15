@@ -1643,7 +1643,7 @@ describe("lunora dev", () => {
         });
 
         it("records the running server in .lunora/dev.json and clears it on exit", async () => {
-            expect.assertions(4);
+            expect.assertions(5);
 
             let resolveExit: (code: number) => void = () => {};
             const exited = new Promise<number>((resolve) => {
@@ -1677,6 +1677,8 @@ describe("lunora dev", () => {
             expect(state?.pid).toBe(process.pid);
             expect(state?.url).toBe("http://localhost:8787");
             expect(state?.mode).toBe("cli");
+            // The worker it spawns runs the project's wrangler config, which reaches no database off this machine.
+            expect(state?.externalSql).toStrictEqual([]);
 
             resolveExit(0);
             await runPromise;

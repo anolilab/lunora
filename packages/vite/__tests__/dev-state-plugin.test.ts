@@ -60,6 +60,8 @@ const createMockServer = (url = "http://localhost:5173/"): MockServer => {
             closedByPlugin += 1;
         },
         config: {
+            mode: "development",
+            root: process.cwd(),
             logger: {
                 error: (message: string) => {
                     errors.push(message);
@@ -116,6 +118,31 @@ describe("devStatePlugin", () => {
     afterEach(() => {
         vi.unstubAllEnvs();
         rmSync(workdir, { force: true, recursive: true });
+    });
+
+    it("records the SQL bindings its worker reaches off this machine, and none when it cannot tell", () => {
+        expect.assertions(2);
+
+        const reporting = createMockServer();
+
+        configure(
+            devStatePlugin(options(workdir), () => ["DB (D1)"]),
+            reporting.server,
+        );
+        reporting.server.printUrls();
+
+        expect(readDevServerState(workdir)?.externalSql).toStrictEqual(["DB (D1)"]);
+
+        reporting.close();
+
+        const silent = createMockServer();
+
+        configure(devStatePlugin(options(workdir)), silent.server);
+        silent.server.printUrls();
+
+        expect(readDevServerState(workdir)?.externalSql).toBeUndefined();
+
+        silent.close();
     });
 
     it("only applies in serve mode", () => {

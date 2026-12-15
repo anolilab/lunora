@@ -135,6 +135,12 @@ const capture = (): { lines: string[]; logger: Logger } => {
     };
 };
 
+/** This project's running dev server, as `lunora dev` records it, with the SQL bindings its worker reaches off this machine. */
+const devSession = (cwd: string, record: { externalSql?: string[] }): void => {
+    mkdirSync(join(cwd, ".lunora"), { recursive: true });
+    writeFileSync(join(cwd, ".lunora", "dev.json"), JSON.stringify({ mode: "cli", pid: process.pid, url: LOCAL, ...record }), "utf8");
+};
+
 const link = (cwd: string, record: { env?: string; workerUrl: string }): void => {
     mkdirSync(join(cwd, ".lunora"), { recursive: true });
     writeFileSync(join(cwd, ".lunora", "project.json"), JSON.stringify(record), "utf8");
@@ -160,6 +166,7 @@ describe("lunora pull", () => {
     beforeEach(() => {
         cwd = mkdtempSync(join(tmpdir(), "lunora-pull-"));
         writeFileSync(join(cwd, ".dev.vars"), `LUNORA_ADMIN_TOKEN=${LOCAL_TOKEN}\n`, "utf8");
+        devSession(cwd, { externalSql: [] });
         vi.stubEnv("LUNORA_ADMIN_TOKEN", "deployed-token");
     });
 
@@ -309,15 +316,11 @@ describe("lunora pull", () => {
         expect(workers.ids(LOCAL, "users")).toStrictEqual(["u1", "u2"]);
     });
 
-    it("refuses while a running dev session proxies D1 to the deployed database", async () => {
+    it("refuses while the running dev session reaches a database off this machine", async () => {
         expect.assertions(3);
 
         link(cwd, { workerUrl: DEPLOYED });
-        writeFileSync(
-            join(cwd, `.wrangler.lunora-dev.${String(process.pid)}.1.jsonc`),
-            JSON.stringify({ d1_databases: [{ binding: "DB", database_id: "x", remote: true }] }),
-            "utf8",
-        );
+        devSession(cwd, { externalSql: ["DB (D1)", "PG (Hyperdrive)"] });
 
         const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
         const { lines, logger } = capture();
@@ -325,7 +328,37 @@ describe("lunora pull", () => {
 
         expect(result.code).toBe(EXIT_CODE.USAGE);
         expect(workers.seen).toHaveLength(0);
-        expect(lines.join("\n")).toMatch(/proxies D1 \(DB\)/u);
+        expect(lines.join("\n")).toMatch(/reaches DB \(D1\), PG \(Hyperdrive\) off this machine/u);
+    });
+
+    it("refuses a dev session that does not say where its worker's SQL lives (--no-worker, a framework's own worker)", async () => {
+        expect.assertions(3);
+
+        link(cwd, { workerUrl: DEPLOYED });
+        devSession(cwd, {});
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { lines, logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(workers.seen).toHaveLength(0);
+        expect(lines.join("\n")).toMatch(/does not say which databases/u);
+    });
+
+    it("refuses when no dev server of this project is running, rather than guessing a port", async () => {
+        expect.assertions(3);
+
+        link(cwd, { workerUrl: DEPLOYED });
+        rmSync(join(cwd, ".lunora", "dev.json"));
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { lines, logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(workers.seen).toHaveLength(0);
+        expect(lines.join("\n")).toMatch(/no `lunora dev` is running/u);
     });
 
     it.each(["", "  ", ",", " , ,"])("refuses a --tables list that names no table (%j) before reading anything", async (tables) => {

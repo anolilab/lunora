@@ -29,7 +29,7 @@
 import { applyModify } from "../jsonc-edit";
 import { hasCloudflareCredentials } from "./credentials";
 import type { WithheldBinding } from "./dev-config";
-import { liveDevConfigs, noopCleanup, withheldBindings, writeDevConfig } from "./dev-config";
+import { noopCleanup, withheldBindings, writeDevConfig } from "./dev-config";
 import { readManifest } from "./lunora-manifest";
 import { ownedServiceBindings } from "./reconcile-services";
 import { findWranglerFile, readWranglerJsonc } from "./wrangler-path";
@@ -360,36 +360,5 @@ const resolveRemoteEnabled = (inputs: RemoteEnableInputs): boolean => {
     return inputs.configPreference ?? false;
 };
 
-/**
- * The D1 bindings a dev session in `projectRoot` proxies to the deployed database, read from the temp configs a
- * running session materialized and from the project's own wrangler config, which a session reads as it is when it
- * needs no temp config. `.global()` tables live in D1, so a write sent through that session to a global table
- * lands in the deployed database, not a local one.
- */
-const liveRemoteD1Bindings = (projectRoot: string): string[] => {
-    const configs = [findWranglerFile(projectRoot), ...liveDevConfigs(projectRoot)].filter((path) => path !== undefined);
-    const bindings = configs.flatMap((path) => {
-        try {
-            const { parsed } = readWranglerJsonc<RemoteWranglerShape>(path);
-
-            return (parsed?.d1_databases ?? []).flatMap((entry) => (entry?.remote === true && typeof entry.binding === "string" ? [entry.binding] : []));
-        } catch {
-            // The session exited and removed its config between the listing and the read.
-            return [];
-        }
-    });
-
-    return [...new Set(bindings)];
-};
-
 export type { MaterializeDevOptions, MaterializeDevResult, RemoteBindingPlan, RemoteEnableInputs, RemotePlan, RemoteWranglerShape };
-export {
-    injectRemoteFlags,
-    isRemoteEnvEnabled,
-    liveRemoteD1Bindings,
-    materializeDevWranglerConfig,
-    planRemoteBindings,
-    REMOTE_ELIGIBLE_KEYS,
-    resolveRemoteEnabled,
-    toRemotePlan,
-};
+export { injectRemoteFlags, isRemoteEnvEnabled, materializeDevWranglerConfig, planRemoteBindings, REMOTE_ELIGIBLE_KEYS, resolveRemoteEnabled, toRemotePlan };

@@ -1914,7 +1914,7 @@ sent.
 ### `lunora pull`
 
 Copies a deployed environment's rows into the local dev server, so your local
-functions run against real data. The dev server has to be running.
+functions run against real data. This project's `lunora dev` has to be running.
 
 ```bash
 lunora pull --from staging                     # the worker linked with `lunora link --env staging`
@@ -1941,9 +1941,13 @@ local worker as `lunora import --mode replace`. That decides what you get:
 - **Each pulled table ends up holding exactly the snapshot's rows**; a table with
   no rows in the snapshot is left alone. Run `lunora reset` first for an exact
   copy. Replacing local rows asks first; without a TTY it needs `--yes`.
-- **Not under `lunora dev --remote`.** `.global()` tables are written to D1, which
-  a remote session points at the deployed database, so `pull` refuses while one
-  runs, and while the wrangler config marks a D1 binding `remote: true`.
+- **Only into a session whose SQL is on this machine.** `.global()` tables are
+  written to D1 or behind Hyperdrive, so `pull` refuses while the running session
+  reaches a remote D1 binding (`--remote`, or `remote: true` without `--local`) or
+  a Hyperdrive database on another host. The session records this when it starts
+  its worker; a session that cannot say is refused too: `--no-worker`, a worker
+  the project's own Cloudflare plugin (`cloudflare: false`) or a framework's dev
+  server runs (Nuxt, SvelteKit), or one still starting.
 
 The deployed worker's admin token comes from `--token` or `LUNORA_ADMIN_TOKEN`;
 the local worker's comes from `.dev.vars`, so the deployed token is never sent

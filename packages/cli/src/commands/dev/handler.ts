@@ -56,6 +56,7 @@ import { startStudioServer } from "../../util/studio-server";
 import { createTuiConfirm } from "../../util/tui-prompts";
 import markWorkerReadyWhenServing from "../../util/worker-ready";
 import { answerExistingServer, readLiveReportingExited } from "./existing-server";
+import { recordSessionExternalSql } from "./external-sql";
 import type { DevOptions } from "./index";
 import { codegenRequested, detectDevFlavor, printCloudflareCliConfigWarning, runLifecycleSubcommand, serverReplacesRecord, startBackground } from "./lifecycle";
 import { startNodeDevWorker } from "./node-dev-server";
@@ -801,6 +802,9 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
         if (plan.workerEnabled && target === "cloudflare") {
             handles.hyperdrive = await startEmbeddedHyperdrive(options, cwd, logger);
         }
+
+        // After the embedded Hyperdrive start, which sets the connection strings this reads.
+        recordSessionExternalSql(plan, options, cwd, target);
 
         await offerDevVariablesScaffold(options, cwd, discoveryCache);
 

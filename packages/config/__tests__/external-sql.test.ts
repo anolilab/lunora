@@ -1,0 +1,78 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { externalSqlBindings } from "../src/cloudflare/external-sql";
+
+describe("externalSqlBindings", () => {
+    let root: string;
+    let configPath: string;
+
+    const config = (value: unknown): void => {
+        writeFileSync(configPath, JSON.stringify(value), "utf8");
+    };
+
+    beforeEach(() => {
+        root = mkdtempSync(join(tmpdir(), "lunora-external-sql-"));
+        configPath = join(root, "wrangler.jsonc");
+    });
+
+    afterEach(() => {
+        rmSync(root, { force: true, recursive: true });
+    });
+
+    it("names a remote D1 binding, unless the session starts no remote proxy", () => {
+        expect.assertions(2);
+
+        config({ d1_databases: [{ binding: "DB", remote: true }, { binding: "LOCAL" }] });
+
+        expect(externalSqlBindings({ configPath, env: {} })).toStrictEqual(["DB (D1)"]);
+        expect(externalSqlBindings({ configPath, env: {}, remoteProxy: false })).toStrictEqual([]);
+    });
+
+    it("names a Hyperdrive binding whose configured database is on another host", () => {
+        expect.assertions(1);
+
+        config({
+            hyperdrive: [
+                { binding: "SHARED", localConnectionString: "postgres://db.example.com:5432/app" },
+                { binding: "LOOPBACK", localConnectionString: "postgres://127.0.0.1:5432/app" },
+                { binding: "EMBEDDED" },
+            ],
+        });
+
+        expect(externalSqlBindings({ configPath, env: {} })).toStrictEqual(["SHARED (Hyperdrive)"]);
+    });
+
+    it("names a Hyperdrive binding that the environment points at another host", () => {
+        expect.assertions(2);
+
+        config({ hyperdrive: [{ binding: "PG" }] });
+
+        expect(
+            externalSqlBindings({ configPath, env: { CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_PG: "postgres://staging.example.com/app" } }),
+        ).toStrictEqual(["PG (Hyperdrive)"]);
+        expect(externalSqlBindings({ configPath, env: { CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_PG: "postgres://localhost:6543/app" } })).toStrictEqual(
+            [],
+        );
+    });
+
+    it("cannot tell, rather than reporting none, for a config it cannot read", () => {
+        expect.assertions(2);
+
+        writeFileSync(configPath, "{ not jsonc", "utf8");
+
+        expect(externalSqlBindings({ configPath, env: {} })).toBeUndefined();
+        expect(externalSqlBindings({ configPath: join(root, "missing.jsonc"), env: {} })).toBeUndefined();
+    });
+
+    it("reads the selected wrangler environment's own arrays", () => {
+        expect.assertions(1);
+
+        config({ d1_databases: [{ binding: "DB" }], env: { staging: { d1_databases: [{ binding: "DB", remote: true }] } } });
+
+        expect(externalSqlBindings({ configPath, env: {}, environment: "staging" })).toStrictEqual(["DB (D1)"]);
+    });
+});

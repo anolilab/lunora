@@ -63,9 +63,11 @@ Decisions for D:
 2. **`--from <env>` is required.** Production is read only when named. A `--url` that matches the production link
    is refused under any other name, while the single link record is the production one. A loopback source is
    refused.
-3. **The target cannot be chosen.** It is the running dev server (`.lunora/dev.json`) or wrangler's default port,
-   and must be loopback. `.global()` tables are imported into D1, so a dev session whose D1 is remote
-   (`--remote`, read from its live temp wrangler config) is refused too.
+3. **The target cannot be chosen.** It is this project's running dev server (`.lunora/dev.json`, no port
+   fallback), and must be loopback. `.global()` tables live in D1 or behind Hyperdrive, so the session records
+   `externalSql` when it starts its worker: the remote D1 and off-machine Hyperdrive bindings of the config that
+   worker runs. A session reporting any is refused, and so is one that records nothing (`--no-worker`, a
+   `cloudflare: false` or framework-sidecar worker, a session still starting): unknown is not local.
 4. **Two tokens, never crossed.** The source token comes from `--token` / `LUNORA_ADMIN_TOKEN` (never `.dev.vars`);
    the target token from `.dev.vars` only, because `LUNORA_ADMIN_TOKEN` in that shell is the deployed one.
 5. **Schema tables only** (`sections: []`). Auth tables carry password hashes; KV and storage are read live under
