@@ -13,8 +13,9 @@
  * that every database its worker writes `.global()` tables to is on this machine. `--from` has no default, so
  * production is read only when the user names it.
  */
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { createReadStream, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createInterface } from "node:readline";
 
 import { discoverSchema } from "@lunora/codegen";
 import type { DevServerDevVariables } from "@lunora/config";
@@ -224,6 +225,30 @@ const defaultTables = (cwd: string, logger: Logger): CommandResult<PullCommandDa
     return { tables: tables.join(",") };
 };
 
+/**
+ * The first table in the snapshot that pull did not ask for, or a reserved section (`$kv`, `$auth`): the export
+ * request names its tables and no section, but the replace import trusts whatever the file holds, so a deployed
+ * worker that ignores the request (an older version, say) must not get to overwrite or prune any other table.
+ */
+const unrequestedTable = async (snapshot: string, tables: string): Promise<string | undefined> => {
+    const requested = new Set(tables.split(",").map((entry) => entry.trim()));
+    const lines = createInterface({ crlfDelay: Number.POSITIVE_INFINITY, input: createReadStream(snapshot, "utf8") });
+
+    try {
+        for await (const line of lines) {
+            const { table } = (line.trim() === "" ? {} : JSON.parse(line)) as { table?: unknown };
+
+            if (typeof table === "string" && (table.startsWith("$") || !requested.has(table))) {
+                return table;
+            }
+        }
+    } finally {
+        lines.close();
+    }
+
+    return undefined;
+};
+
 /** `URL` lowercases the host and drops a default port, as the request itself does, so two spellings of one worker match. */
 const canonicalUrl = (url: string): string => {
     try {
@@ -272,6 +297,41 @@ const resolveSource = (options: PullCommandOptions, from: string): CommandResult
     }
 
     return { baseUrl, token };
+};
+
+/** Read the deployed worker's export of `tables` into `snapshot`, refusing one that holds anything else. */
+const exportSnapshot = async (
+    options: PullCommandOptions,
+    { from, snapshot, source, tables }: { from: string; snapshot: string; source: Source; tables: string },
+): Promise<CommandResult<PullCommandData> | { rows: number }> => {
+    const exported = await runExportCommand({
+        cwd: options.cwd,
+        fetchImpl: options.fetchImpl,
+        logger: options.logger,
+        out: snapshot,
+        // Schema tables only: KV and storage are read live under `lunora dev --remote`, and the auth section
+        // carries password hashes that have no business on a laptop.
+        sections: [],
+        tables,
+        token: source.token,
+        url: source.baseUrl,
+    });
+
+    if (exported.code !== 0) {
+        return { code: exported.code, error: exported.error ?? `pull: reading ${from} failed` };
+    }
+
+    const unrequested = await unrequestedTable(snapshot, tables);
+
+    if (unrequested !== undefined) {
+        return fail(
+            options.logger,
+            EXIT_CODE.FAILURE,
+            `pull: the ${from} export holds rows of ${unrequested}, which pull did not ask for; nothing was written locally`,
+        );
+    }
+
+    return { rows: exported.rows };
 };
 
 const runPullCommand = async (options: PullCommandOptions): Promise<CommandResult<PullCommandData>> => {
@@ -338,21 +398,10 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
     const disarm = guardCleanup(removeSnapshot);
 
     try {
-        const exported = await runExportCommand({
-            cwd,
-            fetchImpl: options.fetchImpl,
-            logger,
-            out: snapshot,
-            // Schema tables only: KV and storage are read live under `lunora dev --remote`, and the auth section
-            // carries password hashes that have no business on a laptop.
-            sections: [],
-            tables: selected.tables,
-            token: source.token,
-            url: source.baseUrl,
-        });
+        const exported = await exportSnapshot(options, { from, snapshot, source, tables: selected.tables });
 
-        if (exported.code !== 0) {
-            return { code: exported.code, error: exported.error ?? `pull: reading ${from} failed` };
+        if ("code" in exported) {
+            return exported;
         }
 
         logger.info(`pull: replacing the local rows of the pulled tables at ${target} with the ${from} snapshot`);

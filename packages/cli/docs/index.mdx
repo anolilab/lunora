@@ -1950,7 +1950,8 @@ local worker as `lunora import --mode replace`. That decides what you get:
   headers), any table with a column whose contents discovery cannot read
   (`v.any()`, `v.from(...)`, an object built at runtime), and any table an
   `authTables(...)` spread adds; those rows never leave the deployed worker. Name
-  one with `--tables` to copy it anyway.
+  one with `--tables` to copy it anyway. A snapshot that holds rows of any table
+  or section `pull` did not ask for is refused before anything is written.
 - **Each pulled table ends up holding exactly the snapshot's rows**; a table with
   no rows in the snapshot is left alone. Run `lunora reset` first for an exact
   copy. Replacing local rows asks first; without a TTY it needs `--yes`.

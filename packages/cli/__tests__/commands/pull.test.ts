@@ -406,6 +406,23 @@ export default defineSchema({
         expect(exports.map((request) => (JSON.parse(request.body) as { tables?: string[] }).tables)).toStrictEqual([["users"]]);
     });
 
+    it.each(["posts", "$kv"])("refuses an export that returns rows of %s, which it did not ask for, and writes nothing", async (extra) => {
+        expect.assertions(3);
+
+        link(cwd, { workerUrl: DEPLOYED });
+
+        const workers = fakeWorkers({ ...DEPLOYED_ROWS, [extra]: [{ _id: "x1" }] }, LOCAL_ROWS);
+        // An exporter that ignores the request's table list, as an older deployed worker might.
+        const fetchImpl: StreamingFetchLike = async (url, init) =>
+            workers.fetchImpl(url, new URL(url).origin === DEPLOYED ? { ...init, body: JSON.stringify({ sections: [] }) } : init);
+        const { logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl, from: "production", logger, tables: "users", yes: true });
+
+        expect(result.code).toBe(EXIT_CODE.FAILURE);
+        expect(workers.seen.filter((request) => new URL(request.url).origin === LOCAL)).toHaveLength(0);
+        expect(workers.ids(LOCAL, "posts")).toStrictEqual(["p1"]);
+    });
+
     it("refuses to guess the tables when the project has no schema to read", async () => {
         expect.assertions(2);
 
