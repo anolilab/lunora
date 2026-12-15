@@ -343,7 +343,9 @@ const generatedConfigPath = (wranglerPath: string): string | undefined => {
     const redirect = join(dirname(wranglerPath), ".wrangler", "deploy", "config.json");
 
     try {
-        const { configPath } = JSON.parse(readFileSync(redirect, "utf8")) as { configPath?: unknown };
+        // Read the way wrangler reads it, comments and trailing commas included: a redirect read as strict JSON would be taken
+        // for absent while wrangler follows it.
+        const { configPath } = readWranglerJsonc<{ configPath?: unknown }>(redirect).parsed ?? {};
 
         return typeof configPath === "string" ? resolve(dirname(redirect), configPath) : undefined;
     } catch {

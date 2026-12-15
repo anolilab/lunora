@@ -112,8 +112,9 @@ and wrangler both see it; the file keeps the id afterwards, as it does for a Hyp
 - A blank value, or one that is itself a placeholder, is ignored. A value that is not a UUID is refused, without being
   printed, rather than written over the id the config has. A `LUNORA_D1_ID_*` variable that matches no binding in the
   config is reported, since it is almost always a typo.
-- The run stops, rather than warns, when the copy wrangler deploys exists but cannot be written, since wrangler would
-  then ship the ids that copy holds. A copy that records another environment is left alone and reported.
+- The run stops, rather than warns, when the copy wrangler deploys cannot take the ids, since wrangler would then ship
+  the ones that copy holds: it exists but cannot be written, it records another environment, it lacks a binding an id
+  is supplied for, or two of its bindings would read one variable. Rebuild, with the binding in the config, and deploy again.
 - With `--env`, it fills the entry in that environment's own `d1_databases`, the array wrangler reads for it.
 - `lunora doctor` does not fail a placeholder whose variable is set, and `lunora doctor --fix` writes it instead of
   creating a database. One variable names one database, so `--fix` leaves a binding alone when its placeholder is in

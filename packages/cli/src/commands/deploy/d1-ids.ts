@@ -117,13 +117,41 @@ const environmentOfCopy = (path: string): { environment: string | undefined; kno
 const describeEnvironment = (name: string | undefined): string => (name === undefined ? "the default environment" : `"${name}"`);
 
 /**
+ * Ids are written only where an entry exists, so a copy built before a binding was added would ship without it, and a copy with two
+ * entries that read one variable would give both the same database. The source config's own check says nothing about either.
+ */
+const whyCopyCannotTakeIds = (copyPath: string, supplied: ReadonlyArray<string>, environment: NodeJS.ProcessEnv): string | undefined => {
+    const inCopy = entriesIn(readWranglerJsonc<D1Wrangler>(copyPath).parsed?.d1_databases).map(({ binding }) => binding);
+    const present = new Set(inCopy);
+    const missing = supplied.filter((binding) => !present.has(binding));
+
+    if (missing.length > 0) {
+        return `it has no D1 binding ${missing.map((name) => `"${name}"`).join(" and ")}, so wrangler would deploy a Worker without ${missing.length === 1 ? "it" : "them"}. Make sure the wrangler config declares ${missing.length === 1 ? "it" : "them"} before the build, then build and deploy again.`;
+    }
+
+    const collision = sharedVariable(
+        inCopy.filter((binding) => suppliedD1Id(environment, binding) !== undefined),
+        d1IdVariable,
+    );
+
+    return collision === undefined
+        ? undefined
+        : `its D1 bindings ${collision.bindings.map((name) => `"${name}"`).join(" and ")} would both read ${collision.variable}. Rebuild, then deploy again.`;
+};
+
+/**
  * The copy a framework build points wrangler at is resolved for the one environment it was built for, so its array is the top-level
  * one. It is written when it records the environment being deployed, or, with no record, when this run's build made it. Never on the
  * strength of the shell's `CLOUDFLARE_ENV`, and never over a record that names another environment: wrangler refuses that copy
  * whatever built it, so writing there would only leave the other stage's database in it.
  * Returns the error that blocks the run: the copy wrangler deploys exists and could not take the ids.
  */
-const writeIdsIntoGenerated = (configPath: string, options: ApplyD1IdsOptions, environment: NodeJS.ProcessEnv): string | undefined => {
+const writeIdsIntoGenerated = (
+    configPath: string,
+    supplied: ReadonlyArray<string>,
+    options: ApplyD1IdsOptions,
+    environment: NodeJS.ProcessEnv,
+): string | undefined => {
     const generatedPath = generatedConfigPath(configPath);
 
     if (generatedPath === undefined || generatedPath === configPath) {
@@ -133,12 +161,32 @@ const writeIdsIntoGenerated = (configPath: string, options: ApplyD1IdsOptions, e
     try {
         const built = environmentOfCopy(generatedPath);
 
-        if (built.known ? built.environment !== options.wranglerEnvironment : options.clientBuilt !== true) {
+        // Wrangler refuses a copy that names another environment only when the copy names one: a default-environment copy deployed with
+        // `--env` is accepted, and would ship the default database. So a record that disagrees blocks, it does not just warn.
+        if (built.known && built.environment !== options.wranglerEnvironment) {
+            const message = `${options.command} blocked: the build output ${generatedPath} was built for ${describeEnvironment(built.environment)}, not ${describeEnvironment(options.wranglerEnvironment)}, so it cannot take the D1 ids. Build with CLOUDFLARE_ENV set to the environment you deploy, then deploy again.`;
+
+            options.logger.error(message);
+
+            return message;
+        }
+
+        if (!built.known && options.clientBuilt !== true) {
             options.logger.warn(
-                `the build output ${generatedPath} ${built.known ? `was built for ${describeEnvironment(built.environment)}, not ${describeEnvironment(options.wranglerEnvironment)}` : "was not made by this run and does not say which environment it was built for"}, so the D1 ids were not written there. Build with CLOUDFLARE_ENV set to the environment you deploy, then deploy again.`,
+                `the build output ${generatedPath} was not made by this run and does not say which environment it was built for, so the D1 ids were not written there. Build with CLOUDFLARE_ENV set to the environment you deploy, then deploy again.`,
             );
 
             return undefined;
+        }
+
+        const unfit = whyCopyCannotTakeIds(generatedPath, supplied, environment);
+
+        if (unfit !== undefined) {
+            const message = `${options.command} blocked: the build output ${generatedPath} cannot take the D1 ids: ${unfit}`;
+
+            options.logger.error(message);
+
+            return message;
         }
 
         writeIdsInto(generatedPath, undefined, options, environment);
@@ -213,7 +261,9 @@ const applySuppliedD1Ids = (options: ApplyD1IdsOptions): string | undefined => {
 
     warnUnmatched(bindings, environment, options.logger);
 
-    if (!bindings.some((binding) => suppliedD1Id(environment, binding) !== undefined)) {
+    const supplied = bindings.filter((binding) => suppliedD1Id(environment, binding) !== undefined);
+
+    if (supplied.length === 0) {
         return undefined;
     }
 
@@ -221,7 +271,7 @@ const applySuppliedD1Ids = (options: ApplyD1IdsOptions): string | undefined => {
         options.logger.info(`D1 binding "${binding}": database_id set from ${d1IdVariable(binding)}`);
     }
 
-    return writeIdsIntoGenerated(configPath, options, environment);
+    return writeIdsIntoGenerated(configPath, supplied, options, environment);
 };
 
 export default applySuppliedD1Ids;
