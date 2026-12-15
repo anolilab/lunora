@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 import { createCodegenProject, findTsconfig, PROJECT_CONFIG_FILENAMES, refreshCodegenProject, runCodegen } from "@lunora/codegen";
 import type { DiscoveryCache } from "@lunora/config";
@@ -8,7 +8,7 @@ import { createDiscoveryCache, runPostCodegenHook } from "@lunora/config";
 import { pendingBindingChanges } from "@lunora/config/cloudflare";
 import { consumeStudioWrite } from "@lunora/config/studio-host";
 import { parse as parseJsonc } from "jsonc-parser";
-import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest";
 
 import codegenPlugin from "../src/codegen-plugin";
 import type { ResolvedLunoraPluginOptions } from "../src/types";
@@ -1216,6 +1216,35 @@ export const schema = defineSchema({
 
             const plugin = codegenPlugin({ ...makeOptions(workdir), cloudflare: { configPath: "wrangler.custom.jsonc" } });
             const { server } = makeStubServer();
+            // The Vite root the Cloudflare plugin resolves a relative configPath against.
+            Object.assign(server.config, { root: workdir });
+            const warn = vi.fn<(message: string) => void>();
+
+            server.config.logger.warn = warn;
+            vi.mocked(pendingBindingChanges).mockResolvedValue(["DB (D1 database)"]);
+
+            wireServer(plugin, server);
+
+            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (file: string) => void][]) {
+                if (event === "change") {
+                    listener(join(workdir, "src", "worker.ts"));
+                }
+            }
+
+            await vi.runAllTimersAsync();
+
+            expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("not in the running worker yet"));
+        });
+
+        it("says nothing about binding drift for a cloudflare: false worker that runs a custom wranglerConfigPath", async () => {
+            expect.assertions(1);
+
+            writeFixture(workdir);
+
+            const plugin = codegenPlugin({ ...makeOptions(workdir), cloudflare: false, wranglerConfigPath: "wrangler.custom.jsonc" });
+            const { server } = makeStubServer();
+            // The Vite root the Cloudflare plugin resolves a relative configPath against.
+            Object.assign(server.config, { root: workdir });
             const warn = vi.fn<(message: string) => void>();
 
             server.config.logger.warn = warn;
@@ -1241,6 +1270,8 @@ export const schema = defineSchema({
 
             const plugin = codegenPlugin({ ...makeOptions(workdir), cloudflare: { configPath: "./wrangler.jsonc" } });
             const { server } = makeStubServer();
+            // The Vite root the Cloudflare plugin resolves a relative configPath against.
+            Object.assign(server.config, { root: workdir });
             const warn = vi.fn<(message: string) => void>();
 
             server.config.logger.warn = warn;
@@ -1255,6 +1286,147 @@ export const schema = defineSchema({
             }
 
             await vi.runAllTimersAsync();
+
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining("DB (D1 database) — not in the running worker yet"));
+        });
+
+        it("says nothing about binding drift for a configPath naming wrangler.json beside the wrangler.jsonc reconciliation writes", async () => {
+            expect.assertions(1);
+
+            writeFixture(workdir);
+            writeFileSync(join(workdir, "wrangler.jsonc"), '{ "name": "app" }\n', "utf8");
+            writeFileSync(join(workdir, "wrangler.json"), '{ "name": "app" }\n', "utf8");
+
+            const plugin = codegenPlugin({ ...makeOptions(workdir), cloudflare: false, wranglerConfigPath: "wrangler.json" });
+            const { server } = makeStubServer();
+            // The Vite root the Cloudflare plugin resolves a relative configPath against.
+            Object.assign(server.config, { root: workdir });
+            const warn = vi.fn<(message: string) => void>();
+
+            server.config.logger.warn = warn;
+            vi.mocked(pendingBindingChanges).mockResolvedValue(["DB (D1 database)"]);
+
+            wireServer(plugin, server);
+
+            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (file: string) => void][]) {
+                if (event === "change") {
+                    listener(join(workdir, "src", "worker.ts"));
+                }
+            }
+
+            await vi.runAllTimersAsync();
+
+            expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("not in the running worker yet"));
+        });
+
+        it("gives the drift hint when the wrangler.jsonc reconciliation writes is a symlink to the worker's wrangler.json", async () => {
+            expect.assertions(1);
+
+            writeFixture(workdir);
+            writeFileSync(join(workdir, "wrangler.json"), '{ "name": "app" }\n', "utf8");
+            symlinkSync(join(workdir, "wrangler.json"), join(workdir, "wrangler.jsonc"));
+
+            const plugin = codegenPlugin({ ...makeOptions(workdir), cloudflare: false, wranglerConfigPath: "wrangler.json" });
+            const { server } = makeStubServer();
+            // The Vite root the Cloudflare plugin resolves a relative configPath against.
+            Object.assign(server.config, { root: workdir });
+            const warn = vi.fn<(message: string) => void>();
+
+            server.config.logger.warn = warn;
+            vi.mocked(pendingBindingChanges).mockResolvedValue(["DB (D1 database)"]);
+
+            wireServer(plugin, server);
+
+            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (file: string) => void][]) {
+                if (event === "change") {
+                    listener(join(workdir, "src", "worker.ts"));
+                }
+            }
+
+            await vi.runAllTimersAsync();
+
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining("DB (D1 database) — not in the running worker yet"));
+        });
+
+        it("still gives the drift hint for the project's own wrangler.jsonc under a relative projectRoot", async () => {
+            expect.assertions(1);
+
+            // A relative root that does not start with `..`, whose doubled prefix would not cancel out.
+            const nested = mkdtempSync(join(process.cwd(), "lunora-relative-root-"));
+
+            onTestFinished(() => {
+                rmSync(nested, { force: true, recursive: true });
+            });
+            writeFixture(nested);
+            writeFileSync(join(nested, "wrangler.jsonc"), '{ "name": "app" }\n', "utf8");
+
+            const plugin = codegenPlugin({
+                ...makeOptions(nested),
+                cloudflare: { configPath: "wrangler.jsonc" },
+                projectRoot: relative(process.cwd(), nested),
+            });
+            const { server } = makeStubServer();
+            // The Vite root the Cloudflare plugin resolves a relative configPath against.
+            Object.assign(server.config, { root: nested });
+            const warn = vi.fn<(message: string) => void>();
+
+            server.config.logger.warn = warn;
+            vi.mocked(pendingBindingChanges).mockResolvedValue(["DB (D1 database)"]);
+
+            wireServer(plugin, server);
+
+            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (file: string) => void][]) {
+                if (event === "change") {
+                    listener(join(nested, "src", "worker.ts"));
+                }
+            }
+
+            await vi.runAllTimersAsync();
+
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining("DB (D1 database) — not in the running worker yet"));
+        });
+
+        it("gives the drift hint, without a restart, once the wrangler.jsonc that outranked a worker's wrangler.json is deleted", async () => {
+            expect.assertions(3);
+
+            writeFixture(workdir);
+            writeFileSync(join(workdir, "wrangler.jsonc"), '{ "name": "app" }\n', "utf8");
+            writeFileSync(join(workdir, "wrangler.json"), '{ "name": "app" }\n', "utf8");
+
+            const plugin = codegenPlugin({ ...makeOptions(workdir), cloudflare: false, wranglerConfigPath: "wrangler.json" });
+            const { restart, server } = makeStubServer();
+            // The Vite root the Cloudflare plugin resolves a relative configPath against.
+            Object.assign(server.config, { root: workdir });
+            const warn = vi.fn<(message: string) => void>();
+
+            server.config.logger.warn = warn;
+            vi.mocked(pendingBindingChanges).mockResolvedValue(["DB (D1 database)"]);
+
+            wireServer(plugin, server);
+            await settleConfigBaseline(plugin);
+            // Startup reconciliation wrote to wrangler.jsonc; the worker's file matches it, so removing it changes no fingerprint.
+            writeFileSync(join(workdir, "wrangler.json"), readFileSync(join(workdir, "wrangler.jsonc"), "utf8"), "utf8");
+
+            const dispatch = async (kind: string, file: string): Promise<void> => {
+                for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (path: string) => void][]) {
+                    if (event === kind) {
+                        listener(file);
+                    }
+                }
+
+                await vi.runAllTimersAsync();
+            };
+
+            await dispatch("change", join(workdir, "src", "worker.ts"));
+
+            expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("not in the running worker yet"));
+
+            rmSync(join(workdir, "wrangler.jsonc"));
+            await dispatch("unlink", join(workdir, "wrangler.jsonc"));
+
+            expect(restart).not.toHaveBeenCalled();
+
+            await dispatch("change", join(workdir, "src", "worker.ts"));
 
             expect(warn).toHaveBeenCalledWith(expect.stringContaining("DB (D1 database) — not in the running worker yet"));
         });

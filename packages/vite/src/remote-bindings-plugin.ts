@@ -184,6 +184,25 @@ const remoteBindingsPlugin = (
             // re-runs `config` on the same plugin instance, where replacing the
             // plan without disposing would orphan the previous temp file.
             plan.cleanup();
+
+            const supplied = options as RemoteCloudflareOptions | undefined;
+
+            // Forget our OWN injection from a previous `config` pass before
+            // deciding: on a re-entrant pass it is the temp file `plan.cleanup()`
+            // just unlinked, not a path the user chose.
+            if (injected !== undefined && supplied?.configPath === injected) {
+                delete supplied.configPath;
+            }
+
+            // A user-supplied `configPath` runs their file: a copy of the project's
+            // config would be written (and gitignored) for nothing, and withholds nothing.
+            if (typeof supplied?.configPath === "string") {
+                plan = { bindings: [], cleanup: noopCleanup, enabled: false, withheld: [] };
+                onPlan?.(plan);
+
+                return;
+            }
+
             plan = planViteRemoteBindings(planOptions);
 
             /** Report what the plan withholds — only when its temp config is what the worker runs. */
@@ -205,20 +224,9 @@ const remoteBindingsPlugin = (
             }
 
             const target = options as RemoteCloudflareOptions;
-
-            // Forget our OWN injection from a previous `config` pass before
-            // deciding. `withRemoteBindings` treats any `configPath` already on the
-            // options as the user's explicit choice and leaves it alone — but on a
-            // re-entrant pass the one it finds is the temp file `plan.cleanup()`
-            // just unlinked, so the cloudflare plugin was pointed at a deleted path.
-            if (injected !== undefined && target.configPath === injected) {
-                delete target.configPath;
-            }
-
             const merged = withRemoteBindings(options, plan) as RemoteCloudflareOptions;
-            const injecting = merged.configPath !== undefined && target.configPath === undefined;
+            const injecting = merged.configPath !== undefined;
 
-            // A user-supplied `configPath` runs their file, which withholds nothing of the plan's.
             report(injecting);
 
             if (injecting) {

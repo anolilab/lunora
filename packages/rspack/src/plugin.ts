@@ -684,8 +684,9 @@ class LunoraRspackPlugin {
 
         if (this.#options.validateWrangler) {
             // A watch run boots the worker from the local `.dev.vars` / `.env*`, so a var set there counts; a one-shot
-            // build ships neither file and still warns.
-            const { localConfigPath, localEnvironment } = this.#localEnvTarget();
+            // build ships neither file and still warns. The dev worker's `--config` / `--env` describe that local worker
+            // only: a one-shot build deploys through a separate wrangler call, so it validates the project config.
+            const { localConfigPath, localEnvironment } = watching ? this.#localEnvTarget() : { localConfigPath: undefined, localEnvironment: undefined };
 
             assertWranglerSatisfiesSchema(
                 { ...this.#options, includeLocalEnv: watching, localConfigPath, localEnvironment },

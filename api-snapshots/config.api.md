@@ -2664,6 +2664,7 @@ interface AlchemyTranslation {
 ```ts
 interface AssertWranglerOptions {
     cache?: DiscoveryCache;
+    configPath?: string;
     includeLocalEnv?: boolean;
     localConfigPath?: string;
     localEnvironment?: string;
@@ -3569,6 +3570,7 @@ interface WranglerObservabilityTraces {
 ```ts
 interface WranglerProjectValidationOptions {
     cache?: DiscoveryCache;
+    configPath?: string;
     environment?: string;
     includeLocalEnv?: boolean;
     localConfigPath?: string;

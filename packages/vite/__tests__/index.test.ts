@@ -2,10 +2,23 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { Plugin } from "vite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { lunora, resolveOverlayOption, VERSION } from "../src/index";
 import { lunoraSolutionFinder } from "../src/solution-finders";
+
+const { startLocalHyperdrive } = vi.hoisted(() => {
+    return { startLocalHyperdrive: vi.fn<typeof import("@lunora/config/cloudflare").startLocalHyperdrive>() };
+});
+
+vi.mock(import("@lunora/config/cloudflare"), async (importOriginal) => {
+    const actual = await importOriginal();
+
+    startLocalHyperdrive.mockImplementation(actual.startLocalHyperdrive);
+
+    return { ...actual, startLocalHyperdrive };
+});
 
 let workdir: string;
 
@@ -54,6 +67,7 @@ describe("index", () => {
 
     afterEach(() => {
         vi.unstubAllEnvs();
+        vi.restoreAllMocks();
         rmSync(workdir, { force: true, recursive: true });
     });
 
@@ -84,6 +98,131 @@ describe("index", () => {
 
             expect(functions.includes("export const LUNORA_FUNCTION_MANIFEST")).toBe(expected);
             expect(functions.includes('import * as lunora_messages_0 from "../messages.js"')).toBe(!expected);
+        });
+
+        it("rejects wranglerConfigPath unless the project brings its own Cloudflare plugin", () => {
+            expect.assertions(2);
+
+            expect(() => lunora({ overlay: false, projectRoot: workdir, validateWrangler: false, wranglerConfigPath: "wrangler.custom.jsonc" })).toThrow(
+                "pass `cloudflare: { configPath }`",
+            );
+            expect(() =>
+                lunora({ cloudflare: false, overlay: false, projectRoot: workdir, validateWrangler: false, wranglerConfigPath: "wrangler.custom.jsonc" }),
+            ).not.toThrow();
+        });
+
+        it.each(["wrangler.toml", "./wrangler.toml/", "Wrangler.TOML"])(
+            "rejects a TOML wranglerConfigPath (%s), which Lunora cannot read",
+            (wranglerConfigPath) => {
+                expect.assertions(1);
+
+                expect(() => lunora({ cloudflare: false, overlay: false, projectRoot: workdir, validateWrangler: false, wranglerConfigPath })).toThrow(
+                    "does not read wrangler.toml",
+                );
+            },
+        );
+
+        it("offers no remote copy of the default config to a project that runs its own wranglerConfigPath", () => {
+            expect.assertions(3);
+
+            vi.stubEnv("LUNORA_REMOTE", "1");
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                VALID_WRANGLER.replace('"durable_objects"', '"kv_namespaces": [{ "binding": "CACHE", "id": "abc" }],\n    "durable_objects"'),
+                "utf8",
+            );
+
+            const info = vi.spyOn(console, "info").mockImplementation(() => {});
+            const remote = (wranglerConfigPath?: string): Plugin | undefined =>
+                lunora({ cloudflare: false, overlay: false, projectRoot: workdir, validateWrangler: false, wranglerConfigPath }).find(
+                    (plugin) => plugin.name === "lunora:remote-bindings",
+                );
+            const serve = (plugin: Plugin | undefined): void => {
+                const hook = plugin?.config;
+
+                // eslint-disable-next-line @typescript-eslint/no-floating-promises -- the remote plugin's config hook is synchronous
+                (typeof hook === "function" ? hook : hook?.handler)?.call({} as never, {} as never, { command: "serve", mode: "development" } as never);
+                // Disposes the materialized temp config.
+                (plugin?.buildEnd as (() => void) | undefined)?.();
+            };
+            const announced = (): boolean => info.mock.calls.some(([line]) => String(line).includes("are materialized at"));
+
+            serve(remote());
+
+            expect(announced()).toBe(true);
+
+            info.mockClear();
+            serve(remote("wrangler.local.jsonc"));
+
+            expect(announced()).toBe(false);
+
+            info.mockClear();
+            // An empty path names no config, as for every other reader of it.
+            serve(remote(""));
+
+            expect(announced()).toBe(true);
+        });
+
+        it("starts local Hyperdrive from a relative wranglerConfigPath under Vite's root, as the Cloudflare plugin reads it", async () => {
+            expect.assertions(1);
+
+            startLocalHyperdrive.mockResolvedValueOnce(undefined);
+
+            const plugins = lunora({
+                cloudflare: false,
+                overlay: false,
+                projectRoot: workdir,
+                validateWrangler: false,
+                wranglerConfigPath: "wrangler.local.jsonc",
+            });
+
+            const runConfig = async (name: string): Promise<void> => {
+                const hook = plugins.find((plugin) => plugin.name === name)?.config;
+
+                await (typeof hook === "function" ? hook : hook?.handler)?.call({} as never, { root: join(workdir, "app") }, {
+                    command: "serve",
+                    mode: "development",
+                } as never);
+            };
+
+            await runConfig("lunora:local-hyperdrive");
+
+            expect(startLocalHyperdrive).toHaveBeenCalledWith(expect.objectContaining({ wranglerConfigPath: join(workdir, "app", "wrangler.local.jsonc") }));
+        });
+
+        it("marks the dev-vars file beside a relative wranglerConfigPath under the root Vite resolved, not the configured one", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, ".dev.vars"), "AUTH_SECRET=\n", "utf8");
+            mkdirSync(join(workdir, "app"));
+            writeFileSync(join(workdir, "app", "wrangler.custom.jsonc"), '{ "name": "app" }\n', "utf8");
+            writeFileSync(join(workdir, "app", ".dev.vars"), "AUTH_SECRET=\n", "utf8");
+            vi.spyOn(console, "info").mockImplementation(() => {});
+            vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            const plugins = lunora({
+                cloudflare: false,
+                overlay: false,
+                projectRoot: workdir,
+                validateWrangler: false,
+                wranglerConfigPath: "wrangler.custom.jsonc",
+            });
+
+            const devVariables = plugins.find((plugin) => plugin.name === "lunora:dev-vars");
+            const configHook = devVariables?.config;
+
+            // No `root` in the user config: a later plugin's `config` hook moves it to `app`.
+            await (typeof configHook === "function" ? configHook : configHook?.handler)?.call({} as never, {}, {
+                command: "serve",
+                mode: "development",
+            } as never);
+
+            const resolvedHook = devVariables?.configResolved;
+
+            await (typeof resolvedHook === "function" ? resolvedHook : resolvedHook?.handler)?.call({} as never, { root: join(workdir, "app") } as never);
+
+            expect(readFileSync(join(workdir, "app", ".dev.vars"), "utf8")).toMatch(/WORKER_ENV="development"/u);
+            expect(readFileSync(join(workdir, ".dev.vars"), "utf8")).not.toContain("WORKER_ENV");
         });
 
         it("starts the local Hyperdrive database for a project that brings its own Cloudflare plugin too", () => {

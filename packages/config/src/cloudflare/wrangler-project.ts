@@ -35,6 +35,12 @@ interface WranglerProjectValidationOptions {
     cache?: DiscoveryCache;
 
     /**
+     * The wrangler config the worker runs, when not the project's own (`cloudflare({ configPath })`): its bindings,
+     * the files it names and its local env are validated instead of the default `wrangler.jsonc`'s.
+     */
+    configPath?: string;
+
+    /**
      * Cloudflare environment to validate against `env.<name>` in
      * wrangler.jsonc. See {@link mergeWranglerEnvironment} for which keys
      * inherit the top-level value vs must be redeclared per environment.
@@ -57,8 +63,10 @@ interface WranglerProjectValidationOptions {
     localConfigPath?: string;
 
     /**
-     * The wrangler environment the dev worker is started with (`wrangler dev --env`), when
-     * that is not `environment`. Defaults to `environment`, then `CLOUDFLARE_ENV`. Only read with `includeLocalEnv`.
+     * The wrangler environment the worker is started or built with (`wrangler dev --env`, the `CLOUDFLARE_ENV` a
+     * Vite build reads), when that is not `environment`. Its `env.<name>` block is validated when the config
+     * declares one. With `includeLocalEnv` it defaults to `environment`, then `CLOUDFLARE_ENV`, and also names the
+     * local files read.
      */
     localEnvironment?: string;
     projectRoot: string;
@@ -471,6 +479,15 @@ const declaresEnvironment = (wrangler: WranglerConfig, name: string): boolean =>
     return typeof block === "object" && block !== null;
 };
 
+/** A `configPath` naming a directory or an unreadable file throws from the read; that is reported, not thrown. */
+const readConfig = (wranglerPath: string): { error?: string; parsed?: WranglerConfig } => {
+    try {
+        return { parsed: readWranglerJsonc<WranglerConfig>(wranglerPath).parsed };
+    } catch (error: unknown) {
+        return { error: `failed to read ${wranglerPath}: ${error instanceof Error ? error.message : String(error)}` };
+    }
+};
+
 /**
  * File-system aware variant: reads `wrangler.jsonc`/`wrangler.json` from
  * the given project root, discovers the schema (if any), and delegates to
@@ -479,10 +496,13 @@ const declaresEnvironment = (wrangler: WranglerConfig, name: string): boolean =>
  */
 const validateWranglerProject = (options: WranglerProjectValidationOptions): WranglerProjectValidationResult => {
     const schemaDirectory = options.schemaDir ?? "lunora";
-    const wranglerPath = findWranglerFile(options.projectRoot);
+    const wranglerPath = options.configPath ?? findWranglerFile(options.projectRoot);
 
-    if (!wranglerPath) {
-        const message = `wrangler.jsonc not found in ${options.projectRoot}; create one declaring at least the SHARD durable object binding.`;
+    if (!wranglerPath || !existsSync(wranglerPath)) {
+        const message =
+            options.configPath === undefined
+                ? `wrangler.jsonc not found in ${options.projectRoot}; create one declaring at least the SHARD durable object binding.`
+                : `${options.configPath} not found; create it, or point configPath at the wrangler config the worker runs.`;
 
         return {
             problems: [message],
@@ -491,10 +511,10 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
         };
     }
 
-    const { parsed: wrangler } = readWranglerJsonc<WranglerConfig>(wranglerPath);
+    const { error: readError, parsed: wrangler } = readConfig(wranglerPath);
 
     if (wrangler === undefined) {
-        const message = `failed to parse ${wranglerPath} as JSONC.`;
+        const message = readError ?? `failed to parse ${wranglerPath} as JSONC.`;
 
         return {
             problems: [message],
@@ -503,11 +523,12 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
         };
     }
 
-    // A dev front-end validates the environment its worker runs with, the same one whose local files are read;
-    // every other caller keeps the top level unless it names an environment. An ambient CLOUDFLARE_ENV or `--env`
+    // A front-end validates the environment its worker runs or builds with (a dev one also reads that environment's
+    // local files); every other caller keeps the top level unless it names an environment. An ambient CLOUDFLARE_ENV or `--env`
     // naming no `env.<name>` block is not this check's to refuse: the config falls back to the top level, as it did,
     // while the local files keep that name, since wrangler still reads `.dev.vars.<name>` for it.
-    const devEnvironment = options.includeLocalEnv === true ? (options.localEnvironment ?? options.environment ?? activeWranglerEnvironment()) : undefined;
+    const devEnvironment =
+        options.includeLocalEnv === true ? (options.localEnvironment ?? options.environment ?? activeWranglerEnvironment()) : options.localEnvironment;
     const environment = options.environment ?? (devEnvironment !== undefined && declaresEnvironment(wrangler, devEnvironment) ? devEnvironment : undefined);
 
     // Resolved ONCE for the FS-aware checks below, straight from the raw
@@ -556,7 +577,9 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
     // exited 0 on a tree `lunora build` rejects.
     // `undefined` means the entry cannot be decided (no resolvable file, or one
     // that does not parse), and the export check then reports nothing.
-    const entryLocation = locateWorkerEntry(resolvedWrangler.main, options.projectRoot, wranglerPath);
+    // A named config (Vite's `configPath`) runs its own `main`: the composed `src/worker.ts` that `lunora deploy`
+    // passes wrangler overrides only the project's own config, and a conventional source file may be another worker's.
+    const entryLocation = locateWorkerEntry(resolvedWrangler.main, options.projectRoot, wranglerPath, { projectConfig: options.configPath === undefined });
     const workerEntry = readWorkerEntry(entryLocation, options.projectRoot, schemaDirectory);
 
     report.errors.push(...collectContainerImageErrors(resolvedWrangler.containers ?? [], configDirectory, wranglerPath));
