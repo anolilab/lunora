@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import composeMiddleware from "../src/builder/compose-middleware";
 import { definePolicies, definePolicy, explainProcedureAccess, initLunora, mask, rls } from "../src/index";
+import { tagMaskMiddleware } from "../src/mask/policy-tag";
 
 const builders = initLunora.dataModel<unknown>().create();
 
@@ -130,7 +131,7 @@ describe("explainProcedureAccess", () => {
 
         chain = chain
             .use(rls(definePolicies([notesRead])))
-            .use(mask({ docs: { ownerId: "redact" } } as never))
+            .use(mask({ docs: { email: "redact" } } as never))
             .use(rls(definePolicies([ownerRead])));
 
         const procedure = chain.query(() => null) as never;
@@ -215,7 +216,7 @@ describe("explainProcedureAccess", () => {
         const procedure = (first: Parameters<typeof rls>[0]): never =>
             (builders.query as unknown as Chain)
                 .use(rls(first))
-                .use(mask({ docs: { ownerId: "redact" } } as never))
+                .use(mask({ notes: { body: "redact" } } as never))
                 .use(rls(definePolicies([anyUpdate])))
                 .query(() => null) as never;
         const update = { identity: { userId: "ada" }, nextRow: {}, operation: "update" as const, rlsRequired: true, row: {}, table: "docs" };
@@ -240,6 +241,55 @@ describe("explainProcedureAccess", () => {
         expect(denied.reason).toMatch(/^rls\(\) step 2 of 2: /u);
         expect(denied.steps).toHaveLength(1);
         expect(explainProcedureAccess(procedure(definePolicies([signedInInsert])), insert).reason).toMatch(/RLS_REQUIRED/u);
+    });
+
+    it("refuses to explain an update or delete whose policy after a mask() judges the row the mask returns", () => {
+        expect.assertions(3);
+
+        const anyRead = definePolicy({ on: "read", table: "docs", when: () => true });
+        const ownDelete = definePolicy({ on: "delete", table: "docs", when: ({ row }) => row?.["ownerId"] === "ada" });
+        const procedure = (masked: Record<string, Record<string, string>>): never =>
+            (builders.query as unknown as Chain)
+                .use(rls(definePolicies([anyRead, ownDelete])))
+                .use(mask(masked as never))
+                .use(rls(definePolicies([ownDelete])))
+                .query(() => null) as never;
+        const remove = { identity: { userId: "ada" }, operation: "delete" as const, row: { ownerId: "ada" }, table: "docs" };
+
+        expect(() => explainProcedureAccess(procedure({ docs: { ownerId: "redact" } }), remove)).toThrow(/masks "ownerId" of "docs"/u);
+        expect(explainProcedureAccess(procedure({ notes: { body: "redact" } }), remove).decision).toBe("allow");
+        expect(() => explainProcedureAccess(procedure({ docs: { ownerId: "redact" } }), { ...remove, operation: "insert" })).not.toThrow();
+    });
+
+    it("denies a read whose filter after a mask() tests a masked column, as the mask refuses it", () => {
+        expect.assertions(3);
+
+        const anyRead = definePolicy({ on: "read", table: "docs", when: () => true });
+        const procedure = (masked: Record<string, Record<string, string>>): never =>
+            (builders.query as unknown as Chain)
+                .use(rls(definePolicies([anyRead])))
+                .use(mask(masked as never))
+                .use(rls(definePolicies([ownerRead])))
+                .query(() => null) as never;
+        const read = { identity: { userId: "ada" }, operation: "read" as const, table: "docs" };
+        const refused = explainProcedureAccess(procedure({ docs: { ownerId: "redact" } }), read);
+
+        expect(refused.decision).toBe("deny");
+        expect(refused.reason).toMatch(/tests column "ownerId".*MASK_UNSUPPORTED/u);
+        expect(explainProcedureAccess(procedure({ docs: { email: "redact" } }), read).decision).toBe("filter");
+    });
+
+    it("reads the masked columns off a middleware that carries only a mask tag", () => {
+        expect.assertions(1);
+
+        const tagged = tagMaskMiddleware(async ({ next }: { next: () => unknown }) => next(), { columns: new Map([["docs", new Set(["ownerId"])]]) });
+        const procedure = (builders.query as unknown as Chain)
+            .use(rls(definePolicies([definePolicy({ on: "read", table: "docs", when: () => true })])))
+            .use(tagged)
+            .use(rls(definePolicies([ownerRead])))
+            .query(() => null) as never;
+
+        expect(explainProcedureAccess(procedure, { identity: { userId: "ada" }, operation: "read", table: "docs" }).reason).toMatch(/MASK_UNSUPPORTED/u);
     });
 
     it("hoists the same explainer onto fn.rls for transports that cannot import @lunora/server", () => {

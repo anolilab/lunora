@@ -14,7 +14,13 @@ import { readRlsTags } from "./policy-tag";
 import type { PolicyContext, Role } from "./types";
 
 type ExplainLayer =
-    | { readonly bypass?: (context: PolicyContext) => boolean; readonly kind: "mask"; readonly roles: ReadonlyArray<Role> }
+    | {
+          readonly bypass?: (context: PolicyContext) => boolean;
+          /** The masked column names per table, as the mask's tag carries them. */
+          readonly columns: ReadonlyMap<string, ReadonlySet<string>>;
+          readonly kind: "mask";
+          readonly roles: ReadonlyArray<Role>;
+      }
     | { readonly kind: "rls"; readonly tag: RlsTag };
 
 const LAYERS_TAG = Symbol.for("lunora.rls.explain-layers");
@@ -45,7 +51,9 @@ const readExplainLayers = (middleware: unknown): ReadonlyArray<ExplainLayer> => 
         return { kind: "rls", tag };
     });
 
-    return readMaskTag(middleware) === undefined ? rlsLayers : [...rlsLayers, { kind: "mask", roles: [] }];
+    const maskTag = readMaskTag(middleware);
+
+    return maskTag === undefined ? rlsLayers : [...rlsLayers, { columns: maskTag.columns, kind: "mask", roles: [] }];
 };
 
 export type { ExplainLayer };

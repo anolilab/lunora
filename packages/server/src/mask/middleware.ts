@@ -1240,7 +1240,9 @@ const mask = <Context extends MaskContextIn = MaskContextIn>(
     }
 
     // The explainer asks whether this mask wraps ctx.db for the caller it explains, which only the bypass answers.
-    tagExplainLayers(middleware, [{ bypass: options.bypass as Extract<ExplainLayer, { kind: "mask" }>["bypass"], kind: "mask", roles: options.roles ?? [] }]);
+    tagExplainLayers(middleware, [
+        { bypass: options.bypass as Extract<ExplainLayer, { kind: "mask" }>["bypass"], columns, kind: "mask", roles: options.roles ?? [] },
+    ]);
 
     return tagMaskMiddleware(middleware, { columns });
 };

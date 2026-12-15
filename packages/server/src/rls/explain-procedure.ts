@@ -55,11 +55,13 @@ interface ProcedureAccessExplanation {
 }
 
 /**
- * The step indices of each `ctx.db` wrapper the chain builds for this caller, innermost first. A
+ * The step indices of each `ctx.db` wrapper the chain builds for this caller, innermost first, and
+ * the columns of `input.table` each wrapper reads masked: those of every mask() inside it. A
  * `mask()` that wraps `ctx.db` starts a new wrapper; one the caller bypasses wraps nothing.
  */
-const wrappersOf = (layers: ReadonlyArray<ExplainLayer>, input: ExplainProcedureAccessInput): number[][] => {
+const wrappersOf = (layers: ReadonlyArray<ExplainLayer>, input: ExplainProcedureAccessInput): { masked: string[][]; wrappers: number[][] } => {
     const wrappers: number[][] = [[]];
+    const masked: string[][] = [[]];
     let step = 0;
 
     for (const layer of layers) {
@@ -68,10 +70,30 @@ const wrappersOf = (layers: ReadonlyArray<ExplainLayer>, input: ExplainProcedure
             step += 1;
         } else if (layer.bypass?.(callerPolicyContext(input, layer.roles)) !== true) {
             wrappers.push([]);
+            masked.push([...(masked.at(-1) ?? []), ...(layer.columns.get(input.table) ?? [])]);
         }
     }
 
-    return wrappers;
+    return { masked, wrappers };
+};
+
+/** The columns, by their root, that a read filter tests, as the mask's `where` guard walks it. */
+const filterColumns = (where: unknown, columns: Set<string> = new Set()): Set<string> => {
+    if (Array.isArray(where)) {
+        for (const clause of where) {
+            filterColumns(clause, columns);
+        }
+    } else if (where !== null && typeof where === "object") {
+        for (const [key, value] of Object.entries(where)) {
+            if (key === "AND" || key === "OR" || key === "NOT") {
+                filterColumns(value, columns);
+            } else if (!key.startsWith("__")) {
+                columns.add(key.split(".")[0] as string);
+            }
+        }
+    }
+
+    return columns;
 };
 
 /**
@@ -104,6 +126,48 @@ const guardRefusal = (
         : undefined;
 };
 
+/**
+ * Throw when a wrapper reads an update's or delete's current row through the mask() inside it and
+ * judges it with its own policies: they see the masked row, which the explainer has no mask context
+ * to rebuild, so any verdict from the stored row could be wrong.
+ */
+const assertPreImageExplainable = (
+    steps: ReadonlyArray<RlsStep>,
+    input: ExplainProcedureAccessInput,
+    wrapper: ReadonlyArray<number>,
+    hidden: ReadonlyArray<string>,
+): void => {
+    if (input.operation !== "update" && input.operation !== "delete") {
+        return;
+    }
+
+    const judges = wrapper.some((member) => steps[member]?.policies.some((policy) => policy.table === input.table && policy.on === input.operation));
+
+    if (hidden.length > 0 && judges) {
+        throw new LunoraError(
+            "BAD_REQUEST",
+            `cannot explain the ${input.operation}: an rls() step after a mask() that masks ${hidden.map((column) => `"${column}"`).join(", ")} of "${input.table}" judges the current row as the mask returns it, which the explainer cannot rebuild`,
+        );
+    }
+};
+
+/** The first explained step whose read filter tests a column `hiddenFor` its step says is masked. */
+const maskedFilter = (
+    explained: ReadonlyArray<{ explanation: AccessExplanation; index: number }>,
+    hiddenFor: (index: number) => ReadonlyArray<string>,
+): undefined | { column: string; entry: { explanation: AccessExplanation; index: number } } => {
+    for (const entry of explained) {
+        const hidden = new Set(hiddenFor(entry.index));
+        const column = [...filterColumns(entry.explanation.filter)].find((name) => hidden.has(name));
+
+        if (column !== undefined) {
+            return { column, entry };
+        }
+    }
+
+    return undefined;
+};
+
 /** The `.rls("required")` guard's refusal, after the `steps` that ran before the operation reached it. */
 const guardDenial = (input: ExplainProcedureAccessInput, refusal: string, steps: ReadonlyArray<AccessExplanation>): ProcedureAccessExplanation => {
     return {
@@ -115,58 +179,15 @@ const guardDenial = (input: ExplainProcedureAccessInput, refusal: string, steps:
 };
 
 /**
- * Explain each step and AND them: one denial denies, the filters of the steps that
- * filter all apply, and only a chain whose every step allows allows.
- *
- * `layers` says where the chain's `mask()` steps sit. A step after a mask wraps the mask's writer,
- * which does not carry the guard's unwrap key, so its policy table still reaches the
- * `.rls("required")` guard: only the innermost wrapper's policies let an operation past it.
+ * AND the explained steps: one denial denies, then the guard's `refusal` when an insert reached it, the
+ * filters of the steps that filter all apply, and only a chain whose every step allows allows.
  */
-const explainRlsSteps = (
-    steps: ReadonlyArray<RlsStep>,
+const combineSteps = (
+    explained: ReadonlyArray<{ explanation: AccessExplanation; index: number }>,
+    reasonOf: (entry: { explanation: AccessExplanation; index: number }) => string,
     input: ExplainProcedureAccessInput,
-    layers: ReadonlyArray<ExplainLayer> = steps.map((tag): ExplainLayer => {
-        return { kind: "rls", tag };
-    }),
+    refusal: string | undefined,
 ): ProcedureAccessExplanation => {
-    if (steps.length === 0) {
-        throw new LunoraError("BAD_REQUEST", "the procedure has no .use(rls(...)) step, so no RLS policy decides its access");
-    }
-
-    const { rlsRequired, ...explainInput } = input;
-    const wrappers = wrappersOf(layers, input);
-    const refusal = rlsRequired === true ? guardRefusal(steps, input, wrappers) : undefined;
-
-    // An insert reaches the guard only once the wrappers outside the innermost one have judged the row
-    // against their own policies, so their denial comes first. Every other operation reads through the
-    // innermost wrapper before any outer policy runs.
-    if (refusal !== undefined && input.operation !== "insert") {
-        return guardDenial(input, refusal, []);
-    }
-
-    // A request's read computes every step's read filter, so a later policy that throws fails the read
-    // even after an earlier step admitted no row. A write is checked by the outermost wrapper first, each
-    // wrapper's steps in chain order, and stops at the first denial.
-    const writeWrappers = refusal === undefined ? wrappers : wrappers.slice(1);
-    const order = input.operation === "read" ? steps.map((_, index) => index) : writeWrappers.toReversed().flat();
-    const explained: { explanation: AccessExplanation; index: number }[] = [];
-
-    for (const index of order) {
-        const step = steps[index] as RlsStep;
-        const explanation = explainAccess({ ...explainInput, policies: step.policies, roles: step.roles });
-
-        explained.push({ explanation, index });
-
-        if (explanation.decision === "deny" && input.operation !== "read") {
-            break;
-        }
-    }
-
-    explained.sort((left, right) => left.index - right.index);
-
-    // A single step keeps its own reason word for word; with several, each reason says which step it came from.
-    const reasonOf = ({ explanation, index }: { explanation: AccessExplanation; index: number }): string =>
-        steps.length === 1 ? explanation.reason : `rls() step ${String(index + 1)} of ${String(steps.length)}: ${explanation.reason}`;
     const stepExplanations = explained.map(({ explanation }) => explanation);
     const denied = explained.find(({ explanation }) => explanation.decision === "deny");
 
@@ -193,6 +214,81 @@ const explainRlsSteps = (
     }
 
     return { allowed: true, decision: "allow", reason: explained.map((entry) => reasonOf(entry)).join("; "), steps: stepExplanations };
+};
+
+/**
+ * Explain each step and AND them as {@link combineSteps} does.
+ *
+ * `layers` says where the chain's `mask()` steps sit. A step after a mask wraps the mask's writer,
+ * which does not carry the guard's unwrap key, so its policy table still reaches the
+ * `.rls("required")` guard: only the innermost wrapper's policies let an operation past it.
+ */
+const explainRlsSteps = (
+    steps: ReadonlyArray<RlsStep>,
+    input: ExplainProcedureAccessInput,
+    layers: ReadonlyArray<ExplainLayer> = steps.map((tag): ExplainLayer => {
+        return { kind: "rls", tag };
+    }),
+): ProcedureAccessExplanation => {
+    if (steps.length === 0) {
+        throw new LunoraError("BAD_REQUEST", "the procedure has no .use(rls(...)) step, so no RLS policy decides its access");
+    }
+
+    const { rlsRequired, ...explainInput } = input;
+    const { masked, wrappers } = wrappersOf(layers, input);
+    const refusal = rlsRequired === true ? guardRefusal(steps, input, wrappers) : undefined;
+
+    // An insert reaches the guard only once the wrappers outside the innermost one have judged the row
+    // against their own policies, so their denial comes first. Every other operation reads through the
+    // innermost wrapper before any outer policy runs.
+    if (refusal !== undefined && input.operation !== "insert") {
+        return guardDenial(input, refusal, []);
+    }
+
+    // A request's read computes every step's read filter, so a later policy that throws fails the read
+    // even after an earlier step admitted no row. A write is checked by the outermost wrapper first, each
+    // wrapper's steps in chain order, and stops at the first denial.
+    const writeWrappers = refusal === undefined ? wrappers : wrappers.slice(1);
+    const order = input.operation === "read" ? steps.map((_, index) => index) : writeWrappers.toReversed().flat();
+    const wrapperOf = (index: number): number => wrappers.findIndex((wrapper) => wrapper.includes(index));
+    const explained: { explanation: AccessExplanation; index: number }[] = [];
+
+    for (const index of order) {
+        const step = steps[index] as RlsStep;
+        const wrapper = wrapperOf(index);
+
+        assertPreImageExplainable(steps, input, wrappers[wrapper] ?? [], masked[wrapper] ?? []);
+
+        const explanation = explainAccess({ ...explainInput, policies: step.policies, roles: step.roles });
+
+        explained.push({ explanation, index });
+
+        if (explanation.decision === "deny" && input.operation !== "read") {
+            break;
+        }
+    }
+
+    explained.sort((left, right) => left.index - right.index);
+
+    // A single step keeps its own reason word for word; with several, each reason says which step it came from.
+    const reasonOf = ({ explanation, index }: { explanation: AccessExplanation; index: number }): string =>
+        steps.length === 1 ? explanation.reason : `rls() step ${String(index + 1)} of ${String(steps.length)}: ${explanation.reason}`;
+    const stepExplanations = explained.map(({ explanation }) => explanation);
+
+    // A read hands every filter of a wrapper after a mask() down through that mask, which refuses one
+    // that tests a masked column before any row is read, even when another step denies.
+    const refused = input.operation === "read" ? maskedFilter(explained, (index) => masked[wrapperOf(index)] ?? []) : undefined;
+
+    if (refused !== undefined) {
+        return {
+            allowed: false,
+            decision: "deny",
+            reason: `${reasonOf(refused.entry)}, but its filter tests column "${refused.column}", which a mask() ahead of it masks, so ctx.db refuses the read with MASK_UNSUPPORTED`,
+            steps: stepExplanations,
+        };
+    }
+
+    return combineSteps(explained, reasonOf, input, refusal);
 };
 
 /**
