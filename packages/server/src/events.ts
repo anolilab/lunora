@@ -220,7 +220,9 @@ const createEvents = (
             // caller changed in between would reach listeners only when no replay was needed.
             // Copied through the scheduler's own codec, so the listener gets what a job carries:
             // it refuses a class instance, keeps an Error's fields and a URL, and the walk
-            // refuses the functions it would drop.
+            // refuses the functions it would drop. The JSON hop is the one the scheduler's request
+            // makes, which turns an array hole into `null`; the copy is validated as well, so a
+            // payload the listener would refuse fails the emit, not every attempt after a commit.
             let snapshot: unknown;
 
             try {
@@ -228,13 +230,16 @@ const createEvents = (
                     throw new TypeError("a function or symbol is dropped on the way to the job");
                 }
 
-                snapshot = decodeWire(encodeWire(payload));
+                // eslint-disable-next-line unicorn/prefer-structured-clone -- the JSON hop is the point: structuredClone keeps the holes the request turns into null
+                snapshot = decodeWire(JSON.parse(JSON.stringify(encodeWire(payload))) as unknown);
             } catch (error) {
                 throw new LunoraError(
                     "INVALID_INPUT",
                     `ctx.events.emit: the "${name}" payload holds a value no scheduled job can carry (${(error as Error).message})`,
                 );
             }
+
+            validateArgs({ payload: definition.payload }, { payload: snapshot });
 
             const paths = Object.hasOwn(listeners, name) ? listeners[name] : undefined;
 

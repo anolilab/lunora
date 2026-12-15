@@ -162,6 +162,21 @@ describe(createEvents, () => {
         expect(payload.failure.code).toBe("card_declined");
     });
 
+    it("refuses a sparse array the scheduler's JSON request would fill with null", async () => {
+        expect.assertions(2);
+
+        const scheduler = recordingScheduler();
+        const tags = defineEvents({ tagged: v.array(v.optional(v.string())) });
+        const sparse: (string | undefined)[] = [];
+
+        sparse[1] = "a";
+
+        await expect(createEvents(tags, { tagged: ["audit:record"] }, scheduler).emit("tagged", sparse)).rejects.toThrow(
+            /Expected string at \[0\], received null/u,
+        );
+        expect(scheduler.calls).toStrictEqual([]);
+    });
+
     it("refuses a class instance instead of handing listeners a plain copy of it", async () => {
         expect.assertions(2);
 
