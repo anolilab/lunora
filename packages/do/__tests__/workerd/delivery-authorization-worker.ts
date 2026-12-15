@@ -1,5 +1,3 @@
-import type { ShardDOState, SubscriptionOutcome } from "@lunora/do";
-import { ShardDO } from "@lunora/do";
 import type { SchemaLike, SocketAttachment, SqlExec } from "@lunora/shard-engine";
 import {
     createShardCtxDb,
@@ -10,6 +8,9 @@ import {
     writeShapePokeCursor,
 } from "@lunora/shard-engine";
 import { DurableObject } from "cloudflare:workers";
+
+import type { ShardDOState, SubscriptionOutcome } from "../../src/shard-do";
+import { ShardDO } from "../../src/shard-do";
 
 const DELIVERY_TEST_SECRET = "delivery-authorization-workerd-fixture";
 const settlementSchema: SchemaLike = { tables: { unrelated: { indexes: [], shape: { value: { kind: "number" } } } } };

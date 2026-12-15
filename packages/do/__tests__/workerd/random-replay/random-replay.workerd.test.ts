@@ -1,6 +1,7 @@
-import { createStableRandomFactory } from "@lunora/do";
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+
+import { createStableRandomFactory } from "../../../src/stable-id";
 
 const SHARD = "shard-1";
 const USER = "u1";
