@@ -90,14 +90,17 @@ const MAX_TAG_LENGTH = 35;
  * Every prefix of the tag, broadest first: `zh-Hant-TW` gives `zh`, `zh-hant`, `zh-hant-tw`.
  * Only the whole subtags within the first {@link MAX_TAG_LENGTH} characters count: tags come from
  * request headers and action args, and the prefixes grow quadratically with the tag, while a long
- * one (`de-DE-u-ca-gregory-…`) still falls back to its language.
+ * one (`de-DE-u-ca-gregory-…`) still falls back to its language. A longer tag that is one of `known` (the
+ * catalogs on offer) is matched whole as well, so an app's own long tag stays reachable.
  */
-const localeChain = (locale: string): string[] => {
+const localeChain = (locale: string, known: ReadonlySet<string>): string[] => {
     const read = normalizeTag(locale.slice(0, MAX_TAG_LENGTH + 1)).split("-");
     // The last subtag read may be cut off when the tag runs on.
     const subtags = (locale.length > MAX_TAG_LENGTH ? read.slice(0, -1) : read).filter((subtag) => subtag !== "");
+    const chain = subtags.map((_, index) => subtags.slice(0, index + 1).join("-"));
+    const whole = locale.length > MAX_TAG_LENGTH ? normalizeTag(locale) : undefined;
 
-    return subtags.map((_, index) => subtags.slice(0, index + 1).join("-"));
+    return whole !== undefined && known.has(whole) ? [...chain, whole] : chain;
 };
 
 const PLACEHOLDER = /\{(\w+)\}/gu;
@@ -163,7 +166,7 @@ const createTemplate = <V, M extends EmailMessages<M>>(
     const resolve = (locale: string | undefined): Pick<EmailTemplateHelpers<M>, "locale" | "localeOf" | "messages"> => {
         // The default tag stays in the chain at its own precedence, so a regional default (`de-AT`)
         // asked for by name still beats its language's catalog.
-        const chain = locale === undefined ? [] : localeChain(locale);
+        const chain = locale === undefined ? [] : localeChain(locale, usable);
         // The base default catalog is complete (the definition's types require it), so the spread yields a full M.
         const messages = { ...base } as M;
         const origins = new Map<string, string>();
@@ -301,7 +304,7 @@ const negotiateLocale = (acceptLanguage: string | null | undefined, locales: Rea
     // `render` fills a regional catalog's gaps from the broader ones in its chain, so a tag with a broader catalog the
     // client refused with q=0 is passed over: its mail could carry strings in the refused language.
     return ranked.find(({ tag }) => {
-        const chain = localeChain(tag);
+        const chain = localeChain(tag, available);
 
         return (
             chain.some((candidate) => available.has(candidate)) && !chain.slice(0, -1).some((candidate) => available.has(candidate) && rejected.has(candidate))

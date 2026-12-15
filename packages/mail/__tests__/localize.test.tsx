@@ -318,6 +318,19 @@ describe(negotiateLocale, () => {
         expect(negotiateLocale(`ja-${"a-".repeat(2000)}x, en;q=0.1`, ["de", "en"])).toBe("en");
     });
 
+    it("matches a configured tag longer than the prefix limit by its whole tag", async () => {
+        expect.assertions(4);
+
+        const long = "de-DE-u-ca-gregory-nu-latn-tz-usnyc-va-posix";
+        const regional = welcome.withMessages({ [long]: { subject: "Servus" } });
+
+        expect(negotiateLocale(`${long}, en;q=0.1`, regional.locales)).toBe(long);
+        expect(negotiateLocale(`${long}, en;q=0.1`, [long, "en"])).toBe(long);
+        await expect(regional.render({ name: "Ada" }, { locale: long })).resolves.toMatchObject({ locale: long.toLowerCase(), subject: "Servus" });
+        // An unconfigured long tag still falls back by its leading subtags.
+        await expect(regional.render({ name: "Ada" }, { locale: `${long}-x-more` })).resolves.toMatchObject({ locale: "de" });
+    });
+
     it("does not fall back to a language the client refused with q=0", () => {
         expect.assertions(3);
 
