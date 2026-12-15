@@ -241,7 +241,6 @@ const carriedCopy = (value: unknown, depth: number, budget: () => void = valueBu
                 }
             }
 
-            // `map` keeps a hole a hole, which the JSON hop then turns into the null the listener sees.
             return array.map((item: unknown) => carriedCopy(item, depth + 1, budget));
         }
         case "builtin-array-buffer": {
@@ -379,7 +378,6 @@ const createEvents = <Catalog extends Readonly<Record<string, EventDefinition>>>
             let wire: string;
 
             try {
-                // Depth 1: the codec encodes the payload inside the `{ payload }` record.
                 carried = carriedCopy(payload, 1);
                 wire = JSON.stringify(encodeWire({ payload: carried }));
             } catch (error) {

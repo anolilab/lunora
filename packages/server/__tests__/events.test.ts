@@ -10,6 +10,9 @@ const events = defineEvents({
     userSignedUp: v.object({ name: v.string() }),
 });
 
+/** A chain of `levels` objects, each holding the next, ending in a string. */
+const nest = (levels: number): unknown => (levels === 0 ? "leaf" : { next: nest(levels - 1) });
+
 /** Records what an emit hands the scheduler. */
 const recordingScheduler = (): {
     calls: [number, string, Record<string, unknown>][];
@@ -409,7 +412,6 @@ describe(createEvents, () => {
     it("refuses a payload that fits the codec only outside the { payload } record the scheduler encodes", async () => {
         expect.assertions(3);
 
-        const nest = (levels: number): unknown => (levels === 0 ? "leaf" : { next: nest(levels - 1) });
         const fits = (value: unknown): boolean => {
             try {
                 encodeWire(value);
@@ -520,7 +522,6 @@ describe(createEvents, () => {
     it("carries a payload nested to the deepest level the scheduler's record allows", async () => {
         expect.assertions(1);
 
-        const nest = (levels: number): unknown => (levels === 0 ? "leaf" : { next: nest(levels - 1) });
         const scheduler = recordingScheduler();
 
         // The record wraps the payload one level, and a value at level 64 is the codec's deepest.

@@ -31,6 +31,21 @@ const freshWorkdir = (): string => {
 
 const generate = (workdir: string): CodegenResult["generated"] => runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] }).generated;
 
+/**
+ * Generates `workdir` with its listeners removed and no `@lunora/scheduler` dependency, so a
+ * catalog codegen wrongly wired would fail the run on the missing package.
+ */
+const generateUnwired = (workdir: string): CodegenResult["generated"] => {
+    writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/server": "*" }, name: "app-events" }));
+    unlinkSync(join(workdir, "lunora", "welcome.ts"));
+
+    return generate(workdir);
+};
+
+/** A module under `lunora/` that imports the typed `defineListener` and the wired catalog, then holds `lines`. */
+const listenerModule = (...lines: string[]): string =>
+    ['import { defineListener } from "./_generated/server.js";', 'import events from "./events.js";', "", ...lines, ""].join("\n");
+
 describe("app-events fixture", () => {
     let generated: CodegenResult["generated"];
 
@@ -92,10 +107,8 @@ describe("app-events fixture", () => {
         const workdir = freshWorkdir();
 
         writeFileSync(join(workdir, "lunora.config.ts"), `export default { codegen: { exclude: ["events.ts"] } };\n`);
-        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/server": "*" }, name: "app-events" }));
-        unlinkSync(join(workdir, "lunora", "welcome.ts"));
 
-        const { server, shard } = generate(workdir);
+        const { server, shard } = generateUnwired(workdir);
 
         expect(shard).not.toContain("LUNORA_EVENT_LISTENERS");
         expect(server).not.toContain("defineListener");
@@ -107,10 +120,8 @@ describe("app-events fixture", () => {
         const workdir = freshWorkdir();
 
         writeFileSync(join(workdir, "lunora", "events.ts"), "export const auditTrail = [] as string[];\n");
-        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/server": "*" }, name: "app-events" }));
-        unlinkSync(join(workdir, "lunora", "welcome.ts"));
 
-        const { server, shard } = generate(workdir);
+        const { server, shard } = generateUnwired(workdir);
 
         expect(shard).not.toContain("LUNORA_EVENT_LISTENERS");
         expect(server).not.toContain("defineListener");
@@ -151,10 +162,8 @@ describe("app-events fixture", () => {
             join(workdir, "lunora", "events.ts"),
             ['import { defineEvents } from "@lunora/replica";', "", 'export default defineEvents({ todoAdded: { title: "" } });', ""].join("\n"),
         );
-        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/server": "*" }, name: "app-events" }));
-        unlinkSync(join(workdir, "lunora", "welcome.ts"));
 
-        const { server, shard } = generate(workdir);
+        const { server, shard } = generateUnwired(workdir);
 
         expect(shard).not.toContain("LUNORA_EVENT_LISTENERS");
         expect(server).not.toContain("defineListener");
@@ -198,10 +207,8 @@ describe("app-events fixture", () => {
 
         writeFileSync(join(workdir, "lunora", "catalog.ts"), readFileSync(eventsPath, "utf8"));
         writeFileSync(eventsPath, 'export type { default } from "./catalog.js";\n');
-        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/server": "*" }, name: "app-events" }));
-        unlinkSync(join(workdir, "lunora", "welcome.ts"));
 
-        const { server, shard } = generate(workdir);
+        const { server, shard } = generateUnwired(workdir);
 
         expect(shard).not.toContain("LUNORA_EVENT_LISTENERS");
         expect(server).not.toContain("defineListener");
@@ -213,10 +220,8 @@ describe("app-events fixture", () => {
         const workdir = freshWorkdir();
 
         writeFileSync(join(workdir, "lunora", "events.ts"), "export default { retries: 3 };\n");
-        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/server": "*" }, name: "app-events" }));
-        unlinkSync(join(workdir, "lunora", "welcome.ts"));
 
-        const { server, shard } = generate(workdir);
+        const { server, shard } = generateUnwired(workdir);
 
         expect(shard).not.toContain("LUNORA_EVENT_LISTENERS");
         expect(server).not.toContain("defineListener");
@@ -251,15 +256,11 @@ describe("app-events fixture", () => {
 
         writeFileSync(
             join(workdir, "lunora", "routed.ts"),
-            [
-                'import { defineListener } from "./_generated/server.js";',
-                'import events from "./events.js";',
-                "",
+            listenerModule(
                 "const route = { event: events.userSignedUp };",
                 "",
                 "export const routed = defineListener(route.event, { handler: () => undefined });",
-                "",
-            ].join("\n"),
+            ),
         );
 
         expect(generate(workdir).shard).toContain('{"userSignedUp":["routed:routed","welcome:auditSignUp","welcome:sendWelcome"]}');
@@ -279,13 +280,7 @@ describe("app-events fixture", () => {
         );
         writeFileSync(
             join(workdir, "lunora", "built.ts"),
-            [
-                'import { defineListener } from "./_generated/server.js";',
-                'import events from "./events.js";',
-                "",
-                "export const onBuilt = defineListener(events.constructor, { handler: () => undefined });",
-                "",
-            ].join("\n"),
+            listenerModule("export const onBuilt = defineListener(events.constructor, { handler: () => undefined });"),
         );
 
         expect(generate(workdir).shard).toContain('"constructor":["built:onBuilt"]');
@@ -305,13 +300,7 @@ describe("app-events fixture", () => {
         );
         writeFileSync(
             join(workdir, "lunora", "proto.ts"),
-            [
-                'import { defineListener } from "./_generated/server.js";',
-                'import events from "./events.js";',
-                "",
-                'export const onProto = defineListener(events["__proto__"], { handler: () => undefined });',
-                "",
-            ].join("\n"),
+            listenerModule('export const onProto = defineListener(events["__proto__"], { handler: () => undefined });'),
         );
 
         const { shard } = generate(workdir);
@@ -332,16 +321,12 @@ describe("app-events fixture", () => {
         );
         writeFileSync(
             join(workdir, "lunora", "missing.ts"),
-            [
-                'import { defineListener } from "./_generated/server.js";',
-                'import events from "./events.js";',
-                "",
+            listenerModule(
                 // Untyped, so the written key is what codegen reads, as before _generated/server types it.
                 "const loose = events as any;",
                 "",
                 "export const onMissing = defineListener(loose[404], { handler: () => undefined });",
-                "",
-            ].join("\n"),
+            ),
         );
 
         expect(generate(workdir).shard).toContain('"404":["missing:onMissing"]');
@@ -361,17 +346,13 @@ describe("app-events fixture", () => {
         );
         writeFileSync(
             join(workdir, "lunora", "routed.ts"),
-            [
-                'import { defineListener } from "./_generated/server.js";',
-                'import events from "./events.js";',
-                "",
+            listenerModule(
                 "declare const pickOrder: boolean;",
                 "",
                 "const route = { event: pickOrder ? events.orderPlaced : events.userSignedUp };",
                 "",
                 "export const routed = defineListener(route.event, { handler: () => undefined });",
-                "",
-            ].join("\n"),
+            ),
         );
 
         expect(() => generate(workdir)).toThrow(/which names no single event/u);
@@ -417,13 +398,7 @@ describe("app-events fixture", () => {
         );
         writeFileSync(
             join(workdir, "lunora", "tokens.ts"),
-            [
-                'import { defineListener } from "./_generated/server.js";',
-                'import events from "./events.js";',
-                "",
-                "export const onToken = defineListener(events.tokenIssued, { handler: () => undefined });",
-                "",
-            ].join("\n"),
+            listenerModule("export const onToken = defineListener(events.tokenIssued, { handler: () => undefined });"),
         );
 
         expect(generate(workdir).functions).toMatch(/sensitiveArgs/u);
@@ -443,13 +418,7 @@ describe("app-events fixture", () => {
         );
         writeFileSync(
             join(workdir, "lunora", "orders.ts"),
-            [
-                'import { defineListener } from "./_generated/server.js";',
-                'import events from "./events.js";',
-                "",
-                'export const onPaid = defineListener(events["order-paid"], { handler: () => undefined });',
-                "",
-            ].join("\n"),
+            listenerModule('export const onPaid = defineListener(events["order-paid"], { handler: () => undefined });'),
         );
 
         const { internal } = generate(workdir);
@@ -491,13 +460,7 @@ describe("app-events fixture", () => {
         );
         writeFileSync(
             join(workdir, "lunora", "tokens.ts"),
-            [
-                'import { defineListener } from "./_generated/server.js";',
-                'import events from "./events.js";',
-                "",
-                "export const onToken = defineListener(events.tokenIssued, { handler: () => undefined });",
-                "",
-            ].join("\n"),
+            listenerModule("export const onToken = defineListener(events.tokenIssued, { handler: () => undefined });"),
         );
 
         expect(generate(workdir).functions).toMatch(/"tokens:onToken": \{ \.\.\.lunora_tokens_\d+\.onToken, sensitiveArgs: \["payload"\] \}/u);
@@ -516,15 +479,11 @@ describe("app-events fixture", () => {
         );
         writeFileSync(
             join(workdir, "lunora", "tokens.ts"),
-            [
-                'import { defineListener } from "./_generated/server.js";',
-                'import events from "./events.js";',
-                "",
+            listenerModule(
                 "export const onToken = defineListener(events.tokenIssued, { handler: () => undefined });",
                 "",
                 "export { onToken as onTokenAlias };",
-                "",
-            ].join("\n"),
+            ),
         );
 
         const { functions, shard } = generate(workdir);
@@ -534,8 +493,8 @@ describe("app-events fixture", () => {
         expect(shard).toMatch(/"tokenIssued":\["tokens:onToken(?:Alias)?"\]/u);
     }, 300_000);
 
-    it("installs no compiled parser for an event whose object fields a helper builds", () => {
-        expect.assertions(1);
+    it("installs no compiled parser for an event whose object fields a helper builds, and types every field", () => {
+        expect.assertions(2);
 
         const workdir = freshWorkdir();
 
@@ -547,41 +506,13 @@ describe("app-events fixture", () => {
         );
         writeFileSync(
             join(workdir, "lunora", "orders.ts"),
-            [
-                'import { defineListener } from "./_generated/server.js";',
-                'import events from "./events.js";',
-                "",
-                "export const onPaid = defineListener(events.orderPaid, { handler: () => undefined });",
-                "",
-            ].join("\n"),
+            listenerModule("export const onPaid = defineListener(events.orderPaid, { handler: () => undefined });"),
         );
 
-        expect(generate(workdir).functions).not.toMatch(/installCompiledValidatorMap\(lunora_orders_\d+\.onPaid\.args/u);
-    }, 300_000);
+        const { functions, internal } = generate(workdir);
 
-    it("types the internal reference of a listener whose object fields a helper builds with every field", () => {
-        expect.assertions(1);
-
-        const workdir = freshWorkdir();
-
-        writeFileSync(
-            join(workdir, "lunora", "events.ts"),
-            readFileSync(join(workdir, "lunora", "events.ts"), "utf8")
-                .replace("export default defineEvents({", "const orderFields = () => ({ orderId: v.string() });\n\nexport default defineEvents({")
-                .replace("defineEvents({", "defineEvents({\n    orderPaid: v.object(orderFields()),"),
-        );
-        writeFileSync(
-            join(workdir, "lunora", "orders.ts"),
-            [
-                'import { defineListener } from "./_generated/server.js";',
-                'import events from "./events.js";',
-                "",
-                "export const onPaid = defineListener(events.orderPaid, { handler: () => undefined });",
-                "",
-            ].join("\n"),
-        );
-
-        expect(generate(workdir).internal).toContain('onPaid: FunctionReference<"action", { payload: {} & { orderId: string; } }, void>');
+        expect(functions).not.toMatch(/installCompiledValidatorMap\(lunora_orders_\d+\.onPaid\.args/u);
+        expect(internal).toContain('onPaid: FunctionReference<"action", { payload: {} & { orderId: string; } }, void>');
     }, 300_000);
 
     it("types the payload of a listener whose event it reaches through a const", () => {
@@ -591,15 +522,7 @@ describe("app-events fixture", () => {
 
         writeFileSync(
             join(workdir, "lunora", "aliased.ts"),
-            [
-                'import { defineListener } from "./_generated/server.js";',
-                'import events from "./events.js";',
-                "",
-                "const signedUp = events.userSignedUp;",
-                "",
-                "export const viaAlias = defineListener(signedUp, { handler: () => undefined });",
-                "",
-            ].join("\n"),
+            listenerModule("const signedUp = events.userSignedUp;", "", "export const viaAlias = defineListener(signedUp, { handler: () => undefined });"),
         );
 
         expect(generate(workdir).internal).toContain('viaAlias: FunctionReference<"action", { payload: { name: string; userId: Id<"users"> } }, void>;');
@@ -762,13 +685,7 @@ export default catalog;
 
         writeFileSync(
             join(workdir, "lunora", "typo.ts"),
-            [
-                'import { defineListener } from "./_generated/server.js";',
-                'import events from "./events.js";',
-                "",
-                "export const typo = defineListener(events.userSignedIn, { handler: () => undefined });",
-                "",
-            ].join("\n"),
+            listenerModule("export const typo = defineListener(events.userSignedIn, { handler: () => undefined });"),
         );
 
         expect(() => generate(workdir)).toThrow(/listens to "userSignedIn", which lunora\/events\.ts does not declare/u);
@@ -781,15 +698,11 @@ export default catalog;
 
         writeFileSync(
             join(workdir, "lunora", "late.ts"),
-            [
-                'import { defineListener } from "./_generated/server.js";',
-                'import events from "./events.js";',
-                "",
+            listenerModule(
                 "const pick = (): typeof events.userSignedUp => events.userSignedUp;",
                 "",
                 "export const late = defineListener(pick() as never, { handler: () => undefined });",
-                "",
-            ].join("\n"),
+            ),
         );
 
         expect(() => generate(workdir)).toThrow(/defineListener needs its event written as `events.<name>`/u);
