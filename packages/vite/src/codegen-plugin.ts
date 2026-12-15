@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import {
@@ -395,13 +395,22 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
     // `configPath` that names the file reconciliation writes (the first of
     // `WRANGLER_FILES` present) is not counted as custom. That file is looked up
     // per scan: deleting a `wrangler.jsonc` identical to the `wrangler.json` beside
-    // it leaves the config fingerprint, and so the server, unchanged.
+    // it leaves the config fingerprint, and so the server, unchanged. Compared
+    // through symlinks, since a `wrangler.jsonc` linking to the worker's file is
+    // that same file.
+    const canonical = (path: string): string => {
+        try {
+            return realpathSync(path);
+        } catch {
+            return path;
+        }
+    };
     const runsCustomWorkerConfig = (viteRoot: string): boolean => {
         const workerConfigPath = cloudflareConfigPath(options, viteRoot);
 
         return (
             workerConfigPath !== undefined &&
-            workerConfigPath !== resolve(findWranglerFile(options.projectRoot) ?? join(options.projectRoot, WRANGLER_FILES[0]))
+            canonical(workerConfigPath) !== canonical(resolve(findWranglerFile(options.projectRoot) ?? join(options.projectRoot, WRANGLER_FILES[0])))
         );
     };
 
