@@ -74,6 +74,18 @@ describe("discoverSchema — the exported schema's chain", () => {
         ).toThrow(/"schema" is not a const/u);
     });
 
+    it("reads through a non-null assertion on the default export", () => {
+        expect.assertions(1);
+
+        expect(discover(`const schema = defineSchema(${TABLES}).rls("required");\nexport default schema!;`).rlsMode).toBe("required");
+    });
+
+    it("reads a var through its initialized declaration when a bare one comes first", () => {
+        expect.assertions(1);
+
+        expect(discover(`var schema: any;\nvar schema: any = defineSchema(${TABLES}).jurisdiction("eu");\nexport default schema;`).jurisdiction).toBe("eu");
+    });
+
     it("reads through a let that a destructuring default only reads", () => {
         expect.assertions(1);
 

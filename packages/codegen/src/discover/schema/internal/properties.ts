@@ -138,11 +138,16 @@ const directChain = (defineSchemaCall: CallExpression): SchemaChainLink[] => {
     }
 };
 
-/** `node` without the parentheses, `as` and `satisfies` around it. */
+/** `node` without the parentheses, `as`, `satisfies` and `!` around it. */
 const withoutTypeWrappers = (node: TsNode): TsNode => {
     let current = node;
 
-    while (Node.isParenthesizedExpression(current) || Node.isAsExpression(current) || Node.isSatisfiesExpression(current)) {
+    while (
+        Node.isParenthesizedExpression(current) ||
+        Node.isAsExpression(current) ||
+        Node.isSatisfiesExpression(current) ||
+        Node.isNonNullExpression(current)
+    ) {
         current = current.getExpression();
     }
 
@@ -224,7 +229,8 @@ const localInitializer = (identifier: TsNode): TsNode | undefined => {
     const declaration = identifier
         .getSymbol()
         ?.getDeclarations()
-        .find((candidate) => Node.isVariableDeclaration(candidate) && candidate.getSourceFile() === identifier.getSourceFile());
+        // A bare `var schema;` ahead of `var schema = defineSchema(...)` declares the same binding.
+        .find((candidate) => Node.isVariableDeclaration(candidate) && candidate.getSourceFile() === identifier.getSourceFile() && candidate.hasInitializer());
 
     if (declaration === undefined || !Node.isVariableDeclaration(declaration)) {
         return undefined;
