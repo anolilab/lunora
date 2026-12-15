@@ -503,6 +503,55 @@ describe("lease.extend", () => {
         await expect(holder.result).resolves.toStrictEqual({ ran: true, value: "reindex" });
     });
 
+    it("stays lost once it has answered false, even if the clock moves back before its expiry", async () => {
+        expect.assertions(2);
+
+        const context = createActionContext();
+        const holder = holdLease(context, "reindex", 1000);
+        const lease = await holder.entered;
+
+        vi.setSystemTime(1_000_000 + 1001);
+
+        await expect(lease.extend(60_000)).resolves.toBe(false);
+
+        // The row still carries the expiry this holder wrote, so only the lost state refuses.
+        vi.setSystemTime(1_000_000 + 500);
+
+        await expect(lease.extend(60_000)).resolves.toBe(false);
+
+        holder.release();
+        await holder.result;
+    });
+
+    it("never revives a lease whose short renewal landed after its own new expiry", async () => {
+        expect.assertions(2);
+
+        const context = createActionContext();
+        // The write lands after the shorter expiry it asked for, while the one it replaced is
+        // still ahead: the row already looks expired, and must stay that way.
+        const late: LockContext = {
+            db: {
+                ...context.db,
+                delete: async (table, id) => context.db.delete(table, id),
+                insert: async (table, document) => context.db.insert(table, document),
+                patchIf: async (table, id, args) => {
+                    vi.setSystemTime(1_000_000 + 300);
+
+                    return context.db.patchIf(table, id, args);
+                },
+                query: (table) => context.db.query(table),
+            },
+        };
+        const holder = holdLease(late, "reindex", 60_000);
+        const lease = await holder.entered;
+
+        await expect(lease.extend(100)).resolves.toBe(false);
+        await expect(context.leases()).resolves.toMatchObject([{ expiresAt: 1_000_000 + 100 }]);
+
+        holder.release();
+        await holder.result;
+    });
+
     it("answers false after losing the lease, and leaves the new holder's row untouched", async () => {
         expect.assertions(5);
 

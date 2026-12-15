@@ -303,8 +303,9 @@ const createLease = (
 
             // A late write that did land left the row looking live until `next`, so the next
             // caller would skip while this holder stops. Put back the expiry it replaced, which has
-            // passed, so the key frees now. After `work` settled, the release deletes the row.
-            if (applied && !settled()) {
+            // passed, so the key frees now. A `next` that has passed already frees it, and after
+            // `work` settled the release deletes the row.
+            if (applied && !settled() && next > Date.now()) {
                 await context.db.patchIf(LOCK_TABLE, held.id, { patch: { expiresAt }, where: { expiresAt: next } }).catch(() => undefined);
             }
 
