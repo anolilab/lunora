@@ -120,7 +120,8 @@ export const AccessExplainer = ({ initial }: AccessExplainerProps = {}): ReactEl
     const explain = async (): Promise<void> => {
         const claims = parseObject(claimsText);
         const row = parseObject(rowText);
-        const nextRow = parseObject(nextRowText);
+        // Hidden and never sent for any other operation, so a draft left in it must not block them.
+        const nextRow = operation === "update" ? parseObject(nextRowText) : undefined;
 
         if (claims === null || row === null || nextRow === null) {
             setExplanation(null);
@@ -135,6 +136,7 @@ export const AccessExplainer = ({ initial }: AccessExplainerProps = {}): ReactEl
         setRunning(true);
         setFailure(null);
 
+        // No `finally`: React Compiler cannot memoize a component holding one.
         try {
             const args = {
                 functionPath: functionPath.trim(),
@@ -143,28 +145,34 @@ export const AccessExplainer = ({ initial }: AccessExplainerProps = {}): ReactEl
                 ...(userId.trim() === "" ? {} : { userId: userId.trim() }),
                 ...(claims === undefined ? {} : { identity: claims }),
                 ...(row === undefined ? {} : { row }),
-                ...(nextRow === undefined || operation !== "update" ? {} : { nextRow }),
+                ...(nextRow === undefined ? {} : { nextRow }),
             };
             const result = (await client.query(EXPLAIN_ACCESS, args)) as AccessExplanationResult;
 
             if (seq === requestSeq.current) {
                 setExplanation(result);
+                setRunning(false);
             }
         } catch (error) {
             if (seq === requestSeq.current) {
                 setExplanation(null);
                 setFailure(errorMessage(error));
-            }
-        } finally {
-            if (seq === requestSeq.current) {
                 setRunning(false);
             }
         }
     };
 
+    // A verdict belongs to the inputs it was asked for: an edit drops it and any answer still in flight.
+    const invalidate = (): void => {
+        requestSeq.current += 1;
+        setExplanation(null);
+        setRunning(false);
+    };
+
     const onText =
         (set: (value: string) => void) =>
         (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>): void => {
+            invalidate();
             set(event.target.value);
         };
 
@@ -193,6 +201,7 @@ export const AccessExplainer = ({ initial }: AccessExplainerProps = {}): ReactEl
                         data-testid="ae-operation"
                         id="ae-operation"
                         onChange={(event) => {
+                            invalidate();
                             setOperation(event.target.value as RlsOperation);
                         }}
                         value={operation}
@@ -262,6 +271,13 @@ export const AccessExplainer = ({ initial }: AccessExplainerProps = {}): ReactEl
                     {failure}
                 </p>
             )}
+
+            {/* Mounted before the first answer, so a screen reader announces each verdict as it arrives. */}
+            <p aria-live="polite" className="sr-only" data-testid="ae-announcement">
+                {explanation === null
+                    ? ""
+                    : `${{ allow: t("Allowed"), deny: t("Denied"), filter: t("Filtered") }[explanation.decision]}: ${explanation.reason}`}
+            </p>
 
             {explanation !== null && <ExplanationView explanation={explanation} />}
         </div>

@@ -1,5 +1,5 @@
 import { LunoraProvider } from "@lunora/react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { AccessExplainer } from "../../../src/features/permissions/access-explainer";
@@ -117,6 +117,88 @@ describe("accessExplainer", () => {
 
         expect(error.textContent).toContain("has no .use(rls(...)) step");
         expect(screen.queryByTestId("ae-result")).toBeNull();
+    });
+
+    it("leaves a malformed post-update row out of a read", async () => {
+        expect.assertions(1);
+
+        const calls: unknown[] = [];
+
+        render(
+            <LunoraProvider client={explainClient(calls).asClient}>
+                <AccessExplainer initial={{ functionPath: "documents:list", operation: "update", table: "documents" }} />
+            </LunoraProvider>,
+        );
+
+        fireEvent.change(screen.getByTestId("ae-next-row"), { target: { value: "{not json" } });
+        fireEvent.change(screen.getByTestId("ae-operation"), { target: { value: "read" } });
+        fireEvent.click(screen.getByTestId("ae-run"));
+
+        await screen.findByTestId("ae-result");
+
+        expect(calls).toStrictEqual([{ functionPath: "documents:list", operation: "read", table: "documents" }]);
+    });
+
+    it("drops the verdict when an input changes, and ignores an answer to the inputs before the edit", async () => {
+        expect.assertions(3);
+
+        let release: ((value: AccessExplanationResult) => void) | undefined;
+        const pending = new Promise<AccessExplanationResult>((resolve) => {
+            release = resolve;
+        });
+        let first = true;
+
+        render(
+            <LunoraProvider
+                client={
+                    explainClient([], () => {
+                        if (first) {
+                            first = false;
+
+                            return FILTERED;
+                        }
+
+                        return pending;
+                    }).asClient
+                }
+            >
+                <AccessExplainer initial={{ functionPath: "documents:list", operation: "read", table: "documents" }} />
+            </LunoraProvider>,
+        );
+
+        fireEvent.click(screen.getByTestId("ae-run"));
+        await screen.findByTestId("ae-result");
+        fireEvent.change(screen.getByTestId("ae-user"), { target: { value: "ada" } });
+
+        expect(screen.queryByTestId("ae-result")).toBeNull();
+
+        fireEvent.click(screen.getByTestId("ae-run"));
+        fireEvent.change(screen.getByTestId("ae-user"), { target: { value: "bob" } });
+        await act(async () => {
+            release?.(FILTERED);
+            await pending;
+        });
+
+        expect(screen.queryByTestId("ae-result")).toBeNull();
+        expect(screen.getByTestId<HTMLButtonElement>("ae-run").disabled).toBe(false);
+    });
+
+    it("announces the verdict through a live region mounted before the answer", async () => {
+        expect.assertions(2);
+
+        render(
+            <LunoraProvider client={explainClient([]).asClient}>
+                <AccessExplainer initial={{ functionPath: "documents:list", operation: "read", table: "documents" }} />
+            </LunoraProvider>,
+        );
+
+        const region = screen.getByTestId("ae-announcement");
+
+        fireEvent.click(screen.getByTestId("ae-run"));
+        await screen.findByTestId("ae-result");
+
+        expect(region.getAttribute("aria-live")).toBe("polite");
+        expect(region.textContent).toBe("Filtered: reads are narrowed by the read policies");
     });
 
     it("starts from a matrix cell's registry path, table and operation on the Permissions page", async () => {
