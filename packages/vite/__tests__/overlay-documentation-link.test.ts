@@ -291,6 +291,29 @@ describe("overlay docs client script", () => {
         expect(send).toHaveBeenCalledBefore(original);
     });
 
+    it("keeps the reported error's link when the same console call logs many more documented errors", async () => {
+        expect.assertions(1);
+
+        const { consoleStub, send } = runClient();
+        const harness = createOverlayHarness();
+        const client = harness.newClient();
+        const documented = (index: number): Error =>
+            Object.assign(new Error(`failure ${String(index)}`), { docsUrl: `https://lunora.sh/docs/errors#e${String(index)}` });
+        const reported = documented(0);
+
+        consoleStub.error(reported, ...Array.from({ length: 30 }, (_, index) => documented(index + 1)));
+
+        for (const [event, payload] of send.mock.calls) {
+            harness.emit(event, payload, client);
+        }
+
+        harness.emit(OVERLAY_ERROR_EVENT, { message: reported.message, name: reported.name, stack: reported.stack }, client);
+
+        const [solution] = await harness.settle();
+
+        expect(solution?.body).toBe("**Docs:** <https://lunora.sh/docs/errors#e0>");
+    });
+
     it("forwards no catalog code from an error Lunora did not raise", () => {
         expect.assertions(1);
 

@@ -217,7 +217,9 @@ for (const method of ${JSON.stringify(consoleMethods)}) {
     const original = console[method];
 
     console[method] = (...args) => {
-        args.forEach(report);
+        // The overlay takes its error from args[0], args[1] or a replayed args[4]. Records for later
+        // arguments could never match, and enough of them would evict the reported one's.
+        args.slice(0, 5).forEach(report);
 
         return original.apply(console, args);
     };
