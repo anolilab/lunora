@@ -53,12 +53,21 @@ const adminUpdate = definePolicy({
     table: "docs",
     when: ({ auth }) => auth.roles.includes("admin"),
 });
+// Reads the caller off the procedure context rather than the policy's own auth.
+const ctxOwnerRead = definePolicy({
+    on: "read",
+    table: "notes",
+    when: ({ ctx }) => {
+        return { ownerId: (ctx as { auth: { userId: string | null } }).auth.userId };
+    },
+});
 const bigEnough = definePolicy({ on: "insert", table: "docs", when: ({ row }) => typeof row?.["size"] === "bigint" });
 
 const functions = {
     "docs:bare": (builders.query as unknown as Chain).query(() => null),
     "docs:create": (builders.mutation as unknown as Chain).use(rls(definePolicies([bigEnough]))).mutation(() => null),
     "docs:list": (builders.query as unknown as Chain).use(rls(definePolicies([ownerRead]))).query(() => null),
+    "docs:mine": (builders.query as unknown as Chain).use(rls(definePolicies([ctxOwnerRead]))).query(() => null),
     "docs:update": (builders.mutation as unknown as Chain).use(rls(definePolicies([adminUpdate]))).mutation(() => null),
 } as unknown as WorkerOptions["functions"];
 
@@ -102,6 +111,40 @@ describe("createWorker — __lunora_admin__:explainAccess", () => {
 
         expect(asAdmin.body).toMatchObject({ decision: "allow" });
         expect(asAnonymous.body).toMatchObject({ decision: "deny" });
+    });
+
+    it("refuses identity claims without a userId instead of granting their roles to the anonymous caller", async () => {
+        expect.assertions(2);
+
+        const omitted = await explain({ functionPath: "docs:update", identity: { roles: ["admin"] }, operation: "update", row: {}, table: "docs" });
+        const empty = await explain({ functionPath: "docs:update", identity: { roles: ["admin"] }, operation: "update", row: {}, table: "docs", userId: "" });
+
+        expect(omitted.status).toBe(400);
+        expect(empty.status).toBe(400);
+    });
+
+    it("gives a policy that reads ctx.auth the named caller", async () => {
+        expect.assertions(3);
+
+        const named = await explain({ functionPath: "docs:mine", operation: "read", table: "notes", userId: "ada" });
+        const anonymous = await explain({ functionPath: "docs:mine", operation: "read", table: "notes" });
+
+        expect(named.status).toBe(200);
+        expect(named.body).toMatchObject({ decision: "filter", filter: { ownerId: "ada" } });
+        expect(anonymous.status).toBe(200);
+    });
+
+    it("answers arguments that are not valid wire values as a bad request", async () => {
+        expect.assertions(1);
+
+        const { status } = await explain({
+            functionPath: "docs:create",
+            operation: "insert",
+            row: { size: ["$lunora.wire$", "bigint", "9".repeat(5000)] },
+            table: "docs",
+        });
+
+        expect(status).toBe(400);
     });
 
     it("decodes wire-encoded row values before the policies see them", async () => {

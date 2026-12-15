@@ -3226,6 +3226,12 @@ interface ErrorDetail {
 
 ```ts
 interface ExplainAccessRequest {
+    ctx: {
+        auth: {
+            getIdentity: () => Promise<Record<string, unknown> | null>;
+            userId: string | null;
+        };
+    };
     identity: {
         identity: Record<string, unknown> | null;
         userId: string | null;

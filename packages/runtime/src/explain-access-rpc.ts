@@ -19,6 +19,7 @@ const OPERATIONS = new Set(["delete", "insert", "read", "update"]);
 
 /** What `fn.rls.explain` accepts: the server's procedure-explain input, as this op fills it in. */
 interface ExplainAccessRequest {
+    ctx: { auth: { getIdentity: () => Promise<Record<string, unknown> | null>; userId: string | null } };
     identity: { identity: Record<string, unknown> | null; userId: string | null };
     nextRow?: Record<string, unknown>;
     operation: "delete" | "insert" | "read" | "update";
@@ -66,8 +67,16 @@ const optionalObject = (args: Record<string, unknown>, key: string): Record<stri
 
 /** Validate the op's arguments into the explainer's input; `functionPath` is returned beside it. */
 const parseExplainAccessArgs = (raw: Record<string, unknown>): { functionPath: string; input: ExplainAccessRequest } => {
-    // Rows may carry a bigint, a Date or bytes, which reach the worker wire-encoded.
-    const args = decodeWire(raw) as Record<string, unknown>;
+    let args: Record<string, unknown>;
+
+    // Rows may carry a bigint, a Date or bytes, which reach the worker wire-encoded. A malformed
+    // tag or over-deep nesting is the caller's input to fix, not a worker fault.
+    try {
+        args = decodeWire(raw) as Record<string, unknown>;
+    } catch {
+        throw badRequest("the arguments are not valid wire-encoded values");
+    }
+
     const functionPath = requiredString(args, "functionPath");
     const table = requiredString(args, "table");
     const operation = requiredString(args, "operation");
@@ -84,14 +93,27 @@ const parseExplainAccessArgs = (raw: Record<string, unknown>): { functionPath: s
 
     const row = optionalObject(args, "row");
     const nextRow = optionalObject(args, "nextRow");
+    const claims = optionalObject(args, "identity");
+    // The anonymous caller when no userId is given: the admin request carries no caller of its own
+    // to fall back on. A request never carries claims without a user, so roles in them would grant
+    // what no anonymous request can get.
+    // eslint-disable-next-line unicorn/no-null -- null is the explainer's anonymous caller
+    const caller = typeof userId === "string" && userId !== "" ? userId : null;
+
+    if (caller === null && claims !== undefined) {
+        throw badRequest("`identity` claims need a `userId`: the anonymous caller has none");
+    }
+
+    // eslint-disable-next-line unicorn/no-null -- null is the absent claims, as on a request
+    const identity = claims ?? null;
 
     return {
         functionPath,
         input: {
-            // The anonymous caller when no userId is given: the admin request carries no
-            // caller of its own to fall back on.
-            // eslint-disable-next-line unicorn/no-null -- null is the explainer's anonymous caller and absent claims
-            identity: { identity: optionalObject(args, "identity") ?? null, userId: typeof userId === "string" ? userId : null },
+            // Every request's ctx carries auth, so a policy may read ctx.auth directly; nothing
+            // else an upstream middleware adds is available here.
+            ctx: { auth: { getIdentity: () => Promise.resolve(identity), userId: caller } },
+            identity: { identity, userId: caller },
             operation: operation as ExplainAccessRequest["operation"],
             table,
             ...(row === undefined ? {} : { row }),

@@ -49,7 +49,7 @@ const FUNCTION_PATH_INPUT_SCHEMA: ToolInputSchema = {
 const EXPLAIN_ACCESS_INPUT_SCHEMA: ToolInputSchema = {
     properties: {
         functionPath: { description: 'The procedure whose .use(rls(...)) steps decide, e.g. "messages:list"', type: "string" },
-        identity: { description: "The caller's identity claims; a roles (or role) claim sets auth.roles. Omit for none.", type: "object" },
+        identity: { description: "The caller's identity claims; a roles (or role) claim sets auth.roles. Needs userId. Omit for none.", type: "object" },
         nextRow: { description: "For update: the row after the write, checked as WITH CHECK.", type: "object" },
         operation: { description: "One of: read, insert, update, delete.", enum: ["read", "insert", "update", "delete"], type: "string" },
         row: {

@@ -389,8 +389,10 @@ The same answer is reachable without writing code, from a running app:
 
 All three call the admin-gated `__lunora_admin__:explainAccess` op, which the
 worker answers from the procedure's own policies with `explainProcedureAccess`.
-It runs no procedure and reads no stored row. It has no procedure `ctx`, so a
-policy that reads a value an upstream middleware sets sees it as absent.
+It runs no procedure and reads no stored row. Its procedure `ctx` holds only
+`ctx.auth` for the named caller, so a policy that reads a value an upstream
+middleware sets sees it as absent. Identity claims need a user id: the
+anonymous caller has none.
 
 ## See also
 
