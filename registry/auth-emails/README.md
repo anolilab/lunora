@@ -68,6 +68,11 @@ sendResetPassword: async ({ url, user }, request) => {
 },
 ```
 
+That styles the verification and reset mail. The `auth-magic-link` and `auth-otp`
+items build their own template, so make the same swap in `lunora/auth/magic-link.ts`
+(`const { magicLink: email } = createStyledAuthEmails({ product: "Acme" })`) and
+`lunora/auth/otp.ts` (`const { otp: email } = …`) to style those too.
+
 `render` returns both halves, and `sendAuthEmail` passes both through to
 `@lunora/mail` — so the message degrades to the plain-text body in a client that
 refuses HTML. The template carries the JSX, so the module that calls it can stay

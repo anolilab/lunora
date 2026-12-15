@@ -108,6 +108,21 @@ as `<AuthUIProvider>` does; the cards read their strings once, in `setup()`.
 `"de_DE"` and `"de-DE"` are equivalent. Messages that better-auth sends from the server,
 such as a rejected password, are shown as the server sends them and are not translated.
 
+The mail these screens trigger (verification, reset, magic link, one-time code) is written in
+the language of the request's `Accept-Language` header, which the browser sets, not in
+`locale`. When your app picks the language itself, send it with the auth client's requests in
+`lunora/auth-ui/client.ts`, so the mail matches the screens:
+
+```ts
+export const authClient = createLunoraAuthClient(createAuthClient, {
+    fetchOptions: {
+        onRequest: (context) => {
+            context.headers.set("accept-language", currentLocale());
+        },
+    },
+});
+```
+
 `onSessionChange` matters more than it looks. A same-origin cookie sign-in
 changes no token, so `useAuth` has nothing to react to. Wire this to whatever
 re-resolves your identity and the rest of the app follows the sign-in.
@@ -359,8 +374,11 @@ const { html, subject, text } = await emails.resetPassword.render({ url }, { loc
 
 `localizations` adds a language or rewords a string, as the provider's prop does.
 The strings live in `@lunora/mail`, whose plain-text `createAuthEmails()` the
-base `auth` item already uses, so swapping one call for the other is the whole
-change.
+base `auth` item already uses, so swapping one call for the other styles the
+verification and reset mail. The `auth-magic-link` and `auth-otp` items build their
+own template in `lunora/auth/magic-link.ts` and `lunora/auth/otp.ts`; make the same
+swap there (`const { magicLink: email } = createStyledAuthEmails({ product: "Acme" })`)
+to style those too.
 
 They are a separate item rather than part of the screens because they pull in
 `react` + `@react-email/render` server-side, which an app happy with the base
