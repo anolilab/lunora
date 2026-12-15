@@ -387,6 +387,58 @@ describe(createEvents, () => {
         expect(scheduler.calls).toStrictEqual([]);
     });
 
+    it("refuses an over-deep payload before copying a graph that reaches one node by several paths", async () => {
+        expect.assertions(3);
+
+        let reads = 0;
+        // Each level offers its child twice, so a copy that expanded the graph would read 2^levels fields.
+        const shared = (levels: number): unknown => {
+            if (levels === 0) {
+                return "leaf";
+            }
+
+            const child = shared(levels - 1);
+
+            return {
+                get left(): unknown {
+                    reads += 1;
+
+                    if (reads > 10_000) {
+                        throw new Error("expanded");
+                    }
+
+                    return child;
+                },
+                get right(): unknown {
+                    reads += 1;
+
+                    return child;
+                },
+            };
+        };
+        const scheduler = recordingScheduler();
+        const failure = createEvents(defineEvents({ anything: v.any() }), { anything: ["audit:record"] }, scheduler)
+            .emit("anything", shared(100))
+            .catch((error: unknown) => error);
+
+        await expect(failure).resolves.toMatchObject({ code: "INVALID_INPUT", message: expect.stringMatching(/64-level limit/u) as unknown });
+        // Both fields of each level on the way down: linear in the limit, not exponential.
+        expect(reads).toBeLessThanOrEqual(2 * 64);
+        expect(scheduler.calls).toStrictEqual([]);
+    });
+
+    it("carries a payload nested to the deepest level the scheduler's record allows", async () => {
+        expect.assertions(1);
+
+        const nest = (levels: number): unknown => (levels === 0 ? "leaf" : { next: nest(levels - 1) });
+        const scheduler = recordingScheduler();
+
+        // The record wraps the payload one level, and a value at level 64 is the codec's deepest.
+        await createEvents(defineEvents({ anything: v.any() }), { anything: ["audit:record"] }, scheduler).emit("anything", nest(63));
+
+        expect(scheduler.calls).toHaveLength(1);
+    });
+
     it("refuses a class instance instead of handing listeners a plain copy of it", async () => {
         expect.assertions(2);
 

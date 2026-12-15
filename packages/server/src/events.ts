@@ -56,7 +56,7 @@ import type { Infer, InferInput, Validator } from "@lunora/values";
 import { isStandardSchema } from "@lunora/values";
 import { decodeWire, encodeWire } from "@lunora/wire";
 
-import { classifyNode, nativeHref, nativeMapEntries, nativeSetValues, nativeTime, nativeViewBytes } from "../../../shared/classify-node";
+import { classifyNode, nativeHref, nativeMapEntries, nativeSetValues, nativeTime, nativeViewBytes, WIRE_MAX_DEPTH } from "../../../shared/classify-node";
 import { admitSensitiveArgs, validateArgs } from "./functions";
 import type { ActionCtx as ActionContext, RegisteredInternalAction } from "./types";
 
@@ -174,10 +174,10 @@ const copyView = (view: object): ArrayBufferView => {
 };
 
 /** Defines each own enumerable field of `source` on `target` as a carried copy; defined, so a `__proto__` field stays a field. */
-const copyFields = <Target extends object>(source: object, target: Target): Target => {
+const copyFields = <Target extends object>(source: object, target: Target, depth: number): Target => {
     for (const [key, item] of Object.entries(source)) {
         // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: a field's value is copied by the same walk
-        Object.defineProperty(target, key, { configurable: true, enumerable: true, value: carriedCopy(item), writable: true });
+        Object.defineProperty(target, key, { configurable: true, enumerable: true, value: carriedCopy(item, depth + 1), writable: true });
     }
 
     return target;
@@ -189,8 +189,16 @@ const copyFields = <Target extends object>(source: object, target: Target): Targ
  * cannot answer one thing to the check and another to the encoder. A Date, URL or bytes is
  * copied too, so a validator that edits its input in place cannot reach the caller's value; a
  * class instance the codec refuses is passed through for the codec to refuse.
+ *
+ * `depth` is the level the codec would encode `value` at, and it counts no faster than the
+ * codec's own, so the copy refuses only what the codec would. Refused here, before the walk
+ * expands an object graph that reaches one node by several paths.
  */
-const carriedCopy = (value: unknown): unknown => {
+const carriedCopy = (value: unknown, depth: number): unknown => {
+    if (depth > WIRE_MAX_DEPTH) {
+        throw new RangeError(`value nesting exceeds the ${String(WIRE_MAX_DEPTH)}-level limit`);
+    }
+
     if (typeof value === "function" || typeof value === "symbol") {
         throw new TypeError("a function or symbol is dropped on the way to the job");
     }
@@ -203,7 +211,7 @@ const carriedCopy = (value: unknown): unknown => {
     switch (classifyNode(value)) {
         case "array": {
             // `map` keeps a hole a hole, which the JSON hop then turns into the null the listener sees.
-            return (value as unknown[]).map((item: unknown) => carriedCopy(item));
+            return (value as unknown[]).map((item: unknown) => carriedCopy(item, depth + 1));
         }
         case "builtin-array-buffer": {
             // The outer constructor copies the bytes the inner view reads.
@@ -225,21 +233,21 @@ const carriedCopy = (value: unknown): unknown => {
                 message: { configurable: true, value: message, writable: true },
                 name: { configurable: true, value: name, writable: true },
             });
-            copyFields(error, copy);
+            copyFields(error, copy, depth);
 
             const { cause } = error;
 
             if (cause !== undefined) {
-                Object.defineProperty(copy, "cause", { value: carriedCopy(cause) });
+                Object.defineProperty(copy, "cause", { value: carriedCopy(cause, depth + 1) });
             }
 
             return copy;
         }
         case "builtin-map": {
-            return new Map(nativeMapEntries(value).map(([key, item]) => [carriedCopy(key), carriedCopy(item)]));
+            return new Map(nativeMapEntries(value).map(([key, item]) => [carriedCopy(key, depth + 1), carriedCopy(item, depth + 1)]));
         }
         case "builtin-set": {
-            return new Set(nativeSetValues(value).map((item) => carriedCopy(item)));
+            return new Set(nativeSetValues(value).map((item) => carriedCopy(item, depth + 1)));
         }
         case "builtin-url": {
             return new URL(nativeHref(value));
@@ -248,7 +256,7 @@ const carriedCopy = (value: unknown): unknown => {
             return copyView(value);
         }
         case "plain": {
-            return copyFields(value, {});
+            return copyFields(value, {}, depth);
         }
         default: {
             return value;
@@ -343,7 +351,8 @@ const createEvents = <Catalog extends Readonly<Record<string, EventDefinition>>>
             let wire: string;
 
             try {
-                carried = carriedCopy(payload);
+                // Depth 1: the codec encodes the payload inside the `{ payload }` record.
+                carried = carriedCopy(payload, 1);
                 wire = JSON.stringify(encodeWire({ payload: carried }));
             } catch (error) {
                 throw new LunoraError(
@@ -357,7 +366,7 @@ const createEvents = <Catalog extends Readonly<Record<string, EventDefinition>>>
             // as given is checked before the codec drops a field holding `undefined`, and so is
             // the copy after the JSON hop, so a payload the listener would refuse fails the emit,
             // not every attempt after a commit.
-            validateArgs({ payload: definition.payload }, { payload: carriedCopy(carried) });
+            validateArgs({ payload: definition.payload }, { payload: carriedCopy(carried, 1) });
             validateArgs({ payload: definition.payload }, decodeWire(JSON.parse(wire) as unknown) as Record<string, unknown>);
 
             const { payload: snapshot } = decodeWire(JSON.parse(wire) as unknown) as { payload: unknown };
