@@ -461,6 +461,8 @@ module Lunora
       # Per query, its last paced re-subscribe frame and whether claiming it lifted a freeze, so a
       # frame queued behind an owed whisper leave keeps the freeze until it goes out; see +write_frame+.
       @paced_resends = {}
+      # Paced re-subscribe frames another thread's drain has queued, until their pump sees its send return.
+      @queued_replays = {}.compare_by_identity
       # Ids whose paced re-subscribe waits behind an owed whisper leave, not yet handed to the socket.
       @unsent_replays = Set.new
       # Per client: the thread-local count +refusal_callbacks+ reads.
@@ -1191,6 +1193,7 @@ module Lunora
       @resubscribe_queue = []
       @resubscribe_slots.clear
       @paced_resends.clear
+      @queued_replays.clear
       @unsent_replays.clear
     end
 
@@ -1269,7 +1272,9 @@ module Lunora
             sender.call(frame)
           rescue Exception => e # rubocop:disable Lint/RescueException -- an interrupt restores the replay too, then is re-raised
             @mutex.synchronize do
-              restore_unsent_resubscribe(id, entry, was_poisoned, generation)
+              # Unless the interrupt landed once another thread's drain had queued the replay: sending
+              # or restoring it is that drain's job, and its freeze holds until then.
+              restore_unsent_resubscribe(id, entry, was_poisoned, generation) unless @queued_replays.delete(frame)
               stop_resubscribe_pump(generation)
               pumping = false
             end
@@ -1282,7 +1287,10 @@ module Lunora
           # The frame went out with the lock released, so an unsubscribe on another
           # thread may have reached the socket first; follow it with another, or the
           # server keeps a subscription this client no longer holds.
-          next if @mutex.synchronize { @subscriptions[id].equal?(entry) }
+          next if @mutex.synchronize do
+            @queued_replays.delete(frame)
+            @subscriptions[id].equal?(entry)
+          end
 
           begin
             sender.call(Lunora.build_unsubscribe_frame(id))
@@ -1780,6 +1788,8 @@ module Lunora
 
         attachment.queued << frame
         hold_freeze(frame)
+        # Recorded with the hand-off, for +pump_resubscribes+ to tell from an interrupt landing after it.
+        @queued_replays[frame] = true if paced_resend(frame)
         return [:queued, nil]
       end
       unsubscribe = @owed_unsubscribes.shift&.last if @attach_generation == attachment.generation

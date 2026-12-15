@@ -1274,6 +1274,50 @@ class TestSocketSession < Minitest::Test
     assert_equal [["new"]], seen, "the replay's answer is applied"
   end
 
+  # An interrupt landing after another drain has queued a replay leaves the replay to that drain: its
+  # query stays frozen until it goes out, and it goes out once.
+  def test_an_interrupt_after_a_replay_is_queued_leaves_it_to_the_drain
+    written = []
+    seen = []
+    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
+    resend = false
+    armed = false
+    id = nil
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(lambda do |frame|
+      written << frame
+      next unless resend && frame == Lunora.build_unsubscribe_frame("gone")
+
+      resend = false
+      armed = true
+      assert_raises(interrupted) { client.resend_subscriptions }
+      # The old stream, handled before the drain sends the replay.
+      client.handle_frame(JSON.generate({ "cursor" => 9, "data" => ["old"], "id" => id, "type" => "data" }))
+    end)
+    client.subscribe("messages:list", {}, ->(value) { seen << value })
+    id = client.instance_variable_get(:@subscriptions).keys.first
+    client.handle_frame(JSON.generate({ "cursor" => 5, "data" => ["seed"], "id" => id, "type" => "data" }))
+    client.instance_variable_get(:@owed_unsubscribes)["gone"] = Lunora.build_unsubscribe_frame("gone")
+    deadline = client.next_subscription_retry_at
+    interrupt_after(client, :hold_freeze, interrupted, lambda { |_|
+      next false unless armed
+
+      armed = false
+      true
+    })
+    seen.clear
+    written.clear
+    resend = true
+
+    client.retry_due_subscriptions(deadline)
+    client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
+
+    replays = written.select { |frame| frame["type"] == "subscribe" }
+    assert_equal 1, replays.size, "the queued replay goes out once"
+    assert_equal 5, replays.first["query"]["sinceSeq"]
+    assert_empty seen, "the old stream's frame does not move the held query"
+  end
+
   def test_an_owed_unsubscribe_goes_out_at_its_retry_deadline_on_an_idle_socket
     written = []
     client = Lunora::Client.new("https://app.example")
