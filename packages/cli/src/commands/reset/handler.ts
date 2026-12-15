@@ -80,14 +80,24 @@ const runResetCommand = async (options: ResetCommandOptions): Promise<ResetComma
         targets.push(join(cwd, ".lunora-cache"));
     }
 
-    const live = readLiveDevServerState(cwd);
-
     // A running server keeps the databases open: it goes on serving their rows after they are unlinked, and what it
     // writes from then on is lost when it stops. Checked before anything is deleted, so a refusal leaves no half reset.
-    if (live !== undefined) {
+    const refuseWhileLive = (): ResetCommandResult | undefined => {
+        const live = readLiveDevServerState(cwd);
+
+        if (live === undefined) {
+            return undefined;
+        }
+
         options.logger.error(`reset: lunora dev (pid ${String(live.pid)}) is running for this project; stop it, then run lunora reset again`);
 
         return { code: EXIT_CODE.USAGE, removed: [] };
+    };
+
+    const liveBefore = refuseWhileLive();
+
+    if (liveBefore !== undefined) {
+        return liveBefore;
     }
 
     if (!options.yes) {
@@ -110,6 +120,13 @@ const runResetCommand = async (options: ResetCommandOptions): Promise<ResetComma
             options.logger.info("reset: aborted");
 
             return { code: EXIT_CODE.CANCELLED, removed: [] };
+        }
+
+        // Again after the prompt: a server started while it waited holds the databases just the same.
+        const liveAfter = refuseWhileLive();
+
+        if (liveAfter !== undefined) {
+            return liveAfter;
         }
     }
 
