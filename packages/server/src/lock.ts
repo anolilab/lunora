@@ -81,8 +81,8 @@ interface LockRunOptions {
     /**
      * How long (ms) the lease holds before another caller may take it over, and
      * the default for {@link LockLease.extend}. A crashed holder blocks the key
-     * until its stored expiry: `ttlMs` from the start, or from its last extend,
-     * with that extend's own `ttlMs` when it passed one. Past it a second caller
+     * until its stored expiry: `ttlMs` from the start, or from its last extend
+     * with that extend's own `ttlMs`, which may be shorter. Past it a second caller
      * can run alongside, so `work` that may run longer must call
      * {@link LockLease.extend} before each TTL runs out. Defaults to one minute.
      */
@@ -300,6 +300,13 @@ const createLease = (
         // a lease that is being released.
         if (!applied || settled() || expiresAt <= Date.now() || next <= Date.now()) {
             lost = true;
+
+            // A late write that did land left the row looking live until `next`, so the next
+            // caller would skip while this holder stops. Put back the expiry it replaced, which has
+            // passed, so the key frees now. After `work` settled, the release deletes the row.
+            if (applied && !settled()) {
+                await context.db.patchIf(LOCK_TABLE, held.id, { patch: { expiresAt }, where: { expiresAt: next } }).catch(() => undefined);
+            }
 
             return false;
         }

@@ -688,11 +688,11 @@ Creates a non-blocking mutual-exclusion lock for actions. Merge `lock.extension`
 
 **Default:** `ttlMs` 60000 (one minute)
 
-`work` receives the lease: `lease.extend(ttlMs?)` pushes its expiry forward and resolves
-`false` once this run has lost the lease, so long work can stop instead of overlapping the
-next holder. The lease is released when `work` settles, and a holder that crashed blocks the key
-until its current expiry: `ttlMs` after the run started or after its last extend, unless that
-extend passed a longer `ttlMs`. The table is shard-local, so the lock is per shard, and `.public()`, so
+`work` receives the lease: `lease.extend(ttlMs?)` sets its expiry to `ttlMs` from now (default:
+the run's `ttlMs`, so a shorter value brings it closer) and resolves `false` once this run has
+lost the lease, so long work can stop instead of overlapping the next holder. The lease is
+released when `work` settles, and a holder that crashed blocks the key until its current expiry:
+the run's `ttlMs` after it started, or the last extend's `ttlMs` after that extend. The table is shard-local, so the lock is per shard, and `.public()`, so
 `run` works on an `.rls("required")` schema with no policy. Details in
 [Running one at a time](/docs/concepts/actions#running-one-at-a-time).
 

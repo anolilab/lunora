@@ -539,14 +539,15 @@ describe("lease.extend", () => {
         const lease = await holder.entered;
         // Its row was replaced while this holder still thinks it is live: a takeover by a caller
         // whose clock runs ahead. Only the row id tells the two leases apart.
-        const [own] = (await context.leases()) as [{ _id: string }];
+        const [own] = (await context.leases()) as [{ _id: string; expiresAt: number }];
 
         await context.db.delete(LOCK_TABLE, own._id as never);
 
-        const successorId = await context.db.insert(LOCK_TABLE, { expiresAt: Date.now() + 500, key: "reindex" });
+        // The same expiry as its own row, so only the id can keep the extend off the successor.
+        const successorId = await context.db.insert(LOCK_TABLE, { expiresAt: own.expiresAt, key: "reindex" });
 
         await expect(lease.extend(60_000)).resolves.toBe(false);
-        await expect(context.leases()).resolves.toMatchObject([{ _id: successorId, expiresAt: Date.now() + 500 }]);
+        await expect(context.leases()).resolves.toMatchObject([{ _id: successorId, expiresAt: own.expiresAt }]);
 
         holder.release();
 
@@ -584,7 +585,7 @@ describe("lease.extend", () => {
     });
 
     it("answers false when its write lands after the old expiry", async () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         const context = createActionContext();
         // The write lands after the expiry it replaces: a takeover may have read the row as
@@ -608,6 +609,8 @@ describe("lease.extend", () => {
         vi.setSystemTime(1_000_000 + 900);
 
         await expect(lease.extend(5000)).resolves.toBe(false);
+        // The renewal it reported as failed is undone, so the next caller is not locked out.
+        await expect(context.leases()).resolves.toMatchObject([{ expiresAt: 1_000_000 + 1000 }]);
 
         holder.release();
         await holder.result;
