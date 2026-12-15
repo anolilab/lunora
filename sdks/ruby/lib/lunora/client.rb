@@ -2211,11 +2211,12 @@ module Lunora
     end
 
     # Owe +topic+'s leave again when its write unwound past +send_whisper_membership+'s rescue (an
-    # Interrupt, a Thread#raise), which then never recorded it: unless the socket was replaced, a
-    # listener joined the topic since, or another writer has sent its membership frame.
+    # Interrupt, a Thread#raise), which then never recorded it: unless the socket was replaced or
+    # another writer has sent its membership frame. Owed even when a listener joined the topic since:
+    # that join deferred to the unwound writer, and the owed entry's writer sends it instead.
     def reowe_unsent_leave(topic, state, generation)
       @mutex.synchronize do
-        next unless @attach_generation == generation && !@whispers.key?(topic)
+        next unless @attach_generation == generation
 
         current = @whisper_memberships[topic]
         # The unwound writer has released the topic, dropping the record its unknown state left.
