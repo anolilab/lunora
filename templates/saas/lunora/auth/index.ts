@@ -274,9 +274,9 @@ export const authOptions = (env: AuthEnv): LunoraAuthOptions => {
             enabled: true,
             requireEmailVerification: true,
             sendResetPassword: async ({ url, user }, request) => {
-                const { subject, text } = await authEmails.resetPassword.render({ url }, { locale: emailLocale(request?.headers) });
+                const { html, subject, text } = await authEmails.resetPassword.render({ url }, { locale: emailLocale(request?.headers) });
 
-                await sendAuthEmail(env, { subject, text, to: user.email });
+                await sendAuthEmail(env, { html, subject, text, to: user.email });
             },
         },
         emailVerification: {
@@ -284,9 +284,9 @@ export const authOptions = (env: AuthEnv): LunoraAuthOptions => {
             // following the link would otherwise leave the user signed out.
             autoSignInAfterVerification: true,
             sendVerificationEmail: async ({ url, user }, request) => {
-                const { subject, text } = await authEmails.verifyEmail.render({ url }, { locale: emailLocale(request?.headers) });
+                const { html, subject, text } = await authEmails.verifyEmail.render({ url }, { locale: emailLocale(request?.headers) });
 
-                await sendAuthEmail(env, { subject, text, to: user.email });
+                await sendAuthEmail(env, { html, subject, text, to: user.email });
             },
         },
         // Publishes which plugins and social providers you enabled at

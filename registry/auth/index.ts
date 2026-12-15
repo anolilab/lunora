@@ -144,16 +144,16 @@ export const buildAuth = (env: AuthEnv): LunoraAuth =>
             enabled: true,
             requireEmailVerification: true,
             sendResetPassword: async ({ url, user }, request) => {
-                const { subject, text } = await authEmails.resetPassword.render({ url }, { locale: emailLocale(request?.headers) });
+                const { html, subject, text } = await authEmails.resetPassword.render({ url }, { locale: emailLocale(request?.headers) });
 
-                await sendAuthEmail(env, { subject, text, to: user.email });
+                await sendAuthEmail(env, { html, subject, text, to: user.email });
             },
         },
         emailVerification: {
             sendVerificationEmail: async ({ url, user }, request) => {
-                const { subject, text } = await authEmails.verifyEmail.render({ url }, { locale: emailLocale(request?.headers) });
+                const { html, subject, text } = await authEmails.verifyEmail.render({ url }, { locale: emailLocale(request?.headers) });
 
-                await sendAuthEmail(env, { subject, text, to: user.email });
+                await sendAuthEmail(env, { html, subject, text, to: user.email });
             },
         },
         // Publishes which plugins and social providers you enabled at

@@ -9,7 +9,7 @@
  */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { runCodegen } from "@lunora/codegen";
@@ -461,6 +461,29 @@ describe("shipped registry items", () => {
             .filter((field) => field.length > 0);
 
         expect(passed?.filter((field) => !new RegExp(String.raw`\b${field}\??:`, "u").test(signature))).toStrictEqual([]);
+    });
+
+    it("auth mail call sites pass the rendered html through, so the styled swap is an import change", () => {
+        expect.assertions(2);
+
+        // The `auth-emails` item documents swapping `createAuthEmails()` for
+        // `createStyledAuthEmails()` as the whole change. A call site that keeps only
+        // `{ subject, text }` from `render()` would silently send the plain-text mail.
+        const callSites = [
+            join(registryRoot, "auth", "index.ts"),
+            join(registryRoot, "auth-magic-link", "magic-link.ts"),
+            join(registryRoot, "auth-otp", "otp.ts"),
+            join(registryRoot, "..", "templates", "saas", "lunora", "auth", "index.ts"),
+        ];
+        const renders = callSites.flatMap((path) =>
+            [...readFileSync(path, "utf8").matchAll(/const \{(?<fields>[^}]*)\} = await [\w.]+\.render\(/gu)].map((match) => {
+                return { fields: match.groups?.["fields"] ?? "", site: `${relative(registryRoot, path)}: ${match[0]}` };
+            }),
+        );
+
+        // Guard the guard: a pattern that stops matching would pass by finding nothing.
+        expect(renders).toHaveLength(6);
+        expect(renders.filter(({ fields }) => !/\bhtml\b/u.test(fields)).map(({ site }) => site)).toStrictEqual([]);
     });
 
     it("`list` reads the catalog and reports every item", async () => {

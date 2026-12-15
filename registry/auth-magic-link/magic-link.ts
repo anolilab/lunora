@@ -109,8 +109,8 @@ const { magicLink: email } = createAuthEmails();
 export const magicLinkPlugin = (env: MagicLinkEnv): ReturnType<typeof magicLink> =>
     magicLink({
         sendMagicLink: async ({ email: to, url }: { email: string; url: string }, ctx?: { headers?: Headers }): Promise<void> => {
-            const { subject, text } = await email.render({ url }, { locale: negotiateLocale(ctx?.headers?.get("accept-language"), email.locales) });
+            const { html, subject, text } = await email.render({ url }, { locale: negotiateLocale(ctx?.headers?.get("accept-language"), email.locales) });
 
-            await sendPluginEmail(env, { subject, text, to });
+            await sendPluginEmail(env, { html, subject, text, to });
         },
     });
