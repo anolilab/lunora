@@ -27,6 +27,7 @@ import { writePulledSnapshot } from "../../util/pulled-snapshot";
 import { resolveProductionWorkerUrl, resolveWorkerUrl } from "../../util/resolve-target";
 import guardCleanup from "../../util/termination-guard";
 import { runExportCommand } from "./export";
+import type { ImportCommandData } from "./import";
 import { runImportCommand } from "./import";
 import type { StreamingFetchLike } from "./shared";
 
@@ -56,6 +57,8 @@ interface PullCommandOptions {
 interface PullCommandData {
     dryRun: boolean;
     from: string;
+    /** Per pulled table, the local rows replacing them adds, overwrites and deletes. */
+    plan?: NonNullable<ImportCommandData["summary"]["plan"]>;
     rows: number;
     source: string;
     target: string;
@@ -220,7 +223,15 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
             return { code: imported.code, error: imported.error ?? "pull: writing the local dev server failed" };
         }
 
-        const data: PullCommandData = { dryRun: options.dryRun === true, from, rows: exported.rows, source: source.baseUrl, target };
+        const plan = imported.data?.summary.plan;
+        const data: PullCommandData = {
+            dryRun: options.dryRun === true,
+            from,
+            ...(plan === undefined ? {} : { plan }),
+            rows: exported.rows,
+            source: source.baseUrl,
+            target,
+        };
 
         if (options.dryRun !== true) {
             writePulledSnapshot(cwd, { from, pulledAt: new Date().toISOString(), rows: exported.rows, source: source.baseUrl });

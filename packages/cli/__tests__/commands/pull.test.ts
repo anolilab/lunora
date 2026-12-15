@@ -383,6 +383,18 @@ describe("lunora pull", () => {
         expect(left).toStrictEqual([]);
     });
 
+    it("reports the per-table plan in its result, so a --format json dry run shows what would change", async () => {
+        expect.assertions(1);
+
+        link(cwd, { workerUrl: DEPLOYED });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { logger } = capture();
+        const result = await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, format: "json", from: "production", logger });
+
+        expect(result.data?.plan).toMatchObject([{ add: 1, delete: 1, matched: 1, table: "users" }]);
+    });
+
     it("lunora reset drops the snapshot record with the rows it describes", async () => {
         expect.assertions(1);
 
