@@ -12,10 +12,13 @@
 import { decodeWire, encodeWire, isPlainObject } from "@lunora/wire";
 
 import { LunoraError } from "./errors";
+import type { IdentityContractLike } from "./identity-resolvers";
 
 const EXPLAIN_ACCESS_OP = "__lunora_admin__:explainAccess";
 
-const OPERATIONS = new Set(["delete", "insert", "read", "update"]);
+// `restore` is `ctx.db.restore`: gated by the update policies on the current row only, as the
+// writer owns the soft-delete marker it clears and takes no post-image check.
+const OPERATIONS = new Set(["delete", "insert", "read", "restore", "update"]);
 
 /** What `fn.rls.explain` accepts: the server's procedure-explain input, as this op fills it in. */
 interface ExplainAccessRequest {
@@ -39,6 +42,15 @@ interface ExplainAccessRpcDeps {
     assertAdmin: (request: Request) => void;
     /** The registered function at `functionPath`, loaded when the registry is lazy. */
     getFunction: (functionPath: string) => ExplainableFunction | Promise<ExplainableFunction | undefined> | undefined;
+
+    /**
+     * The app's `defineIdentity(...)` contract. A request whose identity fails it never reaches a
+     * policy as that caller, so the op refuses to explain one.
+     */
+    identityContract?: IdentityContractLike;
+
+    /** The schema's table names; absent when the worker was not given them, and then not checked. */
+    knownTables?: () => ReadonlyArray<string>;
 
     /**
      * Codegen's list of the tables an `.rls("required")` schema protects (every table not `.public()`).
@@ -80,7 +92,11 @@ const optionalObject = (args: Record<string, unknown>, key: string): Record<stri
  */
 const assertWriteRows = (operation: string, row: Record<string, unknown> | undefined, nextRow: Record<string, unknown> | undefined): void => {
     if (operation !== "read" && row === undefined) {
-        throw badRequest(`\`row\` is required for ${operation}: the ${operation === "insert" ? "inserted" : "current"} row the policies judge`);
+        throw badRequest(
+            operation === "insert"
+                ? "`row` is required for insert: the document the request inserts (a request judges the stored row too, once defaults fill it in)"
+                : `\`row\` is required for ${operation}: the current row the policies judge`,
+        );
     }
 
     if (operation === "update" && nextRow === undefined) {
@@ -105,7 +121,7 @@ const parseExplainAccessArgs = (raw: Record<string, unknown>): { functionPath: s
     const operation = requiredString(args, "operation");
 
     if (!OPERATIONS.has(operation)) {
-        throw badRequest("`operation` must be one of read, insert, update, delete");
+        throw badRequest("`operation` must be one of read, insert, update, delete, restore");
     }
 
     const { userId } = args;
@@ -130,8 +146,11 @@ const parseExplainAccessArgs = (raw: Record<string, unknown>): { functionPath: s
         throw badRequest("`identity` claims need a `userId`: the anonymous caller has none");
     }
 
+    // As the worker forwards a request's identity: `userId` is the caller's only id, never a claim, and
+    // no claims left is null.
+    const rest = Object.fromEntries(Object.entries(claims ?? {}).filter(([key]) => key !== "userId"));
     // eslint-disable-next-line unicorn/no-null -- null is the absent claims, as on a request
-    const identity = claims ?? null;
+    const identity = Object.keys(rest).length > 0 ? rest : null;
 
     return {
         functionPath,
@@ -140,10 +159,10 @@ const parseExplainAccessArgs = (raw: Record<string, unknown>): { functionPath: s
             // else an upstream middleware adds is available here.
             ctx: { auth: { getIdentity: () => Promise.resolve(identity), userId: caller } },
             identity: { identity, userId: caller },
-            operation: operation as ExplainAccessRequest["operation"],
+            operation: operation === "restore" ? "update" : (operation as ExplainAccessRequest["operation"]),
             table,
             ...(row === undefined ? {} : { row }),
-            ...(nextRow === undefined ? {} : { nextRow }),
+            ...(nextRow === undefined || operation === "restore" ? {} : { nextRow }),
         },
     };
 };
@@ -159,6 +178,21 @@ const buildExplainAccess =
 
         if (functionPath.startsWith("__lunora_")) {
             throw badRequest("cannot explain a reserved function");
+        }
+
+        // A table the schema lacks has no policy, so every step would allow what the store refuses.
+        if (deps.knownTables !== undefined && !deps.knownTables().includes(input.table)) {
+            throw badRequest(`table "${input.table}" is not in the schema`);
+        }
+
+        if (deps.identityContract !== undefined && input.identity.userId !== null) {
+            const validation = deps.identityContract.validate({ ...input.identity.identity, userId: input.identity.userId });
+
+            if (!validation.ok) {
+                const outcome = deps.identityContract.onInvalid === "reject" ? "is refused (401)" : "runs as the anonymous caller";
+
+                throw badRequest(`the identity fails the app's defineIdentity contract (${validation.error}), so a request with it ${outcome}`);
+            }
         }
 
         const registered = await deps.getFunction(functionPath);

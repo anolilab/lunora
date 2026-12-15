@@ -4496,7 +4496,16 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     // app's policies would decide.
     const explainAccess = buildExplainAccess({
         assertAdmin: assertAdminAuthorized,
-        getFunction: (functionPath) => (options.loadFunction === undefined ? options.functions?.[functionPath] : options.loadFunction(functionPath)),
+        // Own entries only: an inherited key such as `constructor` names no registered function.
+        getFunction: (functionPath) => {
+            if (options.functions === undefined || !Object.hasOwn(options.functions, functionPath)) {
+                return undefined;
+            }
+
+            return options.loadFunction === undefined ? options.functions[functionPath] : options.loadFunction(functionPath);
+        },
+        identityContract: options.identity,
+        knownTables: options.listSchemaTables,
         rlsProtectedTables: options.rlsProtectedTables,
     });
 
