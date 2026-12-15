@@ -117,8 +117,10 @@ link: the error's own `docsUrl`, or its code's section of the
 [error reference](/docs/errors). The link goes under the fix from Lunora's
 finder or one of your own, or stands alone when no finder has a fix; a fix from
 one of the overlay's built-in finders shows without it. With the overlay's
-`forwardConsole` off, no browser error reaches the overlay, so none gets a
-link. The browser half is a dev-only `index.html` script, so production
+client forwarding off, no browser error reaches the overlay, so none gets a
+link. The deprecated `logClientRuntimeError` takes precedence over
+`forwardConsole`, so set `forwardConsole: false` and remove
+`logClientRuntimeError` (or set it to `false` as well). The browser half is a dev-only `index.html` script, so production
 bundles carry none of it.
 
 Pass an options object to forward overlay configuration, including your own
