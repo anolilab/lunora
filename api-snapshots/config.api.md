@@ -4009,7 +4009,7 @@ const withheldBindings: (config: RemoteOnlyBindings | undefined, hasCredentials:
 ### `wranglerCodegenInputs` (const)
 
 ```ts
-const wranglerCodegenInputs: (projectRoot: string, target?: string) => WranglerCodegenInputs;
+const wranglerCodegenInputs: (projectRoot: string, target?: string, configPath?: string) => WranglerCodegenInputs;
 ```
 
 ### `wranglerDefaultConfig` (const)

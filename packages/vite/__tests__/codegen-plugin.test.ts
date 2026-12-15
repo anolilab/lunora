@@ -150,7 +150,7 @@ describe("codegen-plugin", () => {
             writeFixture(workdir);
 
             const plugin = codegenPlugin({ ...makeOptions(workdir), lazyFunctions: true });
-            (plugin.configResolved as (this: unknown) => void).call(undefined);
+            (plugin.configResolved as (this: unknown, config: { root: string }) => void).call(undefined, { root: workdir });
 
             const generatedDirectory = join(workdir, "lunora", "_generated");
             const functions = readFileSync(join(generatedDirectory, "functions.ts"), "utf8");
@@ -202,7 +202,7 @@ describe("codegen-plugin", () => {
             const plugin = codegenPlugin(makeOptions(workdir));
 
             (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command: "serve" });
-            (plugin.configResolved as (this: unknown) => void).call(undefined);
+            (plugin.configResolved as (this: unknown, config: { root: string }) => void).call(undefined, { root: workdir });
 
             // Vite runs every `configureServer` — the Cloudflare plugin's included —
             // before the first `buildStart`, and that plugin reads the worker entry
@@ -212,6 +212,37 @@ describe("codegen-plugin", () => {
             // cold). Nothing else in the plugin container may observe a cold
             // `_generated/`.
             expect(existsSync(join(workdir, "lunora", "_generated", "api.ts"))).toBe(true);
+        });
+
+        it("reads a named worker config's queues and assets, not the project's own", () => {
+            expect.assertions(1);
+
+            writeFixture(workdir);
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                `{ "name": "app", "queues": { "producers": [{ "binding": "QUEUE_JOBS", "queue": "jobs" }] } }`,
+                "utf8",
+            );
+            mkdirSync(join(workdir, "worker"));
+            writeFileSync(
+                join(workdir, "worker", "wrangler.byo.jsonc"),
+                `{
+                    "name": "app",
+                    "queues": { "producers": [{ "binding": "QUEUE_JOBS", "queue": "jobs-renamed" }] },
+                    "assets": { "binding": "SPA", "directory": "../dist", "not_found_handling": "single-page-application" }
+                }`,
+                "utf8",
+            );
+
+            const plugin = codegenPlugin({ ...makeOptions(workdir), cloudflare: false, wranglerConfigPath: "worker/wrangler.byo.jsonc" });
+
+            vi.mocked(runCodegen).mockClear();
+            (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command: "serve" });
+            (plugin.configResolved as (this: unknown, config: { root: string }) => void).call(undefined, { root: workdir });
+
+            expect(runCodegen).toHaveBeenCalledWith(
+                expect.objectContaining({ spaAssetsBindings: ["SPA"], wranglerQueueProducers: [{ binding: "QUEUE_JOBS", queue: "jobs-renamed" }] }),
+            );
         });
 
         it("serve: LUNORA_CODEGEN=0 writes nothing and registers no codegen watcher", () => {
@@ -225,7 +256,7 @@ describe("codegen-plugin", () => {
             const plugin = codegenPlugin(makeOptions(workdir));
 
             (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command: "serve" });
-            (plugin.configResolved as (this: unknown) => void).call(undefined);
+            (plugin.configResolved as (this: unknown, config: { root: string }) => void).call(undefined, { root: workdir });
             (plugin.buildStart as (this: unknown) => void).call(undefined);
 
             // Both hooks generate now, so both have to honour the dev switch.
@@ -2039,7 +2070,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
             const before = createCalls.mock.calls.length;
 
             (plugin.config as (this: unknown, config: object, env: object) => void).call(undefined, {}, { command: "serve", mode: "development" });
-            (plugin.configResolved as (this: unknown) => void).call(undefined);
+            (plugin.configResolved as (this: unknown, config: { root: string }) => void).call(undefined, { root: workdir });
 
             expect(createCalls).toHaveBeenCalledTimes(before + 1);
 
@@ -2321,7 +2352,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
             };
 
             (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command: "build" });
-            await (plugin.configResolved as (this: unknown) => Promise<void>).call(undefined);
+            await (plugin.configResolved as (this: unknown, config: { root: string }) => Promise<void>).call(undefined, { root: workdir });
 
             const starts = [buildStart.call(contextFor("client")), buildStart.call(contextFor("worker"))].map(async (start) => {
                 await start;
@@ -2372,7 +2403,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
             const plugin = codegenPlugin(makeOptions(workdir), discovery);
 
             (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command: "build" });
-            await (plugin.configResolved as (this: unknown) => Promise<void>).call(undefined);
+            await (plugin.configResolved as (this: unknown, config: { root: string }) => Promise<void>).call(undefined, { root: workdir });
             await (plugin.buildStart as (this: object) => Promise<void>).call({
                 environment: { name: "client" },
                 error: (message: string): never => {

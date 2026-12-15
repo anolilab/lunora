@@ -168,7 +168,9 @@ const reportCodegenFailure = (error: unknown, logger: { error: (message: string)
  * dev. Omit it (build mode) to keep the current log-and-return behaviour.
  */
 const runCodegenSafely = (
-    options: Pick<ResolvedLunoraPluginOptions, "apiSpec" | "lazyFunctions" | "projectRoot" | "schemaDir" | "target">,
+    // `workerConfigPath`: the absolute wrangler config the worker runs when it is not the project's own. Codegen
+    // reads its queue producers and assets from it; reconciliation still writes the project's own file.
+    options: Pick<ResolvedLunoraPluginOptions, "apiSpec" | "lazyFunctions" | "projectRoot" | "schemaDir" | "target"> & { workerConfigPath?: string },
     logger: { error: (message: string) => void; info?: (message: string) => void; warn: (message: string) => void },
     overlay?: OverlayCallbacks,
     project?: Project,
@@ -192,7 +194,7 @@ const runCodegenSafely = (
             project: runProject,
             projectRoot: options.projectRoot,
             target: options.target,
-            ...wranglerCodegenInputs(options.projectRoot),
+            ...wranglerCodegenInputs(options.projectRoot, undefined, options.workerConfigPath),
         });
 
         reconcileWranglerExtras(options.projectRoot, result.cronTriggers, logger);
@@ -414,6 +416,12 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
         );
     };
 
+    // Vite's root, which a relative `configPath` resolves against; `configResolved` sets it before any hook generates.
+    let viteRoot = options.projectRoot;
+    const codegenOptions = (): Parameters<typeof runCodegenSafely>[0] => {
+        return { ...options, workerConfigPath: cloudflareConfigPath(options, viteRoot) };
+    };
+
     // Read once, at construction: the env cannot change under a running server,
     // and both consumers below (the dev-only `buildStart` skip and the watcher
     // registration) must agree on one answer.
@@ -548,7 +556,7 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
     /** The shared codegen run of a `vite build`, primed for this environment's `buildStart`. */
     const primeBuildCodegen = async (): Promise<void> => {
         primedCodegen = await oncePerBuild(options, "codegen", () => {
-            const { blockingMessage, failure, markerFailure, outputDirectory } = runCodegenSafely(options, consoleLogger);
+            const { blockingMessage, failure, markerFailure, outputDirectory } = runCodegenSafely(codegenOptions(), consoleLogger);
 
             // Without the Project: a build has no watcher to hand it to, and the
             // session would otherwise hold it until the next build.
@@ -575,7 +583,8 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
         // A `vite build` resolves the config again for every environment, so the
         // run is shared across those passes (`oncePerBuild`) — they would only
         // regenerate the same project. Synchronous in dev, as described above.
-        configResolved(): Promise<void> | undefined {
+        configResolved(config): Promise<void> | undefined {
+            viteRoot = config.root;
             primedConsumers.clear();
 
             if (command === "build") {
@@ -583,7 +592,7 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
             }
 
             if (!codegenDisabled) {
-                primedCodegen = runCodegenSafely(options, consoleLogger);
+                primedCodegen = runCodegenSafely(codegenOptions(), consoleLogger);
             }
 
             return undefined;
@@ -598,7 +607,8 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
             // shipping against a surface its target cannot serve, CI green the whole
             // way, from a variable someone exported in a shell profile.
             const skipCodegen = command !== "build" && codegenDisabled;
-            const run = takePrimedRun(command === "build" ? this.environment.name : "") ?? (skipCodegen ? {} : runCodegenSafely(options, consoleLogger));
+            const run =
+                takePrimedRun(command === "build" ? this.environment.name : "") ?? (skipCodegen ? {} : runCodegenSafely(codegenOptions(), consoleLogger));
             const { blockingMessage, failure, markerFailure, outputDirectory } = run;
 
             // Every environment of a build starts from the one shared run, so the
@@ -829,7 +839,7 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
                 // diagnostic) is intentionally ignored here: dev stays
                 // log-only (already logged inside runCodegenSafely) —
                 // only `vite build`, in buildStart above, escalates it.
-                const { outputDirectory } = runCodegenSafely(options, serverLogger, overlay, cachedProject);
+                const { outputDirectory } = runCodegenSafely(codegenOptions(), serverLogger, overlay, cachedProject);
 
                 if (outputDirectory === undefined) {
                     // Codegen was skipped or threw. The Project is kept: the only
