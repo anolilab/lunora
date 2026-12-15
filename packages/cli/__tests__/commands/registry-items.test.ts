@@ -541,11 +541,12 @@ describe("shipped registry items", () => {
     });
 
     it.each([
-        ["24.0.0", 0],
-        ["^24.0.0", 0],
+        ["24.0.0", 1],
+        ["^24.0.0", 1],
+        ["23.2.0", 0],
         [">=23.5.0", 0],
         ["^22.0.0", 1],
-    ])("treats an item's range as a minimum for a declared stripe %s", async (range, code) => {
+    ])("checks a declared stripe %s against the whole range payment peers on", async (range, code) => {
         expect.assertions(2);
 
         writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { stripe: range }, name: "demo" }, undefined, 4), "utf8");
@@ -556,6 +557,28 @@ describe("shipped registry items", () => {
 
         expect(result.code).toBe(code);
         expect(lines.join("\n").includes("Update stripe to at least 23.0.0 first")).toBe(code === 1);
+    });
+
+    it.each([
+        ["^1.0.0-alpha.144", "1.0.0-alpha.144", 1],
+        ["^1.0.0-alpha.144", "1.0.0-alpha.145", 0],
+        ["workspace:^1.0.0-alpha.144", "1.0.0-alpha.144", 1],
+        ["workspace:*", "1.0.0-alpha.144", 1],
+        ["^1.0.0-alpha.145", "1.0.0-alpha.144", 0],
+    ])("checks a declared mail %s through the installed %s it keeps, before writing", async (range, installed, code) => {
+        expect.assertions(3);
+
+        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/mail": range }, name: "demo" }, undefined, 4), "utf8");
+        mkdirSync(join(workdir, "node_modules", "@lunora", "mail"), { recursive: true });
+        writeFileSync(join(workdir, "node_modules", "@lunora", "mail", "package.json"), JSON.stringify({ name: "@lunora/mail", version: installed }), "utf8");
+
+        const lines: string[] = [];
+        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["mail"], yes: true });
+
+        expect(result.code).toBe(code);
+        expect(lines.join("\n").includes(`which keeps the installed ${installed}`)).toBe(code === 1);
+        expect(existsSync(join(workdir, "lunora", "mail", "index.ts"))).toBe(code === 0);
     });
 
     it("refuses an app whose catalog pins a mail release without the localized templates, before writing", async () => {

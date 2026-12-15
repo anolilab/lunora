@@ -667,14 +667,14 @@ describe("lunora add", () => {
                 }
             });
 
-            it("compares only the minimum of an item's range: a newer major is accepted, a lower version refused", () => {
+            it("checks an exact pin against an item's whole range: a newer major and a lower version are refused", () => {
                 expect.assertions(3);
 
                 const need = (range: string): never => ({ deps: { stripe: range }, files: [], name: "payment" }) as never;
 
                 writeApp(undefined, { stripe: "24.0.0" });
 
-                expect(() => planFamilySpecifiers([need("^23.0.0")], workdir)).not.toThrow();
+                expect(() => planFamilySpecifiers([need("^23.0.0")], workdir)).toThrow(/pins stripe to 24\.0\.0/u);
 
                 writeApp(undefined, { stripe: "22.9.0" });
 

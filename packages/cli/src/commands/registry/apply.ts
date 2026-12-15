@@ -228,15 +228,15 @@ const exactVersion = (specifier: string): string | undefined =>
     EXACT_VERSION.test(specifier) ? (valid(specifier.replace(LEADING_V, "")) ?? undefined) : undefined;
 
 /**
- * The version of `better-auth` installed for the project, or `undefined` when there is no install.
- * Found by walking up from the project to its workspace root, so a copy hoisted to a parent directory (an npm, yarn or bun
- * workspace) is found. Under Yarn Plug'n'Play there is no `node_modules`, so the version cannot be read and the plugin is pinned to the declared range's minimum.
+ * The version of `name` installed for the project (for a `workspace:` link, the linked package's), or `undefined` when
+ * there is no install. Found by walking up from the project to its workspace root, so a copy hoisted to a parent directory
+ * (an npm, yarn or bun workspace) is found. Under Yarn Plug'n'Play there is no `node_modules`, so the version cannot be read.
  */
-const installedBetterAuthVersion = (projectRoot: string): string | undefined => {
-    // Walk up the `node_modules` directories rather than resolving `better-auth/package.json`: its `exports` map
-    // does not expose `./package.json`, so a Node resolution of that subpath fails for every installed copy.
+const installedVersion = (projectRoot: string, name: string): string | undefined => {
+    // Walk up the `node_modules` directories rather than resolving `<name>/package.json`: an `exports` map (better-auth's)
+    // need not expose `./package.json`, so a Node resolution of that subpath fails for every installed copy.
     for (let directory = projectRoot; ; directory = dirname(directory)) {
-        const manifest = join(directory, "node_modules", "better-auth", "package.json");
+        const manifest = join(directory, "node_modules", name, "package.json");
 
         if (existsSync(manifest)) {
             try {
@@ -336,7 +336,7 @@ const sharedSpecifier = (declared: string, projectRoot: string, logger?: Logger,
         return exact;
     }
 
-    const installed = installedBetterAuthVersion(projectRoot);
+    const installed = installedVersion(projectRoot, "better-auth");
 
     if (installed !== undefined && satisfies(installed, declared, { includePrerelease: rangeOptionsIntoPrereleases(declared) })) {
         return installed;
@@ -400,7 +400,7 @@ const resolveCatalogSpecifiers = (
     // range, the plugin could resolve above the locked core on the next update.
     const candidate = sharedSpecifier(catalogSpecifier, projectRoot, logger, `the "${catalogName === "" ? "default" : catalogName}" catalog`);
     const exactCatalog = exactVersion(catalogSpecifier) !== undefined;
-    const installed = installedBetterAuthVersion(projectRoot);
+    const installed = installedVersion(projectRoot, "better-auth");
 
     const shared = candidate;
 
@@ -521,7 +521,25 @@ const pinSource = (declared: string): string => {
     return `the "${catalogName === "" ? "default" : catalogName}" catalog`;
 };
 
-/** Refuse a declared specifier that cannot satisfy the `required` range `item` states for `name`. */
+/** Whether `version` is in the `required` range an item states. */
+const satisfiesItem = (version: string, required: string): boolean =>
+    satisfies(version, required, { includePrerelease: rangeOptionsIntoPrereleases(required) });
+
+/** Whether the declared range `written` admits some version the item's `required` range admits; an unparseable one is let through. */
+const rangeMeetsItem = (written: string, required: string): boolean => {
+    try {
+        return validRange(written) === null || intersects(written, required, { includePrerelease: rangeOptionsIntoPrereleases(required) });
+    } catch {
+        return true;
+    }
+};
+
+/**
+ * Refuse a declared specifier that cannot satisfy the `required` range `item` states for `name`. The whole range counts,
+ * not only its floor: the packages behind these items peer on it (`@lunora/payment` on stripe `^23.0.0`), so a newer
+ * major fails the install. A declared range is also checked through the version installed for it: the lockfile, or a
+ * `workspace:` link, keeps that version while the range would admit a newer one.
+ */
 const assertDeclarationReaches = (item: string, name: string, declared: string, required: string, projectRoot: string): void => {
     const effective = effectiveSpecifier(declared, name, projectRoot);
 
@@ -529,13 +547,35 @@ const assertDeclarationReaches = (item: string, name: string, declared: string, 
         return;
     }
 
-    const version = exactVersion(effective);
-
-    if (version === undefined ? !rangeReachesMinimum(effective, required) : isBelowMinimum(version, required)) {
+    const refuse = (found: string): never => {
         throw new LunoraError(
             "BAD_REQUEST",
-            `${item} needs ${name} ${required}, but ${pinSource(declared)} pins ${name} to ${version ?? effective}. Update ${name} to at least ${lowestVersion(required) ?? required} first and run the command again.`,
+            `${item} needs ${name} ${required}, but ${found}. Update ${name} to at least ${lowestVersion(required) ?? required} first and run the command again.`,
         );
+    };
+    const version = exactVersion(effective);
+
+    if (version !== undefined) {
+        if (!satisfiesItem(version, required)) {
+            refuse(`${pinSource(declared)} pins ${name} to ${version}`);
+        }
+
+        return;
+    }
+
+    if (!rangeMeetsItem(effective, required)) {
+        refuse(`${pinSource(declared)} pins ${name} to ${effective}`);
+    }
+
+    const installed = installedVersion(projectRoot, name);
+    // An installed version outside the declared range is replaced by the next install, so only one the range keeps counts.
+    const kept =
+        installed !== undefined &&
+        (isBareWorkspaceRange(effective) ||
+            (validRange(effective) !== null && satisfies(installed, effective, { includePrerelease: rangeOptionsIntoPrereleases(effective) })));
+
+    if (kept && !satisfiesItem(installed, required)) {
+        refuse(`${pinSource(declared)} declares ${name} as ${effective}, which keeps the installed ${installed}`);
     }
 };
 
