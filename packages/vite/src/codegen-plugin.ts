@@ -390,8 +390,10 @@ const oncePerRun = async <T>(run: CodegenSafelyResult, step: string, perform: ()
  * `discovery` is the startup's shared source-scan memo (see
  * `bindingsProvisionPlugin`); `buildStart`'s binding reconcile reads it and then
  * ends it, so nothing after startup sees a scan from before an edit.
+ *
+ * `runsOnCelld` answers whether `vite dev` serves the worker on celld, which runs the project's own config.
  */
-const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: DiscoveryCache): Plugin => {
+const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: DiscoveryCache, runsOnCelld?: () => boolean): Plugin => {
     const absoluteSchemaDirectory = resolve(options.projectRoot, options.schemaDir);
     // Resolved against Vite's root as the Cloudflare plugin resolves it, so a
     // `configPath` that names the file reconciliation writes (the first of
@@ -414,12 +416,6 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
             workerConfigPath !== undefined &&
             canonical(workerConfigPath) !== canonical(resolve(findWranglerFile(options.projectRoot) ?? join(options.projectRoot, WRANGLER_FILES[0])))
         );
-    };
-
-    // Vite's root, which a relative `configPath` resolves against; `configResolved` sets it before any hook generates.
-    let viteRoot = options.projectRoot;
-    const codegenOptions = (): Parameters<typeof runCodegenSafely>[0] => {
-        return { ...options, workerConfigPath: cloudflareConfigPath(options, viteRoot) };
     };
 
     // Read once, at construction: the env cannot change under a running server,
@@ -488,6 +484,16 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
     // also omits it), so without this a `vite build` against a mis-declared
     // target logs an ERROR line and still exits 0.
     let command: "build" | "serve" | undefined;
+
+    // Vite's root, which a relative `configPath` resolves against; `configResolved` sets it before any hook generates.
+    let viteRoot = options.projectRoot;
+    const codegenOptions = (): Parameters<typeof runCodegenSafely>[0] => {
+        // A celld dev session runs the project's own config, so its queues and assets are the dev worker's; a build
+        // still deploys from the named one.
+        const onCelld = command !== "build" && runsOnCelld?.() === true;
+
+        return { ...options, workerConfigPath: onCelld ? undefined : cloudflareConfigPath(options, viteRoot) };
+    };
 
     // `configResolved`'s codegen run, handed to `buildStart` so it escalates and
     // post-processes that run instead of repeating it. See the hook for why the

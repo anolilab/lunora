@@ -245,6 +245,40 @@ describe("codegen-plugin", () => {
             );
         });
 
+        it("reads the project's own config in a celld dev session, the named one in a build", async () => {
+            expect.assertions(2);
+
+            writeFixture(workdir);
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                `{ "name": "app", "queues": { "producers": [{ "binding": "QUEUE_JOBS", "queue": "jobs" }] } }`,
+                "utf8",
+            );
+            writeFileSync(
+                join(workdir, "wrangler.cloudflare.jsonc"),
+                `{ "name": "app", "queues": { "producers": [{ "binding": "QUEUE_JOBS", "queue": "jobs-renamed" }] } }`,
+                "utf8",
+            );
+
+            const options = { ...makeOptions(workdir), cloudflare: { configPath: "wrangler.cloudflare.jsonc" } };
+            const run = async (command: "build" | "serve"): Promise<void> => {
+                const plugin = codegenPlugin(options, undefined, () => true);
+
+                vi.mocked(runCodegen).mockClear();
+                (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command });
+                await (plugin.configResolved as (this: unknown, config: { root: string }) => Promise<void> | undefined).call(undefined, { root: workdir });
+            };
+
+            // celld boots wrangler.jsonc in dev; the Cloudflare plugin, and the file it names, only build.
+            await run("serve");
+
+            expect(runCodegen).toHaveBeenCalledWith(expect.objectContaining({ wranglerQueueProducers: [{ binding: "QUEUE_JOBS", queue: "jobs" }] }));
+
+            await run("build");
+
+            expect(runCodegen).toHaveBeenCalledWith(expect.objectContaining({ wranglerQueueProducers: [{ binding: "QUEUE_JOBS", queue: "jobs-renamed" }] }));
+        });
+
         it("serve: LUNORA_CODEGEN=0 writes nothing and registers no codegen watcher", () => {
             expect.assertions(4);
 

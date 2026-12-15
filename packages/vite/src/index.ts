@@ -206,6 +206,14 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     let cloudflareRoot: string | undefined;
     // `devVariablesPlugin` is `enforce: "pre"` + `apply: "serve"`: it offers to
     // scaffold `.dev.vars` before `@cloudflare/vite-plugin` boots the worker.
+    // A host with its own dev server (celld): `vite dev` runs the Worker on
+    // it when it can — the Cloudflare plugin then builds only — and falls back
+    // to workerd, saying why, when it can't (a Vite virtual `main`). Only with
+    // Lunora's own Cloudflare plugin, which is the one it can take out of dev.
+    const ownDevServer = resolved.cloudflare !== false && targetRunsOwnDevServer(resolved.target);
+    const celld = celldDevSupport(resolved.projectRoot, resolved.target);
+    const onCelld = (): boolean => ownDevServer && celld().runs;
+
     // The framework-detect plugin runs early (its `config` hook) so the
     // detection result is available to later hooks; it's a no-op beyond a dev
     // log for the standalone (class-C) flow.
@@ -230,7 +238,7 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
         // not validation, and gating it on `validateWrangler` took the write back
         // out of `config` for anyone who turned the CHECKS off.
         bindingsProvisionPlugin(resolved, discovery),
-        codegenPlugin(resolved, discovery),
+        codegenPlugin(resolved, discovery, onCelld),
         // Build-only: writes the server bundle's metafile for `lunora build`, which
         // cannot otherwise see what a Vite-built worker contains.
         bundleMetaPlugin(resolved.projectRoot),
@@ -257,14 +265,6 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     if (resolved.studio) {
         plugins.push(studioPlugin(resolved));
     }
-
-    // A host with its own dev server (celld): `vite dev` runs the Worker on
-    // it when it can — the Cloudflare plugin then builds only — and falls back
-    // to workerd, saying why, when it can't (a Vite virtual `main`). Only with
-    // Lunora's own Cloudflare plugin, which is the one it can take out of dev.
-    const ownDevServer = resolved.cloudflare !== false && targetRunsOwnDevServer(resolved.target);
-    const celld = celldDevSupport(resolved.projectRoot, resolved.target);
-    const onCelld = (): boolean => ownDevServer && celld().runs;
 
     if (resolved.validateWrangler) {
         plugins.push(wranglerValidatorPlugin(resolved, discovery, onCelld));

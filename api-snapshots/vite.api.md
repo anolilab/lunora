@@ -218,7 +218,7 @@ const checkLunoraProxy: (proxy: Record<string, unknown> | undefined, label: stri
 ### `codegenPlugin` (const)
 
 ```ts
-const codegenPlugin: (options: ResolvedLunoraPluginOptions, discovery?: DiscoveryCache) => Plugin;
+const codegenPlugin: (options: ResolvedLunoraPluginOptions, discovery?: DiscoveryCache, runsOnCelld?: () => boolean) => Plugin;
 ```
 
 ### `containerLogsPlugin` (const)
