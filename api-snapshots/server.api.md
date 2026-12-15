@@ -1333,7 +1333,7 @@ type LiveTopics = Readonly<Record<string, LiveTopicDeclaration>>;
 type LockComponent = ComponentWithExtension<{
     [LOCK_BARE_TABLE]: ReturnType<typeof defineTable>;
 }, typeof LOCK_KEY> & {
-    run: <T>(context: LockContext, key: string, work: () => Promise<T>, options?: LockRunOptions) => Promise<LockRunResult<T>>;
+    run: <T>(context: LockContext, key: string, work: (lease: LockLease) => Promise<T>, options?: LockRunOptions) => Promise<LockRunResult<T>>;
 };
 ```
 
@@ -1351,7 +1351,21 @@ interface LockContext {
 interface LockDatabase {
     delete: <T extends string>(table: T, id: Id<T>) => Promise<void>;
     insert: (table: string, document: Record<string, unknown>) => Promise<unknown>;
+    patchIf: <T extends string>(table: T, id: Id<T>, args: {
+        patch: Record<string, unknown>;
+        where: Record<string, unknown>;
+    }) => Promise<{
+        applied: boolean;
+    }>;
     query: (table: string) => LockQuery;
+}
+```
+
+### `LockLease` (interface)
+
+```ts
+interface LockLease {
+    extend: (ttlMs?: number) => Promise<boolean>;
 }
 ```
 

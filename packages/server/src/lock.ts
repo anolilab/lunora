@@ -67,6 +67,7 @@ interface LockQuery {
 interface LockDatabase {
     delete: <T extends string>(table: T, id: Id<T>) => Promise<void>;
     insert: (table: string, document: Record<string, unknown>) => Promise<unknown>;
+    patchIf: <T extends string>(table: T, id: Id<T>, args: { patch: Record<string, unknown>; where: Record<string, unknown> }) => Promise<{ applied: boolean }>;
     query: (table: string) => LockQuery;
 }
 
@@ -78,12 +79,26 @@ interface LockContext {
 /** Options for one {@link LockComponent.run}. */
 interface LockRunOptions {
     /**
-     * How long (ms) the lease holds before another caller may take it over.
-     * Bounds how long a crashed holder blocks the key, and must exceed the
-     * longest `work` you expect: past it a second caller can run alongside.
-     * Defaults to one minute.
+     * How long (ms) the lease holds before another caller may take it over, and
+     * the default for {@link LockLease.extend}. A crashed holder blocks the key
+     * until its stored expiry: `ttlMs` from the start, or from its last extend
+     * with that extend's own `ttlMs`, which may be shorter. Past it a second caller
+     * can run alongside, so `work` that may run longer must call
+     * {@link LockLease.extend} before each TTL runs out. Defaults to one minute.
      */
     ttlMs?: number;
+}
+
+/** The lease `work` holds, passed as its argument. */
+interface LockLease {
+    /**
+     * Push this lease's expiry to `ttlMs` (default: the run's `ttlMs`) from now.
+     * Resolves `true` while this run still holds the lease, and `false` once it
+     * has lost it — expired, taken over, or released — after which `work` should
+     * stop: another caller may already be running. A lost lease stays lost, and
+     * an extend never writes to another holder's lease.
+     */
+    extend: (ttlMs?: number) => Promise<boolean>;
 }
 
 /** What {@link LockComponent.run} resolves: `work`'s value when it ran, `{ ran: false }` when another caller held the key. */
@@ -92,10 +107,11 @@ type LockRunResult<T> = { ran: false } | { ran: true; value: T };
 type LockComponent = ComponentWithExtension<{ [LOCK_BARE_TABLE]: ReturnType<typeof defineTable> }, typeof LOCK_KEY> & {
     /**
      * Run `work` while holding `key`, or resolve `{ ran: false }` at once when
-     * another caller holds it. The lease is released when `work` settles, and
-     * `work`'s rejection propagates after the release.
+     * another caller holds it. `work` receives the {@link LockLease} to extend.
+     * The lease is released when `work` settles, and `work`'s rejection
+     * propagates after the release.
      */
-    run: <T>(context: LockContext, key: string, work: () => Promise<T>, options?: LockRunOptions) => Promise<LockRunResult<T>>;
+    run: <T>(context: LockContext, key: string, work: (lease: LockLease) => Promise<T>, options?: LockRunOptions) => Promise<LockRunResult<T>>;
 };
 
 // Explicit type on this exported const (isolatedDeclarations can't infer it from
@@ -180,14 +196,14 @@ const insertLease = async (context: LockContext, key: string, ttlMs: number): Pr
 };
 
 /**
- * Take `key`, returning the lease row's id, or `undefined` when a live lease
- * holds it.
+ * Take `key`, returning the lease row's id and expiry, or `undefined` when a
+ * live lease holds it.
  *
- * The row id is the owner token. Release and takeover both delete BY ID, never
- * by key, so a holder that outlived its TTL deletes only its own (already
- * replaced) row and cannot free the lease its successor now holds.
+ * The row id is the owner token. Release, takeover and extend all address the row
+ * BY ID, never by key, so a holder that outlived its TTL touches only its own
+ * (already replaced) row and cannot free or extend the lease its successor holds.
  */
-const acquire = async (context: LockContext, key: string, ttlMs: number): Promise<LeaseId | undefined> => {
+const acquire = async (context: LockContext, key: string, ttlMs: number): Promise<{ expiresAt: number; id: LeaseId } | undefined> => {
     // Read before inserting so the common busy answer is not a failed write: the
     // database telemetry counts every rejected insert as an error. The read decides
     // nothing on its own; the unique index on the insert below still does.
@@ -227,7 +243,94 @@ const acquire = async (context: LockContext, key: string, ttlMs: number): Promis
         return undefined;
     }
 
-    return lease.id;
+    return lease;
+};
+
+/** A NaN or non-positive TTL would write a lease that is expired on arrival, so it is refused rather than defaulted. */
+const assertTtl = (operation: string, ttlMs: number): void => {
+    if (!Number.isFinite(ttlMs) || ttlMs <= 0) {
+        throw new LunoraError("BAD_REQUEST", `${operation}: ttlMs must be a positive finite number, received ${String(ttlMs)}`);
+    }
+};
+
+/**
+ * The {@link LockLease} for one held lease. `settled` reports whether `work` has
+ * settled, after which the lease is released and must not be revived. `idle`
+ * resolves once no extend is in flight.
+ */
+const createLease = (
+    context: LockContext,
+    held: { expiresAt: number; id: LeaseId },
+    defaultTtlMs: number,
+    settled: () => boolean,
+): { idle: () => Promise<unknown>; lease: LockLease } => {
+    let { expiresAt } = held;
+    let lost = false;
+    // Extends run one at a time: two in flight would both compare against the same
+    // expiry, and the one that lost that race would report the lease as lost.
+    let queue: Promise<unknown> = Promise.resolve();
+
+    const extendOnce = async (ttlMs: number): Promise<boolean> => {
+        // Once the expiry has passed another caller may be deleting the row to take
+        // over, so pushing it out now could revive a row that is about to vanish.
+        if (lost || settled() || expiresAt <= Date.now()) {
+            lost = true;
+
+            return false;
+        }
+
+        const next = Date.now() + ttlMs;
+        let applied: boolean;
+
+        try {
+            // By id, and only while the row still carries the expiry this holder
+            // wrote: a takeover deletes the row, so a successor's lease is never matched.
+            ({ applied } = await context.db.patchIf(LOCK_TABLE, held.id, { patch: { expiresAt: next }, where: { expiresAt } }));
+        } catch (error: unknown) {
+            if (!isConflict(error)) {
+                throw error;
+            }
+
+            applied = false;
+        }
+
+        // Same rule as `acquire`: a write that landed after an expiry, its own new
+        // one or the one it replaced, may have raced a takeover that read the row as
+        // expired and is deleting it. A write answered after `work` settled belongs to
+        // a lease that is being released.
+        if (!applied || settled() || expiresAt <= Date.now() || next <= Date.now()) {
+            lost = true;
+
+            // A late write that did land left the row looking live until `next`, so the next
+            // caller would skip while this holder stops. Put back the expiry it replaced, which has
+            // passed, so the key frees now. A `next` that has passed already frees it, and after
+            // `work` settled the release deletes the row.
+            if (applied && !settled() && next > Date.now()) {
+                await context.db.patchIf(LOCK_TABLE, held.id, { patch: { expiresAt }, where: { expiresAt: next } }).catch(() => undefined);
+            }
+
+            return false;
+        }
+
+        expiresAt = next;
+
+        return true;
+    };
+
+    return {
+        idle: async () => queue,
+        lease: {
+            extend: async (ttlMs = defaultTtlMs) => {
+                assertTtl("lease.extend", ttlMs);
+
+                const result = queue.then(async () => extendOnce(ttlMs));
+
+                queue = result.catch(() => undefined);
+
+                return result;
+            },
+        },
+    };
 };
 
 /**
@@ -239,32 +342,41 @@ const acquire = async (context: LockContext, key: string, ttlMs: number): Promis
  * @returns the component bundling the extension and `run`.
  */
 const defineLock = (): LockComponent => {
-    const run = async <T>(context: LockContext, key: string, work: () => Promise<T>, options: LockRunOptions = {}): Promise<LockRunResult<T>> => {
+    const run = async <T>(
+        context: LockContext,
+        key: string,
+        work: (lease: LockLease) => Promise<T>,
+        options: LockRunOptions = {},
+    ): Promise<LockRunResult<T>> => {
         if (typeof key !== "string" || key.length === 0) {
             throw new LunoraError("BAD_REQUEST", "lock.run: key must be a non-empty string");
         }
 
         const ttlMs = options.ttlMs ?? DEFAULT_LOCK_TTL_MS;
 
-        // A NaN or non-positive TTL would write a lease that is expired on arrival,
-        // so the "lock" would admit every caller — refused rather than defaulted.
-        if (!Number.isFinite(ttlMs) || ttlMs <= 0) {
-            throw new LunoraError("BAD_REQUEST", `lock.run: ttlMs must be a positive finite number, received ${String(ttlMs)}`);
-        }
+        assertTtl("lock.run", ttlMs);
 
-        const lease = await acquire(context, key, ttlMs);
+        const held = await acquire(context, key, ttlMs);
 
-        if (lease === undefined) {
+        if (held === undefined) {
             return { ran: false };
         }
 
+        let settled = false;
+        const { idle, lease } = createLease(context, held, ttlMs, () => settled);
+
         try {
-            return { ran: true, value: await work() };
+            return { ran: true, value: await work(lease) };
         } finally {
+            settled = true;
+            // An extend `work` did not await may still be writing the row. The delete
+            // is guarded on the row it read, so that write would fail it with CONFLICT
+            // and leave the key blocked until the renewed expiry.
+            await idle();
             // Best effort on both paths: `work`'s value or error is what the caller
             // needs, and its side effects already happened. A lease whose release
-            // failed expires on its own after `ttlMs`.
-            await context.db.delete(LOCK_TABLE, lease).catch(() => undefined);
+            // failed expires on its own at its stored expiry.
+            await context.db.delete(LOCK_TABLE, held.id).catch(() => undefined);
             await reapExpired(context).catch(() => undefined);
         }
     };
@@ -274,5 +386,5 @@ const defineLock = (): LockComponent => {
     return { ...component, run };
 };
 
-export type { LockComponent, LockContext, LockDatabase, LockRunOptions, LockRunResult };
+export type { LockComponent, LockContext, LockDatabase, LockLease, LockRunOptions, LockRunResult };
 export { defineLock, DEFAULT_LOCK_TTL_MS as LOCK_DEFAULT_TTL_MS, LOCK_TABLE, lockExtension };
