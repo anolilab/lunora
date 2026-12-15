@@ -561,6 +561,22 @@ describe("explainProcedureAccess", () => {
         expect(explainProcedureAccess(unmasked, read).reason).toMatch(/RLS_REQUIRED/u);
     });
 
+    it("calls a mask()'s bypass on its options, as the request does", () => {
+        expect.assertions(1);
+
+        const options = {
+            bypass(this: unknown): boolean {
+                return this === options;
+            },
+        };
+        const procedure = (builders.query as unknown as Chain)
+            .use(mask({ docs: { ownerId: "redact" } } as never, options))
+            .use(rls(definePolicies([ownerRead])))
+            .query(() => null) as never;
+
+        expect(explainProcedureAccess(procedure, { identity: { userId: "ada" }, operation: "read", rlsRequired: true, table: "docs" }).decision).toBe("filter");
+    });
+
     it("reports the mask's refusal of a filter before the undefined operand in it, as the mask checks first", () => {
         expect.assertions(1);
 

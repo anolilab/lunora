@@ -1247,10 +1247,12 @@ const mask = <Context extends MaskContextIn = MaskContextIn>(
         columns.set(table, new Set(Object.keys(strategies)));
     }
 
-    // The explainer asks whether this mask wraps ctx.db for the caller it explains, which only the bypass answers.
-    tagExplainLayers(middleware, [
-        { bypass: options.bypass as Extract<ExplainLayer, { kind: "mask" }>["bypass"], columns, kind: "mask", roles: options.roles ?? [] },
-    ]);
+    // The explainer asks whether this mask wraps ctx.db for the caller it explains, which only the bypass
+    // answers. Called on `options`, as the middleware calls it, so a bypass that reads `this` agrees.
+    const bypass: Extract<ExplainLayer, { kind: "mask" }>["bypass"] =
+        options.bypass === undefined ? undefined : (context) => options.bypass?.(context as unknown as MaskContext<Context>) === true;
+
+    tagExplainLayers(middleware, [{ bypass, columns, kind: "mask", roles: options.roles ?? [] }]);
 
     return tagMaskMiddleware(middleware, { columns });
 };
