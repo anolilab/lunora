@@ -80,8 +80,10 @@ call, an `emailLocale` helper, and callbacks that forward the rendered
 swapping a factory changes nothing there. Run `lunora registry add` for the
 `auth` item (and `auth-magic-link` / `auth-otp` if you use them) first: an
 unedited file is upgraded, an edited one gets the new version beside it as `.new`
-to merge by hand, and one lunora did not write is left alone unless you pass
-`--overwrite`.
+to merge by hand. A file with no entry in `lunora/.lunora-registry.json` (one you
+wrote, or one an older lunora wrote before it recorded files) is skipped without
+a `.new`: copy it aside, re-add the item with `--overwrite`, and merge your
+changes back into the new file.
 
 `render` returns both halves, and `sendAuthEmail` passes both through to
 `@lunora/mail` — so the message degrades to the plain-text body in a client that
