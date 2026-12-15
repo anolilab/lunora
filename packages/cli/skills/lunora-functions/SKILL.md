@@ -383,7 +383,9 @@ await ctx.events.emit("userSignedUp", { userId });
   a hand-written `defineApp` entry (the Vite-generated entry does both), set `LUNORA_ORIGIN_URL` on the `SchedulerDO`, and set a
   matching `LUNORA_SCHEDULER_SECRET` (or `LUNORA_ADMIN_TOKEN`) on the
   `SchedulerDO` and the Worker. A `SchedulerDO` holding the secret signs with it
-  and sends no token, so for the token alone leave the secret unset there.
+  and sends no token, so for the token alone leave the secret unset there,
+  and give the token no leading or trailing whitespace: a `SchedulerDO`
+  holding such a token refuses every enqueue, as if it had none.
   Missing on the `SchedulerDO`: every enqueue is
   refused, an action's emit rejects, and a mutation's jobs retry from the outbox
   and park when the retries run out (Studio Schedule → Outbox → Retry now).

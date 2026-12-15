@@ -97,7 +97,9 @@ leave the schedule outbox. Codegen does not set the values delivery needs:
 `LUNORA_SCHEDULER_SECRET` (or `LUNORA_ADMIN_TOKEN`) that matches on the
 `SchedulerDO` and the Worker. A `SchedulerDO` that holds the secret signs each
 dispatch with it and sends no token, so a Worker that has only the token refuses
-it: to rely on the token, leave the secret unset on the `SchedulerDO`. Where a
+it: to rely on the token, leave the secret unset on the `SchedulerDO`, and give
+the token no leading or trailing whitespace, which the `SchedulerDO` treats as
+no token at all. Where a
 listener job fails depends on which side is missing them:
 
 - **Missing on the `SchedulerDO`**, it refuses every job. An emit in an action
