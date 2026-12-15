@@ -142,6 +142,54 @@ describe("app-events fixture", () => {
         expect(generate(workdir).shard).toContain('{"userSignedUp":["welcome:auditSignUp","welcome:sendWelcome"]}');
     }, 300_000);
 
+    it("leaves a lunora/events.ts default-exporting a @lunora/replica defineEvents unwired", () => {
+        expect.assertions(2);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "events.ts"),
+            ['import { defineEvents } from "@lunora/replica";', "", 'export default defineEvents({ todoAdded: { title: "" } });', ""].join("\n"),
+        );
+        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/server": "*" }, name: "app-events" }));
+        unlinkSync(join(workdir, "lunora", "welcome.ts"));
+
+        const { server, shard } = generate(workdir);
+
+        expect(shard).not.toContain("LUNORA_EVENT_LISTENERS");
+        expect(server).not.toContain("defineListener");
+    }, 300_000);
+
+    it("wires a factory catalog whose entries are typed by a string index signature", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "events.ts"),
+            [
+                'import type { EventDefinition } from "@lunora/server";',
+                'import { defineEvents, v } from "@lunora/server";',
+                "",
+                'const signedUp = v.object({ name: v.string(), userId: v.id("users") });',
+                'const build = (): Record<string, EventDefinition<"userSignedUp", typeof signedUp>> => defineEvents({ userSignedUp: signedUp });',
+                "",
+                "export default build();",
+                "",
+            ].join("\n"),
+        );
+        // An indexed entry reads `| undefined` under the repo's noUncheckedIndexedAccess, which no single event is.
+        writeFileSync(
+            join(workdir, "tsconfig.json"),
+            JSON.stringify({
+                compilerOptions: { module: "esnext", moduleResolution: "bundler", skipLibCheck: true, strict: true, target: "es2022" },
+                include: ["lunora"],
+            }),
+        );
+
+        expect(generate(workdir).shard).toContain('{"userSignedUp":["welcome:auditSignUp","welcome:sendWelcome"]}');
+    }, 300_000);
+
     it("leaves a lunora/events.ts whose default export is type-only unwired", () => {
         expect.assertions(2);
 
