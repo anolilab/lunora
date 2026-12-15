@@ -404,6 +404,31 @@ describe("lunoraSolutionFinder docs link", () => {
         expect(solution?.body).toBe("custom fix");
     });
 
+    it("keeps a class-based solution's prototype header when it appends the docs link", async () => {
+        expect.assertions(2);
+
+        class CustomSolution {
+            public readonly body = "use .first()";
+
+            readonly #heading = "Custom";
+
+            public get header(): string {
+                return this.#heading;
+            }
+        }
+
+        const custom: SolutionFinder = { handle: () => Promise.resolve(new CustomSolution()), name: "custom", priority: 200 };
+        const resolved = resolveOverlayOption({ solutionFinders: [custom] });
+        const harness = createOverlayHarness(resolved === false ? [] : resolved.solutionFinders);
+
+        harness.throwError(harness.newClient(), SHARED, { docsUrl: "https://lunora.sh/docs/errors#not_unique" });
+
+        const [solution] = await harness.settle();
+
+        expect(solution?.header).toBe("Custom");
+        expect(solution?.body).toBe("use .first()\n\n**Docs:** <https://lunora.sh/docs/errors#not_unique>");
+    });
+
     it("appends the docs link under a matched codegen solution", async () => {
         expect.assertions(2);
 

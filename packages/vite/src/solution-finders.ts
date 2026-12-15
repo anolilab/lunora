@@ -45,9 +45,10 @@ const withDocumentationLink = (finder: SolutionFinder): SolutionFinder => {
             const solution = await finder.handle(error, file);
             const documentationUrl = overlayDocumentationUrlFor(error);
 
+            // `header` is named outright because a spread drops a class-based solution's prototype getter.
             return solution === undefined || documentationUrl === undefined
                 ? solution
-                : { ...solution, body: `${solution.body}\n\n**Docs:** <${documentationUrl}>` };
+                : { body: `${solution.body}\n\n**Docs:** <${documentationUrl}>`, header: solution.header };
         },
         // Read through rather than copied: a class-based finder's `name` and `priority` can be
         // prototype getters, which a spread drops, and the overlay sorts on `priority`.
