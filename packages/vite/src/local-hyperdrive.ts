@@ -21,6 +21,7 @@ import { lunoraLine } from "@lunora/config/cli";
 import type { LocalHyperdrive } from "@lunora/config/cloudflare";
 import { startLocalHyperdrive } from "@lunora/config/cloudflare";
 import type { Plugin } from "vite";
+import { loadEnv } from "vite";
 
 import type { PendingCloseMap } from "./server-close";
 import { registerDevServerClose, runPendingClose } from "./server-close";
@@ -128,6 +129,15 @@ const localHyperdrive = ({ projectRoot, start = startLocalHyperdrive, wranglerCo
                 return;
             }
 
+            // `@cloudflare/vite-plugin` copies these keys from Vite's `.env.<mode>` files into `process.env` in its own
+            // `config` hook, which runs after this `pre` one. Copied here first, the same way (same root, prefixes, and a
+            // value already in `process.env` winning), a `CLOUDFLARE_ENV` or a connection string set only in those files
+            // decides which bindings need a database, as it decides what wrangler resolves.
+            // The root as the plugins before this one left it, as the Cloudflare plugin reads it after them.
+            const root = config.root === undefined ? process.cwd() : resolve(config.root);
+
+            Object.assign(process.env, loadEnv(env.mode, root, ["CLOUDFLARE_", "WRANGLER_HYPERDRIVE_LOCAL_CONNECTION_STRING_"]));
+
             const session = sessionFor(projectRoot);
 
             // A server is on its way: the countdown to stop the databases is off until it has come and gone again.
@@ -145,8 +155,7 @@ const localHyperdrive = ({ projectRoot, start = startLocalHyperdrive, wranglerCo
                         console.warn(lunoraLine(message));
                     },
                     projectRoot,
-                    // The root as the plugins before this one left it, as the Cloudflare plugin reads it after them.
-                    wranglerConfigPath: wranglerConfigPath?.(config.root === undefined ? process.cwd() : resolve(config.root)),
+                    wranglerConfigPath: wranglerConfigPath?.(root),
                 });
 
                 if (local !== undefined) {
