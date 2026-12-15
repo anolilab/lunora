@@ -1962,7 +1962,9 @@ local worker as `lunora import --mode replace`. That decides what you get:
   triggers, so it also refuses while a KV, R2, queue producer, service or
   Vectorize binding is remote, or an AI Search or Artifacts binding is bound at
   all (neither runs locally): a trigger, or a job it schedules, could write
-  deployed data through it. The session records this
+  deployed data through it. The same holds for every sibling Worker the session
+  runs (each `lunora.config` service, each Vite auxiliary Worker), since the app
+  reaches it through a local service binding. The session records this
   when it starts its worker, and `--target node` again on every reload; a session
   that cannot say is refused too: `--no-worker`, a `wrangler dev` with no
   `--config` beside a build's `.wrangler/deploy/config.json` (wrangler follows it

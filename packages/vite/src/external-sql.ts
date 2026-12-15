@@ -13,17 +13,27 @@ import type { CloudflarePluginOptions } from "./types";
  * change the bindings (turn a D1 binding remote, add a Hyperdrive one) after the file is read, and no file scan can see
  * what it returns. Pass the live options, for the injected `configPath`, with `config` as the user wrote it:
  * `localAiBinding` wraps it later.
+ *
+ * Each auxiliary Worker counts too: the app reaches one through a local service binding, and it writes wherever its own
+ * bindings point. One with a `config` customizer, or with no `configPath` to read, makes `externalSql` unknown.
  */
 const viteSessionWorker = (
     cloudflareOptions: CloudflarePluginOptions,
     { environment, root, wranglerConfigPath }: { environment: string | undefined; root: string; wranglerConfigPath: string | undefined },
 ): { devVariablesDirectory: string; externalSql: string[] | undefined } => {
-    const { config, configPath: declared } = cloudflareOptions as { config?: unknown; configPath?: unknown };
+    const { auxiliaryWorkers, config, configPath: declared } = cloudflareOptions as { auxiliaryWorkers?: unknown; config?: unknown; configPath?: unknown };
     const configPath = cloudflareConfigPath({ configPath: declared ?? wranglerConfigPath }, root) ?? findWranglerFile(root);
+    const siblings = (Array.isArray(auxiliaryWorkers) ? (auxiliaryWorkers as { config?: unknown; configPath?: unknown }[]) : []).map((worker) =>
+        worker.config === undefined ? cloudflareConfigPath(worker, root) : undefined,
+    );
+    const workers =
+        config === undefined && !siblings.includes(undefined)
+            ? [configPath, ...siblings].map((path) => externalSqlBindings({ configPath: path, environment, projectRoot: root }))
+            : [undefined];
 
     return {
         devVariablesDirectory: configPath === undefined ? root : dirname(configPath),
-        externalSql: config === undefined ? externalSqlBindings({ configPath, environment, projectRoot: root }) : undefined,
+        externalSql: workers.includes(undefined) ? undefined : workers.flatMap((labels) => labels ?? []),
     };
 };
 

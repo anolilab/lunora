@@ -59,6 +59,21 @@ describe("sessionExternalSql", () => {
         expect(sessionExternalSql(plan(), options(), cwd, "cloudflare")).toStrictEqual(["FILES (R2)"]);
     });
 
+    it("reports a sibling Worker's remote binding, and cannot tell when a sibling's config is unreadable", () => {
+        expect.assertions(2);
+
+        const primary = join(cwd, "local.jsonc");
+        const sibling = join(cwd, "mailer.jsonc");
+
+        writeFileSync(primary, JSON.stringify({ d1_databases: [{ binding: "DB" }] }), "utf8");
+        writeFileSync(sibling, JSON.stringify({ r2_buckets: [{ binding: "FILES", remote: true }] }), "utf8");
+
+        expect(sessionExternalSql(plan({}, ["dev", "--config", primary, "--config", sibling]), options(), cwd, "cloudflare")).toStrictEqual(["FILES (R2)"]);
+        expect(
+            sessionExternalSql(plan({}, ["dev", "--config", primary, "--config", join(cwd, "missing.jsonc")]), options(), cwd, "cloudflare"),
+        ).toBeUndefined();
+    });
+
     it("reports none for a --local session, which starts no remote proxy", () => {
         expect.assertions(1);
 

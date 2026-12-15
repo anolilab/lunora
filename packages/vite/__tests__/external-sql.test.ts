@@ -37,6 +37,16 @@ describe("viteSessionWorker", () => {
         expect(viteSessionWorker({ configPath: "wrangler.jsonc" }, select("wrangler.custom.jsonc")).externalSql).toStrictEqual([]);
     });
 
+    it("reads each auxiliary Worker's config, and cannot tell for one with a customizer or no configPath", () => {
+        expect.assertions(3);
+
+        writeFileSync(join(root, "mailer.jsonc"), JSON.stringify({ r2_buckets: [{ binding: "FILES", remote: true }] }), "utf8");
+
+        expect(viteSessionWorker({ auxiliaryWorkers: [{ configPath: "mailer.jsonc" }] }, select()).externalSql).toStrictEqual(["FILES (R2)"]);
+        expect(viteSessionWorker({ auxiliaryWorkers: [{ config: {}, configPath: "wrangler.jsonc" }] }, select()).externalSql).toBeUndefined();
+        expect(viteSessionWorker({ auxiliaryWorkers: [{ config: {} }] }, select()).externalSql).toBeUndefined();
+    });
+
     it("cannot tell, rather than reading the file, when a config customizer can change the bindings", () => {
         expect.assertions(2);
 
