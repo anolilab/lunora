@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import type { OgFont, OgNode } from "../src/node";
 import { ogImageResponse, renderOgImage } from "../src/node";
-import { decodePng, isPng, pixelAt } from "./png";
+import { countLightPixels, decodePng, isPng, pixelAt } from "./png";
 
 const require = createRequire(import.meta.url);
 
@@ -19,18 +19,6 @@ const box = (background: string, children?: OgNode): OgNode => {
         },
         type: "div",
     };
-};
-
-const countLightPixels = (png: Awaited<ReturnType<typeof decodePng>>): number => {
-    let light = 0;
-
-    for (let index = 0; index < png.pixels.length; index += png.channels) {
-        if (png.pixels[index]! > 128) {
-            light += 1;
-        }
-    }
-
-    return light;
 };
 
 describe(renderOgImage, () => {

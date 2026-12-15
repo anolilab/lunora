@@ -131,5 +131,18 @@ const pixelAt = (png: DecodedPng, x: number, y: number): number[] => {
     return [...png.pixels.subarray(start, start + 3)];
 };
 
-export { decodePng, isPng, pixelAt };
+/** Pixels whose red channel is over half: on a black card, the ones a light-coloured glyph covered. */
+const countLightPixels = (png: DecodedPng): number => {
+    let light = 0;
+
+    for (let index = 0; index < png.pixels.length; index += png.channels) {
+        if (png.pixels[index]! > 128) {
+            light += 1;
+        }
+    }
+
+    return light;
+};
+
+export { countLightPixels, decodePng, isPng, pixelAt };
 export type { DecodedPng };
