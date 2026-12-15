@@ -65,8 +65,8 @@ Decisions for D:
    refused.
 3. **The target cannot be chosen.** It is this project's running dev server (`.lunora/dev.json`, no port
    fallback), and must be loopback. `.global()` tables live in D1 or behind Hyperdrive, so the session records
-   `externalSql` when it starts its worker: the remote D1 and off-machine Hyperdrive bindings of the config that
-   worker runs. A session reporting any is refused, and so is one that records nothing (`--no-worker`, a
+   `externalSql` when it starts its worker, and again on each edit to the config it runs (a watch that fails
+   withdraws it): the remote D1 and off-machine Hyperdrive bindings of that config. A session reporting any is refused, and so is one that records nothing (`--no-worker`, a
    `cloudflare: false` or framework-sidecar worker, a session still starting): unknown is not local.
 4. **Two tokens, never crossed.** The source token comes from `--token` / `LUNORA_ADMIN_TOKEN` (never `.dev.vars`);
    the target token from `.dev.vars` only, because `LUNORA_ADMIN_TOKEN` in that shell is the deployed one.

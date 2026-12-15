@@ -931,7 +931,7 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
 
         // Just before the spawn: after the embedded Hyperdrive start, which sets the connection strings this reads, and
         // after the startup `postcodegen` hook, which can rewrite the wrangler config the worker then loads.
-        recordSessionExternalSql(plan, options, cwd, target);
+        handles.stopExternalSqlWatch = recordSessionExternalSql(plan, options, cwd, target, logger);
 
         const spawn = options.startWorker ?? defaultWorkerSpawner;
         const worker = await startPlannedWorker(plan, options, spawn, cwd, logger, { codegen: handles.codegen, reload: nodeReload });

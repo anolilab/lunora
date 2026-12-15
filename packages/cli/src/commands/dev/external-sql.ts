@@ -1,13 +1,20 @@
-import { dirname } from "node:path";
+import type { FSWatcher } from "node:fs";
+import { watch } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 
 import { activeWranglerEnvironment, updateDevServerState } from "@lunora/config";
 import { externalSqlBindings, wranglerDefaultConfig } from "@lunora/config/cloudflare";
 
+import type { Logger } from "../../util/logger";
 import type { DevCommandOptions, DevCommandPlan } from "./types";
 
 /** The configs the planned `wrangler dev` runs, in order: wrangler takes the first as the primary Worker. */
 const configArgs = (args: ReadonlyArray<string>): string[] =>
     args.flatMap((argument, index) => (argument === "--config" && args[index + 1] !== undefined ? [args[index + 1] as string] : []));
+
+/** Whether this process runs the worker whose `externalSql` it records (see {@link sessionExternalSql}). */
+const ownsExternalSql = (plan: DevCommandPlan, target: string): boolean =>
+    plan.flavor === "wrangler" && plan.workerEnabled && plan.celldSession !== true && plan.nodeHost !== true && target === "cloudflare";
 
 /**
  * What this session records as `externalSql` in `.lunora/dev.json`: the SQL bindings its worker reaches off this
@@ -20,7 +27,7 @@ const configArgs = (args: ReadonlyArray<string>): string[] =>
  * own bindings point. Unknown when any of them cannot be read.
  */
 const sessionExternalSql = (plan: DevCommandPlan, options: DevCommandOptions, cwd: string, target: string): string[] | undefined => {
-    if (plan.flavor !== "wrangler" || !plan.workerEnabled || plan.celldSession === true || plan.nodeHost === true || target !== "cloudflare") {
+    if (!ownsExternalSql(plan, target)) {
         return undefined;
     }
 
@@ -39,26 +46,103 @@ const sessionExternalSql = (plan: DevCommandPlan, options: DevCommandOptions, cw
 };
 
 /**
- * Record {@link sessionExternalSql} on this process's `.lunora/dev.json`, after anything that sets the connection strings
- * it reads, with where that worker loads its dev vars: wrangler reads them beside the config it runs.
+ * The files whose edit changes what {@link sessionExternalSql} reads, by directory: each `--config`, or with none, a
+ * wrangler config written in the project directory or any above it, where wrangler looks for one.
  */
-const recordSessionExternalSql = (plan: DevCommandPlan, options: DevCommandOptions, cwd: string, target: string): void => {
-    const externalSql = sessionExternalSql(plan, options, cwd, target);
+const watchedConfigFiles = (plan: DevCommandPlan, cwd: string): Map<string, Set<string>> => {
+    const byDirectory = new Map<string, Set<string>>();
+    const add = (directory: string, name: string): void => {
+        byDirectory.set(directory, new Set([...(byDirectory.get(directory) ?? []), name]));
+    };
+    const configPaths = configArgs(plan.wrangler.args);
 
-    if (externalSql !== undefined) {
+    if (configPaths.length > 0) {
+        for (const configPath of configPaths) {
+            add(dirname(resolve(cwd, configPath)), basename(configPath));
+        }
+
+        return byDirectory;
+    }
+
+    for (let directory = resolve(cwd); ; directory = dirname(directory)) {
+        for (const name of ["wrangler.json", "wrangler.jsonc", "wrangler.toml"]) {
+            add(directory, name);
+        }
+
+        if (dirname(directory) === directory) {
+            return byDirectory;
+        }
+    }
+};
+
+/**
+ * Record {@link sessionExternalSql} on this process's `.lunora/dev.json`, after anything that sets the connection strings
+ * it reads, with where that worker loads its dev vars: wrangler reads them beside the config it runs. `wrangler dev`
+ * reloads its bindings when that config changes, so the record is taken again on every edit to it; one that cannot be
+ * read, or a watch that fails, withdraws it, and `pull` refuses a session that does not say. Returns the watch's stop,
+ * or `undefined` when this process does not own the record.
+ */
+const recordSessionExternalSql = (plan: DevCommandPlan, options: DevCommandOptions, cwd: string, target: string, logger: Logger): (() => void) | undefined => {
+    if (!ownsExternalSql(plan, target)) {
+        return undefined;
+    }
+
+    // Set once a watch fails: an edit it would have seen can no longer be ruled out, so the record stays withdrawn.
+    let blind = false;
+    const record = (): void => {
+        const externalSql = blind ? undefined : sessionExternalSql(plan, options, cwd, target);
         // The config {@link sessionExternalSql} classified: with no `--config`, the one wrangler finds from here up.
         const configPath = configArgs(plan.wrangler.args)[0] ?? wranglerDefaultConfig(cwd);
         const environment = activeWranglerEnvironment();
 
         updateDevServerState(
             cwd,
-            {
-                devVariables: { directory: configPath === undefined ? cwd : dirname(configPath), ...(environment === undefined ? {} : { environment }) },
-                externalSql,
-            },
+            externalSql === undefined
+                ? { externalSql }
+                : {
+                      devVariables: { directory: configPath === undefined ? cwd : dirname(configPath), ...(environment === undefined ? {} : { environment }) },
+                      externalSql,
+                  },
             { expectedPid: process.pid },
         );
+    };
+    const watchers: FSWatcher[] = [];
+    const stopWatching = (reason: string): void => {
+        blind = true;
+        record();
+        logger.warn(`dev: stopped watching the wrangler config (${reason}); restart lunora dev before lunora pull`);
+    };
+
+    record();
+
+    // Through the directory, so a config created later, or replaced by an editor's rename, is seen too.
+    for (const [directory, names] of watchedConfigFiles(plan, cwd)) {
+        try {
+            const watcher = watch(directory, (_event, filename) => {
+                // Node does not promise a name; an unnamed event may be one of these files.
+                if (filename === null || names.has(filename)) {
+                    record();
+                }
+            });
+
+            watcher.on("error", (error: unknown) => {
+                watcher.close();
+                stopWatching(error instanceof Error ? error.message : String(error));
+            });
+            watchers.push(watcher);
+        } catch (error: unknown) {
+            // A missing directory holds no config yet, so nothing there can change what wrangler loads until it exists.
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+                stopWatching(error instanceof Error ? error.message : String(error));
+            }
+        }
     }
+
+    return () => {
+        for (const watcher of watchers) {
+            watcher.close();
+        }
+    };
 };
 
 export { recordSessionExternalSql, sessionExternalSql };
