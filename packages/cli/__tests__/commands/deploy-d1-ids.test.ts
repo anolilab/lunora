@@ -380,6 +380,19 @@ describe("d1 database_id supplied through the environment", () => {
         expect(error).toContain('was built for "staging", not the default environment');
     });
 
+    it("leaves the source config untouched when the build copy blocks the run", () => {
+        expect.assertions(2);
+
+        write({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }] });
+        leaveGeneratedCopy({ definedEnvironments: ["staging"], targetEnvironment: "staging" });
+
+        const { logger } = recorder();
+        const error = applySuppliedD1Ids({ clientBuilt: true, command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger });
+
+        expect(error).toMatch(/^deploy blocked: /u);
+        expect(idsOf(config)).toStrictEqual([PLACEHOLDER]);
+    });
+
     it("refuses a value that is not a UUID instead of writing it over the id the config has, without echoing it", () => {
         expect.assertions(4);
 

@@ -267,11 +267,18 @@ const applySuppliedD1Ids = (options: ApplyD1IdsOptions): string | undefined => {
         return undefined;
     }
 
+    // The copy first: when it blocks the run, nothing has been written, so an aborted deploy leaves the source config as it was.
+    const blocked = writeIdsIntoGenerated(configPath, supplied, options, environment);
+
+    if (blocked !== undefined) {
+        return blocked;
+    }
+
     for (const binding of writeIdsInto(configPath, scope, options, environment)) {
         options.logger.info(`D1 binding "${binding}": database_id set from ${d1IdVariable(binding)}`);
     }
 
-    return writeIdsIntoGenerated(configPath, supplied, options, environment);
+    return undefined;
 };
 
 export default applySuppliedD1Ids;
