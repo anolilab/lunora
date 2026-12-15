@@ -82,8 +82,10 @@ swapping a factory changes nothing there. Run `lunora registry add` for the
 unedited file is upgraded, an edited one gets the new version beside it as `.new`
 to merge by hand. A file with no entry in `lunora/.lunora-registry.json` (one you
 wrote, or one an older lunora wrote before it recorded files) is skipped without
-a `.new`: copy it aside, re-add the item with `--overwrite`, and merge your
-changes back into the new file.
+a `.new`: move it aside, re-add the item, and merge your changes back into the
+newly written file. Leave out `--overwrite`: it applies to every file the item
+and its required items write, so it would also replace an edited
+`lunora/auth/index.ts` without a `.new`.
 
 `render` returns both halves, and `sendAuthEmail` passes both through to
 `@lunora/mail` — so the message degrades to the plain-text body in a client that
