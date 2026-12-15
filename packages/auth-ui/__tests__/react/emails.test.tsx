@@ -78,6 +78,16 @@ describe("auth email templates", () => {
         expect(markup).not.toContain("href=");
     });
 
+    it("marks the built-in English strings as English in a directly rendered mail of another locale", () => {
+        expect.assertions(2);
+
+        const markup = html(<SecurityNoticeEmail heading="Passwort geändert" locale="de" message="Das ist gerade passiert." url="https://x.dev/a" />);
+
+        // The caller's German heading and message take the document's language; the built-in footer and action are English.
+        expect(markup.match(/lang="en"/gu)).toHaveLength(2);
+        expect(html(<VerifyEmail locale="de" url="https://x.dev/v" />).match(/lang="en"/gu)).toHaveLength(4);
+    });
+
     it("uses the app's own product name in the masthead", () => {
         expect.assertions(1);
 

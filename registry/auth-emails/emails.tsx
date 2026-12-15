@@ -170,8 +170,14 @@ interface LocalizedProps {
  * A `lang` for a string whose table differs from the document's, so a screen reader reads an
  * English fallback inside a French mail in an English voice. `undefined` when it matches.
  */
-const langOf = (locale: string, localeOf: LocalizedProps["localeOf"], key: keyof AuthEmailLocalization): string | undefined => {
-    const source = localeOf?.(key);
+const langOf = (
+    locale: string,
+    localeOf: LocalizedProps["localeOf"],
+    localization: AuthEmailLocalization,
+    key: keyof AuthEmailLocalization,
+): string | undefined => {
+    // Rendered directly on the built-in table with no `localeOf`, the string is English whatever `locale` says.
+    const source = localeOf?.(key) ?? (localization === DEFAULT_AUTH_EMAIL_LOCALIZATION ? "en" : undefined);
 
     return source === undefined || source === locale ? undefined : source;
 };
@@ -188,14 +194,14 @@ const linkEmail =
     ({ locale = "en", localeOf, localization = DEFAULT_AUTH_EMAIL_LOCALIZATION, product, url }: LinkEmailProps): ReactElement => (
         <Layout
             footer={localization[`${kind}Footer`]}
-            footerLang={langOf(locale, localeOf, `${kind}Footer`)}
+            footerLang={langOf(locale, localeOf, localization, `${kind}Footer`)}
             heading={localization[`${kind}Subject`]}
-            headingLang={langOf(locale, localeOf, `${kind}Subject`)}
+            headingLang={langOf(locale, localeOf, localization, `${kind}Subject`)}
             locale={locale}
             product={product}
         >
-            <Paragraph lang={langOf(locale, localeOf, `${kind}Body`)}>{localization[`${kind}Body`]}</Paragraph>
-            <ActionButton label={localization[`${kind}Action`]} lang={langOf(locale, localeOf, `${kind}Action`)} url={url} />
+            <Paragraph lang={langOf(locale, localeOf, localization, `${kind}Body`)}>{localization[`${kind}Body`]}</Paragraph>
+            <ActionButton label={localization[`${kind}Action`]} lang={langOf(locale, localeOf, localization, `${kind}Action`)} url={url} />
         </Layout>
     );
 
@@ -222,13 +228,13 @@ interface OtpEmailProps extends LocalizedProps {
 const OtpEmail = ({ code, locale = "en", localeOf, localization = DEFAULT_AUTH_EMAIL_LOCALIZATION, product }: OtpEmailProps): ReactElement => (
     <Layout
         footer={localization.otpFooter}
-        footerLang={langOf(locale, localeOf, "otpFooter")}
+        footerLang={langOf(locale, localeOf, localization, "otpFooter")}
         heading={localization.otpSubject}
-        headingLang={langOf(locale, localeOf, "otpSubject")}
+        headingLang={langOf(locale, localeOf, localization, "otpSubject")}
         locale={locale}
         product={product}
     >
-        <Paragraph lang={langOf(locale, localeOf, "otpBody")}>{localization.otpBody}</Paragraph>
+        <Paragraph lang={langOf(locale, localeOf, localization, "otpBody")}>{localization.otpBody}</Paragraph>
         <CodeBlock code={code} />
     </Layout>
 );
@@ -251,18 +257,18 @@ const OrganizationInvitationEmail = ({
 }: InvitationEmailProps): ReactElement => (
     <Layout
         footer={localization.invitationFooter}
-        footerLang={langOf(locale, localeOf, "invitationFooter")}
+        footerLang={langOf(locale, localeOf, localization, "invitationFooter")}
         heading={formatMessage(localization.invitationSubject, { organization: organizationName })}
-        headingLang={langOf(locale, localeOf, "invitationSubject")}
+        headingLang={langOf(locale, localeOf, localization, "invitationSubject")}
         locale={locale}
         product={product}
     >
-        <Paragraph lang={langOf(locale, localeOf, inviterEmail === undefined ? "invitationBody" : "invitationBodyFromInviter")}>
+        <Paragraph lang={langOf(locale, localeOf, localization, inviterEmail === undefined ? "invitationBody" : "invitationBodyFromInviter")}>
             {inviterEmail === undefined
                 ? formatMessage(localization.invitationBody, { organization: organizationName })
                 : formatMessage(localization.invitationBodyFromInviter, { inviter: inviterEmail, organization: organizationName })}
         </Paragraph>
-        <ActionButton label={localization.invitationAction} lang={langOf(locale, localeOf, "invitationAction")} url={url} />
+        <ActionButton label={localization.invitationAction} lang={langOf(locale, localeOf, localization, "invitationAction")} url={url} />
     </Layout>
 );
 
@@ -293,7 +299,7 @@ const SecurityNoticeEmail = ({
 }: NoticeEmailProps): ReactElement => (
     <Layout
         footer={localization.securityNoticeFooter}
-        footerLang={langOf(locale, localeOf, "securityNoticeFooter")}
+        footerLang={langOf(locale, localeOf, localization, "securityNoticeFooter")}
         heading={heading}
         locale={locale}
         product={product}
@@ -302,7 +308,7 @@ const SecurityNoticeEmail = ({
         {url === undefined ? (
             <></>
         ) : (
-            <ActionButton label={localization.securityNoticeAction} lang={langOf(locale, localeOf, "securityNoticeAction")} url={url} />
+            <ActionButton label={localization.securityNoticeAction} lang={langOf(locale, localeOf, localization, "securityNoticeAction")} url={url} />
         )}
     </Layout>
 );
