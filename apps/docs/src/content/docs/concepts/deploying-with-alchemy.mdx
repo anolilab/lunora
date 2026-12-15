@@ -49,7 +49,8 @@ that needs one. For a KV namespace that is its `namespaceId`, but Alchemy adopts
 uses the binding name as the title, so set the namespace's real title in the declaration first. Otherwise Alchemy looks
 up or creates a different namespace, and pasting its id would switch the app away from the data in the existing one.
 Only the queues a producer binding names are declared here (the full program also declares the ones a Worker consumer names): a queue that is only a
-dead-letter queue, or only read by a consumer, is not, so create those yourself. A `Vectorize.Index` declaration, in either shape, only adopts an index that
+dead-letter queue, or only read by a consumer, is not, so create those yourself. `lunora alchemy init --resources-only` lists each consumer-only queue,
+and the `account_id` in `wrangler.jsonc`, which the program does not read: it selects the account through `CLOUDFLARE_ACCOUNT_ID`. A `Vectorize.Index` declaration, in either shape, only adopts an index that
 already exists: to create one fresh, add its `dimensions` and `metric` to the declaration (`wrangler.jsonc` does not
 carry them) or create it with wrangler first.
 
@@ -119,7 +120,9 @@ ones.
 
 ## Secrets
 
-The generated program carries no secrets, and the secrets gate that `lunora deploy` runs does not run, so nothing
+The generated program carries no secrets, except the `vars` you put in `wrangler.jsonc`: every `vars` value is written into the
+program's source, and the init output lists each one with a credential-shaped name (`API_TOKEN`, `SESSION_SECRET`) so you can move it out before the file is
+committed. Remove it from `wrangler.jsonc` and from the program, then set it as a secret: setting a secret rewrites neither file. The secrets gate that `lunora deploy` runs does not run, so nothing
 tells you a required one is missing. Do not reach for `lunora env push` by default: with no `--env` it uploads the
 contents of `.dev.vars`, the file `lunora dev` reads, so a development API key or a localhost `AUTH_URL` would reach the
 live Worker. Read that file and `lunora env diff` first (it also lists a `secrets.required` name from `wrangler.jsonc` that the Worker lacks), or set each production value with `wrangler secret put <KEY>`
@@ -129,10 +132,13 @@ secrets. Whether an Alchemy deploy of the Worker keeps secrets set this way is u
 
 ## What the program cannot carry
 
-`wranglerToAlchemy` returns `unsupported`, the sections it dropped; `lunora alchemy init` prints it, and `lunora cloud eject`
+`wranglerToAlchemy` returns `unsupported`: the sections it dropped, and the entries it carried with a caveat. `lunora alchemy init` prints it, and `lunora cloud eject`
 prints it and puts it in the README. Read that list: an app that reads `CF_VERSION_METADATA`, `SEND_EMAIL` or a rate-limit binding
 loses it from the Worker the program deploys. A D1 entry that has a `database_id` but no `database_name` is listed
 too: Alchemy adopts a database by its name, so without one the program looks for a database named after the binding.
+An R2 entry with no `bucket_name` is listed for the same reason. A `tail_consumers` entry with an `environment` is listed and
+not attached, because Alchemy attaches a tail consumer by script name only and the bare service would be a different Worker.
+A `vars` entry with a credential-shaped name is listed by name: its value is in the program's source.
 R2 and D1 `jurisdiction` are carried into the resource, because a
 resource's jurisdiction cannot change after it is created; create such a resource with the same jurisdiction
 before you adopt it.
