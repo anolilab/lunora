@@ -248,9 +248,20 @@ const FANOUT_METHODS = new Set(["create", "publish", "publishBatch", "runAfter",
 /** `ctx.<surface>` accessors those fan-out methods dispatch through. */
 const FANOUT_SURFACES = new Set(["queues", "scheduler", "topics", "workflows"]);
 
+/** Whether `node` is `ctx.<surface>` itself, or a destructured or aliased `ctx.<surface>` (`const { events } = ctx`). */
+const isContextSurface = (node: TsNode, surface: string): boolean => {
+    if (Node.isPropertyAccessExpression(node) && node.getName() === surface && isContextIdentifier(node.getExpression())) {
+        return true;
+    }
+
+    const path = contextSurfacePathOf(node);
+
+    return path?.length === 1 && path[0] === surface;
+};
+
 /**
- * True when `call` is a privileged fan-out dispatch — a {@link FANOUT_METHODS}
- * call whose receiver chain roots at `ctx.scheduler` / `ctx.queues` /
+ * True when `call` is a privileged fan-out dispatch — `ctx.events.emit(...)`, or a
+ * {@link FANOUT_METHODS} call whose receiver chain roots at `ctx.scheduler` / `ctx.queues` /
  * `ctx.topics` / `ctx.workflows` (`ctx.scheduler.runAfter(...)`,
  * `ctx.queues.<name>.send(...)`, `ctx.topics.<name>.publish(...)`,
  * `ctx.workflows.<name>.create(...)`). Anchoring to the `ctx.<surface>` root — not
@@ -260,7 +271,17 @@ const FANOUT_SURFACES = new Set(["queues", "scheduler", "topics", "workflows"]);
 const isFanOutCall = (call: CallExpression): boolean => {
     const callee = call.getExpression();
 
-    if (!Node.isPropertyAccessExpression(callee) || !FANOUT_METHODS.has(callee.getName())) {
+    if (!Node.isPropertyAccessExpression(callee)) {
+        return false;
+    }
+
+    // `ctx.events.emit` schedules one job per listener of the event. Matched on its own surface
+    // only, since `emit` is a common method name on unrelated objects.
+    if (callee.getName() === "emit") {
+        return isContextSurface(callee.getExpression(), "events");
+    }
+
+    if (!FANOUT_METHODS.has(callee.getName())) {
         return false;
     }
 

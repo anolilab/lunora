@@ -995,6 +995,42 @@ describe("discoverProcedureMiddleware", () => {
         expect(found[0]).toMatchObject({ exportName: "enqueue", fanOut: true, usesRateLimit: false, visibility: "public" });
     });
 
+    it("records a public `ctx.events.emit` as a fan-out, read directly or destructured", () => {
+        expect.assertions(2);
+
+        writeFileSync(
+            join(workdir, "lunora", "enqueue.ts"),
+            FANOUT.replace('ctx.scheduler.runAfter(1000, "internal.sendReminder", {})', 'ctx.events.emit("signedUp", {})'),
+            "utf8",
+        );
+
+        expect(discoverProcedureMiddleware(project, join(workdir, "lunora"))[0]).toMatchObject({ exportName: "enqueue", fanOut: true, visibility: "public" });
+
+        writeFileSync(
+            join(workdir, "lunora", "enqueue.ts"),
+            FANOUT.replace(
+                'await ctx.scheduler.runAfter(1000, "internal.sendReminder", {});',
+                'const { events } = ctx;\n            await events.emit("signedUp", {});',
+            ),
+            "utf8",
+        );
+        project.getSourceFile(join(workdir, "lunora", "enqueue.ts"))?.refreshFromFileSystemSync();
+
+        expect(discoverProcedureMiddleware(project, join(workdir, "lunora"))[0]).toMatchObject({ exportName: "enqueue", fanOut: true });
+    });
+
+    it("does not read an `emit` on another object as a fan-out", () => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(workdir, "lunora", "enqueue.ts"),
+            FANOUT.replace('await ctx.scheduler.runAfter(1000, "internal.sendReminder", {});', 'await ctx.log.emit("signedUp", {});'),
+            "utf8",
+        );
+
+        expect(discoverProcedureMiddleware(project, join(workdir, "lunora"))[0]).toMatchObject({ exportName: "enqueue", fanOut: false });
+    });
+
     it("records a public `insertManyUnsafe` bulk write", () => {
         expect.assertions(1);
 
