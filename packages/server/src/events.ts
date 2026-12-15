@@ -262,11 +262,12 @@ const carriedCopy = (value: unknown, depth: number, budget: CopyBudget = valueBu
             const copy: unknown[] = [];
 
             // Copied by index, not by the array's own `map`, which an override could answer with other
-            // values. A hole stays a hole, and is counted since the JSON hop expands it into a null.
+            // values. A hole stays a hole, and is counted since the JSON hop expands it into a null. An
+            // index the prototype chain supplies is an element, as the codec's `map` reads it.
             copy.length = array.length;
 
             for (let index = 0; index < array.length; index += 1) {
-                if (Object.hasOwn(array, index)) {
+                if (index in array) {
                     copy[index] = carriedCopy(array[index], depth + 1, budget);
                 } else {
                     budget();

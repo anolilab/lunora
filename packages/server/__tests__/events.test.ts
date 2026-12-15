@@ -544,6 +544,21 @@ describe(createEvents, () => {
         expect(scheduler.calls).toStrictEqual([[0, "audit:record", { payload: { tags: ["kept"] } }]]);
     });
 
+    it("carries an array element the prototype chain supplies, as the codec does", async () => {
+        expect.assertions(1);
+
+        const tags: string[] = [];
+
+        tags.length = 1;
+        Object.setPrototypeOf(tags, Object.create(Array.prototype, { 0: { enumerable: true, value: "inherited" } }) as object);
+
+        const scheduler = recordingScheduler();
+
+        await createEvents(defineEvents({ anything: v.any() }), { anything: ["audit:record"] }, scheduler).emit("anything", { tags });
+
+        expect(scheduler.calls).toStrictEqual([[0, "audit:record", { payload: { tags: ["inherited"] } }]]);
+    });
+
     it("refuses binary data past the byte limit before copying it, counting a shared buffer per occurrence", async () => {
         expect.assertions(3);
 
