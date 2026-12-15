@@ -462,6 +462,37 @@ describe("accessExplainer", () => {
         expect(screen.queryByTestId("ae-result")).toBeNull();
     });
 
+    it("keeps the Explain button focusable while its request is pending, so keyboard focus stays on it", async () => {
+        expect.assertions(4);
+
+        let release: ((value: AccessExplanationResult) => void) | undefined;
+        const pending = new Promise<AccessExplanationResult>((resolve) => {
+            release = resolve;
+        });
+
+        render(
+            <LunoraProvider client={explainClient([], () => pending).asClient}>
+                <AccessExplainer initial={{ functionPath: "documents:list", operation: "read", table: "documents" }} />
+            </LunoraProvider>,
+        );
+
+        const run = screen.getByTestId("ae-run");
+
+        run.focus();
+        fireEvent.click(run);
+
+        expect(run.textContent).toBe("Explaining…");
+        expect([run.hasAttribute("disabled"), run.getAttribute("aria-disabled")]).toStrictEqual([false, "true"]);
+
+        await act(async () => {
+            release?.(FILTERED);
+            await pending;
+        });
+
+        expect(screen.getByTestId("ae-run").textContent).toBe("Explain");
+        expect(screen.getByTestId("ae-run").matches(":focus")).toBe(true);
+    });
+
     it("shows the deployment's refusal as an error, not as a decision", async () => {
         expect.assertions(2);
 

@@ -355,8 +355,11 @@ export const AccessExplainer = ({ initial, onDraftChange }: AccessExplainerProps
                 )}
                 <div className="md:col-span-3">
                     <Button
+                        // Stays focusable while disabled, so keyboard focus survives the pending request.
+                        className="aria-disabled:opacity-50"
                         data-testid="ae-run"
                         disabled={shown.running || functionPath.trim() === "" || table.trim() === ""}
+                        focusableWhenDisabled
                         onClick={() => {
                             // `explain` settles every outcome into state itself.
                             fireAndForget(explain());
