@@ -355,6 +355,15 @@ describe("wranglerToAlchemy", () => {
         expect(unsupported.toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["rules", "upload_source_maps"]);
     });
 
+    it("tells the operator a credential-named JSON var must be parsed once it is a secret", () => {
+        expect.assertions(2);
+
+        const { unsupported } = wranglerToAlchemy({ ...BASE, vars: { SIGNING_KEY: { kid: "1" } } });
+
+        expect(unsupported).toHaveLength(1);
+        expect(unsupported[0]).toContain("a secret is text and this var is JSON");
+    });
+
     it("preserves a var's JSON type instead of stringifying it", () => {
         expect.assertions(3);
 
@@ -393,17 +402,25 @@ describe("wranglerToAlchemy", () => {
     });
 
     it("reports an R2 entry with no bucket_name, since Alchemy would look for a bucket named after the binding", () => {
-        expect.assertions(2);
+        expect.assertions(4);
 
         const { source, unsupported } = wranglerToAlchemy({
             ...BASE,
-            r2_buckets: [{ binding: "FILES" }, { binding: "BLANK", bucket_name: "" }, { binding: "OK", bucket_name: "ok" }],
+            r2_buckets: [
+                { binding: "FILES" },
+                { binding: "BLANK", bucket_name: "" },
+                { binding: "SPACE", bucket_name: "  " },
+                { binding: "OK", bucket_name: "ok" },
+            ],
         });
 
         expect(source).toContain(`Cloudflare.R2.Bucket("FILES", { name: "FILES" })`);
+        expect(source).toContain(`Cloudflare.R2.Bucket("BLANK", { name: "BLANK" })`);
+        expect(source).toContain(`Cloudflare.R2.Bucket("SPACE", { name: "SPACE" })`);
         expect(unsupported).toStrictEqual([
             `r2_buckets "FILES" (no bucket_name, so Alchemy would look for a bucket named "FILES")`,
             `r2_buckets "BLANK" (no bucket_name, so Alchemy would look for a bucket named "BLANK")`,
+            `r2_buckets "SPACE" (no bucket_name, so Alchemy would look for a bucket named "SPACE")`,
         ]);
     });
 
@@ -551,6 +568,19 @@ describe("wranglerToAlchemy", () => {
             expect(() => wranglerToAlchemy({ ...BASE, ...mixed }, { resourcesOnly: true })).not.toThrow();
             expect(wranglerToAlchemy({ ...BASE, ...mixed }, { resourcesOnly: true }).unsupported).toStrictEqual([
                 `queues.consumers "inbox" (a queue only a consumer names is not declared here, so create it yourself)`,
+            ]);
+        });
+
+        it("reports a dead-letter queue no producer declares", () => {
+            expect.assertions(1);
+
+            const config = {
+                ...BASE,
+                queues: { consumers: [{ dead_letter_queue: "jobs-dlq", queue: "jobs" }], producers: [{ binding: "JOBS", queue: "jobs" }] },
+            } as WranglerConfigShape;
+
+            expect(wranglerToAlchemy(config, { resourcesOnly: true }).unsupported).toStrictEqual([
+                `queues.consumers "jobs-dlq" (a queue only a consumer names is not declared here, so create it yourself)`,
             ]);
         });
 
