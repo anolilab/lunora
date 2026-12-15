@@ -66,6 +66,7 @@ const COMMANDS: readonly [
     "migrate",
     "export",
     "import",
+    "pull",
     "seed",
     "auth",
     "shards",
@@ -314,6 +315,7 @@ interface ExportCommandOptions {
     missingUrlHint?: string;
     out?: string;
     prod?: boolean;
+    sections?: ReadonlyArray<string>;
     tables?: string;
     token?: string;
     url?: string;
