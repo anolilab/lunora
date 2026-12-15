@@ -971,45 +971,47 @@ class LunoraClient:
         carries what still matters), or the leave's sender call dropped what ``frame`` subscribes.
         """
 
-        with self._lock:
-            if attachment.draining is not None:
-                if frame.get("type") == "whisper":
-                    return False
-                attachment.queued.append(frame)
-                self._hold_freeze(frame)
-                return True
-            unsubscribe = None
-            if attachment.generation == self._attach_generation and self._owed_unsubscribes:
-                unsubscribe = self._owed_unsubscribes[next(iter(self._owed_unsubscribes))]
-            topic = None
-            if attachment.generation == self._attach_generation and self._owed_whisper_leaves:
-                topic = next(iter(self._owed_whisper_leaves))
-                attachment.draining = threading.get_ident()
-            if topic is not None or unsubscribe is not None:
-                # A re-subscribe written behind the leave or the unsubscribe is not out yet: a frame
-                # of the old stream handled meanwhile must not move its query's cursor.
-                self._hold_freeze(frame)
-        if topic is None:
-            if unsubscribe is not None:
-                self._write_owed_unsubscribe(attachment, unsubscribe)
-                # Its sender call may have replaced the socket or dropped what ``frame`` subscribes.
-                with self._lock:
-                    if attachment.generation != self._attach_generation or not self._frame_still_wanted(frame):
-                        return False
-                    self._lift_freeze(frame)
-            attachment.send(frame)
-            return True
+        claimed = False
         try:
+            with self._lock:
+                if attachment.draining is not None:
+                    if frame.get("type") == "whisper":
+                        return False
+                    attachment.queued.append(frame)
+                    self._hold_freeze(frame)
+                    return True
+                unsubscribe = None
+                topic = None
+                if attachment.generation == self._attach_generation:
+                    if self._owed_unsubscribes:
+                        unsubscribe = self._owed_unsubscribes[next(iter(self._owed_unsubscribes))]
+                    if self._owed_whisper_leaves:
+                        topic = next(iter(self._owed_whisper_leaves))
+                if topic is not None or unsubscribe is not None:
+                    # The drain is claimed for an owed unsubscribe too: it stays owed until written, so
+                    # another writer (or the sender's own reentrant write) would send it a second time.
+                    # Marked before the claim, so the ``finally`` releases a claim an interrupt cut off.
+                    claimed = True
+                    attachment.draining = threading.get_ident()
+                    # A re-subscribe written behind the leave or the unsubscribe is not out yet: a frame
+                    # of the old stream handled meanwhile must not move its query's cursor.
+                    self._hold_freeze(frame)
+            if not claimed:
+                attachment.send(frame)
+                return True
             if unsubscribe is not None:
                 self._write_owed_unsubscribe(attachment, unsubscribe)
-            self._write_owed_leave(topic, attachment)
+            if topic is not None:
+                self._write_owed_leave(topic, attachment)
+            # Their sender calls may have replaced the socket or dropped what ``frame`` subscribes.
             with self._lock:
                 if attachment.generation != self._attach_generation or not self._frame_still_wanted(frame):
                     return False
                 self._lift_freeze(frame)
             attachment.send(frame)
         finally:
-            self._write_queued(attachment)
+            if claimed:
+                self._write_queued(attachment)
         return True
 
     def _write_queued(self, attachment: _Attachment) -> None:

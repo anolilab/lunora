@@ -369,6 +369,36 @@ class TestSubscriptionRetry(unittest.TestCase):
 
         self.assertEqual([frame["type"] for frame in sent], ["unsubscribe", "subscribe"], "a later frame is written, not queued")
 
+    def test_a_write_while_an_owed_unsubscribe_is_written_does_not_send_it_again(self):
+        """The owed unsubscribe stays owed until written, so a second writer meanwhile must queue."""
+
+        gone = build_unsubscribe_frame("gone")
+        sent: list = []
+        entered = threading.Event()
+        release = threading.Event()
+
+        def send(frame: dict) -> None:
+            sent.append(frame)
+            if frame == gone and not entered.is_set():
+                entered.set()
+                release.wait(WAIT)
+
+        client = LunoraClient("https://app.example", client_id="client-test")
+        client.attach_socket(send)
+        client._owed_unsubscribes["gone"] = gone
+        writer = threading.Thread(target=client.subscribe, args=("messages:list", {"channel": "a"}, lambda _value: None), daemon=True)
+        writer.start()
+        try:
+            self.assertTrue(entered.wait(WAIT), "the first write carries the owed unsubscribe")
+            client.subscribe("messages:list", {"channel": "b"}, lambda _value: None)
+        finally:
+            release.set()
+            writer.join(WAIT)
+        self.assertFalse(writer.is_alive(), "the first write returns")
+
+        self.assertEqual(sent.count(gone), 1, "the owed unsubscribe goes out once")
+        self.assertEqual(len(_subscribes(sent)), 2, "both subscribes go out")
+
     def test_an_interrupt_while_the_due_retries_are_built_leaves_them_all_due(self):
         sent: list = []
         client = LunoraClient("https://app.example", client_id="client-test")
