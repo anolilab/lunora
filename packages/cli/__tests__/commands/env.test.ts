@@ -872,17 +872,44 @@ describe("lunora env", () => {
 
             writeFileSync(join(workdir, ".dev.vars"), 'AUTH_SECRET="replace-me"\n', "utf8");
             writeFileSync(join(workdir, ".dev.vars.staging"), 'AUTH_SECRET="s3cret"\n', "utf8");
+            // The fix-ups name the bare file only while no CLOUDFLARE_ENV is set, so the test controls the shell's.
+            vi.stubEnv("CLOUDFLARE_ENV", "");
 
-            const { logger, recorded } = recordingLogger();
-            const { spawner } = createRecordingSpawner();
-            const result = await runEnvCommand({ cwd: workdir, env: "staging", fromDevVars: true, logger, spawner, subcommand: "push", yes: true });
-            const message = recorded.errors.join("\n");
+            try {
+                const { logger, recorded } = recordingLogger();
+                const { spawner } = createRecordingSpawner();
+                const result = await runEnvCommand({ cwd: workdir, env: "staging", fromDevVars: true, logger, spawner, subcommand: "push", yes: true });
+                const message = recorded.errors.join("\n");
 
-            expect(result.code).toBe(EXIT_CODE.USAGE);
-            expect(message).toContain("lunora env generate --set`");
-            expect(message).toContain("lunora env set <KEY> <VALUE>");
-            expect(message).not.toMatch(/lunora (?:env generate --set|env set|doctor) --env/u);
-            expect(message).toContain("lunora env push --yes --env staging --from-dev-vars");
+                expect(result.code).toBe(EXIT_CODE.USAGE);
+                expect(message).toContain("lunora env generate --set`");
+                expect(message).toContain("lunora env set <KEY> <VALUE>");
+                expect(message).not.toMatch(/lunora (?:env generate --set|env set|doctor) --env/u);
+                expect(message).toContain("lunora env push --yes --env staging --from-dev-vars");
+            } finally {
+                vi.unstubAllEnvs();
+            }
+        });
+
+        it("push --from-dev-vars does not point the fix-ups at a file they would not edit while CLOUDFLARE_ENV is set", async () => {
+            expect.assertions(3);
+
+            writeFileSync(join(workdir, ".dev.vars"), 'AUTH_SECRET="replace-me"\n', "utf8");
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+
+            try {
+                const { logger, recorded } = recordingLogger();
+                const { spawner } = createRecordingSpawner();
+                const result = await runEnvCommand({ cwd: workdir, env: "staging", fromDevVars: true, logger, spawner, subcommand: "push", yes: true });
+                const message = recorded.errors.join("\n");
+
+                // `env set`, `env generate --set` and `doctor` act on CLOUDFLARE_ENV's file here, not on the bare .dev.vars the retry reads.
+                expect(result.code).toBe(EXIT_CODE.USAGE);
+                expect(message).not.toMatch(/lunora (?:doctor|env generate --set|env set <KEY>)/u);
+                expect(message).toContain("by hand");
+            } finally {
+                vi.unstubAllEnvs();
+            }
         });
 
         it("set --env staging writes .dev.vars.staging, leaves .dev.vars alone and git-ignores the sibling", async () => {
@@ -1309,6 +1336,44 @@ describe("lunora env", () => {
             expect(result.code).toBe(0);
         });
 
+        it("diff quotes a required name with shell syntax, so the hint pastes back as one argument", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, "wrangler.jsonc"), '{ "name": "app", "secrets": { "required": ["WEBHOOK SECRET"] } }', "utf8");
+
+            const { logger, recorded } = recordingLogger();
+
+            await runEnvCommand({ cwd: workdir, logger, secretLister: stubLister([]), subcommand: "diff" });
+
+            expect(recorded.warnings.join("\n")).toContain("secret put 'WEBHOOK SECRET'");
+        });
+
+        it("diff keeps --temporary in the hint for a required name a temporary deployment lacks", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, "wrangler.jsonc"), '{ "name": "app", "secrets": { "required": ["WEBHOOK_SECRET"] } }', "utf8");
+
+            const { logger, recorded } = recordingLogger();
+
+            await runEnvCommand({ cwd: workdir, logger, secretLister: stubLister([]), subcommand: "diff", temporary: true });
+
+            expect(recorded.warnings.join("\n")).toContain("secret put WEBHOOK_SECRET --temporary");
+        });
+
+        it("diff does not list a wrangler var as local only, or advise a secret upload for it", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, "wrangler.jsonc"), '{ "name": "app", "vars": { "AUTH_URL": "https://app.acme.dev" } }', "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), 'AUTH_URL="http://localhost:5173"\n', "utf8");
+
+            const { logger, recorded } = recordingLogger();
+
+            await runEnvCommand({ cwd: workdir, logger, secretLister: stubLister([]), subcommand: "diff" });
+
+            expect(recorded.infos.filter((line) => line.startsWith("local only"))).toStrictEqual([]);
+            expect(recorded.infos.join("\n")).toContain("AUTH_URL is a plain var in wrangler.jsonc");
+        });
+
         it("diff does not offer to push an optional key that is empty", async () => {
             expect.assertions(2);
 
@@ -1396,6 +1461,27 @@ describe("lunora env", () => {
                 });
 
                 expect(document?.data).toStrictEqual({ file: ".dev.vars.staging", keys: ["STAGING_ONLY"], subcommand: "list" });
+            } finally {
+                vi.unstubAllEnvs();
+            }
+        });
+
+        it("--prod wins over CLOUDFLARE_ENV, so list reads the production file", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, ".dev.vars.production"), 'PROD_ONLY="p"\n', "utf8");
+            writeFileSync(join(workdir, ".dev.vars.staging"), 'STAGING_ONLY="s"\n', "utf8");
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+
+            try {
+                const { document } = await runExecute<EnvOptions, EnvCommandData>(execute, {
+                    argument: ["list"],
+                    commandName: "env",
+                    cwd: workdir,
+                    options: { format: "json", prod: true },
+                });
+
+                expect(document?.data).toStrictEqual({ file: ".dev.vars.production", keys: ["PROD_ONLY"], subcommand: "list" });
             } finally {
                 vi.unstubAllEnvs();
             }
@@ -1535,6 +1621,21 @@ describe("lunora env", () => {
             expect(written).toContain(`STORAGE_SIGNING_SECRET=${live}`);
             expect(written).toMatch(/BETTER_AUTH_SECRET="?[a-f0-9]{64}/u);
             expect(recorded.warnings.join("\n")).toContain("STORAGE_SIGNING_SECRET");
+        });
+
+        it("--set keeps a real value that a later placeholder duplicate shadows, and refuses without --yes", async () => {
+            expect.assertions(2);
+
+            const live = "c".repeat(64);
+            const original = `STORAGE_SIGNING_SECRET=${live}\nSTORAGE_SIGNING_SECRET=\n`;
+
+            writeFileSync(join(workdir, ".dev.vars"), original, "utf8");
+
+            const { logger } = recordingLogger();
+            const result = await runEnvCommand({ cwd: workdir, key: "STORAGE_SIGNING_SECRET", logger, set: true, subcommand: "generate" });
+
+            expect(result.code).toBe(EXIT_CODE.USAGE);
+            expect(readFileSync(join(workdir, ".dev.vars"), "utf8")).toBe(original);
         });
 
         it("--set on an explicit key that already holds a live secret refuses without --yes", async () => {

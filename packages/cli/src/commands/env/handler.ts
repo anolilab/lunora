@@ -120,6 +120,7 @@ interface EnvCommandResult {
 }
 
 const NEWLINE_PRESENT = /[\r\n]/u;
+const LINE_BREAK = /\r?\n/u;
 
 /**
  * `.dev.vars` values are wrapped in double quotes on write. The shared read
@@ -439,6 +440,12 @@ const refuseUnconfirmedMints = (context: EnvContext): EnvCommandResult | undefin
 /** An optional key left empty: intended, so there is nothing to upload and nothing to flag. */
 const isEmptyOptional = (optional: ReadonlySet<string>, key: string, value: string): boolean => optional.has(key) && value.trim() === "";
 
+/** Arguments a POSIX shell passes through unchanged when left unquoted. */
+const SHELL_PLAIN = /^[\w@%+=:,./-]+$/u;
+
+/** One word for a POSIX shell, so a name taken from the wrangler config pastes back as the single argument it is. */
+const shellWord = (value: string): string => (SHELL_PLAIN.test(value) ? value : `'${value.replaceAll("'", String.raw`'\''`)}'`);
+
 /** A name the wrangler config requires that the pushed file does not carry is not uploaded: say so, since the Worker throws on it. */
 const warnRequiredNotInFile = (context: EnvContext, declared: ReturnType<typeof readAppSecretDeclarations>, pushed: ReadonlyMap<string, unknown>): void => {
     const notInFile = declared.required.filter((key) => !pushed.has(key));
@@ -449,31 +456,55 @@ const warnRequiredNotInFile = (context: EnvContext, declared: ReturnType<typeof 
 
     const [verb, pronoun] = notInFile.length === 1 ? ["is", "it"] : ["are", "them"];
     const environmentFlag = context.environment === undefined ? "" : ` --env ${context.environment}`;
+    const temporaryFlag = context.options.temporary === true ? " --temporary" : "";
     // `env set` edits the file the push reads: the named one, or the bare `.dev.vars` under `--from-dev-vars`. The wrangler target is the environment either way.
     const setFlag = context.options.fromDevVars === true ? "" : environmentFlag;
 
     context.logger.warn(
         `env push: ${notInFile.join(", ")} (\`secrets.required\` in the wrangler config) ${verb} not in ${context.devVariablesFile}, ` +
             `so this push does not set ${pronoun}. Add ${pronoun} with \`lunora env set${setFlag} <KEY> <VALUE>\`, or ` +
-            `\`wrangler secret put <KEY>${environmentFlag}\`, unless the target already has ${pronoun}.`,
+            `\`wrangler secret put <KEY>${environmentFlag}${temporaryFlag}\`, unless the target already has ${pronoun}.`,
     );
 };
 
-/** The Worker's required names the target lacks, each with the command that supplies it: deploy mints what it can, wrangler sets the rest. */
-const warnRequiredMissing = async (context: EnvContext, missingRequired: ReadonlyArray<string>, environmentFlag: string): Promise<void> => {
+/**
+ * The Worker's required names the target lacks, each with the command that supplies it: deploy mints what it can, and `putCommand`
+ * gives the wrangler command for the rest, scoped like the run.
+ */
+const warnRequiredMissing = async (
+    context: EnvContext,
+    missingRequired: ReadonlyArray<string>,
+    environmentFlag: string,
+    putCommand: (key: string) => string | undefined,
+): Promise<void> => {
     if (missingRequired.length === 0) {
         return;
     }
 
     const mintable = await resolveMintableKeySet(context);
+    const temporaryFlag = context.options.temporary === true ? " --temporary" : "";
 
     for (const key of missingRequired) {
-        context.logger.warn(
-            mintable.has(key)
-                ? `required, missing on the target (run \`lunora deploy${environmentFlag}\` to mint it): ${key}`
-                : `required, missing on the target (run \`wrangler secret put ${key}${environmentFlag}\`): ${key}`,
-        );
+        if (mintable.has(key)) {
+            context.logger.warn(`required, missing on the target (run \`lunora deploy${environmentFlag}${temporaryFlag}\` to mint it): ${key}`);
+        } else {
+            const put = putCommand(key);
+
+            context.logger.warn(put === undefined ? `required, missing on the target: ${key}` : `required, missing on the target (run \`${put}\`): ${key}`);
+        }
     }
+};
+
+/**
+ * How the user fills the placeholders a push refused. Under --from-dev-vars the retry reads the bare file, which the commands reach only
+ * while no CLOUDFLARE_ENV is set: with one, they act on the environment's own file, so the value is edited by hand instead.
+ */
+const placeholderFillHint = (context: EnvContext, environmentFlag: string): string => {
+    if (context.options.fromDevVars === true && effectiveEnvironment(undefined, context.cwd) !== undefined) {
+        return `edit ${DEV_VARS_FILE} by hand to fill them (with CLOUDFLARE_ENV set, the lunora env commands and doctor read that environment's file)`;
+    }
+
+    return `run \`lunora doctor${environmentFlag}\` to review, and \`lunora env generate --set${environmentFlag}\` (or \`lunora env set${environmentFlag} <KEY> <VALUE>\`) to fill them`;
 };
 
 const runEnvPush = async (context: EnvContext): Promise<EnvCommandResult> => {
@@ -516,8 +547,7 @@ const runEnvPush = async (context: EnvContext): Promise<EnvCommandResult> => {
     if (placeholders.length > 0) {
         logger.error(
             `env push: refusing to upload placeholder value(s) for ${placeholders.join(", ")} in ${devVariablesFile} — ` +
-                `run \`lunora doctor${environmentFlag}\` to review, and \`lunora env generate --set${environmentFlag}\` (or \`lunora env set${environmentFlag} <KEY> <VALUE>\`) ` +
-                `to fill them, then ${rerun}.`,
+                `${placeholderFillHint(context, environmentFlag)}, then ${rerun}.`,
         );
 
         return { code: EXIT_CODE.USAGE, descriptors: [] };
@@ -597,7 +627,10 @@ const fetchRemoteSecretNames = (context: EnvContext): Promise<ListRemoteSecretsR
     });
 };
 
-/** The command that sets ONE secret on the deploy target, in the project's package manager, scoped like the run; `undefined` when the target has no secret store. */
+/**
+ * The command that sets ONE secret on the deploy target, in the project's package manager, scoped like the run, with every word
+ * shell-quoted; `undefined` when the target has no secret store.
+ */
 const secretPutCommand = (context: EnvContext, key: string): string | undefined => {
     const secretPut = resolveDeployDriver(resolveProjectTarget(context.cwd)).toolchain?.secretPut;
 
@@ -610,7 +643,7 @@ const secretPutCommand = (context: EnvContext, key: string): string | undefined 
         secretPut({ environment: context.environment, key, temporary: context.options.temporary }),
     );
 
-    return [exec.command, ...exec.args].join(" ");
+    return [exec.command, ...exec.args].map((word) => shellWord(word)).join(" ");
 };
 
 /**
@@ -687,7 +720,9 @@ const runEnvDiff = async (context: EnvContext): Promise<EnvCommandResult> => {
     const missingRequired = [...fromPackages, ...fromApp, ...fromLocal.filter((key) => !localKeys.has(key))]
         .filter((key) => !remoteKeys.has(key) && !suppliedByVars.has(key))
         .toSorted((a, b) => a.localeCompare(b));
-    const localOnly = [...localKeys].filter((key) => !remoteKeys.has(key)).toSorted((a, b) => a.localeCompare(b));
+    // A wrangler var of the same name is a plain var on the Worker, and a secret cannot share its name, so it is not drift to push as one.
+    const plainVariables = [...localKeys].filter((key) => !remoteKeys.has(key) && suppliedByVars.has(key)).toSorted((a, b) => a.localeCompare(b));
+    const localOnly = [...localKeys].filter((key) => !remoteKeys.has(key) && !suppliedByVars.has(key)).toSorted((a, b) => a.localeCompare(b));
     const remoteOnly = remote.names.filter((name) => !localKeys.has(name));
     const both = [...localKeys].filter((key) => remoteKeys.has(key)).toSorted((a, b) => a.localeCompare(b));
 
@@ -707,11 +742,15 @@ const runEnvDiff = async (context: EnvContext): Promise<EnvCommandResult> => {
         );
     }
 
+    for (const key of plainVariables) {
+        logger.info(`${key} is a plain var in wrangler.jsonc, so it is not a secret to push: change it there`);
+    }
+
     for (const key of remoteOnly) {
         logger.info(`remote only (in Cloudflare, not ${devVariablesFile}): ${key}`);
     }
 
-    await warnRequiredMissing(context, missingRequired, environmentFlag);
+    await warnRequiredMissing(context, missingRequired, environmentFlag, (key) => secretPutCommand(context, key));
 
     logger.info(`in both: ${String(both.length)} secret(s)`);
 
@@ -759,12 +798,11 @@ const partitionMintable = (
     generated: ReadonlyArray<{ key: string; value: string }>,
     rotate: boolean,
 ): { live: string[]; writable: ReadonlyArray<{ key: string; value: string }> } => {
-    const existing = loadDevVariables(devVariablesPath);
-    const holdsLiveValue = (key: string): boolean => {
-        const entry = existing.get(key);
-
-        return entry !== undefined && entry.value !== "" && !isPlaceholderValue(entry.value);
-    };
+    // Every line for the key counts: dotenv keeps only the last one, and a placeholder duplicate after a real value must not hide it.
+    const lines = readDevVariablesRaw(devVariablesPath)
+        .split(LINE_BREAK)
+        .flatMap((line) => parseDevVariableEntries(line));
+    const holdsLiveValue = (key: string): boolean => lines.some((entry) => entry.key === key && entry.value !== "" && !isPlaceholderValue(entry.value));
 
     return {
         live: generated.filter((entry) => holdsLiveValue(entry.key)).map((entry) => entry.key),
@@ -899,7 +937,8 @@ const dispatchEnvSubcommand = async (context: EnvContext): Promise<EnvCommandRes
 
 const runEnvCommand = async (options: EnvCommandOptions): Promise<EnvCommandResult> => {
     const cwd = options.cwd ?? process.cwd();
-    const environment = resolveEnvironment(options);
+    // The ambient environment is only the fallback: an explicit --env or --prod must win over CLOUDFLARE_ENV.
+    const environment = effectiveEnvironment(resolveEnvironment(options), cwd);
 
     if (options.fromDevVars === true && (environment === undefined || (options.subcommand !== "push" && options.subcommand !== "diff"))) {
         options.logger.error("env: --from-dev-vars applies only to `push`/`diff` with --env <name> or --prod");
@@ -950,7 +989,7 @@ const execute: CommandHandler<EnvOptions> = defineHandler<EnvOptions, EnvCommand
 
     return runEnvCommand({
         cwd,
-        env: effectiveEnvironment(options.env, cwd),
+        env: options.env,
         format,
         fromDevVars: options.fromDevVars === true,
         key: argument[1],

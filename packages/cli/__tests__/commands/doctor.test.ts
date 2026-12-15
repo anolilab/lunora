@@ -176,6 +176,49 @@ describe("runDoctor", () => {
         }
     });
 
+    it("keeps failing a placeholder in each of two scopes that the environment's one variable would fill", async () => {
+        expect.assertions(2);
+
+        seed(
+            workdir,
+            JSON.stringify({
+                d1_databases: [{ binding: "DB", database_id: "<replace-with-d1-create-id>", database_name: "app-db" }],
+                env: {
+                    staging: {
+                        d1_databases: [{ binding: "DB", database_id: "<replace-with-d1-create-id>", database_name: "staging-db" }],
+                    },
+                },
+                name: "app",
+            }),
+        );
+        vi.stubEnv("LUNORA_D1_ID_DB", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
+
+        try {
+            const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+
+            // `--fix` refuses to write one variable into both scopes, so the report must not pass them as supplied.
+            expect(result.code).toBe(1);
+            expect(result.findings.filter((finding) => finding.code === "d1-placeholder-id")).toHaveLength(2);
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
+    it("does not treat the all-zero UUID as a supplied database id", async () => {
+        expect.assertions(1);
+
+        seed(workdir, PLACEHOLDER_WRANGLER);
+        vi.stubEnv("LUNORA_D1_ID_DB", "00000000-0000-0000-0000-000000000000");
+
+        try {
+            const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+
+            expect(result.findings.some((finding) => finding.code === "d1-placeholder-id" && finding.level === "fail")).toBe(true);
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
     it("passes on a clean project (only an INFO for the missing admin token)", async () => {
         expect.assertions(3);
 
@@ -560,6 +603,18 @@ describe("runDoctor", () => {
             expect(strict.ok).toBe(false);
         });
 
+        it("reports the keys .dev.vars sets when the example exists but lists none", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, ".dev.vars"), 'STRAY="x"\n', "utf8");
+
+            await expect(codesOf()).resolves.toStrictEqual({ code: 0, codes: [] });
+
+            writeFileSync(join(workdir, ".dev.vars.example"), "# nothing to fill in yet\n", "utf8");
+
+            await expect(codesOf()).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-extra"] });
+        });
+
         it("reports a placeholder on a key that is not secret-named, and a stray extra as info", async () => {
             expect.assertions(1);
 
@@ -597,6 +652,8 @@ describe("runDoctor", () => {
             expect.assertions(3);
 
             writeFileSync(join(workdir, ".dev.vars"), 'OTHER="x"\n', "utf8");
+            // With no ambient environment, the refusal can only come from the explicit --env.
+            vi.stubEnv("CLOUDFLARE_ENV", "");
 
             const { code } = await runExecute<DoctorOptions, DoctorData>(execute, {
                 commandName: "doctor",
@@ -670,8 +727,9 @@ describe("runDoctor", () => {
             const result = await runDoctor({ cwd: workdir, env: "staging", logger: makeLogger().logger });
             const finding = result.findings.find((entry) => entry.code === "dev-vars-missing-secret");
 
-            expect(finding?.fix).toContain("lunora env set --env staging");
-            expect(finding?.fix).not.toContain("lunora dev");
+            // A secret typed into `env set` lands in shell history, so the hint names the file to edit.
+            expect(finding?.fix).toContain(".dev.vars.staging by hand");
+            expect(finding?.fix).not.toContain("lunora env set");
         });
 
         it("does not warn that .dev.vars is missing when the example lists only optional keys", async () => {

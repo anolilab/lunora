@@ -72,6 +72,23 @@ describe(effectiveEnvironment, () => {
         expect(effectiveEnvironment(undefined, root)).toBeUndefined();
     });
 
+    // Wrangler expands `${NAME}` in the `.env` files before it reads the variable, so the name must be the expanded one.
+    it("expands a variable reference in .env to the environment it names", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, ".env"), ["STAGE=staging", `CLOUDFLARE_ENV="\${STAGE}"`, ""].join("\n"), "utf8");
+
+        expect(effectiveEnvironment(undefined, root)).toBe("staging");
+    });
+
+    it("reads a reference that resolves to nothing as no environment, not as the reference", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, ".env"), `CLOUDFLARE_ENV=\${UNSET_STAGE}\n`, "utf8");
+
+        expect(effectiveEnvironment(undefined, root)).toBeUndefined();
+    });
+
     // Windows treats variable names as case-insensitive, and wrangler follows; on other platforms another case is another variable.
     it.each([
         ["win32", "production"],

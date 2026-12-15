@@ -17,19 +17,35 @@ const ambientCloudflareEnvironment = (cwd: string): string | undefined => {
         return fromProcess;
     }
 
-    let found: string | undefined;
+    let raw: string | undefined;
+    const values = new Map<string, string>();
 
     for (const file of wranglerDotenvFiles()) {
         try {
-            const value = parseDevVariableEntries(readFileSync(join(cwd, file), "utf8")).findLast((entry) => isCloudflareEnvKey(entry.key))?.value;
+            const entries = parseDevVariableEntries(readFileSync(join(cwd, file), "utf8"));
 
-            found = value ?? found;
+            for (const { key, value } of entries) {
+                values.set(key, value);
+            }
+
+            raw = entries.findLast((entry) => isCloudflareEnvKey(entry.key))?.value ?? raw;
         } catch {
             // A file that is absent or unreadable names no environment, as wrangler skips it.
         }
     }
 
-    return found === "" ? undefined : found;
+    if (raw === undefined) {
+        return undefined;
+    }
+
+    // Wrangler expands references before it reads the name, against the other `.env` values and then the process environment.
+    const expanded = raw.replaceAll(/\$\{(\w+)\}|\$(\w+)/gu, (_match: string, braced: string | undefined, bare: string | undefined) => {
+        const name = braced ?? bare ?? "";
+
+        return values.get(name) ?? process.env[name] ?? "";
+    });
+
+    return expanded === "" ? undefined : expanded;
 };
 
 /**

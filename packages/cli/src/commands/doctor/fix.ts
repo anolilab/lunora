@@ -55,6 +55,9 @@ const d1IdVariable = (binding: string): string => `${D1_ID_VARIABLE_PREFIX}${bin
 /** A D1 `database_id`: Cloudflare issues UUIDs, so anything else is a mistake and no database. */
 const D1_DATABASE_ID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/iu;
 
+/** The all-zero UUID: a local-only stand-in some projects put in a binding manifest, never a database. */
+const NIL_D1_ID = "00000000-0000-0000-0000-000000000000";
+
 /**
  * What the environment holds for `binding`'s variable, or `undefined` when it is unset, blank or itself a stand-in. A stand-in
  * is an unfinished value, not an id: written over the placeholder it would pass the gate.
@@ -62,7 +65,7 @@ const D1_DATABASE_ID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}
 const d1IdFromEnvironment = (environment: NodeJS.ProcessEnv, binding: string): string | undefined => {
     const value = environment[d1IdVariable(binding)]?.trim();
 
-    return value === undefined || isUnfinishedD1Id(value) ? undefined : value;
+    return value === undefined || value === NIL_D1_ID || isUnfinishedD1Id(value) ? undefined : value;
 };
 
 /**
@@ -463,7 +466,15 @@ const keysToMint = (
         minted.push("LUNORA_ADMIN_TOKEN");
     }
 
-    for (const entry of entries) {
+    // A `# lunora:generate` key the example lists but the file lacks is missing, so it is minted like one the file holds.
+    const present = new Set(entries.map((entry) => entry.key));
+    const absent = [...generate]
+        .filter((key) => !present.has(key))
+        .map((key) => {
+            return { key, value: "" };
+        });
+
+    for (const entry of [...entries, ...absent]) {
         // An optional key is left as the app wrote it, empty or not; `# lunora:generate` lets a key past the secret-name check.
         if (
             optional.has(entry.key) ||

@@ -438,19 +438,38 @@ const declaredD1Databases = (config: unknown): D1Declaration[] => {
 const isSuppliedByEnvironment = (binding: string, celld: boolean): boolean =>
     !celld && binding !== "<unnamed>" && suppliedD1Id(process.env, binding) !== undefined;
 
-const d1PlaceholderFindings = (config: unknown, suffix: string, celld: boolean): Finding[] => {
+const d1Label = (database: D1Declaration): string => (typeof database.binding === "string" && database.binding.length > 0 ? database.binding : "<unnamed>");
+
+const isBlockingPlaceholder = (database: D1Declaration, celld: boolean): boolean => {
+    const databaseId = typeof database.database_id === "string" ? database.database_id : "";
+
+    return celld ? isUnfinishedD1Id(databaseId) && databaseId !== D1_PLACEHOLDER_ID : isD1PlaceholderId(databaseId);
+};
+
+/**
+ * `placeholdersByVariable` counts the placeholders in every scope, since `--fix` refuses a variable that fills two of them, wherever they are.
+ */
+const d1PlaceholderFindings = (
+    config: unknown,
+    suffix: string,
+    celld: boolean,
+    placeholdersByVariable: ReadonlyMap<string, ReadonlyArray<D1Declaration>>,
+): Finding[] => {
     const databases = declaredD1Databases(config);
     const found: Finding[] = [];
-    const labelOf = (database: D1Declaration): string => (typeof database.binding === "string" && database.binding.length > 0 ? database.binding : "<unnamed>");
     // Two bindings that read one variable are refused by `deploy` and `--fix`, so the variable is no answer for either.
-    const variableCounts = Map.groupBy(databases, (database) => d1IdVariable(labelOf(database)));
+    const variableCounts = Map.groupBy(databases, (database) => d1IdVariable(d1Label(database)));
 
     for (const database of databases) {
         const databaseId = typeof database.database_id === "string" ? database.database_id : "";
-        const blocks = celld ? isUnfinishedD1Id(databaseId) && databaseId !== D1_PLACEHOLDER_ID : isD1PlaceholderId(databaseId);
-        const label = labelOf(database);
+        const label = d1Label(database);
+        const variable = d1IdVariable(label);
+        const supplied =
+            isSuppliedByEnvironment(label, celld) &&
+            (variableCounts.get(variable)?.length ?? 0) === 1 &&
+            (placeholdersByVariable.get(variable)?.length ?? 0) === 1;
 
-        if (blocks && !(isSuppliedByEnvironment(label, celld) && (variableCounts.get(d1IdVariable(label))?.length ?? 0) === 1)) {
+        if (isBlockingPlaceholder(database, celld) && !supplied) {
             found.push({
                 code: "d1-placeholder-id",
                 // celld takes the id as the database's identity, so there is no Cloudflare database to create.
@@ -483,8 +502,13 @@ const checkD1Placeholders = (cwd: string, parsed: WranglerConfig | undefined, fi
         }),
     ];
 
+    const placeholdersByVariable = Map.groupBy(
+        scopes.flatMap(({ config }) => declaredD1Databases(config).filter((database) => isBlockingPlaceholder(database, celld))),
+        (database) => d1IdVariable(d1Label(database)),
+    );
+
     for (const { config, suffix } of scopes) {
-        findings.push(...d1PlaceholderFindings(config, suffix, celld));
+        findings.push(...d1PlaceholderFindings(config, suffix, celld, placeholdersByVariable));
     }
 };
 
@@ -512,12 +536,15 @@ const checkEmailDestination = (parsed: WranglerConfig | undefined, findings: Fin
     }
 };
 
-/** The keys `.dev.vars.example` lists, none when it is absent, or the reason it exists but cannot be read. */
-const readExampleKeys = (cwd: string): { keys: string[]; problem?: never } | { keys?: never; problem: string } => {
+/**
+ * The keys `.dev.vars.example` lists, or `undefined` when there is no example (an example that lists none is different: its extras
+ * are still reported), or the reason it exists but cannot be read.
+ */
+const readExampleKeys = (cwd: string): { keys: string[] | undefined; problem?: never } | { keys?: never; problem: string } => {
     const examplePath = join(cwd, DEV_VARS_EXAMPLE_FILE);
 
     if (!existsSync(examplePath)) {
-        return { keys: [] };
+        return { keys: undefined };
     }
 
     try {
@@ -531,24 +558,27 @@ const readExampleKeys = (cwd: string): { keys: string[]; problem?: never } | { k
 const devVariablesFindings = (
     file: string,
     entries: ReadonlyArray<{ key: string; value: string }>,
-    exampleKeys: ReadonlyArray<string>,
+    exampleKeys: ReadonlyArray<string> | undefined,
     optional: ReadonlySet<string>,
     environmentFlag: string,
 ): Finding[] => {
+    const listed = exampleKeys ?? [];
     const present = new Set(entries.map((entry) => entry.key));
     // An optional key may be left out or empty: it is the app's say, in the example or `env.optional`, that nothing needs it.
-    const missing = exampleKeys.filter((key) => !present.has(key) && !optional.has(key));
+    const missing = listed.filter((key) => !present.has(key) && !optional.has(key));
     const unfilled = entries.filter((entry) => isUnfilledValue(entry.key, entry.value, optional)).map((entry) => entry.key);
     const unfilledSecrets = unfilled.filter((key) => isSecretKeyName(key));
     const unfilledOther = unfilled.filter((key) => !isSecretKeyName(key));
-    const exampleKeySet = new Set(exampleKeys);
-    const extra = exampleKeys.length === 0 ? [] : [...present].filter((key) => !exampleKeySet.has(key));
+    const listedSet = new Set(listed);
+    // Without an example nothing says which keys belong, so no key is a stray.
+    const extra = exampleKeys === undefined ? [] : [...present].filter((key) => !listedSet.has(key));
     const findings: Finding[] = [];
 
     if (missing.length > 0) {
         findings.push({
             code: "dev-vars-missing-key",
-            fix: `Add them with \`lunora env set${environmentFlag} <KEY> <VALUE>\`.`,
+            // A secret typed on a command line stays in shell history, so secrets are filled in the file.
+            fix: `Add them to ${file} by hand, or set a non-secret one with \`lunora env set${environmentFlag} <KEY> <VALUE>\`.`,
             level: "warn",
             message: `${file} lacks key(s) that ${DEV_VARS_EXAMPLE_FILE} lists: ${missing.join(", ")}.`,
         });
@@ -561,7 +591,7 @@ const devVariablesFindings = (
             fix:
                 environmentFlag === ""
                     ? "Run `lunora dev` to auto-generate secrets, or fill them in by hand."
-                    : `Set them with \`lunora env set${environmentFlag} <KEY> <VALUE>\`, or mint one with \`lunora env generate <KEY> --set${environmentFlag}\`.`,
+                    : `Fill them in ${file} by hand (a value typed on a command line stays in shell history), or mint one with \`lunora env generate <KEY> --set${environmentFlag}\`.`,
             level: "warn",
             message: `${file} has unfilled secret value(s): ${unfilledSecrets.join(", ")}.`,
         });
@@ -584,7 +614,7 @@ const devVariablesFindings = (
         });
     }
 
-    if (exampleKeys.length > 0 && missing.length === 0 && unfilled.length === 0) {
+    if (listed.length > 0 && missing.length === 0 && unfilled.length === 0) {
         findings.push({ code: "dev-vars-ok", level: "pass", message: `${file} covers ${DEV_VARS_EXAMPLE_FILE} (${String(present.size)} var(s)).` });
     }
 
@@ -612,7 +642,7 @@ const checkDevVariables = (cwd: string, environment: string | undefined, finding
         return;
     }
 
-    const exampleKeys = example.keys;
+    const exampleKeys = example.keys ?? [];
     const devVariablesPath = join(cwd, file);
     const environmentFlag = environment === undefined ? "" : ` --env ${environment}`;
 
@@ -625,8 +655,8 @@ const checkDevVariables = (cwd: string, environment: string | undefined, finding
                 code: "dev-vars-missing",
                 fix:
                     environment === undefined
-                        ? "Run `lunora dev` to scaffold it, or `lunora env set <KEY> <VALUE>`."
-                        : `Create it with \`lunora env set --env ${environment} <KEY> <VALUE>\`.`,
+                        ? "Run `lunora dev` to scaffold it, or create it by hand with one KEY=value per line."
+                        : `Create ${file} by hand with one KEY=value per line.`,
                 level: "warn",
                 message: `${file} is missing; ${DEV_VARS_EXAMPLE_FILE} lists ${exampleKeys.join(", ")}.`,
             });
@@ -653,7 +683,7 @@ const checkDevVariables = (cwd: string, environment: string | undefined, finding
 
     const { optional } = readAppSecretDeclarations({ environment, projectRoot: cwd });
 
-    findings.push(...devVariablesFindings(file, parseDevVariableEntries(content), exampleKeys, optional, environmentFlag));
+    findings.push(...devVariablesFindings(file, parseDevVariableEntries(content), example.keys, optional, environmentFlag));
 };
 
 /**

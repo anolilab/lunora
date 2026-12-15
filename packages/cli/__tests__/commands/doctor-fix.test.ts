@@ -215,6 +215,26 @@ describe("lunora doctor --fix", () => {
         expect(result.skipped).toHaveLength(1);
     });
 
+    it("does not write the all-zero UUID a variable holds, since that is a local stand-in and not a database", async () => {
+        expect.hasAssertions();
+
+        const config = `{
+    "name": "app",
+    "d1_databases": [{ "binding": "DB", "database_name": "app-db", "database_id": "${PLACEHOLDER}" }],
+}
+`;
+
+        writeFileSync(join(workdir, "wrangler.jsonc"), config);
+
+        const { runner } = stubWrangler([]);
+
+        vi.stubEnv("LUNORA_D1_ID_DB", "00000000-0000-0000-0000-000000000000");
+
+        await applyDoctorFixes({ configPath: join(workdir, "wrangler.jsonc"), cwd: workdir, dryRun: false, logger: silentLogger, runner });
+
+        expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).not.toContain("00000000-0000-0000-0000-000000000000");
+    });
+
     it("neither writes nor creates a database for a variable that holds no UUID", async () => {
         expect.hasAssertions();
 
@@ -489,6 +509,16 @@ describe("lunora doctor --fix", () => {
         const result = await applyDoctorFixes({ configPath: undefined, cwd: workdir, dryRun: false, logger: silentLogger });
 
         expect(result.skipped.some((line) => line.includes("git rm --cached .dev.vars"))).toBe(true);
+    });
+
+    it("mints a # lunora:generate key that the example lists and .dev.vars does not", async () => {
+        expect.hasAssertions();
+
+        writeFileSync(join(workdir, ".dev.vars.example"), ["# lunora:generate", "WEBHOOK_SECRET=replace-me", ""].join("\n"));
+
+        await applyDoctorFixes({ configPath: undefined, cwd: workdir, dryRun: false, logger: silentLogger });
+
+        expect(readFileSync(join(workdir, ".dev.vars"), "utf8")).toMatch(/^WEBHOOK_SECRET="[\da-f]{64}"$/mu);
     });
 
     it("never mints over a real value that a later placeholder duplicate shadows", async () => {
