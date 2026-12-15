@@ -61,8 +61,8 @@ const AUTH_TABLES: ReadonlySet<string> = new Set([
     "verification",
 ]);
 
-/** Column names, lowercased without `_`, that hold a credential whatever the table is called. */
-const CREDENTIAL_COLUMNS: ReadonlySet<string> = new Set(["apikey", "password", "passwordhash", "privatekey"]);
+/** Parts of a column name, lowercased without `_` or `-`, that mark a credential whatever the table is called (`apiKeys`). */
+const CREDENTIAL_STEMS: ReadonlyArray<string> = ["accesskey", "apikey", "bearer", "credential", "passwd", "password", "privatekey", "secret"];
 
 /** Field names whose value is a set of HTTP headers or one of them, where a bearer token travels. */
 const HEADER_FIELDS: ReadonlySet<string> = new Set(["authorization", "headers"]);
@@ -82,15 +82,27 @@ interface FieldValidator {
 /** `v.any()` and `v.from(schema)` carry no field tree static discovery can read, so what they hold is unknown. */
 const OPAQUE_KINDS: ReadonlySet<string> = new Set(["any", "from"]);
 
-const isCredentialField = (field: string): boolean => {
-    const name = field.toLowerCase().replaceAll("_", "");
+/** Kinds that cannot carry a credential's text: `inputTokens: v.number()` counts a model's tokens. */
+const COUNT_KINDS: ReadonlySet<string> = new Set(["bigint", "boolean", "null", "number"]);
 
-    return CREDENTIAL_COLUMNS.has(name) || HEADER_FIELDS.has(name) || name.endsWith("token") || name.includes("secret");
+const isCount = (validator: FieldValidator): boolean =>
+    (validator.kind !== undefined && COUNT_KINDS.has(validator.kind)) ||
+    (validator.kind === "optional" && validator.inner !== undefined && isCount(validator.inner)) ||
+    (validator.kind === "union" && (validator.members ?? []).length > 0 && (validator.members ?? []).every((member) => isCount(member)));
+
+const isCredentialField = (field: string, validator: FieldValidator): boolean => {
+    const name = field.toLowerCase().replaceAll(/[-_]/gu, "");
+
+    return (
+        HEADER_FIELDS.has(name) ||
+        CREDENTIAL_STEMS.some((stem) => name.includes(stem)) ||
+        ((name.endsWith("token") || name.endsWith("tokens")) && !isCount(validator))
+    );
 };
 
 /**
  * A table renamed away from better-auth's names (`modelName`), or an app's own table of invite or reset tokens,
- * still holds credentials: one with a password, key, header, `…token` or secret (`secretCiphertext`) field, at any depth of an
+ * still holds credentials: one with a password, key, header, `…token(s)` that is not a count, or secret (`secretCiphertext`) field, at any depth of an
  * object, array, union or record column (`mcpServers[].headers[].value`), or a `v.sensitive(...)` one, stays out of a
  * default pull. So does a column whose contents discovery cannot see (an object built at runtime, `v.any()`,
  * `v.from(...)`): unknown is not safe, and `--tables` still copies it on purpose.
@@ -99,7 +111,7 @@ const nestsCredentials = (validator: FieldValidator): boolean =>
     validator.sensitive === true ||
     validator.unresolvedShape === true ||
     (validator.kind !== undefined && OPAQUE_KINDS.has(validator.kind)) ||
-    Object.entries(validator.shape ?? {}).some(([field, child]) => isCredentialField(field) || nestsCredentials(child)) ||
+    Object.entries(validator.shape ?? {}).some(([field, child]) => isCredentialField(field, child) || nestsCredentials(child)) ||
     [validator.inner, validator.keyType, validator.valueType, ...(validator.members ?? [])].some((child) => child !== undefined && nestsCredentials(child));
 
 interface PullCommandOptions {

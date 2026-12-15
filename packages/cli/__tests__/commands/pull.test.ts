@@ -161,7 +161,7 @@ ${tables
     .map((table) =>
         typeof table === "string"
             ? `    ${table}: defineTable({ name: v.string() }),`
-            : `    ${table.name}: defineTable({ ${table.columns.map((column) => `${column}: v.string()`).join(", ")} }),`,
+            : `    ${table.name}: defineTable({ ${table.columns.map((column) => (column.includes(":") ? column : `${column}: v.string()`)).join(", ")} }),`,
     )
     .join("\n")}
 });
@@ -376,7 +376,30 @@ export default defineSchema({
             { columns: ["expiresAt", "session_token"], name: "sessions" },
             { columns: ["threadId", "token"], name: "threadInvites" },
             { columns: ["url", "secretCiphertext"], name: "runWebhooks" },
-            { columns: ["tokens", "text"], name: "messages" },
+            { columns: ["tokens: v.number()", "text"], name: "messages" },
+        ]);
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { logger } = capture();
+
+        await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger });
+
+        const exports = workers.seen.filter((request) => new URL(request.url).origin === DEPLOYED);
+
+        expect(exports.map((request) => (JSON.parse(request.body) as { tables?: string[] }).tables)).toStrictEqual([["users", "messages"]]);
+    });
+
+    it("leaves out plural and compound credential names at any depth, but not a count of tokens", async () => {
+        expect.assertions(1);
+
+        link(cwd, { workerUrl: DEPLOYED });
+        schema(cwd, [
+            "users",
+            { columns: ["userId", "refreshTokens: v.array(v.string())"], name: "devices" },
+            { columns: ["name", "apiKeys: v.array(v.string())"], name: "integrations" },
+            { columns: ["settings: v.object({ privateKeys: v.array(v.string()) })"], name: "wallets" },
+            { columns: ["config: v.object({ access_key: v.string() })"], name: "buckets" },
+            { columns: ["text", "inputTokens: v.optional(v.number())", "pushTokens: v.union(v.null(), v.number())"], name: "messages" },
         ]);
 
         const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
