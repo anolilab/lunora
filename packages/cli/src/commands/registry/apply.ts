@@ -481,13 +481,40 @@ const requiredRange = (range: string): string | undefined => {
     return MINIMUM_RANGE.test(effective) ? (validRange(effective) ?? undefined) : undefined;
 };
 
+/** What a planned specifier resolves to for a minimum check: a catalog reference becomes the catalog's entry for the package. */
+const effectiveSpecifier = (planned: string, name: string, projectRoot: string): string | undefined => {
+    const catalogName = CATALOG_REFERENCE.exec(planned)?.groups?.name;
+
+    return catalogName === undefined ? planned : catalogEntries(readCatalogWorkspace(projectRoot) ?? {}, catalogName)?.[name];
+};
+
+/** The exact version a declared specifier pins, read through the catalog for a catalog reference, or `undefined`. */
+const declaredExactVersion = (declared: string, name: string, projectRoot: string): string | undefined => {
+    const effective = effectiveSpecifier(declared, name, projectRoot);
+
+    return effective === undefined ? undefined : exactVersion(effective);
+};
+
+/** Where a declared version comes from, for a refusal: package.json, or the catalog a reference names. */
+const pinSource = (declared: string): string => {
+    const catalogName = CATALOG_REFERENCE.exec(declared)?.groups?.name;
+
+    if (catalogName === undefined) {
+        return "package.json";
+    }
+
+    return `the "${catalogName === "" ? "default" : catalogName}" catalog`;
+};
+
 /**
  * Refuse, before any write, an item whose dependency the app already declares as an EXACT version
  * outside the range the item needs: `applyDeps` keeps a declared dependency as it is, so the item's
- * files would import something that version does not ship. A declared range or tag is left to the
- * package manager.
+ * files would import something that version does not ship. A catalog reference is checked through
+ * the catalog's entry. A declared range or tag is left to the package manager.
  */
-const assertDeclaredVersionsSatisfy = (manifests: ReadonlyArray<RegistryManifest>, parsed: PackageManifest, useUmbrella: boolean): void => {
+const assertDeclaredVersionsSatisfy = (manifests: ReadonlyArray<RegistryManifest>, parsed: PackageManifest, projectRoot: string): void => {
+    const useUmbrella = projectUsesUmbrella(projectRoot);
+
     for (const manifest of manifests) {
         for (const [name, range] of [...Object.entries(manifest.deps ?? {}), ...Object.entries(manifest.devDependencies ?? {})]) {
             // A package the umbrella supplies is not what the item imports; missing family packages are planned by
@@ -495,14 +522,14 @@ const assertDeclaredVersionsSatisfy = (manifests: ReadonlyArray<RegistryManifest
             const skipped = useUmbrella && UMBRELLA_REEXPORTED_DEPS.has(name);
             const required = skipped ? undefined : requiredRange(range);
             const declared = declaredSpecifier(parsed, name);
-            const version = declared === undefined ? undefined : exactVersion(declared);
+            const version = declared === undefined ? undefined : declaredExactVersion(declared, name, projectRoot);
 
             if (required !== undefined && version !== undefined && isBelowMinimum(version, required)) {
                 const minimum = lowestVersion(required) ?? required;
 
                 throw new LunoraError(
                     "BAD_REQUEST",
-                    `${manifest.name} needs ${name} ${required}, but package.json pins ${name} to ${version}. Update ${name} to at least ${minimum} first and run the command again.`,
+                    `${manifest.name} needs ${name} ${required}, but ${pinSource(declared ?? "")} pins ${name} to ${version}. Update ${name} to at least ${minimum} first and run the command again.`,
                 );
             }
         }
@@ -516,13 +543,6 @@ const rangeReachesMinimum = (written: string, required: string): boolean => {
     } catch {
         return true;
     }
-};
-
-/** What a planned specifier resolves to for a minimum check: a catalog reference becomes the catalog's entry for the package. */
-const effectiveSpecifier = (planned: string, name: string, projectRoot: string): string | undefined => {
-    const catalogName = CATALOG_REFERENCE.exec(planned)?.groups?.name;
-
-    return catalogName === undefined ? planned : catalogEntries(readCatalogWorkspace(projectRoot) ?? {}, catalogName)?.[name];
 };
 
 /** Refuse a planned plugin version below the minimum an item states for it, naming the item. */
@@ -566,7 +586,7 @@ const planFamilySpecifiers = (manifests: ReadonlyArray<RegistryManifest>, projec
 
     const parsed = JSON.parse(readFileSync(packageJsonPath, "utf8")) as PackageManifest;
 
-    assertDeclaredVersionsSatisfy(manifests, parsed, projectUsesUmbrella(projectRoot));
+    assertDeclaredVersionsSatisfy(manifests, parsed, projectRoot);
 
     const missing = new Set<string>();
 

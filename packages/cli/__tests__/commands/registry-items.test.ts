@@ -506,6 +506,26 @@ describe("shipped registry items", () => {
         },
     );
 
+    it("refuses an app whose catalog pins a mail release without the localized templates, before writing", async () => {
+        expect.assertions(3);
+
+        writeFileSync(
+            join(workdir, "package.json"),
+            JSON.stringify({ dependencies: { "@lunora/mail": "catalog:lunora" }, name: "demo" }, undefined, 4),
+            "utf8",
+        );
+        writeFileSync(join(workdir, "pnpm-workspace.yaml"), 'catalogs:\n    lunora:\n        "@lunora/mail": 1.0.0-alpha.143\n', "utf8");
+
+        const before = readdirSync(workdir, { recursive: true });
+        const lines: string[] = [];
+        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["mail"], yes: true });
+
+        expect(result.code).toBe(1);
+        expect(lines.join("\n")).toContain('the "lunora" catalog pins @lunora/mail to 1.0.0-alpha.143');
+        expect(readdirSync(workdir, { recursive: true })).toStrictEqual(before);
+    });
+
     it("`list` reads the catalog and reports every item", async () => {
         // eslint-disable-next-line vitest/prefer-expect-assertions -- one assertion per discovered item; data-driven, so not a literal
         expect.assertions(itemNames.length);
