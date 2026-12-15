@@ -237,6 +237,17 @@ describe("wranglerToAlchemy", () => {
         expect(unsupported).toStrictEqual([`tail_consumers "audit-worker" (environment "staging": Alchemy 2 attaches a tail consumer by script name only)`]);
     });
 
+    it("leaves off a tail consumer whose environment is blank or null, and says it is not a name", () => {
+        expect.assertions(3);
+
+        const config = JSON.parse('{"tail_consumers":[{"service":"a","environment":""},{"service":"b","environment":null}]}') as WranglerConfigShape;
+        const { source, unsupported } = wranglerToAlchemy({ ...BASE, ...config });
+
+        expect(source).not.toContain("tailConsumers");
+        expect(unsupported).toHaveLength(2);
+        expect(unsupported[0]).toContain("is not a name");
+    });
+
     it("omits the tailConsumers prop when every entry names an environment", () => {
         expect.assertions(1);
 
@@ -366,7 +377,7 @@ describe("wranglerToAlchemy", () => {
 
         expect(source).toContain(`API_TOKEN: "placeholder",`);
         expect(unsupported).toStrictEqual([
-            `vars "API_TOKEN" (credential-shaped name: its value was copied into the program's source, so set it as a secret instead)`,
+            `vars "API_TOKEN" (credential-shaped name: its value was copied into the program's source, so remove it from wrangler.jsonc and the program, then set it as a secret, which rewrites neither file)`,
         ]);
         expect(unsupported.join(" ")).not.toContain("placeholder");
         expect(unsupported.join(" ")).not.toContain("LOG_LEVEL");
@@ -394,6 +405,16 @@ describe("wranglerToAlchemy", () => {
             `r2_buckets "FILES" (no bucket_name, so Alchemy would look for a bucket named "FILES")`,
             `r2_buckets "BLANK" (no bucket_name, so Alchemy would look for a bucket named "BLANK")`,
         ]);
+    });
+
+    it("treats a null bucket_name like a missing one", () => {
+        expect.assertions(2);
+
+        const config = JSON.parse('{"r2_buckets":[{"binding":"FILES","bucket_name":null}]}') as WranglerConfigShape;
+        const { source, unsupported } = wranglerToAlchemy({ ...BASE, ...config });
+
+        expect(source).toContain(`Cloudflare.R2.Bucket("FILES", { name: "FILES" })`);
+        expect(unsupported).toStrictEqual([`r2_buckets "FILES" (no bucket_name, so Alchemy would look for a bucket named "FILES")`]);
     });
 
     it("quotes a binding name that is not a valid identifier", () => {
@@ -518,6 +539,19 @@ describe("wranglerToAlchemy", () => {
 
             expect(source).not.toContain(`"inbox"`);
             expect(unsupported).toStrictEqual([`queues.consumers "inbox" (a queue only a consumer names is not declared here, so create it yourself)`]);
+        });
+
+        it("still generates when the consumer list or an entry is malformed, and reports the valid ones", () => {
+            expect.assertions(3);
+
+            const notAnArray = JSON.parse('{"queues":{"consumers":"inbox"}}') as WranglerConfigShape;
+            const mixed = JSON.parse('{"queues":{"consumers":[null,{"queue":"inbox"},{"queue":7}]}}') as WranglerConfigShape;
+
+            expect(wranglerToAlchemy({ ...BASE, ...notAnArray }, { resourcesOnly: true }).unsupported).toStrictEqual([]);
+            expect(() => wranglerToAlchemy({ ...BASE, ...mixed }, { resourcesOnly: true })).not.toThrow();
+            expect(wranglerToAlchemy({ ...BASE, ...mixed }, { resourcesOnly: true }).unsupported).toStrictEqual([
+                `queues.consumers "inbox" (a queue only a consumer names is not declared here, so create it yourself)`,
+            ]);
         });
 
         it("does not report a queue a producer binding without a queue name declares under its binding", () => {

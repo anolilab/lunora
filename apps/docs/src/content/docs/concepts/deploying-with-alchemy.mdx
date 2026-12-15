@@ -122,7 +122,7 @@ ones.
 
 The generated program carries no secrets, except the `vars` you put in `wrangler.jsonc`: every `vars` value is written into the
 program's source, and the init output lists each one with a credential-shaped name (`API_TOKEN`, `SESSION_SECRET`) so you can move it out before the file is
-committed. Set it as a secret instead. The secrets gate that `lunora deploy` runs does not run, so nothing
+committed. Remove it from `wrangler.jsonc` and from the program, then set it as a secret: setting a secret rewrites neither file. The secrets gate that `lunora deploy` runs does not run, so nothing
 tells you a required one is missing. Do not reach for `lunora env push` by default: with no `--env` it uploads the
 contents of `.dev.vars`, the file `lunora dev` reads, so a development API key or a localhost `AUTH_URL` would reach the
 live Worker. Read that file and `lunora env diff` first (it also lists a `secrets.required` name from `wrangler.jsonc` that the Worker lacks), or set each production value with `wrangler secret put <KEY>`

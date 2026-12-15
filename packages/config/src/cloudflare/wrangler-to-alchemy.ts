@@ -277,7 +277,7 @@ const jurisdictionProp = (jurisdiction: unknown, resource: string): string => {
 };
 
 /** Whether a config name is set: a blank one names nothing, so adoption would fall back to the binding. */
-const isNamed = (name: string | undefined): name is string => name !== undefined && name !== "";
+const isNamed = (name: unknown): name is string => typeof name === "string" && name !== "";
 
 /**
  * How a D1 entry names its database. `guessed` is a real id with no name: adoption would look the database up by the binding name,
@@ -603,9 +603,13 @@ const emitTailConsumers = (config: WranglerConfigShape, out: Emission): string[]
 
         if (consumer.environment === undefined) {
             services.push(consumer.service);
-        } else {
+        } else if (isNamed(consumer.environment)) {
             out.unsupported.push(
                 `tail_consumers ${JSON.stringify(consumer.service)} (environment ${JSON.stringify(consumer.environment)}: Alchemy 2 attaches a tail consumer by script name only)`,
+            );
+        } else {
+            out.unsupported.push(
+                `tail_consumers ${JSON.stringify(consumer.service)} (environment ${JSON.stringify(consumer.environment)} is not a name, so the consumer was left off: correct or remove it)`,
             );
         }
     }
@@ -671,9 +675,11 @@ const consumerOnlyQueues = (config: WranglerConfigShape): string[] => {
         (config.queues?.producers ?? []).flatMap((producer) => (producer.binding === undefined ? [] : [producer.queue ?? producer.binding])),
     );
 
-    return [...new Set((config.queues?.consumers ?? []).flatMap((consumer) => (consumer.queue === undefined ? [] : [consumer.queue])))].filter(
-        (queue) => !declared.has(queue),
-    );
+    // The config is parsed JSONC, so a consumer list or an entry can be any shape and must not stop a resources-only run.
+    const consumers: unknown = config.queues?.consumers;
+    const entries: ReadonlyArray<{ queue?: unknown } | null> = Array.isArray(consumers) ? consumers : [];
+
+    return [...new Set(entries.flatMap((consumer) => (isNamed(consumer?.queue) ? [consumer.queue] : [])))].filter((queue) => !declared.has(queue));
 };
 
 /** The `resourcesOnly` program: the resources, then the ids of those `wrangler.jsonc` records by id. */
@@ -768,7 +774,7 @@ const wranglerToAlchemy = (config: WranglerConfigShape, options: AlchemyOptions 
         // The name only: the report reaches CLI output, JSON and the eject README, and the value is the credential.
         if (isSecretKeyName(key)) {
             out.unsupported.push(
-                `vars ${JSON.stringify(key)} (credential-shaped name: its value was copied into the program's source, so set it as a secret instead)`,
+                `vars ${JSON.stringify(key)} (credential-shaped name: its value was copied into the program's source, so remove it from wrangler.jsonc and the program, then set it as a secret, which rewrites neither file)`,
             );
         }
 
