@@ -7368,9 +7368,25 @@ const hostTriggers = (host: FrameworkHostHandler): Partial<FrameworkTriggers> =>
  * `options` with `env` defaulted to the request's, for a worker built from a request. The pin reads `env` to tell
  * local development (which cannot pin, so falls back) from a deployed worker; the request's `env` is the
  * right answer here, while a bare `createWorker` without one stays strict. An explicit `env` wins.
+ *
+ * A view over `options`, not a copy: the worker reads `authorizeShard` / `authorizeFanOut` through its options on
+ * every request, so a callback the app swaps on the object it returned still takes effect.
  */
-const withRequestEnv = <Options extends { env?: unknown }>(options: Options, env: unknown): Options =>
-    options.env === undefined ? { ...options, env } : options;
+const withRequestEnv = <Options extends { env?: unknown }>(options: Options, env: unknown): Options => {
+    if (options.env !== undefined) {
+        return options;
+    }
+
+    return new Proxy(options, {
+        get: (target, key, receiver) => (key === "env" && target.env === undefined ? env : Reflect.get(target, key, receiver)),
+        getOwnPropertyDescriptor: (target, key) =>
+            key === "env" && target.env === undefined
+                ? { configurable: true, enumerable: true, value: env, writable: true }
+                : Reflect.getOwnPropertyDescriptor(target, key),
+        has: (target, key) => key === "env" || Reflect.has(target, key),
+        ownKeys: (target) => [...new Set([...Reflect.ownKeys(target), "env"])],
+    });
+};
 
 /**
  * Build a worker once per `env` object and reuse it. Composing one costs more

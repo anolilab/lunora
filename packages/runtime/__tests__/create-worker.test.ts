@@ -3191,6 +3191,29 @@ describe("createLunoraHandler — framework-neutral mount seam", () => {
         expect(res.status).toBe(200);
     });
 
+    it("reads a swapped authorizeShard from the factory's options on the next request", async () => {
+        expect.assertions(2);
+
+        const options: { authorizeShard: () => boolean; shardDO: ShardNamespaceLike } = { authorizeShard: () => true, shardDO: shard.namespace };
+        const handler = createLunoraHandler(() => options);
+        const env = {};
+        const call = async (): Promise<Response> =>
+            handler(
+                new Request("https://app.example/_lunora/rpc", {
+                    body: JSON.stringify({ args: {}, functionPath: "x:y", shardKey: "channel-42" }),
+                    method: "POST",
+                }),
+                env,
+                fakeContext,
+            );
+
+        await expect(call()).resolves.toHaveProperty("status", 200);
+
+        options.authorizeShard = () => false;
+
+        await expect(call()).resolves.toHaveProperty("status", 403);
+    });
+
     it("calls the options factory once per env object, not once per request", async () => {
         expect.assertions(2);
 
