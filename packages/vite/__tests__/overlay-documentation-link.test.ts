@@ -311,6 +311,18 @@ describe("recordOverlayDocumentationUrl", () => {
 
         await expect(harness.settle()).resolves.toStrictEqual([undefined]);
     });
+
+    it("falls back to the catalog code's reference section when the explicit link is rejected", async () => {
+        expect.assertions(1);
+
+        const harness = createOverlayHarness();
+
+        harness.throwError(harness.newClient(), SHARED, { code: "NOT_UNIQUE", docsUrl: "data:text/html,<b>x</b>" });
+
+        const [solution] = await harness.settle();
+
+        expect(solution?.body).toBe(`**Docs:** <${String(resolveDocumentationUrl({ code: "NOT_UNIQUE" }))}>`);
+    });
 });
 
 describe("withOverlayDocumentationContext", () => {

@@ -71,8 +71,9 @@ const recordOverlayDocumentationUrl = (payload: unknown, client: WebSocketClient
     }
 
     const { code, docsUrl } = payload as { code?: unknown; docsUrl?: unknown };
-    const resolved = resolveDocumentationUrl({ code: typeof code === "string" ? code : undefined, docsUrl });
-    const url = resolved === undefined ? undefined : toHttpUrl(resolved);
+    // A rejected explicit link falls back to the code's reference page rather than hiding it.
+    const explicit = typeof docsUrl === "string" ? toHttpUrl(docsUrl) : undefined;
+    const url = explicit ?? resolveDocumentationUrl({ code: typeof code === "string" ? code : undefined });
 
     if (url === undefined) {
         return;
