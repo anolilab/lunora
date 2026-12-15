@@ -609,6 +609,26 @@ void caseJoinSupersedesAnOwedLeave() {
   );
 }
 
+/// A drain writes only what its own frames need: what it leaves owed is still due at the deadline that
+/// came due during it, not a fresh ack window later.
+void caseOwedFlushDueDuringADrainKeepsItsDeadline() {
+  final written = <Map<String, Object?>>[];
+  int? due;
+  final client = _owingClient(written, leaveFailures: 2, onWrite: (client, frame) {
+    if (frame['type'] == 'whisper' && due == null) {
+      // The leave ahead of this frame threw again, so it is owed, and its deadline comes due mid-drain.
+      due = client.nextSubscriptionRetryAt;
+      client.retryDueSubscriptions(nowMs: due);
+    }
+  });
+
+  client.whisper('typing', 'hi');
+  written.clear();
+  client.retryDueSubscriptions(nowMs: due);
+
+  equals(canonical(written), canonical(<Object?>[LunoraClient.buildWhisperUnsubscribeFrame('cursors')]), 'the owed leave goes out at that deadline');
+}
+
 /// A join made by the sender while the owed leave is written follows that leave.
 void caseJoinMadeWhileAnOwedLeaveIsWrittenFollowsIt() {
   final written = <Map<String, Object?>>[];

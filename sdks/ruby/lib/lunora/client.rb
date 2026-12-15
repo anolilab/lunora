@@ -1125,10 +1125,11 @@ module Lunora
             # returns at once: the replies that write hears decide the due retries.
             next nil if @send.nil? || owed_flush_claimed?(@attachment, claim)
 
-            flush = @owed_flush_at && @owed_flush_at <= now
+            due_at = @owed_flush_at
+            flush = due_at && due_at <= now
             @owed_flush_at = nil if flush
             @owed_flush_claim = [@attachment, claim] if flush && @attachment
-            [@send, @attach_generation, (@attachment if flush)]
+            [@send, @attach_generation, (@attachment if flush), due_at]
           end
           next if claimed.nil?
 
@@ -1136,7 +1137,13 @@ module Lunora
             # Before the due retries are taken: a reply handled while an owed frame is written (an ack,
             # an applied frame, a terminal error or a newer hint) decides them, and an owed write that
             # raises leaves them pending.
-            flush_owed(claimed[2]) if claimed[2]
+            if claimed[2] && !flush_owed(claimed[2])
+              @mutex.synchronize do
+                # A drain under way sends only what its own frames need, so what is still owed keeps
+                # the deadline that came due rather than waiting a fresh ack window.
+                @owed_flush_at ||= claimed[3] unless @owed_unsubscribes.empty? && @owed_whisper_leaves.empty?
+              end
+            end
             sender = claimed[0]
             generation = claimed[1]
             # Held outside this block: an interrupt deferred until now lands as it exits, and the rescue
@@ -1968,8 +1975,8 @@ module Lunora
       true
     end
 
-    # Send every owed unsubscribe and whisper leave on +attachment+'s socket. Skipped while a drain is
-    # under way: it sends what is owed ahead of its own frames.
+    # Send every owed unsubscribe and whisper leave on +attachment+'s socket, and return whether it ran.
+    # Skipped while a drain is under way: it sends what is owed ahead of its own frames.
     def flush_owed(attachment)
       # As in +write_frame+, interrupts are let in only inside a transport call.
       Thread.handle_interrupt(Object => :never) do
@@ -1980,13 +1987,14 @@ module Lunora
           attachment.draining = Thread.current
           [@owed_unsubscribes.size, @owed_whisper_leaves.to_a]
         end
-        return if count.nil?
+        return false if count.nil?
 
         begin
           send_owed(attachment, count, topics)
         ensure
           finish_drain(attachment)
         end
+        true
       end
     end
 

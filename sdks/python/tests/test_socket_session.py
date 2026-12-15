@@ -1088,6 +1088,26 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         self.assertEqual(sub.server_cursor, 20, "the replacement's cursor stands")
         self.assertFalse(sub.poisoned, "and its snapshot is not frozen again")
 
+    def test_an_owed_flush_due_during_a_drain_keeps_its_deadline(self):
+        """A drain writes only what its own frames need; what it leaves owed is still due, not a window later."""
+
+        written: list = []
+        due: list = []
+
+        def on_write(client: LunoraClient, frame: dict) -> None:
+            if frame["type"] == "whisper" and not due:
+                # The leave ahead of this frame raised again, so it is owed, and its deadline comes due mid-drain.
+                due.append(client.next_subscription_retry_at())
+                client.retry_due_subscriptions(due[0])
+
+        client = self._owing_client(written, leave_failures=2, on_write=on_write)
+        client.whisper("typing", "hi")
+        del written[:]
+
+        client.retry_due_subscriptions(due[0])
+
+        self.assertEqual(written, [build_whisper_unsubscribe_frame("cursors")], "the owed leave goes out at that deadline")
+
     def test_a_replay_that_raises_after_its_cleanup_dropped_a_frame_is_written_at_the_retry_deadline(self):
         """Nothing else pumps the line on a socket that stays open: the failed replay's own deadline writes it."""
 

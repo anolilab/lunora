@@ -1451,6 +1451,24 @@ class TestSocketSession < Minitest::Test
     assert_nil client.next_subscription_retry_at
   end
 
+  def test_an_owed_flush_due_during_a_drain_keeps_its_deadline
+    written = []
+    due = nil
+    client = owing_client(written, leave_failures: 2, on_write: lambda do |owner, frame|
+      next unless frame["type"] == "whisper" && due.nil?
+
+      # The leave ahead of this frame raised again, so it is owed, and its deadline comes due mid-drain.
+      due = owner.next_subscription_retry_at
+      owner.retry_due_subscriptions(due)
+    end)
+    client.whisper("typing", "hi")
+    written.clear
+
+    client.retry_due_subscriptions(due)
+
+    assert_equal [Lunora.build_whisper_unsubscribe_frame("cursors")], written, "the owed leave goes out at that deadline"
+  end
+
   def test_an_owed_leave_interrupted_at_its_retry_deadline_is_sent_at_the_next
     written = []
     interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise

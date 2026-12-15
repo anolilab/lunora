@@ -1135,14 +1135,24 @@ class LunoraClient {
     final generation = _attachGeneration;
     final owed = _attachment;
 
-    if (_owedFlushAt != null && _owedFlushAt! <= now && owed != null) {
+    final dueAt = _owedFlushAt;
+
+    if (dueAt != null && dueAt <= now && owed != null) {
       _owedFlushAt = null;
       _owedFlushing = true;
 
+      final bool flushed;
+
       try {
-        _flushOwed(owed);
+        flushed = _flushOwed(owed);
       } finally {
         _owedFlushing = false;
+      }
+
+      // A drain under way writes only what its own frames need, so what is still owed keeps the
+      // deadline that came due rather than waiting a fresh ack window.
+      if (!flushed && (_owedUnsubscribes.isNotEmpty || _owedWhisperLeaves.isNotEmpty)) {
+        _owedFlushAt ??= dueAt;
       }
 
       // An owed write may have closed the client or attached a replacement, whose due retries are its own.
@@ -1599,13 +1609,13 @@ class LunoraClient {
     }
   }
 
-  /// Writes every owed unsubscribe and whisper leave on [attachment]'s socket. Skipped while a drain
-  /// is under way: it writes what is owed ahead of its own frames.
-  void _flushOwed(_Attachment attachment) {
+  /// Writes every owed unsubscribe and whisper leave on [attachment]'s socket, and returns whether it
+  /// ran. Skipped while a drain is under way: it writes what is owed ahead of its own frames.
+  bool _flushOwed(_Attachment attachment) {
     final generation = attachment.generation;
 
     if (attachment.draining || generation != _attachGeneration) {
-      return;
+      return false;
     }
 
     final unsubscribes = _owedUnsubscribes.length;
@@ -1626,6 +1636,8 @@ class LunoraClient {
     } finally {
       _writeQueued(attachment);
     }
+
+    return true;
   }
 
   bool _frameStillWanted(Map<String, Object?> frame) => switch (frame['type']) {

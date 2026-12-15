@@ -220,6 +220,7 @@ Future<void> main() async {
   await run(caseOwedLeaveIsWrittenBeforeTheNextFrameOnTheSocket);
   await run(caseJoinSupersedesAnOwedLeave);
   await run(caseJoinMadeWhileAnOwedLeaveIsWrittenFollowsIt);
+  await run(caseOwedFlushDueDuringADrainKeepsItsDeadline);
   await run(caseNewSocketDropsTheOwedLeaves);
   await run(caseEachFrameWritesOneOwedLeaveInTurn);
   await run(caseFrameWhoseOwedLeaveReplacedTheSocketIsNotWrittenOnIt);
