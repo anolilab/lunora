@@ -33,8 +33,8 @@ interface LocalHyperdriveOptions {
     projectRoot: string;
     /** Injection seam; defaults to the real PGlite. */
     start?: typeof startLocalHyperdrive;
-    /** The wrangler config the Cloudflare plugin runs, when it is not the project's own. */
-    wranglerConfigPath?: string;
+    /** The wrangler config the Cloudflare plugin runs, when it is not the project's own; read once Vite's root is known. */
+    wranglerConfigPath?: () => string | undefined;
 }
 
 /** What a project has running in this process. */
@@ -143,7 +143,7 @@ const localHyperdrive = ({ projectRoot, start = startLocalHyperdrive, wranglerCo
                         console.warn(lunoraLine(message));
                     },
                     projectRoot,
-                    wranglerConfigPath,
+                    wranglerConfigPath: wranglerConfigPath?.(),
                 });
 
                 if (local !== undefined) {

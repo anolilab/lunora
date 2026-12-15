@@ -391,16 +391,19 @@ const oncePerRun = async <T>(run: CodegenSafelyResult, step: string, perform: ()
  */
 const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: DiscoveryCache): Plugin => {
     const absoluteSchemaDirectory = resolve(options.projectRoot, options.schemaDir);
-    // Read at construction, before the remote-bindings plugin can inject its temp
-    // copy of the project's config into the same options object. Resolved against
-    // the project as the Cloudflare plugin resolves it, so a `configPath` that
-    // names the file reconciliation writes (the first of `WRANGLER_FILES` present)
-    // is not counted as custom. That file is looked up per scan: deleting a
-    // `wrangler.jsonc` identical to the `wrangler.json` beside it leaves the
-    // config fingerprint, and so the server, unchanged.
-    const workerConfigPath = cloudflareConfigPath(options);
-    const runsCustomWorkerConfig = (): boolean =>
-        workerConfigPath !== undefined && workerConfigPath !== resolve(findWranglerFile(options.projectRoot) ?? join(options.projectRoot, WRANGLER_FILES[0]));
+    // Resolved against Vite's root as the Cloudflare plugin resolves it, so a
+    // `configPath` that names the file reconciliation writes (the first of
+    // `WRANGLER_FILES` present) is not counted as custom. That file is looked up
+    // per scan: deleting a `wrangler.jsonc` identical to the `wrangler.json` beside
+    // it leaves the config fingerprint, and so the server, unchanged.
+    const runsCustomWorkerConfig = (viteRoot: string): boolean => {
+        const workerConfigPath = cloudflareConfigPath(options, viteRoot);
+
+        return (
+            workerConfigPath !== undefined &&
+            workerConfigPath !== resolve(findWranglerFile(options.projectRoot) ?? join(options.projectRoot, WRANGLER_FILES[0]))
+        );
+    };
 
     // Read once, at construction: the env cannot change under a running server,
     // and both consumers below (the dev-only `buildStart` skip and the watcher
@@ -841,7 +844,7 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
 
                     // The scan plans against the project's own wrangler config, which a
                     // custom `configPath` worker does not run: it would say the wrong thing.
-                    return restartInFlight || closed || runsCustomWorkerConfig();
+                    return restartInFlight || closed || runsCustomWorkerConfig(server.config.root);
                 },
                 project: options,
                 warn: serverLogger.warn,

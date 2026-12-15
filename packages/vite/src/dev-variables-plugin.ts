@@ -125,7 +125,7 @@ const reportDevEnv = (check: DevEnvCheck, schemaDirectory: string, log: Record<"
  */
 const devVariablesPlugin = (
     options: ResolvedLunoraPluginOptions,
-    { configPath, withheld = () => [] }: { configPath?: string; withheld?: () => ReadonlyArray<string> } = {},
+    { configPath = () => undefined, withheld = () => [] }: { configPath?: () => string | undefined; withheld?: () => ReadonlyArray<string> } = {},
 ): Plugin => {
     let isPreview = false;
     let envInvalid = lastEnvInvalid.get(options.projectRoot) ?? false;
@@ -136,7 +136,7 @@ const devVariablesPlugin = (
         generation += 1;
 
         const started = generation;
-        const check = await checkDevEnv(devEnvCheckOptions(options, { configPath, withheld: withheld() }));
+        const check = await checkDevEnv(devEnvCheckOptions(options, { configPath: configPath(), withheld: withheld() }));
 
         if (started === generation) {
             envInvalid = reportDevEnv(check, options.schemaDir, log, envInvalid);
@@ -173,7 +173,7 @@ const devVariablesPlugin = (
                 fillDevSecrets({ cwd: options.projectRoot, info, secretSources });
                 // Judge the wrangler config the worker runs (the Cloudflare plugin's `configPath`, a framework's dev sidecar),
                 // not whichever default config sits beside it: a `secrets` block in the unused one would otherwise decide.
-                const { configPath: workerConfigPath, vars } = devEnvCheckOptions(options, { configPath, withheld: [] });
+                const { configPath: workerConfigPath, vars } = devEnvCheckOptions(options, { configPath: configPath(), withheld: [] });
 
                 ensureDevWorkerEnv(options.projectRoot, info, { configPath: workerConfigPath, vars });
             }

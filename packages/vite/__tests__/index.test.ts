@@ -8,6 +8,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lunora, resolveOverlayOption, VERSION } from "../src/index";
 import { lunoraSolutionFinder } from "../src/solution-finders";
 
+const { startLocalHyperdrive } = vi.hoisted(() => {
+    return { startLocalHyperdrive: vi.fn<typeof import("@lunora/config/cloudflare").startLocalHyperdrive>() };
+});
+
+vi.mock(import("@lunora/config/cloudflare"), async (importOriginal) => {
+    const actual = await importOriginal();
+
+    startLocalHyperdrive.mockImplementation(actual.startLocalHyperdrive);
+
+    return { ...actual, startLocalHyperdrive };
+});
+
 let workdir: string;
 
 const SCHEMA = `import { defineSchema, defineTable, v } from "@lunora/server";
@@ -142,6 +154,35 @@ describe("index", () => {
             serve(remote("wrangler.local.jsonc"));
 
             expect(announced()).toBe(false);
+        });
+
+        it("starts local Hyperdrive from a relative wranglerConfigPath under Vite's root, as the Cloudflare plugin reads it", async () => {
+            expect.assertions(1);
+
+            startLocalHyperdrive.mockResolvedValueOnce(undefined);
+
+            const plugins = lunora({
+                cloudflare: false,
+                overlay: false,
+                projectRoot: workdir,
+                validateWrangler: false,
+                wranglerConfigPath: "wrangler.local.jsonc",
+            });
+
+            const runConfig = async (name: string): Promise<void> => {
+                const hook = plugins.find((plugin) => plugin.name === name)?.config;
+
+                await (typeof hook === "function" ? hook : hook?.handler)?.call({} as never, { root: join(workdir, "app") }, {
+                    command: "serve",
+                    mode: "development",
+                } as never);
+            };
+
+            // Vite runs every `enforce: "pre"` plugin's `config` hook in order, before the Cloudflare plugin's.
+            await runConfig("lunora:vite-root");
+            await runConfig("lunora:local-hyperdrive");
+
+            expect(startLocalHyperdrive).toHaveBeenCalledWith(expect.objectContaining({ wranglerConfigPath: join(workdir, "app", "wrangler.local.jsonc") }));
         });
 
         it("starts the local Hyperdrive database for a project that brings its own Cloudflare plugin too", () => {

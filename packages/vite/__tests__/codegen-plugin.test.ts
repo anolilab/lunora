@@ -1216,6 +1216,8 @@ export const schema = defineSchema({
 
             const plugin = codegenPlugin({ ...makeOptions(workdir), cloudflare: { configPath: "wrangler.custom.jsonc" } });
             const { server } = makeStubServer();
+            // The Vite root the Cloudflare plugin resolves a relative configPath against.
+            Object.assign(server.config, { root: workdir });
             const warn = vi.fn<(message: string) => void>();
 
             server.config.logger.warn = warn;
@@ -1241,6 +1243,8 @@ export const schema = defineSchema({
 
             const plugin = codegenPlugin({ ...makeOptions(workdir), cloudflare: false, wranglerConfigPath: "wrangler.custom.jsonc" });
             const { server } = makeStubServer();
+            // The Vite root the Cloudflare plugin resolves a relative configPath against.
+            Object.assign(server.config, { root: workdir });
             const warn = vi.fn<(message: string) => void>();
 
             server.config.logger.warn = warn;
@@ -1266,6 +1270,8 @@ export const schema = defineSchema({
 
             const plugin = codegenPlugin({ ...makeOptions(workdir), cloudflare: { configPath: "./wrangler.jsonc" } });
             const { server } = makeStubServer();
+            // The Vite root the Cloudflare plugin resolves a relative configPath against.
+            Object.assign(server.config, { root: workdir });
             const warn = vi.fn<(message: string) => void>();
 
             server.config.logger.warn = warn;
@@ -1293,6 +1299,8 @@ export const schema = defineSchema({
 
             const plugin = codegenPlugin({ ...makeOptions(workdir), cloudflare: false, wranglerConfigPath: "wrangler.json" });
             const { server } = makeStubServer();
+            // The Vite root the Cloudflare plugin resolves a relative configPath against.
+            Object.assign(server.config, { root: workdir });
             const warn = vi.fn<(message: string) => void>();
 
             server.config.logger.warn = warn;
@@ -1329,6 +1337,8 @@ export const schema = defineSchema({
                 projectRoot: relative(process.cwd(), nested),
             });
             const { server } = makeStubServer();
+            // The Vite root the Cloudflare plugin resolves a relative configPath against.
+            Object.assign(server.config, { root: nested });
             const warn = vi.fn<(message: string) => void>();
 
             server.config.logger.warn = warn;
@@ -1356,6 +1366,8 @@ export const schema = defineSchema({
 
             const plugin = codegenPlugin({ ...makeOptions(workdir), cloudflare: false, wranglerConfigPath: "wrangler.json" });
             const { server } = makeStubServer();
+            // The Vite root the Cloudflare plugin resolves a relative configPath against.
+            Object.assign(server.config, { root: workdir });
             const warn = vi.fn<(message: string) => void>();
 
             server.config.logger.warn = warn;

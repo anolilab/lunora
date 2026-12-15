@@ -75,7 +75,7 @@ const wranglerValidatorPlugin = (options: ResolvedLunoraPluginOptions, discovery
         // closing remedy differs.
         // `cloudflare({ configPath })` (or a BYO plugin's, named by `wranglerConfigPath`) is the config the
         // worker boots and builds from, so its bindings are the ones checked, with `.dev.vars` / `.env*` beside it.
-        const configPath = cloudflareConfigPath(options);
+        const configPath = cloudflareConfigPath(options, config.root);
         const modeEnvironment = loadEnv(config.mode, config.root, "CLOUDFLARE_")["CLOUDFLARE_ENV"];
 
         assertWranglerSatisfiesSchema(

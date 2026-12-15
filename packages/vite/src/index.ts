@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { resolve } from "node:path";
 
 import { cloudflare } from "@cloudflare/vite-plugin";
 import {
@@ -172,7 +173,10 @@ const resolveOptions = (options: LunoraPluginOptions | undefined): ResolvedLunor
 
 const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     const resolved = resolveOptions(options);
-    const workerConfigPath = cloudflareConfigPath(resolved);
+    // `@cloudflare/vite-plugin` resolves a relative `configPath` against Vite's root, which a vite.config can move
+    // off `projectRoot`. Taken in a `config` hook that runs ahead of local Hyperdrive's, which reads the path.
+    let viteRoot = process.cwd();
+    const workerConfigPath = (): string | undefined => cloudflareConfigPath(resolved, viteRoot);
     // Shared, mutable context threaded through every Lunora sub-plugin so the
     // detected meta-framework is computed once and readable downstream.
     const context = createPluginContext();
@@ -192,6 +196,13 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     // log for the standalone (class-C) flow.
     const plugins: Plugin[] = [
         frameworkDetectPlugin(resolved, context),
+        {
+            config(userConfig) {
+                viteRoot = userConfig.root === undefined ? process.cwd() : resolve(userConfig.root);
+            },
+            enforce: "pre",
+            name: "lunora:vite-root",
+        },
         // Reads the detected framework off `context` and, for a class-A
         // framework, resolves the `virtual:lunora/worker` entry to a
         // `composeWorker`-based worker that routes `/_lunora/*` to Lunora and
@@ -217,7 +228,7 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
         bundleMetaPlugin(resolved.projectRoot),
         // Build-only: Lunora's default security headers for the static assets
         // Cloudflare serves without running the Worker, via the client build's `_headers`.
-        assetHeadersPlugin(resolved, workerConfigPath),
+        assetHeadersPlugin(resolved),
         logStreamPlugin(),
         // Logs a SIGTERM shutdown, which Vite otherwise ends with exit 143 and
         // no output.

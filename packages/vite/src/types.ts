@@ -115,7 +115,7 @@ export interface LunoraPluginOptions {
 
     /**
      * The wrangler config your own `@cloudflare/vite-plugin` runs, with `cloudflare: false`: pass the same
-     * `configPath` you give that plugin, relative to `projectRoot`, as JSONC or JSON. Lunora cannot read another plugin's options.
+     * `configPath` you give that plugin, as JSONC or JSON; a relative path is read from Vite's `root`, as that plugin reads it. Lunora cannot read another plugin's options.
      * Binding validation (with the Dockerfiles and directories the file names), the `.dev.vars` check, the dev
      * marker, local Hyperdrive and asset headers read this file. Reconciliation still writes the bindings it
      * infers to the project's `wrangler.jsonc`, so declare them in this file too. With Lunora's own Cloudflare

@@ -110,13 +110,13 @@ const runConfigHook = async (plugin: ReturnType<typeof wranglerValidatorPlugin>,
  * dev server never uses, nor validate against bindings the dev server would only
  * have provisioned later.
  */
-const runHooks = async (plugin: ReturnType<typeof wranglerValidatorPlugin>, isPreview = false, mode = "development"): Promise<void> => {
+const runHooks = async (plugin: ReturnType<typeof wranglerValidatorPlugin>, isPreview = false, mode = "development", root = workdir): Promise<void> => {
     await runConfigHook(bindingsProvisionPlugin(makeOptions(workdir)), isPreview);
     await runConfigHook(plugin, isPreview);
 
     await (plugin.configResolved as (this: unknown, config: { mode: string; root: string }) => void | Promise<void>).call(undefined, {
         mode,
-        root: workdir,
+        root,
     });
 };
 
@@ -441,6 +441,23 @@ describe("wrangler-validator-plugin", () => {
 
             await expect(run).rejects.toThrow(SHARD_SHARDDO);
             await expect(run).rejects.toThrow(join(workdir, "wrangler.custom.jsonc"));
+        });
+
+        it("reads a relative path from Vite's root, as the Cloudflare plugin does, when it is not projectRoot", async () => {
+            expect.assertions(1);
+
+            writeSchema(SCHEMA_NO_GLOBAL);
+            mkdirSync(join(workdir, "app"));
+            writeFileSync(join(workdir, "app", "wrangler.custom.jsonc"), WRANGLER_WITHOUT_D1, "utf8");
+
+            await expect(
+                runHooks(
+                    wranglerValidatorPlugin({ ...makeOptions(workdir), cloudflare: false, wranglerConfigPath: "wrangler.custom.jsonc" }),
+                    false,
+                    "development",
+                    join(workdir, "app"),
+                ),
+            ).resolves.toBeUndefined();
         });
     });
 

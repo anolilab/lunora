@@ -161,7 +161,7 @@ describe("devVariablesPlugin", () => {
             writeTwoConfigs();
             vi.spyOn(console, "info").mockImplementation(() => {});
 
-            await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: join(dir, "wrangler.custom.jsonc") }));
+            await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: () => join(dir, "wrangler.custom.jsonc") }));
 
             expect(readFileSync(join(dir, ".dev.vars"), "utf8")).toMatch(/WORKER_ENV="development"/u);
         });
@@ -175,7 +175,7 @@ describe("devVariablesPlugin", () => {
             writeFileSync(join(dir, ".dev.vars"), "AUTH_SECRET=\n", "utf8");
             vi.spyOn(console, "info").mockImplementation(() => {});
 
-            await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: join(dir, "apps", "web", "wrangler.jsonc") }));
+            await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: () => join(dir, "apps", "web", "wrangler.jsonc") }));
 
             expect(readFileSync(join(dir, "apps", "web", ".dev.vars"), "utf8")).toMatch(/WORKER_ENV="development"/u);
             expect(readFileSync(join(dir, ".dev.vars"), "utf8")).not.toContain("WORKER_ENV");
@@ -218,7 +218,7 @@ describe("devVariablesPlugin", () => {
             writeFileSync(join(dir, ".dev.vars"), "AUTH_SECRET=\n", "utf8");
             vi.spyOn(console, "info").mockImplementation(() => {});
 
-            await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: join(dir, "wrangler.custom.jsonc") }));
+            await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: () => join(dir, "wrangler.custom.jsonc") }));
 
             expect(readFileSync(join(dir, ".dev.vars"), "utf8")).toMatch(/WORKER_ENV="development"/u);
         });
@@ -450,7 +450,7 @@ export const env = Object.defineProperty((value: unknown) => value, Symbol.for("
         writeEnvContract(["API_URL"]);
         writeFileSync(join(dir, "wrangler.dev.jsonc"), `{ "name": "stale-dev" }`, "utf8");
 
-        await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: join(dir, "wrangler.custom.jsonc") }));
+        await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: () => join(dir, "wrangler.custom.jsonc") }));
 
         const [options] = vi.mocked(checkDevEnv).mock.lastCall ?? [];
 
