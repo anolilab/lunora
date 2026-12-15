@@ -243,30 +243,35 @@ const runRlsCommand = async (options: RlsCommandOptions): Promise<RlsCommandResu
 };
 
 /** `lunora rls` handler (lazy-loaded via the command's `loader`). */
-const execute: CommandHandler<RlsOptions> = defineHandler<RlsOptions, AccessExplanation>(async ({ argument, cwd, format, logger, options, rawArgv }) => {
-    // Cerebro still parses an option written after `--` (`-- --prod=false` turns --prod off), so every
-    // token there is refused as an extra argument rather than let it retarget the request.
-    const separator = rawArgv.indexOf("--");
-    const result = await runRlsCommand({
-        claims: options.claims,
-        cwd,
-        extraArguments: [...new Set([...argument.slice(1), ...(separator === -1 ? [] : rawArgv.slice(separator + 1))])],
-        format,
-        functionPath: options.function,
-        logger,
-        nextRow: options.nextRow,
-        operation: options.operation,
-        prod: options.prod,
-        row: options.row,
-        subcommand: argument[0],
-        table: options.table,
-        token: options.token,
-        url: resolveProductionWorkerUrl({ cwd, prod: options.prod === true, url: options.url }),
-        userId: options.user,
-    });
+const execute: CommandHandler<RlsOptions> = defineHandler<RlsOptions, AccessExplanation>(
+    async ({ argument, cwd, format, logger, options, rawArgv, rawUnknown }) => {
+        // Cerebro still parses an option written after `--` (`-- --prod=false` turns --prod off), so every
+        // token there is refused as an extra argument rather than let it retarget the request. A mistyped
+        // option (`--usr ada`) stops the parser, which sets it and what follows aside rather than refusing it.
+        const separator = rawArgv.indexOf("--");
+        const result = await runRlsCommand({
+            claims: options.claims,
+            cwd,
+            extraArguments: [
+                ...new Set([...argument.slice(1), ...rawUnknown.filter((token) => token !== "--"), ...(separator === -1 ? [] : rawArgv.slice(separator + 1))]),
+            ],
+            format,
+            functionPath: options.function,
+            logger,
+            nextRow: options.nextRow,
+            operation: options.operation,
+            prod: options.prod,
+            row: options.row,
+            subcommand: argument[0],
+            table: options.table,
+            token: options.token,
+            url: resolveProductionWorkerUrl({ cwd, prod: options.prod === true, url: options.url }),
+            userId: options.user,
+        });
 
-    return { code: result.code, data: result.explanation, error: result.error };
-});
+        return { code: result.code, data: result.explanation, error: result.error };
+    },
+);
 
 export type { AccessExplanation, RlsCommandOptions, RlsCommandResult };
 export { type FetchLike } from "../run/handler";
