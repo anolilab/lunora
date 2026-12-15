@@ -110,11 +110,21 @@ const formatMessage = (message: string, values: MessageValues = {}): string =>
 const filled = <M extends EmailMessages<M>>(table: Partial<M> | undefined): Partial<M> =>
     Object.fromEntries(Object.entries(table ?? {}).filter(([, value]) => typeof value === "string" && value !== "")) as Partial<M>;
 
-/** Tables whose tags normalize alike (`de-AT`, `de_AT`) merge, a later one's strings over an earlier one's. */
+/**
+ * Tables whose tags normalize alike (`de-AT`, `de_AT`) merge, a later one's strings over an earlier one's.
+ * Catalogs are read by their own enumerable keys, so a class instance's getters would be missed and `t()` would
+ * format `undefined`: such a table is refused here, when the template is made.
+ */
 const byTag = <M extends EmailMessages<M>>(tables: Readonly<Record<string, Partial<M>>>): Map<string, Partial<M>> => {
     const merged = new Map<string, Partial<M>>();
 
     for (const [tag, table] of Object.entries(tables)) {
+        const prototype: unknown = Object.getPrototypeOf(table);
+
+        if (prototype !== Object.prototype && prototype !== null) {
+            throw new LunoraError("INTERNAL", `@lunora/mail: the "${tag}" email catalog must be a plain object of strings`);
+        }
+
         const key = normalizeTag(tag);
         const earlier = merged.get(key);
 

@@ -216,6 +216,25 @@ describe(defineEmailTemplate, () => {
         ).toThrow('no catalog for its default locale "de"');
     });
 
+    it("refuses a catalog whose strings are not its own keys, such as a class instance's getters", () => {
+        expect.assertions(2);
+
+        class Greeting {
+            readonly #subject = "Hi";
+
+            public get subject(): string {
+                return this.#subject;
+            }
+        }
+
+        const render = (_variables: object, { t }: { t: (key: "subject") => string }): { subject: string } => {
+            return { subject: t("subject") };
+        };
+
+        expect(() => defineEmailTemplate({ messages: { en: new Greeting() }, render })).toThrow('the "en" email catalog must be a plain object');
+        expect(() => welcome.withMessages({ fr: new Greeting() })).toThrow('the "fr" email catalog must be a plain object');
+    });
+
     it("rejects a missing translation key, an unknown key and wrong variables at compile time", () => {
         expect.assertions(0);
 
