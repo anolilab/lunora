@@ -64,7 +64,11 @@ export const sendWelcomeEmail = defineListener(events.userSignedUp, {
     handler: async ({ ctx, payload }) => {
         const user = await ctx.runQuery(internal.users.byId, { userId: payload.userId });
 
-        await ctx.fetch("https://api.example.com/emails", { body: JSON.stringify({ to: user.email }), method: "POST" });
+        const response = await ctx.fetch("https://api.example.com/emails", { body: JSON.stringify({ to: user.email }), method: "POST" });
+
+        if (!response.ok) {
+            throw new Error(`welcome email failed with ${response.status}`);
+        }
     },
 });
 
@@ -106,7 +110,9 @@ does: install [`@lunora/scheduler`](/docs/packages/scheduler) and bind its
 A listener runs like any scheduled function: on the default shard, with no
 caller identity, so `ctx.auth` is anonymous. Put everything a listener needs to
 find its data in the payload. An event with no listeners is still validated and
-schedules nothing.
+schedules nothing. The payload is copied at the emit, so changing the object
+afterwards does not change what listeners receive, and a value no job can carry,
+such as a function, fails the emit before any listener is scheduled.
 
 ## When to use something else
 
