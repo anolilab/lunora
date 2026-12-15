@@ -88,7 +88,11 @@ APIs and compose mutations. `payload` is the validator's parsed output.
 Events are delivered through [`ctx.scheduler`](/docs/concepts/scheduling), so
 declaring `lunora/events.ts` makes codegen wire the scheduler the way a cron
 does: install [`@lunora/scheduler`](/docs/packages/scheduler) and bind its
-`SchedulerDO`. Codegen does not set the values delivery needs:
+`SchedulerDO`. A Vite-first app's generated worker entry calls `.scheduler(...)`
+for you; a hand-written `defineApp` entry has to call
+`.scheduler({ namespace: (env) => env.SCHEDULER })` and export `SchedulerDO`
+itself; without it an action's emit rejects and a mutation's listener jobs never
+leave the schedule outbox. Codegen does not set the values delivery needs:
 `LUNORA_ORIGIN_URL` on the `SchedulerDO`, the origin it calls back, and a
 `LUNORA_SCHEDULER_SECRET` (or `LUNORA_ADMIN_TOKEN`) that matches on the
 `SchedulerDO` and the Worker. Where a listener job fails depends on which side
@@ -135,7 +139,10 @@ afterwards does not change what listeners receive, and a value no job can carry,
 such as a function, fails the emit before any listener is scheduled. When the
 payload marks a field with `v.sensitive`, its listener jobs are scheduled
 `sensitive`: the listener gets the whole payload, while Studio's Schedule tab, the
-admin client and `ctx.scheduler.get`/`list` show it as `"[redacted]"`.
+admin client and `ctx.scheduler.get`/`list` show it as `"[redacted]"`. The
+masking happens in the `SchedulerDO`, so install `@lunora/scheduler` from the
+same release as `@lunora/server`: an older `SchedulerDO` ignores the flag and
+shows the payload.
 
 ## When to use something else
 

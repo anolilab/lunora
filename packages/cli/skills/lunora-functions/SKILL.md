@@ -377,7 +377,10 @@ await ctx.events.emit("userSignedUp", { userId });
 - Each listener is one `ctx.scheduler.runAfter(0, …)` job: inside a mutation it
   is scheduled only if the mutation commits; each listener retries and
   dead-letters on its own. Codegen wires the scheduler, so install
-  `@lunora/scheduler`, set `LUNORA_ORIGIN_URL` on the `SchedulerDO`, and set a
+  `@lunora/scheduler` (from the same release as `@lunora/server`, whose
+  `SchedulerDO` masks `v.sensitive` payloads), call
+  `.scheduler({ namespace: (env) => env.SCHEDULER })` and export `SchedulerDO` in
+  a hand-written `defineApp` entry (the Vite-generated entry does both), set `LUNORA_ORIGIN_URL` on the `SchedulerDO`, and set a
   matching `LUNORA_SCHEDULER_SECRET` (or `LUNORA_ADMIN_TOKEN`) on the
   `SchedulerDO` and the Worker. Missing on the `SchedulerDO`: every enqueue is
   refused, an action's emit rejects, and a mutation's jobs retry from the outbox
