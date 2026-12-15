@@ -281,7 +281,10 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
         const celld = celldDevSupport(resolved.projectRoot, resolved.target);
         const onCelld = (): boolean => ownDevServer && celld().runs;
 
-        externalSql = (environment) => (onCelld() ? undefined : viteExternalSql(cloudflareOptions, resolved.projectRoot, environment));
+        // A copy taken now: `localAiBinding`'s `config` hook swaps in its own customizer before anything reads this.
+        const declaredOptions = { ...cloudflareOptions };
+
+        externalSql = (environment) => (onCelld() ? undefined : viteExternalSql(declaredOptions, resolved.projectRoot, environment));
 
         // Without a Cloudflare login, drop the `ai` binding from the dev worker so
         // its remote proxy session can't stop the dev server from booting.

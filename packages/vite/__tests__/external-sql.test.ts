@@ -26,4 +26,21 @@ describe("viteExternalSql", () => {
         expect(viteExternalSql({ configPath: "wrangler.custom.jsonc" }, root, undefined)).toStrictEqual(["DB (D1)"]);
         expect(viteExternalSql({}, root, undefined)).toStrictEqual([]);
     });
+
+    it("cannot tell, rather than reading the file, when a config customizer can change the bindings", () => {
+        expect.assertions(2);
+
+        expect(
+            viteExternalSql(
+                {
+                    config: () => {
+                        return { d1_databases: [{ binding: "DB", database_id: "x", remote: true }] };
+                    },
+                },
+                root,
+                undefined,
+            ),
+        ).toBeUndefined();
+        expect(viteExternalSql({ config: { d1_databases: [{ binding: "DB", database_id: "x", remote: true }] } }, root, undefined)).toBeUndefined();
+    });
 });
