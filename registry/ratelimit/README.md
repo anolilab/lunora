@@ -13,7 +13,7 @@ lunora registry add ratelimit
 This:
 
 1. Adds `@lunora/ratelimit` and `@lunora/server` to your `package.json` (run `pnpm install` afterwards).
-2. Copies `lunora/ratelimit/schema.ts` (the limiter config + the `buckets` table + the plugin) and `lunora/ratelimit/index.ts` (the server-only `consume` / `check` / `reset` functions) into your project — these are **yours** to edit.
+2. Copies `lunora/ratelimit/schema.ts` (the limiter config + the `buckets` table + the plugin), `lunora/ratelimit/policies.ts` (the `rls()` grant the limiter's store needs) and `lunora/ratelimit/index.ts` (the server-only `consume` / `check` / `reset` functions) into your project — these are **yours** to edit.
 3. Splices a managed `.extend(ratelimit.extension)` into `lunora/schema.ts`, merging the `buckets` table in as **`ratelimit_buckets`** (extension tables are auto-prefixed with the plugin key).
 
 Then regenerate types:
@@ -62,21 +62,37 @@ Every one of these takes the bucket `key` from its caller. As public RPC, `reset
 The plugin also ships middleware that injects `ctx.api.ratelimit` (a per-request limiter bound to `ctx.db`). Attach it to any procedure with `.use(...)`:
 
 ```ts
-import { initLunora } from "@lunora/server";
+import { initLunora, rls } from "@lunora/server";
 import type { DataModel } from "./_generated/dataModel.js";
 import { ratelimit } from "./ratelimit/index.js";
+import { ratelimitPolicies } from "./ratelimit/policies.js";
 
 const c = initLunora.dataModel<DataModel>().create();
 
-export const sendMessage = c.mutation.use(ratelimit.middleware).mutation(async ({ ctx }) => {
-    const status = await ctx.api.ratelimit.limit("send", { key: ctx.auth.userId ?? ctx.ip ?? "anon" });
+export const sendMessage = c.mutation
+    .use(rls(ratelimitPolicies))
+    .use(ratelimit.middleware)
+    .mutation(async ({ ctx }) => {
+        const status = await ctx.api.ratelimit.limit("send", { key: ctx.auth.userId ?? ctx.ip ?? "anon" });
 
-    if (!status.ok) {
-        throw new Error("slow down");
-    }
-    // ...
-});
+        if (!status.ok) {
+            throw new Error("slow down");
+        }
+        // ...
+    });
 ```
+
+### On a `.rls("required")` schema
+
+`lunora init --here` scaffolds its schema with `.rls("required")`, where `ctx.db` refuses
+`ratelimit_buckets` to any procedure that has not wrapped it with a policy. `ratelimitPolicies`
+in `lunora/ratelimit/policies.ts` is that grant, and `consume` / `check` / `reset` already carry
+it. Put `.use(rls(ratelimitPolicies))` **before** `ratelimit.middleware` or `rateLimit(...)`:
+the limiter binds its store to the `ctx.db` its step is handed, so a limiter ahead of the
+`rls` step is refused. The grant is not scoped to the caller (the store's sweep reads and
+deletes other keys' expired buckets), so attach it only where the limiter is the code reaching
+the table. It lives in its own file because re-running `lunora add ratelimit` creates a missing
+file but never rewrites your `schema.ts`, so an upgrade picks it up without touching your limits.
 
 ## What you own
 

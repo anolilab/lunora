@@ -78,7 +78,8 @@ const rlsUncoveredTable: Lint = {
                 continue;
             }
 
-            // Internal procedures intentionally bypass the public RLS gate.
+            // A client cannot call an internal procedure, so skipping rls() there
+            // exposes no rows to a caller (under .rls("required") it is refused).
             if (procedure.visibility === "internal") {
                 continue;
             }

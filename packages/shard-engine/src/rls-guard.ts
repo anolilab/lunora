@@ -151,7 +151,7 @@ interface GuardableWriter {
     rankPage: (tableName: string, indexName: string, options?: unknown) => unknown;
     rankPageRows?: (tableName: string, indexName: string, options?: unknown) => unknown;
     replace: (table: string, id: string, document: unknown, options?: { allowExplicitId?: boolean; verify?: unknown }) => unknown;
-    restore?: (table: string, id: string) => unknown;
+    restore?: (table: string, id: string, options?: { verify?: unknown }) => unknown;
     wipeShard?: (options?: { chunkSize?: number; exclude?: ReadonlyArray<string>; tables?: ReadonlyArray<string> }) => unknown;
 }
 
@@ -528,13 +528,13 @@ const guardWriter = <W>(raw: W, schema: GuardableSchema, tableOfId: TableOfId, r
 
             return await base.replace(table, id, document, options);
         },
-        restore: async (table: string, id: string) => {
+        restore: async (table: string, id: string, options?: { verify?: unknown }) => {
             // Restore is a by-id write (clears the soft-delete marker); gate it
             // like patch so a protected, policy-less row can't be un-deleted
             // through the raw method the `...raw` spread would otherwise expose.
             guardTable(table);
 
-            return await base.restore?.(table, id);
+            return await base.restore?.(table, id, options);
         },
     };
 

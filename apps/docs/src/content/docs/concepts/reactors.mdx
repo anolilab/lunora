@@ -94,7 +94,7 @@ with **no request identity**.
 <Callout type="warn">
     A reactor runs **system-trusted**: `ctx.auth` is anonymous and row-level security (RLS) does not apply, even under `.rls("required")`. RLS scopes rows to a
     user, and a reactor has no user — it fires because data moved. That means your `select` sees **every row in the table**. Scope it yourself, by shard key,
-    tenant column, or an explicit predicate, exactly as you would in a migration or a cron job.
+    tenant column, or an explicit predicate, exactly as you would in a migration.
 </Callout>
 
 A reactor's **first** run always fires, with whatever the read returns — often an

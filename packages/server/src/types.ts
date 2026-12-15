@@ -869,9 +869,9 @@ type RegisteredLifecycleHook<Moment extends LifecycleEventKind = LifecycleEventK
  * socket here. An init hook fires because the Durable Object was constructed,
  * not because anyone connected — so there is no `connectionId` to report and no
  * user to attribute it to. The hook runs as a trusted system dispatch with no
- * request identity, exactly like a cron tick; `ctx.auth` is anonymous and RLS
- * does not apply. Derive whatever you need from `shardKey` and the shard's own
- * durable tables, never from an ambient caller — there isn't one.
+ * request identity; `ctx.auth` is anonymous and RLS does not apply (a cron tick,
+ * by contrast, runs RLS-guarded). Derive whatever you need from `shardKey` and
+ * the shard's own durable tables, never from an ambient caller — there isn't one.
  */
 interface ShardInitEvent {
     /** The shard this Durable Object instance serves. */

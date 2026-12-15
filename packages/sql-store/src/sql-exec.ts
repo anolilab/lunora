@@ -215,7 +215,7 @@ const pathValueSql = (engine: "mysql" | "postgres", value: unknown): unknown => 
  *
  * Bound item by item, a long list overruns the parameter count the wire protocol carries, and the statement
  * then matches nothing without raising. A NULL item, or a value that cannot be JSON (a bigint), can never equal a
- * stored path, so it is dropped from an `IN`; in a `NOT IN` it makes the whole predicate NULL, which matches no row.
+ * stored path, so a miss against it is UNKNOWN: it matches no row in an `IN`, and a `NOT IN` holding it matches none.
  * @throws LunoraError `BAD_REQUEST` for an `undefined` item, which the driver would otherwise have rejected.
  */
 const pathInList = (engine: "mysql" | "postgres", reference: SQL, items: ReadonlyArray<unknown>, negated: boolean): SQL => {
@@ -236,17 +236,17 @@ const pathInList = (engine: "mysql" | "postgres", reference: SQL, items: Readonl
         }
     }
 
-    if (texts.length === 0 || (negated && nonMatching)) {
-        return sql`1 = 0`;
-    }
-
     const array = `[${texts.join(",")}]`;
     const elements =
         engine === "postgres"
             ? sql`SELECT e.v FROM jsonb_array_elements(${pgJsonParameter(array)}) AS e(v)`
             : sql`SELECT jt.v FROM JSON_TABLE(${array}, '$[*]' COLUMNS (v JSON PATH '$')) AS jt`;
+    // An item no path can equal leaves a miss UNKNOWN, as a NULL in a column list does, so a `NOT`
+    // around the list (a forbid) still excludes the row; `1 = NULL` is that UNKNOWN on both engines.
+    const terms = [...(texts.length > 0 ? [sql`${reference} IN (${elements})`] : []), ...(nonMatching ? [sql`1 = NULL`] : [])];
+    const members = terms.length === 1 ? (terms[0] as SQL) : sql`(${sql.join(terms, sql` OR `)})`;
 
-    return negated ? sql`${reference} NOT IN (${elements})` : sql`${reference} IN (${elements})`;
+    return negated ? sql`NOT (${members})` : members;
 };
 
 /**

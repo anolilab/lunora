@@ -140,8 +140,8 @@ describe("rls_uncovered_table", () => {
     it("does not flag an internal procedure reading a policy-covered table", () => {
         expect.assertions(1);
 
-        // internalQuery procedures are intentional server-side helpers that
-        // legitimately bypass the public RLS gate. They must not be flagged.
+        // A client cannot call an internalQuery, so reading the table without
+        // rls() exposes no rows to a caller. It must not be flagged.
         const procedures: AdvisorRlsProcedure[] = [
             proc({ exportName: "secureList", rlsTables: ["documents"], usesRls: true }),
             proc({

@@ -448,6 +448,8 @@ interface AdvisorProcedure {
  * The codegen subclass overrides the `rlsMetadata()` hook with these.
  */
 interface RlsPolicyMetadata {
+    /** Set for a `forbid(...)` policy, which refuses rows and grants none. */
+    effect?: "forbid";
     /** Source file (relative to `lunora/`, without extension) the policy is declared in. */
     file: string;
     /** Operation gated: `read` covers get/query/findMany; the rest are writes. */

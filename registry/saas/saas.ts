@@ -20,10 +20,12 @@
  */
 import { LunoraError } from "@lunora/errors";
 import { RateLimiter, createDbStore, rateLimit } from "@lunora/ratelimit";
+import { definePolicies, definePolicy, rls } from "@lunora/server";
 
 import type { Doc, Id, MutationCtx, QueryCtx } from "#lunora/_generated/server.js";
 import { internalMutation, mutation, query, v } from "#lunora/_generated/server.js";
 
+import { ratelimitPolicies } from "../ratelimit/policies.js";
 import { SAAS_ACTIVITY_PAGE, SAAS_ACTIVITY_TABLE, SAAS_ORGANIZATIONS_TABLE, SAAS_PROJECTS_TABLE } from "./schema.js";
 
 /**
@@ -184,6 +186,73 @@ const requireWriter = async (ctx: MutationCtx): Promise<{ organizationId: string
     return { organizationId, userId };
 };
 
+/** The policy view of {@link claim}: the identity a policy sees is the same claim set, or `null`. */
+const policyClaim = (identity: Record<string, unknown> | null | undefined, name: string): string | undefined => (identity ? claim(identity, name) : undefined);
+
+/** Whether `row` belongs to the caller's active organisation; never true without one. */
+const inActiveOrganization = (identity: Record<string, unknown> | null | undefined, row: Record<string, unknown> | undefined): boolean => {
+    const organizationId = policyClaim(identity, "activeOrganizationId");
+
+    return organizationId !== undefined && row?.["organizationId"] === organizationId;
+};
+
+/** The read predicate for a per-tenant table: the caller's active organisation's rows, or none. */
+const activeOrganizationRows = (identity: Record<string, unknown> | null | undefined): { organizationId: string } | false => {
+    const organizationId = policyClaim(identity, "activeOrganizationId");
+
+    return organizationId === undefined ? false : { organizationId };
+};
+
+/**
+ * What the dashboard's procedures may touch, so a `.rls("required")` schema serves the kit. The
+ * tenant is the caller's verified `activeOrganizationId` claim, as in {@link requireOrganization}:
+ * a member reads their organisation's projects and feed, an owner or admin writes its projects,
+ * and an activity row names its real actor. The organisation projection is readable whole by a
+ * platform admin and, for everyone else, as their own organisation's row (`me` reads its seats).
+ * The handlers check the same rules first, so these refuse only what an edit to one lets through.
+ *
+ * Tables are spelled as literals: codegen reads policy tables from the AST and does not resolve
+ * the `SAAS_*_TABLE` constants.
+ */
+export const saasPolicies = definePolicies([
+    definePolicy({ on: "read", table: "saas_projects", when: ({ auth }) => activeOrganizationRows(auth.identity) }),
+    definePolicy({
+        on: "insert",
+        table: "saas_projects",
+        when: ({ auth, row }) =>
+            inActiveOrganization(auth.identity, row) && row?.["createdBy"] === auth.userId && hasRole(policyClaim(auth.identity, "orgRole"), WRITER_ROLES),
+    }),
+    // Run on the stored row and on the patched one, so a project cannot be moved to another tenant.
+    definePolicy({
+        on: "update",
+        table: "saas_projects",
+        when: ({ auth, row }) => inActiveOrganization(auth.identity, row) && hasRole(policyClaim(auth.identity, "orgRole"), WRITER_ROLES),
+    }),
+    definePolicy({ on: "read", table: "saas_activity", when: ({ auth }) => activeOrganizationRows(auth.identity) }),
+    definePolicy({
+        on: "insert",
+        table: "saas_activity",
+        when: ({ auth, row }) => inActiveOrganization(auth.identity, row) && row?.["actorId"] === auth.userId,
+    }),
+    definePolicy({
+        on: "read",
+        table: "saas_organizations",
+        when: ({ auth }) => (hasRole(policyClaim(auth.identity, "appRole"), PLATFORM_ADMIN_ROLES) ? true : activeOrganizationRows(auth.identity)),
+    }),
+]);
+
+/**
+ * The projection sync's grant. `syncOrganization` and `syncOrganizationPlan` are internal: the
+ * auth hooks and the billing webhook call them for no signed-in user, about whichever
+ * organisation changed, so there is no caller to scope to. No client reaches them, which is what
+ * keeps this grant from being a public write.
+ */
+const projectionSyncPolicies = definePolicies([
+    definePolicy({ on: "read", table: "saas_organizations", when: () => true }),
+    definePolicy({ on: "insert", table: "saas_organizations", when: () => true }),
+    definePolicy({ on: "update", table: "saas_organizations", when: () => true }),
+]);
+
 /** One page of `findMany` — with `endCursor`, a fixed range, plus the midpoint to split it at. */
 interface OrganizationsPage {
     continueCursor: string | null;
@@ -328,19 +397,21 @@ const toSlug = (name: string): string => {
  * `authorizeShard`, which turns anonymous callers away from every shard, a
  * signed-out client sees the shard refusal before this runs.)
  */
-export const me = query.query(async ({ ctx }): Promise<{ name?: string; organizationId?: string; orgRole?: string; seats?: number; userId: string } | null> => {
-    const caller = await readCaller(ctx);
+export const me = query
+    .use(rls(saasPolicies))
+    .query(async ({ ctx }): Promise<{ name?: string; organizationId?: string; orgRole?: string; seats?: number; userId: string } | null> => {
+        const caller = await readCaller(ctx);
 
-    if (caller === null) {
-        return null;
-    }
+        if (caller === null) {
+            return null;
+        }
 
-    const { name, organizationId, orgRole, userId } = caller;
-    const organization = organizationId === undefined ? null : await organizations(ctx).findFirst({ where: { organizationId } });
-    const seats = organization?.["seats"];
+        const { name, organizationId, orgRole, userId } = caller;
+        const organization = organizationId === undefined ? null : await organizations(ctx).findFirst({ where: { organizationId } });
+        const seats = organization?.["seats"];
 
-    return { name, organizationId, orgRole, seats: typeof seats === "number" ? seats : undefined, userId };
-});
+        return { name, organizationId, orgRole, seats: typeof seats === "number" ? seats : undefined, userId };
+    });
 
 /**
  * The dashboard's landing query: the tenant's live project list and the tail of
@@ -349,7 +420,7 @@ export const me = query.query(async ({ ctx }): Promise<{ name?: string; organiza
  * it, so the reads are inside the tenant's own Durable Object: one round trip,
  * and every connected tab re-renders on any write to either table.
  */
-export const overview = query.query(async ({ ctx }): Promise<{ activity: Doc<"saas_activity">[]; projects: Doc<"saas_projects">[] }> => {
+export const overview = query.use(rls(saasPolicies)).query(async ({ ctx }): Promise<{ activity: Doc<"saas_activity">[]; projects: Doc<"saas_projects">[] }> => {
     const { organizationId } = await requireOrganization(ctx);
 
     return {
@@ -367,6 +438,9 @@ export const overview = query.query(async ({ ctx }): Promise<{ activity: Doc<"sa
 
 export const createProject = mutation
     .input({ name: v.string().max(120) })
+    // Before the limiter: its store writes `ratelimit_buckets` through whatever `ctx.db` it is handed.
+    .use(rls(saasPolicies))
+    .use(rls(ratelimitPolicies))
     .use(rateLimit(limiter, "project", { key: byCaller }))
     .mutation(async ({ args: { name }, ctx }): Promise<Id<"saas_projects">> => {
         const { organizationId, userId } = await requireWriter(ctx);
@@ -421,6 +495,8 @@ export const createProject = mutation
 // constant — only the validator needs the literal.
 export const archiveProject = mutation
     .input({ projectId: v.id("saas_projects") })
+    .use(rls(saasPolicies))
+    .use(rls(ratelimitPolicies))
     .use(rateLimit(limiter, "project", { key: byCaller }))
     .mutation(async ({ args: { projectId }, ctx }): Promise<void> => {
         const { organizationId, userId } = await requireWriter(ctx);
@@ -540,6 +616,7 @@ const pageCursor = v.optional(v.union(v.string(), v.null()));
  * keeps every tenant read on the same authorised path as the tenant's own.
  */
 export const listOrganizations = query
+    .use(rls(saasPolicies))
     .input({ ...organizationFilterArgs, paginationOpts: v.object({ cursor: pageCursor, endCursor: pageCursor, numItems: v.number() }) })
     .query(async ({ args: { paginationOpts, ...filter }, ctx }): Promise<OrganizationsPage> => {
         await requirePlatformAdmin(ctx);
@@ -576,29 +653,32 @@ export const listOrganizations = query
  * them from different moments; that write also re-runs this live query, which
  * then returns a matching pair.
  */
-export const organizationTotals = query.input(organizationFilterArgs).query(async ({ args, ctx }): Promise<{ organizations: number; seats: number }> => {
-    await requirePlatformAdmin(ctx);
+export const organizationTotals = query
+    .input(organizationFilterArgs)
+    .use(rls(saasPolicies))
+    .query(async ({ args, ctx }): Promise<{ organizations: number; seats: number }> => {
+        await requirePlatformAdmin(ctx);
 
-    const reader = organizations(ctx);
+        const reader = organizations(ctx);
 
-    if ((args.search?.trim() ?? "") !== "") {
-        const where = organizationFilter(args);
-        const [count, seats] = await Promise.all([reader.count(where), reader.aggregate({ field: "seats", op: "sum", where })]);
+        if ((args.search?.trim() ?? "") !== "") {
+            const where = organizationFilter(args);
+            const [count, seats] = await Promise.all([reader.count(where), reader.aggregate({ field: "seats", op: "sum", where })]);
 
-        return { organizations: count, seats: seats ?? 0 };
-    }
+            return { organizations: count, seats: seats ?? 0 };
+        }
 
-    const [counts, seats] = await Promise.all([
-        reader.groupBy({ agg: { op: "count" }, by: ["status", "plan"] }),
-        reader.groupBy({ agg: { field: "seats", op: "sum" }, by: ["status", "plan"] }),
-    ]);
-    const counted = (groups: typeof counts): number =>
-        groups
-            .filter(({ key }) => key.status !== "deleted" && (args.plan === undefined || key.plan === args.plan))
-            .reduce((total, { value }) => total + (value ?? 0), 0);
+        const [counts, seats] = await Promise.all([
+            reader.groupBy({ agg: { op: "count" }, by: ["status", "plan"] }),
+            reader.groupBy({ agg: { field: "seats", op: "sum" }, by: ["status", "plan"] }),
+        ]);
+        const counted = (groups: typeof counts): number =>
+            groups
+                .filter(({ key }) => key.status !== "deleted" && (args.plan === undefined || key.plan === args.plan))
+                .reduce((total, { value }) => total + (value ?? 0), 0);
 
-    return { organizations: counted(counts), seats: counted(seats) };
-});
+        return { organizations: counted(counts), seats: counted(seats) };
+    });
 
 /**
  * Upsert the cross-tenant projection of one organisation. Internal: the Worker
@@ -620,6 +700,7 @@ export const organizationTotals = query.input(organizationFilterArgs).query(asyn
  * the deletion can land before the creation it follows.
  */
 export const syncOrganization = internalMutation
+    .use(rls(projectionSyncPolicies))
     .input({
         name: v.string(),
         organizationId: v.string(),
@@ -690,6 +771,7 @@ export const syncOrganization = internalMutation
  * dropped. Running again with the same arguments changes nothing.
  */
 export const syncOrganizationPlan = internalMutation
+    .use(rls(projectionSyncPolicies))
     .input({ asOf: v.number(), organizationId: v.string(), plan: v.string().max(256) })
     .mutation(async ({ args: { asOf, organizationId, plan }, ctx }): Promise<void> => {
         const existing = await organizations(ctx).findFirst({ where: { organizationId } });

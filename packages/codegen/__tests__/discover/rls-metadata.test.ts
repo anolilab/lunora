@@ -92,6 +92,14 @@ const DEFINED = `${PREAMBLE}
 
     const list = [definePolicy({ on: "update", table: "posts", when: () => true })];
     export const listed = c.query.use(rls(definePolicies(list))).query(async () => []);
+
+    export const guarded = c.query
+        .use(rls(definePolicies([definePolicy({ on: "read", table: "notes", when: () => true }), forbid({ on: "read", table: "secrets", when: () => true })])))
+        .query(async () => []);
+
+    export const literal = c.query
+        .use(rls([{ effect: "forbid", on: "read", table: "secrets", when: () => true }, { effect: "allow", on: "read", table: "notes", when: () => true }]))
+        .query(async () => []);
 `;
 
 let workdir: string;
@@ -139,6 +147,24 @@ describe("discoverRlsMetadata", () => {
         expect(policies).toContainEqual({ file: "documents", on: "read", procedure: "list", table: "documents" });
         expect(policies).toContainEqual({ file: "documents", on: "update", procedure: "list", table: "documents" });
         expect(policies).toContainEqual({ file: "posts", on: "delete", procedure: "moderate", table: "posts" });
+    });
+
+    it("reads a forbid(...) policy and marks it as one, apart from the grants", () => {
+        expect.assertions(2);
+
+        const { policies } = discoverRlsMetadata(project, join(workdir, "lunora"));
+
+        expect(policies).toContainEqual({ effect: "forbid", file: "defined", on: "read", procedure: "guarded", table: "secrets" });
+        expect(policies).toContainEqual({ file: "defined", on: "read", procedure: "guarded", table: "notes" });
+    });
+
+    it('marks an object literal that declares effect: "forbid" as a forbid, and leaves any other literal a grant', () => {
+        expect.assertions(2);
+
+        const { policies } = discoverRlsMetadata(project, join(workdir, "lunora"));
+
+        expect(policies).toContainEqual({ effect: "forbid", file: "defined", on: "read", procedure: "literal", table: "secrets" });
+        expect(policies).toContainEqual({ file: "defined", on: "read", procedure: "literal", table: "notes" });
     });
 
     it("captures role names, descriptions, and permission names, deduping by name", () => {

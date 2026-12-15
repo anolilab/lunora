@@ -22,6 +22,8 @@ const registryItemAliases = {
     "@lunora/payment": fileURLToPath(import.meta.resolve("@lunora/payment")),
     "@lunora/server": fileURLToPath(import.meta.resolve("@lunora/server")),
     "@lunora/ratelimit": join(fixtures, "lunora-ratelimit.ts"),
+    // The items' `rls(...)` steps and policies; the builder stub drops `.use(...)`, so only the policy lists are built.
+    "@lunora/server": fileURLToPath(import.meta.resolve("@lunora/server")),
     "@lunora/storage": join(fixtures, "lunora-storage.ts"),
     "better-auth/api": join(fixtures, "better-auth-api.ts"),
     "cloudflare:workers": join(fixtures, "cloudflare-workers.ts"),

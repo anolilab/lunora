@@ -104,6 +104,46 @@ describe("createPolicyDsl — relation-aware typed definePolicy", () => {
             .toMatchTypeOf<{ on: "delete" | "insert" | "read" | "update"; table: "posts" }>();
     });
 
+    it("builds a forbid through definePolicy.forbid, with the table checked like a grant", () => {
+        expect.assertions(1);
+
+        const policy = definePolicy.forbid({
+            on: "update",
+            table: "posts",
+            when: () => {
+                return { title: "locked" };
+            },
+        });
+
+        expect(policy).toMatchObject({ effect: "forbid", on: "update", table: "posts" });
+
+        // @ts-expect-error — "ghosts" is not a table in DataModel, so a forbid on it would guard nothing.
+        definePolicy.forbid({ on: "read", table: "ghosts", when: () => true });
+    });
+
+    it("takes a relation predicate on a read forbid and refuses one on a write forbid", () => {
+        expect.assertions(1);
+
+        const onRead = definePolicy.forbid({
+            on: "read",
+            table: "posts",
+            when: () => {
+                return { author: { is: { orgId: "o1" } } };
+            },
+        });
+
+        expect(onRead).toMatchObject({ effect: "forbid", on: "read" });
+
+        // @ts-expect-error — a write forbid is checked row by row, which cannot resolve a relation predicate.
+        definePolicy.forbid({
+            on: "update",
+            table: "posts",
+            when: () => {
+                return { author: { is: { orgId: "o1" } } };
+            },
+        });
+    });
+
     it("rejects an unknown table at compile time", () => {
         expect.assertions(0);
 

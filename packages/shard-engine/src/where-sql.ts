@@ -379,7 +379,8 @@ const wideListTests = (engine: "mysql" | "postgres", reference: SQL, parts: Wide
  * together they stay under the cap, instead of each fitting on its own.
  *
  * NULL keeps SQL's rules: it matches nothing in an `IN` list, and a `NOT IN`
- * list holding it matches no row.
+ * list holding it matches no row. A miss against it stays UNKNOWN rather than
+ * false, so a `NOT` around the list (a forbid) still excludes that row.
  */
 const serverInList =
     (engine: "mysql" | "postgres") =>
@@ -397,11 +398,6 @@ const serverInList =
         }
 
         const parts = splitWideList(items, literalMax);
-
-        if (negated && parts.hasNull) {
-            return sql`1 = 0`;
-        }
-
         const tests = wideListTests(engine, reference, parts);
         // A NULL in the list makes a miss UNKNOWN rather than false, which a `NOT` around the filter must still see.
         // `1 = NULL` is that UNKNOWN, typed boolean on both engines.

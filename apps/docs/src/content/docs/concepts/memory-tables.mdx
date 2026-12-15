@@ -102,8 +102,8 @@ presence and a wrong one for something being treated as authoritative — which 
 the distinction to make before reaching for `.memory()` at all.
 
 <Callout type="warn">
-    `onShardInit` runs **system-trusted**: no request identity, `ctx.auth` anonymous, RLS not applied even under `.rls("required")` — the same tier as a cron
-    tick or a migration. Its reads see every row, so scope them yourself.
+    `onShardInit` runs **system-trusted**: no request identity, `ctx.auth` anonymous, RLS not applied even under `.rls("required")` — the same tier as a
+    migration. Crons, scheduled functions and internal procedures do not get it: they run RLS-guarded. Its reads see every row, so scope them yourself.
 </Callout>
 
 ## What `.memory()` buys, and what it does not

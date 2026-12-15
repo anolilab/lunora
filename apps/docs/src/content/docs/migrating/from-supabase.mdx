@@ -219,6 +219,11 @@ Policies are pure functions bound to a `table` + operation (`on: "read"`,
 opt-in exactly where you want it — and it covers writes as well as reads. There's
 no separate policy language to keep in sync with the app.
 
+`alter table … enable row level security` maps to `defineSchema(...).rls("required")`:
+`ctx.db` then refuses every table a procedure reaches without a policy, the same
+default deny Postgres applies. A `restrictive` policy maps to `forbid(...)`, which can
+only refuse and wins over every allowing policy.
+
 ## Edge Functions → actions
 
 Deno Edge Functions that call third-party APIs map to Lunora **actions** (the

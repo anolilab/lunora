@@ -116,14 +116,16 @@ const addTagToRegistry = (byTable: Map<string, ScopedReadPolicies[]>, tag: RlsTa
             continue;
         }
 
-        const seen = seenWhenByTable.get(policy.table) ?? new Set<Policy["when"]>();
+        // Keyed by effect too: a forbid reusing a grant's `when` is a different policy, not a repeat.
+        const seenKey = JSON.stringify([policy.table, policy.effect ?? "allow"]);
+        const seen = seenWhenByTable.get(seenKey) ?? new Set<Policy["when"]>();
 
         if (seen.has(policy.when)) {
             continue;
         }
 
         seen.add(policy.when);
-        seenWhenByTable.set(policy.table, seen);
+        seenWhenByTable.set(seenKey, seen);
 
         const list = policiesByTable.get(policy.table) ?? [];
 

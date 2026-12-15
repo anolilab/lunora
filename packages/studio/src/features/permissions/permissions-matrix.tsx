@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import { sanitizeNamespace } from "../../../../../shared/dispatch-namespace";
 import ErrorAlert from "../../components/error-alert";
 import { LiveError } from "../../components/live-status";
+import { Alert } from "../../components/ui/alert";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { EmptyState } from "../../components/ui/empty-state";
@@ -20,8 +21,10 @@ const OPERATIONS: ReadonlyArray<RlsOperation> = ["read", "insert", "update", "de
 const operationLabel = (t: TFunction, operation: RlsOperation): string =>
     ({ delete: t("Delete"), insert: t("Insert"), read: t("Read"), update: t("Update") })[operation];
 
-/** One table × operation cell: the procedure covering it, if any. */
+/** One table × operation cell: the procedure covering it, if any, and the one forbidding rows in it. */
 interface CellState {
+    /** A `forbid(...)` policy on the cell. It grants nothing, so it never counts as coverage. */
+    forbid?: { path: string; procedure: string };
     /** Registry key of the covering procedure — what the probe must dispatch; `undefined` ⇒ no policy. */
     path?: string;
     /** Procedure whose `.use(rls(...))` chain declared the covering policy; `undefined` ⇒ no policy. */
@@ -68,6 +71,18 @@ const uncoveredTables = (advisories: AdvisoriesResult | null): Set<string> => {
 };
 
 /**
+ * The tables an `rls_not_required` advisory names: the schema is not
+ * `.rls("required")`, so public procedures reach them with no policy and no guard.
+ * Empty when the schema requires RLS or no such procedure exists.
+ */
+const unrequiredTables = (advisories: AdvisoriesResult | null): string[] => {
+    const advisory = advisories?.advisories.find((candidate) => candidate.name === "rls_not_required");
+    const tables = advisory?.metadata["tables"];
+
+    return Array.isArray(tables) ? tables.filter((table): table is string => typeof table === "string" && table !== "") : [];
+};
+
+/**
  * Fold the flat policy list, the masked-column list, and the advisory set into
  * one matrix row per table, in alphabetical table order. A table appears when it
  * has a policy, a masked column, or an uncovered advisory.
@@ -95,7 +110,10 @@ const buildRows = (policies: RlsPolicyMetadata[], maskColumns: MaskColumnMetadat
     };
 
     for (const policy of policies) {
-        ensure(policy.table).cells[policy.on] = { path: functionPathOf(policy), procedure: policy.procedure };
+        const { cells } = ensure(policy.table);
+        const declared = { path: functionPathOf(policy), procedure: policy.procedure };
+
+        cells[policy.on] = policy.effect === "forbid" ? { ...cells[policy.on], forbid: declared } : { ...cells[policy.on], ...declared };
     }
 
     // Deduped through the row's own Set rather than a parallel map keyed by the
@@ -110,6 +128,30 @@ const buildRows = (policies: RlsPolicyMetadata[], maskColumns: MaskColumnMetadat
 
     return [...byTable.values()].toSorted((a, b) => a.table.localeCompare(b.table));
 };
+
+/** A policy's badge in a cell, and the probe that runs the procedure declaring it. */
+const Declaration = ({
+    label,
+    onProbe,
+    probeTestId,
+    probeText,
+    variant,
+}: {
+    label: string;
+    onProbe: (() => void) | undefined;
+    probeTestId: string;
+    probeText: string;
+    variant: "secondary" | "warning";
+}): ReactElement => (
+    <>
+        <Badge variant={variant}>{label}</Badge>
+        {onProbe !== undefined && (
+            <Button className="h-auto justify-start p-0 text-[11px]" data-testid={probeTestId} onClick={onProbe} size="xs" type="button" variant="ghost">
+                {probeText}
+            </Button>
+        )}
+    </>
+);
 
 interface PermissionsMatrixProps {
     /** Seed the explainer with a covered cell's procedure, table and operation. Omitted ⇒ no explain links. */
@@ -168,6 +210,7 @@ export const PermissionsMatrix = ({ onExplain, onProbe }: PermissionsMatrixProps
     const { error, errorSource, liveError } = policiesQuery;
 
     const rows = policies === null ? [] : buildRows(policies, maskColumns, uncoveredTables(advisories));
+    const unrequired = unrequiredTables(advisories);
 
     return (
         <div className="flex flex-col gap-3" data-testid="lunora-permissions-matrix">
@@ -176,6 +219,14 @@ export const PermissionsMatrix = ({ onExplain, onProbe }: PermissionsMatrixProps
             </div>
 
             {error !== null && <ErrorAlert error={errorSource} testId="pm-error" />}
+
+            {unrequired.length > 0 && (
+                <Alert testId="pm-rls-not-required" variant="warning">
+                    {t('The schema is not .rls("required"): public procedures reach {tables} without rls(), and a forgotten rls() serves every row.', {
+                        tables: unrequired.join(", "),
+                    })}
+                </Alert>
+            )}
 
             {policies !== null && rows.length === 0 ? (
                 <EmptyState
@@ -216,24 +267,39 @@ export const PermissionsMatrix = ({ onExplain, onProbe }: PermissionsMatrixProps
 
                                     return (
                                         <TableCell data-testid={`pm-cell-${row.table}-${operation}`} key={operation}>
-                                            {cell.procedure === undefined ? (
+                                            {cell.procedure === undefined && cell.forbid === undefined ? (
                                                 <span className="text-xs text-muted-foreground">{t("No policy")}</span>
                                             ) : (
                                                 <span className="flex flex-col gap-1">
-                                                    <Badge variant="secondary">{t("Covered by {procedure}", { procedure: cell.procedure })}</Badge>
-                                                    {onProbe !== undefined && (
-                                                        <Button
-                                                            className="h-auto justify-start p-0 text-[11px]"
-                                                            data-testid={`pm-probe-${row.table}-${operation}`}
-                                                            onClick={() => {
-                                                                onProbe(row.table, operation, cell.path ?? "");
-                                                            }}
-                                                            size="xs"
-                                                            type="button"
-                                                            variant="ghost"
-                                                        >
-                                                            {t("Probe this")}
-                                                        </Button>
+                                                    {cell.procedure !== undefined && (
+                                                        <Declaration
+                                                            label={t("Covered by {procedure}", { procedure: cell.procedure })}
+                                                            onProbe={
+                                                                onProbe === undefined
+                                                                    ? undefined
+                                                                    : () => {
+                                                                          onProbe(row.table, operation, cell.path ?? "");
+                                                                      }
+                                                            }
+                                                            probeTestId={`pm-probe-${row.table}-${operation}`}
+                                                            probeText={t("Probe this")}
+                                                            variant="secondary"
+                                                        />
+                                                    )}
+                                                    {cell.forbid !== undefined && (
+                                                        <Declaration
+                                                            label={t("Forbidden by {procedure}", { procedure: cell.forbid.procedure })}
+                                                            onProbe={
+                                                                onProbe === undefined
+                                                                    ? undefined
+                                                                    : () => {
+                                                                          onProbe(row.table, operation, cell.forbid?.path ?? "");
+                                                                      }
+                                                            }
+                                                            probeTestId={`pm-probe-forbid-${row.table}-${operation}`}
+                                                            probeText={t("Probe this")}
+                                                            variant="warning"
+                                                        />
                                                     )}
                                                     {onExplain !== undefined && (
                                                         <Button

@@ -130,6 +130,7 @@ export type {
     DefinePolicyInput,
     ExplainAccessInput,
     ExplainProcedureAccessInput,
+    ExplainSchema,
     Permission,
     Policy,
     PolicyContext,
@@ -147,6 +148,8 @@ export type {
     ShapeGuardDeclaration,
     ShapeReadWhereRequest,
     TypedDefinePolicyInput,
+    TypedForbid,
+    TypedForbidInput,
     WhereInput,
 } from "./rls/index";
 export {
@@ -162,6 +165,7 @@ export {
     deny,
     explainAccess,
     explainProcedureAccess,
+    forbid,
     isDeny,
     rls,
     toWhereInput,

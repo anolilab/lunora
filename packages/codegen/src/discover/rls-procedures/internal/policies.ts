@@ -1,5 +1,5 @@
 import type { CallExpression, Node as TsNode, ObjectLiteralExpression } from "ts-morph";
-import { Node } from "ts-morph";
+import { Node, SyntaxKind } from "ts-morph";
 
 import { symbolConstInitializer, unwrapExpression } from "../../ast";
 import { resolvesToImportedName } from "../../callee";
@@ -29,37 +29,52 @@ const unwrapDefinePolicies = (node: TsNode | undefined): TsNode | undefined => {
     return node;
 };
 
-/** The policy object a list element denotes: an object literal, or the object passed to `definePolicy(...)`. */
-const policyObjectOf = (node: TsNode | undefined): ObjectLiteralExpression | undefined => {
+/** One statically read policy: its object literal, and whether `forbid(...)` declared it (it refuses, never grants). */
+interface PolicyLiteral {
+    forbid: boolean;
+    object: ObjectLiteralExpression;
+}
+
+/** The policy a list element denotes: an object literal, or the object passed to `definePolicy(...)` / `forbid(...)`. */
+const policyObjectOf = (node: TsNode | undefined): PolicyLiteral | undefined => {
     if (node && Node.isObjectLiteralExpression(node)) {
-        return node;
+        // A literal passed to rls() as it is refuses at runtime when it says `effect: "forbid"`, as forbid() does.
+        const effect = unwrapExpression(node.getProperty("effect")?.asKind(SyntaxKind.PropertyAssignment)?.getInitializer());
+
+        return { forbid: effect !== undefined && Node.isStringLiteral(effect) && effect.getLiteralValue() === "forbid", object: node };
     }
 
-    if (node && Node.isCallExpression(node) && resolvesToImportedName(node.getExpression(), "definePolicy")) {
-        const argument = onePlaceHop(node.getArguments()[0]);
-
-        return argument && Node.isObjectLiteralExpression(argument) ? argument : undefined;
+    if (!node || !Node.isCallExpression(node)) {
+        return undefined;
     }
 
-    return undefined;
+    const forbid = resolvesToImportedName(node.getExpression(), "forbid");
+
+    if (!forbid && !resolvesToImportedName(node.getExpression(), "definePolicy")) {
+        return undefined;
+    }
+
+    const argument = onePlaceHop(node.getArguments()[0]);
+
+    return argument && Node.isObjectLiteralExpression(argument) ? { forbid, object: argument } : undefined;
 };
 
 /**
  * The policy object literals an `rls(...)` call declares, read statically. The
  * argument may be an inline array, a `definePolicies([...])` call, or a same-file
  * `const` bound to either. Each element may be an object literal, a
- * `definePolicy({...})` call, or a same-file `const` bound to either. Anything
+ * `definePolicy({...})` or `forbid({...})` call, or a same-file `const` bound to either. Anything
  * else (a function call, an imported list) yields nothing: its policies cannot be
  * enumerated here, so they are skipped rather than guessed.
  */
-const policyObjectLiterals = (rlsCall: CallExpression): ObjectLiteralExpression[] => {
+const policyObjectLiterals = (rlsCall: CallExpression): PolicyLiteral[] => {
     const list = unwrapDefinePolicies(onePlaceHop(rlsCall.getArguments()[0]));
 
     if (!list || !Node.isArrayLiteralExpression(list)) {
         return [];
     }
 
-    const objects: ObjectLiteralExpression[] = [];
+    const objects: PolicyLiteral[] = [];
 
     for (const element of list.getElements()) {
         const object = policyObjectOf(onePlaceHop(element));

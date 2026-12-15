@@ -98,6 +98,16 @@ land in `_generated/api.ts`, `internal*` ones in `_generated/internal.ts`.
 | `mutation` | yes            | yes, transactional  | no                     | —        |
 | `action`   | yes            | yes, autocommitting | yes                    | —        |
 
+Row-level security: chain `.rls("required")` onto `defineSchema(...)` so a function
+that forgets `.use(rls(policies))` is refused (`RLS_REQUIRED`) instead of reading
+every row; mark a genuinely open table `.public()`. Read policies OR (any grant
+reveals a row), write policies AND, and a table with policies but none allowing an
+operation refuses it. On a read, a policy returning `false` only declines to grant;
+on a write it refuses (return `undefined` to opt a write policy out, though an
+update still checks the patched row). To refuse whatever the grants say, use
+`forbid({ table, on, when })`, whose `when` returns `true` or a predicate naming
+the forbidden rows.
+
 Import the builders from `_generated/server`, not from `lunorash/server`: codegen
 binds them to your schema, which is what types `ctx.db`, `v.id("channels")`, and
 index names. `lunorash/server` exports the schema/HTTP/validator surface and

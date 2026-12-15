@@ -490,7 +490,9 @@ const MESSAGE_IDS = [
     // Permissions matrix + playground (plan 025).
     "No policy",
     "Covered by {procedure}",
+    "Forbidden by {procedure}",
     "Uncovered — reachable without a policy",
+    'The schema is not .rls("required"): public procedures reach {tables} without rls(), and a forgotten rls() serves every row.',
     "Masked columns",
     "No tables in this deployment's schema.",
     "Add a `definePolicy` and wire it through `.use(rls(...))` to populate this matrix.",
