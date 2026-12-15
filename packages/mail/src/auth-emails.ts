@@ -95,6 +95,18 @@ interface AuthEmails {
     verifyEmail: EmailTemplate<LinkEmailVariables, AuthEmailLocalization>;
 }
 
+type AuthEmailLocalizations = Readonly<Record<string, Partial<AuthEmailLocalization>>>;
+
+/**
+ * The strings of one auth email (its keys share a prefix), so a table that translates only, say,
+ * verification does not offer its language for the reset mail, where it would outrank a language
+ * that translates it.
+ */
+const ownStrings = (localizations: AuthEmailLocalizations, prefix: string): AuthEmailLocalizations =>
+    Object.fromEntries(
+        Object.entries(localizations).map(([tag, table]) => [tag, Object.fromEntries(Object.entries(table).filter(([key]) => key.startsWith(prefix)))]),
+    );
+
 /** The plain-text layout: what the styled templates show, in reading order. The URL is printed bare because it is the only way a text part carries a link. */
 const paragraphs = (...parts: string[]): string => parts.join("\n\n");
 
@@ -119,7 +131,7 @@ const linkEmail = (prefix: "magicLink" | "resetPassword" | "verifyEmail"): Email
  * The `auth-emails` registry item ships styled React versions with the same
  * names and variables, so switching is an import change.
  */
-const createAuthEmails = (options: { localizations?: Readonly<Record<string, Partial<AuthEmailLocalization>>> } = {}): AuthEmails => {
+const createAuthEmails = (options: { localizations?: AuthEmailLocalizations } = {}): AuthEmails => {
     const emails: AuthEmails = {
         magicLink: linkEmail("magicLink"),
         organizationInvitation: defineEmailTemplate({
@@ -154,11 +166,11 @@ const createAuthEmails = (options: { localizations?: Readonly<Record<string, Par
     }
 
     return {
-        magicLink: emails.magicLink.withMessages(localizations),
-        organizationInvitation: emails.organizationInvitation.withMessages(localizations),
-        otp: emails.otp.withMessages(localizations),
-        resetPassword: emails.resetPassword.withMessages(localizations),
-        verifyEmail: emails.verifyEmail.withMessages(localizations),
+        magicLink: emails.magicLink.withMessages(ownStrings(localizations, "magicLink")),
+        organizationInvitation: emails.organizationInvitation.withMessages(ownStrings(localizations, "invitation")),
+        otp: emails.otp.withMessages(ownStrings(localizations, "otp")),
+        resetPassword: emails.resetPassword.withMessages(ownStrings(localizations, "resetPassword")),
+        verifyEmail: emails.verifyEmail.withMessages(ownStrings(localizations, "verifyEmail")),
     };
 };
 

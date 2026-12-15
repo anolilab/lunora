@@ -123,6 +123,18 @@ describe(createStyledAuthEmails, () => {
         expect(markup).toContain("Enter this code to continue.");
     });
 
+    it("offers a language only for the emails its app table translates", () => {
+        expect.assertions(2);
+
+        const emails = createStyledAuthEmails({ localizations: { fr: { verifyEmailSubject: "Vérifiez votre adresse" } } });
+
+        expect(emails.verifyEmail.locales).toContain("fr");
+        // Offered for the other emails, French would outrank a German they do translate.
+        expect(
+            [emails.resetPassword, emails.otp, emails.magicLink, emails.organizationInvitation].filter(({ locales }) => locales.includes("fr")),
+        ).toStrictEqual([]);
+    });
+
     it("marks the strings that fell back to another language with their own lang", async () => {
         expect.assertions(4);
 

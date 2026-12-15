@@ -6,6 +6,7 @@ import type { MailboxSink } from "../src/capture-transport";
 import { createCaptureTransport } from "../src/capture-transport";
 import createMailer from "../src/create-mailer";
 import type { PreparedEmail } from "../src/localize";
+import { negotiateLocale } from "../src/localize";
 import type { MailTransport, QueueLike, SendOptions, SendPayload, TemplateSendOptions } from "../src/types";
 
 const PLACEHOLDER = /\{\w+\}/gu;
@@ -76,6 +77,21 @@ describe(createAuthEmails, () => {
             subject: "E-Mail bestätigen",
             text: expect.stringContaining(BUILT_IN_AUTH_EMAIL_LOCALIZATIONS.de.verifyEmailBody),
         });
+    });
+});
+
+describe("app localizations per auth email", () => {
+    it("offers a language only for the emails its table translates", () => {
+        expect.assertions(3);
+
+        const emails = createAuthEmails({ localizations: { fr: { verifyEmailSubject: "Vérifiez votre adresse" } } });
+
+        expect(emails.verifyEmail.locales).toContain("fr");
+        expect(negotiateLocale("fr, de;q=0.8", emails.verifyEmail.locales)).toBe("fr");
+        // A French table for verification alone must not outrank the German reset and one-time-code mail.
+        expect(
+            [emails.resetPassword, emails.otp, emails.magicLink, emails.organizationInvitation].map(({ locales }) => negotiateLocale("fr, de;q=0.8", locales)),
+        ).toStrictEqual(["de", "de", "de", "de"]);
     });
 });
 

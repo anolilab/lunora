@@ -62,7 +62,7 @@ import { createStyledAuthEmails } from "./emails";
 const authEmails = createStyledAuthEmails({ product: "Acme" });
 
 sendResetPassword: async ({ url, user }, request) => {
-    const { html, subject, text } = await authEmails.resetPassword.render({ url }, { locale: emailLocale(request?.headers) });
+    const { html, subject, text } = await authEmails.resetPassword.render({ url }, { locale: emailLocale(request?.headers, authEmails.resetPassword) });
 
     await sendAuthEmail(env, { html, subject, text, to: user.email });
 },

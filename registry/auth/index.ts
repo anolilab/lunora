@@ -115,10 +115,12 @@ const authEmails = createAuthEmails();
 
 /**
  * The language to write to the user in: the browser's `Accept-Language` on the
- * request that triggered the mail, matched against the languages the emails
- * have. `undefined` (no header, or nothing matches) sends the English mail.
+ * request that triggered the mail, matched against the languages `email` has
+ * (an app table that translates one email offers its language for that one only).
+ * `undefined` (no header, or nothing matches) sends the English mail.
  */
-const emailLocale = (headers: Headers | undefined): string | undefined => negotiateLocale(headers?.get("accept-language"), authEmails.verifyEmail.locales);
+const emailLocale = (headers: Headers | undefined, email: { locales: ReadonlyArray<string> }): string | undefined =>
+    negotiateLocale(headers?.get("accept-language"), email.locales);
 
 /**
  * Construct the better-auth instance. Edit freely — add `socialProviders`,
@@ -144,14 +146,17 @@ export const buildAuth = (env: AuthEnv): LunoraAuth =>
             enabled: true,
             requireEmailVerification: true,
             sendResetPassword: async ({ url, user }, request) => {
-                const { html, subject, text } = await authEmails.resetPassword.render({ url }, { locale: emailLocale(request?.headers) });
+                const { html, subject, text } = await authEmails.resetPassword.render(
+                    { url },
+                    { locale: emailLocale(request?.headers, authEmails.resetPassword) },
+                );
 
                 await sendAuthEmail(env, { html, subject, text, to: user.email });
             },
         },
         emailVerification: {
             sendVerificationEmail: async ({ url, user }, request) => {
-                const { html, subject, text } = await authEmails.verifyEmail.render({ url }, { locale: emailLocale(request?.headers) });
+                const { html, subject, text } = await authEmails.verifyEmail.render({ url }, { locale: emailLocale(request?.headers, authEmails.verifyEmail) });
 
                 await sendAuthEmail(env, { html, subject, text, to: user.email });
             },

@@ -326,8 +326,19 @@ const SecurityNoticeEmail = ({
  */
 const createStyledAuthEmails = (options: { localizations?: Readonly<Record<string, Partial<AuthEmailLocalization>>>; product?: string } = {}): AuthEmails => {
     const { localizations, product } = options;
-    const localized = <V,>(template: EmailTemplate<V, AuthEmailLocalization>): EmailTemplate<V, AuthEmailLocalization> =>
-        localizations === undefined ? template : template.withMessages(localizations);
+    // Each template gets only its own strings (its keys share a prefix), so a table that translates only one email
+    // does not offer its language for the others, where it would outrank a language that translates them.
+    const localized = <V,>(template: EmailTemplate<V, AuthEmailLocalization>, prefix: string): EmailTemplate<V, AuthEmailLocalization> =>
+        localizations === undefined
+            ? template
+            : template.withMessages(
+                  Object.fromEntries(
+                      Object.entries(localizations).map(([tag, table]) => [
+                          tag,
+                          Object.fromEntries(Object.entries(table).filter(([key]) => key.startsWith(prefix))),
+                      ]),
+                  ),
+              );
 
     const linkTemplate = (kind: LinkEmailKind): EmailTemplate<{ url: string }, AuthEmailLocalization> =>
         localized(
@@ -342,6 +353,7 @@ const createStyledAuthEmails = (options: { localizations?: Readonly<Record<strin
                     };
                 },
             }),
+            kind,
         );
 
     return {
@@ -366,6 +378,7 @@ const createStyledAuthEmails = (options: { localizations?: Readonly<Record<strin
                     };
                 },
             }),
+            "invitation",
         ),
         otp: localized(
             defineEmailTemplate({
@@ -377,6 +390,7 @@ const createStyledAuthEmails = (options: { localizations?: Readonly<Record<strin
                     };
                 },
             }),
+            "otp",
         ),
         resetPassword: linkTemplate("resetPassword"),
         verifyEmail: linkTemplate("verifyEmail"),
