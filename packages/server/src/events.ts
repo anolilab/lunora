@@ -399,7 +399,9 @@ const createEvents = <Catalog extends Readonly<Record<string, EventDefinition>>>
 
             const { payload: snapshot } = decodeWire(JSON.parse(wire) as unknown) as { payload: unknown };
 
-            const paths = Object.hasOwn(listeners, name) ? listeners[name] : undefined;
+            // Codegen keys listeners by the event's own name, which a factory catalog may expose
+            // under another key.
+            const paths = Object.hasOwn(listeners, definition.name) ? listeners[definition.name] : undefined;
 
             for (const path of paths ?? []) {
                 // eslint-disable-next-line no-await-in-loop -- sequential so a failed hand-off stops the rest, which is what the action-side contract documents

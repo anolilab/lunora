@@ -252,6 +252,17 @@ describe(createEvents, () => {
         expect(scheduler.calls).toStrictEqual([]);
     });
 
+    it("schedules the listeners of an event a factory catalog exposes under another key", async () => {
+        expect.assertions(1);
+
+        const scheduler = recordingScheduler();
+        const renamed = { signup: events.userSignedUp };
+
+        await createEvents(renamed, { userSignedUp: ["welcome:send"] }, scheduler).emit("signup", { name: "Ada" });
+
+        expect(scheduler.calls).toStrictEqual([[0, "welcome:send", { payload: { name: "Ada" } }]]);
+    });
+
     it("keeps the caller's object and the job's payload out of reach of a validator that edits its input", async () => {
         expect.assertions(2);
 
