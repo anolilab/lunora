@@ -47,6 +47,23 @@ describe(defineEvents, () => {
         expect(scheduler.calls).toStrictEqual([[0, "audit:record", { payload: "x" }]]);
     });
 
+    it("names an event declared with a numeric key by its string form", async () => {
+        expect.assertions(1);
+
+        const scheduler = recordingScheduler();
+        const statuses = defineEvents({ 404: v.string() });
+        const listener = defineListener(statuses[404], { handler: () => undefined });
+        const emitter = createEvents(statuses, { 404: ["audit:record"] }, scheduler);
+
+        expectTypeOf(listener.listener.event).toEqualTypeOf<"404">();
+        // @ts-expect-error -- the payload must be a string
+        expectTypeOf(emitter.emit).toBeCallableWith("404", 1);
+
+        await emitter.emit("404", "/missing");
+
+        expect(scheduler.calls).toStrictEqual([[0, "audit:record", { payload: "/missing" }]]);
+    });
+
     it("refuses a payload that is not a validator", () => {
         expect.assertions(1);
 

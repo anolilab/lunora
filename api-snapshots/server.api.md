@@ -592,7 +592,7 @@ type EnvShape = Record<string, Validator>;
 
 ```ts
 type EventCatalog<Shape extends Record<string, EventPayloadValidator>> = {
-    readonly [Name in keyof Shape & string]: EventDefinition<Name, Shape[Name]>;
+    readonly [Key in keyof Shape & (number | string) as `${Key}`]: EventDefinition<`${Key}`, Shape[Key]>;
 };
 ```
 

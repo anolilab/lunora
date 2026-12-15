@@ -68,8 +68,13 @@ interface EventDefinition<Name extends string = string, Payload extends EventPay
     readonly payload: Payload;
 }
 
-/** The result of {@link defineEvents}: one {@link EventDefinition} per declared name. */
-type EventCatalog<Shape extends Record<string, EventPayloadValidator>> = { readonly [Name in keyof Shape & string]: EventDefinition<Name, Shape[Name]> };
+/**
+ * The result of {@link defineEvents}: one {@link EventDefinition} per declared name. A numeric
+ * key (`404: …`) is registered under its string form at run time, so it is named that way here.
+ */
+type EventCatalog<Shape extends Record<string, EventPayloadValidator>> = {
+    readonly [Key in keyof Shape & (number | string) as `${Key}`]: EventDefinition<`${Key}`, Shape[Key]>;
+};
 
 /** The payload an emitter passes for `Event` (the validator's input). */
 type EventPayloadInput<Event extends EventDefinition> = InferInput<Event["payload"]>;
