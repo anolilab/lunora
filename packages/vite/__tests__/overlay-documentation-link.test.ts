@@ -272,7 +272,7 @@ describe("overlay docs client script", () => {
     });
 
     it("forwards the catalog code of a branded LunoraError and of a server verdict", () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const { consoleStub, send } = runClient();
         const brand = (key: string): Error =>
@@ -282,7 +282,8 @@ describe("overlay docs client script", () => {
         consoleStub.error(brand("lunora.serverVerdict"));
 
         expect(send).toHaveBeenCalledTimes(2);
-        expect(send).toHaveBeenLastCalledWith(OVERLAY_DOCS_EVENT, expect.objectContaining({ code: "NOT_FOUND" }));
+        expect(send).toHaveBeenNthCalledWith(1, OVERLAY_DOCS_EVENT, expect.objectContaining({ code: "NOT_FOUND" }));
+        expect(send).toHaveBeenNthCalledWith(2, OVERLAY_DOCS_EVENT, expect.objectContaining({ code: "NOT_FOUND" }));
     });
 });
 
