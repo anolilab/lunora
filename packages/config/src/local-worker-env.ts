@@ -156,7 +156,8 @@ const loadDotenv = (
             continue;
         }
 
-        if (values !== undefined) {
+        // A file with no entry (empty, or comments only) contributes nothing, so it is no source a `.dev.vars` would hide.
+        if (values !== undefined && Object.keys(values).length > 0) {
             Object.assign(parsed, values);
             files.push(file);
         }

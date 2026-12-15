@@ -986,6 +986,14 @@ describe("which dev-vars file the dev hosts may write", () => {
         expect(info).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("reads its bindings from process.env"));
     });
 
+    it("creates .dev.vars beside a .env that holds no entry, which it hides nothing from", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(dir, ".env"), "# fill in when needed\n", "utf8");
+
+        expect(fillDevSecrets({ cwd: dir, info: () => undefined, randomHex: fixedHex }).status).toBe("created");
+    });
+
     it("does not create .dev.vars for a var the shell overrides under a secrets block", () => {
         expect.assertions(2);
 
