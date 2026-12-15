@@ -19,7 +19,7 @@ import { createInterface } from "node:readline";
 
 import { discoverSchema } from "@lunora/codegen";
 import type { DevServerDevVariables } from "@lunora/config";
-import { resolveSchemaDirectory } from "@lunora/config";
+import { activeWranglerEnvironment, resolveSchemaDirectory } from "@lunora/config";
 import { isDevServerReady, readLiveDevServerState } from "@lunora/config/cli";
 import { join } from "@visulima/path";
 import { Project } from "ts-morph";
@@ -376,7 +376,10 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
     // which must not be sent to the local target. The session says which file that worker reads (beside a nested
     // config, under the environment Vite's `--mode` selected); this shell's `CLOUDFLARE_ENV` is only a fallback.
     const { devVariables } = resolved;
-    const targetToken = devVariables === undefined ? readDevVariablesToken(cwd) : readDevVariablesToken(devVariables.directory, devVariables.environment);
+    const targetToken =
+        devVariables === undefined
+            ? readDevVariablesToken(cwd, activeWranglerEnvironment())
+            : readDevVariablesToken(devVariables.directory, devVariables.environment);
 
     if (targetToken === undefined) {
         return fail(

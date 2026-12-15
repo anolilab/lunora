@@ -60,8 +60,10 @@ const isLoopbackTarget = (url: string | undefined): boolean => {
 /**
  * Read `LUNORA_ADMIN_TOKEN` out of the dev-vars file the local worker loads, or `undefined` when absent/unreadable.
  * Under a wrangler environment that is `.dev.vars.<env>` when it exists, read instead of `.dev.vars`, not over it.
+ * `environment` is explicit: `undefined` is the top-level config, which a session can record while this shell selects
+ * another one.
  */
-const readDevVariablesToken = (cwd: string, environment: string | undefined = activeWranglerEnvironment()): string | undefined => {
+const readDevVariablesToken = (cwd: string, environment: string | undefined): string | undefined => {
     for (const name of environment === undefined ? [DEV_VARS_FILE] : [`${DEV_VARS_FILE}.${environment}`, DEV_VARS_FILE]) {
         let content: string;
 
@@ -104,7 +106,7 @@ const resolveAdminBearer = ({ cwd, token, url }: ResolveAdminTokenInputs): Resol
         return {};
     }
 
-    const fromFile = readDevVariablesToken(cwd);
+    const fromFile = readDevVariablesToken(cwd, activeWranglerEnvironment());
 
     return fromFile === undefined ? {} : { source: "dev-vars", token: fromFile };
 };

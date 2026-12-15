@@ -533,6 +533,26 @@ export default defineSchema({
         );
     });
 
+    it("sends the top-level .dev.vars token to a session recorded without an environment, whatever this shell selects", async () => {
+        expect.assertions(2);
+
+        link(cwd, { workerUrl: DEPLOYED });
+        vi.stubEnv("CLOUDFLARE_ENV", "staging");
+        const namedToken = "named-env";
+
+        writeFileSync(join(cwd, ".dev.vars.staging"), `LUNORA_ADMIN_TOKEN=${namedToken}\n`, "utf8");
+        devSession(cwd, { devVariables: { directory: cwd }, externalSql: [] });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
+
+        expect(result.code).toBe(0);
+        expect(new Set(workers.seen.filter((request) => new URL(request.url).origin === LOCAL).map((request) => request.authorization))).toStrictEqual(
+            new Set([`Bearer ${LOCAL_TOKEN}`]),
+        );
+    });
+
     it("sends the local worker the token from .dev.vars.<env>, which it loads instead of .dev.vars", async () => {
         expect.assertions(2);
 
