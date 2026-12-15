@@ -1075,6 +1075,26 @@ describe("discoverSchema", () => {
         expect(buckets?.indexes).toEqual([{ fields: ["key"], name: "by_key", site: { file: "schema", line: 12 }, unique: true }]);
     });
 
+    it("merges the extension of a default export that extends a local const schema", () => {
+        expect.assertions(1);
+
+        const { project, schemaPath } = projectWith(`
+            import { defineSchema, defineSchemaExtension, defineTable, v } from "@lunora/server";
+
+            const base = defineSchema({
+                todos: defineTable({ title: v.string() }),
+            });
+
+            export default base.extend(defineSchemaExtension("ext", { tables: { buckets: defineTable({ key: v.string() }) } }));
+        `);
+
+        expect(
+            discoverSchema(project, schemaPath)
+                .tables.map((table) => table.name)
+                .toSorted((a, b) => a.localeCompare(b)),
+        ).toStrictEqual(["ext_buckets", "todos"]);
+    });
+
     it("reads an extension table written as a shorthand member", () => {
         expect.assertions(1);
 
