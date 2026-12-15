@@ -1,5 +1,5 @@
 import { updateDevServerState } from "@lunora/config";
-import { externalSqlBindings, findWranglerFile } from "@lunora/config/cloudflare";
+import { externalSqlBindings } from "@lunora/config/cloudflare";
 
 import type { DevCommandOptions, DevCommandPlan } from "./types";
 
@@ -15,8 +15,9 @@ const sessionExternalSql = (plan: DevCommandPlan, options: DevCommandOptions, cw
     }
 
     return externalSqlBindings({
-        configPath: plan.remote.configPath ?? findWranglerFile(cwd),
+        configPath: plan.remote.configPath,
         environment: process.env["CLOUDFLARE_ENV"],
+        projectRoot: cwd,
         // `--local` starts wrangler with no remote proxy session (see `resolveRemotePlan`).
         remoteProxy: options.remote === true || options.local !== true,
     });

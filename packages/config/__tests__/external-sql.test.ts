@@ -28,8 +28,8 @@ describe("externalSqlBindings", () => {
 
         config({ d1_databases: [{ binding: "DB", remote: true }, { binding: "LOCAL" }] });
 
-        expect(externalSqlBindings({ configPath, env: {} })).toStrictEqual(["DB (D1)"]);
-        expect(externalSqlBindings({ configPath, env: {}, remoteProxy: false })).toStrictEqual([]);
+        expect(externalSqlBindings({ configPath, env: {}, projectRoot: root })).toStrictEqual(["DB (D1)"]);
+        expect(externalSqlBindings({ configPath, env: {}, projectRoot: root, remoteProxy: false })).toStrictEqual([]);
     });
 
     it("names a Hyperdrive binding whose configured database is on another host", () => {
@@ -43,7 +43,7 @@ describe("externalSqlBindings", () => {
             ],
         });
 
-        expect(externalSqlBindings({ configPath, env: {} })).toStrictEqual(["SHARED (Hyperdrive)"]);
+        expect(externalSqlBindings({ configPath, env: {}, projectRoot: root })).toStrictEqual(["SHARED (Hyperdrive)"]);
     });
 
     it("names a Hyperdrive binding that the environment points at another host", () => {
@@ -52,11 +52,15 @@ describe("externalSqlBindings", () => {
         config({ hyperdrive: [{ binding: "PG" }] });
 
         expect(
-            externalSqlBindings({ configPath, env: { CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_PG: "postgres://staging.example.com/app" } }),
+            externalSqlBindings({
+                configPath,
+                env: { CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_PG: "postgres://staging.example.com/app" },
+                projectRoot: root,
+            }),
         ).toStrictEqual(["PG (Hyperdrive)"]);
-        expect(externalSqlBindings({ configPath, env: { CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_PG: "postgres://localhost:6543/app" } })).toStrictEqual(
-            [],
-        );
+        expect(
+            externalSqlBindings({ configPath, env: { CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_PG: "postgres://localhost:6543/app" }, projectRoot: root }),
+        ).toStrictEqual([]);
     });
 
     it("names a remote Hyperdrive binding, which has no connection string to read, unless no remote proxy starts", () => {
@@ -64,8 +68,8 @@ describe("externalSqlBindings", () => {
 
         config({ hyperdrive: [{ binding: "PG", remote: true }] });
 
-        expect(externalSqlBindings({ configPath, env: {} })).toStrictEqual(["PG (Hyperdrive)"]);
-        expect(externalSqlBindings({ configPath, env: {}, remoteProxy: false })).toStrictEqual([]);
+        expect(externalSqlBindings({ configPath, env: {}, projectRoot: root })).toStrictEqual(["PG (Hyperdrive)"]);
+        expect(externalSqlBindings({ configPath, env: {}, projectRoot: root, remoteProxy: false })).toStrictEqual([]);
     });
 
     it("cannot tell, rather than reporting none, for a config it cannot read", () => {
@@ -73,8 +77,24 @@ describe("externalSqlBindings", () => {
 
         writeFileSync(configPath, "{ not jsonc", "utf8");
 
-        expect(externalSqlBindings({ configPath, env: {} })).toBeUndefined();
-        expect(externalSqlBindings({ configPath: join(root, "missing.jsonc"), env: {} })).toBeUndefined();
+        expect(externalSqlBindings({ configPath, env: {}, projectRoot: root })).toBeUndefined();
+        expect(externalSqlBindings({ configPath: join(root, "missing.jsonc"), env: {}, projectRoot: root })).toBeUndefined();
+    });
+
+    it("finds the project's own config, and cannot tell when wrangler would load a wrangler.toml instead", () => {
+        expect.assertions(3);
+
+        config({ d1_databases: [{ binding: "DB", remote: true }] });
+
+        expect(externalSqlBindings({ configPath: undefined, env: {}, projectRoot: root })).toStrictEqual(["DB (D1)"]);
+
+        rmSync(configPath);
+
+        expect(externalSqlBindings({ configPath: undefined, env: {}, projectRoot: root })).toStrictEqual([]);
+
+        writeFileSync(join(root, "wrangler.toml"), '[[d1_databases]]\nbinding = "DB"\nremote = true\n', "utf8");
+
+        expect(externalSqlBindings({ configPath: undefined, env: {}, projectRoot: root })).toBeUndefined();
     });
 
     it("reads the selected wrangler environment's own arrays", () => {
@@ -82,7 +102,7 @@ describe("externalSqlBindings", () => {
 
         config({ d1_databases: [{ binding: "DB" }], env: { staging: { d1_databases: [{ binding: "DB", remote: true }] } } });
 
-        expect(externalSqlBindings({ configPath, env: {}, environment: "staging" })).toStrictEqual(["DB (D1)"]);
+        expect(externalSqlBindings({ configPath, env: {}, environment: "staging", projectRoot: root })).toStrictEqual(["DB (D1)"]);
     });
 });
 

@@ -1,4 +1,4 @@
-import { externalSqlBindings, findWranglerFile } from "@lunora/config/cloudflare";
+import { externalSqlBindings } from "@lunora/config/cloudflare";
 
 import cloudflareConfigPath from "./cloudflare-config-path";
 import type { CloudflarePluginOptions } from "./types";
@@ -12,7 +12,7 @@ import type { CloudflarePluginOptions } from "./types";
  */
 const viteExternalSql = (cloudflareOptions: CloudflarePluginOptions, projectRoot: string, environment: string | undefined): string[] | undefined =>
     (cloudflareOptions as { config?: unknown }).config === undefined
-        ? externalSqlBindings({ configPath: cloudflareConfigPath(cloudflareOptions, projectRoot) ?? findWranglerFile(projectRoot), environment })
+        ? externalSqlBindings({ configPath: cloudflareConfigPath(cloudflareOptions, projectRoot), environment, projectRoot })
         : undefined;
 
 export default viteExternalSql;

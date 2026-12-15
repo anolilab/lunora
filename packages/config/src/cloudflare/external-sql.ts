@@ -4,16 +4,21 @@
  * `remote: true` D1 or Hyperdrive binding is the deployed database, and a Hyperdrive connection string can name any host.
  * `lunora pull` refuses to replace rows through a session that reports one.
  */
+import { existsSync } from "node:fs";
+
+import join from "../path";
 import { LOCAL_CONNECTION_STRING_PREFIXES } from "./local-hyperdrive";
-import { readWranglerJsonc } from "./wrangler-path";
+import { findWranglerFile, readWranglerJsonc } from "./wrangler-path";
 
 interface ExternalSqlOptions {
-    /** The wrangler config the session's worker runs; `undefined` when it has none. */
+    /** A config the session's worker runs instead of the project's own; `undefined` for the project's own. */
     configPath: string | undefined;
     /** Where wrangler's Hyperdrive connection-string variables are read. Defaults to `process.env`. */
     env?: NodeJS.ProcessEnv;
     /** The wrangler environment the session selects (`CLOUDFLARE_ENV`). */
     environment?: string;
+    /** Where the project's own wrangler config is looked up when {@link ExternalSqlOptions.configPath} is unset. */
+    projectRoot: string;
     /** `false` when the session starts no remote proxy (`wrangler dev --local`), which keeps a `remote: true` binding local. */
     remoteProxy?: boolean;
 }
@@ -71,16 +76,19 @@ const readSqlSections = (configPath: string): (SqlSections & { env?: Record<stri
 };
 
 /**
- * The labels (`DB (D1)`, `PG (Hyperdrive)`) of the bindings in {@link ExternalSqlOptions.configPath} that reach a
+ * The labels (`DB (D1)`, `PG (Hyperdrive)`) of the bindings in the session's wrangler config that reach a
  * database off this machine, or `undefined` when that config cannot be read: unknown is not local.
  */
 const externalSqlBindings = (options: ExternalSqlOptions): string[] | undefined => {
-    if (options.configPath === undefined) {
-        return [];
+    const configPath = options.configPath ?? findWranglerFile(options.projectRoot);
+
+    if (configPath === undefined) {
+        // Wrangler also loads a `wrangler.toml`, which this JSONC reader cannot see into; with none, there are no bindings.
+        return existsSync(join(options.projectRoot, "wrangler.toml")) ? undefined : [];
     }
 
     const env = options.env ?? process.env;
-    const parsed = readSqlSections(options.configPath);
+    const parsed = readSqlSections(configPath);
 
     if (parsed === undefined) {
         return undefined;

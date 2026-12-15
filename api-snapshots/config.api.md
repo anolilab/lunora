@@ -2807,6 +2807,7 @@ interface ExternalSqlOptions {
     configPath: string | undefined;
     env?: NodeJS.ProcessEnv;
     environment?: string;
+    projectRoot: string;
     remoteProxy?: boolean;
 }
 ```
