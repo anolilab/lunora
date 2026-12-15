@@ -272,7 +272,7 @@ class TestSubscriptionRetry(unittest.TestCase):
         lock = _ReleaseHookedLock()
         paused = threading.Event()
         resume = threading.Event()
-        first = threading.Thread(target=lambda: results.update(first=client.retry_due_subscriptions(50.0)))
+        first = threading.Thread(target=lambda: results.update(first=client.retry_due_subscriptions(now)))
 
         def pause_first() -> None:
             # The first release is its look at the owed deadline, before it takes the due retries.
@@ -292,16 +292,19 @@ class TestSubscriptionRetry(unittest.TestCase):
         client.handle_frame(RETRY["seedFrame"])
         client.handle_frame(RETRY["hintFrame"])
         # Due for both calls; what is owed is due only for the second.
+        # Read off the real clock: the hint is clamped to a minute from it, and a runner booted moments
+        # ago reads a small monotonic clock.
+        now = time.monotonic()
         client._pending_retries["sub_1"] = 0.0
         client._owed_unsubscribes["gone"] = gone
-        client._owed_flush_at = 100.0
+        client._owed_flush_at = now + 1
         sent.clear()
         client._lock = lock
         lock.after_release = pause_first
         first.start()
         paused.wait()
 
-        self.assertEqual(client.retry_due_subscriptions(200.0), 0)
+        self.assertEqual(client.retry_due_subscriptions(now + 2), 0)
         self.assertEqual(results, {"first": 0}, "the overtaken call sends nothing")
         self.assertEqual(_subscribes(sent), [], "the newer hint defers the retry")
 

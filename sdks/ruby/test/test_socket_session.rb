@@ -1641,10 +1641,12 @@ class TestSocketSession < Minitest::Test
       client.handle_frame(JSON.generate(hint))
     end)
     client.subscribe("messages:list", { "channel" => "general" }, ->(_value) {})
-    # Due for both calls; what is owed is due only for the second.
+    # Due for both calls; what is owed is due only for the second. Read off the real clock: the hint
+    # is clamped to a minute from it, and a runner booted moments ago reads a small monotonic clock.
+    now = Lunora.monotonic_now
     client.instance_variable_get(:@pending_retries)["sub_1"] = 0.0
     client.instance_variable_get(:@owed_unsubscribes)["gone"] = gone
-    client.instance_variable_set(:@owed_flush_at, 100.0)
+    client.instance_variable_set(:@owed_flush_at, now + 1)
     sent.clear
     mutex = ReleaseHookedMutex.new
     client.instance_variable_set(:@mutex, mutex)
@@ -1659,11 +1661,11 @@ class TestSocketSession < Minitest::Test
     end
     first = Thread.new do
       Thread.current.thread_variable_set(:overtaken, true)
-      client.retry_due_subscriptions(50.0)
+      client.retry_due_subscriptions(now)
     end
     paused.pop
 
-    assert_equal 0, client.retry_due_subscriptions(200.0)
+    assert_equal 0, client.retry_due_subscriptions(now + 2)
     assert_equal 0, first.value, "the overtaken call sends nothing"
     assert_empty sent.select { |frame| frame["type"] == "subscribe" }, "the newer hint defers the retry"
   end
