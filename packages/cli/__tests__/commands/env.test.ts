@@ -508,6 +508,24 @@ describe("lunora env", () => {
             expect(calls[0]?.descriptor.env).toBeUndefined();
         });
 
+        it("push leaves out a key wrangler sets in vars, since a secret of that name is rejected", async () => {
+            expect.assertions(3);
+
+            const { logger } = recordingLogger();
+
+            writeFileSync(join(workdir, "wrangler.jsonc"), '{ "name": "app", "vars": { "AUTH_URL": "https://app.acme.dev" } }', "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), "AUTH_URL=https://app.acme.dev\nFIRST=one\n", "utf8");
+
+            const { calls, spawner } = createRecordingSpawner();
+
+            const result = await runEnvCommand({ cwd: workdir, logger, spawner, subcommand: "push", yes: true });
+            const uploaded = calls.map((call) => call.descriptor.args.join(" ")).join("\n");
+
+            expect(result.code).toBe(0);
+            expect(uploaded).toContain("secret put FIRST");
+            expect(uploaded).not.toContain("AUTH_URL");
+        });
+
         it("launches wrangler through npx when the project declares npm (secret stays on stdin)", async () => {
             expect.assertions(4);
 

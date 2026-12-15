@@ -502,6 +502,30 @@ const placeholderFillHint = (context: EnvContext, environmentFlag: string): stri
     return `run \`lunora doctor${environmentFlag}\` to review, and \`lunora env generate --set${environmentFlag}\` (or \`lunora env set${environmentFlag} <KEY> <VALUE>\`) to fill them`;
 };
 
+/**
+ * A name the wrangler config sets in `vars` is already a plain value on the Worker, and Cloudflare rejects a secret of the same name, so
+ * it stays out of the upload and is named.
+ */
+const withoutVariableShadowedKeys = (
+    map: Map<string, ParsedLine>,
+    declared: ReturnType<typeof readAppSecretDeclarations>,
+    logger: Logger,
+    devVariablesFile: string,
+): void => {
+    const shadowedByVariables = [...map.keys()].filter((key) => declared.vars.has(key));
+
+    for (const key of shadowedByVariables) {
+        map.delete(key);
+    }
+
+    if (shadowedByVariables.length > 0) {
+        logger.warn(
+            `env push: not uploading ${shadowedByVariables.join(", ")}: the wrangler config sets it in vars, and a secret of the same name is rejected. ` +
+                `Remove it from ${devVariablesFile}, or from vars.`,
+        );
+    }
+};
+
 const runEnvPush = async (context: EnvContext): Promise<EnvCommandResult> => {
     const { devVariablesFile, devVariablesPath, environment, logger, options } = context;
 
@@ -526,6 +550,8 @@ const runEnvPush = async (context: EnvContext): Promise<EnvCommandResult> => {
     );
 
     warnRequiredNotInFile(context, declared, map);
+
+    withoutVariableShadowedKeys(map, declared, logger, devVariablesFile);
 
     if (map.size === 0) {
         logger.warn(`${devVariablesFile}: nothing to push (empty)`);
