@@ -273,6 +273,45 @@ describe("accessExplainer", () => {
         expect(screen.queryByTestId("ae-result")).toBeNull();
     });
 
+    it("brings back neither a verdict nor a pending answer when the Studio switches away and back", async () => {
+        expect.assertions(2);
+
+        let release: ((value: AccessExplanationResult) => void) | undefined;
+        const pending = new Promise<AccessExplanationResult>((resolve) => {
+            release = resolve;
+        });
+        let first = true;
+        const deploymentA = explainClient([], () => {
+            if (first) {
+                first = false;
+
+                return FILTERED;
+            }
+
+            return pending;
+        }).asClient;
+        const deploymentB = explainClient([]).asClient;
+        const form = <AccessExplainer initial={{ functionPath: "documents:list", operation: "read", table: "documents" }} />;
+        const { rerender } = render(<LunoraProvider client={deploymentA}>{form}</LunoraProvider>);
+
+        fireEvent.click(screen.getByTestId("ae-run"));
+        await screen.findByTestId("ae-result");
+        rerender(<LunoraProvider client={deploymentB}>{form}</LunoraProvider>);
+        rerender(<LunoraProvider client={deploymentA}>{form}</LunoraProvider>);
+
+        expect(screen.queryByTestId("ae-result")).toBeNull();
+
+        fireEvent.click(screen.getByTestId("ae-run"));
+        rerender(<LunoraProvider client={deploymentB}>{form}</LunoraProvider>);
+        rerender(<LunoraProvider client={deploymentA}>{form}</LunoraProvider>);
+        await act(async () => {
+            release?.(FILTERED);
+            await pending;
+        });
+
+        expect(screen.queryByTestId("ae-result")).toBeNull();
+    });
+
     it("shows the deployment's refusal as an error, not as a decision", async () => {
         expect.assertions(2);
 

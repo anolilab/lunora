@@ -1,6 +1,6 @@
 import { decodeWire, encodeWire, isPlainObject } from "@lunora/wire";
 import type { ChangeEvent, ReactElement } from "react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -138,6 +138,21 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
     const shown = answeredBy === client ? { explanation, failure, invalid, running } : NOTHING_SHOWN;
     // A slower earlier request must not paint its answer over a later one.
     const requestSeq = useRef(0);
+    const [seenClient, setSeenClient] = useState(client);
+
+    // Back on a client it showed before, the form must not bring that client's old answer back.
+    if (seenClient !== client) {
+        setSeenClient(client);
+        setExplanation(null);
+        setFailure(null);
+        setInvalid([]);
+        setRunning(false);
+    }
+
+    // An answer still in flight belongs to the client it was asked of.
+    useEffect(() => {
+        requestSeq.current += 1;
+    }, [client]);
 
     const explain = async (): Promise<void> => {
         const claims = parseObject(claimsText);
