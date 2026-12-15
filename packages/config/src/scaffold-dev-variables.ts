@@ -588,6 +588,15 @@ const withLinesAppended = (content: string, lines: string[]): string => {
 // eslint-disable-next-line no-bitwise -- open(2) flags combine as a bit mask
 const NONBLOCKING_READ = constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NONBLOCK);
 
+/** `path`'s stats, or `undefined` when it is missing or cannot be stat'ed (a link that loops). */
+const statQuietly = (path: string): ReturnType<typeof statSync> | undefined => {
+    try {
+        return statSync(path, { throwIfNoEntry: false });
+    } catch {
+        return undefined;
+    }
+};
+
 /** Read failures meaning the path exists but is not a file this process can read. */
 const UNREADABLE_FILE_CODES: ReadonlySet<string> = new Set(["EACCES", "EISDIR", "EPERM"]);
 
@@ -615,6 +624,13 @@ const readDevFile = (path: string): DevFileRead => {
 
         if (code !== undefined && UNREADABLE_FILE_CODES.has(code)) {
             return { code, kind: "unreadable" };
+        }
+
+        // A socket, reached directly or through a link, fails to open (ENXIO, EOPNOTSUPP on macOS) before fstat can judge it.
+        const special = statQuietly(path);
+
+        if (special !== undefined && !special.isFile() && !special.isDirectory()) {
+            return { code: "not a regular file", kind: "unreadable" };
         }
 
         throw error;
@@ -721,7 +737,8 @@ const irregularDotenvFiles = (cwd: string, scope: string | undefined): string[] 
     }
 
     return wranglerDotenvFiles(scope).filter((file) => {
-        const stats = statSync(join(cwd, file), { throwIfNoEntry: false });
+        // A link that loops is skipped here as the dotenv loader skips a file it cannot read.
+        const stats = statQuietly(join(cwd, file));
 
         return stats !== undefined && !stats.isFile() && !stats.isDirectory();
     });

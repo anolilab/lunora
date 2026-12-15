@@ -1,6 +1,8 @@
 /* eslint-disable no-secrets/no-secrets -- fixtures intentionally contain placeholder secret-like strings */
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import type { Server } from "node:net";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -988,6 +990,15 @@ describe("which dev-vars file the dev hosts may write", () => {
         expect(info).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("reads its bindings from process.env"));
     });
 
+    it("skips a .env link that loops instead of throwing", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify({ name: "app" }), "utf8");
+        symlinkSync(join(dir, ".env"), join(dir, ".env"));
+
+        expect(() => fillDevSecrets({ cwd: dir, info: () => undefined, randomHex: fixedHex })).not.toThrow();
+    });
+
     it("counts another environment's .env that is a pipe as a source, without blocking on it", () => {
         expect.assertions(2);
 
@@ -1085,6 +1096,40 @@ describe("which dev-vars file the dev hosts may write", () => {
             expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(".dev.vars.staging was replaced or removed"));
         } finally {
             onOpenSync = undefined;
+        }
+    });
+
+    it.each([
+        ["is", ".dev.vars.example", (): void => undefined],
+        [
+            "links to",
+            "shared.sock",
+            (): void => {
+                symlinkSync(join(dir, "shared.sock"), join(dir, ".dev.vars.example"));
+            },
+        ],
+    ])("skips an example that %s a socket instead of throwing", async (_label, socketFile, place) => {
+        expect.assertions(2);
+
+        const socket = join(dir, socketFile);
+        const server = await new Promise<Server>((resolve) => {
+            const listening = createServer().listen(socket, () => {
+                resolve(listening);
+            });
+        });
+
+        place();
+
+        try {
+            const warn = vi.fn<(message: string) => void>();
+            const result = await ensureDevVariables({ confirm: async () => true, cwd: dir, info: () => undefined, warn });
+
+            expect(result.status).toBe("unreadable");
+            expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(".dev.vars.example is not a readable file (not a regular file)"));
+        } finally {
+            await new Promise((resolve) => {
+                server.close(resolve);
+            });
         }
     });
 
