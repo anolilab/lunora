@@ -100,6 +100,7 @@ describe(gitSecretFileStatus, () => {
 
     afterEach(() => {
         nextSpawnError = undefined;
+        vi.unstubAllEnvs();
         rmSync(directory, { force: true, recursive: true });
     });
 
@@ -109,6 +110,19 @@ describe(gitSecretFileStatus, () => {
         git(directory, "init", "-q");
         writeFileSync(join(directory, ".dev.vars"), "");
         git(directory, "add", ".dev.vars");
+
+        expect(gitSecretFileStatus(join(directory, ".dev.vars"))).toBe("tracked");
+    });
+
+    it("asks the checkout's own index, not one an inherited GIT_INDEX_FILE names", () => {
+        expect.hasAssertions();
+
+        git(directory, "init", "-q");
+        writeFileSync(join(directory, ".gitignore"), ".dev.vars\n");
+        writeFileSync(join(directory, ".dev.vars"), "");
+        git(directory, "add", "--force", ".dev.vars");
+        // An index that does not exist reads as an empty one, so through it the file is untracked and ignored.
+        vi.stubEnv("GIT_INDEX_FILE", join(directory, "alternate-index"));
 
         expect(gitSecretFileStatus(join(directory, ".dev.vars"))).toBe("tracked");
     });
