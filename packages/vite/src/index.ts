@@ -119,6 +119,11 @@ const resolveOptions = (options: LunoraPluginOptions | undefined): ResolvedLunor
         throw new Error("lunora(): `wranglerConfigPath` is for `cloudflare: false`. With Lunora's Cloudflare plugin, pass `cloudflare: { configPath }`.");
     }
 
+    // Every consumer parses JSONC, and would otherwise skip a TOML config's settings without a word.
+    if (input.wranglerConfigPath?.endsWith(".toml") === true) {
+        throw new Error("lunora(): `wranglerConfigPath` must name a wrangler.jsonc or wrangler.json config; Lunora does not read wrangler.toml.");
+    }
+
     const projectRoot = input.projectRoot ?? process.cwd();
     const target = resolveRunnableTargetOrThrow(projectRoot, input.target);
 

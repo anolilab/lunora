@@ -97,6 +97,14 @@ describe("index", () => {
             ).not.toThrow();
         });
 
+        it("rejects a TOML wranglerConfigPath, which Lunora cannot read", () => {
+            expect.assertions(1);
+
+            expect(() =>
+                lunora({ cloudflare: false, overlay: false, projectRoot: workdir, validateWrangler: false, wranglerConfigPath: "wrangler.toml" }),
+            ).toThrow("does not read wrangler.toml");
+        });
+
         it("starts the local Hyperdrive database for a project that brings its own Cloudflare plugin too", () => {
             expect.assertions(2);
 
