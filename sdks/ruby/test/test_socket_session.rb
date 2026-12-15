@@ -1560,6 +1560,27 @@ class TestSocketSession < Minitest::Test
     assert_operator client.next_subscription_retry_at, :>, due, "the new debt does not inherit the deadline that came due"
   end
 
+  def test_a_join_interrupted_after_an_owed_leave_went_out_is_sent_at_the_next_deadline
+    written = []
+    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
+    interrupt = true
+    client = owing_client(written, on_write: lambda do |owner, frame|
+      # Defers its join to the leave's writer, which sends it once the leave is out.
+      owner.whisper_subscribe("cursors") { |_value| nil } if frame["type"] == "whisper_unsubscribe"
+      next unless interrupt && frame["type"] == "whisper_subscribe"
+
+      interrupt = false
+      raise interrupted
+    end)
+
+    assert_raises(interrupted) { client.retry_due_subscriptions(client.next_subscription_retry_at) }
+    client.retry_due_subscriptions(client.next_subscription_retry_at || (Lunora.monotonic_now + 3600))
+
+    join = Lunora.build_whisper_subscribe_frame("cursors")
+    assert_equal [Lunora.build_whisper_unsubscribe_frame("cursors"), join, join], written
+    assert client.whisper("cursors", "hi"), "the room takes whispers again"
+  end
+
   def test_an_owed_leave_interrupted_at_its_retry_deadline_is_sent_at_the_next
     written = []
     interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise

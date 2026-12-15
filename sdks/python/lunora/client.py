@@ -907,6 +907,14 @@ class LunoraClient:
                     sender(frame)
                 except BaseException as exc:
                     if not first and not isinstance(exc, Exception):
+                        with self._lock:
+                            # Cancelled while writing for changes other callers deferred to this writer: no
+                            # one else writes them, and what the socket holds is unknown. Owing the leave
+                            # hands the topic to the owed entry's writer, which writes the leave or the join
+                            # its listeners then ask for.
+                            if self._attach_generation == generation:
+                                state.joined = None
+                                self._owed_whisper_leaves[topic] = None
                         if error is not None and exc.__cause__ is None:
                             # Cancellation still wins, but the join's own failure stays visible.
                             raise exc from error

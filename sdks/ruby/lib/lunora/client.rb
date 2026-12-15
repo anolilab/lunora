@@ -1762,7 +1762,17 @@ module Lunora
           first = false
         end
       ensure
-        current ||= @mutex.synchronize { release_whisper_membership(topic, state) }
+        current ||= @mutex.synchronize do
+          # Unwound (an Interrupt, a Thread#raise, a kill) while sending for changes other callers
+          # deferred to this writer: no one else sends them, and what the socket holds is unknown.
+          # Owing the leave hands the topic to the owed entry's writer, which sends the leave or the
+          # join its listeners then ask for.
+          if !first && @attach_generation == state.generation
+            state.joined = nil
+            @owed_whisper_leaves << topic
+          end
+          release_whisper_membership(topic, state)
+        end
       end
       return if error.nil?
 

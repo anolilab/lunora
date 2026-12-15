@@ -1108,6 +1108,29 @@ class TestSocketSessionBehaviour(unittest.TestCase):
 
         self.assertEqual(written, [build_whisper_unsubscribe_frame("cursors")], "the owed leave goes out at that deadline")
 
+    def test_a_join_cancelled_after_an_owed_leave_went_out_is_written_at_the_next_deadline(self):
+        """A listener added while the owed leave is written defers its join to that writer."""
+
+        written: list = []
+        cancel: list = [True]
+
+        def on_write(owner: LunoraClient, frame: dict) -> None:
+            if frame["type"] == "whisper_unsubscribe":
+                owner.whisper_subscribe("cursors", lambda _value: None)
+            if cancel and frame["type"] == "whisper_subscribe":
+                cancel.clear()
+                raise asyncio.CancelledError
+
+        client = self._owing_client(written, on_write=on_write)
+
+        with self.assertRaises(asyncio.CancelledError):
+            client.retry_due_subscriptions(client.next_subscription_retry_at())
+        client.retry_due_subscriptions(client.next_subscription_retry_at() or time.monotonic() + 3600)
+
+        join = build_whisper_subscribe_frame("cursors")
+        self.assertEqual(written, [build_whisper_unsubscribe_frame("cursors"), join, join])
+        self.assertTrue(client.whisper("cursors", "hi"), "the room takes whispers again")
+
     def test_debt_owed_while_a_retry_call_skips_a_drain_waits_its_own_window(self):
         """A retry call that finds a drain under way leaves the owed deadline alone.
 
