@@ -78,8 +78,8 @@ describe("accessExplainer", () => {
         ]);
     });
 
-    it("refuses claims that are not a JSON object without calling the deployment", () => {
-        expect.assertions(2);
+    it("refuses claims that are not a JSON object without calling the deployment, and points at the field", () => {
+        expect.assertions(5);
 
         const calls: unknown[] = [];
 
@@ -94,6 +94,67 @@ describe("accessExplainer", () => {
 
         expect(screen.getByTestId("ae-error").textContent).toContain("JSON object");
         expect(calls).toHaveLength(0);
+
+        const claims = screen.getByTestId("ae-claims");
+
+        expect(claims.getAttribute("aria-invalid")).toBe("true");
+        expect(claims.getAttribute("aria-describedby")).toBe(screen.getByTestId("ae-error").id);
+        expect(claims.matches(":focus")).toBe(true);
+    });
+
+    it("marks the rows a write requires", () => {
+        expect.assertions(4);
+
+        render(
+            <LunoraProvider client={explainClient([]).asClient}>
+                <AccessExplainer initial={{ functionPath: "documents:list", operation: "read", table: "documents" }} />
+            </LunoraProvider>,
+        );
+
+        expect(screen.getByTestId<HTMLTextAreaElement>("ae-row").required).toBe(false);
+
+        fireEvent.change(screen.getByTestId("ae-operation"), { target: { value: "update" } });
+
+        expect(screen.getByTestId<HTMLTextAreaElement>("ae-row").required).toBe(true);
+        expect(screen.getByTestId<HTMLTextAreaElement>("ae-next-row").required).toBe(true);
+        expect(screen.getByLabelText("Row after the update (JSON, required)")).toBe(screen.getByTestId("ae-next-row"));
+    });
+
+    it("explains a restore on the current row alone", async () => {
+        expect.assertions(1);
+
+        const calls: unknown[] = [];
+
+        render(
+            <LunoraProvider client={explainClient(calls).asClient}>
+                <AccessExplainer initial={{ functionPath: "documents:restore", operation: "read", table: "documents" }} />
+            </LunoraProvider>,
+        );
+
+        fireEvent.change(screen.getByTestId("ae-operation"), { target: { value: "restore" } });
+        fireEvent.change(screen.getByTestId("ae-row"), { target: { value: '{"ownerId":"ada"}' } });
+        fireEvent.click(screen.getByTestId("ae-run"));
+        await screen.findByTestId("ae-result");
+
+        expect(calls).toStrictEqual([{ functionPath: "documents:restore", operation: "restore", row: { ownerId: "ada" }, table: "documents" }]);
+    });
+
+    it("shows a filter's byte values wire-tagged, so two of one length differ", async () => {
+        expect.assertions(1);
+
+        const withBytes = { ...FILTERED, filter: { key: new Uint8Array([1, 2]).buffer } } as unknown as AccessExplanationResult;
+
+        render(
+            <LunoraProvider client={explainClient([], () => withBytes).asClient}>
+                <AccessExplainer initial={{ functionPath: "documents:list", operation: "read", table: "documents" }} />
+            </LunoraProvider>,
+        );
+
+        fireEvent.click(screen.getByTestId("ae-run"));
+
+        const filter = await screen.findByTestId("ae-filter");
+
+        expect(filter.textContent).toContain('"$lunora.wire$"');
     });
 
     it("asks for the rows a write needs before calling the deployment", async () => {
@@ -231,6 +292,49 @@ describe("accessExplainer", () => {
         expect(region.textContent).toBe("Filtered: reads are narrowed by the read policies");
     });
 
+    it("empties the live region while a repeat request is out, so the same verdict is announced again", async () => {
+        expect.assertions(2);
+
+        let release: ((value: AccessExplanationResult) => void) | undefined;
+        const pending = new Promise<AccessExplanationResult>((resolve) => {
+            release = resolve;
+        });
+        let first = true;
+
+        render(
+            <LunoraProvider
+                client={
+                    explainClient([], () => {
+                        if (first) {
+                            first = false;
+
+                            return FILTERED;
+                        }
+
+                        return pending;
+                    }).asClient
+                }
+            >
+                <AccessExplainer initial={{ functionPath: "documents:list", operation: "read", table: "documents" }} />
+            </LunoraProvider>,
+        );
+
+        const region = screen.getByTestId("ae-announcement");
+
+        fireEvent.click(screen.getByTestId("ae-run"));
+        await screen.findByTestId("ae-result");
+        fireEvent.click(screen.getByTestId("ae-run"));
+
+        expect(region.textContent).toBe("");
+
+        await act(async () => {
+            release?.(FILTERED);
+            await pending;
+        });
+
+        expect(region.textContent).toBe("Filtered: reads are narrowed by the read policies");
+    });
+
     it("starts from a matrix cell's registry path, table and operation on the Permissions page", async () => {
         expect.assertions(3);
 
@@ -245,5 +349,90 @@ describe("accessExplainer", () => {
         expect(screen.getByTestId<HTMLInputElement>("ae-function").value).toBe("documents:list");
         expect(screen.getByTestId<HTMLInputElement>("ae-table").value).toBe("documents");
         expect(screen.getByTestId<HTMLSelectElement>("ae-operation").value).toBe("read");
+    });
+
+    it("keeps the caller across matrix clicks", async () => {
+        expect.assertions(2);
+
+        const calls: unknown[] = [];
+
+        render(
+            <LunoraProvider client={explainClient(calls).asClient}>
+                <PermissionsPanel functions={[]} />
+            </LunoraProvider>,
+        );
+
+        fireEvent.click(await screen.findByTestId("pm-explain-documents-read"));
+        fireEvent.change(screen.getByTestId("ae-user"), { target: { value: "ada" } });
+        fireEvent.change(screen.getByTestId("ae-claims"), { target: { value: '{"roles":["editor"]}' } });
+        fireEvent.click(screen.getByTestId("pm-explain-documents-read"));
+
+        expect(screen.getByTestId<HTMLInputElement>("ae-user").value).toBe("ada");
+
+        fireEvent.click(screen.getByTestId("ae-run"));
+        await screen.findByTestId("ae-result");
+
+        expect(calls).toStrictEqual([
+            { functionPath: "documents:list", identity: { roles: ["editor"] }, operation: "read", table: "documents", userId: "ada" },
+        ]);
+    });
+
+    it("explains a nested file's procedure under the path the registry dispatches", async () => {
+        expect.assertions(1);
+
+        const nested: RlsPoliciesResult = { policies: [{ file: "billing/invoices", on: "read", procedure: "list", table: "invoices" }], roles: [] };
+        const client = createMockClient({
+            query: (reference): unknown => {
+                if (reference === ADMIN_FUNCTIONS.rlsPolicies) {
+                    return nested;
+                }
+
+                if (reference === ADMIN_FUNCTIONS.maskPolicies) {
+                    return { columns: [] } satisfies MaskPoliciesResult;
+                }
+
+                if (reference === ADMIN_FUNCTIONS.getAdvisories) {
+                    return { advisories: [] } satisfies AdvisoriesResult;
+                }
+
+                return [];
+            },
+        });
+
+        render(
+            <LunoraProvider client={client.asClient}>
+                <PermissionsPanel functions={[]} />
+            </LunoraProvider>,
+        );
+
+        fireEvent.click(await screen.findByTestId("pm-explain-invoices-read"));
+
+        expect(screen.getByTestId<HTMLInputElement>("ae-function").value).toBe("billing_invoices:list");
+    });
+
+    it("titles the explainer with a heading", () => {
+        expect.assertions(1);
+
+        render(
+            <LunoraProvider client={explainClient([]).asClient}>
+                <PermissionsPanel functions={[]} />
+            </LunoraProvider>,
+        );
+
+        expect(screen.getByRole("heading", { name: "Explain a decision" })).toBeDefined();
+    });
+
+    it("gives the matrix's Explain action the shared 24px button height", async () => {
+        expect.assertions(1);
+
+        render(
+            <LunoraProvider client={explainClient([]).asClient}>
+                <PermissionsPanel functions={[]} />
+            </LunoraProvider>,
+        );
+
+        const explainAction = await screen.findByTestId("pm-explain-documents-read");
+
+        expect(explainAction.className).not.toMatch(/(^|\s)(h-auto|p-0)(\s|$)/u);
     });
 });

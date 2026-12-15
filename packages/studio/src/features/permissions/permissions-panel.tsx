@@ -1,10 +1,11 @@
 import type { ReactElement } from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Card, CardContent } from "../../components/ui/card";
 import { useT } from "../../i18n/i18n-context";
 import type { RlsOperation } from "../../lib/admin";
 import type { FunctionDescriptor } from "../../lib/types";
+import type { ExplainCaller } from "./access-explainer";
 import { AccessExplainer } from "./access-explainer";
 import { PermissionsMatrix } from "./permissions-matrix";
 import { PermissionsPlayground } from "./permissions-playground";
@@ -42,7 +43,11 @@ interface PermissionsPanelProps {
 export const PermissionsPanel = ({ functions, runAsIdentity = false, schemaEditable = false }: PermissionsPanelProps = {}): ReactElement => {
     const t = useT();
     const [prefill, setPrefill] = useState<{ functionPath: string; nonce: number } | undefined>(undefined);
-    const [explainSeed, setExplainSeed] = useState<{ functionPath: string; nonce: number; operation: RlsOperation; table: string } | undefined>(undefined);
+    const [explainSeed, setExplainSeed] = useState<
+        (ExplainCaller & { functionPath: string; nonce: number; operation: RlsOperation; table: string }) | undefined
+    >(undefined);
+    // Read only when a click seeds the form, so it needs no render of its own.
+    const caller = useRef<ExplainCaller>({ claims: "", userId: "" });
 
     // The matrix surfaces the covering procedure's REGISTRY PATH per cell
     // (`<file>:<function>`); "Probe this" seeds the playground with it. The bare
@@ -60,11 +65,16 @@ export const PermissionsPanel = ({ functions, runAsIdentity = false, schemaEdita
     };
 
     // Remounting the explainer on each click (its `key`) starts the form from the cell, even when
-    // the same cell is clicked again after an edit.
+    // the same cell is clicked again after an edit, and drops an answer still in flight. The caller
+    // carries over, so comparing two cells cannot silently switch to the anonymous caller.
     const onExplain = (table: string, operation: RlsOperation, functionPath: string): void => {
         setExplainSeed((previous) => {
-            return { functionPath, nonce: (previous?.nonce ?? 0) + 1, operation, table };
+            return { ...caller.current, functionPath, nonce: (previous?.nonce ?? 0) + 1, operation, table };
         });
+    };
+
+    const onCallerChange = (next: ExplainCaller): void => {
+        caller.current = next;
     };
 
     return (
@@ -79,13 +89,13 @@ export const PermissionsPanel = ({ functions, runAsIdentity = false, schemaEdita
             <section className="flex flex-col gap-3">
                 <Card className="gap-0 py-0">
                     <header className="border-b border-border px-4 py-3">
-                        <span className="font-mono text-[11px] tracking-wide text-muted-foreground uppercase">{t("Explain a decision")}</span>
+                        <h2 className="font-mono text-[11px] tracking-wide text-muted-foreground uppercase">{t("Explain a decision")}</h2>
                     </header>
                     <CardContent className="px-4 py-4">
                         <p className="mb-3 text-sm text-muted-foreground">
                             {t("Ask what the deployment's RLS policies decide for a caller. Only the policies run: no function is called and no row is read.")}
                         </p>
-                        <AccessExplainer initial={explainSeed} key={explainSeed?.nonce ?? 0} />
+                        <AccessExplainer initial={explainSeed} key={explainSeed?.nonce ?? 0} onCallerChange={onCallerChange} />
                     </CardContent>
                 </Card>
             </section>

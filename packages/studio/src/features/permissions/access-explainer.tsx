@@ -1,4 +1,4 @@
-import { decodeWire } from "@lunora/wire";
+import { decodeWire, encodeWire } from "@lunora/wire";
 import type { ChangeEvent, ReactElement } from "react";
 import { useRef, useState } from "react";
 
@@ -11,15 +11,26 @@ import useStudioClient from "../../hooks/use-studio-client";
 import { useT } from "../../i18n/i18n-context";
 import type { AccessExplanationResult, RlsOperation } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
-import { adminRef, errorMessage, fireAndForget, jsonRowReplacer } from "../../lib/internal";
+import { adminRef, errorMessage, fireAndForget } from "../../lib/internal";
 
-const OPERATIONS: ReadonlyArray<RlsOperation> = ["read", "insert", "update", "delete"];
+/** `restore` is `ctx.db.restore`, which the update policies gate on the current row only. */
+type ExplainOperation = RlsOperation | "restore";
+
+const OPERATIONS: ReadonlyArray<ExplainOperation> = ["read", "insert", "update", "delete", "restore"];
 
 const EXPLAIN_ACCESS = adminRef(ADMIN_FUNCTIONS.explainAccess);
 
+/** The caller the form names, kept by the Permissions page across matrix clicks. */
+interface ExplainCaller {
+    claims: string;
+    userId: string;
+}
+
 interface AccessExplainerProps {
-    /** The procedure, table and operation a matrix "Explain this" click starts from. */
-    readonly initial?: { functionPath: string; operation: RlsOperation; table: string };
+    /** The procedure, table and operation a matrix "Explain this" click starts from, and the caller so far. */
+    readonly initial?: Partial<ExplainCaller> & { functionPath: string; operation: RlsOperation; table: string };
+    /** Called on each edit of the user id or the claims. */
+    readonly onCallerChange?: (caller: ExplainCaller) => void;
 }
 
 /**
@@ -39,6 +50,8 @@ const parseObject = (text: string): Record<string, unknown> | null | undefined =
         return null;
     }
 };
+
+const withoutField = (fields: ReadonlyArray<string>, id: string): ReadonlyArray<string> => fields.filter((field) => field !== id);
 
 const verdictVariant = (verdict: string): "destructive" | "outline" | "secondary" => {
     if (verdict === "deny") {
@@ -68,7 +81,8 @@ const ExplanationView = ({ explanation }: { readonly explanation: AccessExplanat
             </div>
             {explanation.decision === "filter" && (
                 <pre className="overflow-auto rounded-md border border-border bg-muted/50 p-3 font-mono text-xs" data-testid="ae-filter">
-                    {JSON.stringify(explanation.filter, jsonRowReplacer, 2)}
+                    {/* Wire-tagged, so two byte values of one length still read differently. */}
+                    {JSON.stringify(encodeWire(explanation.filter), undefined, 2)}
                 </pre>
             )}
             {numberedSteps.map(({ number, step }) => (
@@ -101,19 +115,21 @@ const ExplanationView = ({ explanation }: { readonly explanation: AccessExplanat
  * Unlike the probe beside it, nothing runs as the caller: only the policies are
  * evaluated, so it needs no loopback-dev gate.
  */
-export const AccessExplainer = ({ initial }: AccessExplainerProps = {}): ReactElement => {
+export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProps = {}): ReactElement => {
     const client = useStudioClient();
     const t = useT();
     const [functionPath, setFunctionPath] = useState(initial?.functionPath ?? "");
     const [table, setTable] = useState(initial?.table ?? "");
-    const [operation, setOperation] = useState<RlsOperation>(initial?.operation ?? "read");
-    const [userId, setUserId] = useState("");
-    const [claimsText, setClaimsText] = useState("");
+    const [operation, setOperation] = useState<ExplainOperation>(initial?.operation ?? "read");
+    const [userId, setUserId] = useState(initial?.userId ?? "");
+    const [claimsText, setClaimsText] = useState(initial?.claims ?? "");
     const [rowText, setRowText] = useState("");
     const [nextRowText, setNextRowText] = useState("");
     const [running, setRunning] = useState(false);
     const [explanation, setExplanation] = useState<AccessExplanationResult | null>(null);
     const [failure, setFailure] = useState<null | string>(null);
+    // The ids of the JSON fields the last Explain could not parse.
+    const [invalid, setInvalid] = useState<ReadonlyArray<string>>([]);
     // A slower earlier request must not paint its answer over a later one.
     const requestSeq = useRef(0);
 
@@ -123,9 +139,20 @@ export const AccessExplainer = ({ initial }: AccessExplainerProps = {}): ReactEl
         // Hidden and never sent for any other operation, so a draft left in it must not block them.
         const nextRow = operation === "update" ? parseObject(nextRowText) : undefined;
 
-        if (claims === null || row === null || nextRow === null) {
+        const unparsed = [
+            { id: "ae-claims", label: t("Identity claims"), value: claims },
+            { id: "ae-row", label: t("Row"), value: row },
+            { id: "ae-next-row", label: t("Row after the update"), value: nextRow },
+        ].filter((field) => field.value === null);
+
+        setInvalid(unparsed.map((field) => field.id));
+
+        if (unparsed.length > 0) {
             setExplanation(null);
-            setFailure(t("Claims, row and next row must each be a JSON object or left empty."));
+            setFailure(
+                t("Not a JSON object: {fields}. Each must be a JSON object or left empty.", { fields: unparsed.map((field) => field.label).join(", ") }),
+            );
+            document.querySelector<HTMLElement>(`#${unparsed[0]?.id ?? ""}`)?.focus();
 
             return;
         }
@@ -133,7 +160,7 @@ export const AccessExplainer = ({ initial }: AccessExplainerProps = {}): ReactEl
         // The op refuses these too; checked here so the form says which field is missing.
         if (operation !== "read" && row === undefined) {
             setExplanation(null);
-            setFailure(t("A write needs its row: the inserted row, or the current row for update and delete."));
+            setFailure(t("A write needs its row: the document an insert passes, or the current row."));
 
             return;
         }
@@ -150,6 +177,8 @@ export const AccessExplainer = ({ initial }: AccessExplainerProps = {}): ReactEl
 
         setRunning(true);
         setFailure(null);
+        // Emptied while the answer is out, so an identical verdict still changes the live region.
+        setExplanation(null);
 
         // No `finally`: React Compiler cannot memoize a component holding one.
         try {
@@ -191,6 +220,26 @@ export const AccessExplainer = ({ initial }: AccessExplainerProps = {}): ReactEl
             set(event.target.value);
         };
 
+    const onJson =
+        (id: string, set: (value: string) => void) =>
+        (event: ChangeEvent<HTMLTextAreaElement>): void => {
+            setInvalid((previous) => withoutField(previous, id));
+            onText(set)(event);
+        };
+
+    // The alert names the fields it is about; each invalid field points at it.
+    const describedBy = (id: string): string | undefined => (invalid.includes(id) ? "ae-error" : undefined);
+
+    const onUserId = (event: ChangeEvent<HTMLInputElement>): void => {
+        onText(setUserId)(event);
+        onCallerChange?.({ claims: claimsText, userId: event.target.value });
+    };
+
+    const onClaims = (event: ChangeEvent<HTMLTextAreaElement>): void => {
+        onJson("ae-claims", setClaimsText)(event);
+        onCallerChange?.({ claims: event.target.value, userId });
+    };
+
     return (
         <div className="flex flex-col gap-3" data-testid="lunora-access-explainer">
             <div className="grid grid-cols-1 gap-3 rounded-md border border-border p-3 md:grid-cols-3">
@@ -217,7 +266,7 @@ export const AccessExplainer = ({ initial }: AccessExplainerProps = {}): ReactEl
                         id="ae-operation"
                         onChange={(event) => {
                             invalidate();
-                            setOperation(event.target.value as RlsOperation);
+                            setOperation(event.target.value as ExplainOperation);
                         }}
                         value={operation}
                     >
@@ -234,7 +283,7 @@ export const AccessExplainer = ({ initial }: AccessExplainerProps = {}): ReactEl
                         className="font-mono text-xs"
                         data-testid="ae-user"
                         id="ae-user"
-                        onChange={onText(setUserId)}
+                        onChange={onUserId}
                         placeholder={t("Empty for the anonymous caller")}
                         value={userId}
                     />
@@ -242,26 +291,40 @@ export const AccessExplainer = ({ initial }: AccessExplainerProps = {}): ReactEl
                 <div className="flex flex-col gap-1.5 md:col-span-2">
                     <Label htmlFor="ae-claims">{t("Identity claims (JSON)")}</Label>
                     <Textarea
+                        aria-describedby={describedBy("ae-claims")}
+                        aria-invalid={invalid.includes("ae-claims")}
                         className="font-mono text-xs"
                         data-testid="ae-claims"
                         id="ae-claims"
-                        onChange={onText(setClaimsText)}
+                        onChange={onClaims}
                         placeholder='{"roles":["admin"]}'
                         value={claimsText}
                     />
                 </div>
                 <div className="flex flex-col gap-1.5 md:col-span-3">
-                    <Label htmlFor="ae-row">{operation === "read" ? t("Row (JSON, optional)") : t("Row (JSON)")}</Label>
-                    <Textarea className="font-mono text-xs" data-testid="ae-row" id="ae-row" onChange={onText(setRowText)} value={rowText} />
+                    <Label htmlFor="ae-row">{operation === "read" ? t("Row (JSON, optional)") : t("Row (JSON, required)")}</Label>
+                    <Textarea
+                        aria-describedby={describedBy("ae-row")}
+                        aria-invalid={invalid.includes("ae-row")}
+                        className="font-mono text-xs"
+                        data-testid="ae-row"
+                        id="ae-row"
+                        onChange={onJson("ae-row", setRowText)}
+                        required={operation !== "read"}
+                        value={rowText}
+                    />
                 </div>
                 {operation === "update" && (
                     <div className="flex flex-col gap-1.5 md:col-span-3">
-                        <Label htmlFor="ae-next-row">{t("Row after the update (JSON)")}</Label>
+                        <Label htmlFor="ae-next-row">{t("Row after the update (JSON, required)")}</Label>
                         <Textarea
+                            aria-describedby={describedBy("ae-next-row")}
+                            aria-invalid={invalid.includes("ae-next-row")}
                             className="font-mono text-xs"
                             data-testid="ae-next-row"
                             id="ae-next-row"
-                            onChange={onText(setNextRowText)}
+                            onChange={onJson("ae-next-row", setNextRowText)}
+                            required
                             value={nextRowText}
                         />
                     </div>
@@ -282,7 +345,7 @@ export const AccessExplainer = ({ initial }: AccessExplainerProps = {}): ReactEl
             </div>
 
             {failure !== null && (
-                <p className="text-sm text-destructive" data-testid="ae-error" role="alert">
+                <p className="text-sm text-destructive" data-testid="ae-error" id="ae-error" role="alert">
                     {failure}
                 </p>
             )}
@@ -299,4 +362,4 @@ export const AccessExplainer = ({ initial }: AccessExplainerProps = {}): ReactEl
     );
 };
 
-export type { AccessExplainerProps };
+export type { AccessExplainerProps, ExplainCaller };

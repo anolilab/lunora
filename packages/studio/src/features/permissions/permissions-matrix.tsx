@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 
+import { sanitizeNamespace } from "../../../../../shared/dispatch-namespace";
 import ErrorAlert from "../../components/error-alert";
 import { LiveError } from "../../components/live-status";
 import { Badge } from "../../components/ui/badge";
@@ -29,12 +30,13 @@ interface CellState {
 
 /**
  * The key the function registry is actually dispatched on: `<file>:<function>`
- * (e.g. `documents:list`). Policy metadata reports the two halves separately, and
+ * (e.g. `documents:list`), the file part as codegen keys it (`billing/invoices` →
+ * `billing_invoices`). Policy metadata reports the two halves separately, and
  * the bare export name is NOT a path — sending it resolves to no function at all.
  * A policy with no `file` falls back to the bare name rather than emitting a
  * leading colon.
  */
-const functionPathOf = (policy: RlsPolicyMetadata): string => (policy.file === "" ? policy.procedure : `${policy.file}:${policy.procedure}`);
+const functionPathOf = (policy: RlsPolicyMetadata): string => (policy.file === "" ? policy.procedure : `${sanitizeNamespace(policy.file)}:${policy.procedure}`);
 
 /** Per-table coverage: the four operation cells, masked columns, and an "uncovered" advisory flag. */
 interface TableRowState {
@@ -235,7 +237,7 @@ export const PermissionsMatrix = ({ onExplain, onProbe }: PermissionsMatrixProps
                                                     )}
                                                     {onExplain !== undefined && (
                                                         <Button
-                                                            className="h-auto justify-start p-0 text-[11px]"
+                                                            className="justify-start px-0 text-[11px]"
                                                             data-testid={`pm-explain-${row.table}-${operation}`}
                                                             onClick={() => {
                                                                 onExplain(row.table, operation, cell.path ?? "");
