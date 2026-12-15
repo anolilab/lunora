@@ -1953,11 +1953,13 @@ local worker as `lunora import --mode replace`. That decides what you get:
   copy. Replacing local rows asks first; without a TTY it needs `--yes`.
 - **Only into a session whose SQL is on this machine.** `.global()` tables are
   written to D1 or behind Hyperdrive, so `pull` refuses while the running session
-  reaches a remote D1 binding (`--remote`, or `remote: true` without `--local`) or
-  a Hyperdrive database on another host. The session records this when it starts
-  its worker; a session that cannot say is refused too: `--no-worker`, a worker
-  the project's own Cloudflare plugin (`cloudflare: false`) or a framework's dev
-  server runs (Nuxt, SvelteKit), or one still starting.
+  reaches a remote D1 or Hyperdrive binding (`--remote`, or `remote: true` without
+  `--local`) or a Hyperdrive database on another host. The session records this
+  when it starts its worker, and `--target node` again on every reload; a session
+  that cannot say is refused too: `--no-worker`, a Cloudflare plugin given a
+  `config` customizer (it can change the bindings after the file is read), a
+  worker the project's own Cloudflare plugin (`cloudflare: false`) or a
+  framework's dev server runs (Nuxt, SvelteKit), or one still starting.
 
 The deployed worker's admin token comes from `--token` or `LUNORA_ADMIN_TOKEN`;
 the local worker's comes from the dev-vars file that worker loads (`.dev.vars`, or
