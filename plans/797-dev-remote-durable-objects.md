@@ -61,11 +61,13 @@ Decisions for D:
 1. **Separate command, not a `dev --remote` side effect.** A pull replaces local rows; tying it to every dev start
    would silently discard local work, and a dev start must not depend on reading production.
 2. **`--from <env>` is required.** Production is read only when named. A `--url` that matches the production link
-   is refused under any other name. A loopback source is refused.
+   is refused under any other name, while the single link record is the production one. A loopback source is
+   refused.
 3. **The target cannot be chosen.** It is the running dev server (`.lunora/dev.json`) or wrangler's default port,
-   and must be loopback. So no invocation can write to a deployed worker.
+   and must be loopback. `.global()` tables are imported into D1, so a dev session whose D1 is remote
+   (`--remote`, read from its live temp wrangler config) is refused too.
 4. **Two tokens, never crossed.** The source token comes from `--token` / `LUNORA_ADMIN_TOKEN` (never `.dev.vars`);
-   the target token from `.dev.vars` first, because `LUNORA_ADMIN_TOKEN` in that shell is the deployed one.
+   the target token from `.dev.vars` only, because `LUNORA_ADMIN_TOKEN` in that shell is the deployed one.
 5. **Schema tables only** (`sections: []`). Auth tables carry password hashes; KV and storage are read live under
    `--remote` and can be large.
 6. **`--mode replace`** so each pulled table ends up holding exactly the snapshot's rows, with the import's plan,
