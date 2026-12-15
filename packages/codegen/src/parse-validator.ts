@@ -351,6 +351,12 @@ const parseValidator = (expression: Expression): ValidatorIR => {
                 resolvingAliases.delete(expression);
             }
         }
+
+        // A `let` or `var` holding a validator is left unread, and masked: what it holds when the
+        // procedure runs may be a `v.sensitive` codegen cannot see.
+        if (target !== undefined && rootsAtValidatorFactory(target)) {
+            return { kind: "any", sensitive: true, sourceText: expression.getText() };
+        }
     }
 
     if (Node.isCallExpression(expression)) {
