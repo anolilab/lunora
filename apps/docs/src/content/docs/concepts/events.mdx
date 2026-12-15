@@ -88,7 +88,13 @@ APIs and compose mutations. `payload` is the validator's parsed output.
 Events are delivered through [`ctx.scheduler`](/docs/concepts/scheduling), so
 declaring `lunora/events.ts` makes codegen wire the scheduler the way a cron
 does: install [`@lunora/scheduler`](/docs/packages/scheduler) and bind its
-`SchedulerDO`. Each listener of the event becomes one
+`SchedulerDO`. Codegen does not set the two values the `SchedulerDO` needs to
+accept a job: `LUNORA_ORIGIN_URL`, the origin it calls back, and a
+`LUNORA_SCHEDULER_SECRET` (or `LUNORA_ADMIN_TOKEN`) set on both the
+`SchedulerDO` and the Worker. Without them every listener job is refused: an
+emit in an action rejects, and a mutation commits while its listener jobs wait
+in the outbox. `lunora dev` scaffolds the token locally; see the
+[scheduler setup](/docs/packages/scheduler) for production. Each listener of the event becomes one
 `ctx.scheduler.runAfter(0, listener, { payload })` job:
 
 - **Inside a mutation, an emit is transactional.** The jobs are held until the

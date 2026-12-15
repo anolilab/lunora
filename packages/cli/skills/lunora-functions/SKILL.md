@@ -377,7 +377,9 @@ await ctx.events.emit("userSignedUp", { userId });
 - Each listener is one `ctx.scheduler.runAfter(0, …)` job: inside a mutation it
   is scheduled only if the mutation commits; each listener retries and
   dead-letters on its own. Codegen wires the scheduler, so install
-  `@lunora/scheduler`.
+  `@lunora/scheduler` and set `LUNORA_ORIGIN_URL` plus `LUNORA_SCHEDULER_SECRET`
+  (or `LUNORA_ADMIN_TOKEN`) on the `SchedulerDO` and the Worker; without them
+  the scheduler refuses every listener job.
 - A listener is an internal action on the default shard with no caller identity:
   put what it needs in the payload, and make it idempotent.
 - Pass the event as `events.<name>`; codegen reads the name from that expression.
