@@ -85,12 +85,12 @@ const OPAQUE_KINDS: ReadonlySet<string> = new Set(["any", "from"]);
 const isCredentialField = (field: string): boolean => {
     const name = field.toLowerCase().replaceAll("_", "");
 
-    return CREDENTIAL_COLUMNS.has(name) || HEADER_FIELDS.has(name) || name.endsWith("token") || name.endsWith("secret");
+    return CREDENTIAL_COLUMNS.has(name) || HEADER_FIELDS.has(name) || name.endsWith("token") || name.includes("secret");
 };
 
 /**
  * A table renamed away from better-auth's names (`modelName`), or an app's own table of invite or reset tokens,
- * still holds credentials: one with a password, key, header, `…token` or `…secret` field, at any depth of an
+ * still holds credentials: one with a password, key, header, `…token` or secret (`secretCiphertext`) field, at any depth of an
  * object, array, union or record column (`mcpServers[].headers[].value`), or a `v.sensitive(...)` one, stays out of a
  * default pull. So does a column whose contents discovery cannot see (an object built at runtime, `v.any()`,
  * `v.from(...)`): unknown is not safe, and `--tables` still copies it on purpose.

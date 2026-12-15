@@ -375,6 +375,7 @@ export default defineSchema({
             { columns: ["userId", "password"], name: "accounts" },
             { columns: ["expiresAt", "session_token"], name: "sessions" },
             { columns: ["threadId", "token"], name: "threadInvites" },
+            { columns: ["url", "secretCiphertext"], name: "runWebhooks" },
             { columns: ["tokens", "text"], name: "messages" },
         ]);
 
