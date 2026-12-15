@@ -46,6 +46,23 @@ describe("prepareDevSession", () => {
         expect(existsSync(join(workdir, ".dev.vars"))).toBe(false);
     });
 
+    it("prepares the project's own .dev.vars for celld, which runs without the wrangler flags", async () => {
+        expect.assertions(2);
+
+        const worker = join(workdir, "worker");
+
+        mkdirSync(worker);
+        writeFileSync(join(worker, "wrangler.jsonc"), JSON.stringify({ name: "app" }), "utf8");
+        vi.stubEnv("CLOUDFLARE_ENV", "");
+        vi.spyOn(console, "info").mockImplementation(() => {});
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+
+        await new LunoraRspackPlugin(resolveOptions({ projectRoot: workdir, target: "celld" }), ["--config", "worker/wrangler.jsonc"]).prepareDevSession();
+
+        expect(readFileSync(join(workdir, ".dev.vars"), "utf8")).toContain("LUNORA_ADMIN_TOKEN=");
+        expect(existsSync(join(worker, ".dev.vars"))).toBe(false);
+    });
+
     it("prepares the dev-vars file of the worker's --config and --env, not the shell's CLOUDFLARE_ENV", async () => {
         expect.assertions(4);
 

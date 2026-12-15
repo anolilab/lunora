@@ -19,6 +19,7 @@ import {
     lunoraLine,
     runPostCodegenHook,
     secretSourcesFromBindings,
+    targetRunsOwnDevServer,
 } from "@lunora/config";
 import {
     assertWranglerSatisfiesSchema,
@@ -196,8 +197,9 @@ const prepareDevSession = async (options: ResolvedLunoraRspackOptions, wranglerA
         consoleLogger.warn(lunoraLine(message));
     };
 
-    // The worker reads its dev-vars file beside the config `--config` selects, for the environment `--env` selects.
-    const { env: environment, path: configPath } = resolveWranglerTarget(options.projectRoot, wranglerArgs);
+    // The worker reads its dev-vars file beside the config `--config` selects, for the environment `--env` selects. A
+    // target that runs its own dev server (celld) is started without those flags and reads the project's own files.
+    const { env: environment, path: configPath } = resolveWranglerTarget(options.projectRoot, targetRunsOwnDevServer(options.target) ? [] : wranglerArgs);
     const target = { configPath, cwd: configPath === undefined ? options.projectRoot : dirname(configPath), environment, projectRoot: options.projectRoot };
     const scaffold = await ensureDevVariables({ ...target, confirm: createConfirm("[lunora] "), info, warn });
 
