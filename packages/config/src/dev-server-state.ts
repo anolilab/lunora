@@ -107,7 +107,8 @@ interface DevServerState {
 
     /**
      * The SQL bindings (`DB (D1)`, `PG (Hyperdrive)`) through which this session's worker reaches a database off
-     * this machine, where `.global()` tables live; `[]` when it reaches none. Written only by the process that
+     * this machine, where `.global()` tables live, and the remote ones its triggers can write deployed data through
+     * (`FILES (R2)`, `JOBS (Queue)`); `[]` when it reaches none. Written only by the process that
      * starts the worker and knows the config it runs, so it is absent under `--no-worker`, for a worker the
      * project's own Cloudflare plugin or a framework sidecar runs, and while the session is starting:
      * `lunora pull` reads absent as "unknown" and refuses to write.

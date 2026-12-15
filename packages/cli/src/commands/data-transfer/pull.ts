@@ -175,7 +175,7 @@ const resolveTarget = (cwd: string, logger: Logger): CommandResult<PullCommandDa
         return fail(
             logger,
             EXIT_CODE.USAGE,
-            `pull: the running dev session reaches ${session.externalSql.join(", ")} off this machine, so the pulled .global() tables would be written there; restart \`lunora dev\` without --remote, with no \`remote: true\` D1 binding and every Hyperdrive binding on a local database, and pull again`,
+            `pull: the running dev session reaches ${session.externalSql.join(", ")} off this machine, so the pulled .global() tables, or the triggers and jobs the import runs, would write there; restart \`lunora dev\` without --remote, with no \`remote: true\` D1, KV, R2, queue, service or Vectorize binding and every Hyperdrive binding on a local database, and pull again`,
         );
     }
 

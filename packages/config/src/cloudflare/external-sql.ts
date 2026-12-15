@@ -2,6 +2,8 @@
  * Which of a dev session's SQL bindings reach a database off this machine. `.global()` tables live in D1 or
  * behind Hyperdrive, so a write the local worker makes to one of them lands wherever that binding points: a
  * `remote: true` D1 or Hyperdrive binding is the deployed database, and a Hyperdrive connection string can name any host.
+ * A remote binding the app writes through (KV, R2, a queue producer, a service, Vectorize) is listed too: the import
+ * runs the app's triggers, which can write there or schedule jobs that do.
  * `lunora pull` refuses to replace rows through a session that reports one.
  */
 import { existsSync } from "node:fs";
@@ -28,7 +30,28 @@ type Entries = ReadonlyArray<{ binding?: unknown; localConnectionString?: unknow
 interface SqlSections {
     d1_databases?: Entries;
     hyperdrive?: Entries;
+    kv_namespaces?: Entries;
+    queues?: { producers?: Entries } | null;
+    r2_buckets?: Entries;
+    services?: Entries;
+    vectorize?: Entries;
 }
+
+/** The labels of `remote: true` bindings a trigger or a job it schedules can write deployed data through. */
+const remoteWriteBindings = (sections: SqlSections): string[] =>
+    (
+        [
+            [sections.kv_namespaces, "KV"],
+            [sections.r2_buckets, "R2"],
+            [sections.queues?.producers, "Queue"],
+            [sections.services, "Service"],
+            [sections.vectorize, "Vectorize"],
+        ] as const
+    ).flatMap(([entries, kind]) =>
+        (Array.isArray(entries) ? (entries as Entries) : []).flatMap((entry) =>
+            entry?.remote === true && typeof entry.binding === "string" ? [`${entry.binding} (${kind})`] : [],
+        ),
+    );
 
 /** A dotted-quad in 127.0.0.0/8, not a DNS name that merely starts with `127.` (`127.example.com`). */
 const LOOPBACK_IPV4 = /^127(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/u;
@@ -122,7 +145,7 @@ const externalSqlBindings = (options: ExternalSqlOptions): string[] | undefined 
     // Neither section inherits into a named environment: a session that selects one reads that block's own arrays.
     const named = options.environment === undefined || options.environment === "" ? undefined : parsed.env?.[options.environment];
     const sections: SqlSections = named ?? parsed;
-    const labels: string[] = [];
+    const labels: string[] = options.remoteProxy === false ? [] : remoteWriteBindings(sections);
 
     for (const entry of options.remoteProxy === false ? [] : (sections.d1_databases ?? [])) {
         if (entry?.remote === true && typeof entry.binding === "string") {

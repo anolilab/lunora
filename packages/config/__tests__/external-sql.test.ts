@@ -108,6 +108,28 @@ describe("externalSqlBindings", () => {
         expect(externalSqlBindings({ configPath, env: {}, projectRoot: root })).toStrictEqual([]);
     });
 
+    it("names a remote binding a trigger can write deployed data through, unless the session starts no remote proxy", () => {
+        expect.assertions(2);
+
+        config({
+            ai: { binding: "AI", remote: true },
+            kv_namespaces: [{ binding: "CACHE", id: "x", remote: true }, { binding: "LOCAL_KV" }],
+            queues: { producers: [{ binding: "JOBS", queue: "jobs", remote: true }] },
+            r2_buckets: [{ binding: "FILES", remote: true }],
+            services: [{ binding: "MAILER", remote: true, service: "mailer" }],
+            vectorize: [{ binding: "INDEX", remote: true }],
+        });
+
+        expect(externalSqlBindings({ configPath, env: {}, projectRoot: root })).toStrictEqual([
+            "CACHE (KV)",
+            "FILES (R2)",
+            "JOBS (Queue)",
+            "MAILER (Service)",
+            "INDEX (Vectorize)",
+        ]);
+        expect(externalSqlBindings({ configPath, env: {}, projectRoot: root, remoteProxy: false })).toStrictEqual([]);
+    });
+
     it("reads the selected wrangler environment's own arrays", () => {
         expect.assertions(1);
 
