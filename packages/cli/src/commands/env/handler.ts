@@ -33,6 +33,7 @@ import effectiveEnvironment from "../../util/effective-environment";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { OutputFormat } from "../../util/output-format";
+import shellWord from "../../util/shell-word";
 import type { SpawnDescriptor, Spawner } from "../../util/spawn";
 import { defaultSpawner } from "../../util/spawn";
 import type { ListRemoteSecretsInputs, ListRemoteSecretsResult } from "../../util/wrangler-secrets";
@@ -441,11 +442,7 @@ const refuseUnconfirmedMints = (context: EnvContext): EnvCommandResult | undefin
 const isEmptyOptional = (optional: ReadonlySet<string>, key: string, value: string): boolean => optional.has(key) && value.trim() === "";
 
 /** Arguments a POSIX shell passes through unchanged when left unquoted. */
-const SHELL_PLAIN = /^[\w@%+=:,./-]+$/u;
-
 /** One word for a POSIX shell, so a name taken from the wrangler config pastes back as the single argument it is. */
-const shellWord = (value: string): string => (SHELL_PLAIN.test(value) ? value : `'${value.replaceAll("'", String.raw`'\''`)}'`);
-
 /** A name the wrangler config requires that the pushed file does not carry is not uploaded: say so, since the Worker throws on it. */
 const warnRequiredNotInFile = (context: EnvContext, declared: ReturnType<typeof readAppSecretDeclarations>, pushed: ReadonlyMap<string, unknown>): void => {
     const notInFile = declared.required.filter((key) => !pushed.has(key));

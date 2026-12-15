@@ -35,6 +35,7 @@ import {
     UNCONFIRMED_MINT_MARKER,
 } from "../../util/dev-variables-file";
 import type { Logger } from "../../util/logger";
+import shellWord from "../../util/shell-word";
 import { defaultSpawner } from "../../util/spawn";
 import { createTuiConfirm } from "../../util/tui-prompts";
 import type { ListRemoteSecretsResult } from "../../util/wrangler-secrets";
@@ -267,7 +268,9 @@ const pushMintableSecrets = async (
         const pushCode = await exitCodeOf({ args: exec.args, command: exec.command, cwd, input: value });
 
         if (pushCode !== 0) {
-            logger.error(`failed to push secret ${key} (exit ${String(pushCode)}); set it manually with \`wrangler secret put ${key}${environmentFlag}\`.`);
+            logger.error(
+                `failed to push secret ${key} (exit ${String(pushCode)}); set it manually with \`wrangler secret put ${shellWord(key)}${environmentFlag}\`.`,
+            );
 
             if (bulkFailed) {
                 return { minted: pending, ok: false, uncertain: pending.slice(index).map((entry) => entry.key) };
@@ -518,7 +521,7 @@ const missingOnTargetAbort = (
     const { environmentFlag, interactive, mintable, providerIssued } = options;
     const named = interactive ? providerIssued : missing;
     const fixes = [
-        ...providerIssued.map((key) => `\`wrangler secret put ${key}${environmentFlag}\``),
+        ...providerIssued.map((key) => `\`wrangler secret put ${shellWord(key)}${environmentFlag}\``),
         ...(interactive || mintable.length === 0
             ? []
             : [`for ${mintable.join(", ")}, run \`lunora deploy${environmentFlag}\` from a terminal to generate, push and record them`]),
