@@ -398,7 +398,7 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
     // is not counted as custom.
     const workerConfigPath = cloudflareConfigPath(options);
     const customWorkerConfig =
-        workerConfigPath !== undefined && workerConfigPath !== (findWranglerFile(options.projectRoot) ?? resolve(options.projectRoot, WRANGLER_FILES[0]));
+        workerConfigPath !== undefined && workerConfigPath !== resolve(options.projectRoot, findWranglerFile(options.projectRoot) ?? WRANGLER_FILES[0]);
 
     // Read once, at construction: the env cannot change under a running server,
     // and both consumers below (the dev-only `buildStart` skip and the watcher

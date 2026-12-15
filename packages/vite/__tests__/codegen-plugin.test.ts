@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 import { createCodegenProject, findTsconfig, PROJECT_CONFIG_FILENAMES, refreshCodegenProject, runCodegen } from "@lunora/codegen";
 import type { DiscoveryCache } from "@lunora/config";
@@ -1309,6 +1309,36 @@ export const schema = defineSchema({
             await vi.runAllTimersAsync();
 
             expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("not in the running worker yet"));
+        });
+
+        it("still gives the drift hint for the project's own wrangler.jsonc under a relative projectRoot", async () => {
+            expect.assertions(1);
+
+            writeFixture(workdir);
+            writeFileSync(join(workdir, "wrangler.jsonc"), '{ "name": "app" }\n', "utf8");
+
+            const plugin = codegenPlugin({
+                ...makeOptions(workdir),
+                cloudflare: { configPath: "wrangler.jsonc" },
+                projectRoot: relative(process.cwd(), workdir),
+            });
+            const { server } = makeStubServer();
+            const warn = vi.fn<(message: string) => void>();
+
+            server.config.logger.warn = warn;
+            vi.mocked(pendingBindingChanges).mockResolvedValue(["DB (D1 database)"]);
+
+            wireServer(plugin, server);
+
+            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (file: string) => void][]) {
+                if (event === "change") {
+                    listener(join(workdir, "src", "worker.ts"));
+                }
+            }
+
+            await vi.runAllTimersAsync();
+
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining("DB (D1 database) — not in the running worker yet"));
         });
 
         it("checks a save the restart window suppressed once the restart ends", async () => {
