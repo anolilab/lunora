@@ -1256,7 +1256,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
 
             const secrets = createSecrets(env);
 
-            const containers = createContainerContext(env, LUNORA_CONTAINERS, undefined, this.getCurrentTraceparent(), this.getCurrentSampleErrors());
+            const containers = createContainerContext(env, LUNORA_CONTAINERS, false, this.getCurrentTraceparent(), this.getCurrentSampleErrors());
 
             // Which dispatch this ctx belongs to. Drives the two deferral facades
             // below and the `ctx.run*` caller guard; a ctx built for an

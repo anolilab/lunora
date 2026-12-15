@@ -15,7 +15,7 @@ import { LunoraError } from "@lunora/errors";
 
 import { isDevelopmentEnvironment } from "../../../shared/dev-environment";
 import type { PinJurisdiction } from "../../../shared/jurisdiction-pin";
-import { pinToJurisdiction } from "../../../shared/jurisdiction-pin";
+import { pinToJurisdiction, resolveJurisdiction } from "../../../shared/jurisdiction-pin";
 import type { CapturedQueueMessage, QueueCaptureSink } from "./dispatch";
 
 /** A Worker `env` projected as a plain record (vars, secrets, and bindings are `unknown`-valued). */
@@ -53,8 +53,11 @@ interface DurableObjectNamespaceLike {
 
 /** Options for {@link createQueueCaptureSink}. */
 interface QueueCaptureOptions {
-    /** Pin the consumed-message log to a Cloudflare data-residency jurisdiction (match the worker's `jurisdiction`). */
-    jurisdiction?: string;
+    /**
+     * Pin the consumed-message log to a Cloudflare data-residency jurisdiction (match the worker's `jurisdiction`).
+     * Omit it to follow the jurisdiction the app declared on its schema; `false` keeps the un-pinned namespace.
+     */
+    jurisdiction?: string | false;
     /** Shard the consumed-message log lives on; override if the worker sets a custom `defaultShardKey`. */
     rootShard?: string;
 }
@@ -143,7 +146,10 @@ const createQueueCaptureSink = (env: QueueEnv, options: QueueCaptureOptions = {}
         //
         // The exception is development: the local runtime cannot pin and throws "not
         // implemented", so the message is recorded un-pinned (see `shared/jurisdiction-pin.ts`).
-        const namespace = pinToJurisdiction(binding, options.jurisdiction as PinJurisdiction | undefined, { env, label: "@lunora/queue" });
+        const namespace = pinToJurisdiction(binding, resolveJurisdiction(options.jurisdiction as PinJurisdiction | false | undefined), {
+            env,
+            label: "@lunora/queue",
+        });
 
         const stub = namespace.get(namespace.idFromName(rootShard));
 

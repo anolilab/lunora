@@ -20,7 +20,7 @@
 import type { ScheduledJob, ScheduledJobStatus, ScheduleOptions, SchedulerHost } from "@lunora/platform";
 
 import createScheduler from "./create-scheduler";
-import type { ScheduleRecord } from "./types";
+import type { LunoraSchedulerOptions, ScheduleRecord } from "./types";
 
 /** What the Cloudflare scheduler host needs from the Worker's environment. */
 interface SchedulerHostOptions {
@@ -36,8 +36,10 @@ interface SchedulerHostOptions {
     /**
      * Data-residency jurisdiction for the `SchedulerDO`. Pass the same value as
      * the worker's own jurisdiction so scheduled state co-resides with app data.
+     * Omit it to follow the jurisdiction the app declared on its schema; `false`
+     * keeps the un-pinned namespace (jobs scheduled before the app declared one).
      */
-    jurisdiction?: "eu" | "fedramp" | "us";
+    jurisdiction?: LunoraSchedulerOptions["jurisdiction"];
 
     /**
      * The `SchedulerDO` namespace binding.

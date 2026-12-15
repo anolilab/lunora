@@ -307,7 +307,7 @@ describe("emit (containers)", () => {
         expect(content).toContain('import { transcoder } from "../containers.js";');
         expect(content).toContain('export { ContainerProxy } from "@lunora/container/do";');
         expect(content).toContain("export class TranscoderContainer extends LunoraContainer {");
-        expect(content).toContain('super(ctx, env, transcoder, "transcoder");');
+        expect(content).toContain('super(ctx, env, transcoder, "transcoder", false);');
         expect(content).toContain("Re-export them from your worker entry");
     });
 
@@ -386,10 +386,10 @@ describe("emit (containers)", () => {
         expect(emitContainers(discover(), "us")).toContain('super(ctx, env, transcoder, "transcoder", "us");');
     });
 
-    it("emitContainers omits the jurisdiction arg when undeclared (unchanged output)", () => {
+    it("emitContainers passes `false` when undeclared, so the lifecycle report never follows a sibling app's declaration", () => {
         expect.assertions(1);
 
-        expect(emitContainers(discover())).toContain('super(ctx, env, transcoder, "transcoder");');
+        expect(emitContainers(discover())).toContain('super(ctx, env, transcoder, "transcoder", false);');
     });
 
     it("emitServer types ctx.containers on ActionCtx only when containers exist", () => {
@@ -412,7 +412,7 @@ describe("emit (containers)", () => {
         expect(shard).toContain('import { createContainerContext } from "@lunora/container";');
         expect(shard).toContain('{ binding: "CONTAINER_TRANSCODER", exportName: "transcoder", maxInstances: 5 },');
         expect(shard).toContain(
-            "const containers = createContainerContext(env, LUNORA_CONTAINERS, undefined, this.getCurrentTraceparent(), this.getCurrentSampleErrors());",
+            "const containers = createContainerContext(env, LUNORA_CONTAINERS, false, this.getCurrentTraceparent(), this.getCurrentSampleErrors());",
         );
         expect(shard).toContain("containers,");
     });

@@ -56,7 +56,7 @@ const isShardNamespace = (value: unknown): value is ShardNamespaceLike => {
 };
 
 /** Resolve the root-shard stub, preferring `getByName` when present. Pins to `jurisdiction` when set. */
-const resolveRootShard = (namespace: ShardNamespaceLike, jurisdiction?: DurableObjectJurisdiction, env?: unknown): ShardStubLike => {
+const resolveRootShard = (namespace: ShardNamespaceLike, jurisdiction?: DurableObjectJurisdiction | false, env?: unknown): ShardStubLike => {
     const pinned = applyJurisdiction(namespace, jurisdiction, env);
 
     if (typeof pinned.getByName === "function") {
@@ -74,7 +74,7 @@ const resolveRootShard = (namespace: ShardNamespaceLike, jurisdiction?: DurableO
  * failure path (missing binding, missing token, fetch error) resolves to
  * `undefined` — so the caller can `void` it from a lifecycle hook safely.
  */
-const reportContainerLifecycle = async (env: unknown, envelope: ContainerLifecycleEvent, jurisdiction?: DurableObjectJurisdiction): Promise<void> => {
+const reportContainerLifecycle = async (env: unknown, envelope: ContainerLifecycleEvent, jurisdiction?: DurableObjectJurisdiction | false): Promise<void> => {
     try {
         const envRecord = (env ?? {}) as Record<string, unknown>;
         const namespace = envRecord["SHARD"];
