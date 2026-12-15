@@ -245,6 +245,21 @@ const runRlsCommand = async (options: RlsCommandOptions): Promise<RlsCommandResu
 /** `lunora rls` handler (lazy-loaded via the command's `loader`). */
 const execute: CommandHandler<RlsOptions> = defineHandler<RlsOptions, AccessExplanation>(
     async ({ argument, cwd, format, logger, options, rawArgv, rawUnknown }) => {
+        // Cerebro hands a string option given without a value through as null, which the checks below
+        // would read as absent: a bare --url would fall back to the local worker, a bare --user to the
+        // anonymous caller.
+        const valueless = Object.entries(options as Record<string, unknown>).flatMap(([name, value]) =>
+            value === null ? [`--${name.replaceAll(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`)}`] : [],
+        );
+
+        if (valueless.length > 0) {
+            const error = `rls explain: ${[...new Set(valueless)].join(", ")} needs a value`;
+
+            logger.error(error);
+
+            return { code: EXIT_CODE.USAGE, error };
+        }
+
         // Cerebro still parses an option written after `--` (`-- --prod=false` turns --prod off), so every
         // token there is refused as an extra argument rather than let it retarget the request. A mistyped
         // option (`--usr ada`) stops the parser, which sets it and what follows aside rather than refusing it.

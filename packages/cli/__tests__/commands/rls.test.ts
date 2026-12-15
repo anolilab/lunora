@@ -271,6 +271,25 @@ describe("execute — unknown options", () => {
     });
 });
 
+describe("execute — valueless options", () => {
+    it("refuses a string option given without a value, which cerebro passes as null", async () => {
+        expect.assertions(2);
+
+        const exit = vi.fn<(code?: number) => void>();
+        const cli = new Cerebro("lunora", {
+            argv: ["rls", "explain", "--function", "docs:list", "--table", "docs", "--operation", "read", "--url", "https://example.invalid", "--user"],
+            env: {},
+            exit,
+        });
+
+        cli.addCommand({ ...rlsCommand, loader: undefined, execute } as never);
+        await cli.run({ shouldExitProcess: false });
+
+        expect(exit).toHaveBeenCalledWith(EXIT_CODE.USAGE);
+        expect(exit).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe("formatExplanation", () => {
     it("labels each rls() step when the procedure stacks several", () => {
         expect.assertions(2);
