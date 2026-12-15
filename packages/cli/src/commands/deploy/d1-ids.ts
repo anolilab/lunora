@@ -74,17 +74,11 @@ const withSuppliedIds = (
     return { changed, text: next };
 };
 
-/** The generated copy and its text before this run writes it, for {@link writeIdsIntoSource} to put back. */
-const copyBeforeWrite = (configPath: string): { path: string; text: string } | undefined => {
-    const path = generatedConfigPath(configPath);
-
-    try {
-        return path === undefined || path === configPath ? undefined : { path, text: readFileSync(path, "utf8") };
-    } catch {
-        // A copy that cannot be read cannot be written either: the copy step reports it.
-        return undefined;
-    }
-};
+/** A file and the text it held before this run changed it, for {@link writeIdsIntoSource} to put back. */
+interface Undo {
+    path: string;
+    text: string;
+}
 
 const writeIdsInto = (configPath: string, scope: string | undefined, options: ApplyD1IdsOptions, environment: NodeJS.ProcessEnv): string[] => {
     const { parsed } = readWranglerJsonc<D1Wrangler>(configPath);
@@ -156,13 +150,15 @@ const whyCopyCannotTakeIds = (copyPath: string, supplied: ReadonlyArray<string>,
  * one. It is written when it records the environment being deployed, or, with no record, when this run's build made it. Never on the
  * strength of the shell's `CLOUDFLARE_ENV`, and never over a record that names another environment: wrangler refuses that copy
  * whatever built it, so writing there would only leave the other stage's database in it.
- * Returns the error that blocks the run: the copy wrangler deploys exists and could not take the ids.
+ * Returns the error that blocks the run: the copy wrangler deploys exists and could not take the ids. A copy it changed is recorded in
+ * `undo`, read in the same step as the write so it names the file that was written and nothing else.
  */
 const writeIdsIntoGenerated = (
     configPath: string,
     supplied: ReadonlyArray<string>,
     options: ApplyD1IdsOptions,
     environment: NodeJS.ProcessEnv,
+    undo: Undo[],
 ): string | undefined => {
     const generatedPath = generatedConfigPath(configPath);
 
@@ -201,7 +197,11 @@ const writeIdsIntoGenerated = (
             return message;
         }
 
-        writeIdsInto(generatedPath, undefined, options, environment);
+        const text = readFileSync(generatedPath, "utf8");
+
+        if (writeIdsInto(generatedPath, undefined, options, environment).length > 0) {
+            undo.push({ path: generatedPath, text });
+        }
 
         return undefined;
     } catch (error) {
@@ -224,15 +224,15 @@ const writeIdsIntoGenerated = (
 };
 
 /**
- * The source config's write comes after the copy's, so when it fails the copy gets its text back: left with the ids, the next
- * prebuilt deploy would ship this run's database from a run that reported failure. Returns the error that blocks the run.
+ * The source config's write comes after the copy's, so when it fails a copy this run changed gets its text back: left with the ids,
+ * the next prebuilt deploy would ship this run's database from a run that reported failure. Returns the error that blocks the run.
  */
 const writeIdsIntoSource = (
     configPath: string,
     scope: string | undefined,
     options: ApplyD1IdsOptions,
     environment: NodeJS.ProcessEnv,
-    copy: { path: string; text: string } | undefined,
+    undo: ReadonlyArray<Undo>,
 ): string | undefined => {
     try {
         for (const binding of writeIdsInto(configPath, scope, options, environment)) {
@@ -241,17 +241,17 @@ const writeIdsIntoSource = (
 
         return undefined;
     } catch (error) {
-        let restored = "the build output was restored";
+        const restored = undo.map(({ path, text }) => {
+            try {
+                writeFileSync(path, text, "utf8");
 
-        try {
-            if (copy !== undefined) {
-                writeFileSync(copy.path, copy.text, "utf8");
+                return `; the build output ${path} was restored`;
+            } catch (restoreError) {
+                return `; the build output ${path} could not be restored and still holds the supplied ids (${restoreError instanceof Error ? restoreError.message : String(restoreError)})`;
             }
-        } catch (restoreError) {
-            restored = `the build output ${copy?.path ?? ""} could not be restored and still holds the supplied ids (${restoreError instanceof Error ? restoreError.message : String(restoreError)})`;
-        }
+        });
 
-        const message = `${options.command} blocked: ${configPath} could not be updated with the D1 ids (${error instanceof Error ? error.message : String(error)}); ${restored}.`;
+        const message = `${options.command} blocked: ${configPath} could not be updated with the D1 ids (${error instanceof Error ? error.message : String(error)})${restored.join("")}.`;
 
         options.logger.error(message);
 
@@ -315,16 +315,15 @@ const applySuppliedD1Ids = (options: ApplyD1IdsOptions): string | undefined => {
         return undefined;
     }
 
-    const copy = copyBeforeWrite(configPath);
-
+    const undo: Undo[] = [];
     // The copy first: when it blocks the run, nothing has been written, so an aborted deploy leaves the source config as it was.
-    const blocked = writeIdsIntoGenerated(configPath, supplied, options, environment);
+    const blocked = writeIdsIntoGenerated(configPath, supplied, options, environment, undo);
 
     if (blocked !== undefined) {
         return blocked;
     }
 
-    return writeIdsIntoSource(configPath, scope, options, environment, copy);
+    return writeIdsIntoSource(configPath, scope, options, environment, undo);
 };
 
 export default applySuppliedD1Ids;

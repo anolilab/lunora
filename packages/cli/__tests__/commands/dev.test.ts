@@ -2015,7 +2015,11 @@ describe("lunora dev", () => {
 
             // The secret list is one more binding scan. Made after the release, its parse would stay in the same process as the
             // watcher's codegen program, the overlap the release exists to avoid.
-            writeFileSync(join(workdir, "wrangler.jsonc"), JSON.stringify({ compatibility_date: "2026-01-01", main: "src/index.ts", name: "app" }), "utf8");
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                JSON.stringify({ compatibility_date: "2026-01-01", main: "src/index.ts", name: "app", secrets: { required: ["WEBHOOK_SIGNING_KEY"] } }),
+                "utf8",
+            );
 
             const destination = join(workdir, "dev-manifest.json");
 
@@ -2047,7 +2051,7 @@ describe("lunora dev", () => {
             const afterRelease = startSteps.slice(startSteps.indexOf("release binding scan"));
 
             expect(afterRelease).toStrictEqual(["release binding scan", "start codegen watcher"]);
-            expect(JSON.parse(readFileSync(destination, "utf8"))).toHaveProperty("secrets");
+            expect(JSON.parse(readFileSync(destination, "utf8"))).toHaveProperty("secrets", ["LUNORA_ADMIN_TOKEN", "WEBHOOK_SIGNING_KEY"]);
         });
 
         it("omits the origin on the vite flavor rather than publishing a guess", async () => {

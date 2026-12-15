@@ -411,6 +411,24 @@ describe("d1 database_id supplied through the environment", () => {
         expect(idsOf(config)).toStrictEqual([PLACEHOLDER]);
     });
 
+    it.skipIf(process.getuid?.() === 0)("does not claim to restore a build copy this run left alone when the source config cannot take the ids", () => {
+        expect.assertions(3);
+
+        write({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }] });
+
+        const copy = leaveGeneratedCopy();
+
+        chmodSync(config, 0o444);
+
+        const { logger } = recorder();
+        // Not built by this run and recording no environment: skipped, so there is nothing of this run's to put back.
+        const error = applySuppliedD1Ids({ command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger });
+
+        expect(error).toMatch(/^deploy blocked: .*wrangler\.jsonc could not be updated with the D1 ids/u);
+        expect(error).not.toContain("restored");
+        expect(idsOf(copy)).toStrictEqual([PLACEHOLDER]);
+    });
+
     it("refuses a value that is not a UUID instead of writing it over the id the config has, without echoing it", () => {
         expect.assertions(4);
 

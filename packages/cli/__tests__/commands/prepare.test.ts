@@ -278,7 +278,7 @@ describe("lunora prepare", () => {
             const { logger } = silentLogger();
             const pipeline = await runPreDeployPipeline({ cwd: workdir, logger, temporary: true }, "deploy");
 
-            expect(pipeline.error).toContain("placeholder database_id");
+            expect(pipeline.error).toContain("Deploy without --temporary");
             expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toContain("<replace-with-d1-create-id>");
         });
 
@@ -342,7 +342,7 @@ describe("lunora prepare", () => {
         });
 
         it("does not count a variable that is itself a stand-in, and names the variable in the refusal", async () => {
-            expect.assertions(3);
+            expect.assertions(4);
 
             vi.stubEnv("LUNORA_D1_ID_DB", "<paste-the-id>");
 
@@ -350,6 +350,8 @@ describe("lunora prepare", () => {
             const result = await runPrepareCommand({ cwd: workdir, logger });
 
             expect(result.code).toBe(EXIT_CODE.USAGE);
+            // The placeholder guard's wording, not the malformed-value refusal's: a stand-in is unset, not a typo.
+            expect(result.error).toContain("has a placeholder database_id");
             expect(result.error).toContain("LUNORA_D1_ID_DB");
             expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toContain("<replace-with-d1-create-id>");
         });

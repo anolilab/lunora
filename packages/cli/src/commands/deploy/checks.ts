@@ -292,6 +292,7 @@ const checkD1Placeholder = (
     target: string,
     environment?: string,
     configPath?: string,
+    temporary?: boolean,
 ): string | undefined => {
     const placeholder = findD1PlaceholderEntry(cwd, target, environment, configPath);
 
@@ -301,10 +302,17 @@ const checkD1Placeholder = (
 
     const blocked = `${command} blocked: the "${placeholder.binding ?? "<unnamed>"}" D1 binding has a placeholder database_id ("${placeholder.database_id ?? ""}")`;
     // A service's own config (`configPath`) is not filled from the environment: its database is its own, and the variable is per binding name.
-    const remedy =
-        configPath === undefined
-            ? `Set ${d1IdVariable(placeholder.binding ?? "")} to the database's id (an IaC program's output works), run \`lunora doctor --fix\` to create the database, or run \`wrangler d1 create <name>\` and paste the id in yourself.`
-            : `Run \`wrangler d1 create <name>\` and put the returned database_id in ${configPath}.`;
+    // A temporary deploy goes to an account that owns no database, so neither the variable nor a database from the regular account helps.
+    const variable = d1IdVariable(placeholder.binding ?? "");
+    let remedy = `A temporary deploy goes to an account that owns no existing database, so ${variable} is not read for it. Deploy without --temporary to the account that owns the database.`;
+
+    if (temporary !== true) {
+        remedy =
+            configPath === undefined
+                ? `Set ${variable} to the database's id (an IaC program's output works), run \`lunora doctor --fix\` to create the database, or run \`wrangler d1 create <name>\` and paste the id in yourself.`
+                : `Run \`wrangler d1 create <name>\` and put the returned database_id in ${configPath}.`;
+    }
+
     const message =
         target === "celld"
             ? `${blocked}, which celld would use as the database's identity. Set database_id to the database celld should use, then ${command} again.`
@@ -859,7 +867,7 @@ const runPreDeployChecks = (
     command: PreDeployCommand,
     target: string,
 ): { code: ExitCode; error: string } | undefined => {
-    const d1Error = checkD1Placeholder(cwd, options.logger, command, target, options.env);
+    const d1Error = checkD1Placeholder(cwd, options.logger, command, target, options.env, undefined, options.temporary);
 
     if (d1Error !== undefined) {
         return { code: EXIT_CODE.USAGE, error: d1Error };
