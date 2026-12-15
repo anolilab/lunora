@@ -39,6 +39,12 @@ interface StudioMiddlewareOptions extends LocalEndpointContext {
     base?: string;
 
     /**
+     * Directory holding the `.dev.vars` the admin token is read from, when it is not `projectRoot`: wrangler reads it
+     * beside the wrangler config the worker runs (`cloudflare({ configPath })`).
+     */
+    devVariablesDirectory?: string;
+
+    /**
      * The host's config binds beyond loopback — see {@link isNonLoopbackHost},
      * which both bundler hosts derive this from. Refused outright, on top of the
      * per-request transport check.
@@ -47,7 +53,7 @@ interface StudioMiddlewareOptions extends LocalEndpointContext {
 
     logger?: WarnLogger;
 
-    /** Directory holding `lunora/` and `.dev.vars`. */
+    /** Directory holding `lunora/`, and `.dev.vars` unless `devVariablesDirectory` names another. */
     projectRoot: string;
 }
 
@@ -95,6 +101,7 @@ const requestPathname = (url: string): string => {
  */
 const createStudioMiddleware = (options: StudioMiddlewareOptions): ((request: IncomingMessage, response: ServerResponse, next: () => void) => void) => {
     const { logger, projectRoot } = options;
+    const devVariablesDirectory = options.devVariablesDirectory ?? projectRoot;
     const basePrefix = basePrefixOf(options.base);
 
     let assets: StudioAssets | undefined;
@@ -105,12 +112,12 @@ const createStudioMiddleware = (options: StudioMiddlewareOptions): ((request: In
     // The probe is awaited before the token is read, so a render that waited on it embeds the token
     // current when it finishes, not one a rotation replaced meanwhile.
     const currentDocument = createStudioDocumentCache(
-        projectRoot,
+        devVariablesDirectory,
         async () => {
             const rulesInstalled = await probeAgentRulesInstalled(projectRoot);
 
             return renderStudioHtml({
-                adminToken: resolveAdminToken(projectRoot),
+                adminToken: resolveAdminToken(devVariablesDirectory),
                 advisorProcedures: true,
                 basePath: STUDIO_PATH,
                 // Loopback-only dev route (it 403s on a non-loopback bind), so the

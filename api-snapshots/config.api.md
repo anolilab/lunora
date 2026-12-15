@@ -710,10 +710,10 @@ Re-exported from `@lunora/codegen` — signature tracked at its source.
 ### `EnsureDevVariablesDeps` (interface)
 
 ```ts
-interface EnsureDevVariablesDeps {
+interface EnsureDevVariablesDeps extends DevVariablesTarget {
     confirm: (message: string) => Promise<boolean>;
-    cwd: string;
     info: (message: string) => void;
+    projectRoot?: string;
     randomHex?: (bytes: number) => string;
     warn?: (message: string) => void;
     yes?: boolean;
@@ -733,7 +733,7 @@ interface EnsureDevVariablesResult {
 ### `EnsureDevVariablesStatus` (type)
 
 ```ts
-type EnsureDevVariablesStatus = "augmented" | "declined" | "exists" | "generated" | "no-example" | "skipped-exists" | "unreadable";
+type EnsureDevVariablesStatus = "augmented" | "declined" | "exists" | "generated" | "no-example" | "refused" | "skipped-exists" | "unreadable";
 ```
 
 ### `EnvKeyFailure` (interface)
@@ -815,6 +815,12 @@ type GeneratedClassModule = (typeof GENERATED_CLASS_MODULES)[number];
 
 ```ts
 type GitIgnoreStatus = "ignored" | "not-ignored" | "timed-out" | "unknown";
+```
+
+### `GitSecretFileStatus` (type)
+
+```ts
+type GitSecretFileStatus = "ignored" | "not-ignored" | "outside-repository" | "timed-out" | "tracked" | "unverified";
 ```
 
 ### `HookLogger` (interface)
@@ -1667,11 +1673,12 @@ const execArgsFor: (manager: PackageManager, command: string, args: ReadonlyArra
 ### `fillDevSecrets` (const)
 
 ```ts
-const fillDevSecrets: (deps: {
-    cwd: string;
+const fillDevSecrets: (deps: DevVariablesTarget & {
     info?: (message: string) => void;
+    projectRoot?: string;
     randomHex?: (bytes: number) => string;
     secretSources?: ReadonlyArray<string>;
+    warn?: (message: string) => void;
 }) => FillDevSecretsResult;
 ```
 
@@ -1702,6 +1709,12 @@ const generateSecretValue: (randomHex?: (bytes: number) => string) => string;
 const gitCheckIgnore: (path: string, options: {
     noIndex: boolean;
 }) => GitIgnoreStatus;
+```
+
+### `gitSecretFileStatus` (const)
+
+```ts
+const gitSecretFileStatus: (path: string) => GitSecretFileStatus;
 ```
 
 ### `inferExportedClasses` (const)
@@ -4082,6 +4095,7 @@ interface StudioHtmlConfig {
 ```ts
 interface StudioMiddlewareOptions extends LocalEndpointContext {
     base?: string;
+    devVariablesDirectory?: string;
     isNonLoopbackBind: boolean;
     logger?: WarnLogger;
     projectRoot: string;
@@ -4132,7 +4146,7 @@ const createStudioMiddleware: (options: StudioMiddlewareOptions) => ((request: I
 ### `devVariablesStamp` (const)
 
 ```ts
-const devVariablesStamp: (root: string) => string;
+const devVariablesStamp: (root: string, environment?: string | undefined) => string;
 ```
 
 ### `handleAdvisorProceduresRequest` (const)
@@ -4216,7 +4230,7 @@ const requestPathname: (url: string) => string;
 ### `resolveAdminToken` (const)
 
 ```ts
-const resolveAdminToken: (root: string) => string | undefined;
+const resolveAdminToken: (root: string, environment?: string | undefined) => string | undefined;
 ```
 
 ### `resolveStandaloneDirectory` (const)
@@ -4305,11 +4319,22 @@ type Config = Record<string, unknown>;
 type CrossOriginOpenerPolicy = "same-origin" | "same-origin-allow-popups" | "unsafe-none";
 ```
 
+### `DevVariablesTarget` (interface)
+
+```ts
+interface DevVariablesTarget {
+    configPath?: string;
+    cwd: string;
+    environment?: string;
+}
+```
+
 ### `DevWorkerSetup` (interface)
 
 ```ts
 interface DevWorkerSetup {
     configPath?: string;
+    environment?: string;
     vars?: Readonly<Record<string, string>>;
 }
 ```
