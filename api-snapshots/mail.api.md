@@ -112,7 +112,7 @@ interface EmailContent {
 
 ```ts
 type EmailMessages<M = Record<string, string>> = {
-    readonly [K in keyof M]: string;
+    readonly [K in keyof M]-?: string;
 };
 ```
 
@@ -135,6 +135,7 @@ interface EmailTemplate<V, M extends EmailMessages<M> = EmailMessages> {
 ```ts
 interface EmailTemplateHelpers<M extends EmailMessages<M>> {
     locale: string;
+    localeOf: (key: keyof M & string) => string;
     messages: M;
     t: Translate<M>;
 }
@@ -355,8 +356,12 @@ interface SentMailStore {
 
 ```ts
 interface TemplateSendOptions extends Omit<SendOptions, "html" | "locale" | "react" | "subject" | "template" | "text"> {
+    html?: never;
     locale?: string;
+    react?: never;
+    subject?: never;
     template: PreparedEmail;
+    text?: never;
 }
 ```
 
@@ -375,7 +380,7 @@ const assertValidIdempotencyKey: (key: unknown) => void;
 ### `consumeQueuedSend` (const)
 
 ```ts
-const consumeQueuedSend: (mailer: Mailer, payload: unknown, options?: ConsumeQueuedSendOptions) => Promise<{
+const consumeQueuedSend: (mailer: PlainSender, payload: unknown, options?: ConsumeQueuedSendOptions) => Promise<{
     deduplicated: boolean;
     id: string;
 }>;
@@ -430,17 +435,17 @@ const createResendTransport: (apiKey: string, defaultFrom: string) => MailTransp
 ```ts
 function defineEmailTemplate<V, C extends Readonly<Record<string, EmailMessages>>, L extends keyof C & string>(definition: {
     defaultLocale: L;
-    messages: C & Readonly<Record<string, NoInfer<C[L]>>>;
-    render: TemplateRender<V, NoInfer<C[L]>>;
-}): EmailTemplate<V, C[L]>;
+    messages: C & Readonly<Record<string, EmailMessages<NoInfer<C[L]>>>>;
+    render: TemplateRender<V, EmailMessages<NoInfer<C[L]>>>;
+}): EmailTemplate<V, EmailMessages<C[L]>>;
 
 function defineEmailTemplate<V, M extends EmailMessages<M>>(definition: {
     defaultLocale?: never;
-    messages: Readonly<Record<string, NoInfer<M>>> & {
+    messages: Readonly<Record<string, EmailMessages<NoInfer<M>>>> & {
         readonly en: M;
     };
-    render: TemplateRender<V, NoInfer<M>>;
-}): EmailTemplate<V, M>;
+    render: TemplateRender<V, EmailMessages<NoInfer<M>>>;
+}): EmailTemplate<V, EmailMessages<M>>;
 ```
 
 ### `formatMessage` (const)
@@ -759,6 +764,16 @@ type InboundRetain<TEnv = Record<string, unknown>> = (email: InboundEmail, conte
 
 ```ts
 type MessageValues = Readonly<Record<string, number | string>>;
+```
+
+### `PlainSender` (type)
+
+```ts
+type PlainSender = {
+    send: (options: SendOptions) => Promise<{
+        id: string;
+    }>;
+};
 ```
 
 ### `TemplateRender` (type)
