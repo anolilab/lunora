@@ -380,7 +380,7 @@ const assertValidIdempotencyKey: (key: unknown) => void;
 ### `consumeQueuedSend` (const)
 
 ```ts
-const consumeQueuedSend: (mailer: Mailer | PlainSender, payload: unknown, options?: ConsumeQueuedSendOptions) => Promise<{
+const consumeQueuedSend: (mailer: PlainSender, payload: unknown, options?: ConsumeQueuedSendOptions) => Promise<{
     deduplicated: boolean;
     id: string;
 }>;
@@ -776,6 +776,9 @@ type MessageValues = Readonly<Record<string, number | string>>;
 
 ```ts
 type PlainSender = {
+    queue?: (options: SendOptions) => Promise<{
+        queued: true;
+    }>;
     send: (options: SendOptions) => Promise<{
         id: string;
     }>;

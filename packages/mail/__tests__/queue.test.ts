@@ -782,12 +782,13 @@ describe("a consumer's mailer", () => {
                     queue: async () => {
                         return { queued: true as const };
                     },
-                    send: async () => {
-                        return { id: "inline" };
+                    // Unannotated: lint:types fails with an implicit any if `send`'s parameter is not inferred.
+                    send: async (options) => {
+                        return { id: `inline:${options.subject}` };
                     },
                 },
                 { idempotencyKey: "k", subject: "Hi", text: "Hi", to: "a@x.test" },
             ),
-        ).resolves.toMatchObject({ id: "inline" });
+        ).resolves.toMatchObject({ id: "inline:Hi" });
     });
 });

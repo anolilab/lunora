@@ -4,9 +4,14 @@ import type { Mailer, SendOptions } from "./types";
 
 /**
  * What a consumer calls. A queued message is already rendered, so a mailer whose `send` takes only
- * plain messages fits as well as a {@link Mailer}, whose `send` takes templates too.
+ * plain messages fits as well as a {@link Mailer}, whose `send` takes templates too. One type rather
+ * than a union with `Mailer`: an inline adapter's `send` parameter is then typed from it, and the
+ * optional `queue` keeps an adapter that also queues from being an excess-property error.
  */
-type PlainSender = { send: (options: SendOptions) => Promise<{ id: string }> };
+type PlainSender = {
+    queue?: (options: SendOptions) => Promise<{ queued: true }>;
+    send: (options: SendOptions) => Promise<{ id: string }>;
+};
 
 /** Serializable representation of a `SendOptions` payload — drops the `react` field. */
 interface QueuedSend {
@@ -417,8 +422,7 @@ const markFailed = async (sent: SentMailStore, key: string, delivery: number, se
  * ```
  */
 const consumeQueuedSend = async (
-    // `Mailer` in the union keeps an inline adapter that also has `queue` from being an excess-property error.
-    mailer: Mailer | PlainSender,
+    mailer: PlainSender,
     payload: unknown,
     options: ConsumeQueuedSendOptions = {},
 ): Promise<{ deduplicated: boolean; id: string }> => {
