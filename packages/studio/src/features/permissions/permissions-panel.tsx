@@ -96,6 +96,19 @@ export const PermissionsPanel = ({ functions, runAsIdentity = false, schemaEdita
                             {t("Ask what the deployment's RLS policies decide for a caller. Only the policies run: no function is called and no row is read.")}
                         </p>
                         <AccessExplainer initial={explainSeed} key={explainSeed?.nonce ?? 0} onCallerChange={onCallerChange} />
+                        {/* Outside the remounted form, so it is in the page before the first click. Each
+                            click adds a fresh node, so a repeat of the same cell is announced again. */}
+                        <p aria-live="polite" className="sr-only" data-testid="pp-explain-announcement">
+                            {explainSeed !== undefined && (
+                                <span key={explainSeed.nonce}>
+                                    {t("Loaded {procedure}, table {table}, operation {operation} into the Explain form.", {
+                                        operation: explainSeed.operation,
+                                        procedure: explainSeed.functionPath,
+                                        table: explainSeed.table,
+                                    })}
+                                </span>
+                            )}
+                        </p>
                     </CardContent>
                 </Card>
             </section>

@@ -526,6 +526,7 @@ const MESSAGE_IDS = [
     "Identity claims need a user id: enter the id of the user they belong to, or clear the claims for the anonymous caller.",
     "Explain this",
     "Explain a decision",
+    "Loaded {procedure}, table {table}, operation {operation} into the Explain form.",
     "Ask what the deployment's RLS policies decide for a caller. Only the policies run: no function is called and no row is read.",
     "Set `runAsIdentity` to forge an identity and probe access.",
     "Dev only: runs the selected function as this user over the admin gate so you can test auth and RLS.",

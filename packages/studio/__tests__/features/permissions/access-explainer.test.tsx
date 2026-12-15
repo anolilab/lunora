@@ -499,6 +499,31 @@ describe("accessExplainer", () => {
         expect(screen.getByTestId<HTMLSelectElement>("ae-operation").value).toBe("read");
     });
 
+    it("announces each matrix prefill, a repeat of the same cell included", async () => {
+        expect.assertions(3);
+
+        render(
+            <LunoraProvider client={explainClient([]).asClient}>
+                <PermissionsPanel functions={[]} />
+            </LunoraProvider>,
+        );
+
+        const region = screen.getByTestId("pp-explain-announcement");
+
+        const loaded = "Loaded documents:list, table documents, operation read into the Explain form.";
+
+        fireEvent.click(await screen.findByTestId("pm-explain-documents-read"));
+
+        const first = screen.getByText(loaded);
+
+        expect(region.getAttribute("aria-live")).toBe("polite");
+        expect(region.textContent).toBe(loaded);
+
+        fireEvent.click(screen.getByTestId("pm-explain-documents-read"));
+
+        expect(screen.getByText(loaded)).not.toBe(first);
+    });
+
     it("keeps the caller across matrix clicks", async () => {
         expect.assertions(2);
 
