@@ -141,6 +141,21 @@ const devSession = (cwd: string, record: { externalSql?: string[] }): void => {
     writeFileSync(join(cwd, ".lunora", "dev.json"), JSON.stringify({ mode: "cli", pid: process.pid, url: LOCAL, ...record }), "utf8");
 };
 
+const schema = (cwd: string, tables: string[]): void => {
+    mkdirSync(join(cwd, "lunora"), { recursive: true });
+    writeFileSync(
+        join(cwd, "lunora", "schema.ts"),
+        `import { defineSchema, defineTable } from "@lunora/server";
+import { v } from "@lunora/values";
+
+export default defineSchema({
+${tables.map((table) => `    ${table}: defineTable({ name: v.string() }),`).join("\n")}
+});
+`,
+        "utf8",
+    );
+};
+
 const link = (cwd: string, record: { env?: string; workerUrl: string }): void => {
     mkdirSync(join(cwd, ".lunora"), { recursive: true });
     writeFileSync(join(cwd, ".lunora", "project.json"), JSON.stringify(record), "utf8");
@@ -167,6 +182,7 @@ describe("lunora pull", () => {
         cwd = mkdtempSync(join(tmpdir(), "lunora-pull-"));
         writeFileSync(join(cwd, ".dev.vars"), `LUNORA_ADMIN_TOKEN=${LOCAL_TOKEN}\n`, "utf8");
         devSession(cwd, { externalSql: [] });
+        schema(cwd, ["users", "posts"]);
         vi.stubEnv("LUNORA_ADMIN_TOKEN", "deployed-token");
     });
 
@@ -260,7 +276,7 @@ describe("lunora pull", () => {
 
         // One read, schema tables only, with the deployed token; nothing else ever reaches the deployed worker.
         expect(toDeployed.map((request) => [new URL(request.url).pathname, request.authorization, JSON.parse(request.body)])).toStrictEqual([
-            ["/_lunora/admin/export", "Bearer deployed-token", { sections: [] }],
+            ["/_lunora/admin/export", "Bearer deployed-token", { sections: [], tables: ["users", "posts"] }],
         ]);
         // The deployed token never reaches the local worker, which has its own in `.dev.vars`.
         expect(new Set(workers.seen.filter((request) => new URL(request.url).origin === LOCAL).map((request) => request.authorization))).toStrictEqual(
@@ -271,6 +287,39 @@ describe("lunora pull", () => {
         expect(workers.ids(LOCAL, "posts")).toStrictEqual(["p1"]);
         expect(workers.ids(DEPLOYED, "users")).toStrictEqual(["u1", "u3"]);
         expect(JSON.parse(readFileSync(join(cwd, PULLED_SNAPSHOT_FILE), "utf8"))).toMatchObject({ from: "staging", rows: 2, source: DEPLOYED });
+    });
+
+    it("leaves the auth tables a schema declares out of the export, unless --tables names one", async () => {
+        expect.assertions(3);
+
+        link(cwd, { workerUrl: DEPLOYED });
+        schema(cwd, ["users", "account", "session"]);
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { lines, logger } = capture();
+
+        await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger });
+        await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger, tables: "account" });
+
+        const exports = workers.seen.filter((request) => new URL(request.url).origin === DEPLOYED);
+
+        expect(exports.map((request) => (JSON.parse(request.body) as { tables?: string[] }).tables)).toStrictEqual([["users"], ["account"]]);
+        expect(lines.join("\n")).toMatch(/leaving out the auth tables account, session/u);
+        expect(exports).toHaveLength(2);
+    });
+
+    it("refuses to guess the tables when the project has no schema to read", async () => {
+        expect.assertions(2);
+
+        link(cwd, { workerUrl: DEPLOYED });
+        rmSync(join(cwd, "lunora"), { force: true, recursive: true });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(workers.seen).toHaveLength(0);
     });
 
     it("never sends the deployed token to the local worker when .dev.vars has none", async () => {

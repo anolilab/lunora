@@ -13,11 +13,14 @@
  * that every database its worker writes `.global()` tables to is on this machine. `--from` has no default, so
  * production is read only when the user names it.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 
+import { discoverSchema } from "@lunora/codegen";
+import { resolveSchemaDirectory } from "@lunora/config";
 import { readLiveDevServerState } from "@lunora/config/cli";
 import { join } from "@visulima/path";
+import { Project } from "ts-morph";
 
 import { isLoopbackTarget, readDevVariablesToken, resolveAdminBearer } from "../../util/admin-token";
 import { normalizeAdminBaseUrl, resolveAdminBaseUrl } from "../../util/admin-url";
@@ -34,6 +37,26 @@ import type { StreamingFetchLike } from "./shared";
 
 const PRODUCTION = "production";
 
+/**
+ * better-auth's tables that hold credentials: password hashes (`account`), session and verification tokens, second
+ * factors, passkeys, API keys, signing keys and OAuth grants. A schema that spreads `authTables(...)` is already out
+ * of reach (static discovery cannot read a call), so this catches the ones a schema declares by hand.
+ */
+const AUTH_TABLES: ReadonlySet<string> = new Set([
+    "account",
+    "apikey",
+    "devicecode",
+    "jwks",
+    "oauthaccesstoken",
+    "oauthapplication",
+    "oauthrefreshtoken",
+    "passkey",
+    "session",
+    "ssoprovider",
+    "twofactor",
+    "verification",
+]);
+
 interface PullCommandOptions {
     /** Ask before replacing local rows. Defaults to the TUI prompt on a TTY. */
     confirm?: (prompt: string) => Promise<boolean>;
@@ -45,7 +68,7 @@ interface PullCommandOptions {
     /** The environment to read from. Required: there is no default, so production is never read by accident. */
     from?: string;
     logger: Logger;
-    /** Comma-separated table allowlist; omit for every table. */
+    /** Comma-separated table allowlist; omit for the local schema's tables minus the auth tables. */
     tables?: string;
     /** The deployed worker's admin bearer (else `LUNORA_ADMIN_TOKEN`). Never sent to the local worker. */
     token?: string;
@@ -111,6 +134,43 @@ const resolveTarget = (cwd: string, logger: Logger): CommandResult<PullCommandDa
     }
 
     return { target };
+};
+
+/**
+ * The tables a pull with no `--tables` copies: the local schema's, as static discovery reads them, minus the auth
+ * tables. Naming them for the export keeps those rows on the deployed worker instead of filtering them here, after
+ * they reached this machine; `--tables` can still name one on purpose.
+ */
+const defaultTables = (cwd: string, logger: Logger): CommandResult<PullCommandData> | { tables: string } => {
+    const schemaPath = join(cwd, resolveSchemaDirectory(cwd), "schema.ts");
+    let names: string[];
+
+    try {
+        names = existsSync(schemaPath)
+            ? discoverSchema(new Project({ compilerOptions: { noLib: true }, skipAddingFilesFromTsConfig: true }), schemaPath, cwd).tables.map(
+                  (table) => table.name,
+              )
+            : [];
+    } catch (error: unknown) {
+        return fail(
+            logger,
+            EXIT_CODE.USAGE,
+            `pull: could not read ${schemaPath} (${error instanceof Error ? error.message : String(error)}); name the tables with --tables`,
+        );
+    }
+
+    const skipped = names.filter((name) => AUTH_TABLES.has(name.toLowerCase()));
+    const tables = names.filter((name) => !skipped.includes(name));
+
+    if (tables.length === 0) {
+        return fail(logger, EXIT_CODE.USAGE, `pull: ${schemaPath} declares no table pull copies by default; name the tables with --tables`);
+    }
+
+    if (skipped.length > 0) {
+        logger.info(`pull: leaving out the auth tables ${skipped.join(", ")}, which hold credentials; name one with --tables to copy it`);
+    }
+
+    return { tables: tables.join(",") };
 };
 
 /** `URL` lowercases the host and drops a default port, as the request itself does, so two spellings of one worker match. */
@@ -182,6 +242,12 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
         return source;
     }
 
+    const selected = options.tables === undefined ? defaultTables(cwd, logger) : { tables: options.tables };
+
+    if ("code" in selected) {
+        return selected;
+    }
+
     // No flag reaches this: the target is this project's running dev server.
     const resolved = resolveTarget(cwd, logger);
 
@@ -220,10 +286,10 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
             fetchImpl: options.fetchImpl,
             logger,
             out: snapshot,
-            // Schema tables only: KV and storage are read live under `lunora dev --remote`, and auth rows carry
-            // password hashes that have no business on a laptop.
+            // Schema tables only: KV and storage are read live under `lunora dev --remote`, and the auth section
+            // carries password hashes that have no business on a laptop.
             sections: [],
-            tables: options.tables,
+            tables: selected.tables,
             token: source.token,
             url: source.baseUrl,
         });

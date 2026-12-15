@@ -1937,7 +1937,12 @@ local worker as `lunora import --mode replace`. That decides what you get:
   `.lunora/project.json` holds one link, so once it points at another
   environment that check has nothing to compare against.
 - **Schema tables only.** KV and file storage are left out (`lunora dev --remote`
-  reads them live), and so are the auth tables, which hold password hashes.
+  reads them live), and so are the auth tables, which hold password hashes. With
+  no `--tables`, `pull` asks the deployed worker for the tables your local
+  `schema.ts` declares, minus better-auth's credential tables (`account`,
+  `session`, `verification`, `twoFactor`, `passkey`, `apikey`, `jwks`, …) and any
+  table an `authTables(...)` spread adds; those rows never leave the deployed
+  worker. Name one with `--tables` to copy it anyway.
 - **Each pulled table ends up holding exactly the snapshot's rows**; a table with
   no rows in the snapshot is left alone. Run `lunora reset` first for an exact
   copy. Replacing local rows asks first; without a TTY it needs `--yes`.
