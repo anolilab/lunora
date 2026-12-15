@@ -917,7 +917,7 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
-### `RlsProcedure` (interface)
+### `RlsProcedure` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -6699,7 +6699,7 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
-### `RlsProcedure` (interface)
+### `RlsProcedure` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 

@@ -2,7 +2,7 @@ import type { Validator } from "@lunora/values";
 
 import applyOutput from "../apply-output";
 import { admitSensitiveArgs, validateArgs } from "../functions";
-import { unionMaskColumns } from "../mask/policy-tag";
+import { readMaskTag, unionMaskColumns } from "../mask/policy-tag";
 import { PROCEDURE_META } from "../procedure-meta";
 import type { ExplainProcedureAccessInput, ProcedureAccessExplanation } from "../rls/explain-procedure";
 import { explainRlsSteps } from "../rls/explain-procedure";
@@ -219,8 +219,19 @@ const collectRls = (
     middlewares: ReadonlyArray<Middleware<unknown, unknown>>,
 ): undefined | { explain: (input: ExplainProcedureAccessInput) => ProcedureAccessExplanation; tags: ReadonlyArray<RlsTag> } => {
     const tags = middlewares.flatMap((middleware) => readRlsTags(middleware));
+    // The rls() steps ahead of the first mask() (see explainRlsSteps). A composed bundle keeps no
+    // order between its own rls() and mask() tags, so its rls() steps count as ahead of its mask.
+    let guardSteps = 0;
 
-    return tags.length > 0 ? { explain: (input: ExplainProcedureAccessInput) => explainRlsSteps(tags, input), tags } : undefined;
+    for (const middleware of middlewares) {
+        guardSteps += readRlsTags(middleware).length;
+
+        if (readMaskTag(middleware) !== undefined) {
+            break;
+        }
+    }
+
+    return tags.length > 0 ? { explain: (input: ExplainProcedureAccessInput) => explainRlsSteps(tags, input, guardSteps), tags } : undefined;
 };
 
 /**

@@ -27,10 +27,14 @@ interface RlsStep {
     readonly roles: ReadonlyArray<Role>;
 }
 
-/** A registered procedure, as the builder returns it; `rls` is absent when its chain has no `rls()` step. */
-interface RlsProcedure {
-    readonly rls?: { readonly tags: ReadonlyArray<RlsStep> };
-}
+/**
+ * A registered procedure, as the builder returns it; `rls` is absent when its chain has no `rls()` step.
+ * `object &` keeps it from being a weak type: the builder's registration types do not declare `rls`,
+ * and a type of optional properties alone would refuse them.
+ */
+type RlsProcedure = object & {
+    readonly rls?: { readonly explain?: (input: ExplainProcedureAccessInput) => ProcedureAccessExplanation; readonly tags: ReadonlyArray<RlsStep> };
+};
 
 interface ProcedureAccessExplanation {
     /** `true` only for an `allow` decision. */
@@ -41,8 +45,8 @@ interface ProcedureAccessExplanation {
     readonly reason: string;
 
     /**
-     * One explanation per `rls()` step, in chain order; it ends at the first step that denies, as a
-     * request does. Empty when the `.rls("required")` guard refuses the operation before any policy runs.
+     * One explanation per `rls()` step, in chain order. A write's ends at the first step that denies, as
+     * a request's does; a read runs every step, as a request's read does. Empty when the `.rls("required")` guard refuses the operation before any policy runs.
      */
     readonly steps: ReadonlyArray<AccessExplanation>;
 }
@@ -50,8 +54,12 @@ interface ProcedureAccessExplanation {
 /**
  * Explain each step and AND them: one denial denies, the filters of the steps that
  * filter all apply, and only a chain whose every step allows allows.
+ *
+ * `guardSteps` counts the leading steps no `mask()` precedes. A step after a mask wraps the mask's
+ * writer, which does not carry the guard's unwrap key, so its policy table still reaches the
+ * `.rls("required")` guard: only the leading steps' policies let an operation past it.
  */
-const explainRlsSteps = (steps: ReadonlyArray<RlsStep>, input: ExplainProcedureAccessInput): ProcedureAccessExplanation => {
+const explainRlsSteps = (steps: ReadonlyArray<RlsStep>, input: ExplainProcedureAccessInput, guardSteps: number = steps.length): ProcedureAccessExplanation => {
     if (steps.length === 0) {
         throw new LunoraError("BAD_REQUEST", "the procedure has no .use(rls(...)) step, so no RLS policy decides its access");
     }
@@ -61,13 +69,14 @@ const explainRlsSteps = (steps: ReadonlyArray<RlsStep>, input: ExplainProcedureA
     // for, and a write only for a table it has any policy for; everything else reaches the guard.
     const authorizes = (policy: Policy): boolean => policy.table === input.table && (input.operation !== "read" || policy.on === "read");
 
-    if (rlsRequired === true && !steps.some((step) => step.policies.some((policy) => authorizes(policy)))) {
+    if (rlsRequired === true && !steps.slice(0, guardSteps).some((step) => step.policies.some((policy) => authorizes(policy)))) {
         const missing = input.operation === "read" ? "a read policy" : "a policy";
+        const ahead = guardSteps < steps.length ? " ahead of the chain's first mask() step" : "";
 
         return {
             allowed: false,
             decision: "deny",
-            reason: `table "${input.table}" requires RLS (the schema is .rls("required") and the table is not .public()), and no rls() step has ${missing} for it, so ctx.db refuses the ${input.operation} with RLS_REQUIRED`,
+            reason: `table "${input.table}" requires RLS (the schema is .rls("required") and the table is not .public()), and no rls() step${ahead} has ${missing} for it, so ctx.db refuses the ${input.operation} with RLS_REQUIRED`,
             steps: [],
         };
     }
@@ -79,7 +88,9 @@ const explainRlsSteps = (steps: ReadonlyArray<RlsStep>, input: ExplainProcedureA
 
         explained.push(explanation);
 
-        if (explanation.decision === "deny") {
+        // A request's read computes every step's read filter, so a later policy that throws fails the
+        // read even after an earlier step admitted no row; a write stops at the first denial.
+        if (explanation.decision === "deny" && input.operation !== "read") {
             break;
         }
     }
@@ -120,7 +131,8 @@ const explainRlsSteps = (steps: ReadonlyArray<RlsStep>, input: ExplainProcedureA
  * absent unless passed.
  */
 const explainProcedureAccess = (procedure: RlsProcedure, input: ExplainProcedureAccessInput): ProcedureAccessExplanation =>
-    explainRlsSteps(procedure.rls?.tags ?? [], input);
+    // The hoisted explainer knows where the chain's mask() steps sit, which the tags alone do not.
+    procedure.rls?.explain?.(input) ?? explainRlsSteps(procedure.rls?.tags ?? [], input);
 
 export type { ExplainProcedureAccessInput, ProcedureAccessExplanation, RlsProcedure, RlsStep };
 export { explainProcedureAccess, explainRlsSteps };

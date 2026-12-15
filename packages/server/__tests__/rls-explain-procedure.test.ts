@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { definePolicies, definePolicy, explainProcedureAccess, initLunora, rls } from "../src/index";
+import { definePolicies, definePolicy, explainProcedureAccess, initLunora, mask, rls } from "../src/index";
 
 const builders = initLunora.dataModel<unknown>().create();
 
@@ -110,6 +110,52 @@ describe("explainProcedureAccess", () => {
         expect(explainProcedureAccess(guarded(definePolicies([notesRead])) as never, write).reason).toMatch(/no rls\(\) step has a policy for it/u);
         expect(explainProcedureAccess(guarded(definePolicies([notesRead]), definePolicies([signedInInsert])) as never, write).decision).toBe("allow");
         expect(explainProcedureAccess(guarded(definePolicies([notesRead]), definePolicies([ownerRead])) as never, read).decision).toBe("filter");
+    });
+
+    it("takes a procedure the builder returns without a cast", () => {
+        expect.assertions(1);
+
+        // Compile-checked: `lint:types` refuses this call if the parameter type is weak.
+        const typed = builders.query.use(rls(definePolicies([ownerRead]))).query(() => null);
+
+        expect(explainProcedureAccess(typed, { identity: { userId: "ada" }, operation: "read", table: "docs" }).decision).toBe("filter");
+    });
+
+    it('denies under .rls("required") a table only an rls() step after a mask() covers, as the guard does', () => {
+        expect.assertions(3);
+
+        const notesRead = definePolicy({ on: "read", table: "notes", when: () => true });
+        let chain = builders.query as unknown as Chain;
+
+        chain = chain
+            .use(rls(definePolicies([notesRead])))
+            .use(mask({ docs: { ownerId: "redact" } } as never))
+            .use(rls(definePolicies([ownerRead])));
+
+        const procedure = chain.query(() => null) as never;
+        const read = { identity: { userId: "ada" }, operation: "read" as const, table: "docs" };
+        const required = explainProcedureAccess(procedure, { ...read, rlsRequired: true });
+
+        expect(required.decision).toBe("deny");
+        expect(required.reason).toMatch(/no rls\(\) step ahead of the chain's first mask\(\) step has a read policy/u);
+        expect(explainProcedureAccess(procedure, read).decision).toBe("filter");
+    });
+
+    it("runs every step of a read, as a request does, so a later policy's failure is not hidden by a denial", () => {
+        expect.assertions(1);
+
+        const noRead = definePolicy({ on: "read", table: "docs", when: () => false });
+        const throwingRead = definePolicy({
+            on: "read",
+            table: "docs",
+            when: () => {
+                throw new Error("tenant missing");
+            },
+        });
+
+        expect(() =>
+            explainProcedureAccess(guarded(definePolicies([noRead]), definePolicies([throwingRead])) as never, { operation: "read", table: "docs" }),
+        ).toThrow(/tenant missing/u);
     });
 
     it("hoists the same explainer onto fn.rls for transports that cannot import @lunora/server", () => {

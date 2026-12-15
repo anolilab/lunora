@@ -2412,14 +2412,15 @@ interface RlsOptions {
 }
 ```
 
-### `RlsProcedure` (interface)
+### `RlsProcedure` (type)
 
 ```ts
-interface RlsProcedure {
+type RlsProcedure = object & {
     readonly rls?: {
+        readonly explain?: (input: ExplainProcedureAccessInput) => ProcedureAccessExplanation;
         readonly tags: ReadonlyArray<RlsStep>;
     };
-}
+};
 ```
 
 ### `RlsReadRegistry` (interface)
