@@ -101,6 +101,17 @@ describe("runRlsCommand", () => {
         expect(calls).toHaveLength(0);
     });
 
+    it("refuses a --row whose tag decodes to a value that is no object before contacting the worker", async () => {
+        expect.assertions(2);
+
+        const calls: { body: unknown; url: string }[] = [];
+        const row = JSON.stringify(encodeWire(new Date(0)));
+        const result = await runRlsCommand({ ...baseOptions, cwd: workdir, fetchImpl: replyWith(200, {}, calls), logger: capturingLogger(), row });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(calls).toHaveLength(0);
+    });
+
     it("needs --row for a write and --next-row for an update before contacting the worker", async () => {
         expect.assertions(5);
 

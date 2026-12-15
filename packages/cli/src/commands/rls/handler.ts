@@ -1,4 +1,4 @@
-import { decodeWire, encodeWire } from "@lunora/wire";
+import { decodeWire, encodeWire, isPlainObject } from "@lunora/wire";
 
 import { resolveAdminBearer } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
@@ -79,8 +79,9 @@ const parseObjectFlag = (name: string, raw: string | undefined): { error?: strin
     try {
         const parsed: unknown = decodeWire(JSON.parse(raw));
 
-        if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-            return { value: parsed as Record<string, unknown> };
+        // A tag that decodes to a Date, Map or bytes is no object of fields: the worker refuses it too.
+        if (isPlainObject(parsed)) {
+            return { value: parsed };
         }
     } catch {
         // Reported below with the same message as a non-object.
