@@ -10,7 +10,7 @@ import type { SchemaIR, TableIR, VectorIndexIR } from "../../ir";
 import { descendantsOfKind } from "../ast";
 import { applyExtensions, parseStandaloneVectorIndexes } from "./internal/extensions";
 import type { SchemaChainLink } from "./internal/properties";
-import { chainedStringLiteralArgument, exportedSchemaChain, getBooleanProperty, getStringProperty } from "./internal/properties";
+import { chainedStringLiteralArgument, exportedDefineSchemaCall, exportedSchemaChain, getBooleanProperty, getStringProperty } from "./internal/properties";
 import { siteLocatorFor } from "./internal/sites";
 import { parseBaseTables } from "./internal/table-builder";
 
@@ -105,14 +105,26 @@ const markStandaloneAggregates = (tables: TableIR[], argument: TsNode | undefine
 const discoverSchema = (project: Project, schemaPath: string, projectRoot?: string): SchemaIR => {
     const file: SourceFile = project.addSourceFileAtPath(schemaPath);
 
-    const defineSchemaCall = descendantsOfKind(file, SyntaxKind.CallExpression).find((call) => {
+    const defineSchemaCalls = descendantsOfKind(file, SyntaxKind.CallExpression).filter((call) => {
         const callee = call.getExpression();
 
         return Node.isIdentifier(callee) && callee.getText() === "defineSchema";
     });
+    const [firstCall, secondCall] = defineSchemaCalls;
 
-    if (!defineSchemaCall) {
+    if (!firstCall) {
         throw new LunoraError("INTERNAL", `defineSchema() not found in ${schemaPath}`);
+    }
+
+    // With several, the one the default export is built on: the shard serves that schema, and
+    // reading another would describe tables and settings it does not have.
+    const defineSchemaCall = secondCall === undefined ? firstCall : exportedDefineSchemaCall(file, defineSchemaCalls);
+
+    if (defineSchemaCall === undefined) {
+        throw diagnosticAt(
+            secondCall as CallExpression,
+            "the file calls defineSchema() more than once, and its default export is not built on one of them through const bindings: export the schema it serves, so codegen reads that one",
+        );
     }
 
     const argument = defineSchemaCall.getArguments()[0];

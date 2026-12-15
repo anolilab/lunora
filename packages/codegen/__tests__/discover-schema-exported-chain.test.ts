@@ -92,6 +92,20 @@ describe("discoverSchema — the exported schema's chain", () => {
         );
     });
 
+    it("reads the defineSchema() call the default export is built on, and refuses when it is built on none", () => {
+        expect.assertions(3);
+
+        const second = discover(
+            `const draft = defineSchema({ drafts: defineTable({ body: v.string() }) });\nconst live = defineSchema(${TABLES}).rls("required");\nexport default live;`,
+        );
+
+        expect(second.tables.map((table) => table.name)).toStrictEqual(["docs"]);
+        expect(second.rlsMode).toBe("required");
+        expect(() => discover(`const a = defineSchema(${TABLES});\nconst b = defineSchema(${TABLES});\nexport default [a, b][1];`)).toThrow(
+            /calls defineSchema\(\) more than once/u,
+        );
+    });
+
     it("follows a default export named by an export specifier", () => {
         expect.assertions(2);
 

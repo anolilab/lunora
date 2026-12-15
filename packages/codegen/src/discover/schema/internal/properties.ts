@@ -235,15 +235,10 @@ const defaultExport = (file: SourceFile): TsNode | undefined =>
         ?.getNameNode();
 
 /**
- * The chain links that produce the schema the file default-exports, innermost first, followed through
- * local `const` bindings: `const schema = defineSchema(...).jurisdiction("eu"); export default
- * schema.rls("required")` yields both links. Each builder call returns a new schema, so a call whose
- * result the export never uses (`schema.rls("required");` on its own, or an unused variant) does not
- * count. When the default export cannot be traced back to `defineSchemaCall`, only the links wrapped
- * directly around it count.
+ * Walk back from the file's default export, through builder calls and local `const` bindings, to the
+ * first node `isTarget` accepts. `links` are the builder calls passed on the way, innermost first.
  */
-const exportedSchemaChain = (defineSchemaCall: CallExpression): SchemaChainLink[] => {
-    const file = defineSchemaCall.getSourceFile();
+const traceDefaultExport = (file: SourceFile, isTarget: (node: TsNode) => boolean): { links: SchemaChainLink[]; target?: TsNode } => {
     const links: SchemaChainLink[] = [];
     const visited = new Set<TsNode>();
     let current: TsNode | undefined = defaultExport(file);
@@ -253,8 +248,8 @@ const exportedSchemaChain = (defineSchemaCall: CallExpression): SchemaChainLink[
 
         current = withoutTypeWrappers(current);
 
-        if (current === defineSchemaCall) {
-            return links.toReversed();
+        if (isTarget(current)) {
+            return { links: links.toReversed(), target: current };
         }
 
         if (Node.isCallExpression(current)) {
@@ -273,8 +268,26 @@ const exportedSchemaChain = (defineSchemaCall: CallExpression): SchemaChainLink[
         }
     }
 
-    return directChain(defineSchemaCall);
+    return { links: [] };
 };
+
+/**
+ * The chain links that produce the schema the file default-exports, innermost first, followed through
+ * local `const` bindings: `const schema = defineSchema(...).jurisdiction("eu"); export default
+ * schema.rls("required")` yields both links. Each builder call returns a new schema, so a call whose
+ * result the export never uses (`schema.rls("required");` on its own, or an unused variant) does not
+ * count. When the default export cannot be traced back to `defineSchemaCall`, only the links wrapped
+ * directly around it count.
+ */
+const exportedSchemaChain = (defineSchemaCall: CallExpression): SchemaChainLink[] => {
+    const { links, target } = traceDefaultExport(defineSchemaCall.getSourceFile(), (node) => node === defineSchemaCall);
+
+    return target === undefined ? directChain(defineSchemaCall) : links;
+};
+
+/** Which of a file's `defineSchema(...)` `calls` its default export is built on, if it traces back to one. */
+const exportedDefineSchemaCall = (file: SourceFile, calls: ReadonlyArray<CallExpression>): CallExpression | undefined =>
+    traceDefaultExport(file, (node) => calls.includes(node as CallExpression)).target as CallExpression | undefined;
 
 /**
  * The first `.<methodName>("literal")` link of `chain` (see {@link exportedSchemaChain}) with its
@@ -315,6 +328,7 @@ export type { SchemaChainLink };
 export {
     asMetric,
     chainedStringLiteralArgument,
+    exportedDefineSchemaCall,
     exportedSchemaChain,
     getBooleanProperty,
     getNumberProperty,
