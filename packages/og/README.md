@@ -112,7 +112,9 @@ const app = defineApp<Env>()
   default. A size over 4,000,000 pixels, or one that is not positive whole pixels, throws a `RangeError`.
 - `ogImageResponse(element, { fonts, width?, height?, headers? })` wraps them in a `Response` with
   `content-type: image/png` and `cache-control: no-store`. Pass a public `cache-control` in `headers` only
-  for a card that is the same for every visitor, as the example does.
+  for a card that is the same for every visitor, as the example does. The new default only affects new
+  responses: purge cached cards that showed one caller's data under the old public default, or move them to
+  new URLs.
 
 The element is a React element (JSX) or a plain `{ type, props }` object, so a Worker needs no JSX runtime.
 Components must be function components: satori rejects a class component.

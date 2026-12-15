@@ -1,10 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { OgFont, OgNode } from "../src/node";
 import { ogImageResponse, renderOgImage } from "../src/node";
+import type { WasmSources } from "../src/render";
+import { createRenderer } from "../src/render";
 import { countLightPixels, decodePng, isPng, pixelAt } from "./png";
 
 const require = createRequire(import.meta.url);
@@ -72,14 +74,27 @@ describe(renderOgImage, () => {
         await expect(renderOgImage(box("#000000"), { fonts: [], height, width })).rejects.toThrow(RangeError);
     });
 
-    it("rejects a card over the pixel limit before rendering it", async () => {
-        expect.assertions(1);
+    it("rejects a card one row over the pixel limit without loading either engine", async () => {
+        expect.assertions(2);
 
-        // 100 million pixels would need about 381 MiB of raster if it reached resvg.
-        await expect(renderOgImage(box("#000000"), { fonts: [], height: 10_000, width: 10_000 })).rejects.toThrow("over the limit of 4000000 pixels");
+        // A fresh renderer: the shared one is already warm, so it could not show the engines staying unloaded.
+        const loadWasm = vi.fn<() => Promise<WasmSources>>();
+        const cold = createRenderer(loadWasm);
+
+        await expect(cold.renderOgImage(box("#000000"), { fonts: [], height: 2001, width: 2000 })).rejects.toThrow("over the limit of 4000000 pixels");
+        expect(loadWasm).not.toHaveBeenCalled();
     });
 
-    it("renders a 2x card at the pixel limit's edge", async () => {
+    it("renders a card of exactly the pixel limit", async () => {
+        expect.assertions(2);
+
+        const decoded = await decodePng(await renderOgImage(box("#000000"), { fonts: [], height: 2000, width: 2000 }));
+
+        expect(decoded.width).toBe(2000);
+        expect(decoded.height).toBe(2000);
+    });
+
+    it("renders a 2x card", async () => {
         expect.assertions(2);
 
         const decoded = await decodePng(await renderOgImage(box("#000000"), { fonts: [], height: 1260, width: 2400 }));

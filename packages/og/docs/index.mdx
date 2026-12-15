@@ -163,6 +163,10 @@ render.
 tell whether a card shows one caller's data. Pass a `public` policy, as the example does, only for a card
 that is the same for every visitor.
 
+Changing the header only affects new responses. If a route served cards that showed one caller's data
+under the earlier public default, purge those URLs from the caches you control, and move the route to new
+URLs where a cache outside your control may still hold them.
+
 Each render costs CPU time, and a Worker runs before the Cloudflare cache, so the `cache-control` header
 alone does not stop a re-render on the next request. To serve repeats without rendering, store the response
 with the [Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/) or write the PNG from
