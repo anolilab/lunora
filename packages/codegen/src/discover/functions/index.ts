@@ -88,6 +88,23 @@ const roomNameOf = (call: CallExpression): string => {
 const isConstVariable = (node: Node | undefined): node is VariableDeclaration =>
     Node.isVariableDeclaration(node) && node.getVariableStatement()?.getDeclarationKind() === VariableDeclarationKind.Const;
 
+/** `node` without the parentheses, `!` and type assertions that leave its value as it is. */
+const unwrapExpression = (node: Node | undefined): Node | undefined => {
+    let current = node;
+
+    while (
+        Node.isParenthesizedExpression(current) ||
+        Node.isNonNullExpression(current) ||
+        Node.isAsExpression(current) ||
+        Node.isSatisfiesExpression(current) ||
+        Node.isTypeAssertion(current)
+    ) {
+        current = current.getExpression();
+    }
+
+    return current;
+};
+
 /**
  * Where a listener's event argument comes from: the `events.<name>` access it holds, or the
  * `const { userSignedUp } = events` binding it destructures, following an identifier through the
@@ -95,7 +112,7 @@ const isConstVariable = (node: Node | undefined): node is VariableDeclaration =>
  * reassigned and is not followed.
  */
 const listenerEventSourceOf = (argument: Node | undefined): BindingElement | ElementAccessExpression | PropertyAccessExpression | undefined => {
-    let node = argument;
+    let node = unwrapExpression(argument);
 
     for (let hop = 0; node !== undefined && Node.isIdentifier(node) && hop < 8; hop += 1) {
         const declaration = node.getSymbol()?.getValueDeclaration();
@@ -106,7 +123,7 @@ const listenerEventSourceOf = (argument: Node | undefined): BindingElement | Ele
             return Node.isObjectBindingPattern(pattern) && isConstVariable(pattern.getParent()) ? declaration : undefined;
         }
 
-        node = isConstVariable(declaration) ? declaration.getInitializer() : undefined;
+        node = unwrapExpression(isConstVariable(declaration) ? declaration.getInitializer() : undefined);
     }
 
     return Node.isPropertyAccessExpression(node) || Node.isElementAccessExpression(node) ? node : undefined;
