@@ -153,8 +153,10 @@ const flagOf = <K extends CodegenCapability>(key: K): `uses${Capitalize<K>}` =>
  */
 const CONFIG_ONLY_SOURCES = [
     // Usually imported statically, but a lazy `import("@lunora/auth")` where the
-    // auth instance is first built needs the same hint — see FLAG_PACKAGES.
+    // auth instance is first built needs the same hint — see FLAG_PACKAGES. The
+    // `./worker` subpath exports the same `createAuth`, so it is the same signal.
     ["usesAuth", "@lunora/auth"],
+    ["usesAuth", "@lunora/auth/worker"],
     // The Workers CIMD transport (plan 461). No binding and no signal: it needs a
     // compatibility flag, which `lunora doctor` checks against the wrangler config
     // this inference never reads.
@@ -691,11 +693,18 @@ const scanCapabilities = (projectRoot: string, scanDirectories: ReadonlyArray<st
     // Config counts a dynamic `import()` like a static one (see FLAG_PACKAGES).
     const imports = new Set([...everywhere.valueImports, ...everywhere.dynamicImports]);
     const used = capabilitiesUsedBy({ contextReads: lunora.contextReads, valueImports: imports });
+    // A flag may name several sources (`usesAuth`): it is set when any of them is imported.
+    const configOnly = new Map<CapabilityFlag, boolean>();
+
+    for (const [flag, source] of CONFIG_ONLY_SOURCES) {
+        configOnly.set(flag, (configOnly.get(flag) ?? false) || imports.has(source));
+    }
+
     // The one widening `Object.fromEntries` forces: its keys are exactly the `CapabilityFlag`s.
-    const flags = Object.fromEntries([
-        ...CODEGEN_CAPABILITIES.map((key) => [flagOf(key), used.has(key)] as const),
-        ...CONFIG_ONLY_SOURCES.map(([flag, source]) => [flag, imports.has(source)] as const),
-    ]) as Record<CapabilityFlag, boolean>;
+    const flags = Object.fromEntries([...CODEGEN_CAPABILITIES.map((key) => [flagOf(key), used.has(key)] as const), ...configOnly]) as Record<
+        CapabilityFlag,
+        boolean
+    >;
 
     return {
         ...flags,

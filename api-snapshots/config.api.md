@@ -1896,6 +1896,7 @@ const planDevVariablesAugment: (input: {
     exampleContent: string;
     existingContent: string;
     randomHex?: (bytes: number) => string;
+    required?: ReadonlySet<string>;
 }) => AugmentPlan;
 ```
 
@@ -1906,6 +1907,7 @@ const planDevVariablesScaffold: (input: {
     devVarsExists: boolean;
     exampleContent: string | undefined;
     randomHex?: (bytes: number) => string;
+    required?: ReadonlySet<string>;
 }) => ScaffoldPlan;
 ```
 
@@ -1975,6 +1977,7 @@ const readApiSpecMarker: (projectRoot: string) => MarkedApiSpec | undefined;
 
 ```ts
 const readAppSecretDeclarations: (options: {
+    credentials?: ReadonlySet<string>;
     environment?: string;
     projectRoot: string;
 }) => AppSecretDeclarations;

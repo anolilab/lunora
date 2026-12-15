@@ -116,7 +116,8 @@ const resolveRequiredSecretKeys = async (
     strict = false,
 ): Promise<{ fromApp: string[]; fromLocal: string[]; fromPackages: string[]; mintableKeys: ReadonlySet<string>; suppliedByVars: ReadonlySet<string> }> => {
     const packages = await packageSecretSources(cwd, cache, strict);
-    const declared = readAppSecretDeclarations({ environment, projectRoot: cwd });
+    // The names the packages mint are credentials whatever they are called: a renamed signing key (`AUTH_MATERIAL`) is not a plain value.
+    const declared = readAppSecretDeclarations({ credentials: mintableSecretKeysFor(packages), environment, projectRoot: cwd });
     // A development-only key (the dev payment provider's) lives in `.dev.vars`; a deployed worker never reads it. An optional key is
     // one the app says it does not need, which is how an app that reads a package's secret under another name drops the package's.
     const fromPackages = [...new Set(requiredSecrets(packages).map((entry) => entry.key))].filter(

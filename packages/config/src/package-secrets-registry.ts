@@ -411,10 +411,17 @@ const renamesOf = (packageNames: ReadonlyArray<string>): ReadonlyMap<string, str
 const mintableSecretKeysFor = (packageNames: ReadonlyArray<string>): ReadonlySet<string> => {
     const clientOnly = packageNames.includes(RELAY_CLIENT_SOURCE) && !packageNames.some((name) => RELAY_HOST_SOURCES.has(name));
     const keys = new Set(clientOnly ? MINTABLE_SECRET_KEYS : [...MINTABLE_SECRET_KEYS, SHARD_RELAY_SECRET_KEY]);
+    // A name an active package declares as provider-issued stays unminted when another key is renamed to it: minting would write
+    // random bytes into a value its provider issues.
+    const providerIssued = new Set(
+        [...CORE_SECRETS, ...packageNames.flatMap((name) => PACKAGE_SECRETS_REGISTRY[name] ?? [])]
+            .map((entry) => entry.key)
+            .filter((key) => !MINTABLE_SECRET_KEYS.has(key)),
+    );
 
     // A renamed key is minted under its new name, and the old one is no longer the app's to mint.
     for (const [from, to] of renamesOf(packageNames)) {
-        if (keys.delete(from)) {
+        if (keys.delete(from) && !providerIssued.has(to)) {
             keys.add(to);
         }
     }

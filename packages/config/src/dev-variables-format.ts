@@ -101,6 +101,48 @@ const wranglerDotenvFiles = (environment?: string): string[] =>
  */
 const parseDevVariableLine = (line: string): undefined | { key: string; value: string } => parseDevVariableEntries(line)[0];
 
+/** The start of an entry whose value opens a quote on its line, in dotenv's grammar: `KEY="`, `export KEY: '`, … */
+const QUOTED_VALUE_START = /^\s*(?:export\s+)?[\w.-]+(?:\s*=\s*|:\s+)(?<quote>["'`])/u;
+
+/** The quote characters dotenv reads a value in, each mapped to a test for an unescaped one: that is where a quoted value ends. */
+const UNESCAPED_QUOTE: Readonly<Record<string, RegExp>> = { '"': /(?<!\\)"/u, "'": /(?<!\\)'/u, "`": /(?<!\\)`/u };
+
+/** Whether `text` ends a value opened with `quote`. */
+const closesQuote = (text: string, quote: string): boolean => UNESCAPED_QUOTE[quote]?.test(text) === true;
+
+/**
+ * The lines of a `.dev.vars` file grouped into the statements dotenv reads: a value quoted across several lines is one statement, so a
+ * line inside it is never a comment, a marker or a key of its own. A rewriter can then judge and edit the whole value at once.
+ */
+const dotenvStatements = (lines: ReadonlyArray<string>): string[][] => {
+    const statements: string[][] = [];
+    let open: { quote: string; statement: string[] } | undefined;
+
+    for (const line of lines) {
+        if (open !== undefined) {
+            open.statement.push(line);
+
+            if (closesQuote(line, open.quote)) {
+                open = undefined;
+            }
+
+            continue;
+        }
+
+        const statement = [line];
+        const start = QUOTED_VALUE_START.exec(line);
+        const quote = start?.groups?.["quote"];
+
+        statements.push(statement);
+
+        if (quote !== undefined && start !== null && !closesQuote(line.slice(start[0].length), quote)) {
+            open = { quote, statement };
+        }
+    }
+
+    return statements;
+};
+
 /**
  * `# lunora:optional`, `# lunora:generate` or `# lunora:optional, generate`: a comment that annotates the key below it. The whole
  * comment is the marker, names and commas only: a trailing explanation (`# lunora:optional - do not generate`) is not one, so a
@@ -126,7 +168,8 @@ const readDevVariableMarkers = (content: string): DevVariableMarkers => {
     const optional = new Set<string>();
     let pending: string[] = [];
 
-    for (const line of content.split(DEV_VARS_NEWLINE)) {
+    for (const statement of dotenvStatements(content.split(DEV_VARS_NEWLINE))) {
+        const line = statement[0] ?? "";
         const names = MARKER_COMMENT.exec(line.trim())?.groups?.["names"];
 
         if (names !== undefined) {
@@ -139,7 +182,7 @@ const readDevVariableMarkers = (content: string): DevVariableMarkers => {
             continue;
         }
 
-        const entry = parseDevVariableLine(line);
+        const entry = parseDevVariableLine(statement.join("\n"));
 
         if (entry !== undefined) {
             // A name the writers would refuse is never minted or pushed: it could be read as an option by the tool it is handed to.
@@ -268,6 +311,7 @@ export {
     DEV_VARS_FILE,
     DEV_VARS_KEY_PATTERN,
     DEV_VARS_NEWLINE,
+    dotenvStatements,
     escapeRegExp,
     parseDevVariableEntries,
     parseDevVariableLine,

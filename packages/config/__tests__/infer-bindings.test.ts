@@ -2776,6 +2776,29 @@ describe("the auth keys an app reads", () => {
         expect(mintableSecretKeysFor(sources).has("BETTER_AUTH_SECRET") && !mintableSecretKeysFor(sources).has("AUTH_SECRET")).toBe(true);
     });
 
+    // `./worker` exports the same factory: an app that imports only that subpath still names its keys.
+    it("reads the keys of an app that imports createAuth from the worker subpath", async () => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(root, "lunora", "auth.ts"),
+            'import { createAuth } from "@lunora/auth/worker";\nexport const make = (env: Env) => createAuth({ secret: env.ONE_AUTH_SECRET });\n',
+            "utf8",
+        );
+
+        await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    // A name spelled with an escape is the same identifier to the Worker, so a file reading it still counts as reading the default.
+    it("keeps the registry's key when another file reads it under a unicode escape", async () => {
+        expect.assertions(1);
+
+        auth("export const make = (env: Env) => createAuth({ secret: env.ONE_AUTH_SECRET });");
+        writeFileSync(join(root, "lunora", "read.ts"), "export const read = (env: Env) => env.\\u0041UTH_SECRET;\n", "utf8");
+
+        await expect(authKeys()).resolves.toStrictEqual(["AUTH_SECRET", "AUTH_URL"]);
+    });
+
     // Only members a call's options reach are evidence: a `baseURL` on some other object says nothing about the auth's.
     it("ignores a baseURL and a secret on an object no createAuth call receives", async () => {
         expect.assertions(1);
@@ -3284,10 +3307,13 @@ describe("the auth keys an app reads", () => {
             "a name two levels down whose outer element has a default",
             "export const run = ({ a: { b: { env } } = { b: { env: local } } }: { a?: { b: { env: Env } } }) => createAuth({ secret: env.SIGNING_KEY });",
         ],
-        ["a name in a class that sets its own `env` field", "class Gate { env = local; sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }"],
+        [
+            "a name in a class that sets its own `env` field",
+            "class Gate extends DurableObject { env = local; sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }",
+        ],
         [
             "a name destructured from a class's own `env` field",
-            "class Gate { env = local; sign() { const { SIGNING_KEY } = this.env; return createAuth({ secret: SIGNING_KEY }); } }",
+            "class Gate extends DurableObject { env = local; sign() { const { SIGNING_KEY } = this.env; return createAuth({ secret: SIGNING_KEY }); } }",
         ],
         [
             "a name in a class that assigns `this.env` in its constructor",
@@ -3341,6 +3367,10 @@ describe("the auth keys an app reads", () => {
         [
             "a context whose `env` is handed to Object.assign",
             "export const run = (c: { env: Env }) => { Object.assign(c.env, local); return createAuth({ secret: c.env.SIGNING_KEY }); };",
+        ],
+        [
+            "a context whose `env` is aliased by a destructuring assignment that is then written",
+            'export const run = (c: { env: Env }) => { let held: Env; ({ env: held } = c); held.ONE_AUTH_SECRET = "set here"; return createAuth({ secret: c.env.ONE_AUTH_SECRET }); };',
         ],
         // Each function that writes to its first argument is a way to put a name on `env` that the Worker never supplied.
         ...[
@@ -3491,7 +3521,12 @@ describe("the auth keys an app reads", () => {
         ],
         [
             "a name in a class with an `env` constructor parameter property",
-            "class Gate { constructor(private env: Env) {} sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }",
+            "class Gate extends DurableObject { constructor(private env: Env) { super(); } sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }",
+        ],
+        // A computed member may be named `env` by a constant this cannot follow, so the instance's `env` is not the runtime's.
+        [
+            "a computed member name that is a constant",
+            'const ENV_FIELD = "env" as const;\nclass Gate extends DurableObject { [ENV_FIELD] = local; sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }',
         ],
     ])("keeps both registry names when `env` is %s", async (_name, body) => {
         expect.assertions(1);
@@ -3528,6 +3563,11 @@ describe("the auth keys an app reads", () => {
         [
             "a base imported under another name",
             'import { DurableObject as DO } from "cloudflare:workers";\nclass Gate extends DO { sign() { return createAuth({ secret: this.env.ONE_AUTH_SECRET }); } }',
+        ],
+        // A static member is the class's, not the instance's: the instance's `env` is still the runtime's.
+        [
+            "a static member named `env`",
+            "class Gate extends DurableObject { static env: Env; sign() { return createAuth({ secret: this.env.ONE_AUTH_SECRET }); } }",
         ],
         [
             "a workflow base imported under another name",

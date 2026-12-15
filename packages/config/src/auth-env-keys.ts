@@ -34,6 +34,9 @@ const AUTH_QUOTED = /["'`]@lunora\/auth(?:\/[^"'`]*)?["'`]/u;
 const AUTH_SECRET_MENTION = /\bAUTH_SECRET\b/u;
 const AUTH_URL_MENTION = /\bAUTH_URL\b/u;
 
+/** A `\u` or `\x` escape, which a name can be spelled with in code and in a string; the raw-text checks above cannot see through it. */
+const ESCAPED_CHARACTER = /\\[ux]/u;
+
 /** Strips the wrappers that do not change a value: parentheses, `as`, `satisfies`, `!` and angle-bracket assertions. */
 const unwrap = (expression: ts.Expression): ts.Expression => {
     let current = expression;
@@ -275,6 +278,41 @@ interface Alias {
     name: ts.Identifier;
 }
 
+/** The identifiers an assignment target writes to: `x` in `x = …`, and every name in `({ a: x, y } = …)` or `[x, ...y] = …`. */
+const assignedNames = (target: ts.Expression): ts.Identifier[] => {
+    const inner = unwrap(target);
+
+    if (ts.isIdentifier(inner)) {
+        return [inner];
+    }
+
+    if (ts.isObjectLiteralExpression(inner)) {
+        return inner.properties.flatMap((member) => {
+            if (ts.isShorthandPropertyAssignment(member)) {
+                return [member.name];
+            }
+
+            if (ts.isPropertyAssignment(member)) {
+                return assignedNames(member.initializer);
+            }
+
+            return ts.isSpreadAssignment(member) ? assignedNames(member.expression) : [];
+        });
+    }
+
+    if (ts.isArrayLiteralExpression(inner)) {
+        return inner.elements.flatMap((element) => {
+            if (ts.isSpreadElement(element)) {
+                return assignedNames(element.expression);
+            }
+
+            return ts.isOmittedExpression(element) ? [] : assignedNames(element);
+        });
+    }
+
+    return [];
+};
+
 /** Whether a name destructured out of a context can be its `env`: the key `env`, or one this cannot read (`{ [key]: x }`). Any other name is a sibling. */
 const mayBeEnv = (pattern: ts.ObjectBindingPattern | ts.ArrayBindingPattern, element: ts.BindingElement): boolean => {
     if (!ts.isObjectBindingPattern(pattern)) {
@@ -305,9 +343,11 @@ const aliasesOf = (checker: ts.TypeChecker, value: ts.Expression, context: boole
     };
 
     if (ts.isBinaryExpression(parent) && parent.right === outer && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        // A pattern may take the value in pieces (`({ env: held } = c)`), so every name it writes to is an alias of what it took.
         const target = unwrap(parent.left);
+        const holdsContext = context && ts.isIdentifier(target);
 
-        return ts.isIdentifier(target) ? named(declarationOf(checker, target), context) : [];
+        return assignedNames(target).flatMap((name) => named(declarationOf(checker, name), holdsContext));
     }
 
     if (!ts.isVariableDeclaration(parent) || parent.initializer !== outer) {
@@ -455,12 +495,28 @@ const instanceOwner = (node: ts.Node): ts.ClassLikeDeclaration | undefined => {
     return ts.isClassLike(scope.parent) && !isStatic ? scope.parent : undefined;
 };
 
+/**
+ * Whether an instance member of a class may be named `env`: its own name, or a computed name this cannot read (`[ENV_FIELD]`), which may be.
+ * A static member is never the instance's.
+ */
+const mayNameInstanceEnv = (member: ts.ClassElement): boolean => {
+    const isStatic = ts.canHaveModifiers(member) && ts.getModifiers(member)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) === true;
+
+    if (member.name === undefined || isStatic) {
+        return false;
+    }
+
+    const key = memberKey(member.name);
+
+    return key === "env" || (key === undefined && ts.isComputedPropertyName(member.name));
+};
+
 /** Whether a class gives itself an `env` (a member, a constructor parameter property, or an assignment to `this.env`), so `this.env` is not the runtime's. */
 const ownsEnv = (checker: ts.TypeChecker, owner: ts.ClassLikeDeclaration): boolean => {
     if (
         owner.members.some(
             (member) =>
-                (member.name !== undefined && memberKey(member.name) === "env") ||
+                mayNameInstanceEnv(member) ||
                 (ts.isConstructorDeclaration(member) &&
                     member.parameters.some((parameter) => ts.isParameterPropertyDeclaration(parameter, member) && staticKey(parameter.name) === "env")),
         )
@@ -1004,8 +1060,10 @@ interface FileScan {
 /** Parses the file only when its text could matter, so a project's other files cost a read and three string tests. */
 const scanFile = (path: string): FileScan => {
     const text = readFileSync(path, "utf8");
-    const maybeSecret = AUTH_SECRET_MENTION.test(text);
-    const maybeUrl = AUTH_URL_MENTION.test(text);
+    // An escape can spell the registry's name (`AUTH_SECRET`), which the raw text does not contain: parse those files too.
+    const escaped = ESCAPED_CHARACTER.test(text);
+    const maybeSecret = escaped || AUTH_SECRET_MENTION.test(text);
+    const maybeUrl = escaped || AUTH_URL_MENTION.test(text);
     const maybeAuthCall = AUTH_QUOTED.test(text);
 
     if (!maybeSecret && !maybeUrl && !maybeAuthCall) {

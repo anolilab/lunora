@@ -87,6 +87,24 @@ describe("readAppSecretDeclarations", () => {
         expect([...readAppSecretDeclarations({ projectRoot: root }).vars]).toStrictEqual(["AUTH_URL", "PORT"]);
     });
 
+    // A placeholder is the unset state for a public setting too: the Worker cannot use `changeme` as a URL.
+    it("does not count a placeholder value as supplying a public setting", () => {
+        expect.assertions(1);
+
+        write("wrangler.jsonc", JSON.stringify({ name: "app", vars: { AUTH_URL: "changeme", CALLBACK_URL: "replace-me", SITE_URL: "https://app.acme.dev" } }));
+
+        expect([...readAppSecretDeclarations({ projectRoot: root }).vars]).toStrictEqual(["SITE_URL"]);
+    });
+
+    // A name the packages mint is a credential whatever it is called: a renamed signing key is never a plain value.
+    it("does not count a plain var as supplying a name the packages mint", () => {
+        expect.assertions(1);
+
+        write("wrangler.jsonc", JSON.stringify({ name: "app", vars: { AUTH_MATERIAL: "plaintext-signing-material", AUTH_URL: "https://app.acme.dev" } }));
+
+        expect([...readAppSecretDeclarations({ credentials: new Set(["AUTH_MATERIAL"]), projectRoot: root }).vars]).toStrictEqual(["AUTH_URL"]);
+    });
+
     it("drops entries that are not names and survives a config it cannot parse", () => {
         expect.assertions(2);
 

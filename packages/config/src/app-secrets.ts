@@ -33,25 +33,22 @@ interface AppSecretDeclarations {
     vars: ReadonlySet<string>;
 }
 
-const ANGLE_TEMPLATE = /^<[^>]+>$/u;
-
 /**
  * Whether a `vars` entry stands in for a secret-store entry. A credential never does, whatever it holds: `vars` sit in the config
  * in plain text, so a name like `LUNORA_ADMIN_TOKEN` there is a placeholder or a leak, and the gate must still ask for the real one.
- * A public setting (`AUTH_URL`) does, once it has a value: an empty string or an `<angle>` template is the unset state.
+ * A public setting (`AUTH_URL`) does, once it has a value: an empty string, an `<angle>` template or a placeholder such as `changeme`
+ * is the unset state.
  */
-const suppliesPlainValue = (name: string, value: unknown): boolean => {
-    if (isSecretKeyName(name) || value === null || value === undefined) {
+const suppliesPlainValue = (name: string, value: unknown, credentials: ReadonlySet<string>): boolean => {
+    if (credentials.has(name) || isSecretKeyName(name) || value === null || value === undefined) {
         return false;
     }
 
-    const text = typeof value === "string" ? value.trim() : undefined;
-
-    return text === undefined || (text !== "" && !ANGLE_TEMPLATE.test(text));
+    return typeof value !== "string" || !isPlaceholderValue(value);
 };
 
 /** What the active wrangler scope declares: the `secrets.required` names (non-empty strings only) and the names of its `vars`. */
-const readWranglerScope = (projectRoot: string, environment: string | undefined): { required: string[]; vars: string[] } => {
+const readWranglerScope = (projectRoot: string, environment: string | undefined, credentials: ReadonlySet<string>): { required: string[]; vars: string[] } => {
     const wranglerPath = findWranglerFile(projectRoot);
 
     if (wranglerPath === undefined) {
@@ -73,7 +70,7 @@ const readWranglerScope = (projectRoot: string, environment: string | undefined)
     return {
         required: Array.isArray(required) ? required.filter((name): name is string => typeof name === "string" && name !== "") : [],
         vars: Object.entries(scope.vars ?? {})
-            .filter(([name, value]) => suppliesPlainValue(name, value))
+            .filter(([name, value]) => suppliesPlainValue(name, value, credentials))
             .map(([name]) => name),
     };
 };
@@ -91,10 +88,13 @@ const readExampleMarkers = (projectRoot: string): ReturnType<typeof readDevVaria
  * What the app declares about its secrets for `environment`, a wrangler environment name, or the top level when absent. The caller
  * passes the environment its command resolved (the `--env` flag, else `CLOUDFLARE_ENV`), so this never reads the variable itself:
  * a second reading could disagree with the one the command already acted on.
+ *
+ * `credentials` are the names the packages read as secrets, which a spelling cannot show (a renamed signing key): a `vars` entry
+ * never supplies one of them.
  */
-const readAppSecretDeclarations = (options: { environment?: string; projectRoot: string }): AppSecretDeclarations => {
+const readAppSecretDeclarations = (options: { credentials?: ReadonlySet<string>; environment?: string; projectRoot: string }): AppSecretDeclarations => {
     const markers = readExampleMarkers(options.projectRoot);
-    const { required, vars } = readWranglerScope(options.projectRoot, options.environment);
+    const { required, vars } = readWranglerScope(options.projectRoot, options.environment, options.credentials ?? new Set<string>());
     // A key marked both is one the app wants minted, so `generate` wins. A name wrangler requires is never optional: wrangler
     // refuses a deploy that lacks it, so skipping it here would hide a failure the deploy then hits.
     const optional = [...markers.optional, ...readProjectEnvOptional(options.projectRoot)].filter(

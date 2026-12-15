@@ -294,6 +294,19 @@ describe("readDevVariableMarkers", () => {
         expect(markers.generate.size).toBe(0);
     });
 
+    // A value quoted across lines is one entry: a marker or a key-looking line inside it is part of the value.
+    it("reads nothing inside a value quoted across several lines", () => {
+        expect.assertions(3);
+
+        const markers = readDevVariableMarkers(
+            ["# lunora:optional", 'MULTI="first line', "# lunora:generate", 'TRAILING=the end"', "AFTER=replace-me"].join("\n"),
+        );
+
+        expect([...markers.optional]).toStrictEqual(["MULTI"]);
+        expect(markers.generate.size).toBe(0);
+        expect(markers.optional.has("AFTER")).toBe(false);
+    });
+
     // A name that starts with a hyphen parses as a key but would reach `wrangler secret put` as an option.
     it("never marks a name the writers refuse as generate", () => {
         expect.assertions(2);
