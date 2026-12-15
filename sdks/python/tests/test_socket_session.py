@@ -38,6 +38,8 @@ from tests._fixtures import load
 from tests._manifest import covers
 
 FRAMES = load("ws-frames.json")
+# Bounds every wait on another thread, so a regression fails the test instead of hanging the suite.
+WAIT = 5.0
 CLIENT_FRAMES = FRAMES["clientFrames"]
 # This port announces `pageDelta` (only), so every connect golden it emits carries the token.
 PAGE_DELTA = {"caps": ["pageDelta"]}
@@ -1146,7 +1148,7 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         def send(frame: dict) -> None:
             if frame == gone:
                 entered.set()
-                go.wait()
+                go.wait(WAIT)
             if frame == leave:
                 raise OSError("leave failed")
 
@@ -1159,9 +1161,9 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         lock = _ReleaseHookedLock()
         client._lock = lock
         # Writes the owed leave behind the owed unsubscribe, blocked in the transport on the latter.
-        drainer = threading.Thread(target=lambda: client.whisper("typing", "hi"))
+        drainer = threading.Thread(target=lambda: client.whisper("typing", "hi"), daemon=True)
         drainer.start()
-        entered.wait()
+        self.assertTrue(entered.wait(WAIT), "the drain is blocked writing the owed unsubscribe")
         caller = threading.current_thread()
         releases: list = []
 
@@ -1173,11 +1175,16 @@ class TestSocketSessionBehaviour(unittest.TestCase):
                 # Past the retry call's look at the drain: the drain pays the old debt, and its leave
                 # raises, so the leave is owed anew.
                 go.set()
-                drainer.join()
+                drainer.join(WAIT)
 
         lock.after_release = after_release
-        client.retry_due_subscriptions(due)
-        lock.after_release = None
+        try:
+            client.retry_due_subscriptions(due)
+        finally:
+            lock.after_release = None
+            go.set()
+            drainer.join(WAIT)
+        self.assertFalse(drainer.is_alive(), "the drain ends")
 
         deadline = client.next_subscription_retry_at()
         self.assertIsNotNone(deadline)

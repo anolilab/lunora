@@ -23,6 +23,8 @@ from tests.test_socket_session import _ReleaseHookedLock
 
 RETRY = load("ws-frames.json")["subscriptionRetry"]
 FAR_FUTURE = 3600.0
+# Bounds every wait on another thread, so a regression fails the test instead of hanging the suite.
+WAIT = 5.0
 
 
 def _open():
@@ -272,19 +274,19 @@ class TestSubscriptionRetry(unittest.TestCase):
         lock = _ReleaseHookedLock()
         paused = threading.Event()
         resume = threading.Event()
-        first = threading.Thread(target=lambda: results.update(first=client.retry_due_subscriptions(now)))
+        first = threading.Thread(target=lambda: results.update(first=client.retry_due_subscriptions(now)), daemon=True)
 
         def pause_first() -> None:
             # The first release is its look at the owed deadline, before it takes the due retries.
             if threading.current_thread() is first and not paused.is_set():
                 paused.set()
-                resume.wait()
+                resume.wait(WAIT)
 
         def sender(frame: dict) -> None:
             sent.append(frame)
             if frame == gone:
                 resume.set()
-                first.join()
+                first.join(WAIT)
                 client.handle_frame({**RETRY["hintFrame"], "error": {**RETRY["hintFrame"]["error"], "retryAfterMs": 3_600_000}})
 
         client.attach_socket(sender)
@@ -302,9 +304,14 @@ class TestSubscriptionRetry(unittest.TestCase):
         client._lock = lock
         lock.after_release = pause_first
         first.start()
-        paused.wait()
-
-        self.assertEqual(client.retry_due_subscriptions(now + 2), 0)
+        try:
+            self.assertTrue(paused.wait(WAIT), "the first call pauses before it takes the due retries")
+            self.assertEqual(client.retry_due_subscriptions(now + 2), 0)
+        finally:
+            # Released whether or not the second call wrote the owed unsubscribe that releases it.
+            resume.set()
+            first.join(WAIT)
+        self.assertFalse(first.is_alive(), "the overtaken call returns")
         self.assertEqual(results, {"first": 0}, "the overtaken call sends nothing")
         self.assertEqual(_subscribes(sent), [], "the newer hint defers the retry")
 
@@ -366,16 +373,16 @@ class TestSubscriptionRetry(unittest.TestCase):
         def old_sender(frame: dict) -> None:
             if frame == gone:
                 entered.set()
-                release.wait()
+                release.wait(WAIT)
 
         client.attach_socket(old_sender)
         client.subscribe("messages:list", {"channel": "general"}, lambda _value: None)
         client._owed_unsubscribes["gone"] = gone
         client._owed_flush_at = 100.0
-        stuck = threading.Thread(target=client.retry_due_subscriptions, args=(200.0,))
+        stuck = threading.Thread(target=client.retry_due_subscriptions, args=(200.0,), daemon=True)
         stuck.start()
-        entered.wait()
         try:
+            self.assertTrue(entered.wait(WAIT), "the old socket's flush is stuck writing")
             client.attach_socket(new_sent.append)
             client.handle_frame(RETRY["seedFrame"])
             client.handle_frame(RETRY["hintFrame"])
@@ -383,7 +390,8 @@ class TestSubscriptionRetry(unittest.TestCase):
             client.retry_due_subscriptions(time.monotonic() + FAR_FUTURE)
         finally:
             release.set()
-            stuck.join()
+            stuck.join(WAIT)
+        self.assertFalse(stuck.is_alive(), "the old socket's flush returns once released")
 
         self.assertEqual(_subscribes(new_sent), [RETRY["retryFrame"]], "the old socket's stuck write holds up nothing")
 

@@ -16,6 +16,9 @@ require_relative "manifest"
 class TestSocketSession < Minitest::Test
   include FixtureLoader
 
+  # Bounds every wait on another thread, so a regression fails the test instead of hanging the suite.
+  WAIT = 5
+
   def ws_fixture = @ws_fixture ||= fixture("ws-frames.json")
 
   def test_a_detach_made_during_the_connect_write_stays_in_force
@@ -1530,7 +1533,7 @@ class TestSocketSession < Minitest::Test
     client.attach_socket(lambda do |frame|
       if frame == gone
         entered << true
-        go.pop
+        go.pop(timeout: WAIT)
       end
       raise IOError, "leave failed" if frame == leave
     end)
@@ -1542,7 +1545,7 @@ class TestSocketSession < Minitest::Test
     client.instance_variable_set(:@mutex, mutex)
     # Drains the owed leave behind the owed unsubscribe, blocked in the transport on the latter.
     drainer = Thread.new { client.whisper("typing", "hi") }
-    entered.pop
+    assert entered.pop(timeout: WAIT), "the drain is blocked writing the owed unsubscribe"
     caller = Thread.current
     releases = 0
     mutex.after_release = lambda do
@@ -1551,11 +1554,16 @@ class TestSocketSession < Minitest::Test
       # Past the retry call's look at the drain: the drain pays the old debt, and its leave raises, so
       # the leave is owed anew.
       go << true
-      drainer.join
+      drainer.join(WAIT)
     end
 
-    client.retry_due_subscriptions(due)
-    mutex.after_release = nil
+    begin
+      client.retry_due_subscriptions(due)
+    ensure
+      mutex.after_release = nil
+      go << true
+      assert drainer.join(WAIT), "the drain ends"
+    end
 
     assert_operator client.next_subscription_retry_at, :>, due, "the new debt does not inherit the deadline that came due"
   end
@@ -1802,7 +1810,7 @@ class TestSocketSession < Minitest::Test
       next unless frame == gone
 
       resume << true
-      first.join
+      first.join(WAIT)
       hint = retry_frames["hintFrame"].merge("error" => retry_frames["hintFrame"]["error"].merge("retryAfterMs" => 3_600_000))
       client.handle_frame(JSON.generate(hint))
     end)
@@ -1823,15 +1831,20 @@ class TestSocketSession < Minitest::Test
 
       hold = false
       paused << true
-      resume.pop
+      resume.pop(timeout: WAIT)
     end
     first = Thread.new do
       Thread.current.thread_variable_set(:overtaken, true)
       client.retry_due_subscriptions(now)
     end
-    paused.pop
-
-    assert_equal 0, client.retry_due_subscriptions(now + 2)
+    begin
+      assert paused.pop(timeout: WAIT), "the first call pauses before it takes the due retries"
+      assert_equal 0, client.retry_due_subscriptions(now + 2)
+    ensure
+      # Released whether or not the second call sent the owed unsubscribe that releases it.
+      resume << true
+      assert first.join(WAIT), "the overtaken call returns"
+    end
     assert_equal 0, first.value, "the overtaken call sends nothing"
     assert_empty sent.select { |frame| frame["type"] == "subscribe" }, "the newer hint defers the retry"
   end
@@ -1872,15 +1885,15 @@ class TestSocketSession < Minitest::Test
       next unless frame == gone
 
       entered << true
-      release.pop
+      release.pop(timeout: WAIT)
     end)
     client.subscribe("messages:list", { "channel" => "general" }, ->(_value) {})
     client.instance_variable_get(:@owed_unsubscribes)["gone"] = gone
     client.instance_variable_set(:@owed_flush_at, 100.0)
     stuck = Thread.new { client.retry_due_subscriptions(200.0) }
-    entered.pop
     sent = []
     begin
+      assert entered.pop(timeout: WAIT), "the old socket's flush is stuck sending"
       client.attach_socket(->(frame) { sent << frame })
       client.handle_frame(JSON.generate(retry_frames["seedFrame"]))
       client.handle_frame(JSON.generate(retry_frames["hintFrame"]))
@@ -1888,7 +1901,7 @@ class TestSocketSession < Minitest::Test
       client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
     ensure
       release << true
-      stuck.join
+      assert stuck.join(WAIT), "the old socket's flush returns once released"
     end
 
     assert_equal [retry_frames["retryFrame"]], sent.select { |frame| frame["type"] == "subscribe" },
@@ -1914,8 +1927,11 @@ class TestSocketSession < Minitest::Test
     client.instance_variable_set(:@owed_flush_at, 100.0)
     written.clear
     flusher = Thread.new { client.retry_due_subscriptions(200.0) }
-    entered.pop
-    flusher.kill.join
+    begin
+      assert entered.pop(timeout: WAIT), "the flush is blocked sending the owed unsubscribe"
+    ensure
+      flusher.kill.join(WAIT)
+    end
     client.next_subscription_retry_at
 
     client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
@@ -1944,8 +1960,11 @@ class TestSocketSession < Minitest::Test
     blocking = true
     written.clear
     worker = Thread.new { client.retry_due_subscriptions(1.0) }
-    entered.pop
-    worker.kill.join
+    begin
+      assert entered.pop(timeout: WAIT), "the worker is blocked sending the first retry"
+    ensure
+      worker.kill.join(WAIT)
+    end
 
     client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
 
@@ -1976,8 +1995,11 @@ class TestSocketSession < Minitest::Test
     blocking = true
     written.clear
     writer = Thread.new { client.resend_subscriptions }
-    entered.pop
-    writer.kill.join
+    begin
+      assert entered.pop(timeout: WAIT), "the writer is blocked sending the owed unsubscribe"
+    ensure
+      writer.kill.join(WAIT)
+    end
     seen.clear
     client.next_subscription_retry_at
 
